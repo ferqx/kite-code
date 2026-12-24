@@ -1,0 +1,143 @@
+name: macOS Signed Candidate
+
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  package:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    timeout-minutes: 90
+    environment: macos-production
+    env:
+      KITE_GOOGLE_DESKTOP_OAUTH_CHANNEL: disabled
+      SIGNING_IDENTITY: A0E9F848447D6A490809B8AD7748324B0DDDE315
+      SIGNING_TEAM: 67H7BH7KV8
+      OUTPUT: dist/macos-signed-candidate
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.4
+      - name: Prepare the pinned source and build tools
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain)"
+          test "$(uname -m)" = arm64
+          bun install --frozen-lockfile
+          node apps/desktop/node_modules/electron/install.js
+          test -z "$(git status --porcelain)"
+          printf 'SDKROOT=%s\n' "$(xcrun --sdk macosx --show-sdk-path)" >> "$GITHUB_ENV"
+      - name: Sign and notarize the DMG
+        env:
+          MACOS_SIGNING_P12_BASE64: ${{ secrets.MACOS_SIGNING_P12_BASE64 }}
+          MACOS_SIGNING_P12_PASSWORD: ${{ secrets.MACOS_SIGNING_P12_PASSWORD }}
+          APPLE_NOTARY_KEY_P8: ${{ secrets.APPLE_NOTARY_KEY_P8 }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: |
+          set -eu
+          umask 077
+          : "${MACOS_SIGNING_P12_BASE64:?Missing macOS signing identity}"
+          : "${MACOS_SIGNING_P12_PASSWORD:?Missing macOS signing password}"
+          : "${APPLE_NOTARY_KEY_P8:?Missing Apple notarization key}"
+          : "${APPLE_NOTARY_KEY_ID:?Missing Apple notarization key ID}"
+          : "${APPLE_NOTARY_ISSUER_ID:?Missing Apple notarization issuer ID}"
+          signing_dir=$(mktemp -d "$RUNNER_TEMP/kite-signing.XXXXXXXX")
+          keychain="$signing_dir/signing.keychain-db"
+          original_keychain=$(security default-keychain -d user | xargs)
+          original_search=()
+          while IFS= read -r entry; do
+            original_search+=("$entry")
+          done < <(security list-keychains -d user | sed -E 's/^[[:space:]]*"|"$//g')
+          cleanup() {
+            set +e
+            security default-keychain -d user -s "$original_keychain"
+            security list-keychains -d user -s "${original_search[@]}"
+            if [[ -e "$keychain" ]]; then security delete-keychain "$keychain"; fi
+            rm -f "$signing_dir/identity.p12" "$signing_dir/notary.p8" "$signing_dir/DeveloperIDG2CA.cer"
+            rmdir "$signing_dir"
+          }
+          trap cleanup EXIT
+          keychain_password=$(openssl rand -hex 32)
+          printf '%s' "$MACOS_SIGNING_P12_BASE64" | base64 -D > "$signing_dir/identity.p12"
+          printf '%s\n' "$APPLE_NOTARY_KEY_P8" > "$signing_dir/notary.p8"
+          unset MACOS_SIGNING_P12_BASE64 APPLE_NOTARY_KEY_P8
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 7200 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security list-keychains -d user -s "$keychain" "${original_search[@]}"
+          security default-keychain -d user -s "$keychain"
+          security import "$signing_dir/identity.p12" -k "$keychain" -f pkcs12 \
+            -P "$MACOS_SIGNING_P12_PASSWORD" -T /usr/bin/codesign
+          unset MACOS_SIGNING_P12_PASSWORD
+          rm -f "$signing_dir/identity.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" >/dev/null
+          if ! security find-identity -v -p codesigning "$keychain" | grep -F "$SIGNING_IDENTITY" >/dev/null; then
+            curl --fail --silent --show-error --location --max-time 30 \
+              https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer \
+              -o "$signing_dir/DeveloperIDG2CA.cer"
+            security verify-cert -c "$signing_dir/DeveloperIDG2CA.cer"
+            security add-certificates -k "$keychain" "$signing_dir/DeveloperIDG2CA.cer"
+          fi
+          security find-identity -v -p codesigning "$keychain" | grep -F "$SIGNING_IDENTITY"
+          xcrun notarytool store-credentials kite-notary --keychain "$keychain" \
+            --key "$signing_dir/notary.p8" --key-id "$APPLE_NOTARY_KEY_ID" --issuer "$APPLE_NOTARY_ISSUER_ID"
+          rm -f "$signing_dir/notary.p8"
+          unset APPLE_NOTARY_KEY_ID APPLE_NOTARY_ISSUER_ID
+          xcrun notarytool history --keychain-profile kite-notary >/dev/null
+          bun run release:macos-dmg --directory "$OUTPUT" \
+            --signing-identity "$SIGNING_IDENTITY" --notary-profile kite-notary > "$RUNNER_TEMP/kite-macos-build.json"
+      - name: Verify and record the final DMG
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain)"
+          cd "$OUTPUT"
+          shasum -a 256 -c KiteDesktop-arm64.dmg.sha256
+          codesign --verify --strict KiteDesktop-arm64.dmg
+          xcrun stapler validate KiteDesktop-arm64.dmg
+          assessment=$(spctl --assess --type open --context context:primary-signature -vv KiteDesktop-arm64.dmg 2>&1)
+          printf '%s\n' "$assessment"
+          grep -Fx 'source=Notarized Developer ID' <<< "$assessment"
+          grep -E "^origin=Developer ID Application: .+ \($SIGNING_TEAM\)$" <<< "$assessment"
+          bun -e '
+            const result = await Bun.file(process.env.RUNNER_TEMP + "/kite-macos-build.json").json();
+            const checksum = (await Bun.file("KiteDesktop-arm64.dmg.sha256").text()).trim();
+            if (
+              result.source?.commit !== process.env.GITHUB_SHA ||
+              result.source?.dirty !== false ||
+              !/^[a-f0-9]{64}$/.test(result.sha256) ||
+              checksum !== result.sha256 + "  KiteDesktop-arm64.dmg" ||
+              !/^[a-f0-9-]{36}$/i.test(result.notarizationId)
+            ) throw Error("macos_signed_candidate_evidence_invalid");
+            await Bun.write("candidate.json", JSON.stringify({
+              commit: result.source.commit,
+              candidateId: result.candidateId,
+              installer: "KiteDesktop-arm64.dmg",
+              sha256: result.sha256,
+              notarizationId: result.notarizationId,
+              signingIdentity: process.env.SIGNING_IDENTITY,
+              teamId: process.env.SIGNING_TEAM,
+              installationVerified: false
+            }, null, 2) + "\n");
+          '
+      - name: Upload the signed candidate
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: macos-signed-candidate-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            dist/macos-signed-candidate/KiteDesktop-arm64.dmg
+            dist/macos-signed-candidate/KiteDesktop-arm64.dmg.sha256
+            dist/macos-signed-candidate/candidate.json
+          if-no-files-found: error
+          retention-days: 14

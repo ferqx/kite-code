@@ -130,7 +130,7 @@ async function buildNativeApp(
   else await mkdir(outdir, { recursive: true });
   const root = resolve(import.meta.dir, '..');
   await buildOfficePreviews(outdir);
-  const imageDisplayAsset = await buildImageDisplay(outdir);
+  const imageDisplayAsset = await buildImageDisplay(outdir, macosSignCode);
   await writeFile(join(outdir, 'app-icon.ico'), await readFile(join(root, 'app-icon.ico')));
   if (process.platform === 'darwin') {
     execFileSync('/usr/bin/sips', [
