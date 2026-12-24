@@ -119,7 +119,12 @@ export async function buildNodeSqliteEngine(outdir: string, signLibrary?: (path:
           '-O2',
           '-fPIC',
           ...(process.platform === 'darwin'
-            ? ['-dynamiclib', '-mmacosx-version-min=13.5']
+            ? [
+                '-dynamiclib',
+                '-arch',
+                process.arch === 'x64' ? 'x86_64' : 'arm64',
+                '-mmacosx-version-min=13.5',
+              ]
             : ['-shared']),
           ...options.map((flag) => '-D' + flag),
           'sqlite3.c',

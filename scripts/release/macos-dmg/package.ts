@@ -69,8 +69,8 @@ export async function buildMacosDmg(
   root: string,
   values: MacosDmgInputs & Readonly<Partial<Record<'signing-identity' | 'notary-profile', string>>>,
 ) {
-  if (process.platform !== 'darwin' || process.arch !== 'arm64')
-    throw Error('macos_dmg_requires_macos_arm64');
+  if (process.platform !== 'darwin' || !['arm64', 'x64'].includes(process.arch))
+    throw Error('macos_dmg_target_unsupported');
   const identity = values['signing-identity'];
   const profile = values['notary-profile'];
   if (!identity && !profile) return buildMacosDmgCandidate(root, values);
@@ -87,8 +87,9 @@ export async function buildMacosDmgCandidate(
   values: MacosDmgInputs,
   signing?: { code: MacosCodeSigner; notarize?: (image: string) => string },
 ) {
-  if (process.platform !== 'darwin' || process.arch !== 'arm64')
-    throw Error('macos_dmg_requires_macos_arm64');
+  if (process.platform !== 'darwin' || !['arm64', 'x64'].includes(process.arch))
+    throw Error('macos_dmg_target_unsupported');
+  if (signing && process.arch !== 'arm64') throw Error('macos_signing_requires_macos_arm64');
   if (values.native && (values.electron || signing)) throw Error('release_arguments_invalid');
 
   const requested = resolve(
@@ -159,6 +160,7 @@ export async function buildMacosDmgCandidate(
           const original = verifyNativeRuntimeBundle(candidate);
           const { files, links, directories } = original.manifest;
           if (
+            original.manifest.target.arch !== process.arch ||
             !original.terminal.manifest.electronRuntime ||
             original.terminal.manifest.entries.service !== macosDesktopRuntimeEntries.service ||
             [
@@ -206,7 +208,7 @@ export async function buildMacosDmgCandidate(
 
     const published = join(work, 'output');
     mkdirSync(published);
-    const filename = 'KiteDesktop-arm64.dmg';
+    const filename = `KiteDesktop-${process.arch}.dmg`;
     const image = join(published, filename);
     await run(
       [

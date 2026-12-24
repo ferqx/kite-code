@@ -187,7 +187,7 @@ export async function buildDesktopRuntime(
   electron = false,
 ) {
   const windows = process.platform === 'win32' && process.arch === 'x64';
-  const macos = process.platform === 'darwin' && process.arch === 'arm64';
+  const macos = process.platform === 'darwin' && ['arm64', 'x64'].includes(process.arch);
   if (!windows && !macos) throw Error('desktop_runtime_platform_unsupported');
   const target = `${process.platform}-${process.arch}`;
   const napiTarget = windows ? `${target}-msvc` : target;

@@ -689,6 +689,8 @@ resolver 返回每 Run 的 `extensions`、`sources` 与 `dispose`。项目来源
 
 没有完整候选 proof 的标准开发 `main`／`daemon-main`，只在两入口与当前 Service module 同位置且实际为 canonical 普通文件时共同纳入保护资产；缺少伴随或非标准 host 仍绑定原实际入口，不猜完整候选。Agent 将保护根按集合规范化后冻结，合法同制品 paired→shared 冷恢复继续经原严格配置校验。正式 `runtimeProtection` 仍在持锁后验证整个闭包，不使用开发入口发现替代它。实际双入口保护、原审批、一次效果及冷恢复证据归 [CLI Recovery 原整文件](../cli/test/isolated/recovery-host.test.ts)。
 
+macOS 的 Electron 桌面专用[内层清单](src/runtime-assets.ts)接受 arm64 和 x64，外层、内层和执行进程的架构必须一致。旧版 Bun 桌面专用清单仍只接受 arm64。
+
 完整 Native 的 `native.candidate` proof 由 [Native verifier](src/native-runtime-assets.ts)独立核两层完整资产；只接受已核 inner 清单里的 `service` 或 `daemon`，均固定已核的 Native build 与 outer digest，当前候选还核对实际 Electron Node 身份。共享 Daemon 沿同一 assembler 独立持两 root SH，启动 CLI 退出不释放其使用权，实际资源确认关闭后才释放。[校验正反例](test/isolated/native-runtime-assets.test.ts)核两种服务入口及 CLI/错误 runtime/build/proof 拒绝；[实际安装 stdin](../../tests/isolated/unified-agent/native-stdin.test.ts)核 source-free Native Daemon、真实 pipe 问题及 stop/status absent 后卸载。当前证据限本机 macOS arm64，不覆盖 Daemon 冷重启、其他平台或正式发布者身份。
 
 6 项定向测试包含真实独立 discovery 文件及 4 项 paired Service/SQLite/本机 compatible 端点场景：权限 barrier 中指令变化阻止旧文件写入并触发新的实际 Model 决策；Skill 正文/资源按需进入来源且不执行脚本；依赖与未知 Tool 选择局部失败；禁用 File Tool 只影响下一 Run，已准入等待 Run 保持原 binding 和快照。既有配置/vault 测试仍属于 owner 验证。

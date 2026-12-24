@@ -349,7 +349,7 @@ export function parseTerminalBundleManifest(
   if (!desktop) entries = terminalBundleEntries(value.target.platform, electron);
   else if (
     electron &&
-    ((value.target.platform === 'darwin' && value.target.arch === 'arm64') ||
+    (value.target.platform === 'darwin' ||
       (value.target.platform === 'win32' && value.target.arch === 'x64'))
   )
     entries = Object.freeze({

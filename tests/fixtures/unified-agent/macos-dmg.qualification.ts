@@ -131,8 +131,8 @@ function prepareEvidence(requested: string) {
 }
 
 async function runQualification(args: string[]) {
-  if (process.platform !== 'darwin' || process.arch !== 'arm64')
-    throw Error('macos_dmg_qualification_requires_arm64_mac');
+  if (process.platform !== 'darwin' || !['arm64', 'x64'].includes(process.arch))
+    throw Error('macos_dmg_qualification_target_unsupported');
   const inputs = argumentsFrom(args);
   const previous = realpathSync(inputs.previous),
     current = realpathSync(inputs.current);
@@ -284,7 +284,7 @@ async function runQualification(args: string[]) {
   function installedCandidate(phase: InstallPhase) {
     assert(lstatSync(executable).isFile());
     const bundle = verifyNativeRuntimeBundle(native);
-    assert.deepEqual(bundle.manifest.target, { platform: 'darwin', arch: 'arm64' });
+    assert.deepEqual(bundle.manifest.target, { platform: 'darwin', arch: process.arch });
     const entries = bundle.terminal.manifest.entries;
     if (phase !== 'previous') {
       checkDesktopPayload(app);

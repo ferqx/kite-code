@@ -37,18 +37,23 @@ export function isMachO(path: string, size: number) {
 
 export const launcherDeploymentTarget = '13.5';
 
-/** Check the supported minimum against the arm64 load commands of its actual payload. */
+/** Check the supported minimum against the target architecture load commands of its actual payload. */
 export function macosMinimumSystemVersion(
   root: string,
   files: readonly { path: string; size: number }[],
+  arch: 'arm64' | 'x64' = process.arch === 'x64' ? 'x64' : 'arm64',
 ) {
   const numeric = new Intl.Collator('en', { numeric: true });
   for (const file of files) {
     const path = join(root, file.path);
     if (!isMachO(path, file.size)) continue;
-    const build = execFileSync('/usr/bin/xcrun', ['vtool', '-arch', 'arm64', '-show-build', path], {
-      encoding: 'utf8',
-    });
+    const build = execFileSync(
+      '/usr/bin/xcrun',
+      ['vtool', '-arch', arch === 'x64' ? 'x86_64' : 'arm64', '-show-build', path],
+      {
+        encoding: 'utf8',
+      },
+    );
     const version =
       /^\s*platform MACOS\s*\n\s*minos (\d+\.\d+(?:\.\d+)?)\s*$/mu.exec(build)?.[1] ??
       /^\s*cmd LC_VERSION_MIN_MACOSX\s*\n\s*cmdsize \d+\s*\n\s*version (\d+\.\d+(?:\.\d+)?)\s*$/mu.exec(

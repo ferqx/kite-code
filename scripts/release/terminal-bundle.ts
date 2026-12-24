@@ -368,16 +368,18 @@ export async function buildTerminalBundle(
   input: BuildTerminalBundleInput & { desktopOnly?: true },
 ): Promise<VerifiedTerminalRuntimeBundle<EmbeddedRuntimeManifest>> {
   const desktop = input.desktopOnly === true;
-  const macosArm64 = process.platform === 'darwin' && process.arch === 'arm64';
+  const macos = process.platform === 'darwin' && ['arm64', 'x64'].includes(process.arch);
   const windowsX64 = process.platform === 'win32' && process.arch === 'x64';
   if (
     desktop &&
-    ((!windowsX64 && !macosArm64) ||
+    ((!windowsX64 && !macos) ||
+      (macos && process.arch === 'x64' && !input.electronDist) ||
       input.processHostFixture !== undefined ||
       input.sqliteLibrary !== undefined)
   )
     error('desktop_runtime_inputs_invalid');
-  if (input.macosSigning && !macosArm64) error('macos_signing_requires_macos_arm64');
+  if (input.macosSigning && (!macos || process.arch !== 'arm64'))
+    error('macos_signing_requires_macos_arm64');
   const repository = realpathSync(input.repositoryRoot ?? resolve(import.meta.dir, '../..'));
   if (
     input.processHostFixture !== undefined &&
@@ -447,7 +449,7 @@ export async function buildTerminalBundle(
     const entries = desktop
       ? electronRuntime
         ? ({ runtime: electronPath, service: macosDesktopRuntimeEntries.service } as const)
-        : macosArm64
+        : macos
           ? macosDesktopRuntimeEntries
           : windowsDesktopRuntimeEntries
       : terminalBundleEntries(process.platform, !!electronRuntime);

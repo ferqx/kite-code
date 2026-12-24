@@ -36,7 +36,7 @@ const help = `Unified Agent release tooling
 Default product: terminal. Build destinations: dist/unified-terminal and dist/unified-native.
 Archive compression: .tar.zst for Zstandard or .tar.gz for gzip.
 Native build additionally accepts --terminal <verified-terminal> and --electron <installed-dist>.
-Native defaults to the desktop runtime on macOS arm64. --terminal selects a complete Terminal.
+Native defaults to the desktop runtime on macOS arm64/x64. --terminal selects a complete Terminal.
 New Windows builds require the Electron Node frontdoor to be qualified.
 Verify additionally accepts --source-commit <40-hex-commit> and --clean-source true.
 Native register-cli --prefix <desktop> --cli-prefix <terminal>; unregister-cli --prefix <desktop>.

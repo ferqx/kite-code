@@ -33,7 +33,7 @@ const help = `Native candidate tooling (native platform only)
   rollback|uninstall --prefix <managed-directory>
   register-cli --prefix <desktop> --cli-prefix <terminal>
   unregister-cli --prefix <desktop>
-Default output: dist/unified-native. macOS arm64 and Windows x64 build the desktop runtime by default.
+Default output: dist/unified-native. macOS arm64/x64 and Windows x64 build the desktop runtime by default.
 Use --terminal to embed a complete Terminal. Other targets retain dist/unified-terminal as the default input.
 The default Electron input is the installed Electron dist.
 Archive compression: .tar.zst for Zstandard or .tar.gz for gzip.
@@ -70,7 +70,7 @@ export async function runNativeRelease(
     case 'build': {
       const windows = process.platform === 'win32' && process.arch === 'x64';
       const desktopSupported =
-        windows || (process.platform === 'darwin' && process.arch === 'arm64');
+        windows || (process.platform === 'darwin' && ['arm64', 'x64'].includes(process.arch));
       if (
         values['desktop-only'] !== undefined &&
         (values['desktop-only'] !== 'true' || !desktopSupported || values.terminal !== undefined)
@@ -175,7 +175,9 @@ export async function runNativeRelease(
             stderr: 'pipe',
           },
         );
-        const timeout = setTimeout(() => child.kill('SIGKILL'), 10000);
+        // The first launch of a new Intel copy can trigger Rosetta translation.
+        const startupMs = process.platform === 'darwin' && process.arch === 'x64' ? 60_000 : 10_000;
+        const timeout = setTimeout(() => child.kill('SIGKILL'), startupMs);
         try {
           const [code, version, stderr] = await Promise.all([
             child.exited,

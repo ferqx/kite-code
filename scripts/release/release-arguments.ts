@@ -75,7 +75,7 @@ export function sourceCandidateBuildHint(code: string): string {
     return 'Build the local Terminal candidate first: npm run release:build\nFor CLI/TUI development: npm run build, then npm run cli:dev or npm run tui:dev\n';
   if (code === 'native_bundle_unavailable') {
     const standalone =
-      (process.platform === 'darwin' && process.arch === 'arm64') ||
+      (process.platform === 'darwin' && ['arm64', 'x64'].includes(process.arch)) ||
       (process.platform === 'win32' && process.arch === 'x64');
     const prerequisite = standalone ? '' : 'npm run release:build, then ';
     return `Build the local Native candidate first: ${prerequisite}npm run release:build -- --product native\nFor Desktop development: npm run build, then npm run desktop:dev\n`;

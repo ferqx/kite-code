@@ -43,7 +43,7 @@ test.skipIf(process.platform !== 'darwin')(
   () => {
     const root = mkdtempSync(join(tmpdir(), 'kite-dmg-target-'));
     try {
-      const compile = (target: string) => {
+      const compile = (target: string, arch: 'arm64' | 'x64') => {
         const path = target + '.dylib';
         const output = join(root, path);
         execFileSync(
@@ -53,7 +53,7 @@ test.skipIf(process.platform !== 'darwin')(
             'macosx',
             'clang',
             '-arch',
-            'arm64',
+            arch === 'x64' ? 'x86_64' : 'arm64',
             '-dynamiclib',
             '-mmacosx-version-min=' + target,
             '-x',
@@ -66,16 +66,22 @@ test.skipIf(process.platform !== 'darwin')(
         );
         return { path, size: readFileSync(output).length };
       };
-      const compatible = [compile('13.0'), compile('13.5')];
-      expect(macosMinimumSystemVersion(root, compatible)).toBe('13.5');
-      const newer = compile('13.5.1');
-      expect(() => macosMinimumSystemVersion(root, [...compatible, newer])).toThrow(
-        'macos_dmg_deployment_target_exceeded:13.5.1.dylib:13.5.1',
-      );
+      for (const arch of ['arm64', 'x64'] as const) {
+        const compatible = [compile('13.0', arch), compile('13.5', arch)];
+        expect(macosMinimumSystemVersion(root, compatible, arch)).toBe('13.5');
+        const newer = compile('13.5.1', arch);
+        expect(() => macosMinimumSystemVersion(root, [...compatible, newer], arch)).toThrow(
+          'macos_dmg_deployment_target_exceeded:13.5.1.dylib:13.5.1',
+        );
+        expect(() =>
+          macosMinimumSystemVersion(root, compatible, arch === 'x64' ? 'arm64' : 'x64'),
+        ).toThrow();
+      }
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   },
+  60_000,
 );
 
 test('macOS DMG requires all renderer entries and their local scripts and styles', () => {

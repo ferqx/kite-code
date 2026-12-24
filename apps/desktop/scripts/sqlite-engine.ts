@@ -65,6 +65,8 @@ export async function probeNativeSqliteEngine(
       return code;
     });
     let forced = false;
+    // Rosetta may spend over 15 seconds translating a freshly copied Electron.
+    const timeoutMs = process.platform === 'darwin' && process.arch === 'x64' ? 60_000 : 15_000;
     const deadline = new Promise<never>((_, reject) => {
       timeout = setTimeout(() => {
         forced = true;
@@ -74,7 +76,7 @@ export async function probeNativeSqliteEngine(
           signalErrors.push(error);
         }
         reject(Error('native_sqlite_probe_failed'));
-      }, 15_000);
+      }, timeoutMs);
     });
     const [code, stdout, stderr] = await Promise.race([
       Promise.all([exited, new Response(child.stdout).text(), new Response(child.stderr).text()]),
