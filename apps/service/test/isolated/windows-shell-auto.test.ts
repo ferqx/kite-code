@@ -5,7 +5,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
-  unlinkSync,
+  renameSync,
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
@@ -299,8 +299,12 @@ for (const backend of ['powershell', 'git-bash'] as const) {
         privateDirectory(version);
         const selected = 'shared/v1/运行时 data.txt';
         createPrivateText(join(data, 'route'), selected);
-        for (let n = 0; n < 144; n++) createPrivateText(join(version, 'data-' + n), 'unused');
+        // Construct all inputs before starting the Run. The tree is only part of the
+        // workspace for the command under test. Move it intact on the same volume.
+        for (let n = 0; n < 2304; n++) createPrivateText(join(version, 'data-' + n), 'unused');
         createPrivateText(join(data, selected), 'selected');
+        const parked = join(root, 'fixture-assets');
+        renameSync(data, parked);
         const library = join(bin, 'selected.dll');
         createPrivateText(
           library,
@@ -395,16 +399,15 @@ for (const backend of ['powershell', 'git-bash'] as const) {
             const command = commands[index++];
             if (command !== undefined) {
               if (command === projectCommand) {
-                // Populate the granted dependency tree only for this command.
-                for (let n = 144; n < 2304; n++)
-                  createPrivateText(join(version, 'data-' + n), 'unused');
+                renameSync(parked, data);
                 expect(readdirSync(version)).toHaveLength(2305);
                 beforeWorker = workspaceSecurity();
               }
               if (commands[index - 2] === projectCommand) {
                 afterWorker = workspaceSecurity();
                 expect(readdirSync(version)).toHaveLength(2305);
-                for (let n = 144; n < 2304; n++) unlinkSync(join(version, 'data-' + n));
+                defaultWindowsPathSecurity()!.verifyFile(join(version, 'data-2303'));
+                renameSync(data, parked);
               }
               if (command === local && commands[index - 2] === local) {
                 verifyPrivateView();
@@ -538,9 +541,13 @@ for (const backend of ['powershell', 'git-bash'] as const) {
             },
           });
           const deadline = Date.now() + 95000;
+          let runId: string | undefined;
           while (Date.now() < deadline) {
-            const start = await store.getCommand('start');
-            if (start?.status === 'rejected') throw Error(JSON.stringify(start.receipt));
+            if (!runId) {
+              const start = await store.getCommand('start');
+              if (start?.status === 'rejected') throw Error(JSON.stringify(start.receipt));
+              if (start?.status === 'applied') runId = (start.receipt as { runId: string }).runId;
+            }
             for (const card of (
               await store.listInteractions({ expectedStoreId, sessionId, state: 'pending' })
             ).interactions) {
@@ -585,10 +592,16 @@ for (const backend of ['powershell', 'git-bash'] as const) {
                     : { kind: 'approval', decision: 'deny' },
               });
             }
-            if ((await store.getView(sessionId)).runs.some((run) => !run.isActive)) break;
-            await Bun.sleep(10);
+            if (runId && (await store.getRun(runId))?.isActive === false) break;
+            await Bun.sleep(50);
           }
-          expect((await store.getView(sessionId)).runs.every((run) => !run.isActive)).toBeTrue();
+          const completed = (await store.getView(sessionId)).runs;
+          expect(completed.length).toBeGreaterThan(0);
+          expect(
+            completed.every((run) => !run.isActive),
+            backend + ' commands issued ' + index + ' approvals ' + answers.size,
+          ).toBeTrue();
+          renameSync(parked, data);
           const observations = (await store.listExecutions(sessionId)).filter(
             (e) => e.definitionId === 'shell.command',
           );

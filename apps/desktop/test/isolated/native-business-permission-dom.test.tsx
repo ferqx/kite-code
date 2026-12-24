@@ -245,9 +245,9 @@ test('plan review hides permissions while ordinary questions retain their scoped
     const editor = document.querySelector('[aria-label="当前会话私有草稿"]');
     expect(editor).not.toBeNull();
     for (const [next, label] of [
-      ['auto', '自动审核'],
+      ['auto', '自动执行'],
       ['full', '完全访问'],
-      ['auto', '自动审核'],
+      ['auto', '自动执行'],
       ['accept_edits', '工作区内修改'],
       ['full', '完全访问'],
       ['accept_edits', '工作区内修改'],
@@ -283,7 +283,7 @@ test('plan review hides permissions while ordinary questions retain their scoped
 
     expect(document.querySelector('[aria-label="当前会话私有草稿"]')).not.toBeNull();
     expect(document.querySelector('[data-permission-trigger]')).not.toBeNull();
-    await choose('自动审核');
+    await choose('自动执行');
     await settle();
     expect(state().selection!.permissions!.mode.mode).toBe('auto');
     expect(answers).toBe(0);
@@ -314,5 +314,72 @@ test('plan review hides permissions while ordinary questions retain their scoped
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);
       else Reflect.deleteProperty(globalThis, key);
     }
+  }
+});
+
+test('Windows desktop re-reads the current session after opt-in and foreground service changes', async () => {
+  const { fixture } = await import('./native-session-shell-dom.fixture');
+  const f = fixture({ active: false }, false, undefined, true);
+  let status = 'offer',
+    enables = 0,
+    refreshes = 0;
+  const request = f.bridge.request.bind(f.bridge);
+  f.bridge.request = async (input) => {
+    if (
+      input.method === 'settings.general.sandbox.read' ||
+      input.method === 'settings.general.sandbox.enable'
+    ) {
+      if (input.method === 'settings.general.sandbox.enable') {
+        status = 'ready';
+        enables++;
+      }
+      return { kind: 'settings.general.sandbox', status: status as 'ready' | 'offer' | 'hidden' };
+    }
+    if (input.method === 'permission.refresh') refreshes++;
+    const result = await request(
+      input.method === 'permission.refresh'
+        ? { method: 'state', generation: input.generation }
+        : input,
+    );
+    if (
+      status !== 'ready' &&
+      result &&
+      'selection' in result &&
+      result.selection?.permissions?.mode.mode === 'auto'
+    ) {
+      const copy = structuredClone(result);
+      copy.selection!.permissions!.mode.mode = 'accept_edits';
+      return copy;
+    }
+    return result;
+  };
+  const label = () => f.query('[data-permission-trigger]').textContent;
+  const foreground = () =>
+    act(async () => {
+      window.dispatchEvent(new f.dom.window.Event('focus'));
+    });
+  try {
+    await f.render();
+    expect(label()).toBe('请求批准');
+    expect(enables).toBe(0);
+    const enable = [...f.host.querySelectorAll('button')].find(
+      (item) => item.textContent === '启用沙箱',
+    )!;
+    await act(async () => enable.click());
+    await f.until(() => label() === '自动执行');
+    expect(refreshes).toBe(1);
+    status = 'hidden';
+    await foreground();
+    await f.until(() => label() === '请求批准');
+    await f.click('b');
+    await f.ready('b');
+    expect(label()).toBe('完全访问');
+    status = 'ready';
+    await foreground();
+    expect(label()).toBe('完全访问');
+    expect(enables).toBe(1);
+    expect(f.requests.filter((r) => r.method === 'permission.mode')).toHaveLength(0);
+  } finally {
+    await f.close();
   }
 });

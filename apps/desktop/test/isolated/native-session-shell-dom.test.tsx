@@ -230,8 +230,8 @@ test('a cold session starts its saved draft read while model preparation is stil
   }
 });
 
-test('a cached Session restores its own model, permission and draft before Main confirms while reads and writes remain revoked', async () => {
-  const f = fixture();
+test('a completed cached Session restores its own model, permission and draft before Main confirms while reads and writes remain revoked', async () => {
+  const f = fixture({ active: false });
   try {
     await f.render();
     await f.click('b');
@@ -246,7 +246,7 @@ test('a cached Session restores its own model, permission and draft before Main 
       action = f.query<HTMLButtonElement>('.composer-actions button'),
       environment = f.query('.environment-information'),
       stop = f.query<HTMLButtonElement>('.background-execution-stop');
-    expect(permission.textContent).toBe('自动审核');
+    expect(permission.textContent).toBe('自动执行');
     expect(stop.disabled).toBe(false);
     const reads = f.requests.filter((request) => request.method === 'input.models.read').length;
     f.hold();
@@ -647,7 +647,7 @@ test('routine recalibration retains the approval mode, while an actual permissio
     await f.until(() => f.query('.composer').dataset.sessionLoading === 'true');
     expect(permission.disabled).toBe(false);
     expect(f.query('[data-permission-trigger]')).toBe(permission);
-    expect(permission.textContent).toBe('自动审核');
+    expect(permission.textContent).toBe('自动执行');
     expect(f.query('.composer').dataset.sessionLoading).toBe('true');
     await act(async () => {
       permission.dispatchEvent(
@@ -682,7 +682,7 @@ test('routine recalibration retains the approval mode, while an actual permissio
     expect(unconfirmedPermission.querySelector('[data-slot="spinner"]')).toBeNull();
     await f.fail(false);
     await f.ready('a');
-    expect(f.query('[data-permission-trigger]').textContent).toBe('自动审核');
+    expect(f.query('[data-permission-trigger]').textContent).toBe('自动执行');
   } finally {
     await f.close();
   }
@@ -704,8 +704,15 @@ test('a normally disabled empty send stays dim, and a running empty draft keeps 
       await f.click('b');
       await f.until(() => f.pending('selection') > 0);
       expect(f.query('.composer-actions button')).toBe(action);
-      expect(action.disabled).toBe(true);
-      expect(action.dataset.readGated).toBe(active ? 'true' : undefined);
+      if (active) {
+        // Until the active tail is revalidated the whole previous frame remains inert.
+        expect(action.closest('.client-content-frame[inert]')).not.toBeNull();
+        expect(f.query('[data-permission-trigger]').closest('[inert]')).not.toBeNull();
+        expect(f.query('[data-permission-trigger]').textContent).toBe('自动执行');
+      } else {
+        expect(action.disabled).toBe(true);
+        expect(action.dataset.readGated).toBeUndefined();
+      }
       await f.release('selection');
       await f.until(() => f.pending('models') > 0);
       await f.release('models');
@@ -716,6 +723,8 @@ test('a normally disabled empty send stays dim, and a running empty draft keeps 
       expect(f.requests.filter((request) => businessMethods.has(request.method))).toHaveLength(0);
       await f.resume();
       await f.ready('b');
+      expect(f.query('[data-permission-trigger]').textContent).toBe('完全访问');
+      expect(f.query('[data-permission-trigger]').closest('[inert]')).toBeNull();
     } finally {
       await f.close();
     }
@@ -777,7 +786,7 @@ test('scheduled returns prepare cold frames and restore coherent cached frames i
       else expect(f.query('[data-presentation-pending]') === null).toBe(true);
       if (id === 'a') {
         expect(f.query('[data-model-trigger]').textContent).toContain('Model A');
-        expect(f.query('[data-permission-trigger]').textContent).toBe('自动审核');
+        expect(f.query('[data-permission-trigger]').textContent).toBe('自动执行');
         expect(promptValue(f.query('.composer [role="textbox"]'))).toBe(
           'Preserved session A draft',
         );
@@ -796,7 +805,7 @@ test('scheduled returns prepare cold frames and restore coherent cached frames i
       expect(reads()).toBe(before + 1);
       expect(f.query('[data-model-trigger]').textContent).toContain(`Model ${id.toUpperCase()}`);
       expect(f.query('[data-permission-trigger]').textContent).toContain(
-        id === 'a' ? '自动审核' : '完全访问',
+        id === 'a' ? '自动执行' : '完全访问',
       );
       expect(promptValue(f.query('.composer [role="textbox"]'))).toBe(
         id === 'a' ? 'Preserved session A draft' : 'Draft B',
