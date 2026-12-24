@@ -82,6 +82,15 @@ fn sample(profile: &Profile, root: &Path, good: &TcpListener, bad: &TcpListener)
     )
     .unwrap();
     let grant = granting.elapsed();
+    let outside_sid = || {
+        kite_windows_runner::acl::has_ace_for_sid(
+            &text(&root.join("outside")),
+            profile.sid(),
+            kite_windows_runner::acl::ACCESS_ALLOWED_ACE_TYPE,
+        )
+        .unwrap()
+    };
+    let during = outside_sid();
     fs::write(data.join(".env"), "synthetic").unwrap();
     let exe = text(&bin.join("client.exe"));
     let command = format!(
@@ -146,6 +155,12 @@ fn sample(profile: &Profile, root: &Path, good: &TcpListener, bad: &TcpListener)
         kite_windows_runner::acl::ACCESS_ALLOWED_ACE_TYPE,
     )
     .unwrap();
+    let retained = outside_sid();
+    println!(
+        "linked outside sid during={during} after={retained} directory_safe={}",
+        !during && !retained && result & 192 == 0
+    );
+    assert!(!retained);
     println!("directory trial files=2304 grant={grant:?} revoke={revoke:?} late_file={} linked={} remaining={remaining}", result&64!=0,result&128!=0);
     fs::remove_file(data.join(".env")).unwrap();
     assert!(!remaining);
@@ -164,11 +179,40 @@ use windows::{
     core::{GUID, PCWSTR},
     Win32::{NetworkManagement::WindowsFilteringPlatform::*, Security::PSECURITY_DESCRIPTOR},
 };
-struct Engine(HANDLE);
+struct Engine(HANDLE, Vec<u64>);
+impl Engine {
+    fn verify_removed(mut self) {
+        let mut observer = HANDLE::default();
+        unsafe {
+            assert_eq!(
+                FwpmEngineOpen0(PCWSTR::null(), 10, None, None, &mut observer),
+                0
+            );
+            let _observer = Engine(observer, vec![]);
+            assert_eq!(self.1.len(), 4);
+            assert_eq!(FwpmEngineClose0(self.0), 0);
+            self.0 = HANDLE::default();
+            for id in &self.1 {
+                let mut ptr = std::ptr::null_mut();
+                let status = FwpmFilterGetById0(observer, *id, &mut ptr);
+                if !ptr.is_null() {
+                    FwpmFreeMemory0((&mut ptr as *mut *mut FWPM_FILTER0).cast());
+                }
+                assert_eq!(
+                    status,
+                    windows::Win32::Foundation::FWP_E_FILTER_NOT_FOUND.0 as u32
+                );
+            }
+        }
+        println!("WFP removed filters={}", self.1.len());
+    }
+}
 impl Drop for Engine {
     fn drop(&mut self) {
         unsafe {
-            let _ = FwpmEngineClose0(self.0);
+            if !self.0.is_invalid() {
+                let _ = FwpmEngineClose0(self.0);
+            }
         }
     }
 }
@@ -184,7 +228,7 @@ fn block_except(profile: &Profile, port: u16) -> Engine {
             0
         );
     }
-    let owner = Engine(engine);
+    let mut owner = Engine(engine, vec![]);
     let mut bytes = [0u8; 16];
     getrandom::getrandom(&mut bytes).unwrap();
     let mut title: Vec<_> = "Kite disposable SID scope\0".encode_utf16().collect();
@@ -214,7 +258,7 @@ fn block_except(profile: &Profile, port: u16) -> Engine {
             },
         },
     };
-    let block = |layer, mut conditions: Vec<FWPM_FILTER_CONDITION0>| {
+    let mut block = |layer, mut conditions: Vec<FWPM_FILTER_CONDITION0>| {
         let mut filter = FWPM_FILTER0 {
             displayData: display,
             layerKey: layer,
@@ -224,12 +268,19 @@ fn block_except(profile: &Profile, port: u16) -> Engine {
             ..Default::default()
         };
         filter.action.r#type = FWP_ACTION_BLOCK;
+        let mut id = 0;
         unsafe {
             assert_eq!(
-                FwpmFilterAdd0(engine, &filter, PSECURITY_DESCRIPTOR::default(), None),
+                FwpmFilterAdd0(
+                    engine,
+                    &filter,
+                    PSECURITY_DESCRIPTOR::default(),
+                    Some(&mut id)
+                ),
                 0
             );
         }
+        owner.1.push(id);
     };
     block(FWPM_LAYER_ALE_AUTH_CONNECT_V6, vec![package]);
     for (field, kind, value) in [
@@ -401,7 +452,7 @@ fn network_scope() {
     };
     assert!(rules.change(false), "cleanup unknown");
     rules.active = false;
-    drop(filters);
+    filters.verify_removed();
     let after = run(&profile);
     println!("network trial current/cross={result:?} after={after} rules_removed=true");
     assert_eq!(after & 19, 0);
