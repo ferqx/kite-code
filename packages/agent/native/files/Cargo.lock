@@ -264,6 +264,7 @@ dependencies = [
  "kite-process-policy",
  "kite-windows-runner",
  "libc",
+ "serde_json",
  "windows",
 ]
 

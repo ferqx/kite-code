@@ -14,16 +14,17 @@ const source = new URL('../../../src/jobs/windows-git-bash.ts', import.meta.url)
 // Only the fixture module bypasses the Windows entry guard on POSIX. File locks,
 // filesystem I/O and both independent processes still use their actual OS backend.
 const text = original.readFileSync(source, 'utf8');
-if (!text.includes("process.platform !== 'win32'")) throw Error('fixture_guard_missing');
+if (!text.includes("process.platform !== 'win32' || process.arch !== 'x64'"))
+  throw Error('fixture_guard_missing');
 const modulePath = join(root, `${role}.ts`);
 original.writeFileSync(
   modulePath,
   text
-    .replace("process.platform !== 'win32'", 'false')
+    .replace("process.platform !== 'win32' || process.arch !== 'x64'", 'false')
     .replaceAll("'../platform/", `'${new URL('../../../src/platform/', import.meta.url).href}`)
     .replace(
-      "'./launch-identity'",
-      JSON.stringify(new URL('../../../src/jobs/launch-identity.ts', import.meta.url).href),
+      /from '(\.\/[\w-]+)'/g,
+      (_, path) => 'from ' + JSON.stringify(new URL(path + '.ts', source).href),
     ),
 );
 let busy = false;
@@ -89,12 +90,16 @@ mock.module('node:fs', () => ({
     original.writeFileSync(args[0], args[1]);
   },
 }));
-Bun.which = () => join(root, 'git/cmd/git.exe');
 try {
   const { stageWindowsGitBash, captureWindowsGitBashRuntime } = await import(
     pathToFileURL(modulePath).href
   );
-  const prepare = () => stageWindowsGitBash(join(root, 'state'), join(root, 'ktipc.dll'));
+  const prepare = () =>
+    stageWindowsGitBash(
+      join(root, 'state'),
+      join(root, 'ktipc.dll'),
+      original.realpathSync.native(join(root, 'git/usr/bin/bash.exe')),
+    );
   const first = prepare();
   let second: ReturnType<typeof prepare> | undefined;
   if (failure === 'same-process') {

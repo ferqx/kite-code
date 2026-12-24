@@ -225,6 +225,13 @@ impl<'a> StrictAppContainerAclLease<'a> {
 
     /// Data-only hosts transfer inputs and results via pipes. Never grant
     /// deletion, ACL modification or writes on any host directory.
+    pub fn private_runtime(
+        profile: &'a TransientStrictAppContainerProfile,
+        path: &str,
+    ) -> Result<Self, String> {
+        Self::grant(profile, [(path, GENERIC_READ | GENERIC_EXECUTE)])
+    }
+
     pub fn readonly(
         profile: &'a TransientStrictAppContainerProfile,
         roots: [&str; 3],

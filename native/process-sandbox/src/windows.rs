@@ -109,6 +109,16 @@ pub(super) fn launch(
     } else {
         None
     };
+    // Only per-invocation copies of the runtime receive an execute grant.
+    let mut runtime_lease = if matches!(access, Access::Private(_)) && exe.ends_with("bash.exe") {
+        let bin = exe.parent().ok_or("missing_runtime")?;
+        Some(StrictAppContainerAclLease::private_runtime(
+            &profile,
+            path(bin)?,
+        )?)
+    } else {
+        None
+    };
     let mut lease = None;
     let mut direct = None;
     let mut proxy = None;
@@ -278,6 +288,10 @@ pub(super) fn launch(
     if let Some(mut l) = direct.take() {
         l.finish()?;
     }
+    if let Some(mut runtime) = runtime_lease.take() {
+        runtime.finish()?;
+    }
+    drop(runtime_lease);
     drop(lease);
     drop(direct);
     if let Some(mut l) = volume_lease.take() {
