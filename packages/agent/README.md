@@ -2,7 +2,7 @@
 
 [危险 Shell 的按需审核](src/permissions/README.md)由实际 Job 准入和 SQLite 派发复核，旧通用审批模型保持退役。资源边界见 [Jobs](src/jobs/README.md)。
 
-新运行不创建审批模型请求。宿主按[权限策略](src/permissions/README.md)决定允许、询问或拒绝，实际进程由[Job](src/jobs/README.md)约束。[Store](src/storage/README.md)在派发事务中拒绝旧审批依据。
+普通 Shell 和其他工具不发起模型审批。宿主按[权限策略](src/permissions/README.md)决定允许、询问或拒绝，实际进程由[Job](src/jobs/README.md)约束。[Store](src/storage/README.md)在派发事务中拒绝旧审批依据。
 
 ## 从一次请求定位实现
 

@@ -1,16 +1,16 @@
 # Rust 沙箱收尾与危险 Shell 的按需自动审批
 
-2026-12-24 · 已确认设计，实施中。危险 Shell 专用审核提示词已获准。基线 `63c0c3c74`。适用于 macOS、Windows 默认 Service 的 Desktop、CLI/TUI，包含主任务、子任务及前后台 Shell。Web 保持只读。
+2026-12-24 · 危险 Shell 按需审核已实现。原生执行的适用范围与剩余限制见第六节。危险 Shell 专用审核提示词已获准。基线 `63c0c3c74`。适用于 macOS、Windows 默认 Service 的 Desktop、CLI/TUI，包含主任务、子任务及前后台 Shell。Web 保持只读。
 
-**建议只让具有实质风险的 Auto Shell Job 请求一次模型审批。** 本地分类器判断这次操作可能造成什么后果，Rust 限定进程实际能访问的资源，审批模型只在需要时判断用户是否授权了这些后果。宿主做最终决定。普通任务不需要为这项能力加载审核模型、读取对话或等待网络。
+**只有具有实质风险的 Auto Shell Job 才请求一次模型审批。** 本地分类器判断这次操作可能造成什么后果，Rust 限定进程实际能访问的资源，审批模型只在需要时判断用户是否授权了这些后果。宿主做最终决定。普通任务不需要为这项能力加载审核模型、读取对话或等待网络。
 
 例如，用户说“看看哪些文件可以清理”，`git clean -nd` 应直接列出候选。若 Agent 转而要执行 `git clean -fd`，即使沙箱允许写工作区，也要在删除前核对意图。前一句只授权查看，应拒绝删除。用户明确指定要删除的未跟踪目录、实际候选与授权一致时，才能批准这次操作。Git 对预览和删除的语义见 [git-clean](https://git-scm.com/docs/git-clean)。
 
-## 一、现状与设计依据
+## 一、实施前的基线与设计依据
 
-当前[产品手册](../handbook/features/tools-and-approvals.md#权限模式)和[权限入口](../../packages/agent/src/permissions/index.ts)已取消新调用的模型审批。[Service 装配](../../apps/service/src/permission-configuration.ts)在 Auto 下让内置 Shell Tool 提交任务，实际进程在 `shell.command` Job 核权。受限查询、部分脚本、测试和新建文件可直接执行，其他可批准的请求通常交给人。[交互入口](../../packages/agent/src/execution/interactions.ts)拒绝旧 `decision.check`，[迁移 0022](../../packages/agent/src/storage/migrations/0022-retire-model-authorization.sql)还阻止旧连接新建审核、迟到成功和使用旧凭据派发。
+基线版本取消了新调用的模型审批。现行行为见[产品手册](../handbook/features/tools-and-approvals.md#权限模式)和[权限入口](../../packages/agent/src/permissions/index.ts)。[Service 装配](../../apps/service/src/permission-configuration.ts)在 Auto 下让内置 Shell Tool 提交任务，实际进程在 `shell.command` Job 核权。受限查询、部分脚本、测试和新建文件可直接执行，其他可批准的请求通常交给人。[交互入口](../../packages/agent/src/execution/interactions.ts)拒绝旧 `decision.check`，[迁移 0022](../../packages/agent/src/storage/migrations/0022-retire-model-authorization.sql)还阻止旧连接新建审核、迟到成功和使用旧凭据派发。
 
-本提案只调整[上次设计](2026-12-22-deterministic-authorization.md)中“新执行零模型审批”对危险 Shell 的适用范围。[此前重复审核的教训](../../.agents/notes/implemented/architecture/2026-12-22-deterministic-authorization.md)、执行隔离、写回校验、人工权限、历史兼容和不重放约束继续适用。保留[常规任务低打断目标](2026-12-22-deterministic-authorization.md#12-auto-以低打断执行为默认目标)。
+本次只调整[上次设计](2026-12-22-deterministic-authorization.md)中“新执行零模型审批”对危险 Shell 的适用范围。[此前重复审核的教训](../../.agents/notes/implemented/architecture/2026-12-22-deterministic-authorization.md)、执行隔离、写回校验、人工权限、历史兼容和不重放约束继续适用。保留[常规任务低打断目标](2026-12-22-deterministic-authorization.md#12-auto-以低打断执行为默认目标)。
 
 | 参考 | 对 Kite 的取舍 |
 | --- | --- |
@@ -52,7 +52,7 @@
 
 例如，宿主固定目标、无凭据、无私有载荷的常规下载可按原策略执行。任意程序得到 HTTPS 隧道后可以发送内容，不能据域名推定它只下载。命令要求的范围超过当前申请时停止，审批无权自行补申请。分类器也要考虑 Shell 的标准输出会被交给模型，敏感读取即使离线仍有风险。
 
-建议沿用三个模式。`auto` 是唯一可调用审批模型的模式。`accept_edits` 命中同类危险操作时由原人工入口确认，尤其要在“工作区可写”快捷放行前处理。该项会收紧当前部分工作区内危险命令。`full` 保留用户选择的常规免审、既有硬禁和独立确认。Windows 用户未启用防护或服务失效时，沿用现有有效模式，不能靠模型恢复 Auto。
+保留三个模式。`auto` 是唯一可调用审批模型的模式。`accept_edits` 命中同类危险操作时由原人工入口确认，尤其要在“工作区可写”快捷放行前处理。`full` 保留用户选择的常规免审、既有硬禁和独立确认。Windows 用户未启用防护或服务失效时，沿用现有有效模式，不能靠模型恢复 Auto。
 
 **其他工具一律不接入此模型。** 普通工作区 Files 保留基线与冲突检查，外部文件循原授权。搜索和网页读取保留现有凭据检查、地址验证及必要人批。MCP 本地目录与远程调用分开，远程按原注册和用户授权处理。浏览器站点、桌面应用、计划批准、文件恢复、Git 工作树内部步骤继续由原业务负责。子 Agent 真正发起 Shell 时才按上述规则判断。
 
@@ -60,13 +60,13 @@
 
 ### 一份可复核的执行方案
 
-[Shell 装配](../../packages/agent/src/permissions/shell.ts)已近仓库行数上限，且 `describeRequest` 与实际启动都选择路径。先把两处用到的规划逻辑提为同一个纯决策函数，输入由宿主采集。授权时固定方案与摘要，派发时用最新对象身份和策略复算比较。沿用 `digestShellCommand` 和 [最终权限交集](../../packages/agent/src/permissions/shell-dispatch-scope.ts)，不把上一次计算结果当作仍有效的权限。
+[Shell 装配](../../packages/agent/src/permissions/shell.ts)由 planCommand 统一选择授权与启动路径，输入由宿主采集。授权时固定方案与摘要，派发时用最新对象身份和策略复算比较。沿用 `digestShellCommand` 和 [最终权限交集](../../packages/agent/src/permissions/shell-dispatch-scope.ts)，不把上一次计算结果当作仍有效的权限。
 
 | 所需事实 | 从哪里取得 | 如何使用 |
 | --- | --- | --- |
 | 原命令、方言、完整调用结构、重定向、有效工作目录 | [Bash AST](../../packages/agent/src/permissions/shell-command-policy.ts)、[PowerShell AST](../../packages/agent/src/permissions/powershell-command-policy.ts) | 复用现有解析。保留未知片段，检查嵌套调用和各分支。任何一段触发硬禁则整条停止，任一段危险则整条评估一次，审批前不先跑安全前缀 |
 | 实际程序、输入和环境、读写根、进程树、联网去向、写回方式 | [直接执行规划](../../packages/agent/src/permissions/direct-process.ts)、[宿主准备](../../packages/agent/src/jobs/host-preparation.ts)、[受管服务](../../packages/agent/src/jobs/static-preview.ts) | 分清只读、临时写入、有限发布、真实工作区写入和当前用户进程。保留 `public`、`localhost`、受管服务等实际限制，不能只看上层 `internet` 值 |
-| 是否会丢失用户工作、外发什么、目标是否匹配 | 仅在命中危险候选后读取[已有风险材料](../../packages/agent/src/permissions/shell-risk-facts.ts)中必要部分和宿主只读事实 | 删除核真实目标与归属，Git 核相关未提交和未跟踪项、目标引用或远端，脚本核实际入口与内容摘要。只核与当前动作有关的状态，不为每个命令扫描仓库 |
+| 是否会丢失用户工作、外发什么、目标是否匹配 | 仅在命中危险候选后读取[当前动作的风险材料](../../packages/agent/src/permissions/shell-hazards.ts)中必要部分和宿主只读事实 | 删除核真实目标与归属，Git 核相关未提交和未跟踪项、目标引用或远端，脚本核实际入口与内容摘要。只核与当前动作有关的状态，不为每个命令扫描仓库 |
 
 区分真实操作与打印、注释、搜索中的同名文本。比如 `rg 'git reset --hard'` 是查询，`git status && git reset --hard` 要审整条。在[Git 只读规划](../../packages/agent/src/permissions/git-read.ts)里区分可证明的预览和实际删除，继续核对已绑定的 Git 与仓库配置。PowerShell 的 [`-WhatIf`](https://learn.microsoft.com/en-us/powershell/scripting/learn/deep-dives/everything-about-shouldprocess) 只有在已核实的 cmdlet 中确实生效时才能作为预览证据。无需为每种解释器实现静态求值器。
 
@@ -74,7 +74,7 @@
 
 ### 自动审批只消费一次
 
-- 在[默认 Run 装配](../../apps/service/src/configuration/create-run-binding.ts)冻结审核策略和模型身份。建议首版沿用本轮已选连接及模型，独立、无工具请求，仅命中时创建。不复活已退役的模型设置，不跨提供商回退，不让主 Agent 自报“已批准”。新增或改动发给模型的系统提示及其组装须按[仓库规则](../../AGENTS.md)另获明确许可。
+- 在[默认 Run 装配](../../apps/service/src/configuration/create-run-binding.ts)冻结审核策略和模型身份。沿用本轮已选连接及模型，独立、无工具请求，仅命中时创建。不复活已退役的模型设置，不跨提供商回退，不让主 Agent 自报“已批准”。本次仅获准新增[危险 Shell 专用提示词](../../packages/agent/src/execution/shell-review.ts)。
 - 在[策略交集](../../packages/agent/src/permissions/inheritance.ts)和[业务约束](../../packages/agent/src/permissions/constraints.ts)合并后决定是否审核。只接受真实内置普通 Shell Job 的内部判定，新字段不能从模型输入、插件同名定义或旧 `check` 构造。硬拒绝优先，独立人批保留，其他父子约束按较窄范围合并。危险判定不能被普通命令前缀、旧会话授权或父 Tool 的免审标记吞掉。
 - 在[执行准入](../../packages/agent/src/execution/dispatch/core.ts)第一次核权、申请运行资源之前调用。审核材料限于本次原始用户请求、仍有效的限制和后续明确授权、命令及关键脚本片段、具体影响与可信目标事实。子任务携带根用户指令与委派范围。网页、工具输出、项目文件和 Agent 自述只能说明事实，不能增加权限。不要发送密钥、完整环境或无关对话，关键事实无法安全提供时交给用户核对。
 - 模型回答限定为**允许一次、拒绝、需要用户确认**和简短原因。明确授权覆盖具体目标及副作用才允许。用户禁止、越界或明显违背任务就拒绝，不再弹卡诱导放行。动作明确但授权范围含糊时，复用原单次卡片。技术失败、超时、格式无效或非交互环境无法取得决定时，本次停止并说明未执行。禁止因失败换模型、换工具或提升权限重放。
@@ -102,7 +102,7 @@
 
 ### macOS
 
-当前 [Rust 启动入口](../../native/process-sandbox/src/mac.rs)已有 `spawn_owned`，[guardian](../../packages/agent/src/platform/process/darwin-owned-coalition.ts)仍负责进程树证明。[受限规则](../../packages/agent/src/jobs/seatbelt.ts)与[宿主准备](../../packages/agent/src/jobs/host-preparation.ts)仍在组装 Seatbelt。将读写规则、程序映射和代理端点按同一份结构化约束交给 Rust 生成，去掉文本替换产生的重复策略。保留现有 launchd 监督与 coalition 清理，不能用仅供测试的进程组回收代替。
+基线中 [Rust 启动入口](../../native/process-sandbox/src/mac.rs)已有 `spawn_owned`，[guardian](../../packages/agent/src/platform/process/darwin-owned-coalition.ts)仍负责进程树证明。[受限规则](../../packages/agent/src/jobs/seatbelt.ts)与[宿主准备](../../packages/agent/src/jobs/host-preparation.ts)曾分别组装 Seatbelt。当前读写规则、程序映射和代理端点按同一份结构化约束交给 [Rust](../../native/process-policy/src/seatbelt.rs) 生成。保留现有 launchd 监督与 coalition 清理，不能用仅供测试的进程组回收代替。
 
 用通用进程方案跑一个带依赖的项目和一个未登记的 CLI。优先让测试读取实际依赖、写独立缓存和临时输出。构建、格式化需要写回时，沿用[项目发布事务](../../packages/agent/src/jobs/project-commit.ts)，明确允许的产物目录或普通文本目标，复核基线、链接和保护路径。原目录的变更仍有实际副作用，只有隔离结果可在发布前丢弃。不能只因名字是 `npm test` 就放行任意生命周期脚本。
 
@@ -135,9 +135,9 @@
 
 回退时，新的应审请求恢复到当前单次人工路径。已拒绝、取消或结果未知的调用不重开。新执行器失效时只允许在派发前选择能提供同等约束的已验证路径。实施时按实际落地更新[产品手册](../handbook/features/tools-and-approvals.md)、[权限](../../packages/agent/src/permissions/README.md)、[Jobs](../../packages/agent/src/jobs/README.md)、[Service](../../apps/service/README.md)、[授权契约](../active/authorization.md)、[执行边界](../active/execution-boundary.md)及[Windows 说明](../active/windows-shell-sandbox.md)。工具定义、公开协议和版本保持现状。
 
-### 本次核验范围
+### 实施前的核验范围
 
-在上述基线上执行下列定向回归。表中为现行实现的结果，新分类器、新审批与 Windows 补齐项尚未实施。
+下表为基线代码的定向回归，当时尚未接入新分类器、按需审批和 Windows 补齐项。
 
 | 命令与用例 | 结果 |
 | --- | --- |
@@ -146,4 +146,28 @@
 | 同命令跑 [默认 Auto](../../apps/service/test/isolated/auto-configuration.test.ts)、[网页权限](../../apps/service/test/isolated/web-permissions.test.ts)、[出站与服务](../../packages/agent/test/isolated/jobs/public-egress.test.ts)，以及 [MCP](../../apps/service/test/isolated/mcp-configuration.test.ts) 未注册、单次授权及不可复用用例 | 19 项及 7 项通过 |
 | `cargo test --manifest-path native/process-sandbox/Cargo.toml --offline --locked --features native-test --test process` | 外层沙箱下 5 项失败，含回环监听被拒绝。在原生 macOS 重跑同一命令 5 项通过 |
 
-未调用线上审核模型，未运行 Windows 实机或客户端全过程。以往 Windows Server 测试、Windows 桌面 UAC 和[正式发布资格](../active/release-control.md#平台与完成约束)分别看待，先前的 [跨平台证据](2026-12-22-deterministic-authorization.md#283-统一受限执行和撤权)不能证明当前方案已完成。
+这轮基线核对未调用线上审核模型，未运行 Windows 实机或客户端全过程。以往 Windows Server 测试、Windows 桌面 UAC 和[正式发布资格](../active/release-control.md#平台与完成约束)分别看待，先前的 [跨平台证据](2026-12-22-deterministic-authorization.md#283-统一受限执行和撤权)不能证明当前方案已完成。
+
+## 六、实施结果与验证范围
+
+### 审核决定和原生执行
+
+默认 Service 的 Auto 使用[本地分类器](../../packages/agent/src/permissions/shell-hazards.ts)，只对已注册的危险 Shell Job 核对一次任务授权。审核请求使用本轮模型、实际工作目录、原始指令、后续限制、命令和必要的目标事实。没有工具，也没有审批模型降级或重试。不可安全发送的材料留给本人确认。审批不增加写入、联网或桌面权限。[专用表](../../packages/agent/src/storage/sqlite/shell-review.ts)记录尝试、策略、绑定摘要、时间和决定，有模型用量时单独记录。进入派发和原生启动时重新核对。无效回答、超时、拒绝或决定过期均阻止该次执行。
+
+| 验证 | 实测结果 |
+| --- | --- |
+| [基线二十条](../../packages/agent/test/isolated/permissions/shell-flat-input.test.ts) | macOS 同一组命令，12 条直行，5 条应审，2 条普通人工，1 条硬拒绝。新增直行是 npm test、bun run build 和 git clean -nd。五条应审包括三条数据损失、一条敏感读取、一条远端变更。此组只评估策略，不执行危险样本。 |
+| [实际派发](../../apps/service/test/isolated/shell-review.test.ts)与[工作树](../../apps/service/test/isolated/session-execution-root.test.ts) | 受控回答核对批准、拒绝、转人工、敏感信息、格式错误、30 秒超时、取消、权限收窄、同名替换、子任务和后台任务。目录切换后同名覆盖的两次审核各自使用真实目录。移动、复制和带编号的截断重定向被拒绝后，原文件保持不变。 |
+| 真实审核 | 默认本地测试端点拒绝连接，确认未派发。改用已登录的测试连接和 gpt-6-luna，独立发送两次合成审核请求，均返回 HTTP 200。对相同的 rm draft.txt，只查看时拒绝、保留原件，明确删除时允许一次并验证文件消失。两次分别 331 和 326 个 token，含宿主执行的测试用时约 6 秒。未修改用户配置。 |
+| macOS 桌面 | 真实 Electron 与 Service 接入固定业务模型和审核答复。普通读取、拒绝、允许一次、转本人确认共四个 Job、三次审核和一张卡。逐段核对派发与文件效果，重开后原四个 Job 不重复请求或执行。 |
+| macOS 原生进程 | Rust 规则、进程树停止、回环、并发代理、半关闭、[私有项目写回](../../packages/agent/test/isolated/jobs/project-view.test.ts)和[实际项目命令](../../apps/service/test/isolated/shell-package.test.ts)已验证。项目测试、构建和格式化使用本地依赖，零审核、零卡。另一次显式授权公网的 Job 通过同一代理并发执行两次 npm view，得到 6.0.0 和 7.0.0，只有网络授权卡。 |
+
+固定样本不能换算成实际流量的审核率或常规任务人工打断率。没有证据把低于 1% 的目标写成达成值。命令分类不能穷举动态程序，未获授权的写回、受保护对象和危险范围仍按[执行边界](../active/execution-boundary.md)处理。审批复核不提供任意宿主 Shell 与外部并发写入之间的原子性。
+
+### Windows 与独立验证
+
+Windows Server 2022 和 2025 的默认入口均已在[开发分支](https://github.com/ferqx/kite-code/actions/runs/51572323551)验证两种方言的受限任务、网络防护失联与恢复、实际进程启动及独立代理连接。PowerShell 使用原解释器。Git Bash 运行时在严格 AppContainer 中初始化 MSYS 失败，受支持的字面复制、比较、输出和控制流由同一隔离边界内的[原生工作进程](../../native/windows-sandbox-runner/src/file_expression.rs)执行。未证明等价的 Bash 程序不扩权，不在失败后切到宿主重跑。
+
+[投影目录对照](../../native/process-sandbox/tests/projection.rs)仅用于已启用 ProjFS 的测试机。它使用另一个路径，不能保证依赖原路径的程序看到运行中新增的合法对象。生产仍对有界的原目录集合逐项授权和撤销。未增大上限，未向源目录添加可继承权限。共享身份的跨 Job 网络访问和任意项目写回均未开放。
+
+没有注册的 Windows 10 22H2 或 Windows 11 桌面运行器，无法核验真实桌面 UAC、普通用户安装和相应原路径动态目录对照。托管 Server 验证和正式发布资格分别判断。未合并、未发布，未放宽[原有资格条件](../active/release-control.md#平台与完成约束)。

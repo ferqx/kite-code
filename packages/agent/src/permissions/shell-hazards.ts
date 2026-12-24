@@ -432,9 +432,10 @@ export async function shellRiskFacts(
   signal.throwIfAborted();
   const data = JSON.stringify(records);
   return {
+    cwd,
     reasons: [...reasons],
     evidence: data.slice(0, 8192),
     incomplete: incomplete || data.length > 8192,
-    fingerprint: hash(JSON.stringify([data, [...reasons], incomplete, objectVersions])),
+    fingerprint: hash(JSON.stringify([cwd, data, [...reasons], incomplete, objectVersions])),
   };
 }

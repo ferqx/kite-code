@@ -2,6 +2,8 @@
 
 2026-12-22 · 基线 01202341d · 已进入实施，最新 Auto 设计和阶段进度见第十二节。范围覆盖 Desktop、CLI/TUI、Service、主子会话、后台任务、恢复和非 Shell 工具。第一至九节的“当前”描述设计基线，“建议”描述目标行为。现行行为见[产品手册](../handbook/features/tools-and-approvals.md)与[授权契约](../active/authorization.md)，长期取舍见[设计记录](../../.agents/notes/implemented/architecture/2026-12-22-deterministic-authorization.md)。
 
+2026-12-24 起，[危险 Shell 按需审核](2026-12-24-rust-sandbox-shell-review.md)局部替代下文的新执行零模型审批决定。其他工具、旧审核退役和原生隔离边界继续适用。
+
 ## 1. 结论和取舍
 
 可以彻底取消权限路径上的模型调用，包括 Shell 风险分类、通用 Auto 判断、视觉辅助审批、模型回退和重启后补审。保留业务模型、确定性权限检查、独立的人工授权和已有的强制拒绝。不要把 Auto 映射成 Full，也不直接复用 accept_edits。

@@ -30,6 +30,7 @@ for (const answer of ['reject', 'approve_once', 'ask_user'] as const) {
         expect(f.a.reviews[0]).toMatchObject({
           purpose: 'dangerous_shell',
           command: 'rm draft.txt',
+          workdir: f.workspace,
           reasons: ['data_loss'],
         });
         const jobs = (await f.store.listExecutions('s')).filter(

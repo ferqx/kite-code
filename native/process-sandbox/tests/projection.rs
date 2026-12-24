@@ -289,9 +289,18 @@ fn projected_private_view_in_appcontainer() {
     };
     for leaf in cached {
         let name: Vec<_> = leaf.encode_utf16().chain([0]).collect();
-        unsafe { PrjDeleteFile(mount.0, PCWSTR(name.as_ptr()), PRJ_UPDATE_NONE, None) }
-            .unwrap_or_else(|e| panic!("evict {leaf}: {e}"));
+        // These files are only the provider's private cache. Applying and
+        // revoking the view ACL can dirty a placeholder's metadata. Never
+        // apply these flags to the backing source or an unregistered name.
+        let flags = PRJ_UPDATE_ALLOW_DIRTY_METADATA
+            | PRJ_UPDATE_ALLOW_DIRTY_DATA
+            | PRJ_UPDATE_ALLOW_TOMBSTONE
+            | PRJ_UPDATE_ALLOW_READ_ONLY;
+        let mut cause = PRJ_UPDATE_FAILURE_CAUSE_NONE;
+        unsafe { PrjDeleteFile(mount.0, PCWSTR(name.as_ptr()), flags, Some(&mut cause)) }
+            .unwrap_or_else(|e| panic!("evict {leaf} ({cause:?}): {e}"));
     }
+    assert!(fs::read_dir(&view).unwrap().next().is_none());
     drop(mount);
     let observed = catalog.into_inner().unwrap();
     println!(
@@ -304,6 +313,9 @@ fn projected_private_view_in_appcontainer() {
         receipt.outcome, receipt.stages.grant, receipt.stages.revoke
     );
     fs::remove_dir(&view).expect("remove empty projection root");
+    assert_eq!(fs::read(source.join("parked")).unwrap(), b"prior");
+    assert_eq!(fs::read(source.join("replaced")).unwrap(), b"wrong");
+    assert_eq!(fs::read(source.join("late")).unwrap(), b"added");
     fs::remove_dir_all(source).unwrap();
     fs::remove_dir(&root).unwrap();
     assert!(!root.exists());

@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-[危险 Shell 按需审批](../../proposed/architecture/2026-12-24-rust-sandbox-shell-review.md)仅调整 Auto 危险 Shell Job 的模型调用选择。其他工具、旧审核禁令及执行范围仍沿用本文约束。
+[危险 Shell 按需审批](./2026-12-24-rust-sandbox-shell-review.md)仅调整 Auto 危险 Shell Job 的模型调用选择。其他工具、旧审核禁令及执行范围仍沿用本文约束。
 
 按[确认的设计](../../../../docs/plans/2026-12-22-deterministic-authorization.md)把新执行的权限交给宿主检查。保留硬限制、人工确认、授权交集、撤销与派发复核。分离生成、写回与外发。此前[二元模型决定](./2026-12-18-auto-review-binary-decisions.md)及[Shell 模型审核](./2026-12-07-shell-auto-model-only.md)的执行选择已退出，历史拒绝和未派发语义继续保留。
 
@@ -18,7 +18,7 @@ Status: implemented
 
 ## Consequences
 
-Service 只为业务运行装配模型，Core 对旧策略返回的 check 拒绝派发。历史授权仍可读取。确定性检查无法证明范围时，普通可批准请求交给用户，取消或拒绝不执行。为减少普通探索的打断，优先将可验证查询编译为受限操作。Windows 对含 Git 的查询按独立进程分段，保留每段的进程上限和清理检查。不能用未验证的通用解释器补足平台能力。macOS 受限草稿和固定格式发布已单独收窄能力。
+Service 已移除通用审批模型装配。危险 Shell 的独立请求沿用本轮模型，Core 对旧策略返回的 check 拒绝派发。历史授权仍可读取。确定性检查无法证明范围时，普通可批准请求交给用户，取消或拒绝不执行。为减少普通探索的打断，优先将可验证查询编译为受限操作。Windows 对含 Git 的查询按独立进程分段，保留每段的进程上限和清理检查。不能用未验证的通用解释器补足平台能力。macOS 受限草稿和固定格式发布已单独收窄能力。
 
 仅在 Service 停用审批不足以保护升级中的共享数据库。旧连接仍能持有预编译语句，因此在[存储升级](../../../../packages/agent/src/storage/migrations/0022-retire-model-authorization.sql)处同时拒绝新审核、迟到成功以及没有当前宿主授权的首次派发。已经发出的真实效果仍按原回执恢复。该约束不能撤回已发送的外部请求。
 

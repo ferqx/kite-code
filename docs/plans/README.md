@@ -4,9 +4,9 @@
 
 ## 正在实施
 
-[Rust 沙箱收尾与危险 Shell 按需自动审批](2026-12-24-rust-sandbox-shell-review.md)分阶段实施，平台验证范围见方案。
+[Rust 沙箱与危险 Shell 按需自动审批](2026-12-24-rust-sandbox-shell-review.md)已接入危险命令单次审核。Windows 的原路径动态目录和桌面实测限制见[实施结果](2026-12-24-rust-sandbox-shell-review.md#六实施结果与验证范围)。
 
-[取消模型审批](2026-12-22-deterministic-authorization.md)覆盖权限决策、执行隔离、写回、历史迁移及跨平台验收。
+[取消通用模型审批](2026-12-22-deterministic-authorization.md)覆盖权限决策、执行隔离、写回、历史迁移及跨平台验收。危险 Shell 按上面的专项方案执行。
 
 [桌面端引用功能](2026-12-22-desktop-references.md)已接入消息选区、办公预览、草稿和精简后的模型输入。平台及真实文件修改验收范围见方案。
 

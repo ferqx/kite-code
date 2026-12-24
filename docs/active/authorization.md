@@ -13,7 +13,7 @@
 
 [项目初始化](../../apps/service/src/http/server/register-sessions.ts)只对显式添加请求写入原主体的首次工作区信任，限定在 revision 为零的未授权目录。已撤销或身份变化不覆盖。工作树删除准备与 Job 派发共用[范围解析](../../packages/agent/src/tools/git-worktree/paths.ts)，派发仍核对原操作归属与实际目录。
 
-## 新运行的确定性授权
+## 新运行的宿主授权与危险 Shell 审核
 
 [数据库升级](../../packages/agent/src/storage/migrations/0022-retire-model-authorization.sql)拒绝新增旧审批命令、领取未派发审核或把未终结审核更新成运行中或成功。新 Tool 和 Job 首次派发须有宿主决定，不能携带旧审核执行 ID 和材料批准标志。升级前已连接的旧写端也受约束。此标志仅区分受支持的写入协议，不能对抗能直接修改数据库的主体。已发出的模型请求无法由迁移撤回，既有业务副作用按原执行与回执核对。版本冲突时拒绝恢复，不能自动重放。
 
@@ -25,16 +25,13 @@ Shell 的[能力声明](../../packages/agent/src/shell-access.ts)只表达需求
 
 [macOS 隔离执行](../../packages/agent/src/jobs/README.md)区分只读、测试副本、Auto 脚本副本的受限差异写回和受控出站。人工许可与模型历史分开核对。GUI、浏览器、MCP 以及 Windows 原生进程各用自身范围，不继承副本或代理的隔离承诺。
 
-[危险 Shell 审核](../../packages/agent/src/execution/shell-review.ts)仅在真实 Auto Job 准入时按本轮模型发起。允许仅绑定一次，明确拒绝和技术失败零派发，授权含糊由原卡确认。模型没有工具权限，不能扩大资源范围。[专用存储](../../packages/agent/src/storage/sqlite/shell-review.ts)复核当前任务输入、策略、尝试和唯一回执。旧通用审核继续禁用。新运行使用 dangerous_shell 内部标记，恢复既有 deterministic 不会激活模型。审批期间文件身份、Git 变更项、权限和用户输入有变化时，旧决定不能继续派发。模型超时 30 秒停止，原因与用量仅记录在专用表。
+[危险 Shell 审核](../../packages/agent/src/execution/shell-review.ts)仅在真实 Auto Job 准入时按本轮模型发起。允许仅绑定一次，明确拒绝和技术失败零派发，授权含糊由原卡确认。模型没有工具权限，不能扩大资源范围。[专用存储](../../packages/agent/src/storage/sqlite/shell-review.ts)复核当前任务输入、策略、尝试和唯一回执。工作目录以宿主解析的实际路径进入风险摘要并提供给审核模型，切换工作树后同名文件需独立判断。旧通用审核继续禁用。新运行使用 dangerous_shell 内部标记，恢复既有 deterministic 不会激活模型。审批期间文件身份、Git 变更项、权限和用户输入有变化时，旧决定不能继续派发。模型超时 30 秒停止，原因与用量仅记录在专用表。
 
-2026-12-22 起，新执行以[当前权限模式](../handbook/features/tools-and-approvals.md#权限模式)为准。下文涉及模型审核、模型授予的复用权限、重试或转交审核的条目仅用于解释旧记录。人工确认、独立限制、信任、资源占用、取消、最终事务和已派发操作的恢复仍生效。
+2026-12-24 起，危险 Shell 的单次审核按[本次决定](../../.agents/notes/implemented/architecture/2026-12-24-rust-sandbox-shell-review.md)执行。新执行以[当前权限模式](../handbook/features/tools-and-approvals.md#权限模式)为准。下文涉及模型审核、模型授予的复用权限、重试或转交审核的条目仅用于解释旧记录。人工确认、独立限制、信任、资源占用、取消、最终事务和已派发操作的恢复仍生效。
 
 [权限策略](../../packages/agent/src/permissions/index.ts)对普通已核实范围直接放行，除危险 Shell 外，其他可授予的缺口交给用户。[交互入口](../../packages/agent/src/execution/interactions.ts)拒绝仍要求模型检查的旧策略，不能用缺失的 checker、旧答复或过期的授权替代。历史数据继续由原解码器读取。旧运行绑定不兼容时停止恢复，不自动重放。跨版本活动任务迁移、工作区隔离写回及平台资格见[实施计划](../plans/2026-12-22-deterministic-authorization.md)。
 
 ## V1.3 授权与历史记录
-
-[Rust 沙箱收尾与危险 Shell 按需自动审批](../plans/2026-12-24-rust-sandbox-shell-review.md)分阶段实施，平台验证范围见方案。
-
 
 三策略与 Shell 命令分析由 [Agent 独立权限模块](../../packages/agent/src/permissions/README.md)负责，正式宿主通过 `@kite-ai/agent/permissions` 与 `/permissions/shell` 装配。Service 保留接口、身份核对和当前宿主事实读取，不解释 Shell AST、签发命令摘要或实现模式分支；执行接纳、真实审核与最终控制 revision 复核仍归原 Core。模块与解析依赖 owner 的迁移不改变已有审批、恢复或系统沙箱合同。
 

@@ -4,7 +4,7 @@
 
 [命令解析](shell-command-policy.ts)区分文本和实际调用，识别带文件描述符的截断与输入重定向。移动和复制先核对目标，已有文件可能被替换时按用户数据损失处理。选项按程序区分，cp -a 仍可能替换目标，tee -a 表示追加。复核入口见[分类回归](../../test/isolated/permissions/shell-hazards.test.ts)和[实际派发测试](../../../../apps/service/test/isolated/shell-review.test.ts)。
 
-[权限入口](index.ts)根据[本地分类](shell-hazards.ts)区分危险 Shell 与普通调用。仅默认 Auto 的实际 Shell Job 可在[准入](../execution/shell-review.ts)发起一次独立无工具审核。普通免审、独立人批和硬拒绝不调用审核模型。旧注入策略返回 check 时，[交互入口](../execution/interactions.ts)关闭该操作。[运行时](../runtime/authorization.ts)只准备业务确认。后文所有涉及审批模型执行与复用的历史说明不作为新的授权来源。见[权限回归](../../test/isolated/permissions/policy.test.ts)。
+[权限入口](index.ts)根据[本地分类](shell-hazards.ts)区分危险 Shell 与普通调用。风险摘要和审核请求使用宿主解析的实际工作目录。[切换工作树测试](../../../../apps/service/test/isolated/session-execution-root.test.ts)覆盖两个目录中的同名目标。仅默认 Auto 的实际 Shell Job 可在[准入](../execution/shell-review.ts)发起一次独立无工具审核。普通免审、独立人批和硬拒绝不调用审核模型。旧注入策略返回 check 时，[交互入口](../execution/interactions.ts)关闭该操作。[运行时](../runtime/authorization.ts)只准备业务确认。后文所有涉及审批模型执行与复用的历史说明不作为新的授权来源。见[权限回归](../../test/isolated/permissions/policy.test.ts)。
 
 Windows 同一进程只绑定一次当前宿主可执行文件的初始摘要。普通 Shell 派发不重读工作树 Worker 的解释器，工作树 Worker 启动前仍核验，文档启动器在实际使用 Electron 时核对摘要。PowerShell 装配可复用同次探测中已核对的文件身份和摘要，独立状态检查、外部解析与进程启动仍核验实际文件。命令分类复用绑定的 rg 路径。Windows Job 仅对已证明不调用 rg 的只读计划省略 rg 读取。受限 Git Bash 使用已绑定的源摘要匹配预热结果，启动前只核对实际使用的副本和 Runner。见[派发资产测试](../../test/isolated/permissions/shell-dispatch-assets.test.ts)。
 

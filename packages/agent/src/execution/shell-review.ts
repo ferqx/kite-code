@@ -144,7 +144,7 @@ async function reserveAndReview(
     purpose: 'dangerous_shell',
     context: existing.context,
     command: input.command,
-    workdir: input.workdir ?? '.',
+    workdir: risk.cwd,
     scope: input.permissions ?? input.access ?? 'workspace offline',
     reasons: risk.reasons,
     observations: risk.evidence,

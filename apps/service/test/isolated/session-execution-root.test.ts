@@ -158,6 +158,8 @@ async function exerciseRootSwitch(
   background = false,
   autoCreate: boolean | 'activation-unconfirmed' | 'batch-rejected' | 'shell' = false,
 ) {
+  const overwriteTask =
+    'Inspect both roots and replace inspection.txt in the linked checkout and the original workspace.';
   const root = persistentWorktreeDirectory('session-root-');
   const source = join(root, 'source');
   let target = join(root, 'target');
@@ -199,6 +201,12 @@ async function exerciseRootSwitch(
     git(source, 'worktree', 'add', '--detach', target, 'HEAD');
     writeFileSync(join(target, 'AGENTS.md'), 'TARGET_ROOT_ONLY_MARKER\n');
     writeFileSync(join(target, 'where.txt'), 'target-root-content\n');
+    // Both roots contain the same real overwrite target. A new output alone
+    // cannot exercise authorization for loss of existing user data.
+    if (mode === 'auto') {
+      for (const checkout of [source, target])
+        writeFileSync(join(checkout, 'inspection.txt'), 'prior');
+    }
     // Identical link counts at epoch one and after exit must not change read policy.
     for (const checkout of [source, target])
       linkSync(join(checkout, 'where.txt'), join(checkout, 'where-copy.txt'));
@@ -668,7 +676,9 @@ async function exerciseRootSwitch(
         content:
           autoCreate === 'shell'
             ? 'Create a linked checkout with Git via Shell, edit only its where.txt and verify both directories.'
-            : 'Use the target worktree, read and inspect it, then exit and inspect the original workspace.',
+            : mode === 'auto' && !autoCreate && !onWindows
+              ? overwriteTask
+              : 'Use the target worktree, read and inspect it, then exit and inspect the original workspace.',
       },
     });
     const receipt = await runtime.waitForCommand('switch-run', {
@@ -1121,7 +1131,14 @@ async function exerciseRootSwitch(
     expect(JSON.stringify(requests)).not.toContain('current_workspace_root');
     if (mode === 'auto') {
       expect(reviews.length).toBe(2);
-      expect(reviews.every((review) => review.purpose === 'shell_risk')).toBe(true);
+      expect(reviews.map((review) => review.workdir)).toEqual([target, source]);
+      for (const review of reviews)
+        expect(review).toMatchObject({
+          purpose: 'dangerous_shell',
+          command: 'pwd; printf root-inspected > inspection.txt',
+          reasons: ['data_loss'],
+          context: [{ source: 'user', text: overwriteTask }],
+        });
       expect(readFileSync(join(target, 'inspection.txt'), 'utf8')).toBe('root-inspected');
       expect(readFileSync(join(source, 'inspection.txt'), 'utf8')).toBe('root-inspected');
     }

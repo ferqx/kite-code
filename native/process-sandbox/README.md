@@ -1,6 +1,6 @@
 # 通用进程隔离
 
-[Rust 沙箱收尾与危险 Shell 按需自动审批](../../docs/plans/2026-12-24-rust-sandbox-shell-review.md)分阶段实施，平台验证范围见方案。
+默认 Shell 调度和独立原生试验分别验收，范围见[平台实测](../../docs/plans/2026-12-24-rust-sandbox-shell-review.md#六实施结果与验证范围)。
 
 Windows 受限控制台的私有输入按 Files 原生身份及内容复核，Bun stat 只与同源标识比较。PowerShell 使用固定程序启动。Git Bash 在严格 AppContainer 内初始化 MSYS 时访问全局对象目录失败，已知等价的字面文件表达式由[隔离工作进程](../windows-sandbox-runner/src/file_expression.rs)执行，支持复制、静默比较、输出和布尔、管道、顺序组合。没有可证明等价的执行方式时沿用原审批，失败不在宿主重试。
 
@@ -12,7 +12,7 @@ Invocation 只允许字面参数、KITE_INPUT_ 开头的显式环境、临时工
 
 Windows 复用 Runner 的 AppContainer、受限继承句柄、ACL 租约和 Job Object。只允许一个进程或最多 16 个。macOS 使用 Seatbelt，禁用子进程或允许同一映像，回收独立进程组；后者不保证处理主动逃离进程组的后代。两端均不开放网络。平台提供的系统资源不等于宿主显式授予的数据。
 
-[可选投影对照](tests/projection.rs)仅用于已启用 ProjFS 的 Windows 测试宿主。启动带防护的独立 AppContainer，由来宾根据 route 读取运行中新增的授权文件。占位符只来自显式目录，首次打开在原句柄上复核文件身份和长度。原授权文件的同名替换、未选同级项、树外链接和写入都应失败。宿主只给私有投影目录读取权限。映射目录会改变程序看到的路径，不能用这项对照推断生产已支持原目录动态读取。
+[可选投影对照](tests/projection.rs)仅用于已启用 ProjFS 的 Windows 测试宿主。启动带防护的独立 AppContainer，由来宾根据 route 读取运行中新增的授权文件。占位符只来自显式目录，首次打开在原句柄上复核文件身份和长度。原授权文件的同名替换、未选同级项、树外链接和写入都应失败。宿主只给私有投影目录读取权限。进程停止、授权撤销后，先清空目录清单，再通过 [PrjDeleteFile](https://learn.microsoft.com/en-us/windows/win32/api/projectedfslib/nf-projectedfslib-prjdeletefile) 清除本次创建的占位文件，最后停止提供程序并删除空目录。映射目录会改变程序看到的路径，不能用这项对照推断生产已支持原目录动态读取。
 
 在本目录运行 cargo test --locked --features native-test --test process -- --nocapture。样例通过运行时文件决定目标，未链接本库。比较相同读取任务，分别记录初次准备、每次核验、执行和清理，原生执行器测试没有客户端审批观测。Windows 验证沿用 19045 兼容基线。
 
