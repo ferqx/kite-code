@@ -32,9 +32,13 @@ export function managedPlanner(
     command: string,
     access?: ShellAccess,
     owner?: Pick<JobContext, 'sessionId' | 'rootWorkCommandId' | 'executionId'>,
-  ) => planPreview(cwd, command, protectedRoots, engineFor(command), access, owner, endpoints);
+  ) => {
+    const engine = engineFor(command);
+    const preview = planPreview(cwd, command, protectedRoots, engine, access, owner, endpoints);
+    return { engine, preview };
+  };
 
-  return { engineFor, previewFor, endpoints };
+  return { previewFor, endpoints };
 }
 
 // Preserve the original command in the authorization digest. Only a plain

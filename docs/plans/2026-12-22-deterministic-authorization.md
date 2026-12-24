@@ -783,3 +783,7 @@ Windows 10 22H2 x64 起，安装服务是机器操作，启用是当前 Windows 
 macOS 本地桌面、权限及输出收集 179 项通过，1 项停服测试由 Windows 作业覆盖。终端候选配对与共享断线恢复、批准后单次效果共 3 项通过。另有 31 项 Shell 和 5 项原生进程测试通过。在 4685fe789 上用配置中的 OpenAI gpt-6-luna 对五个新建的合成工作区发送同一自然语言复制核对任务。只提供 Shell 工具，不指定命令。4 次各有 2 次模型执行、1 次成功 Shell Job、0 张卡，产物逐字节相同。第 1 次出现 1 张待处理卡，Shell Job 停在 planned，未生成文件，未答复或重放。初次记录未保留具体命令，尚不能确定打断原因。5 次均未调用审批模型。已清除临时脚本。
 
 当前服务只增加非回环阻断。不能用动态过滤器给持久的回环豁免兜底。原生通用出网、不同文件身份的跨 Job 动态服务、取消后异常退出的网络权限恢复仍需等效的强制边界。仍保留受管服务及必要的专项执行器。
+
+### 28.2 同阶段核验收敛
+
+从默认 Shell 授权和实际启动分别进入。受管路径在各阶段只选择一次引擎，派发沿用本次预览选择，不能跨审批保存执行权。Windows 原目录只读路径按目录项流式固定对象，保留原预算、敏感项拒绝、硬链接检查和根优先的恢复摘要。按句柄编辑 ACL 时合并同一次读取的 SID 和继承状态判断，写后重新读取确认，部分失败仍须撤权。用中断账本、碰撞和三平台默认 Shell 作业验证。对照 [Codex ACL](https://github.com/openai/codex/blob/main/codex-rs/windows-sandbox-rs/src/acl.rs) 和 [sandbox-runtime Seatbelt](https://github.com/anthropic-experimental/sandbox-runtime/blob/main/src/sandbox/macos-sandbox-utils.ts) 的权限检查与端口约束，沿用第 27 节的退役条件和第 28 节的服务边界。

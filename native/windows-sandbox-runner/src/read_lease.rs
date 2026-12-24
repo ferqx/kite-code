@@ -27,11 +27,12 @@ impl Drop for Local {
 }
 
 const ERROR: &str = "read_lease_invalid";
-fn edit(
+// Keep the descriptor alive for the entire use of its borrowed ACL.
+fn inspect<T>(
     file: &File,
-    profile: &TransientStrictAppContainerProfile,
-    access: Option<u32>,
-) -> Result<(), String> {
+    check: impl FnOnce(*mut ACL, u16) -> Result<T, String>,
+) -> Result<T, String> {
+    use windows::Win32::Security::GetSecurityDescriptorControl;
     let handle = HANDLE(file.as_raw_handle());
     let mut dacl = std::ptr::null_mut();
     let mut descriptor = PSECURITY_DESCRIPTOR::default();
@@ -52,14 +53,34 @@ fn edit(
         if dacl.is_null() || !IsValidAcl(dacl).as_bool() {
             return Err(ERROR.into());
         }
-        use windows::Win32::Security::{
-            GetSecurityDescriptorControl, SetSecurityDescriptorControl,
-            PROTECTED_DACL_SECURITY_INFORMATION, SECURITY_DESCRIPTOR_CONTROL,
-            SE_DACL_AUTO_INHERITED, SE_DACL_AUTO_INHERIT_REQ, SE_DACL_PROTECTED,
-        };
         let mut control = 0;
         let mut revision = 0;
         GetSecurityDescriptorControl(descriptor, &mut control, &mut revision).map_err(|_| ERROR)?;
+        check(dacl, control)
+    }
+}
+fn edit(
+    file: &File,
+    profile: &TransientStrictAppContainerProfile,
+    access: Option<u32>,
+    before_write: impl FnOnce(),
+) -> Result<(), String> {
+    let handle = HANDLE(file.as_raw_handle());
+    inspect(file, |dacl, control| unsafe {
+        if contains(dacl, profile)? == access.is_some() {
+            // An existing grant is not ours to undo. Recovery may find
+            // objects already revoked before the interruption.
+            return if access.is_some() {
+                Err(ERROR.into())
+            } else {
+                Ok(())
+            };
+        }
+        use windows::Win32::Security::{
+            SetSecurityDescriptorControl, PROTECTED_DACL_SECURITY_INFORMATION,
+            SECURITY_DESCRIPTOR_CONTROL, SE_DACL_AUTO_INHERITED, SE_DACL_AUTO_INHERIT_REQ,
+            SE_DACL_PROTECTED,
+        };
         let mut entry = EXPLICIT_ACCESS_W::default();
         entry.grfAccessMode = if access.is_some() {
             GRANT_ACCESS
@@ -95,49 +116,30 @@ fn edit(
         if control & SE_DACL_PROTECTED.0 != 0 {
             info |= PROTECTED_DACL_SECURITY_INFORMATION;
         }
+        before_write();
         SetKernelObjectSecurity(handle, info, sd).map_err(|_| ERROR)?;
-        let mut observed = PSECURITY_DESCRIPTOR::default();
-        GetSecurityInfo(
-            handle,
-            SE_FILE_OBJECT,
-            DACL_SECURITY_INFORMATION,
-            None,
-            None,
-            None,
-            None,
-            Some(&mut observed),
-        )
-        .ok()
-        .map_err(|_| ERROR)?;
-        let _observed = Local(HLOCAL(observed.0));
-        let mut now = 0;
-        GetSecurityDescriptorControl(observed, &mut now, &mut revision).map_err(|_| ERROR)?;
-        if (now ^ control) & (SE_DACL_PROTECTED | SE_DACL_AUTO_INHERITED).0 != 0 {
-            return Err("read_lease_protection_changed".into());
-        }
-    }
-    Ok(())
+        inspect(file, |observed, now| {
+            if contains(observed, profile)? != access.is_some() {
+                return Err(if access.is_some() {
+                    ERROR
+                } else {
+                    "read_lease_cleanup_unknown"
+                }
+                .into());
+            }
+            if (now ^ control) & (SE_DACL_PROTECTED | SE_DACL_AUTO_INHERITED).0 != 0 {
+                return Err("read_lease_protection_changed".into());
+            }
+            Ok(())
+        })
+    })
 }
+#[cfg(test)]
 fn present(file: &File, profile: &TransientStrictAppContainerProfile) -> Result<bool, String> {
-    let mut acl: *mut ACL = std::ptr::null_mut();
-    let mut sd = PSECURITY_DESCRIPTOR::default();
+    inspect(file, |acl, _| contains(acl, profile))
+}
+fn contains(acl: *mut ACL, profile: &TransientStrictAppContainerProfile) -> Result<bool, String> {
     unsafe {
-        GetSecurityInfo(
-            HANDLE(file.as_raw_handle()),
-            SE_FILE_OBJECT,
-            DACL_SECURITY_INFORMATION,
-            None,
-            None,
-            Some(&mut acl),
-            None,
-            Some(&mut sd),
-        )
-        .ok()
-        .map_err(|_| ERROR)?;
-        let _current = Local(HLOCAL(sd.0));
-        if acl.is_null() || !IsValidAcl(acl).as_bool() {
-            return Err(ERROR.into());
-        }
         let mut info = ACL_SIZE_INFORMATION::default();
         GetAclInformation(
             acl,
@@ -242,12 +244,7 @@ impl<'a> ReadLease<'a> {
             }
             let old = TransientStrictAppContainerProfile::recover_read_lease(&prior)?;
             for (file, _) in files {
-                if present(file, &old)? {
-                    edit(file, &old, None)?;
-                    if present(file, &old)? {
-                        return Err("read_lease_cleanup_unknown".into());
-                    }
-                }
+                edit(file, &old, None, || {})?;
             }
             drop(old);
             std::fs::remove_file(&journal).map_err(|_| ERROR)?;
@@ -268,26 +265,18 @@ impl<'a> ReadLease<'a> {
                 lease.finish()?;
                 return Err("cancelled_before_spawn".into());
             }
-            if present(file, profile)? {
-                return Err(ERROR.into());
-            }
             let mask = if traverse_root && index == 0 {
                 0x1200a0
             } else {
                 0x120089 | if *executable { 0x20 } else { 0 }
             };
-            lease.active.push(file);
-            edit(file, profile, Some(mask))?;
-            if !present(file, profile)? {
-                return Err(ERROR.into());
-            }
+            edit(file, profile, Some(mask), || lease.active.push(file))?;
         }
         Ok(lease)
     }
     pub fn finish(&mut self) -> Result<(), String> {
-        self.active.retain(|file| {
-            edit(file, self.profile, None).is_err() || present(file, self.profile) != Ok(false)
-        });
+        self.active
+            .retain(|file| edit(file, self.profile, None, || {}).is_err());
         if self.active.is_empty() {
             if let Some(path) = self.journal.as_ref() {
                 std::fs::remove_file(path).map_err(|_| "read_lease_cleanup_unknown")?;
@@ -356,6 +345,13 @@ mod tests {
         let active = std::sync::atomic::AtomicBool::new(false);
         let first = ReadLease::create(&old, &files, &name, &root, "same", false, &active).unwrap();
         assert!(present(&files[0].0, &old).unwrap());
+        // A collision after a successful first grant must only roll back
+        // the new grant, even when the two leases have different journals.
+        edit(&files[0].0, &old, None, || {}).unwrap();
+        assert!(ReadLease::create(&old, &files, &name, &root, "other", false, &active).is_err());
+        assert!(!present(&files[0].0, &old).unwrap());
+        assert!(present(&files[1].0, &old).unwrap());
+        edit(&files[0].0, &old, Some(0x120089), || {}).unwrap();
         std::mem::forget(first);
         assert!(
             std::fs::metadata(root.join(format!("read-{}.pending", crate::sha256_hex(b"same"))))

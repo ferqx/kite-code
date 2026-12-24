@@ -9,27 +9,6 @@ if (windows ? process.arch !== 'x64' : process.platform !== 'darwin' || process.
   throw Error('unsupported_probe');
 const dir = resolve(process.argv[2]!, 'kite-vfs-26');
 mkdirSync(dir);
-if (windows) {
-  const evidence = execFileSync(
-    join(process.env.SystemRoot!, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
-    [
-      '-NoProfile',
-      '-NonInteractive',
-      '-Command',
-      `
- $os=Get-CimInstance Win32_OperatingSystem
- $feature=try { (Get-WindowsOptionalFeature -Online -FeatureName Client-ProjFS -ErrorAction Stop).State.ToString() } catch { 'unknown' }
- $provider=Test-Path (Join-Path $env:SystemRoot 'System32\\ProjectedFSLib.dll')
- [pscustomobject]@{product=$os.ProductType;build=$os.BuildNumber;projFS=$feature;providerDll=$provider} | ConvertTo-Json -Compress
- `,
-    ],
-    { encoding: 'utf8', timeout: 60000 },
-  );
-  const capability = JSON.parse(evidence);
-  console.info('Windows optional capabilities', capability);
-  if (capability.projFS === 'Enabled' && capability.providerDll === true)
-    writeFileSync(process.env.GITHUB_OUTPUT!, 'projfs=enabled\n', { flag: 'a' });
-}
 const archive = 'node-v26.15.1-darwin-arm64.tar.gz';
 const file = windows ? 'node.exe' : archive;
 const expected = windows

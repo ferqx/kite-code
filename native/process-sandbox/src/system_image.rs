@@ -399,16 +399,17 @@ fn pin_directory(
     if depth >= 16 {
         return Err("directory_limit".into());
     }
-    let mut names = Vec::new();
+    let mut count = 0;
+    let mut found_program = flat_program.is_none();
     for item in fs::read_dir(path).map_err(ioerr)? {
         if cancel.load(Ordering::Acquire) {
             return Err("cancelled_before_spawn".into());
         }
-        if files.len() + names.len() >= MAX_LEASE_OBJECTS {
+        if files.len() >= MAX_LEASE_OBJECTS {
             return Err("directory_limit".into());
         }
+        let item = item.map_err(ioerr)?;
         let name = item
-            .map_err(ioerr)?
             .file_name()
             .into_string()
             .map_err(|_| "invalid_entry")?;
@@ -432,28 +433,17 @@ fn pin_directory(
         {
             return Err("directory_scope_denied".into());
         }
-        if flat_program.is_some() && names.len() >= 128 {
+        if flat_program.is_some() && count >= 128 {
             return Err("directory_limit".into());
         }
-        names.push(name);
-    }
-    if let Some(program) = flat_program {
-        let index = names
-            .iter()
-            .position(|n| n == program)
-            .ok_or("entry_changed")?;
-        names.swap_remove(index);
-    }
-    names.sort_unstable();
-    for name in names {
-        if cancel.load(Ordering::Acquire) {
-            return Err("cancelled_before_spawn".into());
+        count += 1;
+        if flat_program == Some(name.as_str()) {
+            found_program = true;
+            continue;
         }
-        if files.len() >= MAX_LEASE_OBJECTS {
-            return Err("directory_limit".into());
-        }
+        // Enumeration is a type hint only. lease_file verifies the opened object.
+        let is_dir = item.file_type().map_err(ioerr)?.is_dir();
         let child = path.join(name);
-        let is_dir = fs::symlink_metadata(&child).map_err(ioerr)?.is_dir();
         if is_dir && flat_program.is_some() {
             return Err("directory_scope_denied".into());
         }
@@ -464,6 +454,9 @@ fn pin_directory(
         } else {
             *inspected += 1;
         }
+    }
+    if !found_program {
+        return Err("entry_changed".into());
     }
     Ok(())
 }

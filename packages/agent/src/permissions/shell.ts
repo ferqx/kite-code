@@ -775,7 +775,7 @@ export async function createShellConfiguration(input: {
       !!host,
       Number.parseInt(powerShell?.version ?? '0', 10),
     );
-    const { engineFor, previewFor, endpoints } = managedPlanner(
+    const { previewFor, endpoints } = managedPlanner(
       cwd,
       supervisor,
       [...riskOptions.protectedPaths, ...(host ? [host.controlBase] : [])],
@@ -790,7 +790,7 @@ export async function createShellConfiguration(input: {
       delivery = { proof: documents.inspect(value, directory.path) },
       direct = directPlan(value, directory),
       parents = managedShell(value) ? [] : creationParents(value.access),
-      preview = managedShell(value) ? previewFor(value.command, value.access) : undefined,
+      preview = managedShell(value) ? previewFor(value.command, value.access).preview : undefined,
     ) {
       // A logical ensure key selects a new operation; it does not change this command's
       // authority. All execution semantics and private environment values remain hashed.
@@ -1239,7 +1239,7 @@ export async function createShellConfiguration(input: {
             if (project || managedShell(parsed)) {
               if (!host || classified.hardDenied || directory.path !== cwd)
                 throw new AgentError('preview_unavailable');
-              const preview = previewFor(project ?? command, parsed.access, context);
+              const { preview, engine } = previewFor(project ?? command, parsed.access, context);
               verifyShellDigest(
                 context,
                 digestShellCommand(
@@ -1250,7 +1250,6 @@ export async function createShellConfiguration(input: {
                   ...managedDigestArgs(preview),
                 ),
               );
-              const engine = engineFor(project ?? command);
               return await startPreview(job, context, preview, handleOwners, engine, services);
             }
             if (classified.powerShell) {
@@ -1799,7 +1798,7 @@ export async function createShellConfiguration(input: {
           if (!host || classified.hardDenied || directory.path !== cwd)
             return { hardAllowed: false, denialReason: 'preview_unavailable' };
           try {
-            const preview = previewFor(project ?? value.command, value.access, request);
+            const { preview } = previewFor(project ?? value.command, value.access, request);
             return {
               hardAllowed: true,
               safeRead: false,

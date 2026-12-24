@@ -68,11 +68,18 @@ test('desktop verification is manual, OS-checked and uses the hosted Auto scenar
     'Check browser state through real framework updates',
     'Prepare pinned optional Node VFS probe',
     'Verify disk ZIP and dynamic imports inside native isolation',
-    'Probe ProjFS hydration on already enabled Windows hosts',
   ]) {
     const i = steps.findIndex((step) => step.name === name);
     expect(i, name).toBeGreaterThan(gate);
-    expect(steps[i]).toEqual(hosted.find((step: { name: string }) => step.name === name));
+    const reference = hosted.find((step: { name: string }) => step.name === name);
+    if (name === 'Windows Auto Shell dispatch') {
+      // Only disposable hosted runners install the guard.
+      const { env, ...dispatch } = reference;
+      expect(env).toEqual({
+        KITE_EXPECT_GUARD: "${{ steps.guard.outputs.ready == 'true' && '1' || '0' }}",
+      });
+      expect(steps[i]).toEqual(dispatch);
+    } else expect(steps[i]).toEqual(reference);
   }
 });
 

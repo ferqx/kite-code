@@ -43,11 +43,3 @@ getrandom = "0.2"
 [profile.release]
 lto = true
 strip = true
-
-[features]
-projfs-probe = ["windows/Win32_Storage_ProjectedFileSystem"]
-
-[[test]]
-name = "projected_files"
-path = "tests/projected_files.rs"
-required-features = ["projfs-probe"]

@@ -6,7 +6,7 @@
 
 Windows 同一进程只绑定一次当前宿主可执行文件的初始摘要。普通 Shell 派发不重读工作树 Worker 的解释器，工作树 Worker 启动前仍核验，文档启动器在实际使用 Electron 时核对摘要。PowerShell 装配可复用同次探测中已核对的文件身份和摘要，独立状态检查、外部解析与进程启动仍核验实际文件。命令分类复用绑定的 rg 路径。Windows Job 仅对已证明不调用 rg 的只读计划省略 rg 读取。受限 Git Bash 使用已绑定的源摘要匹配预热结果，启动前只核对实际使用的副本和 Runner。见[派发资产测试](../../test/isolated/permissions/shell-dispatch-assets.test.ts)。
 
-受管预览在进入通用进程路径之前核验实际目录、策略上限和原始授权摘要，缺失或不匹配时阻止启动。Shell 特殊需求进入 Tool、Job、授权摘要和精确审批关联。原请求上限与实际访问限制分开，具有同一上限的 localhost、public 和 internet 不能共用授权。无能力声明时保留原默认行为。[权限与身份回归](../../test/isolated/permissions/shell-flat-input.test.ts)
+受管脚本在授权与派发阶段各自选择引擎，启动沿用派发时生成预览的同一引擎。受管预览在进入通用进程路径之前核验实际目录、策略上限和原始授权摘要，缺失或不匹配时阻止启动。Shell 特殊需求进入 Tool、Job、授权摘要和精确审批关联。原请求上限与实际访问限制分开，具有同一上限的 localhost、public 和 internet 不能共用授权。无能力声明时保留原默认行为。[权限与身份回归](../../test/isolated/permissions/shell-flat-input.test.ts)
 
 [受限文本计划](text-sandbox.ts)交给[统一直接执行入口](direct-process.ts)，使用 [Rust 字面量编译](../../native/files/src/sandbox.rs)和 Files 的原生排他发布。只接受可信 Auto 默认离线工作区的单个根目录新文件。权限摘要绑定目标、内容、执行根对象和保护路径，派发重新核对。执行引用 workspace_text 代表无进程的文件操作，失败不转为解释器执行。旧原生模块缺少编译入口时沿用原策略。[双方言回归](../../test/isolated/permissions/text-sandbox.test.ts)
 
