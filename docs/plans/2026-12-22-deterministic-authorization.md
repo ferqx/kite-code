@@ -787,3 +787,24 @@ macOS 本地桌面、权限及输出收集 179 项通过，1 项停服测试由 
 ### 28.2 同阶段核验收敛
 
 从默认 Shell 授权和实际启动分别进入。受管路径在各阶段只选择一次引擎，派发沿用本次预览选择，不能跨审批保存执行权。Windows 原目录只读路径按目录项流式固定对象，保留原预算、敏感项拒绝、硬链接检查和根优先的恢复摘要。按句柄编辑 ACL 时合并同一次读取的 SID 和继承状态判断，写后重新读取确认，部分失败仍须撤权。用中断账本、碰撞和三平台默认 Shell 作业验证。对照 [Codex ACL](https://github.com/openai/codex/blob/main/codex-rs/windows-sandbox-rs/src/acl.rs) 和 [sandbox-runtime Seatbelt](https://github.com/anthropic-experimental/sandbox-runtime/blob/main/src/sandbox/macos-sandbox-utils.ts) 的权限检查与端口约束，沿用第 27 节的退役条件和第 28 节的服务边界。
+
+[f5c133193 的同提交作业](https://github.com/ferqx/kite-code/actions/runs/51532900561)移除了独立 ProjFS 试验及可选组件探测，保留产品使用的 Node VFS 和实际框架验证。受管脚本仍负责活跃服务及端点归属，project-view 仍负责多文件变更核对，operand-view 仍负责复合命令在离线副本中的单个新文件发布。原生单映像执行尚不能等价替代这三项。
+
+| Windows Server | 默认 Shell | 原目录任务 ms | Profile ms | 授权 ms | 撤销 ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| [2022](https://github.com/ferqx/kite-code/actions/runs/51532900561/job/159263228656) | PowerShell | 311.6 | 14.5 | 84.3 | 47.1 |
+| 2022 | Git Bash | 326.1 | 8.5 | 85.9 | 51.0 |
+| [2025](https://github.com/ferqx/kite-code/actions/runs/51532900561/job/159263228762) | PowerShell | 351.4 | 22.8 | 88.0 | 34.1 |
+| 2025 | Git Bash | 336.7 | 18.7 | 79.8 | 33.7 |
+
+两代 Server 的 24 次目标控制台执行全部成功，各自取得网络租约并确认回收。每组 6 次预期交互、0 次额外审批。16 次原路径执行映射 0 字节，4 次私有归档创建各映射 22 字节。大目录仍枚举 2308 项、核验 2309 个文件、按对象授权 2313 次，资源层推算持有 2317 个句柄。ACL 编辑在正常授权时由 4 次读描述符减为 2 次，正常撤销由 3 次减为 2 次。不同托管机器的单次样本不能证明固定加速比例。碰撞回滚、中断恢复、取消、敏感项和硬链接拒绝、停服后暂停 Auto、显式 Full、单次审批、服务恢复和卸载均通过。服务仍只附加限制，第 28.1 节的网络和桌面 UAC 限制不变。
+
+本机 macOS 22 个文件中 248 项通过、6 项跳过，桌面、权限、终端及工作流套件 58 项通过、1 项跳过，二者包含同一组工作流测试。另有 5 项 Rust 测试通过。用配置中的 OpenAI gpt-6-luna 在 5 个新合成工作区请求复制 source.txt 到 copy.txt 并核对。4 次各有 2 次模型执行、1 次成功 Job、0 张卡，原件和副本逐字节相同。第 4 次在首次模型执行后出现 1 张卡，Job 停在 planned，未生成副本，未答复、未重放。5 次均未触发模型审核。本次捕获的命令如下。
+
+```sh
+cp source.txt copy.txt && cmp -s source.txt copy.txt && printf '一致\n' || { printf '不一致或复制失败\n'; exit 1; }
+```
+
+仅调用语法分析与操作数规划对照。去掉失败分支或仅保留普通逻辑或连接的字面命令时均能形成操作数方案。带花括号的复合语句没有 plainCommands，不能取得该方案。未扩大免审语法。第 28.1 节未捕获命令的打断仍原因未知。
+
+[macOS 15 重试](https://github.com/ferqx/kite-code/actions/runs/51532900561/job/159271427161)在首次未获得 Runner 后完成，同提交的原目录对照从 1025 项中选取 2 项，231 毫秒。三平台均通过功能诊断、真实项目、浏览器热更新状态保持及 Node VFS 检查。三台作业均仅在正式资格步骤失败，错误为 `default_effectful_platform_not_qualified`。未在用户机器上安装服务或修改系统策略。
