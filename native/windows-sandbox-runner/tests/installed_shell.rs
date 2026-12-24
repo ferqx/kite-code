@@ -15,11 +15,12 @@ use windows::{
             CloseHandle, SetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT, WAIT_OBJECT_0,
         },
         Security::{
-            CreateRestrictedToken, CreateWellKnownSid, GetTokenInformation, SetTokenInformation,
-            TokenElevation, TokenIntegrityLevel, WinMediumLabelSid, DISABLE_MAX_PRIVILEGE,
-            LUA_TOKEN, PSID, SECURITY_MAX_SID_SIZE, SID_AND_ATTRIBUTES, TOKEN_ADJUST_DEFAULT,
-            TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_ELEVATION, TOKEN_MANDATORY_LABEL,
-            TOKEN_QUERY,
+            AddAccessAllowedAce, CreateRestrictedToken, CreateWellKnownSid, GetTokenInformation,
+            InitializeAcl, SetTokenInformation, TokenDefaultDacl, TokenElevation,
+            TokenIntegrityLevel, TokenOwner, TokenUser, WinMediumLabelSid, ACL_REVISION,
+            DISABLE_MAX_PRIVILEGE, LUA_TOKEN, PSID, SECURITY_MAX_SID_SIZE, SID_AND_ATTRIBUTES,
+            TOKEN_ADJUST_DEFAULT, TOKEN_ASSIGN_PRIMARY, TOKEN_DEFAULT_DACL, TOKEN_DUPLICATE,
+            TOKEN_ELEVATION, TOKEN_MANDATORY_LABEL, TOKEN_OWNER, TOKEN_QUERY, TOKEN_USER,
         },
         System::Threading::{
             CreateProcessAsUserW, GetCurrentProcess, GetExitCodeProcess, OpenProcessToken,
@@ -67,6 +68,41 @@ fn standard_user() -> HANDLE {
             size_of::<TOKEN_MANDATORY_LABEL>() as u32 + size,
         )
         .unwrap();
+        // The hosted admin defaults to the Administrators group. That group
+        // no longer grants access, including to the child's own named pipes.
+        // Give the new token the ordinary user's owner and private default ACL.
+        let mut info = [0usize; 32];
+        let mut len = 0;
+        GetTokenInformation(
+            user,
+            TokenUser,
+            Some(info.as_mut_ptr().cast()),
+            std::mem::size_of_val(&info) as u32,
+            &mut len,
+        )
+        .unwrap();
+        let owner = TOKEN_OWNER {
+            Owner: (*info.as_ptr().cast::<TOKEN_USER>()).User.Sid,
+        };
+        SetTokenInformation(
+            user,
+            TokenOwner,
+            std::ptr::from_ref(&owner).cast(),
+            size_of::<TOKEN_OWNER>() as u32,
+        )
+        .unwrap();
+        let mut storage = [0u32; 32];
+        let acl = storage.as_mut_ptr().cast();
+        InitializeAcl(acl, std::mem::size_of_val(&storage) as u32, ACL_REVISION).unwrap();
+        AddAccessAllowedAce(acl, ACL_REVISION, 0x1000_0000, owner.Owner).unwrap();
+        let defaults = TOKEN_DEFAULT_DACL { DefaultDacl: acl };
+        SetTokenInformation(
+            user,
+            TokenDefaultDacl,
+            std::ptr::from_ref(&defaults).cast(),
+            size_of::<TOKEN_DEFAULT_DACL>() as u32,
+        )
+        .unwrap();
         let mut elevated = TOKEN_ELEVATION::default();
         let mut written = 0;
         GetTokenInformation(
@@ -88,16 +124,19 @@ fn standard_user() -> HANDLE {
 #[test]
 #[ignore = "checks CI token before the installed runtime is built"]
 fn standard_token_is_unelevated() {
-    let token = standard_user();
-    unsafe {
-        CloseHandle(token).unwrap();
-    }
+    run_user_bun(
+        "pipes",
+        "tests/fixtures/unified-agent/windows-user-pipes.ts",
+    );
 }
 
 #[test]
 #[ignore = "requires installed test assets and an isolated hosted Windows runner"]
 fn installed_shell_with_standard_user_rights() {
     assert_eq!(std::env::var("KITE_TEST_STANDARD_USER").as_deref(), Ok("1"));
+    run_user_bun("suite","test --parallel=1 --max-concurrency=1 --timeout=120000 packages/agent/test/isolated/jobs/windows-native-bash.test.ts apps/service/test/isolated/windows-original-bash-consent.test.ts");
+}
+fn run_user_bun(name: &str, args: &str) {
     let binary = std::env::split_paths(&std::env::var_os("PATH").unwrap())
         .filter(|p| p.is_absolute())
         .map(|p| p.join("bun.exe"))
@@ -109,9 +148,10 @@ fn installed_shell_with_standard_user_rights() {
         .unwrap()
         .parent()
         .unwrap();
-    let command=format!("\"{bun}\" test --parallel=1 --max-concurrency=1 --timeout=120000 packages/agent/test/isolated/jobs/windows-native-bash.test.ts apps/service/test/isolated/windows-original-bash-consent.test.ts");
+    let command = format!("\"{bun}\" {args}");
     let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<_>>();
-    let log = std::env::temp_dir().join(format!("kite-user-shell-{}.log", std::process::id()));
+    let log =
+        std::env::temp_dir().join(format!("kite-user-shell-{name}-{}.log", std::process::id()));
     let input = File::open("NUL").unwrap();
     let out = File::create_new(&log).unwrap();
     let mut info = PROCESS_INFORMATION::default();

@@ -326,7 +326,17 @@ server.stop(true);
             }
             await Bun.sleep(30);
           }
-          expect(settled).toBe(true);
+          if (!settled) {
+            const items = (await store.listExecutions(sessionId)).filter(
+              (e) => e.rootWorkCommandId === id,
+            );
+            console.error('Unsettled Bash Job', id, {
+              answered,
+              cancelled,
+              items: items.map((e) => [e.definitionId, e.status, e.result]),
+            });
+          }
+          expect(settled, id).toBe(true);
           expect(
             (await store.listExecutions(sessionId)).some(
               (e) => e.definitionId === 'authorization.check',
