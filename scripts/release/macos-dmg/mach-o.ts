@@ -35,14 +35,13 @@ export function isMachO(path: string, size: number) {
   }
 }
 
-export const launcherDeploymentTarget = '13.0';
+export const launcherDeploymentTarget = '13.5';
 
-/** Derive the package floor from the arm64 load commands of its actual payload. */
+/** Check the supported minimum against the arm64 load commands of its actual payload. */
 export function macosMinimumSystemVersion(
   root: string,
   files: readonly { path: string; size: number }[],
 ) {
-  let minimum: string = launcherDeploymentTarget;
   const numeric = new Intl.Collator('en', { numeric: true });
   for (const file of files) {
     const path = join(root, file.path);
@@ -56,7 +55,8 @@ export function macosMinimumSystemVersion(
         build,
       )?.[1];
     if (!version) throw Error(`macos_dmg_deployment_target_missing:${file.path}`);
-    if (numeric.compare(version, minimum) > 0) minimum = version;
+    if (numeric.compare(version.replace(/^(\d+\.\d+)\.0$/u, '$1'), launcherDeploymentTarget) > 0)
+      throw Error(`macos_dmg_deployment_target_exceeded:${file.path}:${version}`);
   }
-  return minimum;
+  return launcherDeploymentTarget;
 }

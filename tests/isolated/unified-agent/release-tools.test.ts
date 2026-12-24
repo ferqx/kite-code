@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   copyFileSync,
@@ -20,6 +21,7 @@ import {
   parseSqliteReleaseIdentity,
 } from '@kite-ai/service/sqlite-release-assets';
 import type { WindowsInstallationInventoryEntry } from '../../../packages/agent/src/platform/windows-installation-removal';
+import { macosMinimumSystemVersion } from '../../../scripts/release/macos-dmg/mach-o';
 import { verifyMacosRendererPages } from '../../../scripts/release/macos-dmg/renderer-pages';
 import { signMacosTerminalCode } from '../../../scripts/release/macos-dmg/terminal-signing';
 import { runNativeRelease } from '../../../scripts/release/native';
@@ -36,6 +38,46 @@ import {
 } from '../../fixtures/unified-agent/release-filesystem';
 
 const repositoryRoot = resolve(import.meta.dir, '../../..');
+test.skipIf(process.platform !== 'darwin')(
+  'macOS DMG rejects payloads requiring more than 13.5',
+  () => {
+    const root = mkdtempSync(join(tmpdir(), 'kite-dmg-target-'));
+    try {
+      const compile = (target: string) => {
+        const path = target + '.dylib';
+        const output = join(root, path);
+        execFileSync(
+          '/usr/bin/xcrun',
+          [
+            '--sdk',
+            'macosx',
+            'clang',
+            '-arch',
+            'arm64',
+            '-dynamiclib',
+            '-mmacosx-version-min=' + target,
+            '-x',
+            'c',
+            '-',
+            '-o',
+            output,
+          ],
+          { input: 'int probe(void){return 0;}' },
+        );
+        return { path, size: readFileSync(output).length };
+      };
+      const compatible = [compile('13.0'), compile('13.5')];
+      expect(macosMinimumSystemVersion(root, compatible)).toBe('13.5');
+      const newer = compile('13.5.1');
+      expect(() => macosMinimumSystemVersion(root, [...compatible, newer])).toThrow(
+        'macos_dmg_deployment_target_exceeded:13.5.1.dylib:13.5.1',
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
 test('macOS DMG requires all renderer entries and their local scripts and styles', () => {
   const root = mkdtempSync(join(tmpdir(), 'kite-dmg-pages-'));
   try {

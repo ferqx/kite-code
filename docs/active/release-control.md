@@ -10,7 +10,7 @@
 
 ## 本轮发行范围
 
-本轮暂不发行 TUI。桌面分发使用桌面专用制品，macOS arm64 对应 `KiteDesktop-arm64.dmg`，Windows x64 对应 `KiteDesktopSetup.exe`。含 TUI 的独立 Terminal 和组合 Native 继续用于开发及 CI 工程验证。 [桌面安装包](../../apps/desktop/docs/native-release.md#构建与安装)
+本轮暂不发行 TUI。桌面分发使用桌面专用制品，macOS arm64 对应 `KiteDesktop-arm64.dmg`（最低系统目标为 macOS 13.5），Windows x64 对应 `KiteDesktopSetup.exe`。含 TUI 的独立 Terminal 和组合 Native 继续用于开发及 CI 工程验证。 [桌面安装包](../../apps/desktop/docs/native-release.md#构建与安装)
 
 本轮桌面验收覆盖安装、启动、配套 Service、更新、退出与用户数据保护。TUI 交互及 PTY 结果继续记录在工程验证中。正式分发仍需取得所发安装包的原机验证和适用的签名资格。
 

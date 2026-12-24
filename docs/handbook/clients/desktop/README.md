@@ -174,7 +174,7 @@ Kite Desktop 随应用提供本机配套服务和 Electron 内置的 JavaScript 
 
 ### 在 macOS 上安装、更新和卸载
 
-在 Apple Silicon Mac 上，用日常运行 Kite 的 macOS 账号打开 `KiteDesktop-arm64.dmg`，把 **Kite.app** 拖到同一窗口里的 **Applications**。复制完成后，从“应用程序”打开 Kite，再推出磁盘映像。
+在运行 macOS 13.5 或更高版本的 Apple Silicon Mac 上，用日常运行 Kite 的 macOS 账号打开 `KiteDesktop-arm64.dmg`，把 **Kite.app** 拖到同一窗口里的 **Applications**。复制完成后，从“应用程序”打开 Kite，再推出磁盘映像。
 
 macOS 应用启动时读取选定的运行时信息并打开所需入口。普通启动无需逐项检查客户端目录。
 
