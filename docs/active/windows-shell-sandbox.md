@@ -8,13 +8,15 @@ Probe，或 Windows Full/fallback UI 状态时。
 
 验证：`bun run check:pre-release-architecture`、`bun test packages/agent/test/isolated/windows-path-security/default.test.ts packages/agent/test/isolated/config/mcp-selection-windows.test.ts tests/isolated/unified-agent/unified-platform.test.ts`、`bun run typecheck`、`bun run check:docs`；Windows native必须在实际win32执行，macOS types/POSIX结果不替代。
 
-Auto 不向模型请求批准。原生进程所需的真实人工确认不能用旧审核回执替代。只读、受限与原装进程沿用各自的边界。macOS 的受控出站和副本写回不覆盖 Windows。验证入口为 [Shell Auto](../../apps/service/test/isolated/windows-shell-auto.test.ts) 与 [Git Bash](../../apps/service/test/isolated/windows-original-bash-consent.test.ts)，需要 Windows 主机。
+Auto 只对已识别的危险 Shell Job 判断任务授权。原生进程所需的真实人工确认不能用旧审核回执替代。只读、受限与原装进程沿用各自的边界。macOS 的受控出站和副本写回不覆盖 Windows。验证入口为 [Shell Auto](../../apps/service/test/isolated/windows-shell-auto.test.ts) 与 [Git Bash](../../apps/service/test/isolated/windows-original-bash-consent.test.ts)，需要 Windows 主机。
 
 ## 默认 Shell 与 macOS 的能力差距
 
+[Rust 沙箱收尾与危险 Shell 按需自动审批](../plans/2026-12-24-rust-sandbox-shell-review.md)分阶段实施，平台验证范围见方案。
+
 Windows 10 22H2 x64 是最低目标。当前 Windows Auto 未达到 macOS Auto 的受限执行能力。以下缺陷尚未关闭，适用于使用默认 Service 的桌面和终端。判断等价时核对同一任务的实际权限、人工打断、进程隔离、写回、取消及恢复。获得人工批准后以当前用户身份运行不能证明受限执行等价。
 
-- **复合命令与写回。** 在可信工作区以默认离线范围复制并比较文件，或运行含管道和子 Shell 的字面命令组，macOS 可以只向副本提供选定输入，成功后排他发布一个新文件。Windows 的[通用规划](../../packages/agent/src/permissions/direct-process.ts)没有接入这一分支，单映像控制台不能代替整条命令的执行。已有只读组合和受管脚本的通过结果不覆盖这个缺陷。等价验证须覆盖两种 Windows Shell 的对应操作、短路和退出码、输入冲突、失败及取消不发布、未知结果不重放。
+- **复合命令与写回。** 在可信工作区以默认离线范围复制并比较文件，或运行含管道和子 Shell 的字面命令组，macOS 可以只向副本提供选定输入，成功后排他发布一个新文件。Windows 的[通用规划](../../packages/agent/src/permissions/direct-process.ts)已接入解释器和单结果私有目录候选，等待双 Shell 真实派发验证。已有只读组合和受管脚本的通过结果不覆盖这个缺陷。等价验证须覆盖两种 Windows Shell 的对应操作、短路和退出码、输入冲突、失败及取消不发布、未知结果不重放。
 - **获准目录的透明访问。** Windows 原目录只读租约能读取固定集合内运行时选择的文件，仍须遍历并逐对象修改和撤销 ACL，受预算限制。授权后新增对象不自动可读。尚不能在保持敏感项、树外硬链接和未选同级项不可读的同时，按目录策略访问大型动态树。不能用继承授权或提高上限关闭这一缺陷。macOS 的副本同样有预算，不能把不同规模的性能样本作为等价证明。
 - **通用受控联网。** macOS 的[受控出站](../../packages/agent/src/jobs/public-egress.ts)可供支持代理的程序访问公网 HTTPS。Windows 原生控制台无直接联网能力，防护服务仅增加阻断。下文单连接通道不覆盖任意命令和跨 Job 端点。受管 GET、受管开发服务和同一 Job 内回环不能证明通用公网代理或独立 Job 间的动态端点隔离。必须分别验证允许目标、其他目标拒绝、端口重用、失联撤权和独立文件身份，不能依靠共享容器身份或持久回环豁免。
 
@@ -503,7 +505,7 @@ original_console 支持两种只读范围。在一级工作子目录运行显式
 
 在工作区根目录显式启动本地只读控制台程序时，Auto 的 public 申请必须经 Job 审批。宿主绑定程序与 Runner 摘要。此范围只给工作区内的程序映像授权，参数不推导任何数据文件或目录权限，派发时重新核授权交集。其他不能表达的窄范围不能自动改成 internet。默认离线路径不创建通道。
 
-[原生通道](../../native/process-sandbox/src/tunnel.rs)核实固定安装位置的映像与当前 Runner 摘要一致，使用同一 Job 和同一离线 AppContainer 启动非提权管道进程。它只在容器内监听一次随机回环连接，用标准输入输出传输字节。宿主只连接当前授权 Job 持有的[认证代理](../../packages/agent/src/jobs/public-egress.ts)，由代理核对目标、DNS 全集和公网 443 端口。没有入站宿主代理授权、持久回环豁免或跨任务文件身份共享。启动失败、取消和任务结束均沿原 Job 树终止与清理，不自动改走原装进程。单连接不能替代多连接的包管理器或开发服务。
+[原生通道](../../native/process-sandbox/src/tunnel.rs)核实固定安装位置的映像与当前 Runner 摘要一致，使用同一 Job 和同一离线 AppContainer 启动非提权管道进程。它在容器内的随机回环端口接收连接，通过[分流管道](../../native/windows-sandbox-runner/src/proxy_channel.rs)传输字节。每个通道独立连接同一已核代理，并发上限 16，累计上限 128。宿主只连接当前授权 Job 持有的[认证代理](../../packages/agent/src/jobs/public-egress.ts)，由代理核对目标、DNS 全集和公网 443 端口。没有入站宿主代理授权、持久回环豁免或跨任务文件身份共享。启动失败、取消和任务结束均沿原 Job 树终止与清理，不自动改走原装进程。多连接传输的验证不能替代包管理器和开发服务实测。
 
 ## 可选网络防护服务
 

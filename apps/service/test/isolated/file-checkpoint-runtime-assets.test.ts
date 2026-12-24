@@ -407,6 +407,7 @@ test('pure default Files metadata does not resolve Runtime or filesystem assets 
     '0020-event-lookup-indexes.sql',
     '0021-context-calibration.sql',
     '0022-retire-model-authorization.sql',
+    '0023-shell-review.sql',
   ]);
 });
 

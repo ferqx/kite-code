@@ -1,0 +1,45 @@
+(version 1)
+(import "system.sb")
+(deny default)
+
+;; Child processes inherit this sandbox.
+(allow process-exec)
+(allow signal (target same-sandbox))
+
+(allow sysctl-read
+  (sysctl-name "hw.*")
+  (sysctl-name "kern.argmax")
+  (sysctl-name "kern.osproductversion")
+  (sysctl-name "kern.osrelease")
+  (sysctl-name "kern.ostype")
+  (sysctl-name "kern.osversion")
+  (sysctl-name "kern.version")
+  (sysctl-name "machdep.cpu.*")
+  (sysctl-name "security.mac.amfi.lv.strict")
+  (sysctl-name "sysctl.proc_translated")
+  (sysctl-name "vm.loadavg"))
+
+(allow iokit-open (iokit-registry-entry-class "RootDomainUserClient"))
+(allow mach-lookup
+  (global-name "com.apple.system.opendirectoryd.libinfo")
+  (global-name "com.apple.PowerManagement.control")
+  (global-name "com.apple.cfprefsd.agent")
+  (global-name "com.apple.cfprefsd.daemon")
+  (global-name "com.apple.bsd.dirhelper")
+  (global-name "com.apple.system.opendirectoryd.membership")
+  (global-name "com.apple.logd")
+  (global-name "com.apple.trustd")
+  (global-name "com.apple.trustd.agent")
+  (global-name "com.apple.runningboard")
+  (global-name "com.apple.diagnosticd")
+  (global-name "com.apple.analyticsd"))
+
+(allow ipc-posix-sem)
+(allow ipc-posix-shm-read* (ipc-posix-name "apple.cfprefs."))
+(allow ipc-posix-shm-read-data ipc-posix-shm-write-create ipc-posix-shm-write-unlink
+  (ipc-posix-name-regex #"^/__KMP_REGISTERED_LIB_[0-9]+$$"))
+
+(allow file-read* file-write* file-ioctl (literal "/dev/ptmx"))
+(allow file-read* file-write* file-ioctl (regex #"^/dev/ttys[0-9]+$$"))
+(allow file-read* file-write* (literal "/dev/null"))
+(allow file-read* (literal "/dev/random") (literal "/dev/urandom") (literal "/dev/tty"))

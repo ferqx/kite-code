@@ -1,3 +1,4 @@
+pub mod proxy_channel;
 pub mod read_lease;
 pub mod process;
 pub mod baseline;

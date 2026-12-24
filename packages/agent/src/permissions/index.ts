@@ -52,6 +52,7 @@ export interface PermissionPolicySnapshot {
 }
 /** Supplied by actual trusted host registration, never by a Tool description or remote text. */
 export interface CapabilityDescription extends CapabilityIdentity {
+  readonly shellRisk?: import('./shell-risk-types').ShellRisk;
   /** Selected remote semantics only; untrusted text cannot change host authority. */
   readonly mcpRegistration?: string;
   readonly untrustedMcpTool?: UntrustedMcpTool;
@@ -353,6 +354,9 @@ function revision(policy: PermissionPolicySnapshot, description: CapabilityDescr
           description.hardAllowed,
           description.safeRead,
           description.commandDigest ?? null,
+          ...(description.shellRisk
+            ? [description.shellRisk.fingerprint, description.shellRisk.reasons]
+            : []),
           ...(description.desktopApplication ? [description.desktopApplication] : []),
           ...(description.browserSiteConsent ? ['builtin.browser.session'] : []),
           ...(description.guiSession
@@ -661,6 +665,9 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
                     ? { desktopApplication: description.desktopApplication }
                     : {}),
                   safeRead: description.safeRead,
+                  ...(description.shellRisk
+                    ? { shellRiskFingerprint: description.shellRisk.fingerprint }
+                    : {}),
                   ...(description.readOnlyShellHandoff ? { readOnlyShellHandoff: true } : {}),
                   ...(description.autoReviewKey
                     ? { autoReviewKey: description.autoReviewKey }
@@ -824,6 +831,39 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
         return { ...controlProof, allowed: true, revision: boundRevision };
       const nativeUserProcessJob =
         description.windowsNativeUserProcess === true && request.kind === 'job';
+      const hazardous =
+        description.shellRisk &&
+        request.definitionVersion === '1' &&
+        ((request.kind === 'job' && request.definitionId === 'shell.command') ||
+          (request.kind === 'tool' &&
+            ['shell.execute', 'shell.launch'].includes(request.definitionId)));
+      if (
+        hazardous &&
+        policy.mode !== 'full' &&
+        !(policy.mode === 'auto' && request.kind === 'tool')
+      ) {
+        const review =
+          policy.mode === 'auto' && !nativeUserProcessJob && !description.requiresApproval;
+        return {
+          ...deny('approval_required'),
+          ...(review ? { shellRisk: description.shellRisk } : {}),
+          approval: {
+            request: {
+              mode: policy.mode,
+              reason: 'approval_required',
+              effects: [...description.effects],
+              ...(description.executionScope ? { executionScope: description.executionScope } : {}),
+              ...(request.input &&
+              typeof request.input === 'object' &&
+              !Array.isArray(request.input) &&
+              request.input.access
+                ? { shellAccess: parseAccess(request.input.access) }
+                : {}),
+            },
+            options: approvalOptions(),
+          },
+        };
+      }
       const safeRead =
         description.safeRead && description.effects.every((effect) => effect === 'read');
       const workspaceEdit = description.effects.every(

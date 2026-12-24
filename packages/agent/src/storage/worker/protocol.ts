@@ -197,6 +197,7 @@ export const storeMethods: readonly (keyof Store)[] = [
   'dispatchInternalModel',
   'persistInternalModelPartial',
   'finishInternalModel',
+  'shellReview',
   'ensureAuthorizationCheck',
   'resolveAutoAuthorization',
   'resolveWorktreeAuthorization',

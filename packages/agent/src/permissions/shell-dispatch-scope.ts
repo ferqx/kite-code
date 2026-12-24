@@ -126,6 +126,23 @@ export function hostExecutionScope(
   return { filesystem, network, ...(gui ? { gui: true as const } : {}) };
 }
 
+export function verifyShellRisk(context: JobContext, fingerprint: string | undefined) {
+  for (const { data } of dispatchScopeLeaves(
+    context.dispatchAuthorization?.snapshot,
+    'shell_dispatch_scope_unavailable',
+  )) {
+    const cap = data.capability;
+    if (
+      cap &&
+      typeof cap === 'object' &&
+      !Array.isArray(cap) &&
+      cap.shellRiskFingerprint !== undefined &&
+      cap.shellRiskFingerprint !== fingerprint
+    )
+      throw new AgentError('shell_review_target_changed');
+  }
+}
+
 export function verifyShellDigest(context: JobContext, digest: string) {
   const leaves = [
     ...dispatchScopeLeaves(

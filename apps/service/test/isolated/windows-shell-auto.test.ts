@@ -343,6 +343,9 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           local,
           projectCommand,
           'tar.exe -tf from-cli.tar',
+          powerShell
+            ? 'Copy-Item -LiteralPath input.txt -Destination compared.txt; Get-Content -LiteralPath compared.txt'
+            : 'cp input.txt compared.txt && cmp -s input.txt compared.txt && cat compared.txt',
         ];
         const tunnels =
           process.env.KITE_EXPECT_GUARD === '1'
@@ -777,6 +780,18 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               .trim().length,
           ).toBeGreaterThan(0);
 
+          const compound = jobs[reads.length + 8]!;
+          expect(compound.reference).toMatchObject({
+            executor: 'offline_console',
+            inputs: 1,
+            outputs: 1,
+          });
+          expect(compound.result).toMatchObject({
+            details: { exitCode: 0, cleanupConfirmed: true, networkGuard: true },
+          });
+          expect(readFileSync(join(workspace, 'compared.txt'))).toEqual(
+            readFileSync(join(workspace, 'input.txt')),
+          );
           for (const [offset, cmd] of tunnels.entries()) {
             const task = jobs[reads.length + 2 + generic.length + offset]!;
             expect(task.reference).toMatchObject({ executor: 'original_console' });

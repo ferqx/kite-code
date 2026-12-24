@@ -37,6 +37,7 @@ import {
   AuthorizationRefreshRequired,
   modeControlsChanged,
 } from './authorization-refresh';
+import { reviewShellJob } from './shell-review';
 import {
   canCommitShellRead,
   independentRead,
@@ -170,6 +171,7 @@ export interface InteractionScope {
   verifyApprovalRequest?: (saved: Json, actual: Json) => Promise<void>;
 }
 export type AcceptedAuthorization = PermissionDecision & {
+  shellReviewBinding?: string;
   executionConfirmation?: ExecutionConfirmationProof;
   materialReviewed?: true;
   grant?: GrantUse;
@@ -612,6 +614,41 @@ export class InteractionGate {
       if (original.policyRevision !== decision.revision)
         await this.refresh(scope, original, decision);
     }
+    let shellReviewBinding: string | undefined;
+    if (decision.shellRisk && this.permissions.shellReviewer) {
+      if (scope.resourcesHeldByAncestor) throw new AgentError('shell_review_resources_held');
+      const controller = new AbortController();
+      const signal = AbortSignal.any([controller.signal, scope.signal]);
+      try {
+        const result = await Promise.race([
+          reviewShellJob(
+            this.store,
+            this.permissions.shellReviewer,
+            request,
+            execution,
+            decision,
+            scope.owner,
+            !!scope.final,
+            signal,
+          ),
+          this.policyChanged({ ...scope, signal }, { ...request, signal }, decision, cursor),
+        ]);
+        scope.signal.throwIfAborted();
+        if (result.state === 'reject')
+          throw publicDenial(result.reason || 'shell_review_rejected', true);
+        if (result.state !== 'approve_once' && result.state !== 'ask_user')
+          throw publicDenial(result.reason || 'shell_review_unavailable');
+        shellReviewBinding = result.binding;
+        if (result.state === 'approve_once' && !execution.interactionBinding) {
+          const fresh = await this.currentDecision(request);
+          if (fresh.revision !== decision.revision || !fresh.shellRisk)
+            throw publicDenial('shell_review_target_changed');
+          return { ...fresh, allowed: true, shellReviewBinding };
+        }
+      } finally {
+        controller.abort();
+      }
+    }
     const previous = scope.previousPolicy as AcceptedAuthorization | undefined;
     const ordinaryOffers = decision.grantOffers?.filter(
       (o) => !isShellHandoffContract(o.contractId),
@@ -642,6 +679,7 @@ export class InteractionGate {
     }
     if (
       !execution.interactionBinding &&
+      !decision.shellRisk &&
       scope.authorizeParent &&
       (decision.approval || decision.check)
     ) {
@@ -820,6 +858,7 @@ export class InteractionGate {
         : null;
     if (selected.kind === 'scope' && !grant) throw new AgentError('permission_grant_changed');
     return {
+      ...(shellReviewBinding ? { shellReviewBinding } : {}),
       ...(decision.worktreeDecisionSeal
         ? { worktreeDecisionSeal: decision.worktreeDecisionSeal }
         : {}),

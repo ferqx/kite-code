@@ -130,6 +130,8 @@ Native 编辑重发在 Main 固定原 Store、Session、上下文选择、历史
 
 状态：active
 
+[危险 Shell 单次审核](authorization.md)在默认宿主与原 Job 权限交集中完成。Loop 不接入文件、网络或模型审批 I/O，实际执行和恢复沿原 Store 与 Job。
+
 附件元数据随原普通 Command 和准确 Message 保存；补充及新轮次不改写正文或静默丢失图片／文件。旧 public/raw/decision/business 链只供历史兼容。附件路径和图片内容是低信任资料，不能产生停止或批准；Store／Session／subject、请求摘要及实际应用回执分别核验。稳定 child 的管理核真实直接父子和当前工具授权，后续普通父轮次可以接纳原 child 的具名结果；Source/consume/ack 保准确来源与目标，不以技术 rootWork 相等代替权限。
 
 实际创建父续 Run 的 child 结果才投影为独立公共 Message，须沿原 Source／carrier／revision、consume 和 idle report 回执核对真实目标 Run 的创建来源；原 active 接纳后来结束也不补气泡，不能用 Run 当前活动状态猜历史时机。投影不另写普通消息造成模型双重接收，展示名称和正文不取得人类输入或执行授权；大型结果预览必须明确完整性。具体证明与分页由 [Store owner](../../packages/agent/src/storage/README.md#人类工作与完成报告事务)维护。

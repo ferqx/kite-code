@@ -61,6 +61,7 @@ export function childPermissions(
     ...(policies.every((policy) => policy.immediateShellReads)
       ? { immediateShellReads: true as const }
       : {}),
+    shellReviewer: child?.shellReviewer ?? parent.shellReviewer,
     toolDispatchOrder: parent.toolDispatchOrder ?? child?.toolDispatchOrder,
     async reuseRevision(_request, capability, candidate, decision) {
       const binding = decision.grantOffers
@@ -232,6 +233,11 @@ export function childPermissions(
         revision,
         grantOffers,
         ...proof,
+        ...(challenges.every(
+          (d) => d.shellRisk && d.shellRisk.fingerprint === challenges[0]?.shellRisk?.fingerprint,
+        )
+          ? { shellRisk: challenges[0]?.shellRisk }
+          : {}),
         ...(approval ? { approval } : {}),
         ...(check ? { check } : {}),
       });

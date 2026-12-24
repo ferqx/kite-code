@@ -14,12 +14,3 @@ export function creationParents(access?: ShellAccess) {
       return identity;
     });
 }
-export function networkProfile(
-  access: ShellAccess | undefined,
-  network: 'none' | 'internet',
-  broker: boolean,
-) {
-  if (network === 'none' || broker) return '(deny network*)';
-  if (access?.network === 'localhost') return '(allow network-outbound (remote ip "localhost:*"))';
-  return '(allow network*)';
-}

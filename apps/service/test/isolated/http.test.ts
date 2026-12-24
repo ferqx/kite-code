@@ -299,6 +299,7 @@ test('real HTTP exposes projected facts, distinguishes initialization writes and
         { id: '0020-event-lookup-indexes' },
         { id: '0021-context-calibration' },
         { id: '0022-retire-model-authorization' },
+        { id: '0023-shell-review' },
       ]);
       expect(db.query('SELECT COUNT(*) AS count FROM command').get()).toEqual({ count: 0 });
     } finally {

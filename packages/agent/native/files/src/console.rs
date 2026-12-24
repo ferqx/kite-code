@@ -1,13 +1,13 @@
 use crate::fail;
 use kite_process_sandbox::system_image;
 use napi::{
-    Env, Result, Task,
     bindgen_prelude::{AsyncTask, Buffer},
+    Env, Result, Task,
 };
 use napi_derive::napi;
 use std::sync::{
-    Arc,
     atomic::{AtomicBool, Ordering},
+    Arc,
 };
 
 #[napi]
@@ -49,6 +49,7 @@ pub struct Original {
 }
 pub struct Execution {
     original: Option<Original>,
+    interpreter: bool,
     name: String,
     digest: String,
     args: Vec<String>,
@@ -87,21 +88,22 @@ impl Task for Execution {
                     .iter()
                     .map(|m| (m.path.clone(), m.digest.clone()))
                     .collect::<Vec<_>>(),
-                match (&view.proxy,&view.runner_digest) {
-                    (None,None) => None,
-                    (Some(url),Some(hash)) => Some((url.as_str(),hash.as_str())),
+                match (&view.proxy, &view.runner_digest) {
+                    (None, None) => None,
+                    (Some(url), Some(hash)) => Some((url.as_str(), hash.as_str())),
                     _ => return Err(fail("proxy_scope_denied")),
                 },
                 &self.stop,
             )
             .map_err(|e| fail(&e));
         }
-        system_image::execute(
+        system_image::execute_private(
             &self.name,
             &self.digest,
             &self.args,
             &self.inputs,
             self.output.as_deref(),
+            self.interpreter,
             &self.stop,
         )
         .map_err(|e| fail(&e))
@@ -153,6 +155,7 @@ impl ConsoleExecution {
         bytes: Vec<Buffer>,
         output: Option<String>,
         original: Option<Original>,
+        interpreter: Option<bool>,
     ) -> Result<AsyncTask<Execution>> {
         if self.started
             || names.len() != bytes.len()
@@ -164,6 +167,7 @@ impl ConsoleExecution {
         self.started = true;
         Ok(AsyncTask::new(Execution {
             original,
+            interpreter: interpreter.unwrap_or(false),
             name,
             digest,
             args,

@@ -301,6 +301,7 @@ export function directPlanner(
     dir: Directory,
     mode: boolean | JobContext = false,
     commands?: Parameters<typeof planOperands>[1],
+    interpreter?: { path: string; digest: string; powerShell: boolean },
   ) => {
     if (
       control &&
@@ -318,6 +319,50 @@ export function directPlanner(
           windows,
         );
         if (plan) return plan;
+        if (
+          interpreter &&
+          commands?.length &&
+          !value.access &&
+          !value.gui &&
+          !value.background &&
+          value.cancellation === null &&
+          !value.permissions &&
+          value.timeoutMs === null &&
+          defaultShellScope(value.executionScope) &&
+          dir.path === options[0] &&
+          Buffer.byteLength(value.command) < 7000
+        ) {
+          const selection = planOperands(dir.path, commands, [...options[2], control]);
+          if (selection?.absent.length === 1) {
+            const args = interpreter.powerShell
+              ? [
+                  '-NoLogo',
+                  '-NoProfile',
+                  '-NonInteractive',
+                  '-Command',
+                  "$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);\n" +
+                    value.command,
+                ]
+              : ['--noprofile', '--norc', '-c', value.command];
+            return {
+              name: interpreter.path,
+              digest: interpreter.digest,
+              args,
+              interpreter: true as const,
+              inputs: selection.sources.map(({ name, dev, ino, change }) => ({
+                file: name,
+                device: dev,
+                inode: ino,
+                change,
+                size: String(lstatSync(join(dir.path, name)).size),
+              })),
+              original: undefined,
+              output: selection.absent[0]!,
+              root: { dev: dir.dev, ino: dir.ino },
+              protectedPaths: [] as string[],
+            };
+          }
+        }
       } else if (
         process.platform === 'darwin' &&
         !isolatedProject(value) &&
@@ -489,11 +534,22 @@ async function execute(cwd: string, plan: Plan, signal: AbortSignal): Promise<Jo
           bytes,
           plan.output,
           view,
+          'interpreter' in plan && plan.interpreter,
         )
         .finally(() => signal.removeEventListener('abort', cancel));
       running = false;
       signal.throwIfAborted();
       if (plan.output && result.output && result.code === 0) {
+        for (const [index, input] of plan.inputs.entries()) {
+          const actual = await files.readBytes(input.file, { maxBytes: limit, signal });
+          if (
+            actual.baseline.device !== input.device ||
+            actual.baseline.inode !== input.inode ||
+            !Buffer.from(actual.bytes).equals(bytes[index]!)
+          )
+            throw Error('operand_changed');
+        }
+        signal.throwIfAborted();
         publishing = true;
         await files.restore({
           path: plan.output,

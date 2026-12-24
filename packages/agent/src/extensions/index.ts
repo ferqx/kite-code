@@ -592,6 +592,7 @@ export interface AuthorizationRequest {
   signal: AbortSignal;
 }
 export interface PermissionDecision {
+  shellRisk?: import('../permissions/shell-risk-types').ShellRisk;
   /** Worktree-only integrity of trusted policy composition; never itself an authorization. */
   worktreeDecisionSeal?: import('../permissions/worktree-authorization').WorktreeDecisionSeal;
   /** Optional trusted non-secret explanation. Not an authority or permission mode in Core. */
@@ -628,6 +629,11 @@ export interface PermissionDecision {
   };
 }
 export interface Permissions {
+  readonly shellReviewer?: {
+    model: import('@kite-ai/ai').ModelAdapter;
+    modelId: string;
+    binding: string;
+  };
   /** Host opt-in: unchallenged Shell reads can commit immediately against the Store's control revisions. */
   readonly immediateShellReads?: true;
   /** Trusted owner policy; model/configuration data cannot select this scheduling contract. */

@@ -51,6 +51,9 @@ export function previewMime(path: string) {
 export function sandboxRoute(command: string, network: string, reads: string[], writes: string[]) {
   return load().sandboxRoute?.(command, network, reads, writes) ?? 'deny';
 }
+export function processProfile(...args: Parameters<Binding['processProfile']>) {
+  return load().processProfile(...args);
+}
 export function processDirectories(roots: string[]) {
   return load().processDirectoryFilters(roots);
 }
@@ -129,6 +132,7 @@ interface Binding {
         files: string[];
         identities: string[];
       },
+      interpreter?: boolean,
     ): Promise<{
       code: number;
       stdout: Buffer;
@@ -144,6 +148,14 @@ interface Binding {
       revokeMs: number;
     }>;
   };
+  processProfile(
+    groups: string[][],
+    fork: boolean,
+    full: boolean,
+    network: string,
+    port: number,
+    source?: string,
+  ): string;
   processDirectoryFilters(roots: string[]): string;
   processTunnelHost(authority: string): string;
   processProxyRule(port: number): string;

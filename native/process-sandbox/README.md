@@ -1,5 +1,7 @@
 # 通用进程隔离
 
+[Rust 沙箱收尾与危险 Shell 按需自动审批](../../docs/plans/2026-12-24-rust-sandbox-shell-review.md)分阶段实施，平台验证范围见方案。
+
 本库是宿主内部的受限执行入口。授权方提供有效范围标识、允许执行的单个原生映像和完整只读资源集合。库不读取程序语义、安装清单或项目路径，不接收来宾的授权声明。适用策略见[执行边界](../../docs/active/execution-boundary.md)。Windows 默认 Shell 通过原生组件调用 system_image，Resources 的独立测试不能替代产品验证。
 
 仅 native-test 编译的对照夹具 Resources::prepare 接收调用方已验证的相对路径和字节，创建私有映像与只读资源树。总计最多 12001 个文件、384 MiB，映像最多 256 MiB。原始字节仅在对象生命周期内保留。每次调用必须由宿主重新核对授权和内容版本，不得将过期授权标识交给 execute。权限收窄或内容变化时关闭原对象。资源复用必须独占，重新打开并逐项比对；完整性或回收未知的对象不能再次运行。close 返回最终清理结果。
@@ -22,4 +24,4 @@ Windows execute_original 接收宿主绑定的工作区根或一级工作子目�
 
 macOS 默认 Shell 由 guardian 使用 [spawn_owned](src/mac.rs) 将已授权的映像、完整参数和环境交给 posix_spawn。launchd 监督、子进程观测、停止和回收仍由原 guardian 持有。仅 native-test 编译进程组对照路径。
 
-Windows 根目录受限程序的显式 public 请求通过[单连接通道](src/tunnel.rs)接入已有宿主 CONNECT 代理。此时只允许固定的工作区根和程序映像，不接收附加文件、目录和模块授权。运行器的通道进程只在当前离线容器内收发字节，与业务进程同属一个 Job，共用 16 个进程的预算。未授权时不创建套接字或代理环境变量。见[网络边界](../../docs/active/windows-shell-sandbox.md#公网代理通道)。
+Windows 根目录受限程序的显式 public 请求通过[多连接通道](src/tunnel.rs)接入已有宿主 CONNECT 代理。此时只允许固定的工作区根和程序映像，不接收附加文件、目录和模块授权。运行器的通道进程只在当前离线容器内收发字节，与业务进程同属一个 Job，共用 16 个进程的预算。未授权时不创建套接字或代理环境变量。见[网络边界](../../docs/active/windows-shell-sandbox.md#公网代理通道)。

@@ -100,6 +100,9 @@ export function intersectPermissionPolicies(
       const checks = decisions.filter((decision) => decision.check);
       return finish({
         allowed: false,
+        ...(base.shellRisk && base.shellRisk.fingerprint === injected.shellRisk?.fingerprint
+          ? { shellRisk: base.shellRisk }
+          : {}),
         ...proof,
         approval: {
           request: { policies: decisions.map((decision) => decision.approval?.request ?? null) },

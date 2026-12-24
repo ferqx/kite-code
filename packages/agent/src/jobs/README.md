@@ -1,5 +1,7 @@
 # Shell Job leaf
 
+[Rust Seatbelt 生成](../../../../native/process-policy/src/seatbelt.rs)从已核读写根、程序、保护项、网络类别及可选代理端点编译 macOS 规则。Windows 私有工作目录支持绑定解释器与单结果核验，多连接代理只连接原宿主端点。
+
 [静态开发预览](static-preview.ts)只在显式 preview 请求下由宿主绑定 127.0.0.1。Rust 校验目录、端口、资源路径和类型。请求须匹配实际 Host 与随机 URL 前缀，按原生文件句柄及根身份重新读取，单文件最多 8 MiB，无目录索引、脚本解释器或代理。首选端口在监听前遇到 EACCES 或 EADDRINUSE 才可尝试一次动态端口。精确端口、状态未知和取消不重试。终止时关闭连接、停止读取、释放根句柄。[受限缓存](private-caches.ts)在启动前把常见 Python、npm、Bun、XDG 缓存指向 Job 临时目录。程序运行后报告的拒绝不触发原命令重放。
 
 [额外路径和网络范围](shell-access.ts)在 macOS 由 Seatbelt 执行。额外路径仅增加字面路径的创建权限，不能排除原工作区内已有的权限。已有目标、非规范父目录与身份变化会阻止启动。localhost 仅允许出站回环，public 强制受控代理。即使 Full 也保留明确指定的窄范围。

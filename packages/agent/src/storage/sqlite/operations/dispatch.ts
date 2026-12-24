@@ -79,6 +79,7 @@ import {
 } from '../session-execution-root';
 import { callSessionExport } from '../session-export';
 import { reconcileSession } from '../session-reconciliation';
+import { shellReview } from '../shell-review';
 import {
   admitStartupWorktree,
   advanceStartupWorktree,
@@ -141,6 +142,8 @@ export function call(this: SqliteOperations, method: string, args: unknown[]): u
     case 'readHostControl':
     case 'getHostMutation':
       return callHostMutation(this, method, args);
+    case 'shellReview':
+      return shellReview(this, args[0] as Parameters<Store['shellReview']>[0]);
     case 'ensureInternalModel':
       return ensureInternalModel(this, args[0] as Parameters<Store['ensureInternalModel']>[0]);
     case 'dispatchInternalModel':

@@ -294,7 +294,7 @@ Planning 仅为计划模式。 默认 Planning 的原人答 deny 会保存简短
 
 桌面普通输入可携带 Planning 的 `revision` 意图。Service 核同会话的已保存计划，再装配当轮修订、审阅及实施进度工具。真正修订前沿普通权限执行，选择编写新版的同一模型决策内也受计划实施门禁约束。恢复使用原轮封存的意图与工具集合。 [输入和权限装配](src/planning-configuration.ts)
 
-[Run 装配](src/configuration/create-run-binding.ts)只创建业务模型适配器。新默认运行保存 deterministic 和禁用审核的标识。快速角色只用于标题，旧审核设置不触发凭据解析、模型重试或回退。[Service 回归](test/isolated/auto-configuration.test.ts)覆盖普通写入、人工批准与拒绝、撤销、取消、旧目标失效与重开。下文涉及模型审批的运行说明只适用于历史数据。
+[Run 装配](src/configuration/create-run-binding.ts)为默认 Auto 危险 Shell Job 绑定本轮模型和配置摘要。新默认运行保存 deterministic，旧通用审核仍关闭。快速角色只用于标题，旧审核设置不触发凭据解析、模型重试或回退。[Service 回归](test/isolated/auto-configuration.test.ts)覆盖普通写入、人工批准与拒绝、撤销、取消、旧目标失效与重开。下文涉及模型审批的运行说明只适用于历史数据。
 
 工具包导出实际定义及[可信行为工厂](../../packages/agent/src/tool-behavior.ts)，`forRun` 按实际定义对象、kind／id／version 静态登记；普通 Extension／MCP 元数据和配置文本不能自签行为。Shell／Files／worktree owner 提供范围与领域审核，Service 只选择当前产品默认和全局上限。默认策略明确绑定 `check.behavior`，AND 只有所有检查选择同一行为才保留；混合独立检查沿通用 checker，不借 Shell 风险解释器替代。Run 保存准确行为 contractRef／configurationDigest；CLI/TUI/Native 同步使用 `options/optionId`，公开路由保持 `/v1`，不保留旧答案解析。范围与最终事务归[grant owner](../../packages/agent/src/storage/sqlite/permission-grants.README.md)。
 
@@ -770,7 +770,7 @@ Service 的权限职责限于 HTTP 接口与主体/Store/Session 身份校验、
 
 Model 必须有准确 kind 的允许项，不给同名 Tool 授权。所有非 Model 操作先核对当前 Workspace trust、准确注册版本、allowlist 与硬可用性，失败不会生成可扩大该边界的人工卡。请求批准允许可信 Workspace 内的 read/edit；正式 Shell 使用 Workspace 可写且无网络的默认范围，外部写入或联网请求分别取得准确单次审批。Full 跳过普通逐项风险审批，但不跳过这些硬约束或取消；不确定 effect 仍由真实宿主执行能力限制。所有审批的最终参数、执行身份和重新校验由现有 Core Interaction/UnifiedExecution 负责。
 
-默认 Auto 在可信注册与实时范围均满足时直接执行。Shell 的实际进程在 Job 处核对范围。Files 和 MCP 无法直接证明授权时进入人工确认或按策略拒绝。不再构造审批模型请求。
+默认 Auto 在可信注册与实时范围均满足时直接执行。Shell 的实际进程在 Job 处核对范围。Files 和 MCP 无法直接证明授权时进入人工确认或按策略拒绝。只有危险 Shell Job 通过[独立审核请求](../../packages/agent/src/execution/shell-review.ts)核对授权。
 
 [真实权限测试](../../packages/agent/test/isolated/permissions/policy.test.ts) 用临时 SQLite Worker、同 Core Loop 和固定 Model 验证：准确单次批准与原命令重复零重放；等待中 trust/allowlist/注册可用性/模式变化后的旧批准零 Tool 效果；可信 read/edit 与 Full 普通风险跳过；同名 Model/Tool 隔离；Full 硬约束和版本拒绝；未装配 Core reviewer 时 Auto 准确人工回退；默认 SDK reviewer 的真实证据见下段。有限无 I/O 校验另验证 capability 数量和取消，不以策略真值表代替派发证据。
 
@@ -856,7 +856,7 @@ Plan 文件编辑委派到 `planning.write` 后，FileCheckpoint 只从准确父
 
 `Execution.authorization.policy` 经单条 Execution、SessionView 和 BrowserView 的同源 schema 保留有限的复用／父级审核／超时继续原因、证据来源及 requested/effective scope。`authorization.policy` 日志同时保留原事件的闭合 `details.policy`，不把策略 Command 的 source ID 当作 Execution，也不回填旧封存缺失项。[实际 Runtime／HTTP／Native SDK／Cookie Browser 回归](test/isolated/authorization-policy-observation.test.ts)核复用与超时两条真实传递链、读取零业务写及私密内容不进入日志；不代表普通客户端窗口的交互验收。
 
-旧 autoApproval 配置和历史审核详情只用于兼容。新运行没有审批模型、超时重试、回退或新增模型审核归档。
+旧 autoApproval 配置和历史审核详情只用于兼容。危险 Shell 使用当前模型独立审核，不读取旧审核配置，不重试或回退。
 
 旧用途不出现在可选模型用途或新保存的角色中。会话标题、业务计划确认、MCP 连接与调用仍沿各自的生命周期处理。见[计划测试](test/isolated/per-run-planning-configuration.test.ts)与[MCP 测试](test/isolated/mcp-configuration.test.ts)。
 

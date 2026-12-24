@@ -148,6 +148,7 @@ function differences(before: ProjectTree, after: ProjectTree, selection?: FileSe
       continue;
     }
     if (
+      (prior && prior.bytes.length > 0 && value.bytes.length === 0) ||
       !editableProjectPath(path) ||
       !/^[-\p{L}\p{N}_ .]+$/u.test(basename(path)) ||
       value.bytes.includes(0)

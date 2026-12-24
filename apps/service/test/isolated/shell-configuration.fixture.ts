@@ -101,7 +101,11 @@ function endpoint(
           const parsed = fixtureReviewRequest(
             messages.filter((row) => row.role === 'user').at(-1)?.content ?? '',
           ) as Record<string, unknown>;
-          if (parsed?.purpose === 'authorization_check' || parsed?.purpose === 'shell_risk') {
+          if (
+            parsed?.purpose === 'dangerous_shell' ||
+            parsed?.purpose === 'authorization_check' ||
+            parsed?.purpose === 'shell_risk'
+          ) {
             reviewPayload = parsed;
             reviews.push(parsed);
           }

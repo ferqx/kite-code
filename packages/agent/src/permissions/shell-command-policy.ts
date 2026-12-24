@@ -12,6 +12,7 @@ import {
   createPowerShellCommandPolicy,
   type PowerShellClassification,
 } from './powershell-command-policy';
+import { collectHazards, type ShellAction } from './shell-hazards';
 
 const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 let initialization: Promise<void> | undefined;
@@ -276,7 +277,13 @@ function dangerous(words: readonly string[], cwd: string): string | null {
 }
 
 /** Keep possible literal directories; a failed or conditional cd can retain its caller's cwd. */
-function scanTree(root: Node, cwd: string, parser: Parser, depth: number): string | null {
+function scanTree(
+  root: Node,
+  cwd: string,
+  parser: Parser,
+  depth: number,
+  hazards: ShellAction[],
+): string | null {
   // Git Bash can interpret rooted paths in either namespace. Keep the
   // Windows cwd alongside the POSIX spelling, including across cd and env.
   const origins = new Set([cwd]);
@@ -293,11 +300,22 @@ function scanTree(root: Node, cwd: string, parser: Parser, depth: number): strin
     const item = stack.pop()!;
     const { node } = item;
     const directories = isolated.has(node.type) ? new Set(item.directories) : item.directories;
+    if (node.type === 'file_redirect' && node.lastNamedChild) {
+      const operator = node.firstChild?.text;
+      const target = literal(node.lastNamedChild);
+      if (target && operator && ['>', '>|', '&>', '<', '>>'].includes(operator))
+        collectHazards(hazards, [
+          operator === '<' ? 'input' : operator === '>>' ? 'tee' : 'redirect',
+          target,
+        ]);
+    }
     if (node.type === 'command') {
       const words = invocation(node, true);
       if (words) {
+        const { words: inner } = unwrap(words, cwd);
+        collectHazards(hazards, inner);
         for (const directory of directories) {
-          const reason = scanDanger(words, directory, parser, depth);
+          const reason = scanDanger(words, directory, parser, depth, hazards);
           if (reason !== null) return reason;
         }
         // env/exec and external cd programs cannot change the parent Shell.
@@ -339,7 +357,8 @@ function scanDanger(
   words: readonly string[],
   cwd: string,
   parser: Parser,
-  depth = 0,
+  depth: number,
+  hazards: ShellAction[],
 ): string | null {
   const direct = dangerous(words, cwd);
   if (direct !== null || depth >= 8) return direct;
@@ -356,7 +375,7 @@ function scanDanger(
   const nested = parser.parse(args[2]);
   if (!nested) throw new AgentError('shell_parser_failed');
   try {
-    return scanTree(nested.rootNode, cwd, parser, depth + 1);
+    return scanTree(nested.rootNode, cwd, parser, depth + 1, hazards);
   } finally {
     nested.delete();
   }
@@ -381,6 +400,7 @@ export async function createShellCommandPolicy(input: {
     plainCommands: readonly (readonly string[])[] | null;
     readOnlyCommands: readonly (readonly string[])[] | null;
     hardDenied: string | null;
+    hazards?: ShellAction[];
     powerShell?: PowerShellClassification;
     /** Literal operands and operators alone do not confer permission. */
     readExpression?: LiteralRead;
@@ -403,6 +423,7 @@ export async function createShellCommandPolicy(input: {
           plainCommands: null,
           readOnlyCommands: null,
           hardDenied: powerShell.denial,
+          ...(powerShell.hazards ? { hazards: powerShell.hazards } : {}),
           powerShell,
           ...(powerShell.officeCli ? { officeCli: powerShell.officeCli } : {}),
         };
@@ -503,7 +524,8 @@ export async function createShellCommandPolicy(input: {
           }
           commands.sort((left, right) => left.startIndex - right.startIndex);
           const exact = commands.map((node) => invocation(node, false));
-          const hardDenied = scanTree(tree.rootNode, cwd, parser, 0);
+          const hazards: ShellAction[] = [];
+          const hardDenied = scanTree(tree.rootNode, cwd, parser, 0, hazards);
           const expression = plain && !grouped ? literalRead(tree.rootNode) : null;
           // This one host-owned variable is only a candidate for the packaged
           // OfficeCLI proof. It is never a general literal or process grant.
@@ -542,6 +564,7 @@ export async function createShellCommandPolicy(input: {
             readOnlyCommands:
               tree.rootNode.lastChild?.type === ';' ? null : readOnlyCommands(expression),
             hardDenied,
+            ...(hazards.length ? { hazards } : {}),
             ...(expression ? { readExpression: expression } : {}),
             ...(discardedSearch ? { discardedSearch } : {}),
             ...(officeCli ? { officeCli } : {}),

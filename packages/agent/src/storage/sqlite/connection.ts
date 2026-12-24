@@ -343,7 +343,8 @@ export function initializeStoreSchema(database: Database): void {
           id === '0019-indexed-facts' ||
           id === '0020-event-lookup-indexes' ||
           id === '0021-context-calibration' ||
-          id === '0022-retire-model-authorization',
+          id === '0022-retire-model-authorization' ||
+          id === '0023-shell-review',
       );
       const violation = supportsStartupForeignKeyCheck
         ? hasStartupForeignKeyViolations(database)

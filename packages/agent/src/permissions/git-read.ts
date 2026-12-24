@@ -82,6 +82,14 @@ export function gitQuery(args: readonly string[], nativeNoLazyFetch = true): str
       )
         return;
       break;
+    case 'clean':
+      if (
+        !rest.length ||
+        !rest.every((s) => s === '--dry-run' || s === '-d' || /^-[nd]+$/u.test(s)) ||
+        !rest.some((s) => s === '--dry-run' || s.includes('n'))
+      )
+        return;
+      break;
     case 'status':
       if (!paths(statusOptions, () => false)) return;
       break;

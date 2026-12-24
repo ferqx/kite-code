@@ -584,6 +584,7 @@ export function createDefaultPermissionConfiguration(options: {
     recoveryRunIdentity?: { runId: string; sessionId: string };
     mcpConnectionReviewHandoff?: boolean;
     shellReviewEquivalence?: boolean;
+    shellReviewer?: Permissions['shellReviewer'];
     /** Frozen policy marker. Old shell_risk snapshots never reactivate a reviewer. */
     defaultAutoReview?: 'shell_risk' | 'deterministic';
     defaultAutoReviewDigest?: string;
@@ -1158,6 +1159,9 @@ export function createDefaultPermissionConfiguration(options: {
       !input.interactivePlan &&
       !input.revisionOnly
         ? { immediateShellReads: true as const }
+        : {}),
+      ...(input.shellReviewer && defaultAutoReview === 'deterministic'
+        ? { shellReviewer: input.shellReviewer }
         : {}),
       toolDispatchOrder: planningPermissions.toolDispatchOrder,
       consumesExecutionConfirmation:

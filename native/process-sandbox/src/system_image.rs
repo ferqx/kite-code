@@ -85,19 +85,68 @@ pub fn execute(
     output: Option<&str>,
     cancel: &AtomicBool,
 ) -> Result<Completion> {
+    execute_private(name, expected, args, inputs, output, false, cancel)
+}
+
+/// The trusted host supplies an absolute interpreter asset and its original digest.
+/// Only the disposable operand tree is writable. Never grant ACLs on the interpreter.
+pub fn execute_private(
+    name: &str,
+    expected: &str,
+    args: &[String],
+    inputs: &[(String, Vec<u8>)],
+    output: Option<&str>,
+    interpreter: bool,
+    cancel: &AtomicBool,
+) -> Result<Completion> {
     if cancel.load(Ordering::Acquire) {
         return Err("cancelled_before_spawn".into());
     }
-    let (path, _pinned, digest) = image(name)?;
+    let (path, _pinned, digest) = if interpreter {
+        baseline::require_windows_10_22h2_or_later()?;
+        let path = PathBuf::from(name);
+        if !path.is_absolute()
+            || !matches!(
+                path.file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase()
+                    .as_str(),
+                "powershell.exe" | "pwsh.exe" | "bash.exe"
+            )
+            || args.iter().any(|a| a.contains('\0'))
+            || args.iter().map(String::len).sum::<usize>() > 7600
+        {
+            return Err("invalid_interpreter".into());
+        }
+        let mut file = File::options()
+            .read(true)
+            .share_mode(FILE_SHARE_READ.0)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
+            .open(&path)
+            .map_err(ioerr)?;
+        let m = file.metadata().map_err(ioerr)?;
+        if !m.is_file()
+            || m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0
+            || m.len() > 64 * 1024 * 1024
+        {
+            return Err("invalid_interpreter".into());
+        }
+        check_pe(&mut file, false)?;
+        let digest = sha256_reader(&file).map_err(ioerr)?;
+        (path, file, digest)
+    } else {
+        image(name)?
+    };
     if digest != expected
         || args.len() > 32
-        || args.iter().any(|a| !component(a) || !a.is_ascii())
+        || (!interpreter && args.iter().any(|a| !component(a) || !a.is_ascii()))
         || inputs.len() > 16
         || inputs.iter().map(|v| v.1.len()).sum::<usize>() > 8 * 1024 * 1024
     {
         return Err("invalid_operands".into());
     }
-    let admitted = |leaf: &str| component(leaf) && args.iter().any(|a| a == leaf);
+    let admitted = |leaf: &str| component(leaf) && (interpreter || args.iter().any(|a| a == leaf));
     if output.is_some_and(|n| !admitted(n)) || inputs.iter().any(|(n, _)| !admitted(n)) {
         return Err("unbound_operand".into());
     }
@@ -126,6 +175,7 @@ pub fn execute(
             args,
             cancel,
             output,
+            interpreter,
         )?;
         result.inspected_entries = inputs.len();
         if result.code == 0 && output.is_some() {
@@ -154,6 +204,7 @@ fn capture(
     args: &[String],
     cancel: &AtomicBool,
     leaf: Option<&str>,
+    interpreter: bool,
 ) -> Result<Completion> {
     let env = BTreeMap::new();
     let req = Invocation {
@@ -163,7 +214,7 @@ fn capture(
         env: &env,
         writable: false,
         network: Network::Offline,
-        children: if matches!(&access, backend::Access::Original(_, _, _, true, _)) {
+        children: if interpreter || matches!(&access, backend::Access::Original(_, _, _, true, _)) {
             Children::Inherit
         } else {
             Children::Deny
@@ -381,6 +432,7 @@ pub fn execute_original(
                 args,
                 cancel,
                 None,
+                false,
             )?;
             result.inspected_entries = inspected;
             result.directory_entries = files.len() - entries.len() + usize::from(!at_root);

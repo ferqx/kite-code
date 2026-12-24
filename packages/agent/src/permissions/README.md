@@ -2,7 +2,9 @@
 
 ## 当前执行
 
-[权限入口](index.ts)不生成模型检查。Auto 仍按可信适配器的明确直接执行标记、已验证读取和内部记录分流。其他可批准请求进入人工确认。旧注入策略返回 check 时，[交互入口](../execution/interactions.ts)关闭该操作。[运行时](../runtime/authorization.ts)只准备业务确认。后文所有涉及审批模型执行与复用的历史说明不作为新的授权来源。见[权限回归](../../test/isolated/permissions/policy.test.ts)。
+[Rust 沙箱收尾与危险 Shell 按需自动审批](../../../../docs/plans/2026-12-24-rust-sandbox-shell-review.md)分阶段实施，平台验证范围见方案。
+
+[权限入口](index.ts)根据[本地分类](shell-hazards.ts)区分危险 Shell 与普通调用。仅默认 Auto 的实际 Shell Job 可在[准入](../execution/shell-review.ts)发起一次独立无工具审核。普通免审、独立人批和硬拒绝不调用审核模型。旧注入策略返回 check 时，[交互入口](../execution/interactions.ts)关闭该操作。[运行时](../runtime/authorization.ts)只准备业务确认。后文所有涉及审批模型执行与复用的历史说明不作为新的授权来源。见[权限回归](../../test/isolated/permissions/policy.test.ts)。
 
 Windows 同一进程只绑定一次当前宿主可执行文件的初始摘要。普通 Shell 派发不重读工作树 Worker 的解释器，工作树 Worker 启动前仍核验，文档启动器在实际使用 Electron 时核对摘要。PowerShell 装配可复用同次探测中已核对的文件身份和摘要，独立状态检查、外部解析与进程启动仍核验实际文件。命令分类复用绑定的 rg 路径。Windows Job 仅对已证明不调用 rg 的只读计划省略 rg 读取。受限 Git Bash 使用已绑定的源摘要匹配预热结果，启动前只核对实际使用的副本和 Runner。见[派发资产测试](../../test/isolated/permissions/shell-dispatch-assets.test.ts)。
 
@@ -244,7 +246,7 @@ Worktree create省略path时，可信Host默认根为homedir()下`.kite-code/wor
 
 ### 历史审核兼容
 
-新执行不构造审核请求、评估提示或重试。保留[旧反馈解析](../execution/authorization-check-feedback.ts)与[回执兼容断言](../../test/isolated/execution/authorization-check-feedback.test.ts)。历史范围不能生成新授权。当前 MCP 决定见[真实传输测试](../../../../apps/service/test/isolated/mcp-configuration.test.ts)。
+新执行不构造通用审核请求或重试。保留[旧反馈解析](../execution/authorization-check-feedback.ts)与[回执兼容断言](../../test/isolated/execution/authorization-check-feedback.test.ts)。历史范围不能生成新授权。当前 MCP 决定见[真实传输测试](../../../../apps/service/test/isolated/mcp-configuration.test.ts)。
 
 仅 Windows 原版 Git Bash 的普通 Shell 使用当前非提升用户可访问的文件与网络。非 Full 模式的原装进程需实际 Job 作一次不可复用的人答，旧范围授权、只读分类和旧父快照均不能换算成原装进程权限。Auto 的默认工作区范围只有在最终快照包含实际 Job 的受限授权后才派发。高风险卡批准同一受限 Job，范围外写入或启动失败不派发原装进程。原有硬拒绝仍先行。旧式 detached 请求在非 Full 模式直接拒绝，普通 background 仍归所属运行取消。PowerShell 和固定 git.worktree worker 不采用此合同。
 

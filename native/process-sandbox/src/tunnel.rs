@@ -9,7 +9,6 @@ use kite_windows_runner::{
     quote_argument, sha256_reader,
 };
 use std::{
-    net::{Ipv4Addr, Shutdown, TcpStream},
     os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
     thread,
 };
@@ -21,22 +20,13 @@ use windows::Win32::{
 
 pub(super) struct Channel {
     pub url: String,
-    socket: TcpStream,
-    workers: Vec<thread::JoinHandle<()>>,
-}
-impl Drop for Channel {
-    fn drop(&mut self) {
-        let _ = self.socket.shutdown(Shutdown::Both);
-    }
+    worker: thread::JoinHandle<()>,
 }
 impl Channel {
-    // The caller confirms Job emptiness first, so all remote pipe ends are closed.
-    pub fn close(mut self) -> Result<()> {
-        let _ = self.socket.shutdown(Shutdown::Both);
-        for worker in self.workers.drain(..) {
-            worker.join().map_err(|_| "proxy_cleanup_unknown")?;
-        }
-        Ok(())
+    pub fn close(self) -> Result<()> {
+        self.worker
+            .join()
+            .map_err(|_| "proxy_cleanup_unknown".into())
     }
 }
 
@@ -76,10 +66,7 @@ pub(super) fn open(
         .parent()
         .and_then(Path::to_str)
         .ok_or("proxy_image_invalid")?;
-    let socket =
-        TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, port).into(), Duration::from_secs(1))
-            .map_err(ioerr)?;
-    let (input, mut reply) = io::pipe().map_err(ioerr)?;
+    let (input, reply) = io::pipe().map_err(ioerr)?;
     let (mut request, output) = io::pipe().map_err(ioerr)?;
     let (_errors, error) = io::pipe().map_err(ioerr)?;
     let streams = [
@@ -126,27 +113,13 @@ pub(super) fn open(
     request.read_exact(&mut address).map_err(ioerr)?;
     let local =
         kite_process_policy::loopback_endpoint("127.0.0.1", u16::from_le_bytes(address) as u32)?;
-    let mut channel = Channel {
-        socket,
-        workers: Vec::new(),
+    let worker = thread::Builder::new()
+        .spawn(move || {
+            let _ = kite_windows_runner::proxy_channel::serve_host(request, reply, port);
+        })
+        .map_err(ioerr)?;
+    Ok(Channel {
+        worker,
         url: format!("http://job:{secret}@127.0.0.1:{local}"),
-    };
-    let mut tx = channel.socket.try_clone().map_err(ioerr)?;
-    let mut rx = channel.socket.try_clone().map_err(ioerr)?;
-    channel.workers.push(
-        thread::Builder::new()
-            .spawn(move || {
-                let _ = io::copy(&mut request, &mut tx);
-                let _ = tx.shutdown(Shutdown::Write);
-            })
-            .map_err(ioerr)?,
-    );
-    channel.workers.push(
-        thread::Builder::new()
-            .spawn(move || {
-                let _ = io::copy(&mut rx, &mut reply);
-            })
-            .map_err(ioerr)?,
-    );
-    Ok(channel)
+    })
 }

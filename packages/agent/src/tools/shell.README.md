@@ -2,7 +2,7 @@
 
 Auto 优先匹配可核实的工作区查询，macOS 的受支持离线脚本和文本重定向可自动进入项目副本。实际可用的副本、写回与联网条件见 [Job 边界](../jobs/README.md)。选择更宽的执行范围或更改命令必须重新核对授权。
 
-当前 Auto 由宿主在 Job 启动前复核范围。已验证只读、macOS 受限草稿和[受控发布](documents/README.md)可以直接执行。其他需要批准的进程由用户确认。旧模型审核只用于解释历史记录。
+当前 Auto 由宿主在 Job 启动前复核范围。已验证只读、macOS 受限草稿和[受控发布](documents/README.md)可以直接执行。[危险命令](../permissions/shell-hazards.ts)由原 Auto Job 做一次任务授权判断，其他需要批准的进程由用户确认。旧模型审核只用于解释历史记录。
 
 模型侧使用 `exec_command(cmd,workdir?,background?,wait_ms?,max_output_tokens?,description?,network?)`、`poll_command(session_id,wait_ms?,max_output_tokens?)` 和 `terminate_session(session_id)`。每次启动创建原受管 Job，返回会话内整数 ID、当前状态及已留存输出。工具描述与参数说明约定 `background:true` 仅用于需要留在后台的耗时任务或持续服务，短命令使用默认值 `false`。启动默认等待 10000ms，续读默认等待 1000ms，两者均允许 0 至 30000ms。等待时长与后台用途独立。原受管命令为非交互，stdin 由宿主关闭。可选 `description` 随原调用保留，桌面会话工具行显示原命令摘要。
 

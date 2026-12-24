@@ -32,37 +32,45 @@ fn main() {
         // No Kite API or argument adaptation. Use the installed HTTPS client
         // and let it discover HTTPS_PROXY from its environment.
         let public = mode == "outbound";
-        let response = Command::new(
-            PathBuf::from(env::var_os("SystemRoot").unwrap()).join("System32/curl.exe"),
-        )
-        .stdin(std::process::Stdio::inherit())
-        .args([
-            "--disable",
-            "--silent",
-            "--head",
-            "--max-time",
-            "6",
-            "--write-out",
-            "\n%{http_connect}",
-            if public {
-                "https://github.com/"
-            } else {
-                "https://localhost:443/"
-            },
-        ])
-        .output()
-        .unwrap();
-        let status = String::from_utf8_lossy(&response.stdout);
-        let code = status.lines().last().unwrap_or("");
-        if code != if public { "200" } else { "403" } {
-            eprintln!(
-                "unexpected CONNECT status {:?}, curl {:?}",
-                code,
-                response.status.code()
-            );
-            exit(45)
-        }
-        println!("CONNECT {code}");
+        let probe = || {
+            let response = Command::new(
+                PathBuf::from(env::var_os("SystemRoot").unwrap()).join("System32/curl.exe"),
+            )
+            .stdin(std::process::Stdio::inherit())
+            .args([
+                "--disable",
+                "--silent",
+                "--head",
+                "--max-time",
+                "6",
+                "--write-out",
+                "\n%{http_connect}",
+                if public {
+                    "https://github.com/"
+                } else {
+                    "https://localhost:443/"
+                },
+            ])
+            .output()
+            .unwrap();
+            let status = String::from_utf8_lossy(&response.stdout);
+            let code = status.lines().last().unwrap_or("");
+            if code != if public { "200" } else { "403" } {
+                eprintln!(
+                    "unexpected CONNECT status {:?}, curl {:?}",
+                    code,
+                    response.status.code()
+                );
+                exit(45)
+            }
+        };
+        std::thread::scope(|scope| {
+            let second = scope.spawn(probe);
+            probe();
+            second.join().unwrap();
+        });
+        println!("CONNECT {}", if public { "200" } else { "403" });
+
         return;
     }
     if mode == "resources/" {

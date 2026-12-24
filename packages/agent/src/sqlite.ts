@@ -576,6 +576,7 @@ export function sqliteStorageAssets() {
       new URL('./storage/migrations/0020-event-lookup-indexes.sql', import.meta.url),
       new URL('./storage/migrations/0021-context-calibration.sql', import.meta.url),
       new URL('./storage/migrations/0022-retire-model-authorization.sql', import.meta.url),
+      new URL('./storage/migrations/0023-shell-review.sql', import.meta.url),
     ]),
     preload: observer.preload,
     observerModules: observer.modules,

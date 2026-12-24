@@ -9,10 +9,11 @@ import {
 import { AgentError } from '../storage/types';
 import { gitQuery as buildGitQuery } from './git-read';
 import { reviewFileCandidates } from './shell-file-evidence';
-import { readOnlyRipgrepPaths } from './shell-search';
-
 // ParseInput comes from the same PowerShell installation as the job. The helper
 // projects syntax only. It never resolves a model-supplied name by importing a module.
+import { collectHazards, type ShellAction } from './shell-hazards';
+import { readOnlyRipgrepPaths } from './shell-search';
+
 const inspectAst = `
 function Get-Literal($node, $allowNumber = $false) {
     if ($node -is [System.Management.Automation.Language.StringConstantExpressionAst]) { return $node.Value }
@@ -509,6 +510,8 @@ export interface PowerShellAssessment {
 }
 
 export interface PowerShellClassification extends PowerShellAssessment {
+  hazards?: ShellAction[];
+  operandCommands?: string[][];
   readonly entryScript?: string;
   /** Investigation hints only. Never establish native execution semantics or a safe read. */
   readonly literalArgv?: readonly string[];
@@ -569,6 +572,29 @@ export function createPowerShellCommandPolicy(
       let uncertain = !syntax.simple || !within(workspace, cwd);
       let network = networkPath(cwd);
       let outsideWrite = false;
+      const operandCommands = syntax.commands.flatMap((c) => {
+        const args = nativeArguments(c);
+        return c.name && args ? [[c.name, ...args]] : [];
+      });
+      const hazards: ShellAction[] = [];
+      for (const cmd of syntax.commands) {
+        if (!cmd.name) continue;
+        const name = commandName(cmd.name).name;
+        collectHazards(
+          hazards,
+          [
+            name,
+            ...cmd.arguments.map((arg) =>
+              arg.parameter
+                ? '-' + arg.parameter + (arg.attached ? ':attached' : '')
+                : (arg.value ?? '\0'),
+            ),
+          ],
+          true,
+        );
+      }
+      for (const redirect of syntax.redirects)
+        if (redirect.value) collectHazards(hazards, ['redirect', redirect.value]);
       let denial = syntax.valid ? null : 'shell_command_syntax_invalid';
       const paths: PathInput[] = [];
       let pinRipgrep = false;
@@ -749,6 +775,12 @@ export function createPowerShellCommandPolicy(
       const reviewFiles =
         single?.name && args ? reviewFileCandidates([single.name, ...args]) : undefined;
       return {
+        ...(hazards.length ? { hazards } : {}),
+        ...(syntax.valid &&
+        syntax.commands.length === operandCommands.length &&
+        !syntax.redirects.length
+          ? { operandCommands }
+          : {}),
         uncertain,
         network,
         outsideWrite,

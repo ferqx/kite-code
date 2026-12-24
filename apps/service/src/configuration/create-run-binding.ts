@@ -1361,7 +1361,13 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         const authorizationCheckPreset = recovery?.authorizationCheckPreset ?? {
           kind: 'disabled',
         };
+        const shellReviewer = {
+          model,
+          modelId: selected.id,
+          binding: modelBindingDigest(selected),
+        };
         const runPermissions = permissionConfiguration.forRun({
+          shellReviewer,
           command,
           modelId: selected.id,
           models: effective.models,
@@ -1491,6 +1497,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               if (webBinding) nextAssembly.extensions.push(webBinding.extension);
               const extensions = [...builtinExtensions, ...nextAssembly.extensions];
               const permissions = permissionConfiguration.forRun({
+                shellReviewer,
                 command,
                 modelId: selected.id,
                 models: effective.models,

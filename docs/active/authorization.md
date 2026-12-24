@@ -25,11 +25,15 @@ Shell 的[能力声明](../../packages/agent/src/shell-access.ts)只表达需求
 
 [macOS 隔离执行](../../packages/agent/src/jobs/README.md)区分只读、测试副本、Auto 脚本副本的受限差异写回和受控出站。人工许可与模型历史分开核对。GUI、浏览器、MCP 以及 Windows 原生进程各用自身范围，不继承副本或代理的隔离承诺。
 
+[危险 Shell 审核](../../packages/agent/src/execution/shell-review.ts)仅在真实 Auto Job 准入时按本轮模型发起。允许仅绑定一次，明确拒绝和技术失败零派发，授权含糊由原卡确认。模型没有工具权限，不能扩大资源范围。[专用存储](../../packages/agent/src/storage/sqlite/shell-review.ts)复核当前任务输入、策略、尝试和唯一回执。旧通用审核继续禁用。
+
 2026-12-22 起，新执行以[当前权限模式](../handbook/features/tools-and-approvals.md#权限模式)为准。下文涉及模型审核、模型授予的复用权限、重试或转交审核的条目仅用于解释旧记录。人工确认、独立限制、信任、资源占用、取消、最终事务和已派发操作的恢复仍生效。
 
-[权限策略](../../packages/agent/src/permissions/index.ts)直接放行已核实范围，其他可授予的缺口交给用户。[交互入口](../../packages/agent/src/execution/interactions.ts)拒绝仍要求模型检查的旧策略，不能用缺失的 checker、旧答复或过期的授权替代。历史数据继续由原解码器读取。旧运行绑定不兼容时停止恢复，不自动重放。跨版本活动任务迁移、工作区隔离写回及平台资格见[实施计划](../plans/2026-12-22-deterministic-authorization.md)。
+[权限策略](../../packages/agent/src/permissions/index.ts)对普通已核实范围直接放行，除危险 Shell 外，其他可授予的缺口交给用户。[交互入口](../../packages/agent/src/execution/interactions.ts)拒绝仍要求模型检查的旧策略，不能用缺失的 checker、旧答复或过期的授权替代。历史数据继续由原解码器读取。旧运行绑定不兼容时停止恢复，不自动重放。跨版本活动任务迁移、工作区隔离写回及平台资格见[实施计划](../plans/2026-12-22-deterministic-authorization.md)。
 
 ## V1.3 授权与历史记录
+
+[Rust 沙箱收尾与危险 Shell 按需自动审批](../plans/2026-12-24-rust-sandbox-shell-review.md)分阶段实施，平台验证范围见方案。
 
 
 三策略与 Shell 命令分析由 [Agent 独立权限模块](../../packages/agent/src/permissions/README.md)负责，正式宿主通过 `@kite-ai/agent/permissions` 与 `/permissions/shell` 装配。Service 保留接口、身份核对和当前宿主事实读取，不解释 Shell AST、签发命令摘要或实现模式分支；执行接纳、真实审核与最终控制 revision 复核仍归原 Core。模块与解析依赖 owner 的迁移不改变已有审批、恢复或系统沙箱合同。

@@ -1,6 +1,7 @@
 //! Policy primitives for trusted, already-authorized roots and host-owned sockets.
 //! No command text or language decisions enter here.
 use std::path::{Component, Path};
+pub mod seatbelt;
 
 pub fn directory_filters(roots: &[String]) -> Result<String, &'static str> {
     if roots.is_empty() || roots.len() > 256 {

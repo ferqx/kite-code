@@ -43,6 +43,7 @@ export function supportedSchemas(
       '0020-event-lookup-indexes',
       '0021-context-calibration',
       '0022-retire-model-authorization',
+      '0023-shell-review',
     ]) {
       const sql = readFileSync(new URL(`./${id}.sql`, baseline), 'utf8');
       const checksum = createHash('sha256').update(sql).digest('hex');

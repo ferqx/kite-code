@@ -836,6 +836,7 @@ export class UnifiedExecution {
         ...(decision.materialReviewed ? { materialReviewed: true as const } : {}),
         definitionVersion,
         inputDigest: await semanticDigest(input),
+        ...(decision.shellReviewBinding ? { shellReviewBinding: decision.shellReviewBinding } : {}),
         ...(decision.checkExecutionId ? { checkExecutionId: decision.checkExecutionId } : {}),
         ...(decision.policyEvidenceId ? { policyEvidenceId: decision.policyEvidenceId } : {}),
         ...(decision.interactionId

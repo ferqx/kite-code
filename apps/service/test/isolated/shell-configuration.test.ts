@@ -615,9 +615,9 @@ test -e absent || echo missing`,
   15000,
 );
 nativeTest(
-  'Auto asks once for an entire mixed command and outside or sensitive reads before dispatch',
+  'Auto asks once for an entire mixed command, outside reads and extra network scope',
   async () => {
-    for (const scenario of ['mixed', 'external', 'sensitive', 'network'] as const) {
+    for (const scenario of ['mixed', 'external', 'network'] as const) {
       const f = await fixture({
         mode: 'auto',
         hostBoundary: true,
@@ -630,11 +630,9 @@ nativeTest(
         const cmd =
           scenario === 'mixed'
             ? 'cat input.txt && printf changed > effect'
-            : scenario === 'sensitive'
-              ? 'cat .env'
-              : scenario === 'external'
-                ? 'cat ../outside.txt'
-                : 'cat input.txt';
+            : scenario === 'external'
+              ? 'cat ../outside.txt'
+              : 'cat input.txt';
         if (scenario === 'external') writeFileSync(join(f.workspace, '../outside.txt'), 'outside');
         if (scenario === 'network')
           f.a.permissions({ filesystem: 'workspace_write', network: 'internet' });

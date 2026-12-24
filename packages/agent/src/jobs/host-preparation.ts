@@ -3,7 +3,6 @@ import { chmodSync, existsSync, lstatSync, mkdtempSync, realpathSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { type JobContext, JobStartError } from '../extensions';
-import { processDirectories, processProxyRule } from '../files-native-binding';
 import type { FileSelection } from '../permissions/direct-process';
 import { acceptedScopeLeaves } from '../permissions/shell-dispatch-scope';
 import { projectScript, projectTest } from '../permissions/shell-invocation';
@@ -20,8 +19,8 @@ import { launchIdentity, removeRuntimeTemp, verifyLaunchIdentities } from './lau
 import { commitProject, projectTree } from './project-commit';
 import { captureProtectedFiles } from './protected-files';
 import { captureReadOnlySource } from './read-only-source';
-import { confinedProfile, SEATBELT_BASE_POLICY } from './seatbelt';
-import { creationParents, networkProfile } from './shell-access';
+import { compileProfile, confinedProfile } from './seatbelt';
+import { creationParents } from './shell-access';
 import {
   type HostShellExecutionScope,
   type HostShellExecutionScopeResolver,
@@ -65,9 +64,6 @@ export interface MacosHostPaths {
     | 'full_access'
     | ((context: JobContext) => 'workspace_write' | 'full_access');
 }
-const quote = (path: string) => `"${path.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`;
-const subpath = (path: string) => `(subpath ${quote(path)})`;
-const literal = (path: string) => `(literal ${quote(path)})`;
 const within = (root: string, path: string) => {
   const value = relative(root, path);
   return !isAbsolute(value) && value !== '..' && !value.startsWith(`..${sep}`);
@@ -314,30 +310,10 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
           ? undefined
           : options.scratch?.directory(context.sessionId, workspace.canonical, tempBase.canonical);
       const scratchRoots = scratch ? [scratch.root.canonical] : [];
-      const assetFilters = assets.map((asset) =>
-        asset.digest === null ? subpath(asset.canonical) : literal(asset.canonical),
-      );
-      const readonlyFilters = [
-        ...readonlyAssets.map((asset) =>
-          asset.digest === null ? subpath(asset.canonical) : literal(asset.canonical),
-        ),
-        ...readonly.map((root) => subpath(root.canonical)),
-        ...(sourceProjection ? [subpath(sourceProjection.source.canonical)] : []),
-      ];
-      // Denies retain precedence. Only this original tree and exact ancestor
-      // metadata escape the private read deny; ancestors still cannot be listed.
       const sourceAncestors =
         sourceProjection?.ancestors
-          .filter((ancestor) =>
-            protectedRoots.some((root) => within(root.canonical, ancestor.canonical)),
-          )
-          .map((ancestor) => literal(ancestor.canonical)) ?? [];
-      const privateReadFilters = protectedRoots.map((root) =>
-        sourceProjection && within(root.canonical, sourceProjection.source.canonical)
-          ? `(require-all ${subpath(root.canonical)} (require-not (require-any ${subpath(sourceProjection.source.canonical)} ${sourceAncestors.join(' ')})))`
-          : subpath(root.canonical),
-      );
-      const privateFileFilters = privateFiles.deniedPaths.map(subpath);
+          .filter((a) => protectedRoots.some((r) => within(r.canonical, a.canonical)))
+          .map((a) => a.canonical) ?? [];
       const managed = filesystem === 'workspace_write' && options.managedWrites?.(context);
       if (
         isolated &&
@@ -349,95 +325,100 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
           writable.length)
       )
         throw Error('scratch_scope_unavailable');
-      const profile = isolated
-        ? confinedProfile(
-            testView || readOnly ? temp : scratch!.root.canonical,
-            temp,
-            [
-              ...readonly.map((root) => root.canonical),
-              ...system,
-              ...(readOnly ? [workspace.canonical] : []),
-            ],
-            assets.filter((asset) => asset.digest !== null).map((asset) => asset.canonical),
-            protectedRoots.map((root) => root.canonical),
-            privateFiles.deniedPaths,
-            privateFiles.missingParents,
-          ).replace('(deny process-fork)', '(allow process-fork)') +
-          '\n(allow file-map-executable ' +
-          [...system, ...readonly.map((root) => root.canonical)].map(subpath).join(' ') +
-          ')' +
-          (publication
-            ? `\n(allow file-read* ${literal(workspace.canonical)})\n(allow file-read-metadata ${ancestors(workspace.canonical).map(literal).join(' ')} ${literal(join(workspace.canonical, publication))})\n(allow file-write-create ${literal(join(workspace.canonical, publication))})`
-            : '')
-        : [
-            SEATBELT_BASE_POLICY.replace('(deny process-fork)', '(allow process-fork)'),
-            ...(broker
-              ? [
-                  `(allow file-read* ${processDirectories([workspace.canonical, temp, ...scratchRoots, ...system, ...readonly.map((r) => r.canonical)])} ${assetFilters.join(' ')} (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/random") (subpath "/private/etc/ssl"))`,
-                  `(allow file-read-metadata ${[
-                    workspace.canonical,
-                    temp,
-                    ...scratchRoots,
-                    ...assets.map((a) => a.canonical),
-                  ]
-                    .flatMap((p) => ancestors(p))
-                    .map(literal)
-                    .join(' ')})`,
-                  `(deny file-read* ${['.git', '.ssh', '.env', '.aws', '.npmrc', '.netrc'].map((name) => subpath(join(workspace.canonical, name))).join(' ')})`,
-                ]
-              : ['(allow file-read* file-read-metadata)']),
-            filesystem === 'full_access'
-              ? '(allow file-map-executable)'
-              : `(allow file-map-executable ${[workspace.canonical, ...system, ...readonly.map((root) => root.canonical)].map(subpath).join(' ')} ${assetFilters.join(' ')})`,
-            filesystem === 'full_access'
-              ? '(allow file-write* file-write-create file-write-unlink file-ioctl)'
-              : `(allow file-write* file-write-create file-write-unlink file-ioctl ${processDirectories([workspace.canonical, ...writable.map((root) => root.canonical), temp, ...scratchRoots])})`,
-            ...(access?.write_paths
-              ? [`(allow file-write-create ${access.write_paths.map(literal).join(' ')})`]
-              : []),
-            ...(managed
-              ? [
-                  `(allow file-write* ${subpath(managed.target)} ${subpath(managed.commonDir)})`,
-                  ...managed.parents.map((path) => `(allow file-write-create ${literal(path)})`),
-                ]
-              : []),
-            ...(readonlyFilters.length
-              ? [
-                  `(deny file-write* file-write-create file-write-unlink file-ioctl ${readonlyFilters.join(' ')})`,
-                ]
-              : []),
-            ...(privateReadFilters.length
-              ? [`(deny file-read* file-read-metadata ${privateReadFilters.join(' ')})`]
-              : []),
-            ...(privateFileFilters.length
-              ? [
-                  `(deny file-read* file-read-metadata process-exec file-map-executable file-write* file-write-create file-write-unlink file-ioctl ${privateFileFilters.join(' ')})`,
-                ]
-              : []),
-            // A child cannot redirect a missing private parent before credentials appear.
-            ...(privateFiles.missingParents.length
-              ? [`(deny file-write-create ${privateFiles.missingParents.map(literal).join(' ')})`]
-              : []),
-            ...(sourceAncestors.length
-              ? [`(deny file-read-data file-read-xattr ${sourceAncestors.join(' ')})`]
-              : []),
-            ...(protectedRoots.length
-              ? [
-                  `(deny process-exec file-map-executable file-write* file-write-create file-write-unlink file-ioctl ${protectedRoots.map((root) => subpath(root.canonical)).join(' ')})`,
-                ]
-              : []),
-            ...(renameProtected.length
-              ? [`(deny file-write-unlink ${renameProtected.map(literal).join(' ')})`]
-              : []),
-            `(deny process-exec file-map-executable ${[temp, ...scratchRoots].map(subpath).join(' ')})`,
-            networkProfile(access, scope.network, !!broker),
-            ...(filesystem === 'full_access'
-              ? []
-              : [
-                  '(deny network-bind (local unix-socket))',
-                  '(deny network-outbound (remote unix-socket))',
-                ]),
-          ].join('\n');
+      const roots = readonly.map((r) => r.canonical);
+      const privateRoots = protectedRoots.map((r) => r.canonical);
+      const files = assets.filter((a) => a.digest !== null).map((a) => a.canonical);
+      const dirs = assets.filter((a) => a.digest === null).map((a) => a.canonical);
+      const publish = publication ? join(workspace.canonical, publication) : undefined;
+      const compile = (port = 0) =>
+        isolated
+          ? confinedProfile(
+              testView || readOnly ? temp : scratch!.root.canonical,
+              temp,
+              [...roots, ...system, ...(readOnly ? [workspace.canonical] : [])],
+              files,
+              privateRoots,
+              privateFiles.deniedPaths,
+              privateFiles.missingParents,
+              {
+                maps: [...system, ...roots],
+                ...(publish
+                  ? {
+                      publish,
+                      readFiles: [workspace.canonical],
+                      metadata: [...ancestors(workspace.canonical), publish],
+                    }
+                  : {}),
+              },
+            )
+          : compileProfile(
+              {
+                fork: true,
+                full: filesystem === 'full_access',
+                network: broker
+                  ? 'proxy'
+                  : scope.network === 'none'
+                    ? 'none'
+                    : access?.network === 'localhost'
+                      ? 'localhost'
+                      : 'internet',
+                ...(broker
+                  ? {
+                      reads: [
+                        workspace.canonical,
+                        temp,
+                        ...scratchRoots,
+                        ...system,
+                        ...roots,
+                        ...dirs,
+                        '/private/etc/ssl',
+                      ],
+                      readFiles: [...files, '/dev/null', '/dev/urandom', '/dev/random'],
+                      metadata: [
+                        workspace.canonical,
+                        temp,
+                        ...scratchRoots,
+                        ...assets.map((a) => a.canonical),
+                      ].flatMap(ancestors),
+                      hidden: ['.git', '.ssh', '.env', '.aws', '.npmrc', '.netrc'].map((name) =>
+                        join(workspace.canonical, name),
+                      ),
+                    }
+                  : {}),
+                maps: [workspace.canonical, ...system, ...roots, ...dirs],
+                executables: files,
+                writes: [
+                  workspace.canonical,
+                  ...writable.map((r) => r.canonical),
+                  temp,
+                  ...scratchRoots,
+                ],
+                create: access?.write_paths,
+                locked: [
+                  ...readonlyAssets.filter((a) => a.digest === null).map((a) => a.canonical),
+                  ...roots,
+                  ...(sourceProjection ? [sourceProjection.source.canonical] : []),
+                ],
+                lockedFiles: readonlyAssets
+                  .filter((a) => a.digest !== null)
+                  .map((a) => a.canonical),
+                privateRoots,
+                deniedFiles: [...privateFiles.deniedPaths],
+                missing: [...privateFiles.missingParents],
+                ancestors: renameProtected,
+                temp: [temp, ...scratchRoots],
+                source: sourceProjection?.source.canonical,
+                sourceAncestors,
+                ...(managed
+                  ? {
+                      managed: [managed.target, managed.commonDir],
+                      managedParents: managed.parents,
+                    }
+                  : {}),
+              },
+              port,
+            );
+      const profile = compile();
       if (Buffer.byteLength(profile) > 128 * 1024) throw Error('host_shell_profile_too_large');
       const launch: PreparedMacosShellLaunch = {
         executable: '/usr/bin/sandbox-exec',
@@ -488,7 +469,7 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
       if (broker)
         launch.bindEgress = (port) => {
           if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error('egress_invalid');
-          const selected = profile.replace('(deny network*)', processProxyRule(port));
+          const selected = compile(port);
           if (selected === profile) throw Error('egress_unavailable');
           launch.argv[1] = selected;
           launch.profileDigest = createHash('sha256').update(selected).digest('hex');

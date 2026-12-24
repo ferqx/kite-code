@@ -4,6 +4,10 @@ mod preview;
 mod sandbox;
 
 #[napi]
+pub fn process_profile(groups:Vec<Vec<String>>,fork:bool,full:bool,network:String,port:u32,source:Option<String>)->napi::Result<String>{
+    kite_process_policy::seatbelt::compile(&groups,fork,full,&network,port,source.as_deref()).map_err(fail)
+}
+#[napi]
 pub fn process_directory_filters(roots:Vec<String>)->napi::Result<String>{
     kite_process_policy::directory_filters(&roots).map_err(fail)
 }

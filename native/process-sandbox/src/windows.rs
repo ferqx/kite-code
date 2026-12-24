@@ -156,6 +156,15 @@ pub(super) fn launch(
         .join(" ");
     let mut env = env.clone();
     env.extend(kite_windows_runner::appcontainer_profile::offline_environment(path(cwd)?)?);
+    if matches!(access, Access::Private(_)) && req.children == Children::Inherit {
+        let bin = path(exe.parent().ok_or("invalid_interpreter")?)?;
+        let search = env.get("PATH").ok_or("missing_system_path")?;
+        env.insert("PATH".into(), format!("{bin};{search}"));
+        env.insert("HOME".into(), path(cwd)?.to_owned());
+        env.insert("PSModuleAnalysisCachePath".into(), "NUL".into());
+        env.insert("POWERSHELL_TELEMETRY_OPTOUT".into(), "1".into());
+        env.insert("MSYS2_PATH_TYPE".into(), "inherit".into());
+    }
     let handles = [
         HANDLE(pipes.stdin.as_raw_handle()),
         HANDLE(pipes.stdout.as_raw_handle()),

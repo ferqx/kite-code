@@ -154,7 +154,7 @@ export function autoAuthorizationContext(db: SqliteOperations, target: Row): str
   });
 }
 
-function currentTarget(
+export function currentTarget(
   db: SqliteOperations,
   input: Pick<
     Parameters<Store['resolveAutoAuthorization']>[0],

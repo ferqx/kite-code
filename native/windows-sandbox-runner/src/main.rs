@@ -39,16 +39,8 @@ fn proxy_channel() -> std::io::Result<()> {
     let mut out = File::from(std::io::stdout().as_handle().try_clone_to_owned()?);
     out.write_all(&listener.local_addr()?.port().to_le_bytes())?;
     out.flush()?;
-    let (mut client, _) = listener.accept()?;
-    // Hold the bound listener until the data stream closes.
-    let mut responses = client.try_clone()?;
-    std::thread::spawn(move || {
-        let _ = std::io::copy(&mut std::io::stdin(), &mut responses);
-        let _ = responses.shutdown(std::net::Shutdown::Write);
-    });
-    let result = std::io::copy(&mut client, &mut out);
-    out.flush()?;
-    result.map(|_| ())
+    let input=File::from(std::io::stdin().as_handle().try_clone_to_owned()?);
+    kite_windows_runner::proxy_channel::serve_guest(listener,input,out)
 }
 
 fn main() {
