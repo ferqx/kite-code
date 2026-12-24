@@ -14,7 +14,11 @@ Auto 对已识别的危险 Shell Job 和额外作用范围执行[分级审批](a
 
 [普通权限宿主验证](../../native/windows-sandbox-runner/tests/installed_shell.rs)只在托管测试机上显式运行，使用 Windows 受限用户令牌和中等完整性级别，启动前与实际派发时均要求系统报告未提升。安装路径与依赖、拒绝提升权限、一次授权、取消与恢复由[原装 Job](../../packages/agent/test/isolated/jobs/windows-native-bash.test.ts)和[实际 Service](../../apps/service/test/isolated/windows-original-bash-consent.test.ts)核对。
 
-提交 `5bc4d89a9` 在 [Windows Server 2022](https://github.com/ferqx/kite-code/actions/runs/51628118925/job/159580405015) 和 [Windows Server 2025](https://github.com/ferqx/kite-code/actions/runs/51628118925/job/159580405429) 增验了同一路径的清理预览和删除。普通用户下，`git -C . clean -nd -- query.txt` 在只读任务中返回预览并保留文件，换成 `-fd` 后经一次审批由原装 Bash 执行，重开仍确认文件已删除。每台 7 条普通命令零审核，9 条危险命令各审核一次，只有一次转人工。两台均通过功能、目录、诊断和临时服务清理步骤，仅独立的正式资格检查返回 `default_effectful_platform_not_qualified`。Windows 使用受控审批响应，真实 OpenAI 模型结果见[本机验证](../plans/2026-12-24-rust-sandbox-shell-review.md#六实施结果与验证范围)。
+分级审批提交 `13add2a97` 在 [Windows Server 2022](https://github.com/ferqx/kite-code/actions/runs/51642712073/job/159629078456) 和 [Windows Server 2025](https://github.com/ferqx/kite-code/actions/runs/51642712073/job/159629078875) 上通过原生诊断。每台普通用户宿主的原装 Git Bash 用例中，7 条普通命令免审，9 条危险命令各审核一次，人工审批 0 次。含糊答复和无效答复均未启动命令。提升权限的宿主仍无法启动原装进程。受限 PowerShell 与受限 Git Bash 各有 8 次预期审核，每组 3 条被拒脚本均未写入目标。首轮测试只替换运行开始时的审批器，未覆盖逐步绑定。复测改由回环提供方返回受控分级，实际模型准确性另见[真实模型测试](../../tests/e2e/live/model/README.md#危险-shell-自动审批)。
+
+两台主机的守护服务失联与恢复、实际权限边界、动态目录和临时服务清理通过。每台列出 12,103 个条目，按需映射 3 个文件。两台作业均仅在独立正式资格检查返回 `default_effectful_platform_not_qualified`。这些结果覆盖托管 Server 环境，未验证 Windows 10 或 11 桌面。
+
+此前提交 `5bc4d89a9` 在 [Windows Server 2022](https://github.com/ferqx/kite-code/actions/runs/51628118925/job/159580405015) 和 [Windows Server 2025](https://github.com/ferqx/kite-code/actions/runs/51628118925/job/159580405429) 增验了同一路径的清理预览和删除。普通用户下，`git -C . clean -nd -- query.txt` 在只读任务中返回预览并保留文件，换成 `-fd` 后经一次审批由原装 Bash 执行，重开仍确认文件已删除。每台 7 条普通命令零审核，9 条危险命令各审核一次，只有一次转人工。两台均通过功能、目录、诊断和临时服务清理步骤，仅独立的正式资格检查返回 `default_effectful_platform_not_qualified`。Windows 使用受控审批响应，真实 OpenAI 模型结果见[本机验证](../plans/2026-12-24-rust-sandbox-shell-review.md#六实施结果与验证范围)。
 
 此前提交 `1c69e51a3` 在 [Windows Server 2022](https://github.com/ferqx/kite-code/actions/runs/51619555372/job/159551703459) 和 [Windows Server 2025](https://github.com/ferqx/kite-code/actions/runs/51619555372/job/159551703426) 验证了当前 Auto。每台普通用户宿主的 6 条普通命令均未请求模型审批或人工确认。其中 2 条由只读工作进程完成，另外 4 条使用原装 Bash，覆盖日期输出、追加文本、原安装内的管道和 PowerShell 删除预演。预演在两台主机上各续读一次，核实同一会话只有一个 Job、输出包含目标文件名、退出码为零且文件保留。
 
