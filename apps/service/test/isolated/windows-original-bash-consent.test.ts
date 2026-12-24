@@ -31,9 +31,8 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
   async () => {
     const root = temporaryDirectory('kite-bash-consent-');
     const cwd = join(root, 'workspace'),
-      control = join(root, 'control'),
       stateRoot = join(root, 'state');
-    for (const path of [cwd, control, stateRoot, join(root, 'temp')]) privateDirectory(path);
+    for (const path of [cwd, stateRoot, join(root, 'temp')]) privateDirectory(path);
     createPrivateText(
       join(cwd, 'owned-service.ts'),
       `import { renameSync } from 'node:fs';
@@ -112,7 +111,7 @@ server.stop(true);
           fullShellExecutable: shell,
         },
         host: {
-          controlBase: control,
+          controlBase: profile.coordinationPath,
           protectedRoots: [],
           readonlyAssets: [],
           runtimeReadOnlyRoots: [],
@@ -372,6 +371,7 @@ server.stop(true);
               (row) => row.rootWorkCommandId === id && row.definitionId === 'shell.command',
             );
             expect(job?.status, JSON.stringify(job?.result)).toBe('failed');
+            expect(job?.result).toMatchObject({ content: 'windows_native_shell_elevated' });
             expect(actual()).toBe(before);
             expect(existsSync(join(root, 'native.txt'))).toBeFalse();
             continue;
