@@ -2,7 +2,13 @@ import { randomBytes } from 'node:crypto';
 import { lstatSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { type JobContext, type JobDefinition, type JobHandle, JobStartError } from '../extensions';
+import {
+  type JobContext,
+  type JobDefinition,
+  type JobEvent,
+  type JobHandle,
+  JobStartError,
+} from '../extensions';
 import { previewMime, previewPlan, processLoopback, sandboxRoute } from '../files-native-binding';
 import { acceptedScopeLeaves, hostExecutionScope } from '../permissions/shell-dispatch-scope';
 import { type ShellAccess, workingTextPath } from '../shell-access';
@@ -26,6 +32,7 @@ import {
 } from './managed-access';
 import { type NodeProject, projectInputs, scriptProject } from './node-project';
 import { dependencyDemand } from './project-demand';
+import { shellCompletion } from './shell-completion';
 
 export interface ScriptEngine {
   digest: string;
@@ -266,36 +273,32 @@ export async function startPreview(
     const handle: JobHandle = { reference: { executor: 'managed_get' } };
     const abort = new AbortController();
     const signal = AbortSignal.any([networkSignal, abort.signal]);
-    const done = managedGet(plan.target, signal).then(
-      (text) => ({ text, ok: true }),
-      () => ({ text: '', ok: false }),
-    );
-    owners.set(handle, {
-      ...job,
-      async *observe() {
-        const result = await done;
-        if (result.ok) yield { type: 'output', stream: 'stdout', content: result.text };
-        yield {
+    const done = managedGet(plan.target, signal).then<JobEvent[], JobEvent[]>(
+      (text) => [
+        { type: 'output', stream: 'stdout', content: text },
+        {
           type: 'terminal',
           supervision: 'ended',
           result: {
-            outcome: result.ok ? 'succeeded' : signal.aborted ? 'cancelled' : 'failed',
-            content: result.ok ? '' : 'network_request_failed',
-            details: { exitCode: result.ok ? 0 : 1, cleanupConfirmed: true },
+            outcome: 'succeeded',
+            content: '',
+            details: { exitCode: 0, cleanupConfirmed: true },
           },
-        };
-      },
-      async cancel() {
-        abort.abort();
-        await done;
-        return { status: 'stopped' };
-      },
-      async dispose() {
-        abort.abort();
-        await done;
-      },
-    });
-    return handle;
+        },
+      ],
+      () => [
+        {
+          type: 'terminal',
+          supervision: 'ended',
+          result: {
+            outcome: signal.aborted ? 'cancelled' : 'failed',
+            content: 'network_request_failed',
+            details: { exitCode: 1, cleanupConfirmed: true },
+          },
+        },
+      ],
+    );
+    return shellCompletion(job, owners, handle, done, abort);
   }
   verifyLaunchIdentities([root]);
   const token = randomBytes(24).toString('hex');
@@ -422,28 +425,20 @@ export async function startPreview(
     }
     const uncertain = error === 'script_creation_unconfirmed' || error === 'script_cleanup_unknown';
     const cancelled = !writing && context.signal.aborted;
-    owners.set(handle, {
-      ...job,
-      async *observe() {
-        if (output) yield { type: 'output', stream: 'stdout', content: output };
-        yield {
-          type: 'terminal',
-          supervision: uncertain ? 'unknown' : 'ended',
-          result: {
-            outcome: cancelled ? 'cancelled' : error ? 'failed' : 'succeeded',
-            content: error,
-            details: uncertain
-              ? { exitCode: null, cleanupConfirmed: false }
-              : { exitCode: error ? 1 : 0, cleanupConfirmed: true },
-          },
-        };
+    const events: JobEvent[] = [];
+    if (output) events.push({ type: 'output', stream: 'stdout', content: output });
+    events.push({
+      type: 'terminal',
+      supervision: uncertain ? 'unknown' : 'ended',
+      result: {
+        outcome: cancelled ? 'cancelled' : error ? 'failed' : 'succeeded',
+        content: error,
+        details: uncertain
+          ? { exitCode: null, cleanupConfirmed: false }
+          : { exitCode: error ? 1 : 0, cleanupConfirmed: true },
       },
-      async cancel() {
-        return { status: 'already_finished' };
-      },
-      async dispose() {},
     });
-    return handle;
+    return shellCompletion(job, owners, handle, events);
   }
   let authority = '';
   let active = 0;

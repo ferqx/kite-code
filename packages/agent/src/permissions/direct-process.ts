@@ -4,11 +4,12 @@ import type { JobContext, JobDefinition, JobEvent, JobHandle } from '../extensio
 import { consoleDigest, consoleExecution } from '../files-native-binding';
 import { launchIdentity } from '../jobs/launch-identity';
 import { planOperands } from '../jobs/operand-view';
+import { shellCompletion } from '../jobs/shell-completion';
 import { AgentError } from '../storage/types';
 import { createWorkspaceFiles } from '../tools/files';
 import { acceptedScopeLeaves } from './shell-dispatch-scope';
 import { type commandRequest, isolatedProject } from './shell-invocation';
-import { createTextJob, textPlanner } from './text-sandbox';
+import { textPlanner } from './text-sandbox';
 import { defaultShellScope, sensitive } from './workspace-shell-read';
 
 type Directory = { path: string; dev: string; ino: string };
@@ -263,14 +264,22 @@ type Plan = Exclude<
   NonNullable<ReturnType<ReturnType<typeof directPlanner>>>,
   { operands: unknown }
 >;
-export function startDirectJob(
+export async function startDirectJob(
   job: JobDefinition,
   context: JobContext,
   cwd: string,
   plan: Plan,
   owners: WeakMap<JobHandle, JobDefinition>,
 ) {
-  if (!('digest' in plan)) return createTextJob(job, context, cwd, plan, owners);
+  if ('path' in plan) {
+    const events = await execute(cwd, plan, context.signal);
+    return shellCompletion(
+      job,
+      owners,
+      { reference: { executor: 'workspace_text', path: plan.path } },
+      events,
+    );
+  }
   const leaves = acceptedScopeLeaves(context, 'shell.command');
   if (
     !leaves.length ||
@@ -288,40 +297,16 @@ export function startDirectJob(
   };
   const stop = new AbortController();
   const signal = AbortSignal.any([context.signal, stop.signal]);
-  const done = execute(cwd, plan, signal);
-  owners.set(handle, {
-    ...job,
-    async *observe() {
-      yield* await done;
-    },
-    async cancel() {
-      stop.abort();
-      const events = await done;
-      return {
-        status: events.some((e) => e.type === 'terminal' && e.supervision === 'unknown')
-          ? 'unknown'
-          : 'stopped',
-      };
-    },
-    async dispose() {
-      stop.abort();
-      await done;
-    },
-  });
-  return handle;
+  return shellCompletion(job, owners, handle, execute(cwd, plan, signal), stop);
 }
-async function execute(
-  cwd: string,
-  plan: NonNullable<ReturnType<typeof consolePlan>>,
-  signal: AbortSignal,
-): Promise<JobEvent[]> {
+async function execute(cwd: string, plan: Plan, signal: AbortSignal): Promise<JobEvent[]> {
   const started = performance.now();
   let running = false;
   let publishing = false;
   let closing = false;
   try {
     signal.throwIfAborted();
-    const base = plan.original?.cwd ?? cwd;
+    const base = 'original' in plan ? (plan.original?.cwd ?? cwd) : cwd;
     const files = createWorkspaceFiles({
       root: base,
       expectedRootIdentity: plan.root,
@@ -330,6 +315,23 @@ async function execute(
       protectedPaths: plan.protectedPaths,
     });
     try {
+      if ('path' in plan) {
+        signal.throwIfAborted();
+        publishing = true;
+        await files.write({ path: plan.path, content: plan.content, base: null });
+        publishing = false;
+        return [
+          {
+            type: 'terminal',
+            supervision: 'ended',
+            result: {
+              outcome: 'succeeded',
+              content: '',
+              details: { exitCode: 0, executionCwd: cwd, cleanupConfirmed: true },
+            },
+          },
+        ];
+      }
       const bytes: Buffer[] = [];
       let size = 0;
       for (const input of plan.inputs) {
@@ -458,19 +460,23 @@ async function execute(
       'result_empty',
       'unadmitted_result',
     ].includes(reason);
+    const text = 'path' in plan;
+    const conflict = reason === 'file_baseline_conflict';
     const unknown =
-      closing || (running && !confirmed) || (publishing && reason !== 'file_baseline_conflict');
+      closing ||
+      (running && !confirmed) ||
+      (publishing && !conflict) ||
+      (text && !signal.aborted && !conflict);
+    let content = confirmed ? reason : 'console_request_failed';
+    if (text) content = signal.aborted ? 'cancelled' : reason;
+    if (unknown) content = text ? 'text_creation_unconfirmed' : 'console_cleanup_unknown';
     return [
       {
         type: 'terminal',
         supervision: unknown ? 'unknown' : 'ended',
         result: {
           outcome: !unknown && signal.aborted ? 'cancelled' : 'failed',
-          content: unknown
-            ? 'console_cleanup_unknown'
-            : confirmed
-              ? reason
-              : 'console_request_failed',
+          content,
           details: {
             exitCode: null,
             cleanupConfirmed: !unknown,

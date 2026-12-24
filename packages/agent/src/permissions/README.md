@@ -8,7 +8,7 @@ Windows 同一进程只绑定一次当前宿主可执行文件的初始摘要。
 
 受管预览在进入通用进程路径之前核验实际目录、策略上限和原始授权摘要，缺失或不匹配时阻止启动。Shell 特殊需求进入 Tool、Job、授权摘要和精确审批关联。原请求上限与实际访问限制分开，具有同一上限的 localhost、public 和 internet 不能共用授权。无能力声明时保留原默认行为。[权限与身份回归](../../test/isolated/permissions/shell-flat-input.test.ts)
 
-[受限文本创建](text-sandbox.ts)使用 [Rust 字面量编译](../../native/files/src/sandbox.rs)和 Files 的原生排他发布。只接受可信 Auto 默认离线工作区的单个根目录新文件。权限摘要绑定目标、内容、执行根对象和保护路径，派发重新核对。执行引用 workspace_text 代表无进程的文件操作，失败不转为解释器执行。旧原生模块缺少编译入口时沿用原策略。[双方言回归](../../test/isolated/permissions/text-sandbox.test.ts)
+[受限文本计划](text-sandbox.ts)交给[统一直接执行入口](direct-process.ts)，使用 [Rust 字面量编译](../../native/files/src/sandbox.rs)和 Files 的原生排他发布。只接受可信 Auto 默认离线工作区的单个根目录新文件。权限摘要绑定目标、内容、执行根对象和保护路径，派发重新核对。执行引用 workspace_text 代表无进程的文件操作，失败不转为解释器执行。旧原生模块缺少编译入口时沿用原策略。[双方言回归](../../test/isolated/permissions/text-sandbox.test.ts)
 
 Windows Git Bash 含 Git 的受支持只读列表由[工作区只读规划](workspace-shell-read.ts)拆为至多 16 段，逐段绑定工具，不提高 Git 的进程上限。PowerShell 只拆分受支持的独立顶层 Git 和查询语句。固定 JSON 字段查询由宿主识别，macOS 用固定程序核对文件身份并读取，Windows Git Bash 用受限 cat 读取后在宿主投影字段，不执行输入中的 JavaScript。
 

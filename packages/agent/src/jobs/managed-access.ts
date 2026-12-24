@@ -158,21 +158,25 @@ type Owner = { sessionId: string; rootWorkCommandId?: string; executionId: strin
 export class ActiveEndpoints {
   private readonly active = new Map<
     number,
-    { owner: Owner; prefix: string; signal: AbortSignal }
+    { owner: Owner; prefix: string; signal: AbortSignal; revoke: AbortController }
   >();
   add(owner: Owner, port: number, prefix: string, signal: AbortSignal) {
     if (!owner.rootWorkCommandId || signal.aborted) return;
+    // A reused port must never keep an older Job's in-flight requests alive.
+    this.active.get(port)?.revoke.abort();
+    const revoke = new AbortController();
     const live = {
+      revoke,
       owner: {
         sessionId: owner.sessionId,
         rootWorkCommandId: owner.rootWorkCommandId,
         executionId: owner.executionId,
       },
       prefix,
-      signal,
+      signal: AbortSignal.any([signal, revoke.signal]),
     };
     this.active.set(port, live);
-    signal.addEventListener(
+    live.signal.addEventListener(
       'abort',
       () => {
         if (this.active.get(port) === live) this.active.delete(port);

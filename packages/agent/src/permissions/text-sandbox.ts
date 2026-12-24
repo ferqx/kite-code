@@ -1,8 +1,6 @@
 import { lstatSync } from 'node:fs';
 import { isAbsolute, join, relative, sep } from 'node:path';
-import type { JobContext, JobDefinition, JobEvent, JobHandle } from '../extensions';
 import { sandboxText } from '../files-native-binding';
-import { createWorkspaceFiles } from '../tools/files';
 import type { commandRequest } from './shell-invocation';
 import { defaultShellScope } from './workspace-shell-read';
 
@@ -56,67 +54,4 @@ export function textPlanner(
       return null;
     }
   };
-}
-
-// The accepted Job owns the effect. No child process, shell expansion or fallback.
-export async function createTextJob(
-  job: JobDefinition,
-  context: JobContext,
-  cwd: string,
-  plan: Plan,
-  owners: WeakMap<JobHandle, JobDefinition>,
-) {
-  const handle: JobHandle = { reference: { executor: 'workspace_text', path: plan.path } };
-  let event: JobEvent = {
-    type: 'terminal',
-    supervision: 'unknown',
-    result: { outcome: 'failed', content: 'text_creation_unconfirmed' },
-  };
-  let cancelled = false;
-  owners.set(handle, {
-    ...job,
-    async *observe() {
-      yield event;
-    },
-    async cancel() {
-      return { status: 'already_finished' };
-    },
-    async dispose() {},
-  });
-  try {
-    const files = createWorkspaceFiles({
-      root: cwd,
-      expectedRootIdentity: plan.root,
-      strictReads: true,
-      protectReads: true,
-      protectedPaths: plan.protectedPaths,
-    });
-    try {
-      cancelled = context.signal.aborted;
-      context.signal.throwIfAborted();
-      await files.write({ path: plan.path, content: plan.content, base: null });
-    } finally {
-      await files.close();
-    }
-    event = {
-      type: 'terminal',
-      supervision: 'ended',
-      result: {
-        outcome: 'succeeded',
-        content: '',
-        details: { exitCode: 0, executionCwd: cwd, cleanupConfirmed: true },
-      },
-    };
-  } catch (error) {
-    if (cancelled || (error instanceof Error && error.message === 'file_baseline_conflict')) {
-      event = {
-        type: 'terminal',
-        supervision: 'ended',
-        result: cancelled
-          ? { outcome: 'cancelled', content: 'cancelled' }
-          : { outcome: 'failed', content: 'file_baseline_conflict' },
-      };
-    }
-  }
-  return handle;
 }

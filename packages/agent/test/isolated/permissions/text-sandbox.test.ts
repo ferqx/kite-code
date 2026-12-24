@@ -1,13 +1,13 @@
 import { expect, test } from 'bun:test';
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  createPrivateText,
   removeTemporaryDirectory,
   temporaryDirectory,
 } from '../../../../../tests/fixtures/test-filesystem';
 import type { JobDefinition, JobHandle } from '../../../src/extensions';
-import { createTextJob, textPlanner } from '../../../src/permissions/text-sandbox';
+import { startDirectJob } from '../../../src/permissions/direct-process';
+import { textPlanner } from '../../../src/permissions/text-sandbox';
 import { parseShellCommandInput } from '../../../src/shell-input';
 
 for (const powershell of [false, true])
@@ -63,7 +63,7 @@ for (const powershell of [false, true])
         };
         async function run(signal: AbortSignal) {
           const owners = new WeakMap<JobHandle, JobDefinition>();
-          const handle = await createTextJob(
+          const handle = await startDirectJob(
             job,
             { signal, executionId: 'e', sessionId: 's' },
             path,
@@ -80,7 +80,15 @@ for (const powershell of [false, true])
           { result: { outcome: 'cancelled' } },
         ]);
         expect(existsSync(target)).toBeFalse();
-        createPrivateText(target, 'other');
+        expect(await run(new AbortController().signal)).toMatchObject([
+          {
+            type: 'terminal',
+            supervision: 'ended',
+            result: { outcome: 'succeeded', details: { cleanupConfirmed: true } },
+          },
+        ]);
+        expect(readFileSync(target, 'utf8')).toBe(plan!.content);
+        writeFileSync(target, 'other');
         expect(planner(input, directory)).toBeNull();
         expect(await run(new AbortController().signal)).toMatchObject([
           { result: { outcome: 'failed', content: 'file_baseline_conflict' } },

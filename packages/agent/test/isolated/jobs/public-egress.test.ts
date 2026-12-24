@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
+import { createServer } from 'node:http';
 import { connect } from 'node:net';
-import { ActiveEndpoints, resolveForGet } from '../../../src/jobs/managed-access';
+import { ActiveEndpoints, managedGet, resolveForGet } from '../../../src/jobs/managed-access';
 import { publicEgress, resolveTunnel } from '../../../src/jobs/public-egress';
 
 test('one resolution pins an eligible numeric address and rejects mixed public and private answers', async () => {
@@ -79,7 +80,10 @@ test('loopback ownership requires an active original service, exact prefix, sess
   const target = { local: true, host: '127.0.0.1', port: 4100, path: '/secret/item' };
   const abort = new AbortController();
   endpoints.add(owner, 4100, '/secret/', abort.signal);
-  expect(endpoints.match(target, owner)?.executionId).toBe('job');
+  const caller = { ...owner, executionId: 'consumer' };
+  const bound = endpoints.match(target, caller);
+  expect(bound?.executionId).toBe('job');
+  expect(bound?.signal.aborted).toBeFalse();
   for (const patch of [
     { sessionId: 'other' },
     { rootWorkCommandId: 'other' },
@@ -88,8 +92,18 @@ test('loopback ownership requires an active original service, exact prefix, sess
     expect(endpoints.match(target, { ...owner, ...patch })).toBeUndefined();
   for (const patch of [{ path: '/secret-other/' }, { host: 'localhost' }, { port: 4101 }])
     expect(endpoints.match({ ...target, ...patch }, owner)).toBeUndefined();
+  const next = new AbortController();
+  endpoints.add({ ...owner, executionId: 'replacement' }, 4100, '/fresh/', next.signal);
+  expect(bound?.signal.aborted).toBeTrue();
+  expect(endpoints.match(target, caller)).toBeUndefined();
   abort.abort();
-  expect(endpoints.match(target, owner)).toBeUndefined();
+  const fresh = { ...target, path: '/fresh/item' };
+  const current = endpoints.match(fresh, caller);
+  expect(current?.executionId).toBe('replacement');
+  expect(current?.signal.aborted).toBeFalse();
+  next.abort();
+  expect(current?.signal.aborted).toBeTrue();
+  expect(endpoints.match(fresh, caller)).toBeUndefined();
 });
 
 test('proxy rejects another job credential and stops accepting after cancellation', async () => {
@@ -123,5 +137,36 @@ test('proxy rejects another job credential and stops accepting after cancellatio
   } finally {
     first.abort();
     other.abort();
+  }
+});
+
+test('revoking a service cancels a separate Job already waiting on its response', async () => {
+  const endpoints = new ActiveEndpoints();
+  const stop = new AbortController();
+  const owner = { sessionId: 's', executionId: 'provider', rootWorkCommandId: 'run' };
+  const started = Promise.withResolvers<void>();
+  const server = createServer((_request, response) => {
+    response.writeHead(200);
+    response.write('incomplete');
+    started.resolve();
+  });
+  try {
+    await new Promise<void>((resolve, reject) =>
+      server.once('error', reject).listen(0, '127.0.0.1', resolve),
+    );
+    const address = server.address();
+    if (!address || typeof address === 'string') throw Error('port unavailable');
+    const target = { local: true, host: '127.0.0.1', port: address.port, path: '/token/item' };
+    endpoints.add(owner, address.port, '/token/', stop.signal);
+    const bound = endpoints.match(target, { ...owner, executionId: 'reader' })!;
+    const result = managedGet(target, bound.signal);
+    await started.promise;
+    stop.abort();
+    await expect(result).rejects.toThrow('network_request_failed');
+    expect(endpoints.match(target, owner)).toBeUndefined();
+  } finally {
+    stop.abort();
+    server.closeAllConnections();
+    server.close();
   }
 });
