@@ -543,6 +543,10 @@ export function createSdkModelAdapter(options: {
     return openAIWebSearchModelCapability(facts.modelId, presets.get(id)?.reasoningEffort);
   };
   return {
+    supportsDisabledTools(id) {
+      const model = models.get(id);
+      return !!model && typeof model === 'object' && officialSearchBindings.has(model);
+    },
     async privateHistoryBinding(modelId) {
       const model = models.get(modelId);
       return model && typeof model === 'object'
@@ -555,13 +559,15 @@ export function createSdkModelAdapter(options: {
     },
     nativeWebSearchCapability,
     describeRequest,
-    async *stream(request, { signal, session, promptCacheKey }) {
+    async *stream(request, { signal, session, promptCacheKey, toolChoice }) {
       signal.throwIfAborted();
       const model = models.get(request.modelId);
       if (!model) throw new Error('model_not_bound');
       const provider = compatibleSnapshots.get(model as object);
       const diagnosticCredentials = providerDiagnosticCredentials.get(model as object) ?? [];
       const native = request.nativeWebSearch;
+      if (toolChoice === 'none' && (native || !officialSearchBindings.has(model as object)))
+        throw new Error('disabled_tools_unavailable');
       const querySearch = querySearchBindings.has(model as object);
       const capability = native ? nativeWebSearchCapability(request.modelId) : undefined;
       if (
@@ -741,6 +747,7 @@ export function createSdkModelAdapter(options: {
           },
           allowSystemInMessages: true,
           tools,
+          ...(toolChoice === 'none' ? { toolChoice } : {}),
           ...(discovery?.loaded.size
             ? { activeTools: Object.keys(tools).filter((name) => !discovery.loaded.has(name)) }
             : {}),

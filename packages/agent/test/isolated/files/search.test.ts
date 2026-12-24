@@ -20,7 +20,8 @@ function fixture(options: { protectedPaths?: string[]; protectReads?: boolean } 
   const dir = (path: string) => mkdirSync(join(root, path), { recursive: true });
   return { root, files, put, dir };
 }
-const context = () => ({ signal: new AbortController().signal }) as ToolContext;
+const context = () =>
+  ({ executionId: 'read', signal: new AbortController().signal }) as ToolContext;
 
 test('single file and directory share literal matching, context and complete low-level lines', async () => {
   const { files, put, dir } = fixture();
@@ -248,38 +249,38 @@ test('content glob filtering and path discovery share invalid pattern boundaries
 
 test('read observations distinguish complete selected windows from complete file content', async () => {
   const { files, put } = fixture();
-  put('a', 'one\ntwo\nthree\n');
+  put('a.txt', 'one\ntwo\nthree\n');
   const tool = createFileTools(files).find((t) => t.id === 'files.read')!;
-  const full = JSON.parse((await tool.execute({ path: 'a' }, context())).content);
+  const full = JSON.parse((await tool.execute({ path: 'a.txt' }, context())).content);
   expect(full.observation).toMatchObject({
     kind: 'inspection',
-    scope: 'a',
+    scope: 'a.txt',
     complete: true,
     coverage: 'file',
     windowComplete: true,
-    sources: [{ path: 'a', version: full.baseline.hash, fromLine: 1, toLine: 3 }],
+    sources: [{ path: 'a.txt', version: full.baseline.hash, fromLine: 1, toLine: 3 }],
   });
   const middle = JSON.parse(
-    (await tool.execute({ path: 'a', offset: 2, limit: 1 }, context())).content,
+    (await tool.execute({ path: 'a.txt', offset: 2, limit: 1 }, context())).content,
   );
   expect(middle.content).toBe('two\n');
   expect(middle.observation).toMatchObject({
     complete: false,
     coverage: 'window',
     windowComplete: true,
-    sources: [{ path: 'a', version: full.baseline.hash, fromLine: 2, toLine: 2 }],
+    sources: [{ path: 'a.txt', version: full.baseline.hash, fromLine: 2, toLine: 2 }],
   });
-  const suffix = JSON.parse((await tool.execute({ path: 'a', offset: 2 }, context())).content);
+  const suffix = JSON.parse((await tool.execute({ path: 'a.txt', offset: 2 }, context())).content);
   expect(suffix.observation.complete).toBe(false);
   expect(suffix.observation.coverage).toBe('window');
 });
 
 test('read excerpts quote the actual selected window and never split Unicode surrogate pairs', async () => {
   const { files, put } = fixture();
-  put('a', `outside\n${'x'.repeat(1999)}😀tail\nlast`);
+  put('a.txt', `outside\n${'x'.repeat(1999)}😀tail\nlast`);
   const tool = createFileTools(files).find((t) => t.id === 'files.read')!;
   const result = JSON.parse(
-    (await tool.execute({ path: 'a', offset: 2, limit: 1 }, context())).content,
+    (await tool.execute({ path: 'a.txt', offset: 2, limit: 1 }, context())).content,
   );
   expect(result.observation).toMatchObject({
     coverage: 'window',
@@ -288,7 +289,7 @@ test('read excerpts quote the actual selected window and never split Unicode sur
     excerpt: { text: 'x'.repeat(1999), truncated: true },
   });
   expect(result.content).toBe(`${'x'.repeat(1999)}😀tail\n`);
-  const last = JSON.parse((await tool.execute({ path: 'a', offset: 3 }, context())).content);
+  const last = JSON.parse((await tool.execute({ path: 'a.txt', offset: 3 }, context())).content);
   expect(last.observation.excerpt).toEqual({ text: 'last', truncated: false });
   expect(last.observation.complete).toBe(false);
 });
@@ -296,9 +297,10 @@ test('read excerpts quote the actual selected window and never split Unicode sur
 test('large read keeps its original full Artifact body and a separately bounded observation excerpt', async () => {
   const { files, put } = fixture();
   const text = `${'a'.repeat(1999)}😀${'source '.repeat(170000)}`;
-  put('large', text);
+  put('large.txt', text);
   const published: { content: Uint8Array; mediaType: string }[] = [];
   const c = {
+    executionId: 'read',
     signal: new AbortController().signal,
     artifacts: {
       async publish(input: { content: Uint8Array; mediaType: string }) {
@@ -314,7 +316,7 @@ test('large read keeps its original full Artifact body and a separately bounded 
   } as unknown as ToolContext;
   const result = await createFileTools(files)
     .find((t) => t.id === 'files.read')!
-    .execute({ path: 'large' }, c);
+    .execute({ path: 'large.txt' }, c);
   expect(result.outcome).toBe('succeeded');
   const summary = JSON.parse(result.content);
   expect(summary.observation).toMatchObject({

@@ -89,6 +89,7 @@ test('independent parser accepts actual production full/window/empty read render
       path: 'config.txt',
       content,
       baseline,
+      base_ref: 'file.fixture',
       selection,
       executionId: 'read',
       runId: 'run',
@@ -97,9 +98,10 @@ test('independent parser accepts actual production full/window/empty read render
     expect(presented).toBeDefined();
     expect(taskQualityPresentedRead(presented!)).toEqual({
       evidenceRef: undefined,
+      executionId: 'read',
       path: 'config.txt',
       content,
-      baseline,
+      baseRef: 'file.fixture',
       selection,
       whole,
     });
@@ -285,12 +287,13 @@ test('complete read accepts raw and compact exact source, rejects window/body/id
     path: 'config.txt',
     content,
     baseline,
+    base_ref: 'file.fixture',
     executionId: 'read-id',
     runId: 'run-id',
     selection: { fromLine: 1, toLine: 1, totalLines: 1, nextOffset: null },
   };
   const original = JSON.stringify(raw);
-  const compact = `Read "config.txt"; from_line=1; lines=1-1/1; next_line=null; complete file.\nbaseline=${JSON.stringify(baseline)}\nContent (${Buffer.byteLength(content)} UTF-8 bytes; starts on next line):\n${content}`;
+  const compact = `Read "config.txt"; from_line=1; lines=1-1/1; next_line=null; complete file.\nbase_ref=${JSON.stringify(raw.base_ref)}\nContent (${Buffer.byteLength(content)} UTF-8 bytes; starts on next line):\n${content}`;
   const read = {
     id: 'read-id',
     callId: 'call-id',
@@ -313,6 +316,7 @@ test('complete read accepts raw and compact exact source, rejects window/body/id
   ).toBe(true);
   for (const bad of [
     compact.replace('preview', 'stable'),
+    compact.replace('file.fixture', 'file.other'),
     compact.replace('complete file', 'selected window only'),
     compact.replace('1-1/1', '1-1/2'),
     `${compact}extra`,

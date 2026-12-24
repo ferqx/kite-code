@@ -884,7 +884,7 @@ export async function verifyCompression() {
     await page.waitForFunction(() => window.promptSendFixture.posts.length === 2);
     await page.evaluate(() => window.promptSendFixture.settleCompression(false));
     await page.getByText('压缩结果待核对，请从「会话工具」的 Context 查询原结果。').waitFor();
-    await row.getByText('上下文压缩结果待核对', { exact: true }).waitFor();
+    await row.waitFor({ state: 'hidden' });
     await page.reload();
     await page.getByRole('button', { name: 'Session A', exact: true }).click();
     await page.getByText('原始回复', { exact: true }).waitFor();

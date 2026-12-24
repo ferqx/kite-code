@@ -9,7 +9,12 @@ import { historyBudget } from './native-history-budget';
 import { onlyReplyTextChanged } from './native-history-display';
 import { nativeImageFailure } from './native-image-failure';
 import { modelReconnectInProgress, nativeModelConnections } from './native-model-connections';
-import { desktopMessages, desktopUserText, nativeReasoningSource } from './native-presentation';
+import {
+  desktopMessages,
+  desktopUserText,
+  isContextOptimization,
+  nativeReasoningSource,
+} from './native-presentation';
 import { nativeReadDeadline } from './native-read-deadline';
 import {
   authorizationApproval,
@@ -832,7 +837,13 @@ export function desktopTranscript({
       return a < b ? -1 : a > b ? 1 : 0;
     });
   for (const fact of added) {
-    const index = messages.findIndex((message) => BigInt(message.seq) > BigInt(fact.seq));
+    // The optimization belongs immediately before its response, never in place of it.
+    const optimized = isContextOptimization(fact);
+    const index = messages.findIndex(
+      (message) =>
+        BigInt(message.seq) > BigInt(fact.seq) ||
+        (optimized && message.seq === fact.seq && message.runId === fact.runId),
+    );
     messages.splice(index === -1 ? messages.length : index, 0, fact);
   }
   const replies = completeRunReplies({
@@ -883,8 +894,11 @@ export function desktopTranscript({
       message: Message;
     }[]
   >();
+  let latestActiveReply: Message | undefined;
   for (const message of messages) {
     if (message.role !== 'assistant' || message.sessionId !== sessionId) continue;
+    if (!message.originMessage && message.runId && observed.get(message.runId)?.isActive)
+      latestActiveReply = message;
     for (const call of message.toolCalls ?? []) {
       const key = JSON.stringify([message.runId, call.id]);
       indexEntry(callsById, key, { call, message });
@@ -893,10 +907,18 @@ export function desktopTranscript({
   const compressionRun = compressionProgress && observed.get(compressionProgress.runId);
   const compressing =
     compressionRun?.isActive && compressionRun.originStoreId === compressionProgress?.originStoreId;
+  // The history reader can see a successful summary before publication, while
+  // the independent progress snapshot is already clear. A pending last model
+  // in an active turn is not yet evidence that publication was abandoned.
   const displayMessages = messages.filter(
     (message) =>
       (!message.childBatchSummary || message.sessionId === sessionId) &&
       message.compression?.status !== 'running' &&
+      !(
+        message === latestActiveReply &&
+        message.compression?.status === 'unpublished' &&
+        !compressing
+      ) &&
       !(
         compressing &&
         message.compression?.status === 'unpublished' &&
@@ -936,6 +958,7 @@ export function desktopTranscript({
         run.originStoreId !== storeId ||
         message.sessionId !== sessionId ||
         message.originMessage ||
+        isContextOptimization(message) ||
         message.role === 'user'
       )
         continue;
@@ -1008,12 +1031,6 @@ export function desktopTranscript({
         (message.compression?.status === 'cancelled' && compressionReason === 'service_shutdown'))
         ? compressionFailureReason(compressionReason)
         : undefined;
-    const compressionTitle =
-      manualCompression &&
-      message.compression?.status === 'unpublished' &&
-      run?.status === 'interrupted'
-        ? displayText('activity', 'contextCompactionInterrupted')
-        : model.title;
     const manualCompressionCommand = manualCompression
       ? (message.originCommandId ?? run?.originCommandId)
       : undefined;
@@ -1227,12 +1244,8 @@ export function desktopTranscript({
       ['completed', 'failed', 'cancelled', 'interrupted'].includes(run.status)
         ? { browserPageReceipt: true as const }
         : {}),
-      ...(manualCompression && compressionTitle
-        ? {
-            title: compressionFailure
-              ? `${compressionTitle} · ${compressionFailure}`
-              : compressionTitle,
-          }
+      ...(compressionFailure && model.title
+        ? { title: `${model.title} · ${compressionFailure}` }
         : {}),
       ...(displayTool && !(factMessage && fact?.definitionId === 'task.message')
         ? desktopToolPresentation({
@@ -1464,12 +1477,7 @@ export function desktopTranscript({
         !manualCompressionResults.has(run.id) &&
         ['failed', 'cancelled', 'interrupted'].includes(run.status)
       ) {
-        const title =
-          run.status === 'cancelled'
-            ? displayText('activity', 'contextCompactionCancelled')
-            : run.status === 'interrupted'
-              ? displayText('activity', 'contextCompactionInterrupted')
-              : displayText('activity', 'contextCompactionFailed');
+        const title = displayText('activity', 'contextCompactionFailed');
         const reason =
           run.status === 'cancelled' && run.reason !== 'service_shutdown'
             ? undefined
@@ -1481,7 +1489,7 @@ export function desktopTranscript({
           systemKind: 'compaction',
           text: '',
           title: reason ? `${title} · ${reason}` : title,
-          status: run.status === 'cancelled' ? 'cancelled' : 'failed',
+          status: 'failed',
           settled: true,
         });
       }
@@ -1611,11 +1619,11 @@ export function desktopTranscript({
   const pendingManualCommand = manualCompressionNotice?.commandId ?? manualRun?.originCommandId;
   if (
     pendingManualCommand &&
+    !(manualCompressionNotice?.outcomeUnknown && !manualRun) &&
     (!manualRun ||
       (!manualCompressionResults.has(manualRun.id) &&
         (manualRun.isActive || manualRun.status === 'completed')))
   ) {
-    const outcomeUnknown = manualCompressionNotice?.outcomeUnknown && !manualRun;
     const after = manualCompressionNotice?.afterMessageId;
     const anchor = after ? modeled.findIndex((entry) => entry.id === after) : -1;
     modeled.splice(anchor < 0 ? modeled.length : anchor + 1, 0, {
@@ -1624,10 +1632,8 @@ export function desktopTranscript({
       role: 'system',
       systemKind: 'compaction',
       text: '',
-      title: outcomeUnknown
-        ? displayText('activity', 'contextCompactionNeedsVerification')
-        : displayText('activity', 'compactingContext'),
-      status: outcomeUnknown ? 'unknown' : 'waiting',
+      title: displayText('activity', 'compactingContext'),
+      status: 'waiting',
       settled: false,
     });
   }

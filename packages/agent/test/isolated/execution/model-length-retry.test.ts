@@ -236,7 +236,8 @@ test('length continuation survives exact Provider retry with full persisted part
       },
     });
     f.releaseRead.release();
-    await f.runtime.waitForCommand('work', { timeoutMs: 5000 });
+    // The reconnect delay alone is five seconds. Allow time for the resumed call and persistence.
+    await f.runtime.waitForCommand('work', { timeoutMs: 10000 });
     expect(f.requests).toHaveLength(5);
     const [, first, continuation, retried, completed] = f.requests;
     const suffix = outputLengthContinuation(first!.requestId);
@@ -328,7 +329,7 @@ test('a mismatched original length proof never authorizes a continuation retry',
     await f.start();
     await f.failedRead.promise;
     f.releaseRead.release();
-    await f.runtime.waitForCommand('work', { timeoutMs: 5000 });
+    await f.runtime.waitForCommand('work', { timeoutMs: 10000 });
     expect(f.requests).toHaveLength(2);
     const view = await f.store.getView('s');
     expect(view.runs[0]).toMatchObject({ status: 'failed', reason: 'run_continuation_invalid' });
@@ -344,7 +345,7 @@ test('ordinary failed Provider retries retain fresh history without inventing an
     await f.start();
     await f.failedRead.promise;
     f.releaseRead.release();
-    await f.runtime.waitForCommand('work', { timeoutMs: 5000 });
+    await f.runtime.waitForCommand('work', { timeoutMs: 10000 });
     expect(f.requests).toHaveLength(2);
     expect(
       f.requests[1]!.messages.some((message) =>

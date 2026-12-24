@@ -174,11 +174,15 @@ export function readCompressionStateMessages(
   const visible = conversationHistoryWhere(db, sessionId, 'm.seq');
   const messages = db
     .rows(
-      `SELECT m.id,m.session_id,m.run_id,m.seq,m.role,m.status,e.id AS execution_id
+      `SELECT m.id,m.session_id,m.run_id,m.seq,m.role,m.status,e.id AS execution_id,
+        json_extract(e.decision_source_json,'$.toolHistoryOptimization') AS optimization
       FROM execution e CROSS JOIN message m
       WHERE e.session_id=? AND e.kind='model'
-        AND CASE WHEN json_valid(e.decision_source_json)
-          THEN json_extract(e.decision_source_json,'$.compressionId') END IS NOT NULL
+        AND e.run_id=m.run_id
+        AND CASE WHEN json_valid(e.decision_source_json) THEN
+          json_extract(e.decision_source_json,'$.compressionId') IS NOT NULL OR
+          (e.state='succeeded' AND e.dispatched=1 AND
+            json_type(e.decision_source_json,'$.toolHistoryOptimization')='object') END
         AND m.session_id=e.session_id AND m.role='assistant' AND m.status<>'startup_withdrawn'
         AND m.seq<=? AND ${visible.sql}
         AND CASE WHEN json_valid(m.source_json) THEN CASE
@@ -191,6 +195,30 @@ export function readCompressionStateMessages(
       limit,
     )
     .flatMap((row): MessageRecord[] => {
+      if (typeof row.optimization === 'string') {
+        if (row.status !== 'complete') return [];
+        const accounting = compressionAccountingSchema.safeParse(JSON.parse(row.optimization));
+        if (!accounting.success || accounting.data.beforeTokens <= accounting.data.afterTokens)
+          return [];
+        const id = 'optimization-' + row.execution_id;
+        return [
+          {
+            id,
+            sessionId,
+            runId: String(row.run_id),
+            seq: String(row.seq),
+            role: 'system',
+            status: 'complete',
+            content: '',
+            compression: {
+              id,
+              trigger: 'automatic',
+              status: 'completed',
+              accounting: accounting.data,
+            },
+          },
+        ];
+      }
       const sourceIds = [String(row.execution_id)];
       const compression = compressionDisplay(db, row, { sourceIds });
       return compression

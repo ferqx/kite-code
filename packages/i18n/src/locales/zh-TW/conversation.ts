@@ -125,7 +125,6 @@ export default {
   'previewUnavailable': '預覽不可用',
   'steeringDeliveryUnconfirmedCheckTheOriginalRequest': '引導傳送結果尚未確認，請核對原申請。',
   'couldNotReadSavedPlan': '無法讀取已儲存的計畫。',
-  'contextCompactionInterrupted': '上下文壓縮已中斷',
   'compactingContext': '正在壓縮上下文',
   'queueFollowUp': '排隊後續輸入',
   'readSavedDraft': '讀取已儲存草稿',
@@ -180,7 +179,6 @@ export default {
   'theRequestEndedWithoutADisplayableReply':
     '模型結束了請求，但沒有返回可顯示的回復。可以重新傳送，或切換模型後再試。',
   'thisTurnWasInterruptedTheResultOf': '本輪執行已中斷。{0}的執行結果待確認。你仍可傳送新訊息。',
-  'contextCompactionNeedsVerification': '上下文壓縮結果待核對',
   'filesChangedThisTurn': '本輪檔案變更',
   'readingDiff': '正在讀取差異…',
   'incompleteDiff': '差異不完整',
@@ -382,6 +380,7 @@ export default {
   'aboutLess': '，減少約 {0}%',
   'contextCompacted': '已壓縮上下文。',
   'compactionSummary': '上下文已壓縮',
+  'optimizationSummary': '已最佳化上下文',
   'compactionQuantities': '約 {before} → {after} tokens',
   'userMessage': '使用者訊息',
   'assistantMessage': '助手訊息',

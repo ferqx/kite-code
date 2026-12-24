@@ -168,7 +168,7 @@ Canvas 固定为必需依赖 `@napi-rs/canvas@1.0.10`，Agent 构建纳入 PDF W
 
 异步读取保留原目录及文件 FD，恢复时核原根和取消，EOF 后再次核完整文件身份；漂移不发布旧结果。`close()` 先拒绝新读取并让在途只读退出、关闭各自 FD 后再关闭 native owner，多次 close 共用同一结果。取消和异常不关闭别的读取句柄。写入/edit 的共享读取按同步方式消费同一分块校验，不在原最后 CAS 与发布之间插入让出；字节恢复和发布后 unknown 合同不变。合作让出不能给单次慢磁盘 native read/fsync 承诺耗时上限，也不为完整正文增加文件额度。
 
-模型 `list_directory/glob_files/search_content` 已退役；客户端候选及独立内部调用仍可使用低层 `WorkspaceFiles.list/glob/search`。低层省略 `respectIgnore` 保留不使用普通 ignore 的原行为；指定 true 时，在进入忽略目录前剪枝，并继承工作区内祖先规则。规则文件沿原生 no-follow、完整读取与取消边界。搜索游标包含 ignore 语义版本，旧游标不能混入新结果域。
+模型 `list_directory/glob_files/search_content` 已退役，当前模型端不注册这些工具，也不再提供专用搜索结果格式化器。客户端候选及独立内部调用仍可使用低层 `WorkspaceFiles.list/glob/search`。低层省略 `respectIgnore` 保留不使用普通 ignore 的原行为；指定 true 时，在进入忽略目录前剪枝，并继承工作区内祖先规则。规则文件沿原生 no-follow、完整读取与取消边界。搜索游标包含 ignore 语义版本，旧游标不能混入新结果域。
 
 ## 内部内容搜索与历史结果
 

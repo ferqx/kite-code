@@ -1,16 +1,18 @@
 import { expect, test } from 'bun:test';
-import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
+import { createFileTools, createWorkspaceFiles } from '@kite-ai/agent/files';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { createFixedModel, type ModelRequest } from '@kite-ai/ai';
 import { formatFileReadResult } from '../../../../packages/agent/src/tools/files/model-result';
 import {
+  assertCheckoutBaseline,
   assertCheckoutIdentity,
   assertCheckoutModelBinding,
+  assertCheckoutToolCatalog,
   checkoutControls,
   checkoutHarnessProvenance,
   checkoutProvenance,
@@ -26,6 +28,30 @@ import {
 import { saveLiveCanonicalModelEvidence } from './live-canonical-evidence';
 
 const baselineRoot = process.env.KITE_TEST_QUALITY_BASELINE_ROOT;
+test('the paired checkouts use the current Task catalog and reject stale tools', () => {
+  const tools = [
+    'read_file',
+    'write_file',
+    'wait_agent',
+    'spawn_agent',
+    'send_agent_message',
+    'list_agents',
+    'interrupt_agent',
+    'follow_up_agent',
+  ].map((id) => ({ id, definitionVersion: '1', inputSchema: { type: 'object' } }));
+  expect(() => assertCheckoutToolCatalog(tools)).not.toThrow();
+  expect(() =>
+    assertCheckoutToolCatalog(
+      tools.map((tool) => (tool.id === 'wait_agent' ? { ...tool, id: 'wait_agent_events' } : tool)),
+    ),
+  ).toThrow('unexpected_production_tool_catalog');
+  expect(() => assertCheckoutToolCatalog(tools.slice(1))).toThrow(
+    'unexpected_production_tool_catalog',
+  );
+});
+test.skipIf(!baselineRoot)('the supplied baseline has the frozen production tree', () => {
+  assertCheckoutBaseline(baselineRoot!);
+});
 test('dual checkout controls hold system/task/model while tool declarations are treatment', () => {
   const request = {
     modelId: 'live',
@@ -105,30 +131,35 @@ test.skipIf(!baselineRoot || !existsSync(baselineRoot))(
       pathToFileURL(join(baselineRoot!, 'packages/agent/src/tools/files/model-result.ts')).href
     );
     const content = '真正来源 🪁\n';
-    const raw = JSON.stringify({
-      path: 'entry.ts',
-      content,
-      executionId: 'read-original',
-      runId: 'run-original',
-      baseline: {
-        hash: createHash('sha256').update(content).digest('hex'),
-        size: Buffer.byteLength(content),
-        device: '1',
-        inode: '2',
-      },
-      selection: { fromLine: 1, toLine: 1, totalLines: 1, nextOffset: null },
-    });
-    for (const producer of [old.formatFileReadResult, formatFileReadResult] as const) {
-      const display = producer({ result: { outcome: 'succeeded', content: raw } });
-      expect(display).toBeDefined();
-      expect(taskQualityReadMessageMatches(display!, raw)).toBe(true);
-      expect(taskQualityPresentedRead(display!)?.evidenceRef).toBeUndefined();
-      expect(display).not.toContain('read-original');
-      expect(display).not.toContain('run-original');
-      expect(taskQualityReadMessageMatches(`${display}extra`, raw)).toBe(false);
-      expect(taskQualityReadMessageMatches(display!.replace('真正来源', '错误来源'), raw)).toBe(
-        false,
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'quality-read-')));
+    const files = createWorkspaceFiles({ root });
+    try {
+      writeFileSync(join(root, 'entry.ts'), content);
+      const tool = createFileTools(files).find((item) => item.id === 'files.read')!;
+      const result = await tool.execute(
+        { path: 'entry.ts' } as Parameters<typeof tool.execute>[0],
+        {
+          executionId: 'read-original',
+          runId: 'run-original',
+          signal: new AbortController().signal,
+        } as Parameters<typeof tool.execute>[1],
       );
+      const raw = result.content;
+      for (const producer of [old.formatFileReadResult, formatFileReadResult] as const) {
+        const display = producer({ result });
+        expect(display).toBeDefined();
+        expect(taskQualityReadMessageMatches(display!, raw)).toBe(true);
+        expect(taskQualityPresentedRead(display!)?.executionId).toBe('read-original');
+        expect(display).not.toContain('read-original');
+        expect(display).not.toContain('run-original');
+        expect(taskQualityReadMessageMatches(`${display}extra`, raw)).toBe(false);
+        expect(taskQualityReadMessageMatches(display!.replace('真正来源', '错误来源'), raw)).toBe(
+          false,
+        );
+      }
+    } finally {
+      await files.close();
+      rmSync(root, { recursive: true, force: true });
     }
   },
 );

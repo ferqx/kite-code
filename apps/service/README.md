@@ -26,6 +26,14 @@ Windows 子 Agent 在同一 Run 初次装配与子会话绑定之间，如果工
 
 ## 配置与会话
 
+[精简中断回归](test/isolated/tool-history-interruption.test.ts)在隔离进程中暂停候选计数或流式回复，用真实 SQLite 核对用户停止、引导、服务断开和重连。已派发的请求可作为继续使用的前缀，只有成功完成的原模型请求才产生优化结果行。恢复不会为找回精简的内容重做工具。[图片回归](test/isolated/compression-visual-retention.test.ts)分别核对小窗口先移出已交付 MCP 图片、较大窗口触发摘要与普通工具图片保留。[派发预检回归](test/isolated/compression-final-wire-refusal.test.ts)核对最终输入因失去私有历史绑定而在本地被拒，以及提供商实际拒绝两条路径。
+
+默认[摘要策略](src/compression-configuration.ts)把已按可用输入封顶的水位交给 Core，在[产品手册](../../docs/handbook/features/models-and-configuration.md)规定的范围内先精简重复工具正文。显式自定义触发器不自动加入此策略。实际计数与前缀复用归 [Core](../../packages/agent/src/storage/sqlite/context/compression.README.md)，[长任务回归](test/isolated/long-running-compression.test.ts)核对 SDK 请求、连续摘要、原记录和轻量状态。
+
+[默认自动摘要](src/compression-configuration.ts)由模型根据任务组织内容，不指定标题、分段或操作计数。只概括覆盖范围内的历史，区分已核实结果和推断，后续消息和工具结果优先。摘要不能替代正式计划审批。手动压缩指令保持原样。
+
+[文件检查点](src/file-checkpoint-configuration.ts)展开自动摘要时，使用原压缩点与对应模型执行重建已覆盖的工具进度，再逐字核对完整摘要。不能按摘要前缀直接放行，也不能将回执里的路径与退出码当作新用户要求。见[压缩后写入回归](test/isolated/long-running-compression.test.ts)。只有旧压缩点需要恢复历史文件正文时，使用同一恢复函数按原始执行引用重建并参加全文校验，不依据摘要中出现的路径发起新的文件请求。
+
 2026-11-06，本机 macOS arm64／Bun1.4.4 使用当前配置 DeepSeek `deepseek-v4-flash`、同连接及现有凭据完成[授权性能对照](../../tests/e2e/live/model/README.md#授权复用与审核性能)。准确 scope 的两轮 high 后续调用由每轮2次审核／2张卡降为1次／1张卡，critical 均准确拒绝；14个检查完整完成、零 timeout。已完成检查 total P50/P95：受控旧 medium／10秒为1481/2144ms（n8），新 low／3秒为1502/2127ms（n6）；本批未证明单次模型判定 P50 更快，主要收益来自减少调用。早先 default offline 合成样本的256-token输出不足原失败，以及 sandbox／夹具失败均保留在该测试 owner；危险命令只进入隔离记录适配器，未实际执行，不代表客户端全过程或长期模型／平台资格。
 
 普通桌面首发可在创建请求中绑定 `firstInputCommandId`。原创建记录允许 Main 按原身份准备权限和附件。Store 在同会话、同 Store、同主体的首条运行请求应用后将会话纳入目录。应用前，已登记的启动前 Action 由 Runtime 按当前 owner 和原输入身份提交，用于自动命名等内部处理。工作树首发的目录发表和执行资格见[会话执行工作树](#会话执行工作树)。

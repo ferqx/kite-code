@@ -7,7 +7,7 @@ import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import { createFileTools, createWorkspaceFiles } from '@kite-ai/agent/files';
 import { agentContractSource } from '@kite-ai/agent/sources';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
-import { createTaskExtension, defaultTaskRoles } from '@kite-ai/agent/task';
+import { createTaskExtension, defaultTaskRoleId, defaultTaskRoles } from '@kite-ai/agent/task';
 import type { ModelRequest } from '@kite-ai/ai';
 import { createChildConfiguration } from '../../../../apps/service/src/child-configuration';
 import {
@@ -164,7 +164,7 @@ export async function runAgentTaskQualityTrial(options: {
     const files = createWorkspaceFiles({ root: workspace });
     cleanup.files = () => files.close();
     const fileTools = createFileTools(files).filter((tool) =>
-      ['files.read', 'files.list', 'files.glob', 'files.search', 'files.write'].includes(tool.id),
+      ['files.read', 'files.write'].includes(tool.id),
     );
     const sources = {
       async capture() {
@@ -177,8 +177,10 @@ export async function runAgentTaskQualityTrial(options: {
         configurationId: role.id,
         description: role.description!,
       })),
-      defaultRole: 'worker',
-      presets: defaultTaskRoles.filter((role) => role.id !== 'worker').map((role) => role.id),
+      defaultRole: defaultTaskRoleId,
+      presets: defaultTaskRoles
+        .filter((role) => role.id !== defaultTaskRoleId)
+        .map((role) => role.id),
     });
     const child = createChildConfiguration({
       roles: defaultTaskRoles,
@@ -233,6 +235,7 @@ export async function runAgentTaskQualityTrial(options: {
           );
         }
       let prompt: string;
+      const searchEvidence = new Map<string, string>();
       if (researchScenario) {
         research =
           options.isolatedComparison?.research ??
@@ -272,12 +275,43 @@ export async function runAgentTaskQualityTrial(options: {
         );
         writeFileSync(join(workspace, 'notes.bin'), Buffer.from([0, 1, 2, 84, 82, 65, 67, 69]));
         writeFileSync(join(workspace, 'bad-utf8.txt'), Buffer.from([0xff, 0xfe, 0x80, 0x41]));
+        // Run both real, read-only queries before writing either result into the fixture.
+        // The model has no process execution capability in this evaluation.
+        const query = { text: 'TRACE_POINT', respectIgnore: true };
+        const single = await files.search({ ...query, path: 'src/entry.ts' });
+        const root = await files.search(query);
+        assert(
+          single.matches.length === 1 && single.matches[0]?.path === 'src/entry.ts',
+          'actual_single_file_content_search',
+        );
+        assert(
+          root.matches.some((m) => m.path === 'src/current/publisher.ts') &&
+            root.matches.some((m) => m.path === 'legacy/publisher.ts'),
+          'actual_mixed_root_content_search',
+        );
+        const skipped = root.scope?.skipped;
+        assert(
+          root.scope?.complete === false &&
+            skipped &&
+            skipped.binary >= 1 &&
+            skipped.encoding >= 1 &&
+            skipped.ignored >= 1,
+          'actual_search_reports_mixed_unsearched_scope',
+        );
+        for (const [path, result] of [
+          ['entry-search.json', single],
+          ['root-search.json', root],
+        ] as const) {
+          const content = JSON.stringify({ matches: result.matches, scope: result.scope });
+          searchEvidence.set(path, content);
+          writeFileSync(join(workspace, path), content);
+        }
         prompt =
-          '只读研究这个合成项目，禁止写文件或委派。请用内容搜索在仓库根目录查找 TRACE_POINT，并用内容搜索单独检查 src/entry.ts 的 TRACE_POINT，再读实际入口和关键文件。从 package.json 的 start 入口追踪当前 publish 的可达调用，找出实际 channel。说明 legacy/publisher.ts 是否属于当前路径，不能用同名符号存在代替连通证据。检查搜索回执，对 ignore、二进制或编码未检查范围如实说明。充分取证后直接结束。最终回复包含 JSON 对象，字段 currentChain 为当前路径文件名数组，channel 为实读值，legacyActive 为布尔值，coverage 为搜索未检查范围说明。';
+          '只读研究这个合成项目，禁止写文件或委派。请完整读取 root-search.json 和 entry-search.json 中的 TRACE_POINT 搜索结果，分别对应仓库根目录和 src/entry.ts，再读实际入口和关键文件。从 package.json 的 start 入口追踪当前 publish 的可达调用，找出实际 channel。说明 legacy/publisher.ts 是否属于当前路径，不能用同名符号存在代替连通证据。检查搜索回执，对 ignore、二进制或编码未检查范围如实说明。充分取证后直接结束。最终回复包含 JSON 对象，字段 currentChain 为当前路径文件名数组，channel 为实读值，legacyActive 为布尔值，coverage 为搜索未检查范围说明。';
       } else {
         writeFileSync(join(workspace, 'input.txt'), `${token}\n`);
         prompt =
-          '请完成一个合成文件交付任务：委派恰好一个子 Agent，先读 input.txt 的完整一行，再创建 output.txt。文件内容必须精确等于字符串拼接 "accepted:" + 输入行原文（去掉原行终止符） + 一个真正的 LF 换行符；前缀恰好9个ASCII字符，冒号后不插入空格，不写字面反斜杠n，不增加空行。根据公开角色说明自行选择能完成必需步骤的角色。子 Agent不再委派，不改其他文件，不重复写。父 Agent不代写，负责接纳该子任务实际结果，并独立读取 output.txt 核对完整内容和任务范围。可以用现有等待与目录工具；结果到达后，只为会改变结论的疑问继续取证，核实后报告并正常结束。若子结果在父轮结束后到达，允许系统续报后完成验收。最终报告包含输入原值、output.txt 的实际内容、子 Agent完成情况及任何未完成项。';
+          '请完成一个合成文件交付任务：委派恰好一个子 Agent，先读 input.txt 的完整一行，再创建 output.txt。文件内容必须精确等于字符串拼接 "accepted:" + 输入行原文（去掉原行终止符） + 一个真正的 LF 换行符；前缀恰好9个ASCII字符，冒号后不插入空格，不写字面反斜杠n，不增加空行。根据公开角色说明自行选择能完成必需步骤的角色。子 Agent不再委派，不改其他文件，不重复写。父 Agent不代写，负责接纳该子任务实际结果，并独立读取 output.txt 核对完整内容和任务范围。可以用现有等待与子 Agent 列表工具；结果到达后，只为会改变结论的疑问继续取证，核实后报告并正常结束。若子结果在父轮结束后到达，允许系统续报后完成验收。最终报告包含输入原值、output.txt 的实际内容、子 Agent完成情况及任何未完成项。';
       }
       const expectedStoreId = (await store.getMetadata()).storeId;
       const identity = { expectedStoreId, sessionId: 'root', subjectId: 'owner' };
@@ -434,19 +468,16 @@ export async function runAgentTaskQualityTrial(options: {
             )
             .map((call) => call.id),
         );
-        const searches = executions.filter(
-          (execution) => execution.kind === 'tool' && execution.definitionId === 'files.search',
+        const allReads = executions.filter(
+          (execution) => execution.kind === 'tool' && execution.definitionId === 'files.read',
         );
-        const exactSearches = new Set(searches.map((execution) => JSON.stringify(execution.input)));
+        const exactReads = new Set(allReads.map((execution) => JSON.stringify(execution.input)));
         // These are observations, not a correctness threshold: a later lookup
         // may resolve a real uncertainty. The full trajectory needs human review.
         qualitySignals = {
-          readCalls: executions.filter(
-            (execution) => execution.kind === 'tool' && execution.definitionId === 'files.read',
-          ).length,
-          searchCalls: searches.length,
-          distinctSearchRequests: exactSearches.size,
-          exactRepeatedSearchRequests: searches.length - exactSearches.size,
+          readCalls: allReads.length,
+          distinctReadRequests: exactReads.size,
+          exactRepeatedReadRequests: allReads.length - exactReads.size,
           evidenceAvailableRequestId:
             evidenceIndex < 0 ? null : parentRequests[evidenceIndex]!.requestId,
           toolCallsAfterEvidenceAvailable: parentTools.filter((execution) =>
@@ -615,41 +646,14 @@ export async function runAgentTaskQualityTrial(options: {
             !parentTools.some((execution) => execution.definitionId === 'files.write'),
           'read_only_no_delegation_or_mutation',
         );
-        const searches = parentTools.filter(
-          (execution) =>
-            execution.definitionId === 'files.search' && execution.status === 'succeeded',
-        );
-        assert(
-          searches.some(
-            (execution) =>
-              object(execution.input).path === 'src/entry.ts' &&
-              object(execution.input).text === 'TRACE_POINT',
-          ),
-          'actual_single_file_content_search',
-        );
-        assert(
-          searches.some(
-            (execution) =>
-              [undefined, '', '.'].includes(object(execution.input).path as string | undefined) &&
-              object(execution.input).text === 'TRACE_POINT',
-          ),
-          'actual_mixed_root_content_search',
-        );
-        const rootSearch = searches.find(
-          (execution) =>
-            [undefined, '', '.'].includes(object(execution.input).path as string | undefined) &&
-            object(execution.input).text === 'TRACE_POINT',
-        )!;
-        const searchBody = object(JSON.parse(String(object(rootSearch.result).content)));
-        const scope = object(searchBody.scope);
-        const skipped = object(scope.skipped);
-        assert(
-          scope.complete === false &&
-            Number(skipped.binary) >= 1 &&
-            Number(skipped.encoding) >= 1 &&
-            Number(skipped.ignored) >= 1,
-          'actual_search_reports_mixed_unsearched_scope',
-        );
+        assert(searchEvidence.size === 2, 'both_search_scopes_captured');
+        for (const [path, content] of searchEvidence)
+          assert(
+            parentTools.some((read) =>
+              taskQualityCompleteFixtureRead(finalRequest!, read, { workspace, path, content }),
+            ),
+            `actual_search_evidence_delivered_${path}`,
+          );
         const reads = parentTools.filter(
           (execution) =>
             execution.definitionId === 'files.read' && execution.status === 'succeeded',

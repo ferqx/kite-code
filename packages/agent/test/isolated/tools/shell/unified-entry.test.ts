@@ -20,6 +20,11 @@ import type {
 } from '../../../../src/extensions';
 import { createModelToolSurface } from '../../../../src/model-tools';
 import type { AgentRuntime } from '../../../../src/runtime/core';
+import {
+  applyToolHistory,
+  type OptimizationTool,
+  optimizeToolHistory,
+} from '../../../../src/runtime/tool-history-optimization';
 import { openSqliteStore } from '../../../../src/sqlite';
 import type { ToolCall } from '../../../../src/storage/types';
 import { createShellExtension } from '../../../../src/tools/shell';
@@ -876,6 +881,59 @@ test('the current Shell model surface has three tools and rejects hidden legacy 
   }
 });
 
+test('completed searches and listings can share output while each Shell job stays independent', async () => {
+  const text = Array.from({ length: 80 }, (_, i) => `src/module-${i}.ts`).join('\n');
+  const f = await fixture(
+    [
+      ...['rg --files', 'ls src', 'rg --files', 'ls src'].map((cmd) =>
+        calls(['exec_command', { cmd }]),
+      ),
+      [finish],
+    ],
+    false,
+    false,
+    [{ type: 'output', stream: 'stdout', content: text }],
+  );
+  try {
+    const view = await f.run();
+    const tools = new Map<string, OptimizationTool>();
+    const history = await (f.runtime as AgentRuntime).modelMessages(
+      's',
+      f.expectedStoreId,
+      undefined,
+      'owner',
+      false,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { optimizationTools: tools },
+    );
+    const jobs = view.executions.filter((e) => e.definitionId === 'shell.command');
+    expect(jobs).toHaveLength(4);
+    expect([...tools.values()]).toEqual(['shell', 'shell', 'shell', 'shell']);
+    const changes = optimizeToolHistory(history, tools, new AbortController().signal);
+    expect(changes.size).toBe(1);
+    const results = applyToolHistory(history, changes)
+      .filter((m) => m.role === 'tool')
+      .map((m) => JSON.parse(m.content));
+    expect(results[0].output).toContain('session_id=2');
+    expect(results.map((r) => r.session_id)).toEqual([1, 2, 3, 4]);
+    expect(results.slice(1).every((r) => r.output === text)).toBe(true);
+    expect(new Set(results.map((r) => r.execution_id)).size).toBe(4);
+    expect(
+      history.filter((m) => m.role === 'tool').every((m) => JSON.parse(m.content).output === text),
+    ).toBe(true);
+  } finally {
+    await f.close();
+  }
+});
+
 test('default foreground execution waits for one original Job and preserves its reference and durable output', async () => {
   const f = await fixture([
     calls(['exec_command', { cmd: 'one read' }]),
@@ -1026,14 +1084,14 @@ test('large Shell output keeps the supervised cursor and saves only the output s
   });
   const f = await fixture(
     [
-      calls(['exec_command', { cmd: 'emit output', max_output_tokens: 50000 }]),
+      calls(['exec_command', { cmd: 'emit output', max_output_tokens: 500 }]),
       calls(['poll_command', { session_id: 'original', max_output_tokens: 64 }]),
       [finish],
     ],
     false,
     false,
     chunks.map((content) => ({ type: 'output', stream: 'stdout', content })),
-    2000,
+    16384,
   );
   try {
     const view = await f.run();

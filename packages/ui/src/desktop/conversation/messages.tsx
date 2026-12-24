@@ -852,10 +852,13 @@ export const MessageItem = memo(function MessageItem({
             {accounting ? (
               <>
                 <span className="sr-only">
-                  {uiText('contextCompacted')} {accountingLabel}
+                  {uiText(message.contextOptimized ? 'optimizationSummary' : 'contextCompacted')}{' '}
+                  {accountingLabel}
                 </span>
                 <span className="context-compression-result" aria-hidden="true">
-                  <span>{uiText('compactionSummary')}</span>
+                  <span>
+                    {uiText(message.contextOptimized ? 'optimizationSummary' : 'compactionSummary')}
+                  </span>
                   <strong>
                     {uiText('compactionQuantities', {
                       before: formatTokenQuantity(accounting.beforeTokens),

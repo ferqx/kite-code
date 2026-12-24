@@ -129,7 +129,6 @@ export default {
   'steeringDeliveryUnconfirmedCheckTheOriginalRequest':
     '追加指示の送信は未確認です。元の要求を確認してください。',
   'couldNotReadSavedPlan': '保存したプランを読み取れません。',
-  'contextCompactionInterrupted': 'コンテキスト圧縮が中断されました',
   'compactingContext': 'コンテキストを圧縮中',
   'queueFollowUp': '次の入力をキューに追加',
   'readSavedDraft': '保存した下書きを読む',
@@ -186,7 +185,6 @@ export default {
     'モデルが表示可能な返信を返さずに要求を終了しました。再送するか別のモデルで試してください。',
   'thisTurnWasInterruptedTheResultOf':
     'このターンは中断されました。{0} の実行結果は未確認です。新しいメッセージは送信できます。',
-  'contextCompactionNeedsVerification': 'コンテキスト圧縮の結果を要確認',
   'filesChangedThisTurn': 'このターンのファイル変更',
   'readingDiff': '差分を読み込み中…',
   'incompleteDiff': '差分が不完全です',
@@ -400,6 +398,7 @@ export default {
   'aboutLess': '、約 {0}% 減少',
   'contextCompacted': 'コンテキストを圧縮しました。',
   'compactionSummary': 'コンテキストを圧縮しました',
+  'optimizationSummary': 'コンテキストを最適化しました',
   'compactionQuantities': '約 {before} → {after} トークン',
   'userMessage': 'ユーザーメッセージ',
   'assistantMessage': 'アシスタントメッセージ',

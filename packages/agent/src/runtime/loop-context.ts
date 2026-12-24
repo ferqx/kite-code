@@ -68,6 +68,7 @@ import type { AgentRuntime } from './core';
 import { decisionBudgetRequest, type decisionNotices } from './decision-input';
 import { fileCallOrder, waitForFileCall } from './file-call-order';
 import { rememberMcpVisualReceipt } from './mcp-visual-receipt';
+import { renderedToolProgress } from './run-tool-progress';
 
 export function createLoopContext(
   this: AgentRuntime,
@@ -348,7 +349,10 @@ export function createLoopContext(
           });
           const summaryExecution = await this.options.store.getExecution(origin.modelExecutionId);
           const expectedSummaryText = imageArchiveSummaryText(
-            summary.output.content,
+            summary.output.content +
+              (await renderedToolProgress(origin, summaryExecution, summary.output.content, (id) =>
+                this.options.store.getExecution(id),
+              )),
             (summaryExecution?.decisionSource as Record<string, Json> | null)
               ?.imageArchiveDirectory === true,
             scope.bindings.tools.has('files.reinspect_images'),

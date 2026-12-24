@@ -6,7 +6,7 @@ import { modelExecutionId } from '../model-identifier';
 import { modelReference } from '../model-reference';
 import { formatChildResult } from '../model-result-presentation';
 import { parseShellCommandInput } from '../shell-input';
-import { formatShellResult } from '../shell-result-presentation';
+import { formatShellResult, verifiedNumericShellResult } from '../shell-result-presentation';
 import type { Store } from '../storage/port';
 import {
   AgentError,
@@ -160,6 +160,9 @@ export async function formatModelResult(
         execution: ExecutionRecord;
         definition: ToolDefinition | undefined;
         result: Record<string, Json>;
+        optimizationTools?: Map<string, import('./tool-history-optimization').OptimizationTool>;
+        progress?: import('./run-tool-progress').RunToolProgress;
+        progressSeq?: string;
         body?: string;
       }
     | ({ kind: 'child' } & Parameters<typeof formatChildResult>[0]),
@@ -177,6 +180,21 @@ export async function formatModelResult(
   const { execution, result } = input;
   const owner =
     input.kind === 'tool' ? await readExecutionToolOwner(this.options.store, execution) : undefined;
+  if (
+    input.kind === 'tool' &&
+    input.optimizationTools &&
+    execution.status === 'succeeded' &&
+    execution.authorization?.dispatched &&
+    result.outcome === 'succeeded'
+  ) {
+    if (owner === 'builtin.files' && execution.definitionId === 'files.read')
+      input.optimizationTools.set(execution.id, 'read');
+    if (
+      owner === 'builtin.shell' &&
+      ['shell.execute', 'shell.read'].includes(execution.definitionId)
+    )
+      input.optimizationTools.set(execution.id, 'log');
+  }
   let shellOperation: ExecutionRecord | null = null;
   let shellStarter: ExecutionRecord | null = null;
   if (input.kind === 'tool' && owner === 'builtin.shell' && execution.definitionVersion === '1') {
@@ -203,6 +221,40 @@ export async function formatModelResult(
   )
     shellStarter = null;
   // Reads and integrity checks are execution facts. Only pure formatting may fall back.
+  if (
+    input.kind === 'tool' &&
+    input.progress &&
+    input.progressSeq &&
+    execution.authorization?.dispatched
+  ) {
+    if (
+      owner === 'builtin.files' &&
+      execution.runId &&
+      execution.status === 'succeeded' &&
+      result.outcome === 'succeeded'
+    )
+      input.progress.file(
+        execution.id,
+        input.progressSeq,
+        execution.definitionId,
+        result.content,
+        execution.runId,
+      );
+    if (
+      owner === 'builtin.shell' &&
+      execution.definitionVersion === '1' &&
+      shellOperation &&
+      shellStarter
+    ) {
+      const verified = verifiedNumericShellResult({
+        execution,
+        result,
+        operation: shellOperation,
+        starter: shellStarter,
+      });
+      if (verified) input.progress.observeShell(execution.id, input.progressSeq, verified.receipt);
+    }
+  }
   if (
     input.kind === 'tool' &&
     owner === 'builtin.execution-evidence' &&
@@ -442,6 +494,22 @@ export async function formatModelResult(
       const operation = shellOperation;
       const starter = shellStarter;
       if (operation && starter) {
+        if (
+          input.optimizationTools?.get(execution.id) === 'log' &&
+          operation.status === 'succeeded'
+        ) {
+          const verified = verifiedNumericShellResult({ execution, result, operation, starter });
+          const details = result.details as Record<string, Json>;
+          const start = details?.outputStart as Record<string, Json> | undefined;
+          if (
+            verified &&
+            !details.truncated &&
+            !details.outputLimited &&
+            start?.afterSeq === '0' &&
+            start.offset === 0
+          )
+            input.optimizationTools.set(execution.id, 'shell');
+        }
         const presented = formatShellResult({
           execution,
           result,

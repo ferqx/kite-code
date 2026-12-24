@@ -124,7 +124,6 @@ export default {
   'previewUnavailable': '预览不可用',
   'steeringDeliveryUnconfirmedCheckTheOriginalRequest': '引导发送结果尚未确认，请核对原申请。',
   'couldNotReadSavedPlan': '无法读取已保存的计划。',
-  'contextCompactionInterrupted': '上下文压缩已中断',
   'compactingContext': '正在压缩上下文',
   'queueFollowUp': '排队后续输入',
   'readSavedDraft': '读取已保存草稿',
@@ -179,7 +178,6 @@ export default {
   'theRequestEndedWithoutADisplayableReply':
     '模型结束了请求，但没有返回可显示的回复。可以重新发送，或切换模型后再试。',
   'thisTurnWasInterruptedTheResultOf': '本轮执行已中断。{0}的执行结果待核实。你仍可发送新消息。',
-  'contextCompactionNeedsVerification': '上下文压缩结果待核对',
   'filesChangedThisTurn': '本轮文件变更',
   'readingDiff': '正在读取差异…',
   'incompleteDiff': '差异不完整',
@@ -381,6 +379,7 @@ export default {
   'aboutLess': '，减少约 {0}%',
   'contextCompacted': '已压缩上下文。',
   'compactionSummary': '上下文已压缩',
+  'optimizationSummary': '已优化上下文',
   'compactionQuantities': '约 {before} → {after} tokens',
   'userMessage': '用户消息',
   'assistantMessage': '助手消息',

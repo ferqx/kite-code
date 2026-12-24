@@ -7,11 +7,17 @@ import {
 } from '../context-estimate';
 import type { ScopedBindings } from '../execution';
 import { canonicalJson } from '../json';
+import { modelExecutionId } from '../model-identifier';
 import type { createModelToolSurface } from '../model-tools';
 import { AgentError, type Json } from '../storage/types';
 import type { ModelInputSnapshot } from './contracts';
 import { decodeMcp, projectMcp, restoredGateway, searchBinding } from './session-mcp';
 import { type DiscoveryCatalogue, evictedTools } from './tool-discovery';
+import {
+  type OptimizationTool,
+  replayToolHistory,
+  ToolHistoryChanges,
+} from './tool-history-optimization';
 
 const unavailable = (snapshot: Json | undefined) =>
   !!snapshot &&
@@ -30,6 +36,22 @@ const key = (m: ModelMessage) =>
 
 /** Presentation only. Current selection, ownership, schemas and permissions remain live. */
 export class SessionPrefix {
+  private reused = new ToolHistoryChanges();
+
+  get reusedHistory() {
+    return this.reused;
+  }
+
+  /** Use only the original receipts in this specific summary window. A retained
+   * tail, an archived image or an excerpt cannot supply a reference target. */
+  summaryHistory(messages: readonly ModelMessage[]) {
+    return this.reused.project(messages);
+  }
+  optimization?: {
+    projectedInputTokens: number;
+    changes: ReadonlyMap<string, string>;
+    accounting: import('@kite-ai/trajectory').CompressionAccounting;
+  };
   private system?: readonly ModelMessage[];
   private previous?: readonly ModelMessage[];
   private baseline?: { ids: readonly string[]; tools: readonly ModelTool[] };
@@ -367,6 +389,7 @@ export class SessionPrefix {
   }
 
   remember(messages: readonly ModelMessage[]) {
+    this.optimization = undefined;
     this.previous = messages;
   }
 
@@ -389,7 +412,15 @@ export class SessionPrefix {
   }
 
   /** Match durable message identities, never plain text or an old branch's position. */
-  append(assembled: ModelMessage[], history: readonly ModelMessage[], summary?: ModelMessage) {
+  append(
+    assembled: ModelMessage[],
+    history: readonly ModelMessage[],
+    summary?: ModelMessage,
+    executions?: ReadonlyMap<string, OptimizationTool>,
+    signal?: AbortSignal,
+  ) {
+    this.optimization = undefined;
+    this.reused = new ToolHistoryChanges();
     // Dynamic sources can sort ahead of the builtin catalogue. Preserve first delivery order.
     this.system ??= assembled.filter((message) => message.role === 'system');
     assembled = [...this.system, ...assembled.filter((message) => message.role !== 'system')];
@@ -407,6 +438,8 @@ export class SessionPrefix {
       throw new AgentError('session_prefix_mismatch');
     const ids = new Set(incoming.map(key));
     const prior: ModelMessage[] = [];
+    const sent = new Map<string, string>();
+    const originals = new Map<number, ModelMessage>();
     const lastContext = new Map<string, ModelMessage>();
     let used = 0;
     for (const message of previous) {
@@ -414,6 +447,14 @@ export class SessionPrefix {
       if (ids.has(identity)) {
         const fresh = incoming[used++];
         if (!fresh || key(fresh) !== identity) throw new AgentError('session_prefix_mismatch');
+        if (
+          message.role === 'tool' &&
+          message.sourceIds?.length === 1 &&
+          executions?.has(message.sourceIds[0]!)
+        ) {
+          sent.set(message.sourceIds[0]!, message.content);
+          if (message.content !== fresh.content) originals.set(prior.length, fresh);
+        }
         // Images and private continuations are requalified for every delivery.
         const projected = {
           ...fresh,
@@ -434,6 +475,27 @@ export class SessionPrefix {
       (message) => !isDeepStrictEqual(lastContext.get(key(message)), message),
     );
     // Keep the complete new assistant/tool group together after its new sources.
-    return projectAssembledToolHistory([...prior, ...additions, ...incoming.slice(used)], history);
+    const combined = [...prior, ...additions, ...incoming.slice(used)];
+    if (!originals.size || !executions) return projectAssembledToolHistory(combined, history);
+    const verified = replayToolHistory(incoming.slice(0, used), sent, executions, signal);
+    for (const [index, fresh] of originals) {
+      if (!verified.has(fresh.sourceIds![0]!)) combined[index] = fresh;
+    }
+    const bounded = projectAssembledToolHistory(combined, history);
+    const targets = verified.targets();
+    if (
+      bounded.some(
+        (m) =>
+          m.role === 'tool' &&
+          m.sourceIds?.length === 1 &&
+          isBudgetedToolPresentation(m) &&
+          (verified.has(m.sourceIds[0]!) || targets.has(modelExecutionId(m.sourceIds[0]!))),
+      )
+    ) {
+      for (const [index, fresh] of originals) combined[index] = fresh;
+      return projectAssembledToolHistory(combined, history);
+    }
+    this.reused = verified;
+    return bounded;
   }
 }

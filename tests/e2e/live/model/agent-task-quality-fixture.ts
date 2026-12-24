@@ -12,12 +12,18 @@ export function taskQualityPresentedRead(content: string) {
     );
   const referenceLine = lines[1]?.startsWith('evidence_ref=') ? 1 : 0;
   const executionLine = lines[2 + referenceLine]?.startsWith('execution_id: ') ? 1 : 0;
-  const size = /^Content \((\d+) UTF-8 bytes; starts on next line\):$/.exec(
-    lines[2 + referenceLine + executionLine] ?? '',
-  );
+  const header = 2 + referenceLine + executionLine;
+  const bodyLine =
+    header +
+    Number(
+      /^Successful reads of this version and range in retained run history \(including this call\): \d+(?:; successful calls in this directory read series \(all files, including repeats\): \d+)?(?:; non-consecutive: another file was read between calls)?$/.test(
+        lines[header] ?? '',
+      ),
+    );
+  const size = /^Content \((\d+) UTF-8 bytes; starts on next line\):$/.exec(lines[bodyLine] ?? '');
   if (!match || !size || !lines[1 + referenceLine]?.startsWith('base_ref=')) return;
   try {
-    const text = lines.slice(3 + referenceLine + executionLine).join('\n');
+    const text = lines.slice(bodyLine + 1).join('\n');
     if (Buffer.byteLength(text) !== Number(size[1])) return;
     const window = match[3] === 'none' ? null : match[3]!.split('-').map(Number);
     const fromLine = Number(match[2]);

@@ -54,6 +54,7 @@ import {
   mcpVisualContextNotice,
   mcpVisualSummaryDigest,
 } from './mcp-visual-receipt';
+import { renderedToolProgress } from './run-tool-progress';
 import { presentBackgroundShellCompletion, type SelectedShellReceipt } from './shell-completion';
 import { rememberWorktreeActivity, restoreWorktreeActivity } from './worktree-history';
 
@@ -395,10 +396,24 @@ export async function modelMessages(
         );
         summary = full.content;
       }
+      const receipts =
+        original.originStoreId === storeId &&
+        original.originSessionId === sessionId &&
+        original.contextSelectionId === page.selection.id &&
+        original.compression?.adopted === true &&
+        original.coveredThroughSeq === page.compression.coveredThroughSeq
+          ? await renderedToolProgress(
+              original,
+              execution,
+              summary,
+              (id) => this.options.store.getExecution(id),
+              original.runId === resultWork?.id ? historySnapshot?.toolProgress : undefined,
+            )
+          : undefined;
       const summaryMessage: ModelMessage = {
         role: 'user',
         content: imageArchiveSummaryText(
-          summary,
+          summary + (receipts ?? ''),
           (execution.decisionSource as Record<string, Json> | null)?.imageArchiveDirectory === true,
           definitions.has('files.reinspect_images'),
         ),
@@ -900,6 +915,18 @@ export async function modelMessages(
                       execution,
                       definition: definitions.get(execution.definitionId),
                       result: value,
+                      progress:
+                        !origin &&
+                        !observation &&
+                        execution.sessionId === sessionId &&
+                        execution.runId === resultWork?.id
+                          ? historySnapshot?.toolProgress
+                          : undefined,
+                      progressSeq: selectedMessage.seq,
+                      optimizationTools:
+                        !origin && !observation && execution.sessionId === sessionId
+                          ? historySnapshot?.optimizationTools
+                          : undefined,
                       ...(body === undefined ? {} : { body }),
                     },
                     signal,

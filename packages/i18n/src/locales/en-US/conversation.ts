@@ -130,7 +130,6 @@ export default {
   'steeringDeliveryUnconfirmedCheckTheOriginalRequest':
     'Couldn’t confirm delivery of your instructions. Check the original request.',
   'couldNotReadSavedPlan': 'Could not read saved plan.',
-  'contextCompactionInterrupted': 'Context compaction interrupted',
   'compactingContext': 'Compacting context',
   'queueFollowUp': 'Queue follow-up',
   'readSavedDraft': 'Read saved draft',
@@ -188,7 +187,6 @@ export default {
     'The request ended without a displayable reply. Resend or try another model.',
   'thisTurnWasInterruptedTheResultOf':
     'This turn was interrupted. The result of {0} is unconfirmed. You can still send new messages.',
-  'contextCompactionNeedsVerification': 'Context compaction needs verification',
   'filesChangedThisTurn': 'Files changed this turn',
   'readingDiff': 'Reading diff…',
   'incompleteDiff': 'Incomplete diff',
@@ -401,6 +399,7 @@ export default {
   'aboutLess': ', about {0}% less',
   'contextCompacted': 'Context compacted.',
   'compactionSummary': 'Context compacted',
+  'optimizationSummary': 'Context optimized',
   'compactionQuantities': '{before} → {after} tokens',
   'userMessage': 'User message',
   'assistantMessage': 'Assistant message',

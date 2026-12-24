@@ -56,6 +56,7 @@ export {
   type StepCapabilities,
   type StepCapabilitiesReader,
 } from './runtime';
+export { coveredToolProgress, renderedToolProgress } from './runtime/run-tool-progress';
 export type {
   SessionExecutionRoot,
   SessionExecutionRootPreparation,

@@ -560,13 +560,19 @@ Auto 三格七次 Shell 各对应唯一原执行：四次普通风险批准、�
 
 当前实现不包含按搜索／读取次数注入的收束提醒。下述 2026-10-24 r1–r3 保留为隔离实验历史：触发和送达不证明收益，固定次数不能替代任务进展，实验后已撤回该机制。保留的是搜索准确范围、字面匹配反馈、读取原文片段和 child 原执行取证预览；全文质量仍与机械断言分开审阅。
 
-[任务 runner](agent-task-quality.live.ts)复用原模型 fixture、完整原输入/输出 inspector 和真实 SQLite/Files/Task，每种场景使用两个独立合成工作区。搜索场景包含单文件、根搜索、二进制和非法编码、忽略的构建目录，以及当前入口与旧同名实现；核实际读取链、随机真实值和未检查范围。委派场景由父模型根据公开角色说明自行选择可写角色，唯一子 Agent 读原输入并写一次结果，父实际读回并验收，核准确完整结果 Source 在每份后继输入中仅出现一次。
+上下文改动按三类证据分别判断，不合并成单一通过率。
+
+- [固定压力回放](../../../../apps/service/test/isolated/long-running-compression.test.ts)检查有效水位、原始与精简后的工具配对、压缩后的继续写入和前缀复用。固定读取次数和顺序只用于验证显式要求这些操作的场景。
+- 真实编程任务不附加固定读取序列。分别选跨模块开发、缺陷定位、多文件重构、用户中途纠正和压缩后接续，按原始要求、实际变更、独立回归和未解决事项判断交付。重复读取和调用数作为诊断；版本变化、范围不同和必要复核分开记录。比较策略时使用相同初始项目和验收条件，每种配置建议独立运行至少三次，报告成功率、中位数和最差表现。缓存按实际输入加权，缺失用量单列。
+- [中断与冷恢复](../../../../apps/service/test/isolated/tool-history-interruption.test.ts)核对取消、崩溃、重连时的消息和效果，不将恢复重试计作新的任务成功。旧压缩点须复现已交付的内容，新压缩点不应重新注入旧文件全文。
+
+[任务 runner](agent-task-quality.live.ts)复用原模型 fixture、完整原输入/输出 inspector 和真实 SQLite/Files/Task，每种场景使用两个独立合成工作区。搜索场景由夹具通过 `WorkspaceFiles.search` 预先执行两次只读查询，要求模型读取两份完整结果并核对源码。该场景不授予 Shell 权限，也不评估模型自主选择搜索参数的能力。覆盖单文件、根搜索、二进制和非法编码、忽略的构建目录，以及当前入口与旧同名实现；核实际读取链、随机真实值和未检查范围。委派场景由父模型根据公开角色说明自行选择可写角色，唯一子 Agent 读原输入并写一次结果，父实际读回并验收，核准确完整结果 Source 在每份后继输入中仅出现一次。
 
 ```bash
 KITE_RUN_LIVE_TASK_QUALITY=1 bun tests/e2e/live/model/agent-task-quality.live.ts --evidence-root=/absolute/new-owned-directory
 ```
 
-入口只在显式测试制品中读取已配置模型与凭据，不修改用户配置。权限是合成工作区的 owned-fixture 声明，不能称作默认 Service 权限或客户端窗口资格；生产无新入口。保存逐 trial 结果、实际工具/用量、原请求、完整 Model inspector 与原 Store；失败不覆盖。`assertions_passed` 只表示准确搜索参数、真实内容、读写因果、角色及结果来源等机械断言通过，`manualReviewRequired:true` 要求结合完整轨迹核对最终表述，关键词出现不证明主张方向正确。只评准确最后一次父交付，不拼接旧回复补齐最终结果；其他回复仍完整保存。调用数与时延用于观察效率，不能替代任务内容正确性。不同模型、平台、安装制品与长期运行不由本机结果推导。
+入口只在显式测试制品中读取已配置模型与凭据，不修改用户配置。权限是合成工作区的 owned-fixture 声明，不能称作默认 Service 权限或客户端窗口资格；生产无新入口。保存逐 trial 结果、实际工具/用量、原请求、完整 Model inspector 与原 Store；失败不覆盖。`assertions_passed` 只表示搜索结果完整送达、真实内容、读写因果、角色及结果来源等机械断言通过，`manualReviewRequired:true` 要求结合完整轨迹核对最终表述，关键词出现不证明主张方向正确。只评准确最后一次父交付，不拼接旧回复补齐最终结果；其他回复仍完整保存。调用数与时延用于观察效率，不能替代任务内容正确性。不同模型、平台、安装制品与长期运行不由本机结果推导。
 
 初始化或采证失败也会按 Runtime、Files、Store 顺序关闭已经建立的资源；一项关闭失败不跳过其余清理，采证和清理错误保留为失败。[隔离清理回归](../../../isolated/unified-agent/agent-task-quality-cleanup.test.ts)使用真实资源与子进程内的故障替身，覆盖采证读写、关闭拒绝及部分初始化失败，不读取用户模型配置或调用 Provider。
 
@@ -643,7 +649,7 @@ r9 全文观察到委派不再要求逐字符展开或专门字节算术报告�
 
 ### 工具合同与研究状态的双 checkout 对照
 
-[双 checkout 驱动](agent-task-quality-checkout-ab.live.ts)沿用相同两类研究任务、两种 profile 与八次均衡顺序。A 是 `a10b781e2` 的独立生产 checkout（已经包含简洁工具呈现）；B 是冻结后的候选。两侧在各自目录启动相同测试代码，解析各自生产模块、native Files 与独立锁定依赖，不覆盖 Runtime formatter。固定 `deepseek-v4-flash`／deepseek／Chat Completions／medium／4096 输出上限，单样本原72请求／480秒预算不变。最终处理变量为工具声明、搜索版本与默认粒度；系统合同、任务字节、同 pair 物理文件与 nonce、模型参数和测试权限保持。早期首轮还包含后来撤回的研究状态实验，不能与最终实现混为一轮。
+[双 checkout 驱动](agent-task-quality-checkout-ab.live.ts)沿用相同两类研究任务、两种 profile 与八次均衡顺序。A 是 `e28824c502256982dea8346e13860d4663561e58` 的独立生产 checkout（使用 `wait_agent` 及默认角色导出，启动前检查提交和生产文件是否干净）；B 是冻结后的候选。两侧在各自目录启动相同测试代码，解析各自生产模块、native Files 与独立锁定依赖，不覆盖 Runtime formatter。固定 `deepseek-v4-flash`／deepseek／Chat Completions／medium／4096 输出上限，单样本原72请求／480秒预算不变。本轮处理变量为工具声明、参数 schema 和文件结果呈现；系统合同、任务字节、同 pair 物理文件与 nonce、模型参数和测试权限保持。旧基线 `a10b781e2` 的历史实验使用旧工具目录，早期首轮还包含后来撤回的研究状态实验，不能与最终实现混为一轮。
 
 ```bash
 KITE_RUN_LIVE_TASK_QUALITY=1 bun tests/e2e/live/model/agent-task-quality-checkout-ab.live.ts --baseline=/absolute/committed-baseline --candidate=/absolute/frozen-candidate --evidence-root=/absolute/new-owned-directory

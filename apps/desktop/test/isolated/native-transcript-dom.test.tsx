@@ -4,6 +4,7 @@ import { Conversation, MessageContent, SessionPage, ToolActivity } from '@kite-a
 import { act } from 'react';
 import type { NativeBridge, NativeRequest, NativeSelection } from '../../src/native-bridge';
 import { desktopTranscript, useNativeRuns } from '../../src/native-transcript';
+import { visibleCompressionMessages } from '../../src/native-transcript-display';
 import type {
   NativeRunFact,
   NativeToolMessageFact,
@@ -436,6 +437,19 @@ test('compression keeps its DOM row and order when the hot View hands over befor
       expect(f.host.querySelector('.context-compacted')).toBeNull();
       expect(f.host.textContent).toContain('先检查项目');
     }
+    const candidate: Message = {
+      ...summary,
+      compression: { ...summary.compression!, status: 'unpublished', accounting: undefined },
+    };
+    // Progress cleared before either reader has confirmed publication.
+    await render({ messages: [initial, before, candidate], compressionMessages: [candidate] });
+    expect(f.host.querySelector('.context-compacted')).toBeNull();
+    expect(f.host.textContent).not.toContain('PRIVATE SUMMARY');
+    const abandoned = desktopTranscript({
+      ...input,
+      messages: [initial, before, candidate, after],
+    });
+    expect(abandoned.messages.find((m) => m.id === candidate.id)?.title).toBe('上下文压缩失败');
     // The same View confirms publication, but the independent history GET is held.
     await render({ compressionMessages: [{ ...summary, content: '' }] });
     const row = f.host.querySelector('.context-compacted')!;
@@ -478,6 +492,83 @@ test('compression keeps its DOM row and order when the hot View hands over befor
     expect(savedResult?.firstElementChild?.textContent).toBe('上下文已压缩');
     expect(savedResult?.lastElementChild?.textContent).toBe('约 100K → 20K tokens');
     expect(f.host.querySelector('.context-compacted') === row).toBe(true);
+  } finally {
+    await f.close();
+  }
+});
+
+test('optimization precedes its same-sequence response and shares the latest compression status', async () => {
+  const f = fixture();
+  const question = message('question', 'user', '1', '核对结果');
+  const read = { ...message('read', 'tool', '2', '内容'), sourceIds: ['e-read'] };
+  const reply = { ...message('reply', 'assistant', '3', '已核对'), sourceIds: ['model'] };
+  const optimization: Message = {
+    ...message('optimization-model', 'system', '3', ''),
+    sourceIds: ['model'],
+    compression: {
+      id: 'optimization-model',
+      trigger: 'automatic',
+      status: 'completed',
+      accounting: { basis: 'local-context-estimate-v1', beforeTokens: 102400, afterTokens: 71680 },
+    },
+  };
+  const render = async (history: Message[], facts: Message[], completed = false) => {
+    const transcript = desktopTranscript({
+      messages: history,
+      compressionMessages: facts,
+      traceTurns: true,
+      runs: [completed ? run() : { ...run(), status: 'running', isActive: true, finishedAt: null }],
+      tools: [tool('read')],
+      storeId: 'store',
+      sessionId: 's',
+    });
+    const messages = visibleCompressionMessages(transcript.messages);
+    await act(async () =>
+      f.root.render(
+        <Conversation
+          messages={messages}
+          turnActivity={transcript.turnActivity}
+          loading={false}
+          selected
+          connected
+          saveReading={() => {}}
+        />,
+      ),
+    );
+    return messages;
+  };
+  try {
+    await render([question, read], []);
+    expect(f.host.querySelector('.context-compacted')).toBeNull();
+    await render([question, read], [optimization]);
+    const row = f.host.querySelector('.context-compacted')!;
+    const result = row.querySelector('.context-compression-result')!;
+    expect(result.firstElementChild?.textContent).toBe('已优化上下文');
+    expect(result.lastElementChild?.textContent).toBe('约 100K → 70K tokens');
+    expect(row.textContent).not.toContain('压缩');
+    const history = [question, read, reply];
+    const live = await render(history, [optimization]);
+    expect(f.host.querySelector('.context-compacted') === row).toBe(true);
+    expect(live.filter((entry) => entry.id === read.id)).toHaveLength(1);
+    expect(live.findIndex((entry) => entry.id === optimization.id)).toBe(
+      live.findIndex((entry) => entry.id === reply.id) - 1,
+    );
+    expect(f.host.textContent).toContain('已核对');
+    const settled = await render(history, [optimization], true);
+    expect(settled.find((entry) => entry.id === reply.id)).toMatchObject({
+      finalReply: true,
+      copyText: '已核对',
+    });
+    const summary: Message = {
+      ...message('summary', 'assistant', '4', 'PRIVATE SUMMARY'),
+      compression: { id: 'compact', trigger: 'automatic', status: 'completed' },
+    };
+    await render([...history, summary], [optimization]);
+    expect(f.host.querySelectorAll('.context-compacted')).toHaveLength(1);
+    expect(f.host.textContent).not.toContain('已优化上下文');
+    expect(f.host.textContent).not.toContain('PRIVATE SUMMARY');
+    await render([...history, message('next', 'user', '5', '继续')], [optimization]);
+    expect(f.host.querySelector('.context-compacted')).toBeNull();
   } finally {
     await f.close();
   }
@@ -832,8 +923,8 @@ test('cold compression outcomes stay separators without summary prose or final-c
     running: null,
     completed: '已压缩上下文',
     failed: '上下文压缩失败',
-    cancelled: '上下文压缩已取消',
-    unpublished: '上下文压缩未发布',
+    cancelled: '上下文压缩失败',
+    unpublished: '上下文压缩失败',
   };
   const project = (
     status: keyof typeof labels,
@@ -925,7 +1016,7 @@ test('cold compression outcomes stay separators without summary prose or final-c
         1,
       );
       expect(terminal.messages.find((entry) => entry.id === 'summary-status')).toMatchObject({
-        status,
+        status: status === 'completed' ? 'completed' : 'failed',
         settled: true,
         title: labels[status],
       });
@@ -939,7 +1030,7 @@ test('cold compression outcomes stay separators without summary prose or final-c
       1,
     );
     expect(nextAttempt.messages.find((entry) => entry.id === 'summary-status')?.status).toBe(
-      'unknown',
+      'failed',
     );
 
     const refused = desktopTranscript({

@@ -19,7 +19,18 @@ let closingRuntime = false;
 let providerAttempts = 0;
 globalThis.fetch = () => { providerAttempts++; throw Error('provider_forbidden_in_cleanup_test'); };
 const requests = [];
-const model = { async *stream(request) { requests.push(request); throw Error('isolated_model_failure_without_provider'); } };
+const model = { async *stream(request) { requests.push(request);
+  if (mode !== 'search-evidence') throw Error('isolated_model_failure_without_provider');
+  if(requests.length===1){
+
+ for(const [n,path] of ['root-search.json','entry-search.json','package.json','src/entry.ts','src/current/publisher.ts'].entries())yield {type:'tool_call',id:'r'+n,name:'read_file',arguments:JSON.stringify({path})}
+ yield {type:'finish',reason:'tool_calls',usage:{inputTokens:100,outputTokens:35}}
+}else{
+ const channel=JSON.stringify(request.messages).match(/channel-[a-f0-9-]+/)?.[0]
+ yield {type:'text_delta',text: JSON.stringify({channel,currentChain:['src/entry.ts','src/current/publisher.ts'],legacyActive:false,coverage:'binary encoding ignored'})}
+ yield {type:'finish',reason:'stop',usage:{inputTokens:150,outputTokens:55}}
+}
+ } };
 const closeProxy = (target, name, overrides = {}) => new Proxy(target, { get(object, key) {
   if (Object.hasOwn(overrides, key)) return overrides[key];
   if (key === 'close') return async () => {
@@ -66,10 +77,11 @@ mock.module('@kite-ai/agent', () => ({ ...actualAgent, createRuntime(options) {
 }}));
 const { runAgentTaskQualityTrial } = await import(new URL('../../e2e/live/model/agent-task-quality.live.ts', import.meta.url).href);
 const result = await runAgentTaskQualityTrial({ scenario:'search', trial:1, evidenceRoot:process.env.QUALITY_CLEANUP_ROOT });
-console.log(JSON.stringify({ result, closed, nestedCloses, providerAttempts }));
+console.log(JSON.stringify({ result, closed, nestedCloses, providerAttempts, tools:requests[0]?.tools.map(t=>t.id) }));
 `;
 
 for (const mode of [
+  'search-evidence',
   'evidence-write',
   'evidence-read',
   'close',
@@ -108,10 +120,24 @@ for (const mode of [
         expect(budgetExpired).toBe(false);
         expect(stderr).toBe('');
         expect(exitCode).toBe(0);
-        const { result, closed, nestedCloses, providerAttempts } = JSON.parse(
+        const { result, closed, nestedCloses, providerAttempts, tools } = JSON.parse(
           stdout.trim().split('\n').at(-1)!,
         );
-        expect(result.status).toBe('failed');
+        if (mode === 'search-evidence') {
+          expect(result.status, result.failure).toBe('assertions_passed');
+          for (const path of ['root-search.json', 'entry-search.json'])
+            expect(result.checks['actual_search_evidence_delivered_' + path]).toBe(true);
+          expect(tools.sort()).toEqual([
+            'follow_up_agent',
+            'interrupt_agent',
+            'list_agents',
+            'read_file',
+            'send_agent_message',
+            'spawn_agent',
+            'wait_agent',
+            'write_file',
+          ]);
+        } else expect(result.status).toBe('failed');
         expect(result.manualReviewRequired).toBe(true);
         expect(providerAttempts).toBe(0);
         expect(closed).toEqual(

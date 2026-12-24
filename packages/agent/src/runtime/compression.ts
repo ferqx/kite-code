@@ -58,6 +58,11 @@ import {
 } from './contracts';
 import type { AgentRuntime } from './core';
 import { decisionBudgetRequest, type decisionNotices } from './decision-input';
+import {
+  applyToolHistory,
+  optimizationFits,
+  optimizeToolHistory,
+} from './tool-history-optimization';
 import { coveredWorktreeActivity } from './worktree-history';
 
 export async function validateResetWindow(
@@ -296,6 +301,59 @@ export function createCompression(
         measuredOutputs,
         calibration,
       ));
+    const threshold = liveRun.windowBudget?.optimizationThresholdTokens;
+    const tools = liveRun.historySnapshot.optimizationTools;
+    if (
+      trigger === 'automatic' &&
+      !overflow &&
+      !refusal &&
+      scope.sessionPrefix &&
+      threshold &&
+      tools?.size &&
+      inputProjection.totalInputTokens + (contextDecision(inputProjection)?.buffer ?? 0) >=
+        threshold
+    ) {
+      const changes = optimizeToolHistory(
+        preview.messages,
+        tools,
+        signal,
+        scope.sessionPrefix.reusedHistory,
+      );
+      if (changes.size) {
+        const candidate = { ...preview, messages: applyToolHistory(preview.messages, changes) };
+        const after = await projectModelContextAsync(
+          candidate,
+          undefined,
+          signal,
+          measuredOutputs,
+          calibration,
+        );
+        const afterTokens = after.totalInputTokens;
+        const beforeTokens =
+          inputProjection.source === 'local_estimate'
+            ? inputProjection.totalInputTokens
+            : local(preview);
+        if (
+          optimizationFits(
+            threshold,
+            beforeTokens,
+            afterTokens,
+            contextDecision(after)?.buffer ?? 0,
+            inputProjection.totalInputTokens,
+          )
+        ) {
+          // Still only a proposed business input. Normal dispatch checks freshness
+          // and refreshes steering/capabilities before sealing the request.
+          signal.throwIfAborted();
+          scope.sessionPrefix.optimization = {
+            changes,
+            projectedInputTokens: inputProjection.totalInputTokens,
+            accounting: { basis: 'local-context-estimate-v1', beforeTokens, afterTokens },
+          };
+          return applyToolHistory(originalMessages, changes);
+        }
+      }
+    }
     const conversation = scope.sessionPrefix
       ? liveRun.selectedHistory
       : modelHistory(liveRun.captured, projected);
@@ -517,6 +575,24 @@ export function createCompression(
       )
         throw new AgentError('compression_configuration_invalid');
       const historyToSummarize = conversation.filter((_, index) => !inTail(index));
+      // Match summary validation before sealing the immutable decision source.
+      // When the original still fits, the replacement must also clear the waterline.
+      const coveredProgress =
+        window && trigger === 'automatic' && replacementMessages
+          ? liveRun.historySnapshot.toolProgress?.sealForSummary(window.coveredThroughSeq, {
+              threshold,
+              replacementLimit,
+              originalFits: !overflow && inputProjection.totalInputTokens <= replacementLimit,
+              before: () => local(presented),
+              reserve: liveRun.windowBudget?.summaryReserveTokens ?? 1024,
+              cost: (text) =>
+                local({
+                  modelId: liveRun.modelId,
+                  messages: [...replacementMessages, { role: 'user', content: text }],
+                  tools: presented.tools,
+                }),
+            })
+          : undefined;
       const { messages: summaryHistory, archiveDirectory } = await archiveImagesForCompression(
         this.options.store,
         liveRun.binding.verifiedSessionCompressionTarget ? imageScope : undefined,
@@ -559,9 +635,11 @@ export function createCompression(
       const exactSummaryInputs = new Set(
         summaryHistory.filter((_, index) => originalExactInputs.has(historyToSummarize[index]!)),
       );
+      const projectedSummary =
+        scope.sessionPrefix?.summaryHistory(summaryHistory) ?? summaryHistory;
       let summaryMessages = assembleModelContext(
         summarySources,
-        [...summaryHistory, instruction],
+        [...projectedSummary, instruction],
         liveRun.historySnapshot.skillProjection,
       );
       if (
@@ -569,9 +647,12 @@ export function createCompression(
         (Number.isFinite(summaryLimit) &&
           local({ modelId: liveRun.modelId, messages: summaryMessages, tools: [] }) > summaryLimit)
       ) {
+        // Excerpt originals, never the rendered references. Reuse a range only
+        // if both the source and its target survived the fallback intact.
+        const shortened = shortenSummaryHistory(summaryHistory, exactSummaryInputs);
         summaryMessages = assembleModelContext(
           summarySources,
-          [...shortenSummaryHistory(summaryHistory, exactSummaryInputs), instruction],
+          [...(scope.sessionPrefix?.summaryHistory(shortened) ?? shortened), instruction],
           liveRun.historySnapshot.skillProjection,
         );
         if (
@@ -585,6 +666,36 @@ export function createCompression(
             return false;
           throw new AgentError('compression_insufficient_space');
         }
+      }
+      // Reuse only an unchanged, already delivered tool catalogue. Keep the
+      // original summary coverage and instructions, even if the prefix differs.
+      const disabledSummaryTools =
+        trigger === 'automatic' &&
+        !overflow &&
+        !refusal &&
+        scope.sessionPrefix &&
+        tokenBaseline?.request.tools.length &&
+        liveRun.model.supportsDisabledTools?.(liveRun.modelId) &&
+        canonicalJson(tokenBaseline.request.tools as unknown as Json) ===
+          canonicalJson(presented.tools as unknown as Json) &&
+        local({ modelId: liveRun.modelId, messages: summaryMessages, tools: presented.tools }) <=
+          summaryLimit
+          ? presented.tools
+          : undefined;
+      // The summary sees the same covered facts as the next business request.
+      // Never evict history or a reusable tool catalogue for optional evidence.
+      if (coveredProgress) {
+        const checked = summaryMessages.map((m) =>
+          m === instruction ? { ...m, content: m.content + coveredProgress.evidence } : m,
+        );
+        if (
+          local({
+            modelId: liveRun.modelId,
+            messages: checked,
+            tools: disabledSummaryTools ?? [],
+          }) <= summaryLimit
+        )
+          summaryMessages = checked;
       }
       stage = 'store';
       const pending = await this.options.store.beginCompression({
@@ -636,6 +747,8 @@ export function createCompression(
               ...scope,
               signal,
               compressionId: pending.id,
+              coveredToolProgress: coveredProgress?.raw,
+              disabledSummaryTools,
               contextInputLimit: effectiveInputLimit,
               contextMeasuredOutputs: measuredOutputs,
               contextCalibration: calibration,
@@ -668,7 +781,10 @@ export function createCompression(
           const validationInput = Object.freeze({
             ...input,
             summary: response.content,
-            renderedSummary: imageArchiveSummaryText(response.content, preserveDirectory),
+            renderedSummary: imageArchiveSummaryText(
+              response.content + (coveredProgress?.text ?? ''),
+              preserveDirectory,
+            ),
           });
           if (
             !response.toolCalls.length &&

@@ -10,6 +10,13 @@
   & > .conversation-trace-turn:last-child > .agent-turn-final {
     padding-block-end: 0;
 
+    /* Keep the absolutely positioned reply controls above the result.
+       The compression row already provides the trailing gap. */
+    &:has(.message.assistant > .message-meta),
+    &[data-reply-actions-pending] {
+      padding-block-end: calc(var(--conversation-block-gap) + var(--icon-button-size-sm));
+    }
+
     & .message.assistant {
       margin-block-end: 0;
     }

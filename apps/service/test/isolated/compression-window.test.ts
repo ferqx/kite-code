@@ -30,6 +30,10 @@ for (const trigger of ['automatic', 'manual'] as const)
       automatic: { contextWindowTokens: 20000, thresholdTokens: 15000 },
     });
     const prepared = await compressor.prepare(value);
+    expect(prepared?.instructions).not.toMatch(/## Task state|never substitute planned counts/);
+    expect(prepared?.instructions.includes('Later messages and tool results take precedence')).toBe(
+      trigger === 'automatic',
+    );
     expect(prepared?.measurement).toEqual({
       triggerTokens: 9000,
       triggerBasis: 'reported_baseline',
@@ -126,6 +130,7 @@ for (const tokens of [7500, 7999, 8000, 8001]) {
       automatic: { contextWindowTokens: 10000, maxOutputTokens: 512 },
     });
     expect(await compressor.shouldCompress!(measured(tokens))).toBe(tokens >= 8000);
+    expect(compressor.windowBudget?.optimizationThresholdTokens).toBe(8000);
   });
 }
 
@@ -134,6 +139,7 @@ test('a million-token window respects the actual output reserve before the defau
   const compressor = createSummaryCompressor({ automatic });
   const usable = modelInputCapacity(automatic, automatic.requestMaxOutputTokens).usableInputTokens!;
   expect(usable).toBe(730_000);
+  expect(compressor.windowBudget?.optimizationThresholdTokens).toBe(usable);
   expect(await compressor.shouldCompress!(measured(usable - 1))).toBe(false);
   expect(await compressor.shouldCompress!(measured(usable))).toBe(true);
 });
@@ -147,14 +153,16 @@ test('automatic maintenance clamps an explicit trigger to the usable request inp
     automatic: { ...capabilities, requestMaxOutputTokens, thresholdTokens: 97000 },
   });
   expect(compressor.windowBudget?.usableInputTokens).toBe(usable);
+  expect(compressor.windowBudget?.optimizationThresholdTokens).toBe(usable);
   expect(await compressor.shouldCompress!(measured(usable - 1))).toBe(false);
   expect(await compressor.shouldCompress!(measured(usable))).toBe(true);
   expect((await compressor.prepare(measured(usable)))?.measurement?.thresholdTokens).toBe(usable);
 });
 
-for (const tokens of [32768, 209715, 209716]) {
+for (const tokens of [32768, 54825, 209715, 209716]) {
   test(`undeclared windows default to 256K with a 80 percent trigger at ${tokens}`, async () => {
     const compressor = createSummaryCompressor({ automatic: {} });
+    expect(compressor.windowBudget?.optimizationThresholdTokens).toBe(209716);
     expect(await compressor.shouldCompress!(measured(tokens))).toBe(tokens >= 209716);
   });
 }

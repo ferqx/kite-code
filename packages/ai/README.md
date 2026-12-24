@@ -1,5 +1,7 @@
 # 模型边界
 
+官方 OpenAI Responses 绑定可用 `supportsDisabledTools` 声明支持禁用工具。Core 在普通自动摘要中可沿用上次请求中仍然相同的工具定义，传入 `toolChoice: 'none'`。SDK 保留声明并发送 `tool_choice: "none"`，不会绑定执行回调。未核实的连接或同时启用原生搜索时拒绝该选项。[传输测试](test/disabled-summary-tools.test.ts)核对真实 SDK 序列化与拒绝路径。
+
 ## 单次结构化输出
 
 [SDK 绑定](src/sdk.ts)提供可选的结构化输出能力。官方 OpenAI Responses 使用严格工具并限制并行调用。匹配的官方 OpenAI Chat Completions 模型可用严格 JSON Schema。其他 Responses 和 DeepSeek 连接使用普通工具，未知 Chat Completions 连接沿用文本。调用方显式选择约束，普通会话不默认开启。模型参数仍须经调用方验证，SDK 不执行提案。调用方可为官方 OpenAI Responses 提供独立的 promptCacheKey 路由提示。见[模拟传输测试](../../apps/service/test/isolated/inline-output.test.ts)。

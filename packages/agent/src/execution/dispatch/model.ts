@@ -163,11 +163,22 @@ export async function performModel(
     request = plain;
   }
   const live = createModelToolSurface(request, scope.bindings?.tools ?? new Map(), !!native);
+  const disabledTools =
+    scope.compressionId && !request.tools.length ? scope.disabledSummaryTools : undefined;
   const surface =
     scope.sessionPrefix && scope.bindings && !observation && !scope.compressionId
       ? scope.sessionPrefix.surface(live, request, scope.bindings)
       : live;
   const executionId = request.requestId;
+  const optimization = !observation && !scope.compressionId && scope.sessionPrefix?.optimization;
+  const applied =
+    optimization &&
+    request.messages.filter(
+      (m) =>
+        m.role === 'tool' &&
+        m.sourceIds?.length === 1 &&
+        optimization.changes.get(m.sourceIds[0]!) === m.content,
+    ).length === optimization.changes.size;
   const input = planned
     ? structuredClone(planned.input)
     : this.options.sealModelInput
@@ -177,6 +188,12 @@ export async function performModel(
     ? structuredClone(planned.decisionSource)
     : {
         kind: 'model_request',
+        ...(applied
+          ? {
+              toolHistoryOptimization: { ...optimization.accounting },
+              toolHistoryProjectedInputTokens: optimization.projectedInputTokens,
+            }
+          : {}),
         ...(scope.imageAvailabilityProjection
           ? {
               imageAvailabilityProjection: true,
@@ -193,6 +210,10 @@ export async function performModel(
         ...(scope.compressionId
           ? {
               compressionId: scope.compressionId,
+              ...(scope.coveredToolProgress
+                ? { coveredToolProgress: scope.coveredToolProgress }
+                : {}),
+              ...(disabledTools ? { toolChoice: 'none' } : {}),
               ...(scope.workspaceActivityId
                 ? { workspaceActivityId: scope.workspaceActivityId }
                 : {}),
@@ -244,8 +265,14 @@ export async function performModel(
         scope,
         model,
         request,
-        surface.changed ? surface.request : undefined,
-        surface.changed && surface.bindingIds.every(Boolean) ? surface.bindingIds : undefined,
+        disabledTools
+          ? { ...surface.request, tools: disabledTools }
+          : surface.changed
+            ? surface.request
+            : undefined,
+        !disabledTools && surface.changed && surface.bindingIds.every(Boolean)
+          ? surface.bindingIds
+          : undefined,
       ),
     );
     const modelMetadata = this.options.sealModelMetadata
@@ -334,7 +361,7 @@ export async function performModel(
       boundModelHistory(
         {
           ...wireInput,
-          tools: surface.tools,
+          tools: disabledTools ?? surface.tools,
           messages: nativeSearchMessages(
             surface.messages(actualRequest.messages),
             maySearch ? native?.bindingDigest : undefined,
@@ -502,6 +529,7 @@ export async function performModel(
       remote?.events ??
       model.stream(boundRequest, {
         signal: streamSignal,
+        ...(disabledTools ? { toolChoice: 'none' as const } : {}),
         session: { storeId: scope.run.originStoreId, sessionId: scope.run.sessionId },
       });
     for await (const event of checkpointModelStream(
@@ -537,6 +565,7 @@ export async function performModel(
         reasoning += event.text;
         if (output) await output.delta('reasoning', event.text);
       } else if (event.type === 'tool_call') {
+        if (disabledTools) throw new AgentError('compression_summary_invalid');
         if (observation) throw new AgentError('image_observation_tool_forbidden');
         firstOutput ??= 'tool_calls';
         const call = surface.decode(event);

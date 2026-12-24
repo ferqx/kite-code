@@ -47,14 +47,24 @@ async function fixture() {
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'test' });
   privateDirectory(profile.profilePath);
   const user = join(profile.profilePath, 'config.jsonc');
-  const configuration = {
-    modelId: 'fixed',
-    models: [
-      { id: 'fixed', provider: 'compatible', model: 'unused', baseURL: 'http://127.0.0.1:9/v1' },
-    ],
-  };
-  const configure = (tools: { id: string }[] = []) =>
-    writeFileSync(user, JSON.stringify({ ...configuration, tools }));
+  const configure = (include?: string[]) =>
+    writeFileSync(
+      user,
+      JSON.stringify({
+        agent: {
+          model: 'local:fixed',
+          ...(include ? { tools: { mode: 'selected', include } } : {}),
+        },
+        providers: {
+          local: {
+            type: 'openai-compatible',
+            protocol: 'chat-completions',
+            baseURL: 'http://127.0.0.1:9/v1',
+            models: { fixed: {} },
+          },
+        },
+      }),
+    );
   configure();
   // A retained old configuration document cannot reactivate the removed runtime.
   writeFileSync(
@@ -207,17 +217,19 @@ test('ordinary Run retains workspace tools while old Workflow flags register no 
   }
 }, 20000);
 
-test('explicit selection of every retired Tool rejects the Run before any Model or Tool effect', async () => {
+test('selecting retired tools cannot expose them or restore the default catalogue', async () => {
   const f = await fixture();
   try {
-    for (const id of retired) {
-      f.configure([{ id }]);
+    for (const include of [retired, [...retired, 'files.read']]) {
+      f.configure(include);
       const result = await f.start();
-      expect(result.command?.status, id).toBe('rejected');
-      expect(result.view.runs, id).toHaveLength(0);
-      expect(result.view.executions, id).toHaveLength(0);
+      expect(result.run?.status).toBe('completed');
+      expect(f.requests.at(-1)!.tools.map((tool) => tool.id)).toEqual(
+        include.includes('files.read') ? ['read_file'] : [],
+      );
+      expect(result.view.executions.filter((item) => item.kind === 'tool')).toHaveLength(0);
     }
-    expect(f.requests).toHaveLength(0);
+    expect(f.requests).toHaveLength(2);
   } finally {
     await f.close();
   }

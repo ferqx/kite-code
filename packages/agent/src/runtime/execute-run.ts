@@ -64,6 +64,7 @@ import { decisionNotices } from './decision-input';
 import { environmentId, environmentSource, taskWorktreeResolver } from './environment-context';
 import { createLoopContext } from './loop-context';
 import { settleCancelledHandoff } from './recovery';
+import { RunToolProgress } from './run-tool-progress';
 import { SessionPrefix } from './session-prefix';
 
 export async function executeRunWithThread(
@@ -989,6 +990,9 @@ export async function executeRunWithThread(
       retainedInputMessages = [];
       compressionSummaryMessages = [];
       historySnapshot = {
+        ...(windowBudget?.optimizationThresholdTokens && !compressionOnly
+          ? { optimizationTools: new Map(), toolProgress: new RunToolProgress() }
+          : {}),
         decodedOutputs,
         toolBodies,
         resolveTaskWorktree: taskWorktreeResolver(this.options.store, scope.bindings),
@@ -1030,8 +1034,13 @@ export async function executeRunWithThread(
         signal.throwIfAborted();
         const assembled = assembleModelContext(captured, history, historySnapshot.skillProjection);
         return (
-          scope.sessionPrefix?.append(assembled, history, compressionSummaryMessages[0]) ??
-          assembled
+          scope.sessionPrefix?.append(
+            assembled,
+            history,
+            compressionSummaryMessages[0],
+            historySnapshot.optimizationTools,
+            signal,
+          ) ?? assembled
         );
       } finally {
         release?.();
@@ -1081,6 +1090,7 @@ export async function executeRunWithThread(
       const assembled = await prepareModelHistory(compressionOnly, signal);
       if (compressionOnly || skipAutomatic || !selectedCompressor?.shouldCompress) return assembled;
       const compressed = await compress(assembled, 'automatic', overflow, signal, refusal);
+      if (Array.isArray(compressed)) return compressed;
       // Admitted input invalidates the old summary: rebuild from persisted correction.
       if (compressed === 'refresh') return messages(overflow, false, signal);
       if (!compressed) {

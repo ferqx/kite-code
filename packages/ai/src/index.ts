@@ -150,6 +150,8 @@ export type ModelEvent =
     };
 
 export interface ModelStreamOptions {
+  /** Carry the same tool schemas without permitting calls on a maintenance request. */
+  readonly toolChoice?: 'none';
   readonly signal: AbortSignal;
   /** Optional opaque host routing hint, never part of message content. */
   readonly promptCacheKey?: string;
@@ -158,6 +160,7 @@ export interface ModelStreamOptions {
 }
 
 export interface ModelAdapter {
+  supportsDisabledTools?(modelId: string): boolean;
   structuredMode?(modelId: string): 'strict-tool' | 'schema' | 'tool' | undefined;
   /** A one-way destination identifier for host-sealed private assistant history. */
   privateHistoryBinding?(modelId: string): Promise<string | undefined>;

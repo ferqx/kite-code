@@ -472,7 +472,7 @@ test('Cold Native history restores the original manual compression refusal befor
     expect(cold.map(({ title }) => title)).toEqual([
       '上下文压缩失败 · 会话中仍有未完成交付的图片，请先继续原任务',
       '上下文压缩失败 · 模型服务暂时无法生成摘要',
-      '上下文压缩未发布 · 当前上下文可缩减的内容不足',
+      '上下文压缩失败 · 当前上下文可缩减的内容不足',
     ]);
     expect(cold.map(({ presentationKey }) => presentationKey)).toEqual(commandIds);
     const pagedOnly = desktopTranscript({

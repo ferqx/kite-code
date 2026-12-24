@@ -5,6 +5,7 @@ import {
   AgentError,
   type AgentRuntime,
   type ModelInputSnapshot,
+  renderedToolProgress,
   type TrustedToolBehavior,
   withOutputCollection,
 } from '@kite-ai/agent';
@@ -347,7 +348,16 @@ export function createDefaultFileCheckpointConfiguration(options: {
               executionId: origin.modelExecutionId,
               signal,
             });
-            if (!output.output.complete || entry.content !== summaryPrefix + output.output.content)
+            const summary = await bound.runtime.getExecution(origin.modelExecutionId);
+            if (
+              !output.output.complete ||
+              entry.content !==
+                summaryPrefix +
+                  output.output.content +
+                  (await renderedToolProgress(origin, summary, output.output.content, (id) =>
+                    bound.runtime.getExecution(id),
+                  ))
+            )
               fail('checkpoint_compression_unverifiable');
             summaryRemoved = true;
             const original = await bound.runtime.readModelInput({

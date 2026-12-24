@@ -92,6 +92,7 @@ export interface Message {
     | 'turn_failure';
   /** Original local estimates for this published compression. */
   readonly compressionAccounting?: CompressionAccounting;
+  readonly contextOptimized?: true;
   /** Core-confirmed ordinary Agent mail in its receiving parent's Turn. */
   readonly agentMessage?: {
     readonly messageId: string;

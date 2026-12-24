@@ -147,6 +147,8 @@ export interface ContextCompressor {
   readonly id: string;
   readonly version: string;
   readonly windowBudget?: Readonly<{
+    /** Opt in to batched reuse of identical historical tool text before summarization. */
+    optimizationThresholdTokens?: number;
     usableInputTokens?: number;
     recentHistoryTokens: number;
     summaryReserveTokens?: number;

@@ -12,6 +12,8 @@
 
 ## 规则
 
+当前默认 Service 的自动摘要可在已确认的官方 OpenAI Responses 连接复用相同工具定义。[Core](../../packages/agent/src/storage/sqlite/context/compression.README.md)核对原请求与当前目录并计入预算，[SDK](../../packages/ai/README.md)显式发送 `tool_choice: "none"`。这只影响传输，摘要不派发工具，也不启用原生搜索。手动、超限恢复和不具备能力的连接保留空目录。
+
 Kite Code 是 provider-neutral 系统。当前默认 Service 的手动模型来自 ~/.kite-code/kite-code.jsonc，按用户生效；不按 Profile/Workspace 分层，也不读取旧 Profile config.jsonc。Service 私有适配既有 provider/model/disabledModels，路由和参数结构仍按实际 SDK/配置验证；客户端无文件路径和凭据 authority。所有配置可用模型都可选择思考程度，由所选 Provider 的实际协议传递思考程度，不以名称或旧能力标记拒绝；是否接受或生效由模型服务决定。非法档位仍本地拒绝，远端拒绝保留真实失败，不切换路由或去参数重发。决定及验证见[思考程度参数 Note](../../.agents/notes/implemented/architecture/2026-10-16-model-effort-pass-through.md)。已有 inline key 只用于宿主解析，新增替换 key 存用户级 OS vault，原 key 不进入 DTO/snapshot/日志。配置源的决定及代价见[单用户配置 Note](../../.agents/notes/implemented/architecture/2026-10-15-single-user-configuration.md)。下文描述的旧 Runtime Model Surface 约束在其原体系适用，当前源码定位归 Service/AI owner。
 
 当前 SDK 适配器在 transport 边界将 namespaced Tool ID 转为符合 compatible 函数名语法的无碰撞名称，并用同一请求映射还原返回调用。Core ID、权限和持久历史不重命名，实际转换版本与严格端点证据归[AI owner](../../packages/ai/README.md)；下文旧 Model Surface 的序列化身份不因当前 SDK 编码变化而改写。

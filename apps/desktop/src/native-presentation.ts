@@ -400,6 +400,18 @@ function isChildBatchSummaryMessage(message: Message) {
   );
 }
 
+/** A View-only result paired with a normal Model output at the same sequence. */
+export function isContextOptimization(message: Message) {
+  return (
+    message.role === 'system' &&
+    message.compression?.trigger === 'automatic' &&
+    message.compression.status === 'completed' &&
+    !!message.compression.accounting &&
+    message.id === message.compression.id &&
+    message.id.startsWith('optimization-')
+  );
+}
+
 export function desktopMessages(messages: readonly Message[]): DesktopMessage[] {
   const summaries = new Set<string>();
   const visible = messages.filter((message) => {
@@ -478,6 +490,7 @@ export function desktopMessages(messages: readonly Message[]): DesktopMessage[] 
       message.outputBody?.readAvailability !== 'unsupported' &&
       !message.files?.length &&
       !message.images?.length;
+    const optimized = isContextOptimization(message);
     return {
       id: message.id,
       ...(message.createdAt === undefined ? {} : { createdAtMs: message.createdAt }),
@@ -486,22 +499,20 @@ export function desktopMessages(messages: readonly Message[]): DesktopMessage[] 
       ...(message.compression
         ? {
             systemKind: 'compaction' as const,
+            ...(optimized ? { contextOptimized: true as const } : {}),
             ...(message.compression.status === 'completed' && message.compression.accounting
               ? { compressionAccounting: message.compression.accounting }
               : {}),
             title:
               message.compression.status === 'completed'
-                ? displayText('activity', 'presentationContextCompacted')
-                : message.compression.status === 'failed'
-                  ? displayText('activity', 'contextCompactionFailed')
-                  : message.compression.status === 'cancelled'
-                    ? displayText('activity', 'contextCompactionCancelled')
-                    : displayText('activity', 'contextCompactionUnpublished'),
+                ? optimized
+                  ? displayText('activity', 'optimizationSummary')
+                  : displayText('activity', 'presentationContextCompacted')
+                : displayText('activity', 'contextCompactionFailed'),
             status:
-              message.compression.status === 'unpublished' ||
-              message.compression.status === 'running'
-                ? ('unknown' as const)
-                : message.compression.status,
+              message.compression.status === 'completed'
+                ? ('completed' as const)
+                : ('failed' as const),
           }
         : {}),
       text:

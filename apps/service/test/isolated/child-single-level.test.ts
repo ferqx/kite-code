@@ -31,15 +31,15 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
       writeFileSync(
         configurationPath,
         JSON.stringify({
-          modelId: 'owned',
-          models: [
-            {
-              id: 'owned',
-              provider: 'compatible',
-              model: 'not-dispatched',
+          agent: { model: 'local:owned' },
+          providers: {
+            local: {
+              type: 'openai-compatible',
+              protocol: 'chat-completions',
               baseURL: 'http://127.0.0.1:1/v1',
+              models: { owned: {} },
             },
-          ],
+          },
         }),
       );
       const host = createDefaultProcessConfiguration({
@@ -215,11 +215,13 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
         expect(carrier.status).toBe('succeeded');
         await runtime.waitForCommand(`child-start-${carrier.id}`, { timeoutMs: 10000 });
         expect(parentDirectories[0]).toContain('spawn_agent');
+        expect(parentDirectories[0]).not.toContain('update_plan');
         expect(childSelections).toHaveLength(1);
         // Preserve the internal frozen binding; the model catalogue and creation boundary narrow.
         expect(childSelections[0]).toContain('task.spawn');
         expect(childDirectories).toHaveLength(3);
         for (const tools of childDirectories) {
+          expect(tools).not.toContain('update_plan');
           expect(tools).not.toContain('spawn_agent');
           expect(tools).toContain('send_agent_message');
           expect(tools).not.toContain('wait_agent');

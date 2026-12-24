@@ -192,8 +192,11 @@ export interface ExecutionScope {
   contextCalibration?: import('../../context-calibration/estimate').Calibration;
   contextMeasuredOutputs?: ReadonlyMap<string, number>;
   compressionId?: string;
+  /** Wire-only schemas from a verified prior input, never registered for dispatch. */
+  disabledSummaryTools?: ModelRequest['tools'];
   /** Original receipt to recheck when the summary replaces its history. */
   workspaceActivityId?: string;
+  coveredToolProgress?: string;
   /** Bounded original results covered by this compression checkpoint. */
   worktreeActivityRefs?: readonly import('../../working-environment').WorktreeActivityReference[];
   /** Core-owned state at the boundary before this replaceable Model attempt. */

@@ -122,7 +122,6 @@ export default {
   'steeringDeliveryUnconfirmedCheckTheOriginalRequest':
     '추가 지시 전송 미확인. 원래 요청을 확인하세요.',
   'couldNotReadSavedPlan': '저장한 계획을 읽을 수 없습니다.',
-  'contextCompactionInterrupted': '컨텍스트 압축 중단됨',
   'compactingContext': '컨텍스트 압축 중',
   'queueFollowUp': '후속 입력 대기열에 추가',
   'readSavedDraft': '저장된 초안 읽기',
@@ -179,7 +178,6 @@ export default {
     '모델이 표시할 답변 없이 요청을 종료했습니다. 다시 보내거나 모델을 바꿔 보세요.',
   'thisTurnWasInterruptedTheResultOf':
     '현재 턴이 중단되었습니다. {0} 실행 결과가 미확인 상태입니다. 새 메시지는 계속 보낼 수 있습니다.',
-  'contextCompactionNeedsVerification': '컨텍스트 압축 결과 확인 필요',
   'filesChangedThisTurn': '현재 턴 파일 변경 사항',
   'readingDiff': '차이 읽는 중…',
   'incompleteDiff': '차이가 불완전합니다',
@@ -392,6 +390,7 @@ export default {
   'aboutLess': ', 약 {0}% 감소',
   'contextCompacted': '컨텍스트를 압축했습니다.',
   'compactionSummary': '컨텍스트 압축 완료',
+  'optimizationSummary': '컨텍스트 최적화 완료',
   'compactionQuantities': '약 {before} → {after} 토큰',
   'userMessage': '사용자 메시지',
   'assistantMessage': '어시스턴트 메시지',

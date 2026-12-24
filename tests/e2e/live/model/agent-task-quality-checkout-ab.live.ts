@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   existsSync,
@@ -24,6 +25,24 @@ import {
 type Arm = 'baseline' | 'candidate';
 type Scenario = 'current-chain' | 'claim-adoption';
 const entry = 'tests/e2e/live/model/agent-task-quality-checkout-ab.live.ts';
+const baselineCommit = 'e28824c502256982dea8346e13860d4663561e58';
+export function assertCheckoutBaseline(root: string) {
+  const git = (...args: string[]) =>
+    execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+  if (git('rev-parse', 'HEAD') !== baselineCommit) throw Error('unexpected_baseline_commit');
+  if (git('status', '--porcelain', '--untracked-files=all', '--', ...productionPaths))
+    throw Error('modified_baseline_production');
+}
+const productionPaths = [
+  'packages/agent/src',
+  'packages/ai/src',
+  'apps/service/src',
+  'bun.lock',
+  'package.json',
+  'packages/agent/package.json',
+  'packages/ai/package.json',
+  'apps/service/package.json',
+];
 const hash = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
 export function assertCheckoutModelBinding(binding: Readonly<Record<string, unknown>>) {
   const settings = binding.settings as Record<string, unknown> | undefined;
@@ -36,15 +55,12 @@ export function assertCheckoutModelBinding(binding: Readonly<Record<string, unkn
   )
     throw Error('prespecified_model_binding_required');
 }
-/** Exact initial Files+Task surface. Schema/description and search version are treatment, extra tools are not. */
+/** Exact initial Files+Task surface. Extra tools invalidate the comparison. */
 export function assertCheckoutToolCatalog(tools: ModelRequest['tools']) {
   const expected = [
-    'glob_files',
-    'list_directory',
     'read_file',
-    'search_content',
     'write_file',
-    'wait_agent_events',
+    'wait_agent',
     'follow_up_agent',
     'interrupt_agent',
     'list_agents',
@@ -58,9 +74,11 @@ export function checkoutControls(request: ModelRequest, binding: unknown) {
   return { binding, modelId: request.modelId, messages: request.messages };
 }
 export function assertCheckoutIdentity(root: string, resolved: Record<string, string>) {
-  for (const [name, path] of Object.entries(resolved))
-    if (relative(root, realpathSync(path)).startsWith('..'))
+  for (const [name, path] of Object.entries(resolved)) {
+    const local = relative(root, realpathSync(path));
+    if (isAbsolute(local) || local.startsWith('..'))
       throw Error(`cross_checkout_resolution:${name}`);
+  }
 }
 /** Hash actual local production inputs, including Service child configuration; never configuration or credentials. */
 export function checkoutProvenance(root: string) {
@@ -73,7 +91,7 @@ export function checkoutProvenance(root: string) {
       '@kite-ai/ai',
       '@kite-ai/ai/sdk',
       '@kite-ai/service/configuration',
-    ].map((id) => [id, realpathSync(import.meta.resolve(id).replace(/^file:\/\//, ''))]),
+    ].map((id) => [id, realpathSync(fileURLToPath(import.meta.resolve(id)))]),
   );
   resolved.serviceChild = realpathSync(join(root, 'apps/service/src/child-configuration.ts'));
   assertCheckoutIdentity(root, resolved);
@@ -86,15 +104,10 @@ export function checkoutProvenance(root: string) {
       else if (item.isFile()) paths.push(child);
     }
   }
-  for (const path of ['packages/agent/src', 'packages/ai/src', 'apps/service/src']) visit(path);
-  for (const path of [
-    'bun.lock',
-    'package.json',
-    'packages/agent/package.json',
-    'packages/ai/package.json',
-    'apps/service/package.json',
-  ])
-    if (existsSync(join(root, path))) paths.push(path);
+  for (const path of productionPaths) {
+    if (path.endsWith('/src')) visit(path);
+    else if (existsSync(join(root, path))) paths.push(path);
+  }
   const sources = paths.sort().map((path) => ({ path, sha256: hash(join(root, path)) }));
   return {
     root,
@@ -245,6 +258,7 @@ export async function runCheckoutComparison(options: {
     candidate: realpathSync(options.candidate),
   };
   if (checkouts.baseline === checkouts.candidate) throw Error('distinct_checkouts_required');
+  assertCheckoutBaseline(checkouts.baseline);
   // Identical test code in both processes; each resolves its own production imports.
   const harnessFiles = readdirSync(dirname(fileURLToPath(import.meta.url))).filter((name) =>
     name.endsWith('.ts'),
@@ -332,11 +346,8 @@ export async function runCheckoutComparison(options: {
         fixed: [
           'provider/model/reasoning/global system/task bytes/pair workspace/file bytes/nonce/budgets/permissions',
         ],
-        treatment: [
-          'production tool declarations and schemas',
-          'search version/default granularity/result presentation',
-        ],
-        baselineCommit: 'a10b781e2',
+        treatment: ['production tool declarations and schemas', 'file result presentation'],
+        baselineCommit,
       },
       null,
       2,
@@ -446,7 +457,9 @@ if (import.meta.main) {
   if (probe) {
     const root = realpathSync(fileURLToPath(new URL('../../../../', import.meta.url)));
     const { createWorkspaceFiles, createFileTools } = await import('@kite-ai/agent/files');
-    const { defaultTaskRoles, createTaskExtension } = await import('@kite-ai/agent/task');
+    const { defaultTaskRoles, defaultTaskRoleId, createTaskExtension } = await import(
+      '@kite-ai/agent/task'
+    );
     const { agentContractSource } = await import('@kite-ai/agent/sources');
     const files = createWorkspaceFiles({ root: probe });
     try {
@@ -456,8 +469,10 @@ if (import.meta.main) {
           configurationId: role.id,
           description: role.description!,
         })),
-        defaultRole: 'worker',
-        presets: defaultTaskRoles.filter((role) => role.id !== 'worker').map((role) => role.id),
+        defaultRole: defaultTaskRoleId,
+        presets: defaultTaskRoles
+          .filter((role) => role.id !== defaultTaskRoleId)
+          .map((role) => role.id),
       });
       console.log(
         JSON.stringify({
@@ -465,9 +480,7 @@ if (import.meta.main) {
           harness: checkoutHarnessProvenance(root),
           source: agentContractSource(probe),
           fileTools: createFileTools(files).filter((tool) =>
-            ['files.read', 'files.list', 'files.glob', 'files.search', 'files.write'].includes(
-              tool.id,
-            ),
+            ['files.read', 'files.write'].includes(tool.id),
           ),
           taskTools: task.tools,
           roles: defaultTaskRoles,

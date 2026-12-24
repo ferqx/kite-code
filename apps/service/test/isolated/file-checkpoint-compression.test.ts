@@ -117,21 +117,19 @@ for (const collision of ['published-summary', 'generated-instruction'] as const)
     writeFileSync(
       userConfiguration.path,
       JSON.stringify({
-        modelId: 'fixed',
-        models: [
-          {
-            id: 'fixed',
-            provider: 'compatible',
-            model: 'fixed',
+        agent: {
+          model: 'local:fixed',
+          tools: { mode: 'selected', include: ['files.read', 'files.write'] },
+        },
+        providers: {
+          local: {
+            type: 'openai-compatible',
+            protocol: 'chat-completions',
             baseURL: `${provider.url.href}v1`,
             // Keep these two manual summary requests separate from automatic-window coverage.
-            modelCapabilities: { contextWindowTokens: 1_000_000 },
+            models: { fixed: { contextWindowTokens: 1_000_000 } },
           },
-        ],
-        tools: [
-          { id: 'files.read', definitionVersion: '5' },
-          { id: 'files.write', definitionVersion: '3' },
-        ],
+        },
       }),
     );
     const launch = (instanceId: string) =>

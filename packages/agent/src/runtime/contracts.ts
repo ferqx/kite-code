@@ -355,6 +355,8 @@ export function sealSources(sources: ContextSources | undefined): ContextSources
 }
 
 export interface RunHistorySnapshot extends CompressionHistory {
+  toolProgress?: import('./run-tool-progress').RunToolProgress;
+  optimizationTools?: Map<string, import('./tool-history-optimization').OptimizationTool>;
   workspaceActivity?: ExecutionRecord;
   /** Bounded original results from the selected transcript of this Session. */
   taskWorktreeActivity?: import('./worktree-history').WorktreeActivityReceipt[];

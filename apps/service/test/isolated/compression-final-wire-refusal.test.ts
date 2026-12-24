@@ -10,9 +10,9 @@ import { createRuntime } from '../../../../packages/agent/src/runtime';
 import { openSqliteStore } from '../../../../packages/agent/src/sqlite';
 import { createSummaryCompressor } from '../../src/compression-configuration';
 
-const goal = 'Check results then summarize. ' + 'word '.repeat(3100);
 for (const providerOverflow of [false, true])
   test(`verified ${providerOverflow ? 'provider overflow' : 'final wire local refusal'} triggers standard compression without replay`, async () => {
+    const goal = 'Check results then summarize. ' + 'word '.repeat(providerOverflow ? 3100 : 2450);
     const id = 'fixture.capture';
     const root = mkdtempSync(join(tmpdir(), 'kite-visual-compression-'));
     const profile = { dataRoot: join(root, 'data'), profile: 'fixture' };
@@ -29,6 +29,10 @@ for (const providerOverflow of [false, true])
       maxOutputTokens: 500,
     };
     const model: ModelAdapter = {
+      // The second request retains its private history. The third loses the
+      // binding at dispatch and must fit without the prior measured prefix.
+      privateHistoryBinding: async () =>
+        !providerOverflow && business === 1 ? 'synthetic-binding' : undefined,
       async *stream(request) {
         requests.push(structuredClone(request));
         if (!request.tools.length) {
@@ -51,7 +55,10 @@ for (const providerOverflow of [false, true])
           yield {
             type: 'finish',
             reason: 'tool_calls',
-            usage: { inputTokens: business * 100, outputTokens: 1 },
+            usage: {
+              inputTokens: providerOverflow ? business * 100 : business === 1 ? 2980 : 3260,
+              outputTokens: 1,
+            },
             continuation: {
               format: 'deepseek-chat-reasoning-v1',
               route: 'fixed',
@@ -96,7 +103,10 @@ for (const providerOverflow of [false, true])
                 inputSchema: { type: 'object' },
                 async execute(_input, _context) {
                   calls++;
-                  return { outcome: 'succeeded', content: ('word' + calls + ' ').repeat(600) };
+                  return {
+                    outcome: 'succeeded',
+                    content: ('word' + calls + ' ').repeat(providerOverflow ? 600 : 850),
+                  };
                 },
               },
             ],
@@ -144,6 +154,16 @@ for (const providerOverflow of [false, true])
       expect(business).toBe(providerOverflow ? 4 : 3);
       expect(calls).toBe(2);
       expect(summaries).toHaveLength(1);
+      if (!providerOverflow) {
+        const refused = (await store.listExecutions('s')).filter(
+          (e) => e.kind === 'model' && e.status === 'failed',
+        );
+        expect(refused).toHaveLength(1);
+        expect(refused[0]).toMatchObject({
+          modelDispatched: false,
+          result: { code: 'compression_insufficient_space' },
+        });
+      }
       expect(
         requests
           .map((request) => estimateModelContext(request).estimate.totalInputTokens)
