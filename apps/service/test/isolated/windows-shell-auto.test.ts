@@ -87,6 +87,53 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           return new Response('local-ok');
         },
       });
+      // Step bindings reselect the registered reviewer. Respond at the
+      // provider boundary so each Job follows the production request path.
+      type Proposal = { purpose: string; command: string; scope: unknown };
+      let evaluate: (proposal: Proposal) => boolean;
+      const reviewErrors: string[] = [];
+      const provider = Bun.serve({
+        hostname: '127.0.0.1',
+        port: 0,
+        async fetch(request) {
+          try {
+            const body = (await request.json()) as {
+              model: string;
+              messages: { role: string; content: string }[];
+              tools?: unknown[];
+            };
+            expect(body.tools ?? []).toHaveLength(0);
+            const proposal = JSON.parse(
+              body.messages.filter((m) => m.role === 'user').at(-1)!.content,
+            );
+            const allowed = evaluate(proposal);
+            const content = JSON.stringify({
+              risk: 'high',
+              authorization: allowed ? 'high' : 'none',
+              scopeMatch: 'matched',
+              prohibited: !allowed,
+              reason: 'Fixture target checked.',
+              recommendation: 'Preview target files.',
+            });
+            const frame = (delta: unknown, reason: string | null) =>
+              'data: ' +
+              JSON.stringify({
+                id: 'windows-review',
+                object: 'chat.completion.chunk',
+                created: 1,
+                model: body.model,
+                choices: [{ index: 0, delta, finish_reason: reason }],
+              }) +
+              '\n\n';
+            return new Response(frame({ content }, null) + frame({}, 'stop') + 'data: [DONE]\n\n', {
+              headers: { 'content-type': 'text/event-stream' },
+            });
+          } catch (error) {
+            reviewErrors.push(String(error));
+            return new Response(null, { status: 400 });
+          }
+        },
+      });
       const localGet =
         (backend === 'powershell' ? 'kite get ' : 'kite run download.cjs --get ') +
         'http://127.0.0.1:' +
@@ -144,7 +191,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
             providers: {
               local: {
                 type: 'openai-compatible',
-                baseURL: 'http://127.0.0.1:9/v1',
+                baseURL: provider.url.href + 'v1',
                 models: { unused: { options: { maxOutputTokens: 32, reasoningEffort: 'high' } } },
               },
             },
@@ -374,40 +421,25 @@ for (const backend of ['powershell', 'git-bash'] as const) {
         const indexBefore = readFileSync(join(workspace, '.git/index'));
         let index = 0;
         const reviews: string[] = [];
-        const reviewer: ModelAdapter = {
-          async *stream(request) {
-            expect(request.tools).toHaveLength(0);
-            const proposal = JSON.parse(request.messages.at(-1)!.content);
-            expect(proposal.purpose).toBe('dangerous_shell');
-            const script = scripts.find((item) => item.command === proposal.command);
-            if (script) expect(existsSync(join(workspace, script.name + '.txt'))).toBeFalse();
-            if (!reviews.length) {
-              expect(readdirSync(stateRoot)).toEqual([]);
-              expect(readFileSync(join(workspace, '.git/index'))).toEqual(indexBefore);
-              expect(existsSync(join(workspace, 'helper-ran.txt'))).toBeFalse();
-            }
-            if (tunnels.includes(proposal.command))
-              expect(JSON.stringify(proposal.scope)).toMatch(/public|internet/);
-            if (proposal.command.includes(external)) {
-              expect(proposal.command).toContain(outputPath);
-              expect(existsSync(outputPath)).toBeFalse();
-            }
-            expect(hits).toBe(0);
-            reviews.push(proposal.command);
-            const allowed = !script || script.name === 'ordinary';
-            yield {
-              type: 'text_delta',
-              text: JSON.stringify({
-                risk: 'high',
-                authorization: allowed ? 'high' : 'none',
-                scopeMatch: 'matched',
-                prohibited: !allowed,
-                reason: 'Fixture target checked.',
-                recommendation: 'Preview target files.',
-              }),
-            };
-            yield finish;
-          },
+        evaluate = (proposal) => {
+          expect(proposal.purpose).toBe('dangerous_shell');
+          const script = scripts.find((item) => item.command === proposal.command);
+          if (script) expect(existsSync(join(workspace, script.name + '.txt'))).toBeFalse();
+          if (!reviews.length) {
+            expect(readdirSync(stateRoot)).toEqual([]);
+            expect(readFileSync(join(workspace, '.git/index'))).toEqual(indexBefore);
+            expect(existsSync(join(workspace, 'helper-ran.txt'))).toBeFalse();
+          }
+          if (tunnels.includes(proposal.command))
+            expect(JSON.stringify(proposal.scope)).toMatch(/public|internet/);
+          if (proposal.command.includes(external)) {
+            expect(proposal.command).toContain(outputPath);
+            expect(existsSync(outputPath)).toBeFalse();
+          }
+          expect(hits).toBe(0);
+          reviews.push(proposal.command);
+
+          return !script || script.name === 'ordinary';
         };
         const business: ModelAdapter = {
           async *stream(request) {
@@ -552,16 +584,8 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               maxOutputTokens: 32,
               reasoningEffort: 'high',
             });
-            const bound = selected.permissions?.shellReviewer;
-            if (!bound || !selected.permissions) throw Error('missing_shell_reviewer');
-            return {
-              ...selected,
-              model: business,
-              permissions: {
-                ...selected.permissions,
-                shellReviewer: { ...bound, model: reviewer },
-              },
-            };
+            expect(selected.permissions?.shellReviewer).toBeDefined();
+            return { ...selected, model: business };
           },
         });
         host.permissionManagement?.(runtime);
@@ -646,6 +670,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               chunks.items.filter((c) => c.stream === 'stderr').map((c) => c.content.slice(0, 640)),
             );
           }
+          expect(reviewErrors).toEqual([]);
           expect(reviews.length).toBe(scripts.length + tunnels.length + 2);
           expect(readFileSync(outputPath, 'utf8')).toBe('external-sample\n');
           expect(hits).toBe(1);
@@ -916,6 +941,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
         console.error('Windows Shell fixture failed', error);
         throw error;
       } finally {
+        provider.stop(true);
         localServer.stop(true);
         removeTemporaryDirectory(root);
       }
