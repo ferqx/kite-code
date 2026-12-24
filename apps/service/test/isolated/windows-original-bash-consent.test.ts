@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRuntime, prepareOutputDirectory } from '@kite-ai/agent';
@@ -14,6 +14,7 @@ import { discoverInstalledWindowsGitBash } from '../../../../packages/agent/src/
 import { requireUnelevatedWindowsUser } from '../../../../packages/agent/src/jobs/windows-shell';
 import {
   createPrivateText,
+  prepareWindowsSidecars,
   privateDirectory,
   temporaryDirectory,
 } from '../../../../tests/fixtures/test-filesystem';
@@ -32,9 +33,8 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
     const cwd = join(root, 'workspace'),
       control = join(root, 'control'),
       stateRoot = join(root, 'state');
-    for (const path of [cwd, control]) mkdirSync(path);
-    privateDirectory(stateRoot);
-    writeFileSync(
+    for (const path of [cwd, control, stateRoot, join(root, 'temp')]) privateDirectory(path);
+    createPrivateText(
       join(cwd, 'owned-service.ts'),
       `import { renameSync } from 'node:fs';
 const server = Bun.serve({
@@ -75,6 +75,7 @@ server.stop(true);
       requireUnelevatedWindowsUser();
     } catch (error) {
       expect(error).toMatchObject({ message: 'windows_native_shell_elevated' });
+      if (process.env.KITE_TEST_STANDARD_USER === '1') throw error;
       elevated = true;
     }
     const host = createDefaultProcessConfiguration({
@@ -114,6 +115,7 @@ server.stop(true);
         },
       },
     });
+    prepareWindowsSidecars(profile);
     const store = await openSqliteStore(profile);
     const expectedStoreId = (await store.getMetadata()).storeId;
     const locks = createWorkspaceSerialLocks(profile);
@@ -320,7 +322,7 @@ server.stop(true);
               (e) => e.definitionId === 'authorization.check',
             ),
           ).toBeFalse();
-          expect(answered).toBe(mode === 'full' ? 0 : 1);
+          expect(answered, id).toBe(mode === 'full' ? 0 : 1);
           if (elevated && (mode === 'full' || ['approved', 'read', 'native'].includes(choice))) {
             const job = (await store.listExecutions(sessionId)).find(
               (row) => row.rootWorkCommandId === id && row.definitionId === 'shell.command',
@@ -329,6 +331,19 @@ server.stop(true);
             expect(actual()).toBe(before);
             expect(existsSync(join(root, 'native.txt'))).toBeFalse();
             continue;
+          }
+          if (choice === 'approved') {
+            const job = (await store.listExecutions(sessionId)).find(
+              (row) => row.rootWorkCommandId === id && row.definitionId === 'shell.command',
+            );
+            expect(job?.status, JSON.stringify(job?.result)).toBe('succeeded');
+            expect(job?.reference).toMatchObject({
+              confinement: {
+                backend: 'windows-native-git-bash-job',
+                filesystem: 'full_access',
+                network: 'internet',
+              },
+            });
           }
           expect(actual()).toBe(before + (choice === 'approved' ? 'x' : ''));
           if (fullAccess) {
@@ -411,6 +426,7 @@ server.stop(true);
     }
     // A cold host can observe the settled approvals and results. Observation is not
     // new launch authority and must not rerun either the approved or the refused command.
+    prepareWindowsSidecars(profile);
     const coldStore = await openSqliteStore(profile);
     const cold = createRuntime({ store: coldStore, permissions: host.permissions! });
     try {

@@ -1,8 +1,11 @@
 import { expect, spyOn, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import {
+  privateDirectory,
+  temporaryDirectory,
+} from '../../../../../tests/fixtures/test-filesystem';
 import {
   type JobContext,
   type JobEvent,
@@ -93,11 +96,11 @@ async function cancelExplicitWorkdirRecheck(
 test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
   'original Git Bash uses the accepted user scope, reports its real install, and reaps the owned Job on stop',
   async () => {
-    const root = mkdtempSync(join(tmpdir(), 'kite-original-bash-'));
+    const root = temporaryDirectory('kite-original-bash-');
     const cwd = join(root, 'workspace'),
       control = join(root, 'control'),
       stateRoot = join(root, 'state');
-    for (const dir of [cwd, control, stateRoot]) mkdirSync(dir);
+    for (const dir of [cwd, control, stateRoot]) privateDirectory(dir);
     const { shell } = discoverInstalledWindowsGitBash();
     const installed = await captureInstalledWindowsGitBashRuntime(shell);
     const supervisorPath = resolve(
@@ -226,6 +229,7 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
     try {
       requireUnelevatedWindowsUser();
     } catch (error) {
+      if (process.env.KITE_TEST_STANDARD_USER === '1') throw error;
       expect(error).toMatchObject({ message: 'windows_native_shell_elevated' });
       await expect(
         native.start({ command: 'printf forbidden > elevated.txt' }, context('elevated')),
@@ -241,7 +245,7 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
       .start(
         {
           command:
-            "printf 'owned' > ../approved.txt; /usr/bin/cygpath -w /usr/bin/bash.exe; git --version",
+            'set -eo pipefail; test -s /etc/profile; /usr/bin/printf OWNED | /usr/bin/tr A-Z a-z > ../approved.txt; /usr/bin/cygpath -w /usr/bin/bash.exe; git --version',
         },
         context('approved'),
       )

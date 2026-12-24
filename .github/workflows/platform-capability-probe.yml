@@ -172,6 +172,11 @@ jobs:
           bun test --parallel=1 --max-concurrency=1 --timeout=120000
           packages/agent/test/isolated/jobs/windows-native-bash.test.ts
           apps/service/test/isolated/windows-original-bash-consent.test.ts
+      - name: Run installed Git Bash as a standard Windows user
+        if: runner.os == 'Windows' && runner.environment == 'github-hosted' && !cancelled() && steps.shell_assets.outcome == 'success'
+        env:
+          KITE_TEST_STANDARD_USER: '1'
+        run: cargo test --manifest-path native/windows-sandbox-runner/Cargo.toml --locked --test installed_shell -- --ignored --nocapture
       - name: Windows Auto Shell dispatch
         env:
           KITE_EXPECT_GUARD: ${{ steps.guard.outputs.ready == 'true' && '1' || '0' }}
