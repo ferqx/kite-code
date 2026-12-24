@@ -31,7 +31,7 @@ import { checkoutProject, releaseIdleProject } from '../../../src/jobs/project-l
 import { pythonScriptEngine } from '../../../src/jobs/python-script';
 import { planPreview, resolveFramework, startPreview } from '../../../src/jobs/static-preview';
 import { verifyWindowsBaseline } from '../../../src/jobs/windows-baseline';
-import { automaticProject } from '../../../src/permissions/managed-script';
+import { automaticProject } from '../../../src/permissions/shell-invocation';
 import { frameworkCommand, parseShellCommandInput } from '../../../src/shell-input';
 import { createProjectFiles, createWorkspaceFiles } from '../../../src/tools/files';
 

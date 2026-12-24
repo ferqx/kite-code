@@ -141,6 +141,13 @@ pub fn remember(value: u32) -> bool {
         result.is_ok()
     }
 }
+impl Lease {
+    pub fn live(&self) -> bool {
+        let handle = HANDLE(self.file.as_raw_handle());
+        service_pid() == Some(self.pid)
+            && unsafe { PeekNamedPipe(handle, None, 0, None, None, None) }.is_ok()
+    }
+}
 // Keep a dedicated, unused identity for liveness only. Recheck the current user,
 // SCM process and the open channel every time. Never pass this identity to a Job.
 pub fn status() -> u32 {
@@ -153,13 +160,8 @@ pub fn status() -> u32 {
         *health = None;
         return if selection == 0 { 0 } else { HIDDEN };
     }
-    if let Some(proof) = health.as_ref() {
-        let handle = HANDLE(proof.file.as_raw_handle());
-        if service_pid() == Some(proof.pid)
-            && unsafe { PeekNamedPipe(handle, None, 0, None, None, None) }.is_ok()
-        {
-            return ENABLED;
-        }
+    if health.as_ref().is_some_and(Lease::live) {
+        return ENABLED;
     }
     *health = acquire();
     if health.is_some() {

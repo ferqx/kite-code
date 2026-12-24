@@ -253,7 +253,9 @@ pub fn execute_original(
         || modules.len() > 16
         || entries.len() > 145
         || args.len() > 32
-        || args.iter().any(|a| !relative_operand(a))
+        || args
+            .iter()
+            .any(|a| !relative_operand(a.strip_suffix('/').unwrap_or(a)))
     {
         return Err("directory_scope_denied".into());
     }
@@ -296,10 +298,10 @@ pub fn execute_original(
                         return Err("invalid_root".into());
                     }
                 } else {
-                    if system_image && (is_dir || leaf == name) {
+                    if system_image && (leaf == name || (is_dir && !args.contains(leaf))) {
                         return Err("invalid_system_operand".into());
                     }
-                    let named = |p: &str| args.iter().any(|arg| arg == p);
+                    let named = |p: &str| args.iter().any(|arg| arg == p || arg == leaf);
                     let folder = relative.rsplit_once('/').map(|(p, _)| p);
                     if !admitted
                         || (!at_root && (is_dir || folder.is_some() || leaf != name))

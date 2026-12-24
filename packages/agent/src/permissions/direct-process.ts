@@ -3,7 +3,7 @@ import { isAbsolute, join, relative, sep } from 'node:path';
 import type { JobContext, JobDefinition, JobEvent, JobHandle } from '../extensions';
 import { consoleDigest, consoleExecution } from '../files-native-binding';
 import { launchIdentity } from '../jobs/launch-identity';
-import { planOperands } from '../jobs/operand-view';
+import { privateName, restrictedProjectName } from '../jobs/project-commit';
 import { shellCompletion } from '../jobs/shell-completion';
 import { AgentError } from '../storage/types';
 import { createWorkspaceFiles } from '../tools/files';
@@ -15,6 +15,61 @@ import { defaultShellScope, sensitive } from './workspace-shell-read';
 type Directory = { path: string; dev: string; ino: string };
 type Command = NonNullable<ReturnType<typeof commandRequest>>;
 const limit = 8 * 1024 * 1024;
+
+type Commands = readonly (readonly string[])[] | null | undefined;
+
+// The host only derives the file set. The existing shell evaluates the original
+// command under an offline profile that cannot read or modify the workspace.
+export function planOperands(cwd: string, commands: Commands, protectedRoots: readonly string[]) {
+  if (!commands?.length || commands.length > 16) return;
+  const leaves = new Set<string>();
+  for (const [program, ...args] of commands) {
+    if (!program || !/^[a-zA-Z0-9_+-]+$/.test(program)) return;
+    for (const word of args) {
+      if (/[/\0]/u.test(word) || word.startsWith('.') || privateName.test(word)) return;
+      if (/^[\p{L}\p{N}_][\p{L}\p{N}_. -]{0,115}$/u.test(word)) leaves.add(word);
+    }
+  }
+  if (leaves.size < 2 || leaves.size > 16) return;
+  for (const root of protectedRoots) {
+    const rel = relative(cwd, root);
+    if (!rel || relative(root, cwd).split(sep)[0] !== '..') return;
+    if (
+      [...leaves].some(
+        (name) => name.normalize().toLowerCase() === rel.split(sep)[0]!.normalize().toLowerCase(),
+      )
+    )
+      return;
+  }
+  const absent: string[] = [];
+  const sources = [];
+  let bytes = 0;
+  for (const name of leaves) {
+    const path = join(cwd, name);
+    const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+    if (!stat) {
+      if (restrictedProjectName.test(name)) return;
+      absent.push(name);
+    } else {
+      bytes += Number(stat.size);
+      if (
+        !stat.isFile() ||
+        stat.nlink !== 1n ||
+        bytes > limit ||
+        realpathSync.native(path) !== path
+      )
+        return;
+      sources.push({
+        name,
+        dev: String(stat.dev),
+        ino: String(stat.ino),
+        change: String(stat.ctimeNs),
+      });
+    }
+  }
+  return absent.length && sources.length ? { sources, absent } : undefined;
+}
+export type FileSelection = NonNullable<ReturnType<typeof planOperands>>;
 
 // Selection is syntactic. No interpretation of flags, program names or file formats.
 // Every existing operand is read-only, at most one absent leaf can be created.
@@ -46,8 +101,9 @@ export function operands(command: string, local = false) {
     return;
   const files: string[] = [];
   for (const arg of args) {
-    if (local && localPath(arg)) {
-      files.push(arg);
+    const path = arg.endsWith('/') ? arg.slice(0, -1) : arg;
+    if (local && localPath(path)) {
+      files.push(path);
       continue;
     }
     if (/^--?[a-zA-Z0-9]+$/.test(arg)) continue;
@@ -150,12 +206,12 @@ function consolePlan(
       for (const leaf of files) {
         if (stat(leaf)?.isDirectory()) {
           if (
-            !local ||
+            (!local && !args.includes(leaf + '/')) ||
             [name, ...files].some((f) => f.toLowerCase().startsWith(leaf.toLowerCase() + '/'))
           )
             return;
           members.push(leaf + '/');
-        } else if (!add(leaf)) return;
+        } else if (args.includes(leaf + '/') || !add(leaf)) return;
       }
     } else if (!add(name)) return;
     const modules: { path: string; digest: string }[] = [];
@@ -458,6 +514,7 @@ async function execute(cwd: string, plan: Plan, signal: AbortSignal): Promise<Jo
       'directory_limit',
       'directory_scope_denied',
       'process_timeout',
+      'network_lease_lost',
       'result_empty',
       'unadmitted_result',
     ].includes(reason);

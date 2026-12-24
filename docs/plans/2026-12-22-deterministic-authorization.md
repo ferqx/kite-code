@@ -246,7 +246,7 @@ bun run check:docs-impact
 ### 本轮实施与验证
 
 1. [只读规划](../../packages/agent/src/permissions/workspace-shell-read.ts)支持固定形式的 JSON 字段投影，不执行提交的 JavaScript。原项目探索命令此前停在人工卡，调整后[真实 Service 测试](../../apps/service/test/isolated/shell-configuration.test.ts)核对了输出、未选字段和交互记录。
-2. macOS 在默认离线范围内自动运行[受支持的测试、脚本和文本重定向](../../packages/agent/src/jobs/project-view.ts)。测试丢弃变化，脚本与文本重定向在成功退出、进程清理、差异和基线校验后发布。项目副本限制为 4096 项、24 层、单文件 8 MiB、总计 64 MiB，缺依赖、超限或不支持的节点可导致失败。只读探索不复制整棵项目树。
+2. macOS 在默认离线范围内自动运行[受支持的测试、脚本和文本重定向](../../packages/agent/src/jobs/project-commit.ts)。测试丢弃变化，脚本与文本重定向在成功退出、进程清理、差异和基线校验后发布。项目副本限制为 4096 项、24 层、单文件 8 MiB、总计 64 MiB，缺依赖、超限或不支持的节点可导致失败。只读探索不复制整棵项目树。
 3. Windows Git Bash 和 PowerShell 使用[分段适配器](../../packages/agent/src/permissions/windows-read-pair.ts)。Git Bash 支持最多 16 段可验证查询，PowerShell 支持含 Git 的独立顶层查询。跨平台用例覆盖绑定、短路、取消、清理未确认、后段启动失败及字段过滤。[原生用例](../../apps/service/test/isolated/windows-shell-auto.test.ts)已扩充，本机不具备 Windows 原生运行证据。一般 Windows 脚本仍按原权限检查。
 4. macOS 的 Service、原生 Shell 和代理共 80 项通过。权限、项目写回、代理与 Windows 宿主测试组 153 项通过，14 项跳过，两组有重叠。共享 Service 用例覆盖主子任务和真实权限交互。尚未用双端实窗和代表性用户任务统计打断率，不能判定低于 1%。
 
@@ -644,7 +644,7 @@ macOS 首次排队取消，随后[外部硬链接读取失败](https://github.co
 
 [Windows 的卷信息读取](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getdiskfreespacew)需要卷根目录列举权。950660008 的原生归档测试在此遇到 Win32 5。验证由宿主持有的临时盘符仅指向私有目录，核对文件身份与退出清理，不为归档程序更改参数或单独授权。清理未接入产品的重复快照、预建输出和回环实验，保留实际 Job 的原路径、代理、取消和文件保护回归。
 
-macOS 默认 Shell 的实际复制核对任务触发了额外确认。保留已有只读和项目执行路径，为可界定的字面参数提供[离线副本后备](../../packages/agent/src/jobs/operand-view.ts)。只发布实际产生并核验的新文件。回归覆盖无扩展名结果、只打印文件名、缺失输入、非零退出与源文件被改动。自然任务按实际 Job、产物、审批和审核调用计数。
+macOS 默认 Shell 的实际复制核对任务触发了额外确认。保留已有只读和项目执行路径，为可界定的字面参数提供[离线副本后备](../../packages/agent/src/jobs/project-commit.ts)。只发布实际产生并核验的新文件。回归覆盖无扩展名结果、只打印文件名、缺失输入、非零退出与源文件被改动。自然任务按实际 Job、产物、审批和审核调用计数。
 
 本机 macOS 在 Service 组合中验证 OpenAI gpt-6-luna。合成任务仅要求复制、重新读取并核对，未指定命令。不提供 Files 时，调整前复制核对复合命令触发确认且未派发。调整后一次 Shell Job 完成，2 次模型请求。提供 Files 和 Shell 时模型选用 3 次读取、1 次写入，4 次模型请求。两种最终任务均逐字节一致、0 卡、0 模型审核。权限模式、越界、拒绝、取消和服务生命周期由确定性回归覆盖，本机两组共 30 + 180 项通过，另有 5 项 Rust 原生测试通过。这些记录不代表桌面界面验收。
 
@@ -808,3 +808,7 @@ cp source.txt copy.txt && cmp -s source.txt copy.txt && printf '一致\n' || { p
 仅调用语法分析与操作数规划对照。去掉失败分支或仅保留普通逻辑或连接的字面命令时均能形成操作数方案。带花括号的复合语句没有 plainCommands，不能取得该方案。未扩大免审语法。第 28.1 节未捕获命令的打断仍原因未知。
 
 [macOS 15 重试](https://github.com/ferqx/kite-code/actions/runs/51532900561/job/159271427161)在首次未获得 Runner 后完成，同提交的原目录对照从 1025 项中选取 2 项，231 毫秒。三平台均通过功能诊断、真实项目、浏览器热更新状态保持及 Node VFS 检查。三台作业均仅在正式资格步骤失败，错误为 `default_effectful_platform_not_qualified`。未在用户机器上安装服务或修改系统策略。
+
+### 28.3 统一受限执行和撤权
+
+macOS Auto 使用现有 Shell 和离线 Seatbelt 运行完整命令。字面命令组、子 Shell、管道和逻辑列表只用于选择必要文件，不能作为只读、前缀批准或扩大权限的证据。选定输入与项目树共用捕获、差异、写回和恢复；前者只允许新建一个候选文件，并复核全部原输入。服务计划按解析后的需求绑定执行引擎。Windows 保留独立 AppContainer，按实际树固定原目录对象，运行前和运行中核实网络租约。失联时停止整个 Job，收回授权，禁止发布或重放。复测语法拒绝、越界、取消、恢复及托管 Runner 的停服场景。

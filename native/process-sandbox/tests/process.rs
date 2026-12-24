@@ -506,7 +506,7 @@ fn original_view_serializes_grants_and_revokes_after_cancellation() {
             cwd.to_str().unwrap(),
             "reader.exe",
             &digest,
-            &["resources".into()],
+            &["resources/".into()],
             &selection,
             false,
             &[],
@@ -520,8 +520,75 @@ fn original_view_serializes_grants_and_revokes_after_cancellation() {
     let alias = child.join("alias");
     fs::hard_link(root.join("outside-view"), &alias).unwrap();
     assert_eq!(probe().err().as_deref(), Some("project_store_invalid"));
-    fs::remove_file(alias).unwrap();
+    fs::remove_file(&alias).unwrap();
+    for (name, value) in [("route", "runtime.txt"), ("runtime.txt", "selected")] {
+        private_dir::new_file(&child.join(name))
+            .unwrap()
+            .write_all(value.as_bytes())
+            .unwrap();
+    }
+    std::thread::scope(|scope| {
+        let running = scope.spawn(probe);
+        let start = Instant::now();
+        while fs::read_dir(&control).unwrap().count() == 0 {
+            assert!(start.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // The journal is written only after the complete admitted set is pinned.
+        drop(private_dir::new_file(&child.join(".env")).unwrap());
+        fs::hard_link(root.join("outside-view"), &alias).unwrap();
+        let result = running.join().unwrap().unwrap();
+        assert_eq!(
+            result.code,
+            0,
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    });
     assert_eq!(fs::read_dir(&control).unwrap().count(), 0);
     private_dir::verify(&checked_file(&child, true, 0).unwrap(), true).unwrap();
     fs::remove_dir_all(parent).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires an externally stopped guard on a disposable hosted runner"]
+fn guard_disconnect_stops_tree() {
+    use kite_process_sandbox::Streams;
+    use std::io::Write;
+    use std::sync::mpsc::sync_channel;
+    assert_eq!(
+        kite_windows_runner::network_guard::status(),
+        kite_windows_runner::network_guard::ENABLED
+    );
+    let mut resources = prepare("offline", 4);
+    let (tx, rx) = sync_channel(8);
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            let (_, bytes) = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+            assert_eq!(String::from_utf8(bytes).unwrap().trim(), "tree-ready");
+            println!("KITE_TREE_RUNNING");
+            std::io::stdout().flush().unwrap();
+        });
+        let result = resources.execute_stream(
+            Invocation {
+                scope: "offline",
+                args: &["tree".into()],
+                cwd: Path::new("."),
+                env: &BTreeMap::new(),
+                writable: false,
+                children: Children::Inherit,
+                network: Network::Offline,
+                timeout: Duration::from_secs(25),
+                cancel: &AtomicBool::new(false),
+            },
+            Streams {
+                input: &[],
+                output_limit: 1024,
+                output: Some(tx),
+            },
+        );
+        assert_eq!(result.unwrap_err(), "network_lease_lost");
+    });
+    resources.close().unwrap();
 }

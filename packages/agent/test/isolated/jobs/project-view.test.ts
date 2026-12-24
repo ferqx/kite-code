@@ -7,9 +7,9 @@ import {
   temporaryDirectory,
 } from '../../../../../tests/fixtures/test-filesystem';
 import { launchIdentity } from '../../../src/jobs/launch-identity';
-import { commitProject } from '../../../src/jobs/project-commit';
-import { projectScript, projectTest, projectTree } from '../../../src/jobs/project-view';
+import { commitProject, projectTree } from '../../../src/jobs/project-commit';
 import { ShellScratch } from '../../../src/jobs/shell-scratch';
+import { projectScript, projectTest } from '../../../src/permissions/shell-invocation';
 
 for (const scenario of [
   'success',

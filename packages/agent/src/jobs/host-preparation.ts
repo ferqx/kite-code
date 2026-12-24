@@ -4,7 +4,9 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { type JobContext, JobStartError } from '../extensions';
 import { processDirectories, processProxyRule } from '../files-native-binding';
+import type { FileSelection } from '../permissions/direct-process';
 import { acceptedScopeLeaves } from '../permissions/shell-dispatch-scope';
+import { projectScript, projectTest } from '../permissions/shell-invocation';
 import type { ShellAccess } from '../shell-access';
 import { isSessionOutputName } from '../tools/session-output-path';
 import type { PreparedMacosShellLaunch } from './confined-preparation';
@@ -15,9 +17,7 @@ import {
   hasDesktopGrant,
 } from './desktop-application';
 import { launchIdentity, removeRuntimeTemp, verifyLaunchIdentities } from './launch-identity';
-import { type OperandView, prepareOperands } from './operand-view';
-import { commitProject } from './project-commit';
-import { projectScript, projectTest, projectTree } from './project-view';
+import { commitProject, projectTree } from './project-commit';
 import { captureProtectedFiles } from './protected-files';
 import { captureReadOnlySource } from './read-only-source';
 import { confinedProfile, SEATBELT_BASE_POLICY } from './seatbelt';
@@ -33,7 +33,7 @@ export interface MacosHostPaths {
   readonly scratchOnly?: boolean;
   readonly workspaceReadOnly?: boolean;
   readonly isolatedTest?: boolean;
-  readonly operands?: OperandView;
+  readonly operands?: FileSelection;
   readonly publicNetworkOnly?: boolean;
   readonly access?: ShellAccess;
   readonly accessParents?: ReturnType<typeof creationParents>;
@@ -464,24 +464,8 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
             tempBase.canonical,
             ...readonly.map((root) => root.canonical),
           ];
-          if (operands) {
-            const blocked = excluded
-              .filter((p) => within(workspace.canonical, p))
-              .map((p) => relative(workspace.canonical, p));
-            const prepared = await prepareOperands(
-              workspace,
-              launch.cwd,
-              operands,
-              blocked,
-              signal,
-            );
-            launch.identities.push(prepared.view);
-            launch.commitView = () =>
-              prepared.commit((count, size) => options.scratch!.consumeProjectChanges(count, size));
-            return;
-          }
-          const before = await projectTree(workspace, launch.cwd, excluded, signal);
-          if (writing) {
+          const before = await projectTree(workspace, launch.cwd, excluded, signal, operands);
+          if (writing || operands) {
             const view = launchIdentity(launch.cwd);
             launch.identities.push(view);
             const protectedPaths = excluded
@@ -492,6 +476,7 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
                 root: workspace,
                 control,
                 before,
+                selection: operands,
                 view,
                 signal,
                 protectedPaths,

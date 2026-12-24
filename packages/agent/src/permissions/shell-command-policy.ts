@@ -370,6 +370,8 @@ export async function createShellCommandPolicy(input: {
     signal?: AbortSignal,
     cwd?: string,
   ): Promise<{
+    /** File selection only. Never use grouped commands for read or prefix grants. */
+    groupedCommands?: readonly (readonly string[])[];
     plainCommands: readonly (readonly string[])[] | null;
     readOnlyCommands: readonly (readonly string[])[] | null;
     hardDenied: string | null;
@@ -476,10 +478,17 @@ export async function createShellCommandPolicy(input: {
           // later syntax error. Error recovery never proves argv, but known
           // literal critical operations still participate in hard denial.
           let plain = !tree.rootNode.hasError;
+          let grouped = false;
           while (stack.length) {
             const node = stack.pop()!;
             if (node.type === 'command') commands.push(node);
-            if (node.isNamed) {
+            if (
+              node.type === 'compound_statement' ||
+              node.type === 'subshell' ||
+              (!node.isNamed && ['{', '}', '(', ')'].includes(node.type))
+            )
+              grouped = true;
+            else if (node.isNamed) {
               if (!containers.has(node.type) && !wordKinds.has(node.type)) plain = false;
               if ((node.type === 'word' || node.type === 'number') && literal(node) === null)
                 plain = false;
@@ -489,7 +498,7 @@ export async function createShellCommandPolicy(input: {
           commands.sort((left, right) => left.startIndex - right.startIndex);
           const exact = commands.map((node) => invocation(node, false));
           const hardDenied = scanTree(tree.rootNode, cwd, parser, 0);
-          const expression = plain ? literalRead(tree.rootNode) : null;
+          const expression = plain && !grouped ? literalRead(tree.rootNode) : null;
           // This one host-owned variable is only a candidate for the packaged
           // OfficeCLI proof. It is never a general literal or process grant.
           const sole = tree.rootNode.childCount === 1 ? tree.rootNode.firstChild : null;
@@ -519,11 +528,10 @@ export async function createShellCommandPolicy(input: {
             officeCliArgv && /(?:^|[\\/])officecli(?:[.]exe)?$/iu.test(officeCliArgv[0]!)
               ? { argv: officeCliArgv, configuredAlias: officeCliConfiguredAlias }
               : undefined;
+          const literals = plain && exact.every((words) => words !== null) ? exact : null;
           const syntax = {
-            plainCommands:
-              plain && exact.every((words) => words !== null)
-                ? (exact as readonly (readonly string[])[])
-                : null,
+            plainCommands: grouped ? null : literals,
+            ...(grouped && literals ? { groupedCommands: literals } : {}),
             // The legacy search-only path accepts a single command or && chain.
             readOnlyCommands:
               tree.rootNode.lastChild?.type === ';' ? null : readOnlyCommands(expression),

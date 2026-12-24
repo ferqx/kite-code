@@ -120,7 +120,15 @@ jobs:
           ./packages/agent/dist/platform/process/windows-shell/kite-windows-runner.exe --guard-status
           if ($LASTEXITCODE -ne 0) { throw 'no WFP lease' }
           try {
-            Stop-Service KiteSandboxGuard
+            $stopped = $false
+            cargo test --manifest-path native/process-sandbox/Cargo.toml --locked --features native-test --test process guard_disconnect_stops_tree -- --ignored --nocapture | ForEach-Object {
+              Write-Host $_
+              if ($_ -match 'KITE_TREE_RUNNING$' -and !$stopped) {
+                Stop-Service KiteSandboxGuard
+                $stopped = $true
+              }
+            }
+            if ($LASTEXITCODE -ne 0 -or !$stopped) { throw 'running tree did not stop on lease loss' }
             ./packages/agent/dist/platform/process/windows-shell/kite-windows-runner.exe --guard-status
             if ($LASTEXITCODE -eq 0) { throw 'stopped service reported ready' }
             $env:KITE_EXPECT_GUARD = '0'

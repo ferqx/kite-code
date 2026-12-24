@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import type { AuthorizationRequest } from '../extensions';
+import type { AuthorizationRequest, JobContext } from '../extensions';
 import { sandboxRoute } from '../files-native-binding';
-import { projectScript, projectTest } from '../jobs/project-view';
+import { editableProjectPath } from '../jobs/project-commit';
 import { absoluteAccessPath } from '../shell-access';
 import { parseShellCommandInput, scopedNodeScript, scriptFetch, scriptGet } from '../shell-input';
 import type { ShellConfigurationOptions } from './shell';
+import { acceptedScopeLeaves } from './shell-dispatch-scope';
 
 export function shellCommandKind(request: AuthorizationRequest): 'tool' | 'job' | undefined {
   if (request.definitionVersion !== '1') return undefined;
@@ -165,4 +166,78 @@ export function managedEffects(value: Parsed, job: boolean, full: boolean, sameT
       ? { requiresApproval: true as const }
       : { autoReview: 'none' as const }),
   };
+}
+
+// These select an isolated execution environment, never direct host access.
+// A test can change its private tree but nothing is published. Scripts use
+// the same OS boundary and only the bounded, validated diff can leave it.
+export function projectTest(command: string) {
+  return (
+    /^(?:python3 -m (?:unittest(?: discover)?|pytest)|bun test)(?: [\w./-]+)*$/u.test(command) &&
+    !command.includes('..') &&
+    !command.includes(' /') &&
+    !command.includes('\n')
+  );
+}
+function literalWrite(command: string) {
+  const line =
+    /^(?:echo|printf)(?:[ \t]+(?:'[^'\n]*'|"[^"$\x60\\\n]*"|[\w.,:%/-]+))+[ \t]*>>?[ \t]*(\S+)$/u.exec(
+      command,
+    );
+  const block = /^cat[ \t]+<<[ \t]*'([A-Za-z_]\w*)'[ \t]*>>?[ \t]*(\S+)[ \t]*\n/u.exec(command);
+  const path = line?.[1] ?? block?.[2];
+  if (
+    !path ||
+    !/^(?:[\p{L}\p{N}_-]+\/)*[\p{L}\p{N}_-][\p{L}\p{N}_.-]*$/u.test(path) ||
+    !editableProjectPath(path)
+  )
+    return false;
+  return block ? completeBlock(command, block) : line?.[0] === command;
+}
+export function projectScript(command: string) {
+  if (literalWrite(command)) return true;
+  const script =
+    /^(?:python3 (?:\.\/)?(?:[\w-]+\/)*[\w][\w-]*\.py|node (?:\.\/)?(?:[\w-]+\/)*[\w][\w-]*\.[cm]?js|bun run (?:\.\/)?(?:[\w-]+\/)*[\w][\w-]*\.[jt]s|(?:sh|bash) (?:\.\/)?(?:[\w-]+\/)*[\w][\w-]*\.sh)(?: [\w.-]+)*$/u.exec(
+      command,
+    );
+  if (script?.[0] === command) return true;
+  // The entire interpreter program is opaque. The outer shell must pass a
+  // single literal argument. No unquoted redirects, extra steps or expansions.
+  const inline =
+    /^(?:python3 -c|(?:node|bun) -[ep]|(?:sh|bash) -c) (?:'[^']+'|"[^"\x60$\\]+")$/u.exec(command);
+  if (inline?.[0] === command) return true;
+  const heredoc = /^python3(?:[ \t]+-)?[ \t]*<<[ \t]*'([A-Za-z_]\w*)'\n/u.exec(command);
+  return !!heredoc && completeBlock(command, heredoc);
+}
+function completeBlock(command: string, heredoc: RegExpExecArray) {
+  const lines = command.slice(heredoc[0].length).split('\n');
+  if (lines.at(-1) === '') lines.pop();
+  return lines.length > 1 && lines.pop() === heredoc[1] && !lines.includes(heredoc[1]!);
+}
+
+// Preserve the original command in the authorization digest. Only a plain
+// single entry at the root can select the offline project execution route.
+export function automaticProject(
+  value: NonNullable<ReturnType<typeof commandRequest>>,
+  enabled: boolean,
+  context?: JobContext,
+) {
+  if (
+    !enabled ||
+    value.gui ||
+    value.access ||
+    value.permissions ||
+    value.timeoutMs !== null ||
+    value.cancellation === 'detached' ||
+    (value.workdir && value.workdir !== '.')
+  )
+    return;
+  const match = /^node (?:\.\/)?([A-Za-z0-9_][\w-]*\.[cm]?js)$/u.exec(value.command);
+  if (!match || match[0] !== value.command) return;
+  if (
+    context &&
+    !acceptedScopeLeaves(context, 'shell.command').some((leaf) => leaf.mode === 'auto')
+  )
+    return;
+  return 'kite run ' + match[1] + ' --project';
 }

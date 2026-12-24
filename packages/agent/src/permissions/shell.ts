@@ -26,10 +26,9 @@ import {
   verifyLaunchIdentitiesAsync,
 } from '../jobs/launch-identity';
 import { bundledOfficeCliBinding } from '../jobs/officecli-runtime';
-import type { OperandView } from '../jobs/operand-view';
 import { bundledRipgrepPath, verifyRipgrepDigest } from '../jobs/ripgrep';
 import { creationParents } from '../jobs/shell-access';
-import { type ScriptEngine, startPreview } from '../jobs/static-preview';
+import { previewPlanner, type ScriptEngine, startPreview } from '../jobs/static-preview';
 import { captureWindowsGitBashRuntime, windowsGitProgram } from '../jobs/windows-git-bash';
 import { windowsGitBashPreparation } from '../jobs/windows-git-bash-preparation';
 import {
@@ -78,11 +77,10 @@ import {
 } from '../tools/git-worktree/startup-gate';
 import * as winComputer from '../tools/windows-computer';
 import { shellToolCapability as describe } from './capabilities';
-import { directPlanner, startDirectJob } from './direct-process';
+import { directPlanner, type FileSelection, startDirectJob } from './direct-process';
 import { createDocumentDelivery } from './document-delivery';
 import type { CapabilityDescription, PermissionPolicySnapshot } from './index';
 import { macosGitCandidates } from './macos-git';
-import { automaticProject, managedDigestArgs, managedPlanner } from './managed-script';
 import { managedWorktreeWrites } from './managed-worktree';
 import { type OfficeCliReadLaunch, planBundledOfficeRead } from './office-cli-read';
 import { powerShellScopeDenial } from './powershell-command-policy';
@@ -106,6 +104,7 @@ import {
 } from './shell-dispatch-scope';
 import { literalPrefixArgv, prefixProgramIdentity } from './shell-file-evidence';
 import {
+  automaticProject,
   commandRequest,
   isolatedProject,
   managedEffects,
@@ -775,7 +774,7 @@ export async function createShellConfiguration(input: {
       !!host,
       Number.parseInt(powerShell?.version ?? '0', 10),
     );
-    const { previewFor, endpoints } = managedPlanner(
+    const { previewFor, endpoints } = previewPlanner(
       cwd,
       supervisor,
       [...riskOptions.protectedPaths, ...(host ? [host.controlBase] : [])],
@@ -787,11 +786,23 @@ export async function createShellConfiguration(input: {
       directory: Awaited<ReturnType<typeof executionDirectory>>,
       classified: Awaited<ReturnType<typeof commandPolicy.classify>> | undefined,
       verifiedRead: BoundReadLaunch | undefined,
-      delivery = { proof: documents.inspect(value, directory.path) },
-      direct = directPlan(value, directory),
-      parents = managedShell(value) ? [] : creationParents(value.access),
-      preview = managedShell(value) ? previewFor(value.command, value.access).preview : undefined,
+      bound?: {
+        delivery?: { proof: ReturnType<typeof documents.inspect> };
+        direct?: ReturnType<typeof directPlan>;
+        parents?: ReturnType<typeof creationParents>;
+        preview?: ReturnType<typeof previewFor>['preview'];
+      },
     ) {
+      const preview =
+        bound?.preview ??
+        (managedShell(value) ? previewFor(value.command, value.access).preview : undefined);
+      const direct = preview
+        ? null
+        : bound && 'direct' in bound
+          ? bound.direct
+          : directPlan(value, directory);
+      const parents = preview ? [] : (bound?.parents ?? creationParents(value.access));
+      const delivery = bound?.delivery ?? { proof: documents.inspect(value, directory.path) };
       // A logical ensure key selects a new operation; it does not change this command's
       // authority. All execution semantics and private environment values remain hashed.
       return hashShellObject({
@@ -953,7 +964,7 @@ export async function createShellConfiguration(input: {
       scratchOnly = false,
       publicationTarget?: string,
       workspaceReadOnly = false,
-      testView: boolean | OperandView = false,
+      testView: boolean | FileSelection = false,
       publicNetworkOnly = false,
       access?: ShellAccess,
       accessParents?: ReturnType<typeof creationParents>,
@@ -1247,7 +1258,8 @@ export async function createShellConfiguration(input: {
                   parsed,
                   directory,
                   classified,
-                  ...managedDigestArgs(preview),
+                  undefined,
+                  { preview },
                 ),
               );
               return await startPreview(job, context, preview, handleOwners, engine, services);
@@ -1260,7 +1272,9 @@ export async function createShellConfiguration(input: {
               parsed.gui || !host
                 ? undefined
                 : readPlan(command, classified, directory.path, parsed.executionScope);
-            const words = verifiedRead ? null : classified.plainCommands;
+            const words = verifiedRead
+              ? null
+              : (classified.plainCommands ?? classified.groupedCommands);
             const direct = directPlan(parsed, directory, context, words);
             const scope = executionScope(
               context,
@@ -1312,9 +1326,7 @@ export async function createShellConfiguration(input: {
                 directory,
                 classified,
                 verifiedRead,
-                delivery,
-                direct,
-                parents,
+                { delivery, direct, parents },
               );
               verifyShellDigest(context, digest);
             }
@@ -1809,13 +1821,9 @@ export async function createShellConfiguration(input: {
                 policy?.mode === 'auto' && !!preview.serviceExecution,
               ),
               executionScope: value.executionScope,
-              commandDigest: digestShellCommand(
-                request,
-                value,
-                directory,
-                classified,
-                ...managedDigestArgs(preview),
-              ),
+              commandDigest: digestShellCommand(request, value, directory, classified, undefined, {
+                preview,
+              }),
             };
           } catch {
             return { hardAllowed: false, denialReason: 'preview_root_unavailable' };
@@ -1853,7 +1861,7 @@ export async function createShellConfiguration(input: {
           value,
           directory,
           policy?.mode === 'auto',
-          plan ? null : classified.plainCommands,
+          plan ? null : (classified.plainCommands ?? classified.groupedCommands),
         );
         const nativeAutoConfined =
           native &&
@@ -1863,15 +1871,9 @@ export async function createShellConfiguration(input: {
           policy?.mode === 'auto' &&
           defaultShellScope(value.executionScope);
         return {
-          commandDigest: digestShellCommand(
-            request,
-            value,
-            directory,
-            classified,
-            plan,
-            undefined,
+          commandDigest: digestShellCommand(request, value, directory, classified, plan, {
             direct,
-          ),
+          }),
           ...(host &&
           windows &&
           !native &&

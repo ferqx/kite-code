@@ -108,7 +108,15 @@ test('literal console dispatch neither expands shell syntax nor grants implicit 
   ]);
   expect(operands('another.exe')?.args).toEqual([]);
   expect(operands('bin/tool.exe library/group/item', true)?.files).toEqual(['library/group/item']);
+  expect(operands('program.exe data/ library/group/', true)).toMatchObject({
+    args: ['data/', 'library/group/'],
+    files: ['data', 'library/group'],
+  });
   for (const path of [
+    'data//',
+    'data/.env/',
+    'data/../',
+    'group/secret.key/',
     '../items',
     'assets/.git/config',
     'items//file',

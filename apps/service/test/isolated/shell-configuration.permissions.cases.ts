@@ -22,6 +22,49 @@ import {
 
 export function registerPermissionsTests() {
   nativeTest(
+    'Auto preserves compound control flow and publishes at most one selected result',
+    async () => {
+      const f = await fixture({
+        mode: 'auto',
+        persistentPermissions: true,
+        hostBoundary: true,
+        review: 'reject',
+        commands: [
+          'false || { (cat first | tr a-z A-Z) | tee second; }',
+          '(cp first lost && false)',
+          '{ cp first extra; cp first another; }',
+          '{ cp first tampered; rm first; }',
+          '(cat first | tee made) && { cmp first made || exit 2; }',
+        ],
+      });
+      try {
+        writeFileSync(join(f.workspace, 'first'), 'sample');
+        await f.submit();
+        await f.done();
+        const jobs = (await f.store.listExecutions('s')).filter(
+          (j) => j.definitionId === 'shell.command',
+        );
+        expect(jobs.map((j) => j.status)).toEqual([
+          'succeeded',
+          'failed',
+          'failed',
+          'failed',
+          'succeeded',
+        ]);
+        expect(f.a.reviews).toEqual([]);
+        expect((await f.runtime.listInteractions(f.base)).interactions).toHaveLength(0);
+        expect(readFileSync(join(f.workspace, 'second'), 'utf8')).toBe('SAMPLE');
+        for (const name of ['first', 'made'])
+          expect(readFileSync(join(f.workspace, name), 'utf8')).toBe('sample');
+        for (const name of ['lost', 'extra', 'another', 'tampered'])
+          expect(existsSync(join(f.workspace, name))).toBeFalse();
+      } finally {
+        await f.close();
+      }
+    },
+    20000,
+  );
+  nativeTest(
     'Auto confines literal file operands and publishes only a verified new result',
     async () => {
       const f = await fixture({

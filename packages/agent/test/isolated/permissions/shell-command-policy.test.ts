@@ -578,3 +578,28 @@ test('uses the bound parser after asset removal and rejects changed sources on a
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('grouped literal arguments are solely eligible for isolated file selection', async () => {
+  const policy = await createShellCommandPolicy({ cwd: process.cwd(), shellExecutable: '/bin/sh' });
+  for (const command of ['(one a | two b)', '{ one a; two b; }', 'one a || (two b)']) {
+    const result = await policy.classify(command);
+    expect(result.groupedCommands).toEqual([
+      ['one', 'a'],
+      ['two', 'b'],
+    ]);
+    expect(result.plainCommands).toBeNull();
+    expect(result.readOnlyCommands).toBeNull();
+    expect(result.readExpression).toBeUndefined();
+  }
+  for (const command of [
+    '(one a > b)',
+    '(one "$HOME" b)',
+    '(one a $(two))',
+    '{ one a & two b; }',
+    '(one * b)',
+    '(one a b',
+  ]) {
+    expect((await policy.classify(command)).groupedCommands, command).toBeUndefined();
+  }
+  expect((await policy.classify('{ rm -rf /; }')).hardDenied).toBe('shell_critical_system_removal');
+});

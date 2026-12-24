@@ -24,14 +24,16 @@ import { frameworkHandler, nextCompilerInputs } from './framework-service';
 import { frameworkUpdates, sourceUpdate } from './framework-updates';
 import { launchIdentity, verifyLaunchIdentities } from './launch-identity';
 import {
-  type ActiveEndpoints,
+  ActiveEndpoints,
   externalBinding,
   getTarget,
   managedGet,
   withExternalFile,
 } from './managed-access';
+import { nativeScriptEngine } from './native-script';
 import { type NodeProject, projectInputs, scriptProject } from './node-project';
 import { dependencyDemand } from './project-demand';
+import { pythonScriptEngine } from './python-script';
 import { shellCompletion } from './shell-completion';
 
 export interface ScriptEngine {
@@ -70,7 +72,26 @@ export function resolveFramework(cmd: string, files: NodeProject) {
     throw Error('project_dev_unsupported');
   return scripts.dev as string;
 }
-export function planPreview(
+export function previewPlanner(
+  cwd: string,
+  supervisor: { path: string; digest: string },
+  protectedRoots: readonly string[],
+  fallback?: ScriptEngine,
+) {
+  const endpoints = new ActiveEndpoints();
+  const previewFor = (
+    command: string,
+    access?: ShellAccess,
+    owner?: Pick<JobContext, 'sessionId' | 'rootWorkCommandId' | 'executionId'>,
+  ) => resolvePreview(cwd, command, protectedRoots, fallback, access, owner, endpoints, supervisor);
+  return { previewFor, endpoints };
+}
+
+export function planPreview(...args: Parameters<typeof resolvePreview>) {
+  return resolvePreview(...args).preview;
+}
+
+function resolvePreview(
   cwd: string,
   command: string,
   protectedRoots: readonly string[],
@@ -78,6 +99,7 @@ export function planPreview(
   access?: ShellAccess,
   owner?: Pick<JobContext, 'sessionId' | 'rootWorkCommandId' | 'executionId'>,
   endpoints?: ActiveEndpoints,
+  supervisor?: { path: string; digest: string },
 ) {
   const framework = frameworkCommand(command);
   const proxy = scriptFetch(command, access);
@@ -126,6 +148,10 @@ export function planPreview(
     !!script?.endsWith('.cjs') ||
     !!script?.endsWith('.py') ||
     command.includes(' --node');
+  if (native && supervisor)
+    engine = script?.endsWith('.py')
+      ? pythonScriptEngine(supervisor)
+      : nativeScriptEngine(supervisor);
   if (native && !engine?.native) throw Error('script_engine_unavailable');
   if ((dynamic || script) && !engine) throw Error('script_engine_unavailable');
   const plan = framework
@@ -166,7 +192,7 @@ export function planPreview(
       })
     : [];
   const active = endpoints?.match(target ?? download ?? network?.targets[0] ?? null, owner);
-  return {
+  const preview = {
     ...(active ? { serviceExecution: active.executionId } : {}),
     root,
     sources,
@@ -185,6 +211,7 @@ export function planPreview(
     script: script ?? null,
     engineDigest: dynamic || script ? engine!.digest : null,
   };
+  return { preview, engine };
 }
 
 async function listen(server: Server, port: number) {

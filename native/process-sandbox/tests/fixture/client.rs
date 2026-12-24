@@ -27,6 +27,27 @@ fn main() {
         return;
     }
     let mode = args[1].as_str();
+    if mode == "resources/" {
+        let dir = PathBuf::from("resources/nested");
+        // Enumeration is permitted; new objects must not inherit read access.
+        let start = std::time::Instant::now();
+        while !fs::read_dir(&dir)
+            .unwrap()
+            .any(|e| e.unwrap().file_name() == "alias")
+        {
+            assert!(start.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        for leaf in [".env", "alias"] {
+            assert_eq!(
+                fs::read(dir.join(leaf)).unwrap_err().kind(),
+                std::io::ErrorKind::PermissionDenied
+            );
+        }
+        let route = fs::read_to_string(dir.join("route")).unwrap();
+        assert_eq!(fs::read_to_string(dir.join(route)).unwrap(), "selected");
+        return;
+    }
     if mode == "assets" {
         // Inherit the Job pipes. Opening a new NUL device is a separate permission.
         use std::io::Read;
@@ -150,6 +171,7 @@ fn main() {
             .arg("sleep")
             .spawn()
             .unwrap();
+        println!("tree-ready");
         child.wait().unwrap();
         return;
     }

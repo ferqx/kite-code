@@ -61,13 +61,13 @@ pub(super) fn launch(
 ) -> Result<(Outcome, Duration, Duration)> {
     let start = Instant::now();
     use kite_windows_runner::network_guard;
-    let guard = (network_guard::choice() == network_guard::ENABLED)
-        .then(network_guard::acquire)
-        .flatten();
-    #[cfg(not(feature = "native-test"))]
-    if guard.is_none() {
+    let guard = if network_guard::choice() == network_guard::ENABLED {
+        Some(network_guard::acquire().ok_or("windows_sandbox_required")?)
+    } else if cfg!(feature = "native-test") {
+        None
+    } else {
         return Err("windows_sandbox_required".into());
-    }
+    };
     stats.network_guard = guard.is_some();
     let name = match &guard {
         Some(lease) => lease.invocation.clone(),
@@ -169,6 +169,15 @@ pub(super) fn launch(
     if req.cancel.load(Ordering::Acquire) || stop.load(Ordering::Acquire) {
         return Err("cancelled_before_spawn".into());
     }
+    // Never replace a lost channel with an unrelated lease for a running Job.
+    let revoked = || {
+        guard
+            .as_ref()
+            .is_some_and(|lease| network_guard::choice() != network_guard::ENABLED || !lease.live())
+    };
+    if revoked() {
+        return Err("windows_sandbox_required".into());
+    }
     let creating = Instant::now();
     let child = Launch {
         image,
@@ -182,7 +191,14 @@ pub(super) fn launch(
     let spawn = start.elapsed();
     let running = Instant::now();
     drop(pipes);
+    let mut checked = running;
     let outcome = loop {
+        if checked.elapsed() >= Duration::from_millis(100) {
+            if revoked() {
+                break Err("network_lease_lost".into());
+            }
+            checked = Instant::now();
+        }
         if req.cancel.load(Ordering::Acquire) || stop.load(Ordering::Acquire) {
             break Ok(Outcome::Cancelled);
         }
@@ -227,7 +243,11 @@ pub(super) fn launch(
     let remove = Instant::now();
     profile.finish()?;
     stats.remove_profile = remove.elapsed();
-    Ok((outcome?, spawn, cleanup.elapsed()))
+    let outcome = outcome?;
+    if matches!(outcome, Outcome::Exit(_)) && revoked() {
+        return Err("network_lease_lost".into());
+    }
+    Ok((outcome, spawn, cleanup.elapsed()))
 }
 
 pub fn identity(file: &File) -> Result<(u64, u64)> {
