@@ -25,7 +25,7 @@ Shell 的[能力声明](../../packages/agent/src/shell-access.ts)只表达需求
 
 [macOS 隔离执行](../../packages/agent/src/jobs/README.md)区分只读、测试副本、Auto 脚本副本的受限差异写回和受控出站。人工许可与模型历史分开核对。GUI、浏览器、MCP 以及 Windows 原生进程各用自身范围，不继承副本或代理的隔离承诺。
 
-[危险 Shell 审核](../../packages/agent/src/execution/shell-review.ts)仅在真实 Auto Job 准入时按本轮模型发起。允许仅绑定一次，明确拒绝和技术失败零派发，授权含糊由原卡确认。模型没有工具权限，不能扩大资源范围。[专用存储](../../packages/agent/src/storage/sqlite/shell-review.ts)复核当前任务输入、策略、尝试和唯一回执。旧通用审核继续禁用。
+[危险 Shell 审核](../../packages/agent/src/execution/shell-review.ts)仅在真实 Auto Job 准入时按本轮模型发起。允许仅绑定一次，明确拒绝和技术失败零派发，授权含糊由原卡确认。模型没有工具权限，不能扩大资源范围。[专用存储](../../packages/agent/src/storage/sqlite/shell-review.ts)复核当前任务输入、策略、尝试和唯一回执。旧通用审核继续禁用。新运行使用 dangerous_shell 内部标记，恢复既有 deterministic 不会激活模型。审批期间文件身份、Git 变更项、权限和用户输入有变化时，旧决定不能继续派发。模型超时 30 秒停止，原因与用量仅记录在专用表。
 
 2026-12-22 起，新执行以[当前权限模式](../handbook/features/tools-and-approvals.md#权限模式)为准。下文涉及模型审核、模型授予的复用权限、重试或转交审核的条目仅用于解释旧记录。人工确认、独立限制、信任、资源占用、取消、最终事务和已派发操作的恢复仍生效。
 

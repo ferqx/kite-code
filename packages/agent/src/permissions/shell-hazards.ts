@@ -24,6 +24,7 @@ const writers = new Set([
   'move-item',
   'add-content',
   'redirect',
+  'append',
 ]);
 const readers = new Set([
   'cat',
@@ -65,6 +66,7 @@ export function collectHazards(
   actions: ShellAction[],
   words: readonly string[],
   powershell = false,
+  depth = 0,
 ) {
   const program = leaf(words[0] ?? '');
   const args = words.slice(1);
@@ -72,6 +74,17 @@ export function collectHazards(
     actions.push({ reason, program, targets });
   };
   const operands = args.filter((arg) => !arg.startsWith('-'));
+  if (depth < 4 && (program === 'find' || program === 'xargs')) {
+    const index =
+      program === 'find'
+        ? args.findIndex((a) => ['-exec', '-execdir', '-ok', '-okdir'].includes(a)) + 1
+        : args.findIndex((a) => !a.startsWith('-') && !/^\d+$/u.test(a));
+    if (index >= 0 && (program === 'xargs' || index > 0)) {
+      const nested: ShellAction[] = [];
+      collectHazards(nested, args.slice(index), powershell, depth + 1);
+      for (const a of nested) actions.push({ ...a, unbound: true });
+    }
+  }
   if (program === 'git') {
     let i = 0;
     while (args[i]?.startsWith('-'))
@@ -117,7 +130,8 @@ export function collectHazards(
       (verb === 'remote' && ['set-url', 'add'].includes(tail[0] ?? ''))
     )
       add('security_change');
-    if (i > 0) for (const action of actions.slice(start)) action.unbound = true;
+    if (i > 0 || (verb === 'clean' && flags.some((v) => /^-[a-zA-Z]*[xX]/u.test(v))))
+      for (const action of actions.slice(start)) action.unbound = true;
     return;
   }
   if (
@@ -147,17 +161,36 @@ export function collectHazards(
       args.filter((a) => a.startsWith('of=')).map((a) => a.slice(3)),
     );
   if (writers.has(program) && args.some((a) => security.test(a))) add('security_change');
-  if (writers.has(program) && args.some((a) => /^(?:--force|-f|-Force)$/u.test(a)))
+  const overwrite = ['cp', 'copy-item', 'install', 'tee', 'set-content', 'out-file'].includes(
+    program,
+  );
+  if (
+    overwrite &&
+    !args.some((a) => /^(?:-n|--no-clobber|-NoClobber|-Append|-WhatIf|--append|-a)$/iu.test(a))
+  ) {
+    const targetIndex = args.findIndex((a) =>
+      /^-(?:LiteralPath|Path|FilePath|Destination)$/iu.test(a),
+    );
+    const destinations =
+      program === 'tee'
+        ? operands
+        : targetIndex >= 0 && !['copy-item', 'cp'].includes(program)
+          ? args.slice(targetIndex + 1, targetIndex + 2)
+          : program === 'set-content'
+            ? operands.slice(0, 1)
+            : operands.slice(-1);
+    if (destinations.length)
+      actions.push({ program: 'redirect', reason: 'data_loss', targets: destinations });
+  } else if (writers.has(program) && args.some((a) => /^(?:--force|-f|-force)$/iu.test(a)))
     add('data_loss', operands.slice(-1));
   if (program === 'redirect' && args[0] && args[0] !== '/dev/null')
     add('data_loss', args.slice(0, 1));
-  if (
-    readers.has(program) &&
-    operands
+  if (readers.has(program)) {
+    const inputs = operands
       .slice(['rg', 'grep', 'sed', 'awk'].includes(program) ? 1 : 0)
-      .some((a) => sensitive.test(a))
-  )
-    add('sensitive_data');
+      .filter((a) => sensitive.test(a));
+    if (inputs.length) add('sensitive_data', inputs);
+  }
   if (
     ['printenv', 'env'].includes(program) &&
     (!args.length || args.some((a) => /token|password|secret|key/i.test(a)))
@@ -168,13 +201,14 @@ export function collectHazards(
   if (['curl', 'wget', 'invoke-restmethod', 'invoke-webrequest'].includes(program)) {
     if (
       args.some((a) =>
-        /^(?:-T|-F|-d|-H|-u|--(?:upload-file|data(?:-\w+)?|form|post-file|post-data|header|user)(?:=|$)|-(?:Body|InFile|Headers|Credential)$)/u.test(
+        /^(?:-[fsSLkq]*[TFdu]|--(?:upload-file|data(?:-\w+)?|form|post-file|post-data|user)(?:=|$)|-(?:Body|InFile|Headers|Credential)$|(?:Authorization|Cookie|X-Api-Key):)/u.test(
           a,
         ),
       )
     )
       add('sensitive_data');
-    if (args.some((a) => /^(?:-X)?(?:post|put|delete|patch)$/i.test(a))) add('remote_change');
+    if (args.some((a) => /^(?:-X|--request=)?(?:post|put|delete|patch)$/i.test(a)))
+      add('remote_change');
   }
   if (
     ['scp', 'sftp', 'ssh'].includes(program) ||
@@ -265,6 +299,7 @@ export async function shellRiskFacts(
   if (!actions.length) return;
   const records: unknown[] = [];
   const reasons = new Set<Hazard>();
+  const objectVersions: string[] = [];
   let incomplete = false;
   const inside = (path: string) => {
     const delta = relative(root, path);
@@ -283,7 +318,13 @@ export async function shellRiskFacts(
         needed = true;
         continue;
       }
-      const stat = await lstat(path, { bigint: true }).catch(() => null);
+      const stat = await lstat(path, { bigint: true }).catch((e) => {
+        if (e.code !== 'ENOENT') {
+          incomplete = true;
+          needed = true;
+        }
+        return null;
+      });
       if (!stat) {
         records.push([target, 'absent']);
         continue;
@@ -291,14 +332,8 @@ export async function shellRiskFacts(
       needed = true;
       if (stat.isSymbolicLink() || (await realpath(path).catch(() => null)) !== path)
         incomplete = true;
-      records.push([
-        target,
-        String(stat.dev),
-        String(stat.ino),
-        String(stat.ctimeNs),
-        String(stat.size),
-        stat.isDirectory() ? 'directory' : 'file',
-      ]);
+      objectVersions.push([target, stat.dev, stat.ino, stat.ctimeNs, stat.size].join(':'));
+      records.push([target, stat.isDirectory() ? 'directory' : 'file']);
     }
     if (needed) reasons.add(action.reason);
   }
@@ -343,18 +378,44 @@ export async function shellRiskFacts(
         throw Error();
       const status = await inspectGit(
         git,
-        [...gitQuery(['status', '--porcelain', '-uall'], false)!, '--ignore-submodules=all'],
+        [
+          ...gitQuery(['status', '--porcelain', '-uall', '-z'], false)!,
+          '--ignore-submodules=all',
+          '--no-renames',
+        ],
         options,
       );
+      // A path may keep the same Git status while the user replaces its contents.
+      const changes = status.stdout.split('\0').filter(Boolean);
+      if (changes.length > 128) incomplete = true;
+      for (const change of changes.slice(0, 128)) {
+        signal.throwIfAborted();
+        const target = resolve(root, change.slice(3));
+        if (!inside(target) || change.includes('\ufffd')) {
+          incomplete = true;
+          continue;
+        }
+        const stat = await lstat(target, { bigint: true }).catch((error) => {
+          if (error.code !== 'ENOENT') throw error;
+          return null;
+        });
+        objectVersions.push(
+          stat
+            ? [target, stat.dev, stat.ino, stat.ctimeNs, stat.size].join(':')
+            : target + ':absent',
+        );
+      }
       const head = await inspectGit(git, [...safe, 'rev-parse', '--verify', 'HEAD'], options).catch(
         () => null,
       );
       const remotes = config.stdout.split('\n').filter((s) => /^remote\..*\.(push)?url=/i.test(s));
+      objectVersions.push(hash(config.stdout));
       records.push({
         head: head?.stdout.trim() ?? null,
-        status: status.stdout,
-        config: hash(config.stdout),
-        remotes: remotes.map((s) => s.replace(/\/\/[^/@]*@/g, '//[redacted]@')),
+        status: changes,
+        ...(reasons.has('remote_change')
+          ? { remotes: remotes.map((s) => s.replace(/\/\/[^/@]*@/g, '//').split(/[?#]/u)[0]) }
+          : {}),
       });
     } catch {
       signal.throwIfAborted();
@@ -367,6 +428,6 @@ export async function shellRiskFacts(
     reasons: [...reasons],
     evidence: data.slice(0, 8192),
     incomplete: incomplete || data.length > 8192,
-    fingerprint: hash(JSON.stringify([data, [...reasons], incomplete])),
+    fingerprint: hash(JSON.stringify([data, [...reasons], incomplete, objectVersions])),
   };
 }

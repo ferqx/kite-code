@@ -16,6 +16,8 @@ test('only actual operations in a compound invocation mark dangerous effects', a
     "printf 'rm -rf dist'",
     'echo ok # git push',
     'curl -fsS https://example.org',
+    'git clean -n -- -f',
+    'curl -H "Accept: application/json" https://example.org',
     'npm test',
     'bun run build',
   ]) {
@@ -23,6 +25,12 @@ test('only actual operations in a compound invocation mark dangerous effects', a
   }
   for (const [command, reason] of [
     ['git clean -fd', 'data_loss'],
+    ['git checkout -- input.txt', 'data_loss'],
+    ['git restore --staged --worktree input.txt', 'data_loss'],
+    ['find . -exec rm {} +', 'data_loss'],
+    ['printf ok | xargs rm', 'data_loss'],
+    ['env', 'sensitive_data'],
+    ['sudo true', 'security_change'],
     ['git status && git reset --hard', 'data_loss'],
     ['true || { rm -r src; }', 'data_loss'],
     ["sh -c 'git push origin main'", 'remote_change'],

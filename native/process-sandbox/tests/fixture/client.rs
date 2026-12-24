@@ -28,6 +28,25 @@ fn main() {
     }
     let mode = args[1].as_str();
     #[cfg(windows)]
+    if mode == "projection" {
+        let root = PathBuf::from(env::var_os("KITE_RESOURCE_ROOT").unwrap());
+        let leaf = fs::read_to_string(root.join("route")).unwrap();
+        let listing = fs::read_dir(&root)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect::<Vec<_>>();
+        assert!(listing.len() >= 2049);
+        assert!(!listing
+            .iter()
+            .any(|s| s == ".env" || s == "unselected" || s == "link"));
+        assert_eq!(fs::read(root.join(leaf)).unwrap(), b"added");
+        for name in ["replaced", "link", ".env", "unselected"] {
+            assert!(fs::read(root.join(name)).is_err());
+        }
+        assert!(fs::write(root.join("another"), "blocked").is_err());
+        return;
+    }
+    #[cfg(windows)]
     if mode == "outbound" || mode == "private" {
         // No Kite API or argument adaptation. Use the installed HTTPS client
         // and let it discover HTTPS_PROXY from its environment.

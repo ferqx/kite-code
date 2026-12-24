@@ -13,6 +13,9 @@ getrandom = "0.2"
 kite-windows-runner = { path = "../windows-sandbox-runner" }
 windows = { version = "0.58", features = ["Win32_Foundation","Win32_System_Threading","Win32_Storage_FileSystem"] }
 
+[target.'cfg(windows)'.dev-dependencies]
+windows = { version = "0.58", features = ["Win32_Storage_ProjectedFileSystem"] }
+
 [target.'cfg(target_os="macos")'.dependencies]
 libc = "0.2"
 

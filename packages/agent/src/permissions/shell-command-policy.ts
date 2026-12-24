@@ -306,7 +306,7 @@ function scanTree(
       const target = literal(node.lastNamedChild);
       if (target && operator && ['>', '>|', '&>', '<', '>>'].includes(operator))
         collectHazards(hazards, [
-          operator === '<' ? 'input' : operator === '>>' ? 'tee' : 'redirect',
+          operator === '<' ? 'input' : operator === '>>' ? 'append' : 'redirect',
           target,
         ]);
     }
@@ -315,6 +315,11 @@ function scanTree(
       if (words) {
         const { words: inner, cwd: effective } = unwrap(words, cwd);
         const start = hazards.length;
+        if (
+          ['env', 'sudo', 'runas'].includes(executable(words[0]!)) &&
+          (!inner.length || executable(words[0]!) !== 'env')
+        )
+          collectHazards(hazards, words);
         collectHazards(hazards, inner);
         if (
           effective !== cwd ||

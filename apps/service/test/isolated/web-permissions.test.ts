@@ -287,7 +287,7 @@ test('default Auto web_fetch skips risk review while actual fetch and network gu
       expect(
         ((run.configuration as Record<string, unknown>).snapshot as Record<string, unknown>)
           .defaultAutoReview,
-      ).toBe('deterministic');
+      ).toBe('dangerous_shell');
       if (!guard) {
         expect(await f.tool()).toMatchObject({ status: 'succeeded' });
         expect(JSON.stringify((await f.tool())?.result)).toContain('complete approved body');

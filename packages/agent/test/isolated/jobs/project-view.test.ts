@@ -135,3 +135,57 @@ test('project profile accepts complete literal jobs and excludes ambiguous targe
   expect(projectTest('bun test src/example.test.ts')).toBe(true);
   expect(projectTest('bun test ../test.ts')).toBe(false);
 });
+
+for (const scenario of [
+  'concurrent-folder',
+  'changed-source',
+  'protected',
+  'second-root',
+  'overwrite',
+  'empty',
+] as const)
+  test.skipIf(process.platform !== 'darwin')('build cannot publish ' + scenario, async () => {
+    const dir = temporaryDirectory('kite-build-');
+    try {
+      const origin = join(dir, 'origin'),
+        copy = join(dir, 'copy'),
+        control = join(dir, 'control');
+      mkdirSync(origin);
+      mkdirSync(control);
+      writeFileSync(join(origin, 'source.txt'), 'source');
+      const root = launchIdentity(origin),
+        signal = new AbortController().signal;
+      const before = await projectTree(root, copy, [], signal);
+      mkdirSync(join(copy, 'dist'));
+      writeFileSync(join(copy, 'dist/app.js'), 'compiled');
+      if (scenario === 'concurrent-folder') {
+        mkdirSync(join(origin, 'dist'));
+        writeFileSync(join(origin, 'dist/existing.txt'), 'existing');
+      }
+      if (scenario === 'changed-source') writeFileSync(join(origin, 'source.txt'), 'changed');
+      if (scenario === 'second-root') mkdirSync(join(copy, 'other'));
+      if (scenario === 'overwrite' || scenario === 'empty')
+        writeFileSync(join(copy, 'source.txt'), scenario === 'empty' ? '' : 'modified');
+      const task = commitProject({
+        root,
+        before,
+        task: 'build',
+        signal,
+        control: launchIdentity(control),
+        view: launchIdentity(copy),
+        executionId: 'fixture',
+        protectedPaths: scenario === 'protected' ? ['dist/secret.txt'] : [],
+        consume: () => {},
+      });
+      await expect(task).rejects.toThrow();
+      expect(existsSync(join(origin, 'dist/app.js'))).toBe(false);
+      expect(readFileSync(join(origin, 'source.txt'), 'utf8')).toBe(
+        scenario === 'changed-source' ? 'changed' : 'source',
+      );
+      if (scenario === 'concurrent-folder')
+        expect(readFileSync(join(origin, 'dist/existing.txt'), 'utf8')).toBe('existing');
+      expect(readdirSync(control).filter((name) => name.startsWith('project-build-'))).toEqual([]);
+    } finally {
+      removeTemporaryDirectory(dir);
+    }
+  });

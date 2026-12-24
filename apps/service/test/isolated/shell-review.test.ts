@@ -1,5 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { expect } from 'bun:test';
+import { execFileSync } from 'node:child_process';
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fixture, nativeTest, until } from './shell-configuration.fixture';
@@ -175,4 +176,128 @@ for (const scenario of [
       }
     },
     22000,
+  );
+
+for (const review of ['reject', 'approve_once'] as const)
+  nativeTest(
+    'git clean preview and actual removal ' + review,
+    async () => {
+      const f = await fixture({
+        hostBoundary: true,
+        persistentPermissions: true,
+        mode: 'auto',
+        review,
+        commands: ['git clean -nd', 'git clean -fd'],
+      });
+      try {
+        execFileSync('git', ['init', '-q'], {
+          cwd: f.workspace,
+          env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+        });
+        const path = join(f.workspace, 'draft.txt');
+        writeFileSync(path, 'synthetic');
+        await f.submit();
+        await f.done();
+        const jobs = (await f.store.listExecutions('s')).filter(
+          (e) => e.definitionId === 'shell.command',
+        );
+        expect(jobs).toHaveLength(2);
+        expect(jobs[0]?.status).toBe('succeeded');
+        expect(jobs[1]?.authorization?.dispatched).toBe(review === 'approve_once');
+        expect(existsSync(path)).toBe(review === 'reject');
+        expect(f.a.reviews).toHaveLength(1);
+        expect(f.a.reviews[0]?.command).toBe('git clean -fd');
+        expect(f.a.reviews[0]?.observations).toContain('draft.txt');
+        expect((await f.runtime.listInteractions(f.base)).interactions).toHaveLength(0);
+      } finally {
+        await f.close();
+      }
+    },
+    15000,
+  );
+
+for (const scenario of ['git-replacement', 'narrow', 'timeout'] as const)
+  nativeTest(
+    'invalidate pending approval on ' + scenario,
+    async () => {
+      let release!: () => void;
+      const barrier = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const f = await fixture({
+        mode: 'auto',
+        persistentPermissions: true,
+        hostBoundary: true,
+        command: scenario === 'git-replacement' ? 'git clean -fd' : 'rm draft.txt',
+        review: async () => {
+          await barrier;
+          return '{"decision":"approve_once","reason":"test"}';
+        },
+      });
+      try {
+        if (scenario === 'git-replacement')
+          execFileSync('git', ['init', '-q'], {
+            cwd: f.workspace,
+            env: {
+              PATH: process.env.PATH,
+              GIT_CONFIG_GLOBAL: '/dev/null',
+              GIT_CONFIG_NOSYSTEM: '1',
+            },
+          });
+        const path = join(f.workspace, 'draft.txt');
+        writeFileSync(path, 'original');
+        await f.submit();
+        await until(async () => (f.a.reviews.length === 1 ? true : undefined));
+        if (scenario === 'narrow') {
+          const current = await f.permissionManagement.readMode(f.base);
+          await f.permissionManagement.setMode({
+            ...f.base,
+            mode: 'accept_edits',
+            commandId: 'narrow',
+            ifRevision: current.revision,
+            ifDefaultRevision: current.defaultRevision,
+            makeDefault: false,
+          });
+        }
+        if (scenario === 'git-replacement') writeFileSync(path, 'replaced');
+        if (scenario !== 'timeout') release();
+        await f.runtime.waitForCommand('work', {
+          timeoutMs: scenario === 'timeout' ? 36000 : 8000,
+        });
+        if (scenario === 'timeout') {
+          const deadline = Date.now() + 33000;
+          while (
+            (await f.store.listExecutions('s')).some(
+              (j) => j.definitionId === 'shell.command' && j.status === 'planned',
+            ) &&
+            Date.now() < deadline
+          )
+            await Bun.sleep(100);
+        }
+        release();
+        const jobs = (await f.store.listExecutions('s')).filter(
+          (j) => j.definitionId === 'shell.command',
+        );
+        expect(jobs).toHaveLength(1);
+        expect(jobs[0]?.authorization?.dispatched).toBe(false);
+        expect(existsSync(path)).toBe(true);
+        expect((await f.runtime.listInteractions(f.base)).interactions).toHaveLength(0);
+        expect(f.a.reviews).toHaveLength(1);
+        if (scenario === 'timeout') {
+          const db = new Database(f.profile.databasePath, { readonly: true });
+          try {
+            expect(db.query('SELECT state,reason FROM shell_review').all()).toEqual([
+              { state: 'failed', reason: 'shell_review_timeout' },
+            ]);
+          } finally {
+            db.close();
+          }
+          expect(jobs[0]?.status).toBe('failed');
+        }
+      } finally {
+        release();
+        await f.close();
+      }
+    },
+    42000,
   );

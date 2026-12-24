@@ -10,7 +10,7 @@
 
 [字面参数选择](../permissions/direct-process.ts)仅作为 macOS Auto 工作区根目录下短前台命令的后备。既有只读和项目路径优先。同一次语法分析中可包含逻辑列表、子 Shell、管道和命令组。最多 16 条简单命令、16 个候选文件名、合计 8 MiB 的普通输入。缺失项保持缺失，不根据扩展名推测输入输出。沿用 Seatbelt、Files 和项目副本的写回日志、恢复与配额。退出后核对原输入身份、两侧内容和目录差异，最多按不存在基线新建一个明确列出的结果。修改输入、额外产物、失败或取消均不发布，结果未知不重放。
 
-[项目副本](project-commit.ts)限制为 4096 项、24 层、单文件 8 MiB、合计 64 MiB。默认目录下的离线 unittest、pytest 和 bun test 只接受列明的命令。宿主从工作区文件接口读取，拒绝不支持的节点与跨设备路径。项目副本排除隐藏文件。npm、Bun、pnpm、Yarn 的 test 和 run test、lint、typecheck 只在离线副本内执行，改动全丢弃。Node 和 Bun 项目使用[已验证的依赖文件](node-project.ts)在 Job 临时目录提供相邻 node_modules，不能保证原生插件、任意符号链接或缺少的工具可用。[带依赖的项目测试](../../../../apps/service/test/isolated/shell-package.test.ts)同时检查零人工卡和零自动审核。
+[项目副本](project-commit.ts)限制为 4096 项、24 层、单文件 8 MiB、合计 64 MiB。默认目录下的离线 unittest、pytest 和 bun test 只接受列明的命令。宿主从工作区文件接口读取，拒绝不支持的节点与跨设备路径。项目副本排除隐藏文件。npm、Bun、pnpm、Yarn 的 test 和 run test、lint、typecheck 只在离线副本内执行，改动全丢弃。受控联网或私有项目任务可从已选 nvm 版本读取 bin 及 npm 安装目录。Node 和 Bun 项目使用[已验证的依赖文件](node-project.ts)在 Job 临时目录提供相邻 node_modules，不能保证原生插件、任意符号链接或缺少的工具可用。[带依赖的项目测试](../../../../apps/service/test/isolated/shell-package.test.ts)同时检查零人工卡和零自动审核。
 
 run format 只发布已存在的普通文本。run build 仅接受 dist、build 或 out 下的合规文本产物，已有目录沿用逐文件校验。单个全新产物目录由宿主在私有暂存区重建，核实根目录身份后通过 [Rust 独占改名](../../native/files/src/build_output.rs)整目录发布。跨卷、已有同名目标和越界变更停止发布。
 

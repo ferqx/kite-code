@@ -668,7 +668,7 @@ export async function createShellConfiguration(input: {
               scratchOnly,
               workspaceReadOnly,
               isolatedTest: testView === true,
-              ...(testView === true
+              ...(testView === true || publicNetworkOnly
                 ? {
                     runtimeReadOnlyRoots: [
                       ...(host.runtimeReadOnlyRoots ?? []),

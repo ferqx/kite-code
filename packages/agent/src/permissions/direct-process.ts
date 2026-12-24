@@ -361,7 +361,8 @@ export function directPlanner(
                   '-NoProfile',
                   '-NonInteractive',
                   '-Command',
-                  "$ErrorActionPreference='Stop';\n" + value.command,
+                  "$ErrorActionPreference='Stop'; $env:PSModulePath=$PSHOME+'\\Modules'; Import-Module Microsoft.PowerShell.Management -ErrorAction Stop;\n" +
+                    value.command,
                 ]
               : ['--file-expression', JSON.stringify(interpreter.expression)];
             if (Buffer.byteLength(args.join(' ')) > 7500) return;

@@ -374,11 +374,18 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
                         ...dirs,
                         '/private/etc/ssl',
                       ],
-                      readFiles: [...files, '/dev/null', '/dev/urandom', '/dev/random'],
+                      readFiles: [
+                        ...files,
+                        '/dev/null',
+                        '/dev/urandom',
+                        '/dev/random',
+                        '/private/var/select/sh',
+                      ],
                       metadata: [
                         workspace.canonical,
                         temp,
                         ...scratchRoots,
+                        ...roots,
                         ...assets.map((a) => a.canonical),
                       ].flatMap(ancestors),
                       hidden: ['.git', '.ssh', '.env', '.aws', '.npmrc', '.netrc'].map((name) =>

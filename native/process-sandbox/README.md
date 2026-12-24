@@ -12,6 +12,8 @@ Invocation 只允许字面参数、KITE_INPUT_ 开头的显式环境、临时工
 
 Windows 复用 Runner 的 AppContainer、受限继承句柄、ACL 租约和 Job Object。只允许一个进程或最多 16 个。macOS 使用 Seatbelt，禁用子进程或允许同一映像，回收独立进程组；后者不保证处理主动逃离进程组的后代。两端均不开放网络。平台提供的系统资源不等于宿主显式授予的数据。
 
+[可选投影对照](tests/projection.rs)仅用于已启用 ProjFS 的 Windows 测试宿主。启动带防护的独立 AppContainer，由来宾根据 route 读取运行中新增的授权文件。占位符只来自显式目录，首次打开在原句柄上复核文件身份和长度。原授权文件的同名替换、未选同级项、树外链接和写入都应失败。宿主只给私有投影目录读取权限。映射目录会改变程序看到的路径，不能用这项对照推断生产已支持原目录动态读取。
+
 在本目录运行 cargo test --locked --features native-test --test process -- --nocapture。样例通过运行时文件决定目标，未链接本库。比较相同读取任务，分别记录初次准备、每次核验、执行和清理，原生执行器测试没有客户端审批观测。Windows 验证沿用 19045 兼容基线。
 
 Offline 阻止来宾与宿主通信。Windows AppContainer 仍可创建套接字并绑定端口，不能承诺 bind 失败。要求禁止监听的 DenyListen 在 Windows 启动前返回 network_unavailable，macOS 由 Seatbelt 拒绝。单独声明 ManagedLoopback 两端均拒绝。实际受管服务与代理由宿主 Job 管理。原生测试分开探测绑定和双向回环连通性。

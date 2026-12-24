@@ -87,14 +87,12 @@ export async function buildNativeFiles(outdir: string) {
   const binaryHash = sha(readFileSync(binary));
   if (!existsSync(asset) || sha(readFileSync(asset)) !== binaryHash) copyFileSync(binary, asset);
   const sources = [
-    '../../../../native/process-policy/Cargo.toml',
-    '../../../../native/process-policy/src/lib.rs',
-    ...['process-sandbox', 'windows-sandbox-runner'].flatMap((name) => {
+    ...['process-policy', 'process-sandbox', 'windows-sandbox-runner'].flatMap((name) => {
       const root = '../../../../native/' + name;
       return [
         root + '/Cargo.toml',
         ...readdirSync(join(crate, root, 'src'))
-          .filter((path) => path.endsWith('.rs'))
+          .filter((path) => path.endsWith('.rs') || path.endsWith('.sb'))
           .sort()
           .map((path) => root + '/src/' + path),
       ];

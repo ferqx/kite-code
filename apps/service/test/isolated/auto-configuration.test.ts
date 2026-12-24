@@ -594,7 +594,7 @@ test('default Auto performs an ordinary workspace write without a reviewer reque
     expect(
       ((run.configuration as Record<string, unknown>).snapshot as Record<string, unknown>)
         .defaultAutoReview,
-    ).toBe('deterministic');
+    ).toBe('dangerous_shell');
   } finally {
     await f.close();
   }

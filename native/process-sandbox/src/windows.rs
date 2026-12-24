@@ -161,9 +161,10 @@ pub(super) fn launch(
         let search = env.get("PATH").ok_or("missing_system_path")?;
         env.insert("PATH".into(), format!("{bin};{search}"));
         env.insert("HOME".into(), path(cwd)?.to_owned());
+        env.insert("PSModulePath".into(), format!(r"{bin}\Modules"));
+        env.insert("POWERSHELL_UPDATECHECK".into(), "Off".into());
         env.insert("PSModuleAnalysisCachePath".into(), "NUL".into());
         env.insert("POWERSHELL_TELEMETRY_OPTOUT".into(), "1".into());
-
     }
     let handles = [
         HANDLE(pipes.stdin.as_raw_handle()),

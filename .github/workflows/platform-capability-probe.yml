@@ -261,6 +261,15 @@ jobs:
           TMP: ${{ runner.temp }}
           KITE_TEST_PNPM_PROJECT: ${{ runner.temp }}/kite-pnpm-project
         run: bun test packages/agent/test/isolated/jobs/dependency-archive.test.ts
+      - name: Compare optional projected directory access inside the offline container
+        if: runner.os == 'Windows' && !cancelled() && steps.guard.outputs.ready == 'true'
+        working-directory: native/process-sandbox
+        run: |
+          if ((Test-Path "$env:SystemRoot\System32\ProjectedFSLib.dll") -and (Get-Service PrjFlt -ErrorAction SilentlyContinue).Status -eq 'Running') {
+            cargo test --locked --features native-test --test projection -- --nocapture
+          } else {
+            Write-Host 'Projected directories unavailable on this host.'
+          }
       - name: Remove the temporary Windows service
         if: always() && runner.os == 'Windows' && runner.environment == 'github-hosted' && steps.guard.outputs.owned == 'true'
         shell: pwsh

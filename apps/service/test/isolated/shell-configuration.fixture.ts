@@ -93,6 +93,7 @@ function endpoint(
   let beforeStop: ((sessionId: number) => Promise<void>) | undefined;
   const requests: Record<string, unknown>[] = [];
   const server = Bun.serve({
+    idleTimeout: 0,
     hostname: '127.0.0.1',
     port: 0,
     async fetch(request) {
