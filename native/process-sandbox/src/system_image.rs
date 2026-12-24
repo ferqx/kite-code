@@ -70,6 +70,7 @@ pub struct Completion {
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
     pub output: Option<Vec<u8>>,
+    pub inspected_entries: usize,
     pub stages: Stages,
 }
 pub fn execute(
@@ -113,7 +114,7 @@ pub fn execute(
             drop(file);
             pins.push(backend::pin(&target, false)?);
         }
-        let result = capture(
+        let mut result = capture(
             &path,
             &cwd,
             backend::Access::Private(output.map(|_| work.0.as_path())),
@@ -122,6 +123,7 @@ pub fn execute(
             cancel,
             output,
         )?;
+        result.inspected_entries = inputs.len();
         if result.code == 0 && output.is_some() {
             for item in fs::read_dir(&cwd).map_err(ioerr)? {
                 let name = item
@@ -209,6 +211,7 @@ fn capture(
         stderr,
         output,
         stages,
+        inspected_entries: 0,
     })
 }
 
@@ -264,7 +267,7 @@ pub fn execute_original(
             let mut found = system_image;
             let mut libraries = 0;
             let mut admitted = false;
-            let mut folders = std::collections::BTreeSet::new();
+            let mut inspected = 0;
             let mut parents = BTreeMap::new();
             let exe = system
                 .as_ref()
@@ -273,6 +276,9 @@ pub fn execute_original(
             for (leaf, identity) in entries {
                 if cancel.load(Ordering::Acquire) {
                     return Err("cancelled_before_spawn".into());
+                }
+                if files.len() >= 2048 {
+                    return Err("directory_limit".into());
                 }
                 let at_root = dir == Path::new(root);
                 let is_dir = leaf.is_empty() || leaf.ends_with('/');
@@ -287,12 +293,10 @@ pub fn execute_original(
                     }
                     let named = |p: &str| args.iter().any(|arg| arg == p);
                     let folder = relative.rsplit_once('/').map(|(p, _)| p);
-                    let included = folder.is_some_and(|p| folders.contains(p));
                     if !admitted
                         || (!at_root && (is_dir || folder.is_some()))
-                        || (at_root && leaf != name && !named(relative) && (is_dir || !included))
-                        || (!included && !relative_operand(relative))
-                        || (included && !component(relative.rsplit('/').next().unwrap()))
+                        || (at_root && leaf != name && !named(relative))
+                        || !relative_operand(relative)
                     {
                         return Err("invalid_entry".into());
                     }
@@ -305,9 +309,6 @@ pub fn execute_original(
                             }
                         }
                     }
-                    if is_dir {
-                        folders.insert(relative);
-                    }
                 }
                 let path = if leaf.is_empty() {
                     dir.to_owned()
@@ -315,7 +316,7 @@ pub fn execute_original(
                     dir.join(relative.replace('/', "\\"))
                 };
                 let mut pin = backend::pin(&path, is_dir)?;
-                let handle = edit_handle(&path, is_dir, identity)?;
+                let handle = edit_handle(&path, is_dir, Some(identity))?;
                 if backend::identity(&pin)? != backend::identity(&handle)? {
                     return Err("entry_changed".into());
                 }
@@ -344,11 +345,16 @@ pub fn execute_original(
                 }
                 admitted |= is_dir;
                 files.push((handle, program || library.is_some() || is_dir));
+                if !is_dir {
+                    inspected += 1;
+                } else if !leaf.is_empty() {
+                    pin_directory(&path, 0, &mut files, &mut inspected, cancel)?;
+                }
             }
             if !found || !admitted || libraries != modules.len() {
                 return Err("scope_denied".into());
             }
-            capture(
+            let mut result = capture(
                 &exe,
                 dir,
                 backend::Access::Original(
@@ -361,11 +367,84 @@ pub fn execute_original(
                 args,
                 cancel,
                 None,
-            )
+            )?;
+            result.inspected_entries = inspected;
+            Ok(result)
         },
     )
 }
-fn edit_handle(path: &Path, dir: bool, expected: &str) -> Result<File> {
+// Inspect metadata only inside an explicitly selected directory. Keep handles
+// open to prevent a renamed parent, reparse target or writable alias being used.
+fn pin_directory(
+    path: &Path,
+    depth: usize,
+    files: &mut Vec<(File, bool)>,
+    inspected: &mut usize,
+    cancel: &AtomicBool,
+) -> Result<()> {
+    if depth >= 16 {
+        return Err("directory_limit".into());
+    }
+    let mut names = Vec::new();
+    for item in fs::read_dir(path).map_err(ioerr)? {
+        if cancel.load(Ordering::Acquire) {
+            return Err("cancelled_before_spawn".into());
+        }
+        if files.len() + names.len() >= 2048 {
+            return Err("directory_limit".into());
+        }
+        let name = item
+            .map_err(ioerr)?
+            .file_name()
+            .into_string()
+            .map_err(|_| "invalid_entry")?;
+        let lower = name.to_ascii_lowercase();
+        if !component(&name)
+            || matches!(
+                lower.split('.').next().unwrap(),
+                "credentials"
+                    | "credential"
+                    | "secrets"
+                    | "secret"
+                    | "id_rsa"
+                    | "id_dsa"
+                    | "id_ecdsa"
+                    | "id_ed25519"
+            )
+            || matches!(
+                lower.rsplit('.').next().unwrap(),
+                "pem" | "key" | "p12" | "pfx" | "kdbx"
+            )
+        {
+            return Err("directory_scope_denied".into());
+        }
+        names.push(name);
+    }
+    names.sort_unstable();
+    for name in names {
+        if cancel.load(Ordering::Acquire) {
+            return Err("cancelled_before_spawn".into());
+        }
+        if files.len() >= 2048 {
+            return Err("directory_limit".into());
+        }
+        let child = path.join(name);
+        let is_dir = fs::symlink_metadata(&child).map_err(ioerr)?.is_dir();
+        let pin = backend::pin(&child, is_dir)?;
+        let handle = edit_handle(&child, is_dir, None)?;
+        if backend::identity(&pin)? != backend::identity(&handle)? {
+            return Err("entry_changed".into());
+        }
+        files.push((handle, is_dir));
+        if is_dir {
+            pin_directory(&child, depth + 1, files, inspected, cancel)?;
+        } else {
+            *inspected += 1;
+        }
+    }
+    Ok(())
+}
+fn edit_handle(path: &Path, dir: bool, expected: Option<&str>) -> Result<File> {
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::{
         Foundation::HANDLE,
@@ -380,6 +459,9 @@ fn edit_handle(path: &Path, dir: bool, expected: &str) -> Result<File> {
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0 | FILE_FLAG_BACKUP_SEMANTICS.0)
         .open(path)
         .map_err(ioerr)?;
+    let Some(expected) = expected else {
+        return Ok(file);
+    };
     let mut id = FILE_ID_INFO::default();
     unsafe {
         GetFileInformationByHandleEx(

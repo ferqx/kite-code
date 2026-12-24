@@ -132,15 +132,14 @@ function consolePlan(
       members.push(leaf);
       return true;
     }
-    function enumerate(prefix: string) {
-      const path = prefix ? join(dir.path, prefix.slice(0, -1)) : dir.path;
+    function enumerateCwd() {
+      const path = dir.path;
       const start = members.length;
       if (!lstatSync(path).isDirectory() || realpathSync.native(path) !== path) return false;
       const folder = opendirSync(path);
       try {
         for (let entry = folder.readSync(); entry; entry = folder.readSync()) {
-          if (!entry.isFile() || entry.name.startsWith('.') || !add(prefix + entry.name))
-            return false;
+          if (!entry.isFile() || entry.name.startsWith('.') || !add(entry.name)) return false;
         }
         return members.length > start;
       } finally {
@@ -163,10 +162,15 @@ function consolePlan(
         return;
       for (const leaf of files) {
         if (stat(leaf)?.isDirectory()) {
-          if (!local || !enumerate(leaf + '/')) return;
+          if (
+            !local ||
+            [name, ...files].some((f) => f.toLowerCase().startsWith(leaf.toLowerCase() + '/'))
+          )
+            return;
+          members.push(leaf + '/');
         } else if (!add(leaf)) return;
       }
-    } else if (!enumerate('')) return;
+    } else if (!enumerateCwd()) return;
     const modules: { path: string; digest: string }[] = [];
     if (rootLaunch) {
       let total = 0;
@@ -371,13 +375,10 @@ async function execute(
         const paths = [''];
         for (const leaf of plan.original.files) {
           signal.throwIfAborted();
-          const { file, parent } = await files.inspectIdentity(leaf);
+          const file = leaf.endsWith('/')
+            ? await files.inspectRootIdentity!(leaf.slice(0, -1))
+            : (await files.inspectIdentity(leaf)).file;
           if (!file) throw Error('operand_changed');
-          const folder = leaf.slice(0, leaf.lastIndexOf('/') + 1);
-          if (folder && plan.args.includes(folder.slice(0, -1)) && !paths.includes(folder)) {
-            paths.push(folder);
-            identities.push(parent.device + ':' + parent.inode);
-          }
           paths.push(leaf);
           identities.push(file.device + ':' + file.inode);
         }
@@ -439,7 +440,7 @@ async function execute(
             cleanupConfirmed: true,
             mappedBytes: size,
             mappedFiles: bytes.length,
-            inspectedEntries: plan.original?.files.length ?? plan.inputs.length,
+            inspectedEntries: result.inspectedEntries,
             elapsedMs: performance.now() - started,
             profileMs: result.profileMs,
             grantMs: result.grantMs,

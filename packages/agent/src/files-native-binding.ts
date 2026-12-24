@@ -100,6 +100,7 @@ interface Binding {
       stdout: Buffer;
       stderr: Buffer;
       output?: Buffer;
+      inspectedEntries: number;
       profileMs: number;
       grantMs: number;
       revokeMs: number;

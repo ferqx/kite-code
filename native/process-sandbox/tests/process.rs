@@ -428,35 +428,33 @@ fn original_view_serializes_grants_and_revokes_after_cancellation() {
         .unwrap()
         .write_all(b"outside")
         .unwrap();
-    let entries = ["", "reader.exe", "route", "value.txt"]
-        .into_iter()
-        .map(|name| {
-            let path = if name.is_empty() {
-                cwd.clone()
-            } else {
-                cwd.join(name)
-            };
-            let handle = checked_file(&path, name.is_empty(), u64::MAX).unwrap();
-            let mut id = FILE_ID_INFO::default();
-            unsafe {
-                GetFileInformationByHandleEx(
-                    HANDLE(handle.as_raw_handle()),
-                    FileIdInfo,
-                    std::ptr::addr_of_mut!(id).cast(),
-                    std::mem::size_of_val(&id) as u32,
-                )
-            }
-            .unwrap();
-            (
-                name.to_owned(),
-                format!(
-                    "{}:{}",
-                    id.VolumeSerialNumber,
-                    u128::from_le_bytes(id.FileId.Identifier)
-                ),
+    let entry = |name: &str| {
+        let path = if name.is_empty() {
+            cwd.clone()
+        } else {
+            cwd.join(name.trim_end_matches('/'))
+        };
+        let handle = checked_file(&path, name.is_empty() || name.ends_with('/'), u64::MAX).unwrap();
+        let mut id = FILE_ID_INFO::default();
+        unsafe {
+            GetFileInformationByHandleEx(
+                HANDLE(handle.as_raw_handle()),
+                FileIdInfo,
+                std::ptr::addr_of_mut!(id).cast(),
+                std::mem::size_of_val(&id) as u32,
             )
-        })
-        .collect::<Vec<_>>();
+        }
+        .unwrap();
+        (
+            name.to_owned(),
+            format!(
+                "{}:{}",
+                id.VolumeSerialNumber,
+                u128::from_le_bytes(id.FileId.Identifier)
+            ),
+        )
+    };
+    let entries = ["", "reader.exe", "route", "value.txt"].map(entry);
     let run = |args: &[String], stop: &AtomicBool| {
         execute_original(
             &control,
@@ -496,5 +494,34 @@ fn original_view_serializes_grants_and_revokes_after_cancellation() {
     });
     assert_eq!(fs::read_dir(&control).unwrap().count(), 0);
     private_dir::verify(&checked_file(&cwd, true, 0).unwrap(), true).unwrap();
+    let tree = cwd.join("resources");
+    private_dir::create(&tree).unwrap();
+    let child = tree.join("nested");
+    private_dir::create(&child).unwrap();
+    let selection = ["", "reader.exe", "resources/"].map(entry);
+    let probe = || {
+        execute_original(
+            &control,
+            cwd.to_str().unwrap(),
+            cwd.to_str().unwrap(),
+            "reader.exe",
+            &digest,
+            &["resources".into()],
+            &selection,
+            false,
+            &[],
+            &AtomicBool::new(false),
+        )
+    };
+    let secret = child.join(".env");
+    drop(private_dir::new_file(&secret).unwrap());
+    assert_eq!(probe().err().as_deref(), Some("directory_scope_denied"));
+    fs::remove_file(secret).unwrap();
+    let alias = child.join("alias");
+    fs::hard_link(root.join("outside-view"), &alias).unwrap();
+    assert_eq!(probe().err().as_deref(), Some("project_store_invalid"));
+    fs::remove_file(alias).unwrap();
+    assert_eq!(fs::read_dir(&control).unwrap().count(), 0);
+    private_dir::verify(&checked_file(&child, true, 0).unwrap(), true).unwrap();
     fs::remove_dir_all(parent).unwrap();
 }

@@ -179,6 +179,7 @@ impl<'a> ReadLease<'a> {
         control: &std::path::Path,
         directory: &str,
         traverse_root: bool,
+        cancel: &std::sync::atomic::AtomicBool,
     ) -> Result<Self, String> {
         use std::io::{Read, Write};
         use windows::Win32::Storage::FileSystem::{
@@ -203,7 +204,7 @@ impl<'a> ReadLease<'a> {
         }
         if journal.try_exists().map_err(|_| ERROR)? {
             let mut bytes = Vec::new();
-            crate::resource_handle::checked_file(&journal, false, 16384)?
+            crate::resource_handle::checked_file(&journal, false, 256 * 1024)?
                 .read_to_end(&mut bytes)
                 .map_err(|_| ERROR)?;
             let (prior, expected): (String, Vec<(u64, [u8; 16])>) =
@@ -235,6 +236,9 @@ impl<'a> ReadLease<'a> {
             journal: Some(journal),
         };
         for (index, (file, executable)) in files.iter().enumerate() {
+            if cancel.load(std::sync::atomic::Ordering::Acquire) {
+                return Err("cancelled_before_spawn".into());
+            }
             if present(file, profile)? {
                 return Err(ERROR.into());
             }
@@ -303,13 +307,15 @@ mod tests {
             File::options().access_mode(0x60080).open(&target).unwrap(),
             false,
         )];
-        let first = ReadLease::create(&old, &files, &name, &root, "same", false).unwrap();
+        let active = std::sync::atomic::AtomicBool::new(false);
+        let first = ReadLease::create(&old, &files, &name, &root, "same", false, &active).unwrap();
         assert!(present(&files[0].0, &old).unwrap());
         std::mem::forget(first);
         let (name2, new) = fresh();
-        assert!(ReadLease::create(&new, &[], &name2, &root, "same", false).is_err());
+        assert!(ReadLease::create(&new, &[], &name2, &root, "same", false, &active).is_err());
         assert!(present(&files[0].0, &old).unwrap());
-        let mut next = ReadLease::create(&new, &files, &name2, &root, "same", false).unwrap();
+        let mut next =
+            ReadLease::create(&new, &files, &name2, &root, "same", false, &active).unwrap();
         assert!(!present(&files[0].0, &old).unwrap());
         assert!(present(&files[0].0, &new).unwrap());
         next.finish().unwrap();

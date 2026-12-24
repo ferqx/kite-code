@@ -119,6 +119,7 @@ pub(super) fn launch(
                 control,
                 path(cwd)?,
                 root,
+                req.cancel,
             )?)
         }
     }

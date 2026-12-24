@@ -689,3 +689,5 @@ e2396e5e8 两代 Server 功能诊断通过，正式资格仍为 default_effectfu
 两代 Windows Server 功能诊断通过，正式资格仍未通过。四组共 24 次目标控制台 Job 成功且确认回收，额外审批为 0，保留每组 6 次预期权限交互。16 次原目录执行映射输入为 0 字节，4 次归档创建各映射 22 字节，主机名查询无输入。本机 macOS 同提交 30 + 180 项和 5 项 Rust 测试通过。真实模型复用 e2396e5e8 的本机证据，后续只改 Windows 执行路径及其类型、测试和文档。
 
 同提交 [macOS 15 作业](https://github.com/ferqx/kite-code/actions/runs/51440883614/job/158978036000)第二次重试获得 Runner。原路径在 1025 个资源中选择 2 个，耗时 306 毫秒。三平台 functional diagnosticPassed 均为 true，唯一失败步骤均为正式资格 default_effectful_platform_not_qualified。本次没有变更本机或 Runner 的防火墙、账户或回环豁免。
+
+显式目录阶段沿用 [Codex 的工作区根能力](https://github.com/openai/codex/blob/main/codex-rs/windows-sandbox-rs/src/spawn_prep.rs)和 [Anthropic 的宿主代理边界](https://github.com/anthropic-experimental/sandbox-runtime/blob/main/src/sandbox/sandbox-manager.ts)。在默认 Shell 选择读取目录时只向原生执行层传目录身份。由 Rust 在后台固定目录下的现有资源，程序自行选择未列在参数中的嵌套依赖。保留敏感项、链接、所有者和撤权检查，不通过继承授权未来新增对象。分别记录核验条目与正文复制，核对取消和回收。目录元数据仍需遍历，不能承诺常数成本。系统网络规则与用户机器隔离，现有应用不自动修改防火墙。

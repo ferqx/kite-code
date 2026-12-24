@@ -286,8 +286,14 @@ for (const backend of ['powershell', 'git-bash'] as const) {
         createPrivateText(join(nested, 'existing.txt'), 'existing');
         for (let n = 0; n < 256; n++) createPrivateText(join(nested, 'sibling-' + n), 'unselected');
 
-        createPrivateText(join(data, 'route'), '运行时 data.txt');
-        createPrivateText(join(data, '运行时 data.txt'), 'selected');
+        const family = join(data, 'shared');
+        const version = join(family, 'v1');
+        privateDirectory(family);
+        privateDirectory(version);
+        const selected = 'shared/v1/运行时 data.txt';
+        createPrivateText(join(data, 'route'), selected);
+        for (let n = 0; n < 144; n++) createPrivateText(join(version, 'data-' + n), 'unused');
+        createPrivateText(join(data, selected), 'selected');
         const library = join(bin, 'selected.dll');
         createPrivateText(
           library,
@@ -653,7 +659,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
             details: {
               mappedFiles: 0,
               mappedBytes: 0,
-              inspectedEntries: 5,
+              inspectedEntries: 149,
               cleanupConfirmed: true,
             },
           });
@@ -667,12 +673,15 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               .join('')
               .trim(),
           ).toBe(workspace + '|existing|selected');
-          expect(readFileSync(join(data, 'route'), 'utf8')).toBe('运行时 data.txt');
+          expect(readFileSync(join(data, 'route'), 'utf8')).toBe(selected);
           expect(existsSync(join(workspace, 'unexpected'))).toBeFalse();
           const security = defaultWindowsPathSecurity()!;
           expect(beforeWorker).toBeDefined();
           expect(afterWorker).toBe(beforeWorker);
           security.verifyDirectory(data);
+          security.verifyDirectory(family);
+          security.verifyDirectory(version);
+          security.verifyFile(join(version, 'data-111'));
           security.verifyFile(join(bin, 'worker.exe'));
           security.verifyFile(library);
           security.verifyDirectory(bin);
@@ -700,7 +709,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           security.verifyDirectory(nested);
           security.verifyFile(join(nested, 'existing.txt'));
           security.verifyFile(join(data, 'route'));
-          security.verifyFile(join(data, '运行时 data.txt'));
+          security.verifyFile(join(data, selected));
           expect(jobs[reads.length + 2]!.reference).toMatchObject({
             executor: 'offline_console',
             inputs: 1,
