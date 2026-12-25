@@ -1817,7 +1817,7 @@ export function actionContext(
         return { commandId: command.id, status: command.status, receipt: command.receipt };
       },
       readOutput: async (ref, options = {}) => (await readOutput(ref, options)).page,
-      waitForOutput: async (ref, { timeoutMs, ...options }) => {
+      waitForOutput: async (ref, { timeoutMs, listening, ...options }) => {
         const shellRead = extension.id === 'builtin.shell' && definition.id === 'shell.read';
         if (
           timeoutMs === undefined
@@ -1843,7 +1843,21 @@ export function actionContext(
           if (access?.service || access?.network === 'preview') {
             if (options.afterSeq !== '0' && timeoutMs === undefined) return snapshot;
           } else {
-            await observeShell(waitAny, ref, signal, timeoutMs, deadline);
+            const parent =
+              listening && job?.parentExecutionId
+                ? await this.options.store.getExecution(job.parentExecutionId)
+                : null;
+            const background =
+              (parent?.input as { background?: boolean } | null)?.background === true;
+            await observeShell(
+              waitAny,
+              ref,
+              signal,
+              timeoutMs,
+              deadline,
+              background ? listening : undefined,
+            );
+            signal.throwIfAborted();
             return readOutput(ref, options);
           }
         }

@@ -469,7 +469,12 @@ export interface Operations {
   /** Observe persisted output without taking ownership. Only builtin Shell reads may omit the timeout. */
   waitForOutput?(
     ref: OperationRef,
-    options: { afterSeq: string; limit: number; timeoutMs?: number },
+    options: {
+      afterSeq: string;
+      limit: number;
+      timeoutMs?: number;
+      listening?: () => Promise<boolean>;
+    },
   ): Promise<{ execution: PublicExecution; page: ExecutionOutputPage }>;
   waitAny(
     refs: readonly OperationRef[],

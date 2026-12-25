@@ -182,7 +182,7 @@ function provider(shellCommand: (label: string) => string, slots: number) {
         const calls = [
           {
             name: 'exec_command',
-            args: { cmd: shellCommand(label), background: true, wait_ms: 0 },
+            args: { cmd: shellCommand(label), background: true },
           },
           ...(!isChild
             ? Array.from({ length: 3 }, (_, i) => ({
@@ -318,21 +318,25 @@ for (const slots of [4, 16])
       writeFileSync(
         join(profile.profilePath, 'config.jsonc'),
         JSON.stringify({
-          modelId: 'mixed-parent',
-          models: ['mixed-parent', 'mixed-child'].map((id) => ({
-            id,
-            provider: 'compatible',
-            model: id,
-            baseURL: source.baseURL,
-            // This finite load provider routes by original task markers; compression has its own fixtures.
-            modelCapabilities: { contextWindowTokens: 1_000_000 },
-          })),
-          tools: ['task.spawn', 'shell.execute', 'shell.read', 'shell.wait', 'shell.stop'].map(
-            (id) => ({
-              id,
-              definitionVersion: '1',
-            }),
-          ),
+          providers: {
+            mixed: {
+              type: 'openai-compatible',
+              baseURL: source.baseURL,
+              models: Object.fromEntries(
+                ['mixed-parent', 'mixed-child'].map((id) => [
+                  id,
+                  { contextWindowTokens: 1_000_000 },
+                ]),
+              ),
+            },
+          },
+          agent: {
+            model: 'mixed:mixed-parent',
+            tools: {
+              mode: 'selected',
+              include: ['task.spawn', 'shell.execute', 'shell.read', 'shell.stop'],
+            },
+          },
         }),
       );
       let host: Awaited<ReturnType<typeof launchPairedService>> | undefined;
@@ -769,7 +773,12 @@ for (const slots of [4, 16])
             views.every((view) => view.runs.every((run) => !run.isActive)) &&
             views
               .flatMap((view) => view.executions)
-              .filter((row) => row.kind === 'model')
+              .filter(
+                (row) =>
+                  row.kind === 'model' ||
+                  row.definitionId === 'builtin.files/collect-outputs' ||
+                  row.definitionId === 'builtin.files/collect',
+              )
               .every((row) =>
                 ['succeeded', 'cancelled', 'failed', 'outcome_unknown'].includes(row.status),
               ) &&
@@ -787,6 +796,13 @@ for (const slots of [4, 16])
             ),
           ),
         ).toBe(true);
+        for (const item of terminalViews.flatMap((view) => view.executions)) {
+          if (
+            item.definitionId === 'builtin.files/collect-outputs' ||
+            item.definitionId === 'builtin.files/collect'
+          )
+            expect(['succeeded', 'cancelled']).toContain(item.status);
+        }
         const terminalModels = terminalViews
           .flatMap((view) => view.executions)
           .filter((execution) => execution.kind === 'model');

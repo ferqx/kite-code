@@ -30,6 +30,8 @@ bun test --parallel=1 --max-concurrency=1 packages/agent/test/isolated/jobs/conf
 
 [受管预览](../apps/service/test/isolated/shell-configuration.test.ts)验证首次续读交付已绑定地址，再次默认续读不重复输出也不等服务退出。[等待期限](../packages/agent/test/isolated/tools/shell/foreground.test.ts)用模拟时钟覆盖一小时及最后不足 30 秒的剩余期限。
 
+[静默服务恢复](../apps/service/test/isolated/shell-recovery.test.ts)覆盖首次监听被拒后在原任务内单次补权，未打印地址时仍能发现监听并停止。进程归属分别由 [macOS 进程组](../packages/agent/test/isolated/jobs/macos-host-shell.test.ts)和 [Windows Job](../packages/agent/test/isolated/jobs/execution-runtime.test.ts)验证。[混合负载](../apps/service/test/isolated/multi-session-shell-load.test.ts)同时检查父子会话输出收集和进程结算。
+
 ## 行为变更与现有测试
 
 Worker 故障回归覆盖 [Run 退出取消及结算](../packages/agent/test/isolated/execution/run-loop-thread.test.ts)、[SQLite 读 Worker 重建](../packages/agent/test/isolated/storage/worker-exit.test.ts)、[渲染任务撤销](../apps/desktop/test/native-read-worker.test.ts)和[已核实全文交付](../apps/desktop/test/native-model-output.test.ts)。读窗口出处、旧历史和增量续接继续由[真实 HTTP／SQLite 回归](../apps/desktop/test/isolated/native-history-incremental-http.test.ts)核对。

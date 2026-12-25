@@ -291,6 +291,7 @@ function numericShellResult(
     terminal: details.terminal,
     has_more: details.has_more,
     output: details.output,
+    ...(Array.isArray(details.listeners) ? { listeners: details.listeners } : {}),
     ...(typeof details.exit_code === 'number' ? { exit_code: details.exit_code } : {}),
     ...(typeof details.error_code === 'string' ? { error_code: details.error_code } : {}),
   };
@@ -300,6 +301,31 @@ function numericShellResult(
 
 export function verifiedNumericShellResult(input: ShellResultInput) {
   return numericShellResult(input, identifiedShellResult(input));
+}
+
+// Compress only adjacent complete lines in the model copy. Counts include
+// the retained line. The original receipt and cursor remain byte-exact.
+function repeatedLines(text: string) {
+  if (text.length < 256) return;
+  const lines = text.split('\n');
+  const kept: string[] = [];
+  const counts: { line: number; total: number }[] = [];
+  for (let i = 0; i < lines.length - 1; ) {
+    const line = lines[i]!;
+    let next = i + 1;
+    while (next < lines.length - 1 && lines[next] === line) next++;
+    const total = next - i;
+    if (total >= 3 && (total - 1) * (line.length + 1) >= 128) {
+      kept.push(line);
+      counts.push({ line: kept.length, total });
+    } else {
+      for (let j = i; j < next; j++) kept.push(line);
+    }
+    i = next;
+  }
+  if (!counts.length) return;
+  kept.push(lines.at(-1)!);
+  return { output: kept.join('\n'), repeated_output_lines: counts };
 }
 
 /** Model presentation only. Callers must verify the frozen builtin registration.
@@ -332,10 +358,22 @@ export function formatShellResult(
       guidance =
         (recovery ? recovery + ' ' : '') +
         'The command succeeded and all retained output has been delivered. Continue without polling this session.';
-    else if (!starting && details.status === 'running' && !details.has_more && !details.output)
+    else if (
+      !starting &&
+      details.status === 'running' &&
+      !details.listeners &&
+      !details.has_more &&
+      !details.output
+    )
       guidance =
         'No new output was available at this poll and the command was still running. Use any readiness information already returned to continue. Poll again when you need newer output or the exit status.';
-    return guidance ? canonicalJson({ ...receipt, guidance }) : undefined;
+    const compact =
+      receipt.terminal && !receipt.has_more && !details.truncated
+        ? repeatedLines(receipt.output)
+        : undefined;
+    return guidance || compact
+      ? canonicalJson({ ...receipt, ...compact, ...(guidance ? { guidance } : {}) })
+      : undefined;
   }
   const savedPreview = details.outputFormat === 'model-preview';
   if (savedPreview) {

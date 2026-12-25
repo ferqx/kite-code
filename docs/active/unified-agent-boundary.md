@@ -755,7 +755,7 @@ Native首次页面授权候选在原browser.open Tool内先取得既有持久Que
 
 ## Trajectory 与 Trace 独立消费者边界
 
-Shell 启动由宿主按前后台用途等待，默认续读由 Execution Runtime 在原 Job 上持续等待，受管服务就绪可返回。补充输入可中断等待，显式等待到期不停止命令。内部等待分段、普通进度和模型预算内的存储分页都不单独触发模型请求。普通 Shell 的 1 MiB 输出保留预算覆盖原 Job 的头尾及省略区间。Store 沿原输出事件顺序发布稳定前缀，原终态前追加省略记录和保留的尾部，公开游标继续读取已发布记录。模型输出预算应用于 `exec_command` 和 `poll_command` 保存并发送给模型的同一输出段。桌面工具卡复用该段，旧回执走原预算投影。Main 在原工具消息核验时准备延迟 Shell 输出，桌面展开直接呈现。完整读取游标仍绑定原 Job 的有界输出记录。采集和呈现的当前合同归 [Jobs owner](../../packages/agent/src/jobs/README.md) 与 [Shell tools](../../packages/agent/src/tools/shell.README.md)。
+Shell 启动由宿主按前后台用途等待，默认续读由 Execution Runtime 在原 Job 上持续等待，受管服务就绪或确认自定义后台进程监听时可返回。监听事实不授予访问权限。补充输入可中断等待，显式等待到期不停止命令。内部等待分段、普通进度和模型预算内的存储分页都不单独触发模型请求。普通 Shell 的 1 MiB 输出保留预算覆盖原 Job 的头尾及省略区间。Store 沿原输出事件顺序发布稳定前缀，原终态前追加省略记录和保留的尾部，公开游标继续读取已发布记录。模型输出预算应用于 `exec_command` 和 `poll_command` 保存并发送给模型的同一输出段。桌面工具卡复用该段，模型副本可将已完成且无剩余页的连续相同行折叠为一行和出现总数。旧回执走原预算投影。Main 在原工具消息核验时准备延迟 Shell 输出，桌面展开直接呈现。完整读取游标仍绑定原 Job 的有界输出记录。采集和呈现的当前合同归 [Jobs owner](../../packages/agent/src/jobs/README.md) 与 [Shell tools](../../packages/agent/src/tools/shell.README.md)。
 
 [Trajectory](../../packages/trajectory/README.md)与[Trace SDK](../../packages/trace-extension-sdk/README.md)是明确新增的两个 workspace，根清单共十包。纯协议保存闭合事件／Evidence／完整性、固定上界分页、原来源身份和确定性投影；SDK公共入口只承担有限消费、broker context与明确ACK／reject，不提供通用CAS／outbox。纯入口不导入Agent、SQLite、Provider、React、Electron或宿主网络／文件I/O；SDK本地打包叶与guest入口分别检查。
 

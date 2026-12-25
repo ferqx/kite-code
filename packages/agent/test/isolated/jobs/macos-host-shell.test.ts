@@ -1161,6 +1161,10 @@ macTest(
         expect(sockets).toEqual([
           { address: '127.0.0.1', port: Number(port[1]), pid: expect.any(Number) },
         ]);
+        expect(await runtime.listening('other', context.executionId)).toBeUndefined();
+        expect(await runtime.listening(context.sessionId, context.executionId)).toEqual([
+          { address: '127.0.0.1', port: Number(port[1]) },
+        ]);
         found = true;
         await runtime.cancel(handle);
       }
@@ -1169,6 +1173,7 @@ macTest(
       await runtime.dispose(handle);
     }
     await expect(runtime.listeners(handle)).rejects.toThrow('invalid_execution_handle');
+    expect(await runtime.listening(context.sessionId, context.executionId)).toBeUndefined();
   },
   25000,
 );

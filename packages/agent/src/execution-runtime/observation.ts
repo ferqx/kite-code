@@ -11,11 +11,13 @@ export async function observeShell(
   signal: AbortSignal,
   budgetMs = Infinity,
   deadlineAt = Infinity,
+  listening?: () => Promise<boolean>,
 ) {
+  let interval = listening ? 1000 : observationSliceMs;
   for (;;) {
     signal.throwIfAborted();
     const start = Date.now();
-    const timeoutMs = Math.max(0, Math.min(budgetMs, observationSliceMs, deadlineAt - start));
+    const timeoutMs = Math.max(0, Math.min(budgetMs, interval, deadlineAt - start));
     const { reason, executions } = await wait([ref], { timeoutMs, signal });
     signal.throwIfAborted();
     const execution = executions[0];
@@ -26,5 +28,9 @@ export async function observeShell(
     const now = Date.now();
     if (reason !== 'timeout' || budgetMs <= 0 || now >= deadlineAt || now - start < timeoutMs)
       return execution;
+    if (listening) {
+      if (await listening()) return execution;
+      interval = Math.min(interval * 2, observationSliceMs);
+    }
   }
 }

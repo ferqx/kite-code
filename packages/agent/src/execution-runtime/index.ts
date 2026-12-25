@@ -49,7 +49,7 @@ export class ExecutionRuntime {
     JobHandle,
     { plan: ExecutionPlan; grant: RecoveryGrant }
   >();
-  private readonly running = new Map<string, Set<string>>();
+  private readonly running = new Map<string, Map<string, JobHandle | undefined>>();
   private readonly onDispose?: (handle: JobHandle) => void;
   readonly capabilities: RuntimeCapabilities;
   constructor(capabilities: RuntimeCapabilities, onDispose?: (handle: JobHandle) => void) {
@@ -95,7 +95,7 @@ export class ExecutionRuntime {
     const { context, launch } = plan;
     const { sessionId, executionId, signal } = context;
     if (signal.aborted) throw new JobStartError(undefined, 'shell_start_cancelled');
-    const existing = this.running.get(sessionId) ?? new Set<string>();
+    const existing = this.running.get(sessionId) ?? new Map<string, JobHandle | undefined>();
     if (existing.has(executionId)) throw new JobStartError(undefined, 'execution_already_running');
     if (launch.kind === 'recovery') {
       const prior = this.recoverable.get(launch.original);
@@ -110,7 +110,7 @@ export class ExecutionRuntime {
         throw new JobStartError(undefined, 'shell_recovery_unavailable');
       this.recoverable.delete(launch.original);
     }
-    existing.add(executionId);
+    existing.set(executionId, undefined);
     this.running.set(sessionId, existing);
     let backend: JobDefinition | undefined;
     try {
@@ -128,6 +128,7 @@ export class ExecutionRuntime {
         backend = owners.get(handle);
         if (!backend) throw Error('missing_execution_owner');
       }
+      existing.set(executionId, handle);
       this.active.set(handle, { plan, backend });
       return handle;
     } catch (error) {
@@ -146,6 +147,21 @@ export class ExecutionRuntime {
     const attempt = this.active.get(handle);
     if (!attempt) throw Error('invalid_execution_handle');
     return attempt;
+  }
+  async listening(sessionId: string, executionId: string) {
+    const handle = this.running.get(sessionId)?.get(executionId);
+    if (!handle) return;
+    const { launch } = this.attempt(handle).plan;
+    if (launch.kind !== 'shell' && launch.kind !== 'recovery') return;
+    if (
+      process.platform === 'darwin' &&
+      (launch.kind === 'recovery'
+        ? !['local_ip', 'internet'].includes(launch.grant.network)
+        : launch.scope.network === 'none')
+    )
+      return;
+    const sockets = await this.listeners(handle);
+    return sockets?.slice(0, 16).map(({ address, port }) => ({ address, port }));
   }
   async listeners(handle: JobHandle) {
     const attempt = this.attempt(handle);

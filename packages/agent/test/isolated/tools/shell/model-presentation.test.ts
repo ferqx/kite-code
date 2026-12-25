@@ -118,6 +118,28 @@ function lifecycle(
   return f;
 }
 
+test('repeated complete lines compact only in the verified model copy', () => {
+  const f = fixture('succeeded');
+  f.starter.result = { ...f.result, details: { session_id: 3, ref: f.ref } };
+  const line = 'building 🪁\r\n';
+  const output = 'start\n' + line.repeat(300) + 'done\n' + line.trimEnd();
+  const receipt = { session_id: 3, status: 'succeeded', terminal: true, has_more: false, output };
+  f.result = {
+    outcome: 'succeeded',
+    content: canonicalJson(receipt),
+    details: { ...receipt, ref: f.ref, execution: f.observed },
+  };
+  f.execution = record('numeric-poll', {
+    definitionId: 'shell.read',
+    input: { shellId: 3 },
+    result: f.result,
+  });
+  const model = JSON.parse(formatShellResult(f)!);
+  expect(model.output).toBe('start\n' + line + 'done\n' + line.trimEnd());
+  expect(model.repeated_output_lines).toEqual([{ line: 2, total: 300 }]);
+  expect(JSON.parse(String(f.result.content))).toEqual(receipt);
+});
+
 test('the numeric poll presents actual Windows scope only for the verified original Job', () => {
   const f = fixture('failed');
   f.operation.reference = {

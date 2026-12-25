@@ -28,6 +28,10 @@ import { retainShellOutput } from './shell-output';
 
 export interface ShellToolsOptions {
   readonly job: JobDefinition;
+  readonly listening?: (
+    sessionId: string,
+    executionId: string,
+  ) => Promise<{ address: string; port: number }[] | undefined>;
   /** Only trusted scope-aware host assembly registers this optional request. */
   readonly permissionsSchema?: Json;
   readonly computer?: ToolDefinition;
@@ -170,7 +174,10 @@ async function sessionOutput(
     ref: OperationRef;
     sessionId: number;
     args: Record<string, Json>;
-  } & ({ starter: PublicExecution } | { waitMs: number | undefined }),
+  } & (
+    | { starter: PublicExecution }
+    | { waitMs: number | undefined; listening?: ShellToolsOptions['listening'] }
+  ),
 ): Promise<ToolResult> {
   const { context, ref, sessionId, args: parameters } = input;
   let afterSeq = '0';
@@ -192,6 +199,7 @@ async function sessionOutput(
       backlog = priorDetails(prior)?.has_more === true;
     }
   }
+  let listeners: { address: string; port: number }[] | undefined;
   const outputStart = { afterSeq, offset };
   const pageOptions = { afterSeq, limit: 200 };
   const { execution, page } =
@@ -199,6 +207,12 @@ async function sessionOutput(
       ? await context.operations.waitForOutput(ref, {
           ...pageOptions,
           timeoutMs: backlog ? 0 : input.waitMs,
+          listening:
+            input.listening &&
+            (async () => {
+              listeners = await input.listening!(ref.sessionId, ref.executionId!);
+              return !!listeners?.length;
+            }),
         })
       : {
           execution:
@@ -275,6 +289,7 @@ async function sessionOutput(
     terminal,
     has_more: hasMore,
     output: output.join(''),
+    ...(!terminal && listeners?.length ? { listeners } : {}),
     ...(terminal && typeof exitCode === 'number' ? { exit_code: exitCode } : {}),
     ...(terminal && typeof failure === 'string' && /^[a-z][a-z0-9_]{1,127}$/.test(failure)
       ? { error_code: failure }
@@ -644,7 +659,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
         },
         version: '1',
         description:
-          'Wait for the original command to finish or a managed service to publish its address. Pass only session_id when waiting for a result, even for very long tasks. The runtime waits through progress without repeated calls. Set wait_ms only for a deliberate time limit (0 for an immediate snapshot). Unread pages return immediately. Use has_more to drain output and terminal to check completion. Reuse a service address already returned.',
+          'Wait for the original command to finish or a managed service to publish its address. Pass only session_id when waiting for a result, even for very long tasks. The runtime waits through progress without repeated calls. Set wait_ms only for a deliberate time limit (0 for an immediate snapshot). Unread pages return immediately. Use has_more to drain output and terminal to check completion. Reuse a service address already returned. Background commands can also return listeners when a TCP socket is bound. Verify application readiness separately.',
         inputSchema: object(
           {
             shellId: { anyOf: [idSchema, sessionIdSchema] },
@@ -672,6 +687,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
               context,
               ref,
               sessionId: shellId,
+              listening: options.listening,
               waitMs:
                 typeof inputArgs.yield_time_ms === 'number' ? inputArgs.yield_time_ms : undefined,
               args: inputArgs,

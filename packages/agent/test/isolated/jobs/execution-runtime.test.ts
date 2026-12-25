@@ -160,7 +160,14 @@ test.skipIf(process.platform !== 'win32')(
       env: { SystemRoot: process.env.SystemRoot! },
       stdin: 'pipe',
     });
-    const handle = { reference: null };
+    const runtime = new ExecutionRuntime(detectCapabilities({ platform: 'win32' }));
+    const handle = await runtime.start(
+      plan('windows', 'bound', {
+        async start() {
+          return { reference: null };
+        },
+      }),
+    );
     const out: string[] = [];
     const stdout = (async () => {
       for await (const chunk of child.stdout) out.push(Buffer.from(chunk).toString());
@@ -181,11 +188,18 @@ test.skipIf(process.platform !== 'win32')(
         port,
       });
       expect(windowsListeners({ ...handle })).toBeUndefined();
+      expect(await runtime.listening('other', 'bound')).toBeUndefined();
+      expect(await runtime.listening('windows', 'bound')).toContainEqual({
+        address: '127.0.0.1',
+        port,
+      });
       await child.endStdin();
       expect(await child.exited).toBe(0);
     } finally {
       await child.stop({ graceMs: 0 });
       await child.close();
+      await runtime.dispose(handle);
+      expect(await runtime.listening('windows', 'bound')).toBeUndefined();
       await Promise.all([stdout, stderr]);
     }
   },

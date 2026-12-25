@@ -688,6 +688,7 @@ export async function createShellConfiguration(input: {
     const job = await makeJob();
     const services = { endpoints, resolveInput: input.resolveInput };
     const extension = createShellExtension({
+      listening: (sessionId, executionId) => runtime.listening(sessionId, executionId),
       ...(selected.includes('computer.execute') && host?.desktopCli && input.computerExecutor
         ? windows && host.desktopCliDigest && guiAllowed
           ? {

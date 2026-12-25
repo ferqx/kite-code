@@ -12,6 +12,8 @@ Auto 优先匹配可核实的工作区查询，macOS 的受支持离线脚本和
 
 当前模型历史中已有经核验的成功启动回执，且整数会话已结束、输出已读完时，省略同一 Job 的自动完成通知。显式引用、未读完的输出和缺少原回执的完成通知仍保留。原执行记录不变。
 
+[模型呈现](../shell-result-presentation.ts)只在核实原数字回执、任务结束且无截断或后续分页时折叠长段连续相同的完整行。`repeated_output_lines` 记录折叠后从 1 开始的行号和包含保留行在内的总次数。换行格式、最后的未完成行、原始存储和续读游标不变。
+
 新模型不填写 `key` 或 `cancellation`。内部 key 从已持久化的 Tool execution ID 无损派生为 `sh_` 短句柄，当前 UUID 对应26字符，不建别名表或旧摘要读取分支；同一逻辑 Tool 重入仍走原 `operations.ensure`，新 Tool 即使命令相同也有独立 Job。旧接口返回的 `shell_id` 用于原操作的读取、等待和停止；`execution_id` 是原启动 Tool 的执行记录 ID，用于查询执行证据或引用计划进度，后台受理不因此证明执行成功。当前模型续读已受理命令时使用同一 `session_id` 调用 `poll_command`；即使首次选择后台不符合任务要求，也不能为了改成前台再执行原命令。整数会话通过 `session_id` 关联续读和原 Job。旧句柄的 read/wait/stop 回执仍显示原启动 Tool 的 `execution_id`。模型呈现先核原 owner、引用和身份，不改写 stdout／stderr。结果未知时先核原执行，不能通过新调用找回结果。普通模型前后台均使用 attached 取消关系，原父 Command 取消传播保持。旧 `shell.launch` 内部注册、显式 key、nested permissions、timeoutMs 和 detached 契约保留，新模型目录隐藏这些旧参数；历史模型参数的投影使用原封存 descriptor，不按今日目录重写。恢复仍核原配置与执行来源，不为兼容重新派发未知效果。
 
 `workdir` 只改变本次命令的真实工作目录，省略使用固定 Session cwd。相对值以该 cwd 解析；目录必须真实存在。派发前无法确认工作目录可用时，模型收到检查路径、目录类型和可访问性的说明，只有目标确实是会话默认目录时才可省略 `workdir`。本次命令未启动，宿主不会替换目录重试。[服务回归](../../../../apps/service/test/isolated/shell-configuration.permissions.cases.ts)核对原拒因、零派发和下一模型反馈。风险材料、目录身份、命令语义指纹、父 Tool→Job 证明及最终原生执行均绑定该目录；后续调用和 Files 路径不会因此改变。每个动态目录 Job 的 handle 仍交回创建它的原执行器观察、停止和释放。 会话命令 grant 绑定解析后的目录路径与设备/inode 身份；Tool→Job 父授权继承还比较包含目录身份的语义 review key；Job 启动前将当前身份对应的命令摘要与最终 Store 授权快照逐叶核对，已变化则拒绝启动。此核对不持有 OS 目录句柄，不保证最后一次核对到原生进程打开 cwd 之间的原子性。
@@ -38,7 +40,7 @@ Windows 工具说明要求在同一个 Shell 中解析路径并执行删除或�
 
 `shell_read({shell_id,cursor?,limit?})` 的 cursor 绑定原 Job 和流位置；`caught_up` 只表示读到当前水位，`terminal` 才表示原执行终态，暂时无输出不表示完成。`shell_stop({shell_id})` 由宿主按原取消 Tool 稳定派生 command 身份，结果同时保原启动 `execution_id` 和独立 `cancellation_execution_id`；请求取消不冒充进程已停止，也不重放命令。`shell_wait({shell_id,wait_ms?})` 仅观察，期限到达不取消业务。
 
-[模型目录](shell.ts)的 `poll_command` 从已交付回执取得 `{afterSeq, offset}`。省略 `wait_ms` 时由[执行运行时](../execution-runtime/observation.ts)持续等待，显式设置时只等指定的 0 至 30000 毫秒。零等待或前页已有 `has_more:true` 时立即读取。[扩展宿主](../extensions/host/action.ts)按原 Job 等待终态，期间合并普通输出。同一回执可按初始输出水位跨存储页读取，保留模型预算和字符偏移。受管预览首次发布地址时返回，已交付地址后的默认续读直接读取快照。补充输入和 Run 期限可结束等待，取消信号中断观察。事件只用于唤醒，实际状态与输出从 Store 重读。`has_more` 标记当前水位还有未交付内容，`terminal` 标记原 Job 结算。历史字符串续读沿其原分页契约，停止请求继续由 `terminate_session` 和准确的停止证明负责。 内置只读续读已派发后若被原 Tool/Run 的持久取消打断，只结算该次观察为取消，不推进已交付游标，不把观察取消当作原命令已停止。同名替代定义、其他错误和可能产生未知副作用的执行不适用。
+[模型目录](shell.ts)的 `poll_command` 从已交付回执取得 `{afterSeq, offset}`。省略 `wait_ms` 时由[执行运行时](../execution-runtime/observation.ts)持续等待，显式设置时只等指定的 0 至 30000 毫秒。零等待或前页已有 `has_more:true` 时立即读取。[扩展宿主](../extensions/host/action.ts)按原 Job 等待终态，期间合并普通输出。同一回执可按初始输出水位跨存储页读取，保留模型预算和字符偏移。受管预览首次发布地址时返回，已交付地址后的默认续读直接读取快照。普通后台进程等待期间查到属于该 Job 的 TCP 监听时，返回 `listeners` 中的地址和端口，终态仍以 `terminal` 为准。补充输入和 Run 期限可结束等待，取消信号中断观察。事件只用于唤醒，实际状态与输出从 Store 重读。`has_more` 标记当前水位还有未交付内容，`terminal` 标记原 Job 结算。历史字符串续读沿其原分页契约，停止请求继续由 `terminate_session` 和准确的停止证明负责。 内置只读续读已派发后若被原 Tool/Run 的持久取消打断，只结算该次观察为取消，不推进已交付游标，不把观察取消当作原命令已停止。同名替代定义、其他错误和可能产生未知副作用的执行不适用。
 
 首次回执若已核实成功且全部保留输出已经返回，[模型呈现](../shell-result-presentation.ts)在 JSON 回执副本中明确提示继续任务。数字续读返回空页且原观察为运行中时，提示复用已经返回的就绪信息。数字续读在呈现前核对原启动回执的会话号与 Job 引用。已派发的 Windows Job 确认失败时，模型反馈使用原引用中的实际文件和网络范围。受限工作区的扩权提示以原进程清理已确认、诊断支持以及检查已保存效果为前提。持久回执保存原输出、退出码、状态和续读位置。 [当前入口回归](../../test/isolated/tools/shell/unified-entry.test.ts) · [模型结果回归](../../test/isolated/tools/shell/model-presentation.test.ts)
 

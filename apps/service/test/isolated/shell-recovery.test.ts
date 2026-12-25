@@ -584,3 +584,51 @@ except PermissionError:
     },
     20000,
   );
+
+nativeTest(
+  'a silent background listener wakes its original poll after local recovery',
+  async () => {
+    const f = await fixture({
+      mode: 'auto',
+      persistentPermissions: true,
+      hostBoundary: true,
+      command: '/usr/bin/python3 probe.py',
+      stop: 'after-ready',
+      review: async () => JSON.stringify(approve),
+    });
+    try {
+      writeFileSync(
+        join(f.workspace, 'probe.py'),
+        `import socket,time
+with socket.socket() as server:
+  server.bind(('127.0.0.1',0))
+  server.listen(1)
+  time.sleep(30)
+`,
+      );
+      f.a.permissions({ background: true });
+      await f.submit();
+      await f.runtime.waitForCommand('work', { timeoutMs: 15000 });
+      const { jobs, rows } = await state(f);
+      expect(jobs).toHaveLength(1);
+      expect(jobs[0]?.status).toBe('cancelled');
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.state).toBe('started');
+      const polls = (await f.store.listExecutions('s')).filter(
+        (e) => e.definitionId === 'shell.read',
+      );
+      for (const poll of polls.slice(0, 2)) {
+        expect(poll.result).toMatchObject({
+          details: {
+            terminal: false,
+            listeners: [{ address: '127.0.0.1', port: expect.any(Number) }],
+          },
+        });
+      }
+      expect(polls.length).toBeGreaterThanOrEqual(2);
+    } finally {
+      await f.close();
+    }
+  },
+  25000,
+);
