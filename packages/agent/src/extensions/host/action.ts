@@ -445,7 +445,12 @@ export function actionContext(
           )
             return { reason: 'input' as const, executions };
         }
-        if (event.type === 'interaction.created' || event.type === 'interaction.requested') {
+        // The host handles the Job's approval while launch is pending. Its card
+        // can arrive after subscription and must not end the foreground wait.
+        if (
+          !initialShellWait &&
+          (event.type === 'interaction.created' || event.type === 'interaction.requested')
+        ) {
           const interaction = await this.options.store.getInteraction({
             expectedStoreId: scope.command.originStoreId,
             sessionId: scope.command.sessionId,

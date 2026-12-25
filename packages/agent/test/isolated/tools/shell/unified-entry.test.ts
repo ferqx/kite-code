@@ -218,12 +218,15 @@ async function fixture(
         }),
     permissions: {
       async authorize(request) {
-        if (approveJob && request.kind === 'job')
+        if (approveJob && request.kind === 'job') {
+          // Exercise approval arriving after the launch observer subscribes.
+          await Bun.sleep(80);
           return {
             allowed: false,
             revision: 'fixture-job-approval',
             approval: { request: { reason: 'fixture' } },
           };
+        }
         return { allowed: true, revision: 'fixture-allow' };
       },
     },
