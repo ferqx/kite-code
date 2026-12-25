@@ -37,7 +37,6 @@ export function createPlanExtension(
     | 'matchesPlanSource'
     | 'matchesProgress'
     | 'requireCompactedPlanProgress'
-    | 'planReferenceSource'
     | 'currentProgress'
     | 'historicalProgress'
     | 'progressDisplay'
@@ -345,31 +344,9 @@ export function createPlanExtension(
     if (!last && !revisionBase) return null;
     const base = last ?? object(revisionBase);
     const current = decode(await read.records.get('plan.current'));
-    if (!current || !isRevisionOf(current, base) || typeof current.writerExecutionId !== 'string')
-      return null;
-    const writer = await read.getExecution(current.writerExecutionId);
-    const delegated =
-      writer?.kind === 'job' && writer.definitionId === 'builtin.planning/planning.write';
-    const parent =
-      delegated && writer.parentExecutionId
-        ? await read.getExecution(writer.parentExecutionId)
-        : null;
-    const origin = parent ?? writer;
-    if (
-      writer?.status !== 'succeeded' ||
-      writer.definitionVersion !== '1' ||
-      writer.originStoreId !== ref.originStoreId ||
-      writer.sessionId !== ref.sessionId ||
-      !origin ||
-      origin.originStoreId !== ref.originStoreId ||
-      origin.sessionId !== ref.sessionId ||
-      origin.runId !== ref.runId ||
-      origin.status !== 'succeeded' ||
-      !(delegated
-        ? parent && ['files.write', 'files.edit'].includes(String(parent.definitionId))
-        : writer.definitionId === 'planning.write')
-    )
-      return null;
+    if (!current || !isRevisionOf(current, base)) return null;
+    const writer = await planTools.currentRunWriter(read, current, ref);
+    if (!writer) return null;
     const saved = object(object(writer.result).details);
     const before = decode(
       await read.records.get(`plan/${encodeURIComponent(string(base.planId))}/${base.version}`),
@@ -470,7 +447,7 @@ export function createPlanExtension(
                     code: 'plan_progress_unconfirmed',
                     completed_child_execution_ids: remaining.map(modelExecutionId),
                     instruction:
-                      'Reconcile only existing results. Do not repeat work or start another agent. Check the original child report against the listed parent execution IDs. If the original receipt confirms completion, use update_plan_progress with that execution_id, status completed and complete_plan true when all steps are done. Otherwise report the missing evidence.',
+                      'Reconcile only existing results. Do not repeat work or start another agent. Check the original child report against the listed parent execution IDs. If the original receipt confirms completion, use update_plan_progress with that execution_id, status completed. Otherwise report the missing evidence.',
                   }),
                 };
             }
@@ -479,18 +456,10 @@ export function createPlanExtension(
             const obligation = decode(await read.records.get(ref.recordKey));
             const revised = await reviewRevision(read, ref, obligation?.revisionBase);
             if (revised) {
-              const { reference } = await getPlanContext().planReferenceSource(
-                ref.sessionId,
-                {
-                  runId: ref.runId,
-                  originStoreId: ref.originStoreId,
-                },
-                revised,
-              );
               return {
                 kind: 'plan_review',
                 key: `review:${revised.key}`,
-                input: { planRef: reference },
+                input: {},
               };
             }
             if (!options.completionGuidance || obligation?.interactivePlan === true) return null;

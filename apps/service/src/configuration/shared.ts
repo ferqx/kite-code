@@ -55,7 +55,6 @@ export function readServiceRecoverySnapshot(snapshot: Json | undefined) {
     snapshot.defaultAutoReview,
     snapshot.defaultAutoReviewDigest,
   );
-  const capabilities = snapshot.actualCapabilities;
   return {
     snapshot,
     recovery: {
@@ -95,18 +94,6 @@ export function readServiceRecoverySnapshot(snapshot: Json | undefined) {
       agentWaitHidden:
         Array.isArray(snapshot.modelHiddenToolIds) &&
         snapshot.modelHiddenToolIds.includes('task.events'),
-      planningReadHidden:
-        Array.isArray(snapshot.modelHiddenToolIds) &&
-        snapshot.modelHiddenToolIds.includes('planning.read'),
-      planningReadSelected:
-        !!capabilities &&
-        typeof capabilities === 'object' &&
-        !Array.isArray(capabilities) &&
-        Array.isArray(capabilities.tools) &&
-        capabilities.tools.some(
-          (tool) =>
-            tool && typeof tool === 'object' && !Array.isArray(tool) && tool.id === 'planning.read',
-        ),
       agentCompletionWake:
         snapshot.agentCompletionWake === 'after_parent_turn' ||
         snapshot.agentCompletionWake === 'per_result'

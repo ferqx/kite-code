@@ -172,20 +172,12 @@ native(
           });
         else if (planningStep === 2)
           yield* call('write_plan', {
-            plan_id: 'plan',
             title: 'Search first',
             body: 'Inspect then ask approval.',
             steps: [{ id: 'a', title: 'Inspect' }],
           });
         else {
-          const saved = (await store.listExecutions('plan-root')).find(
-            (execution) =>
-              execution.definitionId === 'planning.write' && execution.status === 'succeeded',
-          );
-          const planRef = (saved?.result as { details?: { plan_ref?: string } } | undefined)
-            ?.details?.plan_ref;
-          if (!planRef) throw new Error('shell_search_plan_ref_missing');
-          yield* call('request_plan_review', { plan_ref: planRef });
+          yield* call('request_plan_review', {});
         }
       },
     };

@@ -99,7 +99,7 @@ export const additionalFailureExplanations: Readonly<Record<string, string>> = {
   plan_progress_reference_unavailable:
     'Kite could not verify the progress revision for this update. No step status was changed. Preserve the results of operations that already ran.',
   plan_reference_unavailable:
-    'Kite could not verify the plan version referenced by this request. Use the exact plan reference already provided for this run.',
+    'Kite could not verify the current plan against the version visible when this operation was requested. Check the latest plan before continuing.',
   plan_step_start_required:
     'The approved plan has not started. Call update_plan_progress with status running for the first implementation step and wait for the update to succeed before executing it.',
   plan_progress_read_required:

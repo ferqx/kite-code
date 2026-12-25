@@ -1,11 +1,5 @@
 export default {
   'activity': {
-    'planTurnEnded': '턴 종료',
-    'planStepsComplete': '모든 단계 완료',
-    'planTurnFailed': '턴 실패',
-    'planTurnCancelled': '턴 취소됨',
-    'planTurnInterrupted': '턴 중단됨',
-    'planStepsUnverified': '단계 미확인',
     'expandPlanProgress': '{title} 계획 단계 펼치기. {progress}',
     'collapsePlanProgress': '{title} 계획 단계 접기. {progress}',
     'planHistoryVersion': '버전 {version}',

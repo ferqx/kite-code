@@ -225,13 +225,11 @@ async function fixture(
           { kind: 'job', definitionId: 'shell.command', definitionVersion: '1' },
           { kind: 'tool', definitionId: 'files.read', definitionVersion: '5' },
           { kind: 'tool', definitionId: 'files.write', definitionVersion: '3' },
-          ...['planning.read', 'planning.write', 'planning.review', 'planning.update'].map(
-            (id) => ({
-              kind: 'tool' as const,
-              definitionId: id,
-              definitionVersion: '1',
-            }),
-          ),
+          ...['planning.write', 'planning.review', 'planning.update'].map((id) => ({
+            kind: 'tool' as const,
+            definitionId: id,
+            definitionVersion: '1',
+          })),
         ],
       }),
     },
@@ -531,8 +529,6 @@ async function script(model: string, step: number, f: Fixture): Promise<Call> {
     return {
       name: 'write_plan',
       input: {
-        plan_id: 'parent-plan',
-
         title: 'Delegate once',
         body: 'Actual child reads and writes once',
         steps: [{ id: 'delegate', title: 'Delegate and wait' }],
@@ -543,12 +539,6 @@ async function script(model: string, step: number, f: Fixture): Promise<Call> {
     throw new Error(
       `plan_missing:${JSON.stringify((await f.store.listExecutions('s')).map((e) => ({ definitionId: e.definitionId, status: e.status, result: e.result })))}`,
     );
-
-  const planWrite = (await f.store.listExecutions('s'))
-    .filter((row) => row.definitionId === 'planning.write' && row.status === 'succeeded')
-    .at(-1);
-  const planRef = (planWrite?.result as { details?: Record<string, Json> } | undefined)?.details
-    ?.plan_ref;
 
   if (f.scenario === 'pending_job') {
     if (step === 1)
@@ -561,12 +551,12 @@ async function script(model: string, step: number, f: Fixture): Promise<Call> {
   if (step === 1)
     return {
       name: 'request_plan_review',
-      input: { plan_ref: planRef! },
+      input: {},
     };
   if (step === 2)
     return {
       name: 'update_plan_progress',
-      input: { plan_ref: planRef!, progress_ref: null, step_id: 'delegate', status: 'running' },
+      input: { step_id: 'delegate', status: 'running' },
     };
   if (step === 3)
     return {
@@ -578,7 +568,6 @@ async function script(model: string, step: number, f: Fixture): Promise<Call> {
     };
   if (step === 4 && ['approved', 'next'].includes(f.scenario)) {
     const executions = await f.store.listExecutions('s');
-    const started = executions.find((e) => e.definitionId === 'planning.update')!;
     const target = executions.find(
       (e) => e.definitionId === 'task.spawn' && e.status === 'succeeded',
     );
@@ -586,13 +575,9 @@ async function script(model: string, step: number, f: Fixture): Promise<Call> {
     return {
       name: 'update_plan_progress',
       input: {
-        plan_ref: planRef!,
-        progress_ref: (started.result as { details: { progress_ref: string } }).details
-          .progress_ref,
         step_id: 'delegate',
         status: 'completed',
         execution_id: target.id,
-        complete_plan: true,
       },
     };
   }
@@ -824,7 +809,10 @@ test('actual child preserves original parent condition read-set and final SQLite
     await f.done();
     expect(f.casExecutionId).not.toBeNull();
     expect(f.casReads).toContain('plan.current');
-    expect(f.casReads.some((key) => key.includes('/approval/parent-plan/1'))).toBe(true);
+    const planId = ((await f.record('plan.current'))!.value as { planId: string }).planId;
+    expect(
+      f.casReads.some((key) => key.includes(`/approval/${encodeURIComponent(planId)}/1`)),
+    ).toBe(true);
     expect(existsSync(join(f.workspace, 'child.txt'))).toBe(false);
     const execution = await f.store.getExecution(f.casExecutionId!);
     expect(execution!.status).toBe('failed');

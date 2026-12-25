@@ -116,7 +116,6 @@ test.skipIf(process.platform !== 'darwin')(
           planId: string;
           version: number;
           digest: string;
-          planRef: string;
           progressRef: string | null;
         }
       >();
@@ -341,7 +340,9 @@ test.skipIf(process.platform !== 'darwin')(
             assert.ok(typeof value.digest === 'string');
             assert.ok(typeof value.version === 'number');
             // Assert scalar values without applying asymmetric matchers to a reused request object.
-            expect(value.planId).toBe(`p-${sessionId}`);
+            expect(value.planId).not.toBe('');
+            const previousPlan = pointers.get(sessionId);
+            if (previousPlan) expect(value.planId).toBe(previousPlan.planId);
             expect(typeof value.digest).toBe('string');
             expect(/^[a-f0-9]{64}$/.test(value.digest)).toBe(true);
             expect(Number.isInteger(value.version) && value.version >= 1).toBe(true);
@@ -352,7 +353,7 @@ test.skipIf(process.platform !== 'darwin')(
                 createHash('sha256').update(storeId!).digest('hex'),
                 createHash('sha256').update(sessionId).digest('hex'),
                 'plans',
-                createHash('sha256').update(`p-${sessionId}`).digest('hex'),
+                createHash('sha256').update(value.planId).digest('hex'),
                 `plan-v${value.version}.md`,
               ),
             );
@@ -368,7 +369,6 @@ test.skipIf(process.platform !== 'darwin')(
               planId: value.planId,
               version: value.version,
               digest: value.digest,
-              planRef: value.plan_ref as string,
               progressRef: null,
             });
             console.log(
@@ -397,9 +397,7 @@ test.skipIf(process.platform !== 'darwin')(
           }
           let name: string | undefined, input: unknown;
           const pointer = pointers.get(sessionId);
-          const planWrite = (version: number | null, text: string) => ({
-            plan_id: `p-${sessionId}`,
-            ...(version === null ? {} : { expected_plan_ref: pointer!.planRef }),
+          const planWrite = (text: string) => ({
             title: `Original ${sessionId} plan`,
             body: text,
             steps: [{ id: 'write', title: 'Write the approved file and verify its receipt' }],
@@ -412,7 +410,7 @@ test.skipIf(process.platform !== 'darwin')(
             };
           } else if (!pointer) {
             name = 'write_plan';
-            input = planWrite(null, sessionId === 'a' ? bodyText : `Original ${sessionId} body`);
+            input = planWrite(sessionId === 'a' ? bodyText : `Original ${sessionId} body`);
           } else if (previous === 'write_plan') {
             name = 'write_file';
             input = {
@@ -426,19 +424,17 @@ test.skipIf(process.platform !== 'darwin')(
             !value?.path
           ) {
             name = 'request_plan_review';
-            input = { plan_ref: pointer.planRef };
+            input = {};
           } else if (previous === 'request_plan_review' && value?.decision === 'revise') {
             // The exact accepted review result, rather than a request counter, drives v2.
             expect(value).toEqual({ status: 'not_approved', decision: 'revise', feedback });
             name = 'write_plan';
-            input = planWrite(1, `# Revised original plan\n${value.feedback}\n新版正文尾部`);
+            input = planWrite(`# Revised original plan\n${value.feedback}\n新版正文尾部`);
           } else if (previous === 'request_plan_review' && value?.decision === 'approve') {
             expect(value).not.toHaveProperty('mode');
             expect(existsSync(join(workspace, `effect-${sessionId}.txt`))).toBe(false);
             name = 'update_plan_progress';
             input = {
-              plan_ref: pointer.planRef,
-              progress_ref: null,
               step_id: 'write',
               status: 'running',
             };
@@ -466,12 +462,9 @@ test.skipIf(process.platform !== 'darwin')(
               expect(execution).toBeDefined();
               name = 'update_plan_progress';
               input = {
-                plan_ref: pointer.planRef,
-                progress_ref: pointer.progressRef,
                 step_id: 'write',
                 status: 'completed',
                 execution_id: execution.id,
-                complete_plan: true,
               };
             } finally {
               await reader.close();
@@ -761,7 +754,7 @@ test.skipIf(process.platform !== 'darwin')(
             const approval = await cold.getExtensionRecord({
               sessionId: original.sessionId,
               extensionId: 'builtin.planning',
-              key: `run/${original.runId}/approval/p-${original.sessionId}/${original.version}`,
+              key: `run/${original.runId}/approval/${encodeURIComponent(pointers.get(original.sessionId)!.planId)}/${original.version}`,
             });
             if (original.decision === 'approve')
               expect(approval?.value).toMatchObject({
@@ -788,7 +781,7 @@ test.skipIf(process.platform !== 'darwin')(
               const plan: Json = (await cold.getExtensionRecord({
                 sessionId: original.sessionId,
                 extensionId: 'builtin.planning',
-                key: 'plan/p-a/1',
+                key: `plan/${encodeURIComponent(pointers.get('a')!.planId)}/1`,
               }))!.value;
               assert.ok(plan !== null && typeof plan === 'object' && !Array.isArray(plan));
               expect(plan.body).toBe(bodyText);
@@ -871,7 +864,7 @@ test.skipIf(process.platform !== 'darwin')(
                   await cold.getExtensionRecord({
                     sessionId: run.sessionId,
                     extensionId: 'builtin.planning',
-                    key: `progress/p-${run.sessionId}/${run.sessionId === 'a' ? 2 : 1}`,
+                    key: `progress/${encodeURIComponent(pointers.get(run.sessionId)!.planId)}/${run.sessionId === 'a' ? 2 : 1}`,
                   })
                 )?.value,
               ).toMatchObject({

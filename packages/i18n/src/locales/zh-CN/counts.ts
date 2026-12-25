@@ -1,11 +1,5 @@
 export default {
   'activity': {
-    'planTurnEnded': '本轮已结束',
-    'planStepsComplete': '全部步骤已完成',
-    'planTurnFailed': '本轮异常结束',
-    'planTurnCancelled': '本轮已取消',
-    'planTurnInterrupted': '本轮已中断',
-    'planStepsUnverified': '步骤待核实',
     'expandPlanProgress': '展开计划步骤：{title}，{progress}',
     'collapsePlanProgress': '收起计划步骤：{title}，{progress}',
     'planHistoryVersion': '第 {version} 版',

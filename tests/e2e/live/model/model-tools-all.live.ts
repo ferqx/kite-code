@@ -1072,7 +1072,7 @@ try {
   );
   await runCase(
     'planning',
-    'Use write_plan with plan_id coverage (omit expected_plan_ref for this first creation), title Coverage plan, body One bounded verification step, steps:[{id:"verify",title:"Run the synthetic check"}]. Use only the structured write_plan result. Do not open the plan file. Immediately call request_plan_review with the exact plan_ref from that result, without decoding or reconstructing it. Wait for approval. After approval use exec_command to run printf "PLAN_VERIFIED\\n" with workspace_write/no-network permissions. Mark verify completed with update_plan_progress using the actual successful exec_command execution_id as evidence, the same plan_ref and complete_plan:true. Omit run_id. Use progress_ref:null only for the first update, then copy the latest progress_ref. Check the returned progress and report actual completion. Never invent an execution identity.',
+    'Use write_plan with title Coverage plan, body One bounded verification step, steps:[{id:"verify",title:"Run the synthetic check"}]. Use only the structured write_plan result. Do not open the plan file. Immediately call request_plan_review with {}. Wait for approval. Call update_plan_progress with step_id:"verify" and status:"running". Wait for success, then use exec_command to run printf "PLAN_VERIFIED\\n" with workspace_write/no-network permissions. Mark verify completed with update_plan_progress using step_id:"verify", status:"completed" and the actual successful exec_command execution_id as evidence. Check the returned progress and report actual completion. Never invent an execution identity.',
     true,
   );
   await runCase(

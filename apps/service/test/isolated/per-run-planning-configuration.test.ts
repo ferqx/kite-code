@@ -128,7 +128,7 @@ async function fixture(
     models: [
       {
         id: 'local',
-        provider: 'compatible',
+        provider: 'compatible' as const,
         model: 'local',
         baseURL: `http://127.0.0.1:${provider.port}/v1`,
         credentialRef: 'credential:12345678-1234-1234-1234-123456789abc',
@@ -140,8 +140,9 @@ async function fixture(
     ],
   };
   const configurationPath = join(profile.profilePath, 'config.jsonc');
-  writeFileSync(configurationPath, JSON.stringify(configuration));
+  writeFileSync(configurationPath, '{}');
   const host = createDefaultProcessConfiguration({
+    hostConfiguration: { configuration },
     userConfigurationPath: profile.profilePath + '/config.jsonc',
     profile,
     credentialBackend,
@@ -169,13 +170,11 @@ async function fixture(
           { kind: 'model', definitionId: 'local', definitionVersion: '1' },
           { kind: 'tool', definitionId: 'files.read', definitionVersion: '5' },
           { kind: 'tool', definitionId: 'files.write', definitionVersion: '3' },
-          ...['planning.read', 'planning.write', 'planning.review', 'planning.update'].map(
-            (id) => ({
-              kind: 'tool' as const,
-              definitionId: id,
-              definitionVersion: '1',
-            }),
-          ),
+          ...['planning.write', 'planning.review', 'planning.update'].map((id) => ({
+            kind: 'tool' as const,
+            definitionId: id,
+            definitionVersion: '1',
+          })),
         ],
       }),
     },
@@ -338,36 +337,37 @@ async function fixture(
 }
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 
-test('a new independent plan starts without another plan reference; a known plan still needs its original version', async () => {
+test('new planning runs get distinct runtime identities even when their titles match', async () => {
   const f = await fixture(async (step, f): Promise<Call> => {
-    const planId = f.workId === 'beta' ? 'beta' : 'alpha';
+    const title = f.workId === 'beta' ? 'beta' : 'alpha';
     if (step === 0)
       return {
         name: 'write_plan',
         input: {
-          plan_id: planId,
-          title: planId,
-          body: `Plan ${planId}`,
+          title,
+          body: `Plan ${title}`,
           steps: [{ id: 'one', title: 'Project work' }],
         },
       };
-    if (step !== 1 || f.workId === 'reuse-alpha') return null;
-    const write = (await f.store.listExecutions('s'))
-      .filter((row) => row.definitionId === 'planning.write')
-      .at(-1);
-    const planRef = (write?.result as { details?: Record<string, Json> } | undefined)?.details
-      ?.plan_ref;
-    return { name: 'request_plan_review', input: { plan_ref: planRef! } };
+    if (step !== 1) return null;
+    return { name: 'request_plan_review', input: {} };
   });
   try {
+    const ids = new Set<string>();
     for (const [id, version] of [
       ['alpha', 1],
       ['beta', 2],
+      ['reuse-alpha', 3],
     ] as const) {
       const before = f.normal.length;
       await f.submit(id);
       const card = await f.card('plan_review');
-      expect(card.request).toMatchObject({ planId: id, version: String(version) });
+      const planId = (card.request as { planId: string }).planId;
+      expect(planId).toBeTruthy();
+      expect(ids.has(planId)).toBe(false);
+      ids.add(planId);
+      expect((await f.record('plan.current'))?.value).toMatchObject({ planId, version });
+      expect(card.request).toMatchObject({ version: String(version) });
       expect(f.normal).toHaveLength(before + 2);
       await f.client.answerInteraction('s', card.id, {
         expectedStoreId: f.expectedStoreId,
@@ -377,15 +377,10 @@ test('a new independent plan starts without another plan reference; a known plan
       });
       await f.done();
     }
-    await f.submit('reuse-alpha');
-    const refused = await f.done();
-    const write = (await f.store.listExecutions('s')).find(
-      (row) => row.runId === refused.id && row.definitionId === 'planning.write',
-    );
-    expect(write?.status).toBe('failed');
-    expect(JSON.stringify(write?.result)).toContain('plan_version_conflict');
-    expect((await f.record('plan.current'))?.value).toMatchObject({ planId: 'beta', version: 2 });
-    expect((await f.record('plan/alpha/1'))?.value).toMatchObject({ body: 'Plan alpha' });
+    const [firstId] = ids;
+    expect((await f.record(`plan/${encodeURIComponent(firstId!)}/1`))?.value).toMatchObject({
+      body: 'Plan alpha',
+    });
   } finally {
     await f.close();
   }
@@ -402,29 +397,21 @@ async function planScript(step: number, f: Fixture): Promise<Call> {
     return {
       name: 'write_plan',
       input: {
-        plan_id: 'plan',
-
         title: 'Owned plan',
         body: 'One precise write 中文',
         steps: [{ id: 'a', title: 'Write once' }],
       },
     };
 
-  const planWrite = (await f.store.listExecutions('s'))
-    .filter((row) => row.definitionId === 'planning.write' && row.status === 'succeeded')
-    .at(-1);
-  const planRef = (planWrite?.result as { details?: Record<string, Json> } | undefined)?.details
-    ?.plan_ref;
-
   if (step === 3)
     return {
       name: 'request_plan_review',
-      input: { plan_ref: planRef! },
+      input: {},
     };
   if (step === 4)
     return {
       name: 'update_plan_progress',
-      input: { plan_ref: planRef!, progress_ref: null, step_id: 'a', status: 'running' },
+      input: { step_id: 'a', status: 'running' },
     };
   if (step === 5)
     return {
@@ -440,23 +427,12 @@ async function planScript(step: number, f: Fixture): Promise<Call> {
         execution.runId === run.id,
     );
     if (!write) return null;
-    const started = (await f.store.listExecutions('s')).find(
-      (row) =>
-        row.runId === run.id &&
-        row.definitionId === 'planning.update' &&
-        row.status === 'succeeded',
-    );
-    const progressRef = (started?.result as { details?: Record<string, Json> } | undefined)?.details
-      ?.progress_ref;
     return {
       name: 'update_plan_progress',
       input: {
-        plan_ref: planRef!,
-        progress_ref: progressRef!,
         step_id: 'a',
         status: 'completed',
         execution_id: write.id,
-        complete_plan: true,
       },
     };
   }
@@ -464,8 +440,6 @@ async function planScript(step: number, f: Fixture): Promise<Call> {
 }
 
 test('a saved revision returns to review without another model call and two steps use proven progress', async () => {
-  let earlierProgress: string;
-  let firstProgress: string;
   const f = await fixture(async (step, f): Promise<Call> => {
     const rows = await f.store.listExecutions('s');
     const last = (definitionId: string) =>
@@ -476,56 +450,33 @@ test('a saved revision returns to review without another model call and two step
       return {
         name: 'write_plan',
         input: {
-          plan_id: 'revised',
           title: 'Create and check',
           body: step === 0 ? 'Write original' : 'Write revised and read it back',
           steps: [
             { id: 'create', title: 'Create' },
             { id: 'verify', title: 'Verify' },
           ],
-          ...(step === 2 ? { expected_plan_ref: details('planning.write').plan_ref! } : {}),
         },
       };
     if (step === 1)
       return {
         name: 'request_plan_review',
-        input: { plan_ref: details('planning.write').plan_ref! },
+        input: {},
       };
-    if (step === 3 || step === 11) return null;
+    if (step === 3 || step === 10) return null;
     if (step === 5)
       return { name: 'write_file', input: { path: 'revised.txt', content: 'revised' } };
     if (step === 8) return { name: 'read_file', input: { path: 'revised.txt' } };
     const start = step === 4 || step === 7;
-    let progressRef = step === 4 ? null : String(details('planning.update').progress_ref);
-    if (step === 6 && progressRef) {
-      firstProgress = progressRef;
-      const tuple = JSON.parse(
-        Buffer.from(progressRef.slice('progress.'.length), 'base64url').toString(),
-      );
-      progressRef = `progress.${Buffer.from(JSON.stringify([...tuple, 0])).toString('base64url')}`;
-    }
     if (step === 7) {
       expect(details('planning.update')).toMatchObject({
         completePlan: false,
         steps: { create: { status: 'completed' } },
       });
-
-      earlierProgress = progressRef!;
-    }
-    if (step === 9) progressRef = firstProgress;
-    if (step === 10) {
-      const rejected = rows.filter((row) => row.definitionId === 'planning.update').at(-1);
-      expect(rejected?.result).toMatchObject({
-        outcome: 'failed',
-        content: 'plan_progress_conflict',
-      });
-      progressRef = earlierProgress;
     }
     return {
       name: 'update_plan_progress',
       input: {
-        plan_ref: details('planning.write').plan_ref!,
-        progress_ref: progressRef,
         step_id: step < 7 ? 'create' : 'verify',
         status: start ? 'running' : 'completed',
         ...(start ? {} : { execution_id: last(step === 6 ? 'files.write' : 'files.read')!.id }),
@@ -547,19 +498,20 @@ test('a saved revision returns to review without another model call and two step
     });
     const revised = await f.card('plan_review');
     expect(revised.id).not.toBe(original.id);
-    expect(revised.request).toMatchObject({ version: '2' });
+    const planId = (original.request as { planId: string }).planId;
+    expect(revised.request).toMatchObject({ planId, version: '2' });
     expect(f.normal).toHaveLength(4);
     expect(existsSync(join(f.workspace, 'revised.txt'))).toBe(false);
     await f.approvePlan();
     const { status, reason } = await f.done(20_000);
     expect({ status, reason }).toEqual({ status: 'completed', reason: null });
-    expect(f.normal).toHaveLength(12);
+    expect(f.normal).toHaveLength(11);
     expect(f.reviews).toHaveLength(0);
     const cards = (await f.client.listInteractions('s', { storeId: original.originStoreId }))
       .interactions;
     expect(cards.map((card) => card.kind)).toEqual(['plan_review', 'plan_review']);
     expect(readFileSync(join(f.workspace, 'revised.txt'), 'utf8')).toBe('revised');
-    const progress = await f.record('progress/revised/2');
+    const progress = await f.record(`progress/${encodeURIComponent(planId)}/2`);
     expect(progress?.value).toMatchObject({
       completePlan: true,
       steps: { create: { status: 'completed' }, verify: { status: 'completed' } },
@@ -583,7 +535,6 @@ test('a regular follow-up can revise a saved plan and waits for its own approval
         return {
           name: 'write_plan',
           input: {
-            plan_id: 'other',
             title: 'Other plan',
             body: 'A separate proposal in the same chat.',
             steps: [{ id: 'other', title: 'Create other marker' }],
@@ -591,7 +542,7 @@ test('a regular follow-up can revise a saved plan and waits for its own approval
         };
       return {
         name: 'request_plan_review',
-        input: { plan_ref: details(await findTool(f, 'planning.write')).plan_ref! },
+        input: {},
       };
     }
     if (f.workId !== 'revision') return null;
@@ -601,8 +552,6 @@ test('a regular follow-up can revise a saved plan and waits for its own approval
         {
           name: 'write_plan',
           input: {
-            plan_id: 'plan',
-            expected_plan_ref: details(await findTool(f, 'planning.write')).plan_ref!,
             title: 'Revised delivery',
             body: 'Write the new marker only after this revision is approved.',
             steps: [{ id: 'a', title: 'Write revised marker' }],
@@ -613,8 +562,6 @@ test('a regular follow-up can revise a saved plan and waits for its own approval
       return {
         name: 'update_plan_progress',
         input: {
-          plan_ref: details(await findTool(f, 'planning.write')).plan_ref!,
-          progress_ref: details(await findTool(f, 'planning.update')).progress_ref!,
           step_id: 'a',
           status: step === 2 ? 'running' : 'completed',
           ...(step === 4 ? { execution_id: (await findTool(f, 'files.write')).id } : {}),
@@ -636,7 +583,9 @@ test('a regular follow-up can revise a saved plan and waits for its own approval
     const original = readFileSync(originalPath);
     await f.submit('other-plan');
     const other = await f.card('plan_review');
-    expect(other.request).toMatchObject({ planId: 'other', version: '2' });
+    const otherId = (other.request as { planId: string }).planId;
+    expect(otherId).not.toBe((first.request as { planId: string }).planId);
+    expect(other.request).toMatchObject({ version: '2' });
     await f.client.answerInteraction('s', other.id, {
       expectedStoreId: f.expectedStoreId,
       commandId: 'skip-other-plan',
@@ -665,7 +614,7 @@ test('a regular follow-up can revise a saved plan and waits for its own approval
       );
     });
     expect(review.runId).not.toBe(first.runId);
-    expect(review.request).toMatchObject({ planId: 'plan', version: '3' });
+    expect(review.request).toMatchObject({ planId: otherId, version: '3' });
     expect(f.normal).toHaveLength(callsBeforeRevision + 2);
     expect(existsSync(join(f.workspace, 'premature-revision.txt'))).toBe(false);
     expect(existsSync(join(f.workspace, 'revised.txt'))).toBe(false);
@@ -748,7 +697,10 @@ test('actual Service per-Run planning blocks Full writes before approval, permit
       (row) =>
         row.runId === run.id && row.definitionId === 'files.write' && row.status === 'succeeded',
     )!;
-    const progress = (await f.record('progress/plan/1'))?.value as Record<string, Json> | undefined;
+    const planId = (card.request as { planId: string }).planId;
+    const progress = (await f.record(`progress/${encodeURIComponent(planId)}/1`))?.value as
+      | Record<string, Json>
+      | undefined;
     console.log(
       JSON.stringify({
         perRunPlanningEvidence: {
@@ -781,7 +733,7 @@ test('actual Service per-Run planning blocks Full writes before approval, permit
     });
     expect(progress).toMatchObject({
       runId: run.id,
-      planId: 'plan',
+      planId,
       version: 1,
       completePlan: true,
       steps: {
@@ -793,7 +745,7 @@ test('actual Service per-Run planning blocks Full writes before approval, permit
     });
     expect(readFileSync(join(f.workspace, 'after.txt'), 'utf8')).toBe('approved actual effect');
     expect(f.reviews).toHaveLength(0);
-    const approval = await f.record(`run/${run.id}/approval/plan/1`);
+    const approval = await f.record(`run/${run.id}/approval/${encodeURIComponent(planId)}/1`);
     expect(approval?.originStoreId).toBe(f.expectedStoreId);
     const modelCalls = f.normal.length;
     await f.submit('next-plan');
@@ -872,7 +824,10 @@ test('interactive Plan settles conversation and keeps a draft incomplete without
     await f.submit('draft-only');
     const draft = await f.done();
     expect(draft).toMatchObject({ status: 'failed', reason: 'necessary_condition_unsatisfied' });
-    expect((await f.record('plan.current'))?.value).toMatchObject({ planId: 'plan', version: 1 });
+    expect((await f.record('plan.current'))?.value).toMatchObject({
+      planId: expect.any(String),
+      version: 1,
+    });
     expect(f.normal).toHaveLength(5);
   } finally {
     await f.close();
@@ -893,7 +848,6 @@ test('Auto Markdown selects the latest approved plan in the current history, inc
       return {
         name: 'write_plan',
         input: {
-          plan_id: selected,
           title: `Review ${selected}`,
           body: `Approved body for ${selected}`,
           steps: [{ id: 'a', title: `Deliver ${selected}` }],
@@ -902,18 +856,11 @@ test('Auto Markdown selects the latest approved plan in the current history, inc
     if (selected === 'unapproved-draft') return null;
     const run = await f.run();
     const executions = (await f.store.listExecutions('s')).filter((row) => row.runId === run.id);
-    const details = (id: string) =>
-      (
-        executions.find((row) => row.definitionId === id)?.result as {
-          details?: Record<string, Json>;
-        }
-      )?.details;
-    const planRef = details('planning.write')!.plan_ref!;
-    if (step === 1) return { name: 'request_plan_review', input: { plan_ref: planRef } };
+    if (step === 1) return { name: 'request_plan_review', input: {} };
     if (step === 2)
       return {
         name: 'update_plan_progress',
-        input: { plan_ref: planRef, progress_ref: null, step_id: 'a', status: 'running' },
+        input: { step_id: 'a', status: 'running' },
       };
     if (step === 3)
       return {
@@ -924,8 +871,6 @@ test('Auto Markdown selects the latest approved plan in the current history, inc
       return {
         name: 'update_plan_progress',
         input: {
-          plan_ref: planRef,
-          progress_ref: details('planning.update')!.progress_ref!,
           step_id: 'a',
           status: 'completed',
           execution_id: executions.find((row) => row.definitionId === 'files.write')!.id,
@@ -957,7 +902,8 @@ test('Auto Markdown selects the latest approved plan in the current history, inc
     const latestApproved = currentReviewPlan();
     await f.submit('unapproved-draft');
     await f.done();
-    expect((await f.record('plan.current'))?.value).toMatchObject({ planId: 'unapproved-draft' });
+    const draft = (await f.record('plan.current'))!.value as { key: string };
+    expect((await f.record(draft.key))?.value).toMatchObject({ title: 'Review unapproved-draft' });
     expect(f.reviews).toHaveLength(2);
     await f.submit('after-draft', false);
     expect((await f.done()).status).toBe('completed');
@@ -1254,7 +1200,10 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
       expect(observed.executions.find((entry) => entry.id === card.executionId)?.result).toEqual({
         planReviewSkipped: true,
       });
-      expect(await f.record(`run/${originalRun.id}/approval/plan/1`)).toBeNull();
+      const planId = (card.request as { planId: string }).planId;
+      expect(
+        await f.record(`run/${originalRun.id}/approval/${encodeURIComponent(planId)}/1`),
+      ).toBeNull();
       const originalExecutions = (await f.store.listExecutions('s')).filter(
         (execution) => execution.runId === originalRun.id,
       );

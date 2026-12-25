@@ -189,7 +189,7 @@ test('current file schema preserves omitted creation base and exact references w
     ).toThrow('original_tool_model_projection_changed_input:files.write');
 });
 
-test('planning and MCP metadata round-trip exact host references without changing opaque data', () => {
+test('planning and MCP metadata round-trip model inputs without changing opaque data', () => {
   const tools = [
     ...createPlanningValidation().extension.tools!,
     ...createMcpLifecycle({ servers: [] }).extension.tools!,
@@ -200,8 +200,6 @@ test('planning and MCP metadata round-trip exact host references without changin
       id: 'plan',
       name: 'planning.write',
       args: {
-        planId: 'exact',
-        expectedPlanRef: 'plan.original-host-reference',
         title: 'Goal',
         body: 'Full body 🪁',
         steps: [{ id: 'one', title: 'Exact step' }],
@@ -210,7 +208,7 @@ test('planning and MCP metadata round-trip exact host references without changin
     {
       id: 'review',
       name: 'planning.review',
-      args: { planRef: 'plan.original-host-reference' },
+      args: {},
     },
     {
       id: 'resource',
@@ -244,14 +242,19 @@ test('planning and MCP metadata round-trip exact host references without changin
       ),
     ).toEqual(call.args);
   }
-  expect(projectOriginalModelToolCall(cases[0]!, request).args).toMatchObject({
-    plan_id: 'exact',
-    expected_plan_ref: 'plan.original-host-reference',
+  expect(projectOriginalModelToolCall(cases[0]!, request).args).toEqual({
+    title: 'Goal',
+    body: 'Full body 🪁',
     steps: [{ id: 'one', title: 'Exact step' }],
   });
+  expect(projectOriginalModelToolCall(cases[1]!, request).args).toEqual({});
   expect(projectOriginalModelToolCall(cases[2]!, request).args).toMatchObject({
     resource_ref: 'mr_original_host_reference',
   });
+});
+
+test('task and shell fixtures preserve public names and inputs', () => {
+  const request: MockChatRequest = { body: {}, messages: [] };
   expect(() =>
     projectOriginalModelToolCall({ id: 'hidden', name: 'task.execute', args: {} }, request),
   ).toThrow('original_task_requires_public_collaboration_migration');

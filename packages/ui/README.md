@@ -680,7 +680,7 @@ SessionPage 的可选 `covered` 保留主panel树、尺寸和阅读实例，以o
 
 [Code Block](src/desktop/components/ui/code-block.tsx)与[Trace](src/desktop/components/ui/trace.tsx)使用官方 shadcn/ui 的 Radix 源码结构，分别适配现有 Button、Hugeicons 和语义 token。[MarkdownCodeBlock](src/desktop/MarkdownCodeBlock.tsx)只接块级代码，保留原 `pre > code`、语言类、缩进与换行；保持单个代码容器，显式语言按token高亮，不拆行；Mermaid图表使用同一标题与准确源码复制，正文仍走固定Markdown parser与安全规则。语言标题和复制操作由 Code Block parts 组合，表格身份保持。[Markdown 回归](test/markdown.test.tsx)和[代码块回归](test/isolated/desktop-code-block.test.tsx)核语言、准确复制、原安全限制与复制资格。 CodeBlock的Header／Footer间距通过同父前置／后续兄弟关系决定，取消3条无界group-has样式规则，避免长消息分批追加时将整个agent-turn反复标为样式失效；保留default／sm及现有Shell／Markdown的最终padding覆盖，源码复制与读取准入不参与这些选择器。
 
-[会话摘要的计划](src/desktop/PlanExecutionProgress.tsx)沿 [shadcn/ui Plan 组合](https://ui.shadcn.com/docs/ai-elements/radix/plan)使用 [Registry Trace](src/desktop/components/shadcn/trace.tsx) 的默认折叠入口、箭头和步骤行。计划标题、已完成数和步骤状态来自宿主已核实的快照。
+[会话摘要的计划](src/desktop/PlanExecutionProgress.tsx)沿 [shadcn/ui Plan 组合](https://ui.shadcn.com/docs/ai-elements/radix/plan)使用 [Registry Trace](src/desktop/components/shadcn/trace.tsx) 的默认折叠入口、箭头和步骤行。计划标题、已完成数和步骤状态来自宿主已核实的快照。「计划」分组标题下的方案行在各阶段均显示路线图标、方案标题、完成比例和展开箭头。步骤列表保留图标和无障碍状态名称，轮次结果由会话记录呈现。
 
 [Clipboard context 与 hook](src/desktop/clipboard.tsx)复用原消息复制生命周期；Conversation 提供宿主 port，正文内的代码复制同时消费原 `copyText` 资格，包含自定义正文 reader 子树。预览或未核实最终回复不提供代码复制，已核实正文关闭后撤销；停用、换文或换 port 的迟到结果失效，已完成反馈沿原两秒截止时间保留。复制不从 DOM 重建文本，不新开宿主或业务接口。
 

@@ -22,7 +22,6 @@ export const originalToolNames: Readonly<Record<string, string>> = {
   tool_search: 'mcp.tools.search',
   list_mcp_resources: 'mcp.resources.list',
   read_mcp_resource: 'mcp.resources.read',
-  read_plan: 'planning.read',
   write_plan: 'planning.write',
 };
 export function originalToolName(name: string): string {
@@ -163,7 +162,7 @@ function fileReference(path: string, scope: OriginalToolWorkspace, request?: Ori
   if (typeof reference !== 'string') throw Error('original_tool_file_reference_unavailable');
   return reference;
 }
-function planReference(
+function assertPlanReference(
   identity: { planId: string; version: unknown; digest?: string },
   request?: OriginalRequest,
 ) {
@@ -179,7 +178,6 @@ function planReference(
   });
   const reference = matches.at(-1)?.plan_ref;
   if (typeof reference !== 'string') throw Error('original_tool_plan_reference_unavailable');
-  return reference;
 }
 /** Explicit fixture-language migration. Unsupported semantics fail before emitting a response. */
 export async function migrateOriginalToolCall(
@@ -301,38 +299,26 @@ export async function migrateOriginalToolCall(
         command: text(a, 'command'),
       };
       break;
-    case 'read_plan':
-      keys(a, [], call.name);
-      args = {};
-      break;
     case 'write_plan':
       if (a.action === 'submit') {
         keys(a, ['action', 'plan_id', 'version', 'structural_digest'], call.name);
         name = 'planning.review';
-        args = {
-          planRef: planReference(
-            {
-              planId: text(a, 'plan_id'),
-              version: a.version,
-              digest: text(a, 'structural_digest'),
-            },
-            request,
-          ),
-        };
+        assertPlanReference(
+          {
+            planId: text(a, 'plan_id'),
+            version: a.version,
+            digest: text(a, 'structural_digest'),
+          },
+          request,
+        );
+        args = {};
       } else {
         keys(a, ['title', 'body_markdown', 'steps', 'action', 'plan_id', 'version'], call.name);
         if (a.action !== undefined && a.action !== 'save')
           throw Error('original_tool_plan_action_requires_scenario_migration');
+        if (a.version !== undefined)
+          assertPlanReference({ planId: text(a, 'plan_id'), version: a.version }, request);
         args = {
-          planId: a.plan_id ?? `fixture-${createHash('sha256').update(call.id).digest('hex')}`,
-          ...(a.version === undefined
-            ? {}
-            : {
-                expectedPlanRef: planReference(
-                  { planId: text(a, 'plan_id'), version: a.version },
-                  request,
-                ),
-              }),
           title: text(a, 'title'),
           body: text(a, 'body_markdown'),
           steps: a.steps,

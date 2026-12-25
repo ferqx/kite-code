@@ -26,18 +26,93 @@ import {
   plan,
 } from './planning.fixture';
 
+test('Planning registers only write, review and progress tools', () => {
+  expect(createPlanningValidation().extension.tools!.map(({ id }) => id)).toEqual([
+    'planning.write',
+    'planning.review',
+    'planning.update',
+  ]);
+});
+
+test('model writes revise the same draft in one Run and start an independent plan in the next', async () => {
+  const f = await fixture({}, async (step) => {
+    if (step === 0 || step === 3) return call('write_plan', modelPlan());
+    if (step === 1) return call('write_plan', { ...modelPlan(), body: 'Revised draft' });
+    return [finish];
+  });
+  try {
+    await f.submit('first');
+    expect(await f.done('first')).toMatchObject({ status: 'completed' });
+    const first = await f.planId();
+    expect((await f.record(`plan/${encodeURIComponent(first)}/1`))!.value).toMatchObject({
+      body: modelPlan().body,
+    });
+    expect((await f.record(`plan/${encodeURIComponent(first)}/2`))!.value).toMatchObject({
+      body: 'Revised draft',
+    });
+    await f.submit('second');
+    expect(await f.done('second')).toMatchObject({ status: 'completed' });
+    const second = await f.planId();
+    expect(second).not.toBe(first);
+    expect((await f.record(`plan/${encodeURIComponent(second)}/3`))!.value).toMatchObject({
+      body: modelPlan().body,
+    });
+  } finally {
+    await f.close();
+  }
+}, 15000);
+
+test('review cannot silently select a plan that was absent from its sealed decision', async () => {
+  const f = await fixture(
+    {},
+    async (step) => {
+      if (step === 0) return call('write_plan', modelPlan());
+      if (step === 1) return call('request_plan_review');
+      return [finish];
+    },
+    true,
+    (extension) => ({
+      ...extension,
+      tools: extension.tools!.map((tool) =>
+        tool.id !== 'planning.review'
+          ? tool
+          : {
+              ...tool,
+              async execute(input, context) {
+                return tool.execute(input, {
+                  ...context,
+                  async getExecution(id) {
+                    const receipt = await context.getExecution(id);
+                    return receipt && id === context.executionId
+                      ? { ...receipt, sources: [] }
+                      : receipt;
+                  },
+                });
+              },
+            },
+      ),
+    }),
+  );
+  try {
+    await f.submit();
+    await f.done();
+    const review = (await f.store.listExecutions('s')).find(
+      (e) => e.definitionId === 'planning.review',
+    );
+    expect(review).toMatchObject({
+      status: 'failed',
+      result: { content: 'plan_reference_unavailable' },
+    });
+    expect(await f.record(`run/${await f.runId()}/plan.required`)).toBeNull();
+  } finally {
+    await f.close();
+  }
+});
+
 test('model progress binds the actual current Run and rejects a supplied Run instead of correcting its identity', async () => {
   const f = await fixture({ requirePlan: true }, async (step, current) => {
-    if (step === 0) return call('write_plan', modelPlan(null));
-    const plan = (await current.record('plan.current'))!.value as Record<string, Json>;
-    if (step === 1)
-      return call('request_plan_review', {
-        plan_ref: await current.planRef({
-          planId: plan.planId!,
-          version: plan.version!,
-          digest: plan.digest!,
-        }),
-      });
+    if (step === 0) return call('write_plan', modelPlan());
+    if (step === 1) return call('request_plan_review');
     if (step === 2) return call('fixture.effect');
     if (step >= 3 && step <= 5) {
       if (step === 5) {
@@ -45,19 +120,17 @@ test('model progress binds the actual current Run and rejects a supplied Run ins
           .at(-1)!
           .messages.filter((m) => m.role === 'tool')
           .at(-1)!;
-        expect(feedback.content).toContain("must have required property 'plan_ref'");
+        expect(feedback.content).toContain('additional properties');
       }
       const effect = (await current.store.listExecutions('s')).find(
         (execution) => execution.definitionId === 'fixture.effect',
       )!;
       return call('update_plan_progress', {
         ...(step === 3 ? { run_id: 'forged-current-run' } : {}),
-        ...(step === 4 ? {} : { plan_ref: await current.planRef(plan) }),
-        progress_ref: null,
+        ...(step === 4 ? { plan_ref: 'forged-plan' } : {}),
         step_id: 'a',
         status: 'completed',
         execution_id: effect.id,
-        complete_plan: true,
       });
     }
     return [finish];
@@ -83,13 +156,13 @@ test('model progress binds the actual current Run and rejects a supplied Run ins
       result: {
         details: {
           code: 'invalid_tool_arguments',
-          schemaError: "#/required: must have required property 'plan_ref'",
+          schemaError: expect.stringContaining('additional properties'),
         },
       },
     });
     expect(updates[2]).toMatchObject({ status: 'succeeded', runId: await f.runId() });
     expect(updates[2]!.input).not.toHaveProperty('runId');
-    expect((await f.record('progress/p/1'))!.value).toMatchObject({
+    expect((await f.progress(1))!.value).toMatchObject({
       runId: await f.runId(),
       completePlan: true,
     });
@@ -106,25 +179,18 @@ test('an inaccessible execution is the same non-mutating plan evidence failure a
     if (step === 0) return call('fixture.effect');
     if (step === 7) return call('fixture.launch');
     if (step === 1) return [finish];
-    if (step === 2) return call('write_plan', modelPlan(null));
-    const plan = (await run.record('plan.current'))!.value as Record<string, Json>;
-    const planRef = await run.planRef(plan);
-    if (step === 3) return call('request_plan_review', { plan_ref: planRef });
+    if (step === 2) return call('write_plan', modelPlan());
+    if (step === 3) return call('request_plan_review');
     if (step === 4 || step === 5) {
-      expect(await run.record('progress/p/1')).toBeNull();
+      expect(await run.progress(1)).toBeNull();
       return call('update_plan_progress', {
-        plan_ref: planRef,
-        progress_ref: null,
         step_id: 'a',
         status: 'completed',
         execution_id: step === 4 ? siblingId : missingId,
-        complete_plan: true,
       });
     }
     if (step === 6)
       return call('update_plan_progress', {
-        plan_ref: planRef,
-        progress_ref: null,
         step_id: 'a',
         status: 'running',
       });
@@ -133,12 +199,9 @@ test('an inaccessible execution is the same non-mutating plan evidence failure a
         (item) => item.definitionId === 'fixture.job',
       )!;
       return call('update_plan_progress', {
-        plan_ref: planRef,
-        progress_ref: await run.progressRef('1'),
         step_id: 'a',
         status: 'completed',
         execution_id: job.id,
-        complete_plan: true,
       });
     }
     return [finish];
@@ -189,7 +252,7 @@ test('an inaccessible execution is the same non-mutating plan evidence failure a
       parentExecutionId: starter.id,
     });
     expect(starter.runId).toBe(await f.runId());
-    expect((await f.record('progress/p/1'))!.value).toMatchObject({
+    expect((await f.progress(1))!.value).toMatchObject({
       steps: { a: { status: 'completed', receipt: { executionId: job.id } } },
       completePlan: true,
     });
@@ -203,6 +266,7 @@ test('an inaccessible execution is the same non-mutating plan evidence failure a
 test('canonical progress keeps explicit Run validation and the user Action still requires its original Run field', async () => {
   const extension = createPlanningValidation().extension;
   const tool = extension.tools!.find((item) => item.id === 'planning.update')!;
+  expect(tool.inputSchema.properties).not.toHaveProperty('runId');
   const action = extension.actions!.find((item) => item.id === 'planning.update')!;
   expect(action.inputSchema.required).toContain('runId');
   const context = {
@@ -213,7 +277,7 @@ test('canonical progress keeps explicit Run validation and the user Action still
       throw Error('wrong_run_must_fail_before_further_reads');
     },
   } as unknown as ToolContext;
-  expect(await tool.execute({ runId: 'parent-run' }, context)).toMatchObject({
+  expect(await action.execute({ runId: 'parent-run' }, context)).toMatchObject({
     outcome: 'failed',
     content: 'planning_run_mismatch',
   });
@@ -223,43 +287,23 @@ test('actual plan review feedback reaches the next Model input and revised v2 ne
   const feedback = '  请调整方案 🪁\n保留组合字符 e\u0301 与原换行\n  ';
   const approvalFeedback = '批准新版 ✅\n请按这个方案执行 e\u0301';
   const f = await fixture({ requirePlan: true }, async (step, f) => {
-    if (step === 0) return call('write_plan', modelPlan(null));
-    if (step === 1 || step === 5) {
-      const current = (await f.record('plan.current'))!.value as Record<string, Json>;
-      return call('request_plan_review', {
-        plan_ref: await f.planRef({
-          planId: current.planId!,
-          version: current.version!,
-          digest: current.digest!,
-        }),
-      });
-    }
+    if (step === 0) return call('write_plan', modelPlan());
+    if (step === 1 || step === 5) return call('request_plan_review');
     if (step === 2 || step === 4 || step === 6) return call('fixture.effect');
     if (step === 3)
       return call('write_plan', {
-        ...modelPlan(null),
-        expected_plan_ref: await f.planRef(
-          (await f.record('plan.current'))!.value as Record<string, Json>,
-        ),
+        ...modelPlan(),
         body: feedback,
       });
     if (step === 7) {
-      const current = (await f.record('plan.current'))!.value as Record<string, Json>;
       const effect = (await f.store.listExecutions('s')).find(
         (execution) =>
           execution.definitionId === 'fixture.effect' && execution.status === 'succeeded',
       )!;
       return call('update_plan_progress', {
-        plan_ref: await f.planRef({
-          planId: current.planId!,
-          version: current.version!,
-          digest: current.digest!,
-        }),
-        progress_ref: null,
         step_id: 'a',
         status: 'completed',
         execution_id: effect.id,
-        complete_plan: true,
       });
     }
     return [finish];
@@ -278,8 +322,8 @@ test('actual plan review feedback reaches the next Model input and revised v2 ne
       (await f.runtime.getInteraction({ ...f.base, interactionId: original.id }))!.answer,
     ).toEqual({ kind: 'plan_review', decision: 'revise', feedback });
     expect(f.effects).toBe(0);
-    expect(await f.record(`run/${await f.runId()}/approval/p/1`)).toBeNull();
-    expect(await f.record(`run/${await f.runId()}/approval/p/2`)).toBeNull();
+    expect(await f.approval(await f.runId(), 1)).toBeNull();
+    expect(await f.approval(await f.runId(), 2)).toBeNull();
     expect(revised.request).toMatchObject({ version: '2' });
     expect(JSON.parse((revised.request as { content: string }).content).body).toBe(feedback);
     await f.answer({
@@ -295,8 +339,8 @@ test('actual plan review feedback reaches the next Model input and revised v2 ne
     });
     expect(run!.status).toBe('completed');
     expect(f.effects).toBe(1);
-    expect((await f.record('progress/p/2'))!.value).toMatchObject({ completePlan: true });
-    expect((await f.record(`run/${run!.id}/approval/p/2`))!.value).toMatchObject({
+    expect((await f.progress(2))!.value).toMatchObject({ completePlan: true });
+    expect((await f.approval(run!.id, 2))!.value).toMatchObject({
       proof: {
         interactionId: revised.id,
         answer: { decision: 'approve', feedback: approvalFeedback },
@@ -308,18 +352,9 @@ test('actual plan review feedback reaches the next Model input and revised v2 ne
 });
 
 test('denied plan preserves its receipt and stops the original work without another Model', async () => {
-  const f = await fixture({ requirePlan: true, completionGuidance: true }, async (step, f) => {
-    if (step === 0) return call('write_plan', modelPlan(null));
-    if (step === 1) {
-      const current = (await f.record('plan.current'))!.value as Record<string, Json>;
-      return call('request_plan_review', {
-        plan_ref: await f.planRef({
-          planId: current.planId!,
-          version: current.version!,
-          digest: current.digest!,
-        }),
-      });
-    }
+  const f = await fixture({ requirePlan: true, completionGuidance: true }, async (step) => {
+    if (step === 0) return call('write_plan', modelPlan());
+    if (step === 1) return call('request_plan_review');
     if (step > 3) throw new Error('fixture_duplicate_completion_model');
     return [finish];
   });
@@ -334,7 +369,7 @@ test('denied plan preserves its receipt and stops the original work without anot
     expect(run.status).toBe('cancelled');
     expect(f.steps).toBe(2);
     expect(f.effects).toBe(0);
-    expect(await f.record(`run/${run!.id}/approval/p/1`)).toBeNull();
+    expect(await f.approval(run!.id, 1)).toBeNull();
     expect(await f.runtime.getInteraction({ ...f.base, interactionId: card.id })).toMatchObject({
       state: 'answered',
       answer: { kind: 'plan_review', decision: 'deny' },
@@ -358,11 +393,10 @@ test('denied plan preserves its receipt and stops the original work without anot
 });
 
 test('shutdown of a pending review leaves no unresolved effect blocking a new Run', async () => {
-  const f = await fixture({ requirePlan: true }, async (step, f) => {
-    if (step === 0) return call('write_plan', modelPlan(null));
+  const f = await fixture({ requirePlan: true }, async (step) => {
+    if (step === 0) return call('write_plan', modelPlan());
     if (step !== 1) throw new Error('unexpected_model_after_pending_review');
-    const plan = (await f.record('plan.current'))!.value as Record<string, Json>;
-    return call('request_plan_review', { plan_ref: await f.planRef(plan) });
+    return call('request_plan_review');
   });
   try {
     await f.submit();
@@ -423,18 +457,9 @@ test('actual plan denial stops its work while empty revision preserves next-Mode
     { kind: 'plan_review', decision: 'deny', feedback: '拒绝当前方案\n e\u0301' },
     { kind: 'plan_review', decision: 'revise', feedback: '' },
   ] as const) {
-    const f = await fixture({ requirePlan: true }, async (step, f) => {
-      if (step === 0) return call('write_plan', modelPlan(null));
-      if (step === 1) {
-        const current = (await f.record('plan.current'))!.value as Record<string, Json>;
-        return call('request_plan_review', {
-          plan_ref: await f.planRef({
-            planId: current.planId!,
-            version: current.version!,
-            digest: current.digest!,
-          }),
-        });
-      }
+    const f = await fixture({ requirePlan: true }, async (step) => {
+      if (step === 0) return call('write_plan', modelPlan());
+      if (step === 1) return call('request_plan_review');
       return step === 2 ? call('fixture.effect') : [finish];
     });
     try {
@@ -475,7 +500,7 @@ test('actual plan denial stops its work while empty revision preserves next-Mode
       expect(run!.status).toBe(answer.decision === 'deny' ? 'cancelled' : 'failed');
       if (answer.decision === 'deny') expect(f.modelRequests).toHaveLength(2);
       expect(f.effects).toBe(0);
-      expect(await f.record(`run/${run!.id}/approval/p/1`)).toBeNull();
+      expect(await f.approval(run!.id, 1)).toBeNull();
       expect((await f.record('plan.current'))!.value).toMatchObject({ version: 1 });
     } finally {
       await f.close();
@@ -487,47 +512,24 @@ test('actual plan review binds the original decision/current digest; v2 invalida
   for (const scenario of ['no-review', 'new-receipt', 'old-receipt'] as const) {
     const reviewV2 = scenario !== 'no-review';
     const f = await fixture({ requirePlan: true }, async (step, f) => {
-      if (step === 0) return call('write_plan', modelPlan(null));
-      if (step === 1 || (reviewV2 && step === 4)) {
-        const current = (await f.record('plan.current'))!.value as Record<string, Json>;
-        return call('request_plan_review', {
-          plan_ref: await f.planRef({
-            planId: current.planId!,
-            version: current.version!,
-            digest: current.digest!,
-          }),
-        });
-      }
+      if (step === 0) return call('write_plan', modelPlan());
+      if (step === 1 || (reviewV2 && step === 4)) return call('request_plan_review');
       if (step === 2 || step === (reviewV2 ? 5 : 4)) return call('fixture.effect');
-      if (step === 3)
-        return call('write_plan', {
-          ...modelPlan(null),
-          expected_plan_ref: await f.planRef(
-            (await f.record('plan.current'))!.value as Record<string, Json>,
-          ),
-        });
+      if (step === 3) return call('write_plan', modelPlan());
       if (reviewV2 && step === 6) {
-        const current = (await f.record('plan.current'))!.value as Record<string, Json>;
+        const planId = await f.planId();
         const effects = (await f.store.listExecutions('s')).filter(
           (e) => e.definitionId === 'fixture.effect' && e.status === 'succeeded',
         );
         return call('update_plan_progress', {
-          plan_ref: await f.planRef({
-            planId: current.planId!,
-            version: current.version!,
-            digest: current.digest!,
-          }),
-          progress_ref: null,
           step_id: 'a',
           status: 'completed',
           execution_id: effects.find((e) =>
             (e.decisionSource as { sources: { id: string }[] }).sources.some(
               (source) =>
-                source.id ===
-                (scenario === 'old-receipt' ? 'builtin.planning:s:p:1' : 'builtin.planning:s:p:2'),
+                source.id === `builtin.planning:s:${planId}:${scenario === 'old-receipt' ? 1 : 2}`,
             ),
           )!.id,
-          complete_plan: true,
         });
       }
       return [finish];
@@ -549,7 +551,7 @@ test('actual plan review binds the original decision/current digest; v2 invalida
       expect(run!.status).toBe(scenario === 'new-receipt' ? 'completed' : 'failed');
       expect(f.effects).toBe(reviewV2 ? 2 : 1);
       expect(run!.requirements).toHaveLength(1);
-      const progress = await f.record('progress/p/2');
+      const progress = await f.progress(2);
       expect(progress === null).toBe(scenario !== 'new-receipt');
       if (progress)
         expect(progress.value).toMatchObject({
@@ -557,7 +559,7 @@ test('actual plan review binds the original decision/current digest; v2 invalida
           runId: run!.id,
           steps: { a: { status: 'completed' } },
         });
-      const approval = (await f.record(`run/${run!.id}/approval/p/1`))!.value as {
+      const approval = (await f.approval(run!.id, 1))!.value as {
         proof: { interactionId: string; answer: { decision: string } };
       };
       expect(approval.proof.interactionId).toBe(old.id);
@@ -580,16 +582,15 @@ test('actual plan review binds the original decision/current digest; v2 invalida
 test('compensation requires prior completion and a distinct real receipt, preserves original facts, and cannot finish the plan', async () => {
   for (const scenario of ['distinct', 'no-prior', 'same-receipt'] as const) {
     const f = await fixture({ requirePlan: true }, async (step, f) => {
-      if (step === 0) return call('write_plan', modelPlan(null));
-      const current = (await f.record('plan.current'))!.value as Record<string, Json>;
-      if (step === 1)
-        return call('request_plan_review', {
-          plan_ref: await f.planRef({
-            planId: current.planId!,
-            version: current.version!,
-            digest: current.digest!,
-          }),
+      if (step === 0)
+        return call('write_plan', {
+          ...modelPlan(),
+          steps: [
+            { id: 'a', title: 'effect' },
+            { id: 'b', title: 'remaining work' },
+          ],
         });
+      if (step === 1) return call('request_plan_review');
       if (step === 2 || (scenario === 'distinct' && step === 4)) return call('fixture.effect');
       if (
         step === 3 ||
@@ -599,25 +600,18 @@ test('compensation requires prior completion and a distinct real receipt, preser
         const effects = (await f.store.listExecutions('s')).filter(
           (e) => e.definitionId === 'fixture.effect' && e.status === 'succeeded',
         );
-        const progress = await f.record('progress/p/1');
+        const progress = await f.progress(1);
         const originalId = progress
           ? (progress.value as { steps: { a: { receipt: { executionId: string } } } }).steps.a
               .receipt.executionId
           : null;
         return call('update_plan_progress', {
-          plan_ref: await f.planRef({
-            planId: current.planId!,
-            version: current.version!,
-            digest: current.digest!,
-          }),
-          progress_ref: await f.progressRef(progress?.revision ?? null),
           step_id: 'a',
           status: step === 3 && scenario !== 'no-prior' ? 'completed' : 'compensated',
           execution_id:
             scenario === 'distinct' && step === 5
               ? effects.find((e) => e.id !== originalId)!.id
               : effects[0]!.id,
-          complete_plan: false,
         });
       }
       return [finish];
@@ -627,7 +621,7 @@ test('compensation requires prior completion and a distinct real receipt, preser
       await f.answer({ kind: 'plan_review', decision: 'approve' });
       expect((await f.done())!.status).toBe('failed');
       expect(f.effects).toBe(scenario === 'distinct' ? 2 : 1);
-      const record = await f.record('progress/p/1');
+      const record = await f.progress(1);
       if (scenario === 'no-prior') expect(record).toBeNull();
       else {
         const progress = record!.value as {
@@ -660,61 +654,64 @@ test('compensation requires prior completion and a distinct real receipt, preser
 
 test('planning.write retains its original pointer CAS when a real nested writer selects another plan', async () => {
   let nestedExecutionId = '';
+  let originalKey = '';
   const f = await fixture(
     {},
-    async (step) =>
-      step === 0 ? call('write_plan', { ...modelPlan(null), plan_id: 'old' }) : [finish],
+    async (step) => (step === 0 ? call('write_plan', modelPlan()) : [finish]),
     true,
     (extension) => ({
       ...extension,
-      tools: extension.tools!.map((tool) =>
-        tool.id !== 'planning.write'
-          ? tool
-          : {
-              ...tool,
-              async execute(input, context) {
-                if ((input as { planId: string }).planId !== 'old')
-                  return tool.execute(input, context);
-                return tool.execute(input, {
-                  ...context,
-                  records: {
-                    ...context.records,
-                    async write(value) {
-                      const saved = await context.records.write(value);
-                      if (value.key === 'plan/old/1') {
-                        const operation = await context.operations.ensure({
-                          key: 'concurrent-plan',
-                          request: {
-                            kind: 'tool',
-                            definitionId: 'planning.write',
-                            definitionVersion: '1',
-                            input: {
-                              planId: 'new',
-                              title: 'Plan',
-                              body: 'Harmless precise task',
-                              steps: [{ id: 'a', title: 'effect' }],
+      tools: [
+        {
+          ...extension.actions!.find((action) => action.id === 'planning.write')!,
+          id: 'fixture.concurrent-plan',
+        },
+        ...extension.tools!.map((tool) =>
+          tool.id !== 'planning.write'
+            ? tool
+            : {
+                ...tool,
+                async execute(input: Json, context: ToolContext) {
+                  return tool.execute(input, {
+                    ...context,
+                    records: {
+                      ...context.records,
+                      async write(value) {
+                        const saved = await context.records.write(value);
+                        if (value.key.startsWith('plan/') && value.key.endsWith('/1')) {
+                          originalKey = value.key;
+                          const operation = await context.operations.ensure({
+                            key: 'concurrent-plan',
+                            request: {
+                              kind: 'tool',
+                              definitionId: 'fixture.concurrent-plan',
+                              definitionVersion: '1',
+                              input: { ...plan(null), title: 'Nested' },
                             },
-                          },
-                        });
-                        nestedExecutionId = (await context.operations.wait(operation)).id;
-                      }
-                      return saved;
+                          });
+                          nestedExecutionId = (await context.operations.wait(operation)).id;
+                        }
+                        return saved;
+                      },
                     },
-                  },
-                });
+                  });
+                },
               },
-            },
-      ),
+        ),
+      ],
     }),
   );
   try {
     await f.submit();
     expect((await f.done())!.status).toBe('completed');
-    expect((await f.record('plan.current'))!.value).toMatchObject({ planId: 'new', version: 1 });
+    expect((await f.record('plan.current'))!.value).toMatchObject({ version: 1 });
+    expect((await f.record(`plan/${encodeURIComponent(await f.planId())}/1`))!.value).toMatchObject(
+      { title: 'Nested' },
+    );
     expect((await f.record('plan.current'))!.revision).toBe('1');
-    expect(await f.record('plan/old/1')).not.toBeNull();
+    expect((await f.record(originalKey))!.value).toMatchObject({ title: 'Plan' });
     const executions = (await f.store.listExecutions('s')).filter(
-      (e) => e.definitionId === 'planning.write',
+      (e) => e.definitionId === 'planning.write' || e.id === nestedExecutionId,
     );
     expect(executions.find((e) => e.id === nestedExecutionId)!.status).toBe('succeeded');
     expect(executions.find((e) => e.id !== nestedExecutionId)!.status).toBe('failed');
@@ -735,7 +732,7 @@ test('planning.update preserves a concurrent same-namespace progress update inst
       if (step === 0) {
         runId = await f.runId();
         return call('write_plan', {
-          ...modelPlan(null),
+          ...modelPlan(),
           steps: [
             { id: 'a', title: 'A' },
             { id: 'b', title: 'B' },
@@ -743,10 +740,7 @@ test('planning.update preserves a concurrent same-namespace progress update inst
         });
       }
       if (step === 1) {
-        const current = (await f.record('plan.current'))!.value as Record<string, Json>;
         return call('update_plan_progress', {
-          plan_ref: await f.planRef({ planId: 'p', version: 1, digest: current.digest! }),
-          progress_ref: null,
           step_id: 'a',
           status: 'running',
         });
@@ -769,7 +763,7 @@ test('planning.update preserves a concurrent same-namespace progress update inst
                       ...context.records,
                       async write(value) {
                         const saved = await context.records.write(value);
-                        if (value.key.startsWith('progress/p/1/attempt/')) {
+                        if (/^progress\/[^/]+\/1\/attempt\//.test(value.key)) {
                           const operation = await context.operations.ensure({
                             key: 'concurrent-progress',
                             request: {
@@ -801,7 +795,7 @@ test('planning.update preserves a concurrent same-namespace progress update inst
               Json
             >;
             await context.records.write({
-              key: 'progress/p/1',
+              key: `progress/${encodeURIComponent(String(pointer.planId))}/1`,
               expectedRevision: null,
               contentType: 'builtin.planning.record',
               contentVersion: 1,
@@ -809,7 +803,7 @@ test('planning.update preserves a concurrent same-namespace progress update inst
               value: {
                 kind: 'plan_progress',
                 runId: (input as { runId: string }).runId,
-                planId: 'p',
+                planId: pointer.planId!,
                 version: 1,
                 digest: pointer.digest!,
                 steps: { b: { status: 'running', receipt: null } },
@@ -825,7 +819,7 @@ test('planning.update preserves a concurrent same-namespace progress update inst
   try {
     await f.submit();
     expect((await f.done())!.status).toBe('completed');
-    const progress = (await f.record('progress/p/1'))!;
+    const progress = (await f.progress(1))!;
     expect(progress.revision).toBe('1');
     expect(progress.value).toMatchObject({ steps: { b: { status: 'running' } } });
     expect((progress.value as { steps: Record<string, Json> }).steps.a).toBeUndefined();
@@ -834,7 +828,9 @@ test('planning.update preserves a concurrent same-namespace progress update inst
     )!;
     expect(update.status).toBe('failed');
     expect(update.result).toMatchObject({ content: 'record_revision_conflict' });
-    expect(await f.record(`progress/p/1/attempt/${update.id}`)).not.toBeNull();
+    expect(
+      await f.record(`progress/${encodeURIComponent(await f.planId())}/1/attempt/${update.id}`),
+    ).not.toBeNull();
   } finally {
     await f.close();
   }
@@ -908,18 +904,9 @@ test('host-qualified readonly parent Tool cannot authorize its ordinary Job befo
 });
 
 test('actual accepted plan approval is exclusive to its original Run and old completed approval contributes no authority', async () => {
-  const f = await fixture({ requirePlan: true }, async (step, f) => {
-    if (step === 0) return call('write_plan', modelPlan(null));
-    if (step === 1) {
-      const current = (await f.record('plan.current'))!.value as Record<string, Json>;
-      return call('request_plan_review', {
-        plan_ref: await f.planRef({
-          planId: current.planId!,
-          version: current.version!,
-          digest: current.digest!,
-        }),
-      });
-    }
+  const f = await fixture({ requirePlan: true }, async (step) => {
+    if (step === 0) return call('write_plan', modelPlan());
+    if (step === 1) return call('request_plan_review');
     if (step === 2 || step === 4) return call('fixture.effect');
     return [finish];
   });
@@ -946,7 +933,7 @@ test('actual accepted plan approval is exclusive to its original Run and old com
     });
     expect(state).toMatchObject({
       status: 'approved',
-      planId: 'p',
+      planId: await f.planId(),
       version: 1,
     });
     const sources = await f.business
@@ -963,8 +950,8 @@ test('actual accepted plan approval is exclusive to its original Run and old com
         originStoreId: f.base.expectedStoreId,
       }),
     ).toEqual({ status: 'pending' });
-    expect(await f.record(`run/${first!.id}/approval/p/1`)).not.toBeNull();
-    expect(await f.record(`run/${second!.id}/approval/p/1`)).toBeNull();
+    expect(await f.approval(first!.id, 1)).not.toBeNull();
+    expect(await f.approval(second!.id, 1)).toBeNull();
   } finally {
     await f.close();
   }
@@ -1003,7 +990,7 @@ test('a real runless user Action review remains readable and cannot grant a late
     const run = await f.done();
     expect(run!.status).toBe('failed');
     expect(f.effects).toBe(0);
-    expect(await f.record(`run/${run!.id}/approval/p/1`)).toBeNull();
+    expect(await f.approval(run!.id, 1)).toBeNull();
   } finally {
     await f.close();
   }
@@ -1013,18 +1000,9 @@ test('an accepted original plan cannot dispatch effects after its actual conditi
   let drifted = false;
   const f = await fixture(
     { requirePlan: true },
-    async (step, f) => {
-      if (step === 0) return call('write_plan', modelPlan(null));
-      if (step === 1) {
-        const current = (await f.record('plan.current'))!.value as Record<string, Json>;
-        return call('request_plan_review', {
-          plan_ref: await f.planRef({
-            planId: current.planId!,
-            version: current.version!,
-            digest: current.digest!,
-          }),
-        });
-      }
+    async (step) => {
+      if (step === 0) return call('write_plan', modelPlan());
+      if (step === 1) return call('request_plan_review');
       if (step === 2) return call('fixture.effect');
       return [finish];
     },
@@ -1066,34 +1044,17 @@ test('an accepted original plan cannot dispatch effects after its actual conditi
 test('a complete UTF8 and escaped plan above 300KiB is reviewed through its original full Artifact and completes with real receipt', async () => {
   const body = ('原始完整计划正文' + '"\\\r\n' + 'e\u0301').repeat(15000);
   const f = await fixture({ requirePlan: true }, async (step, f) => {
-    if (step === 0) return call('write_plan', { ...modelPlan(null), body });
-    if (step === 1) {
-      const current = (await f.record('plan.current'))!.value as Record<string, Json>;
-      return call('request_plan_review', {
-        plan_ref: await f.planRef({
-          planId: current.planId!,
-          version: current.version!,
-          digest: current.digest!,
-        }),
-      });
-    }
+    if (step === 0) return call('write_plan', { ...modelPlan(), body });
+    if (step === 1) return call('request_plan_review');
     if (step === 2) return call('fixture.effect');
     if (step === 3) {
-      const current = (await f.record('plan.current'))!.value as Record<string, Json>;
       const effect = (await f.store.listExecutions('s')).find(
         (execution) => execution.definitionId === 'fixture.effect',
       )!;
       return call('update_plan_progress', {
-        plan_ref: await f.planRef({
-          planId: current.planId!,
-          version: current.version!,
-          digest: current.digest!,
-        }),
-        progress_ref: null,
         step_id: 'a',
         status: 'completed',
         execution_id: effect.id,
-        complete_plan: true,
       });
     }
     return [finish];
@@ -1131,7 +1092,9 @@ test('a complete UTF8 and escaped plan above 300KiB is reviewed through its orig
     const run = await f.done('work', 20_000);
     expect(run!.status).toBe('completed');
     expect(f.effects).toBe(1);
-    expect((await f.record('plan/p/1'))!.value).toMatchObject({ body });
+    expect((await f.record(`plan/${encodeURIComponent(await f.planId())}/1`))!.value).toMatchObject(
+      { body },
+    );
     const read = {
       sessionId: 's',
       getRun: (id: string) => f.runtime.getRun(id),
@@ -1222,7 +1185,11 @@ test('original accepted Artifact request cannot be rebound by hash/ref/foreign s
         if (fault === 'seal_revision' || fault === 'document_revision')
           db.run(
             'UPDATE extension_record SET revision=revision+1 WHERE extension_id=? AND scope_id=? AND key=?',
-            [planningExtensionId, 's', fault === 'seal_revision' ? key : 'plan/p/1'],
+            [
+              planningExtensionId,
+              's',
+              fault === 'seal_revision' ? key : `plan/${encodeURIComponent(await f.planId())}/1`,
+            ],
           );
         else {
           const seal = (await f.record(key))!.value as Record<string, Json>;
@@ -1242,7 +1209,7 @@ test('original accepted Artifact request cannot be rebound by hash/ref/foreign s
       const run = await f.done('work', 20_000);
       expect(run!.status).toBe('failed');
       expect(f.effects).toBe(0);
-      expect(await f.record(`run/${run!.id}/approval/p/1`)).toBeNull();
+      expect(await f.approval(run!.id, 1)).toBeNull();
       const accepted = await f.runtime.getInteraction({ ...f.base, interactionId: card.id });
       expect(accepted!.acceptedDecisionRevision).not.toBeNull();
     } finally {
@@ -1305,7 +1272,7 @@ test('physically incomplete original attachment and foreign public scope cannot 
     const run = await f.done('work', 20_000);
     expect(run!.status).toBe('failed');
     expect(f.effects).toBe(0);
-    expect(await f.record(`run/${run!.id}/approval/p/1`)).toBeNull();
+    expect(await f.approval(run!.id, 1)).toBeNull();
   } finally {
     await f.close();
   }
@@ -1340,7 +1307,7 @@ test('a genuine original Artifact with invalid UTF8 is rejected before informati
     const run = await f.done('work', 20_000);
     expect(run!.status).toBe('failed');
     expect(f.effects).toBe(0);
-    expect(await f.record(`run/${run!.id}/approval/p/1`)).toBeNull();
+    expect(await f.approval(run!.id, 1)).toBeNull();
     expect(
       (
         await f.runtime.listInteractions({
@@ -1392,7 +1359,7 @@ test('after actual accepted full-plan proof read, concurrent seal revision commi
     expect(run!.status).toBe('failed');
     expect(drifted).toBe(true);
     expect(f.effects).toBe(0);
-    expect(await f.record(`run/${run!.id}/approval/p/1`)).not.toBeNull();
+    expect(await f.approval(run!.id, 1)).not.toBeNull();
   } finally {
     await f.close();
   }
@@ -1400,31 +1367,16 @@ test('after actual accepted full-plan proof read, concurrent seal revision commi
 
 test('historical completed plan receipt retains original approval source while current contribution and next Run have none', async () => {
   const f = await fixture({ requirePlan: true }, async (step, f) => {
-    if (step === 0) return call('write_plan', modelPlan(null));
-    const pointer = (await f.record('plan.current'))!.value as Record<string, Json>;
-    if (step === 1)
-      return call('request_plan_review', {
-        plan_ref: await f.planRef({
-          planId: pointer.planId!,
-          version: pointer.version!,
-          digest: pointer.digest!,
-        }),
-      });
+    if (step === 0) return call('write_plan', modelPlan());
+    if (step === 1) return call('request_plan_review');
     if (step === 2) return call('fixture.effect');
     if (step === 3)
       return call('update_plan_progress', {
-        plan_ref: await f.planRef({
-          planId: pointer.planId!,
-          version: pointer.version!,
-          digest: pointer.digest!,
-        }),
-        progress_ref: null,
         step_id: 'a',
         status: 'completed',
         execution_id: (await f.store.listExecutions('s')).find(
           (e) => e.definitionId === 'fixture.effect',
         )!.id,
-        complete_plan: true,
       });
     return [finish];
   });
@@ -1511,34 +1463,18 @@ test('historical completed plan receipt retains original approval source while c
 
 test('plan progress updates preserve sibling tools and original successful receipts without Agent phases', async () => {
   const f = await fixture({ requirePlan: true }, async (step, currentFixture) => {
-    if (step === 0) return call('write_plan', modelPlan(null));
-    const current = (await currentFixture.record('plan.current'))!.value as Record<string, Json>;
-    if (step === 1)
-      return call('request_plan_review', {
-        plan_ref: await currentFixture.planRef({
-          planId: 'p',
-          version: current.version!,
-          digest: current.digest!,
-        }),
-      });
+    if (step === 0) return call('write_plan', modelPlan());
+    if (step === 1) return call('request_plan_review');
     if (step === 2) return call('fixture.effect');
     if (step === 3 || step === 4) {
       const original = (await currentFixture.store.listExecutions('s')).find(
         (execution) =>
           execution.definitionId === 'fixture.effect' && execution.status === 'succeeded',
       )!;
-      const progress = await currentFixture.record('progress/p/1');
       const update = call('update_plan_progress', {
-        plan_ref: await currentFixture.planRef({
-          planId: 'p',
-          version: current.version!,
-          digest: current.digest!,
-        }),
-        progress_ref: await currentFixture.progressRef(progress?.revision ?? null),
         step_id: 'a',
         status: 'completed',
         execution_id: original.id,
-        complete_plan: step === 4,
       });
       if (step === 3) return [...update.slice(0, -1), ...call('fixture.effect')];
       return update;
@@ -1558,7 +1494,7 @@ test('plan progress updates preserve sibling tools and original successful recei
         .filter((execution) => execution.definitionId === 'planning.update')
         .every((execution) => execution.status === 'succeeded'),
     ).toBe(true);
-    const progress = (await f.record('progress/p/1'))!.value as {
+    const progress = (await f.progress(1))!.value as {
       steps: { a: { receipt: { executionId: string } } };
       completePlan: boolean;
     };
@@ -1583,43 +1519,23 @@ test('ordinary plan saving does not require approval, but an explicit implementa
     const f = await fixture(
       {},
       async (step, f) => {
-        if (step === 0) return call('write_plan', modelPlan(null));
-        if (review && step === 1) {
-          const current = (await f.record('plan.current'))!.value as Record<string, Json>;
-          return call('request_plan_review', {
-            plan_ref: await f.planRef({
-              planId: current.planId!,
-              version: current.version!,
-              digest: current.digest!,
-            }),
-          });
-        }
+        if (step === 0) return call('write_plan', modelPlan());
+        if (review && step === 1) return call('request_plan_review');
         if (decision === 'approve' && step === 2) {
-          const current = (await f.record('plan.current'))!.value as Record<string, Json>;
           return call('update_plan_progress', {
-            plan_ref: await f.planRef(current),
-            progress_ref: null,
             step_id: 'a',
             status: 'running',
           });
         }
         if (step === (decision === 'approve' ? 3 : review ? 2 : 1)) return call('fixture.effect');
         if (decision === 'approve' && step === 4) {
-          const current = (await f.record('plan.current'))!.value as Record<string, Json>;
           const effect = (await f.store.listExecutions('s')).find(
             (e) => e.definitionId === 'fixture.effect' && e.status === 'succeeded',
           )!;
           return call('update_plan_progress', {
-            plan_ref: await f.planRef({
-              planId: current.planId!,
-              version: current.version!,
-              digest: current.digest!,
-            }),
-            progress_ref: await f.progressRef('1'),
             step_id: 'a',
             status: 'completed',
             execution_id: effect.id,
-            complete_plan: true,
           });
         }
         return [finish];
@@ -1680,18 +1596,9 @@ test('ordinary plan saving does not require approval, but an explicit implementa
 });
 
 test('retired mode-bearing plan answers are rejected without consuming the pending business decision', async () => {
-  const f = await fixture({ requirePlan: true }, async (step, f) => {
-    if (step === 0) return call('write_plan', modelPlan(null));
-    if (step === 1) {
-      const current = (await f.record('plan.current'))!.value as Record<string, Json>;
-      return call('request_plan_review', {
-        plan_ref: await f.planRef({
-          planId: current.planId!,
-          version: current.version!,
-          digest: current.digest!,
-        }),
-      });
-    }
+  const f = await fixture({ requirePlan: true }, async (step) => {
+    if (step === 0) return call('write_plan', modelPlan());
+    if (step === 1) return call('request_plan_review');
     return step === 2 ? call('fixture.effect') : [finish];
   });
   try {
@@ -1755,18 +1662,9 @@ test('requirement registration never absorbs earlier foreign context or later pl
     };
     const f = await fixture(
       {},
-      async (step, f) => {
-        if (step === 0) return call('write_plan', modelPlan(null));
-        if (step === 1) {
-          const current = (await f.record('plan.current'))!.value as Record<string, Json>;
-          return call('request_plan_review', {
-            plan_ref: await f.planRef({
-              planId: current.planId!,
-              version: current.version!,
-              digest: current.digest!,
-            }),
-          });
-        }
+      async (step) => {
+        if (step === 0) return call('write_plan', modelPlan());
+        if (step === 1) return call('request_plan_review');
         if (step === 2 && scenario !== 'before_foreign') return call('fixture.effect');
         return [finish];
       },
@@ -1788,7 +1686,10 @@ test('requirement registration never absorbs earlier foreign context or later pl
                         const registered = await register(refs);
                         if (scenario === 'after_foreign') revision++;
                         if (scenario === 'after_plan') {
-                          const record = (await context.records.get('plan/p/1'))!;
+                          const pointer = (await context.records.get('plan.current'))!.value as {
+                            key: string;
+                          };
+                          const record = (await context.records.get(pointer.key))!;
                           await context.records.write({
                             key: record.key,
                             expectedRevision: record.revision,
@@ -1839,7 +1740,7 @@ test('requirement registration never absorbs earlier foreign context or later pl
       expect(f.effects).toBe(0);
       const run = (await f.store.getRun(review.runId!))!;
       expect(run.requirements).toHaveLength(scenario === 'before_foreign' ? 0 : 1);
-      expect(await f.record(`run/${run.id}/approval/p/1`)).toBeNull();
+      expect(await f.approval(run.id, 1)).toBeNull();
     } finally {
       await f.close();
     }

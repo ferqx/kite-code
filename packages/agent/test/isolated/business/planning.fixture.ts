@@ -221,34 +221,17 @@ export async function fixture(
     async record(key: string) {
       return store.getExtensionRecord({ sessionId: 's', extensionId: planningExtensionId, key });
     },
-    async planRef(plan: Record<string, Json>): Promise<string> {
-      for (const row of (await store.listExecutions('s')).reverse()) {
-        const data = (row.result as { details?: Record<string, Json> } | null)?.details;
-        const original = (data?.current ?? data) as Record<string, Json> | undefined;
-        if (
-          row.status === 'succeeded' &&
-          typeof data?.plan_ref === 'string' &&
-          original?.planId === plan.planId &&
-          original?.version === plan.version &&
-          original?.digest === plan.digest
-        )
-          return data.plan_ref;
-      }
-      throw Error('fixture_exact_plan_reference_missing');
+    async planId(): Promise<string> {
+      const pointer = await f.record('plan.current');
+      const id = (pointer?.value as Record<string, Json> | undefined)?.planId;
+      if (typeof id !== 'string') throw Error('fixture_current_plan_missing');
+      return id;
     },
-    async progressRef(revision: string | null): Promise<string | null> {
-      if (revision === null) return null;
-      for (const row of (await store.listExecutions('s')).reverse()) {
-        const data = (row.result as { details?: Record<string, Json> } | null)?.details;
-        const original = (data?.progress ?? data) as Record<string, Json> | undefined;
-        if (
-          row.status === 'succeeded' &&
-          typeof data?.progress_ref === 'string' &&
-          original?.revision === revision
-        )
-          return data.progress_ref;
-      }
-      throw Error('fixture_exact_progress_reference_missing');
+    async progress(version = 1) {
+      return f.record(`progress/${encodeURIComponent(await f.planId())}/${version}`);
+    },
+    async approval(runId: string, version = 1) {
+      return f.record(`run/${runId}/approval/${encodeURIComponent(await f.planId())}/${version}`);
     },
     async runId() {
       return (await store.listExecutions('s')).find((x) => x.runId !== null)!.runId!;
@@ -299,26 +282,16 @@ export const plan = (version: number | null) => ({
   body: 'Harmless precise task',
   steps: [{ id: 'a', title: 'effect' }],
 });
-export const modelPlan = (_version: number | null) => ({
-  plan_id: 'p',
+export const modelPlan = () => ({
   title: 'Plan',
   body: 'Harmless precise task',
   steps: [{ id: 'a', title: 'effect' }],
 });
 
 const attachmentPlanBody = '精确原计划\r\n"完整正文'.repeat(5000);
-export const attachmentPlanScript: Script = async (step, f) => {
-  if (step === 0) return call('write_plan', { ...modelPlan(null), body: attachmentPlanBody });
-  if (step === 1) {
-    const current = (await f.record('plan.current'))!.value as Record<string, Json>;
-    return call('request_plan_review', {
-      plan_ref: await f.planRef({
-        planId: current.planId!,
-        version: current.version!,
-        digest: current.digest!,
-      }),
-    });
-  }
+export const attachmentPlanScript: Script = async (step) => {
+  if (step === 0) return call('write_plan', { ...modelPlan(), body: attachmentPlanBody });
+  if (step === 1) return call('request_plan_review');
   if (step === 2) return call('fixture.effect');
   return [finish];
 };

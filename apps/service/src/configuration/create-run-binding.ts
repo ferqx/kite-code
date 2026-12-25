@@ -769,9 +769,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       }
       const revisionOnly = planningIntent?.mode === 'revision' && !requirePlan;
       if (planningIntent && !recovery?.pendingWebApprovalTools) {
-        for (const id of recovery?.planningReadSelected
-          ? ['planning.read', ...planningTools]
-          : planningTools) {
+        for (const id of planningTools) {
           if (effective.tools?.some((tool) => tool.id === id && tool.enabled === false))
             throw new AgentError('planning_tool_unavailable');
           if (!toolIds.includes(id)) toolIds.push(id);
@@ -795,9 +793,6 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           ...browserInternalTools.filter((id) => unifiedBrowser || toolIds.includes(id)),
           ...((!recovery || recovery.agentWaitHidden) && toolIds.includes('task.events')
             ? ['task.events']
-            : []),
-          ...((!recovery || recovery.planningReadHidden) && toolIds.includes('planning.read')
-            ? ['planning.read']
             : []),
         ]),
       ];

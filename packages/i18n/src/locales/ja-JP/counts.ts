@@ -1,11 +1,5 @@
 export default {
   'activity': {
-    'planTurnEnded': 'ターン終了',
-    'planStepsComplete': 'すべての手順が完了',
-    'planTurnFailed': 'ターン失敗',
-    'planTurnCancelled': 'ターンをキャンセル',
-    'planTurnInterrupted': 'ターン中断',
-    'planStepsUnverified': '手順は未確認',
     'expandPlanProgress': '「{title}」の手順を展開。{progress}',
     'collapsePlanProgress': '「{title}」の手順を折りたたむ。{progress}',
     'planHistoryVersion': 'バージョン {version}',

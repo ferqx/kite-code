@@ -500,7 +500,6 @@ test('actual ExtensionHost reads a real accepted plan proof and current document
             id: 'write',
             name: 'write_plan',
             arguments: JSON.stringify({
-              plan_id: 'actual',
               title: 'Approved actual plan',
               body: 'Actual original content',
               steps: [{ id: 'one', title: 'Actual step' }],
@@ -513,17 +512,11 @@ test('actual ExtensionHost reads a real accepted plan proof and current document
           };
         } else if (step === 1) {
           step++;
-          const write = (await store.listExecutions('s')).find(
-            (row) => row.definitionId === 'planning.write' && row.status === 'succeeded',
-          )!;
-          const planRef = (write.result as { details: Record<string, Json> }).details.plan_ref!;
           yield {
             type: 'tool_call',
             id: 'review',
             name: 'request_plan_review',
-            arguments: JSON.stringify({
-              plan_ref: planRef,
-            }),
+            arguments: '{}',
           };
           yield {
             type: 'finish',

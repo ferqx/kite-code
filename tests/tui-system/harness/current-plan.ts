@@ -22,12 +22,10 @@ export function currentPlanWorkResponses(
   steps: readonly string[],
   work?: { kind: 'read'; path: string },
 ): MockResponse[] {
-  let identity: ReturnType<typeof parseDraftSavedPlan>,
-    runId: string,
-    planRef: string,
-    progressRef: string | null = null;
+  let identity: ReturnType<typeof parseDraftSavedPlan>, runId: string;
   return steps.flatMap((stepId, index): MockResponse[] => {
     const previousId = index === 0 ? reviewCallId : `${reviewCallId}-progress-${index - 1}`;
+    const startId = `${reviewCallId}-start-${index}`;
     const writeId = `${reviewCallId}-work-${index}`,
       updateId = `${reviewCallId}-progress-${index}`;
     const path = work?.path ?? `plan-evidence-${stepId}.txt`;
@@ -63,11 +61,9 @@ export function currentPlanWorkResponses(
               !value.progress_ref.startsWith('progress.')
             )
               throw Error('current_plan_progress_receipt_unavailable');
-            progressRef = value.progress_ref;
           }
           if (typeof value.plan_ref !== 'string' || !value.plan_ref.startsWith('plan.'))
             throw Error('current_plan_reference_unavailable');
-          planRef = value.plan_ref;
           return {
             expectedRequest: {
               toolResults: [
@@ -77,6 +73,31 @@ export function currentPlanWorkResponses(
                 },
               ],
             },
+            message: {
+              tool_calls: [
+                {
+                  id: startId,
+                  name: 'planning.update',
+                  args: { stepId, status: 'running' },
+                },
+              ],
+            },
+          };
+        },
+      },
+      {
+        response(request) {
+          const started = toolResult(request, startId);
+          const steps = started.steps as Record<string, { status?: string }> | undefined;
+          if (
+            started.runId !== runId ||
+            started.planId !== identity.plan_id ||
+            started.version !== identity.version ||
+            started.digest !== identity.structural_digest ||
+            steps?.[stepId]?.status !== 'running'
+          )
+            throw Error('current_plan_start_receipt_unavailable');
+          return {
             message: {
               tool_calls: [
                 {
@@ -107,12 +128,9 @@ export function currentPlanWorkResponses(
                   id: updateId,
                   name: 'planning.update',
                   args: {
-                    planRef,
-                    progressRef,
                     stepId,
                     status: 'completed',
                     executionId: actual.executionId,
-                    completePlan: index === steps.length - 1,
                   },
                 },
               ],

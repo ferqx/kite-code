@@ -24,32 +24,34 @@ const approval = (reference = planReference): MockChatRequest => ({
   ],
 });
 
-test('current plan helper copies exact context/update refs and preserves each work receipt through the real model codec', async () => {
+test('current plan helper checks context/update receipts and preserves each work receipt through the real model codec', async () => {
   const responses = currentPlanWorkResponses('review', ['first', 'second']);
-  await resolve(responses[0]!, approval());
+  const start = await resolve(responses[0]!, approval());
+  expect(start.message!.tool_calls![0]!.args).toEqual({ stepId: 'first', status: 'running' });
+  const running = { ...identity, runId: 'original-run', steps: { first: { status: 'running' } } };
+  await resolve(responses[1]!, request('review-start-0', running));
+  await expect(
+    Promise.resolve().then(() =>
+      resolve(responses[1]!, request('review-start-0', { ...running, steps: {} })),
+    ),
+  ).rejects.toThrow('current_plan_start_receipt_unavailable');
   const first = await resolve(
-    responses[1]!,
+    responses[2]!,
     request('review-work-0', { runId: 'original-run', executionId: 'first-work' }),
   );
   const firstCall = first.message!.tool_calls![0]!;
   expect(firstCall.args).toEqual({
-    planRef: planReference.plan_ref,
-    progressRef: null,
     stepId: 'first',
     status: 'completed',
     executionId: 'first-work',
-    completePlan: false,
   });
   expect(projectOriginalModelToolCall(firstCall, { body: {}, messages: [] })).toEqual({
     id: 'review-progress-0',
     name: 'update_plan_progress',
     args: {
-      plan_ref: planReference.plan_ref,
-      progress_ref: null,
       step_id: 'first',
       status: 'completed',
       execution_id: 'first-work',
-      complete_plan: false,
     },
   });
   const updated = {
@@ -59,27 +61,21 @@ test('current plan helper copies exact context/update refs and preserves each wo
     plan_ref: modelReference('plan', 'original-update', undefined, '3'),
     progress_ref: modelReference('progress', 'original-update', undefined, '3'),
   };
-  await resolve(responses[2]!, request('review-progress-0', updated));
+  await resolve(responses[3]!, request('review-progress-0', updated));
   const second = await resolve(
-    responses[3]!,
+    responses[5]!,
     request('review-work-1', { runId: 'original-run', executionId: 'second-work' }),
   );
   const secondCall = second.message!.tool_calls![0]!;
   expect(secondCall.args).toEqual({
-    planRef: updated.plan_ref,
-    progressRef: updated.progress_ref,
     stepId: 'second',
     status: 'completed',
     executionId: 'second-work',
-    completePlan: true,
   });
   expect(projectOriginalModelToolCall(secondCall, { body: {}, messages: [] }).args).toEqual({
-    plan_ref: updated.plan_ref,
-    progress_ref: updated.progress_ref,
     step_id: 'second',
     status: 'completed',
     execution_id: 'second-work',
-    complete_plan: true,
   });
 });
 
@@ -109,7 +105,7 @@ test('current plan helper rejects changed progress identity or wrong work Run wi
     await expect(
       Promise.resolve().then(() =>
         resolve(
-          responses[2]!,
+          responses[3]!,
           request('review-progress-0', {
             ...identity,
             runId: 'original-run',
@@ -126,6 +122,6 @@ test('current plan helper rejects changed progress identity or wrong work Run wi
   await resolve(responses[0]!, approval());
   for (const content of [{ runId: 'foreign-run', executionId: 'work' }, { runId: 'original-run' }])
     await expect(
-      Promise.resolve().then(() => resolve(responses[1]!, request('review-work-0', content))),
+      Promise.resolve().then(() => resolve(responses[2]!, request('review-work-0', content))),
     ).rejects.toThrow('current_plan_work_receipt_unavailable');
 });

@@ -196,7 +196,7 @@ test('new workspace and external writes omit baselines while replacement and edi
   }
 });
 
-test('plan fixture copies exact saved references and rejects mismatched versions and digests', async () => {
+test('plan fixture validates saved identities without forwarding references and rejects mismatched versions and digests', async () => {
   const { root, scope } = await ownedFixture();
   const plan = { planId: 'original-plan', version: 2, digest: 'a'.repeat(64) };
   const request: MockChatRequest = {
@@ -223,7 +223,7 @@ test('plan fixture copies exact saved references and rejects mismatched versions
     expect(await migrateOriginalToolCall(submit, scope, request)).toEqual({
       id: 'review',
       name: 'planning.review',
-      args: { planRef: 'plan.original-host-reference' },
+      args: {},
     });
     const save = {
       id: 'save',
@@ -235,15 +235,18 @@ test('plan fixture copies exact saved references and rejects mismatched versions
       },
     };
     const created = await migrateOriginalToolCall(save, scope);
-    expect(created.args).not.toHaveProperty('expectedVersion');
-    expect(created.args).not.toHaveProperty('expectedPlanRef');
+    expect(created.args).toEqual({
+      title: save.args.title,
+      body: save.args.body_markdown,
+      steps: save.args.steps,
+    });
     expect(
       await migrateOriginalToolCall(
         { ...save, args: { ...save.args, plan_id: plan.planId, version: 2 } },
         scope,
         request,
       ),
-    ).toMatchObject({ args: { expectedPlanRef: 'plan.original-host-reference' } });
+    ).toEqual(created);
     for (const change of [
       { version: 1 },
       { structural_digest: 'b'.repeat(64) },

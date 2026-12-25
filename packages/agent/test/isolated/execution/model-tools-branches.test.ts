@@ -337,33 +337,44 @@ test('current planning and file composition remain callable while retired valida
   const files = createFileTools({} as WorkspaceFiles);
   const model = surface([...planning, ...files]);
   const plan = {
-    plan_id: 'plan',
-    expected_version: null,
     title: 'Original title',
     body: 'Original body',
     steps: [{ id: 'first', title: 'Inspect the original target' }],
   };
   const saved = call(model, 'write_plan', plan);
   expect(saved.model?.error).toBeUndefined();
-  expect(JSON.parse(saved.arguments)).toEqual({
-    planId: plan.plan_id,
-    expectedVersion: null,
-    title: plan.title,
-    body: plan.body,
-    steps: plan.steps,
+  expect(JSON.parse(saved.arguments)).toEqual(plan);
+  expect(call(model, 'request_plan_review', {}).model?.error).toBeUndefined();
+  const progress = { step_id: 'first', status: 'completed', execution_id: 'receipt' };
+  expect(JSON.parse(call(model, 'update_plan_progress', progress).arguments)).toEqual({
+    stepId: 'first',
+    status: 'completed',
+    executionId: 'receipt',
   });
+  const validator = new Ajv({ strict: false });
+  for (const [name, input] of [
+    ['write_plan', { ...plan, plan_id: 'forged' }],
+    ['write_plan', { ...plan, expected_plan_ref: 'old' }],
+    ['write_plan', { ...plan, file_base_ref: 'old' }],
+    ['request_plan_review', { plan_ref: 'old' }],
+    ['update_plan_progress', { ...progress, progress_ref: null }],
+    ['update_plan_progress', { ...progress, complete_plan: true }],
+    ['update_plan_progress', { step_id: 'first', status: 'completed' }],
+  ] as const)
+    expect(
+      validator.validate(model.tools.find((tool) => tool.id === name)!.inputSchema, input),
+    ).toBe(false);
   expect(call(model, 'define_validation_checks', { run_id: 'run', checks: [] }).model?.error).toBe(
     'tool_not_available',
   );
   expect(
-    call(model, 'write_file', { path: 'new.txt', content: 'hello', base: null }).model?.error,
+    call(model, 'write_file', { path: 'new.txt', content: 'hello' }).model?.error,
   ).toBeUndefined();
   expect(
     call(model, 'write_file', {
       path: 'new.txt',
       content: 'hello',
-      content_artifact: {},
-      base: null,
+      content_ref: 'other',
     }).model?.error,
   ).toBe('invalid_tool_arguments');
 });

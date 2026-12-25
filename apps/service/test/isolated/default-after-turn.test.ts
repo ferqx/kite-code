@@ -493,27 +493,20 @@ async function fixture(
       return {
         name: 'write_plan',
         input: {
-          plan_id: 'report-plan',
-
           title: 'Delegate then report',
           body: 'One original child and one report',
           steps: [{ id: 'delegate', title: 'Accept original child delegation' }],
         },
       };
-    const planWrite = (await store.listExecutions('s'))
-      .filter((row) => row.definitionId === 'planning.write' && row.status === 'succeeded')
-      .at(-1);
-    const planRef = (planWrite?.result as { details?: Record<string, Json> } | undefined)?.details
-      ?.plan_ref;
     if (index === 1)
       return {
         name: 'request_plan_review',
-        input: { plan_ref: planRef! },
+        input: {},
       };
     if (index === 2)
       return {
         name: 'update_plan_progress',
-        input: { plan_ref: planRef!, progress_ref: null, step_id: 'delegate', status: 'running' },
+        input: { step_id: 'delegate', status: 'running' },
       };
     if (index === 3)
       return {
@@ -525,22 +518,15 @@ async function fixture(
       };
     if (index === afterDelegate) {
       const executions = await store.listExecutions('s');
-      const started = executions.find(
-        (e) => e.definitionId === 'planning.update' && e.status === 'succeeded',
-      )!;
       const task = executions.find(
         (e) => e.definitionId === 'task.spawn' && e.status === 'succeeded',
       )!;
       return {
         name: 'update_plan_progress',
         input: {
-          plan_ref: planRef!,
-          progress_ref: (started.result as { details: { progress_ref: string } }).details
-            .progress_ref,
           step_id: 'delegate',
           status: 'completed',
           execution_id: task.id,
-          complete_plan: true,
         },
       };
     }

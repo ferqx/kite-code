@@ -5,11 +5,7 @@ import type { CapabilityDescription, CapabilityEffect } from './index';
 
 const planningRecordWrites = new Set(['planning.write', 'planning.update', 'planning.review']);
 export function planningEffect(id: string): CapabilityEffect {
-  return id === 'planning.read'
-    ? 'read'
-    : planningRecordWrites.has(id)
-      ? 'record_write'
-      : 'unknown';
+  return planningRecordWrites.has(id) ? 'record_write' : 'unknown';
 }
 export function hostReadOnlyTool(extensionId: string, toolId: string) {
   return (
@@ -18,7 +14,6 @@ export function hostReadOnlyTool(extensionId: string, toolId: string) {
     (extensionId === 'builtin.skills' && ['skills.load', 'skills.search'].includes(toolId)) ||
     (extensionId === 'builtin.mcp.sources' && toolId === 'mcp.sources.list') ||
     (extensionId === 'builtin.mcp.discovery' && toolId === 'mcp.tools.search') ||
-    (extensionId === 'builtin.planning' && toolId === 'planning.read') ||
     (extensionId === 'builtin.ask-user' && toolId === 'ask_user')
   );
 }

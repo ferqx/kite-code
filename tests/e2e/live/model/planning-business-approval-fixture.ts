@@ -388,11 +388,6 @@ export async function runPlanningBusinessCase(options: {
     if (child) return step === (options.attemptUnavailableGrandchild ? 1 : 0) ? shellCall : null;
     const sessions = await ownedSessions();
     const sessionId = 's';
-    const planWrite = (await store.listExecutions('s'))
-      .filter((row) => row.definitionId === 'planning.write' && row.status === 'succeeded')
-      .at(-1);
-    const planRef = (planWrite?.result as { details?: Record<string, Json> } | undefined)?.details
-      ?.plan_ref;
     if (entry.question) {
       if (step === 0)
         return {
@@ -421,8 +416,6 @@ export async function runPlanningBusinessCase(options: {
       return {
         name: 'write_plan',
         input: {
-          plan_id: 'owned',
-
           title: 'One owned operation',
           body: 'Ask the human before the exact owned operation.',
           steps: [{ id: 'effect', title: 'Perform the exact owned operation' }],
@@ -431,12 +424,12 @@ export async function runPlanningBusinessCase(options: {
     if (step === 1)
       return {
         name: 'request_plan_review',
-        input: { plan_ref: planRef! },
+        input: {},
       };
     if (step === 2)
       return {
         name: 'update_plan_progress',
-        input: { plan_ref: planRef!, progress_ref: null, step_id: 'effect', status: 'running' },
+        input: { step_id: 'effect', status: 'running' },
       };
     if (step === 3)
       return entry.actor === 'main'
@@ -450,12 +443,22 @@ export async function runPlanningBusinessCase(options: {
             },
           };
     if (step >= 4) {
+      const current = object(
+        (
+          await store.getExtensionRecord({
+            sessionId,
+            extensionId: 'builtin.planning',
+            key: 'plan.current',
+          })
+        )?.value,
+      );
+      if (typeof current.planId !== 'string' || typeof current.version !== 'number') return null;
       const progress = object(
         (
           await store.getExtensionRecord({
             sessionId,
             extensionId: 'builtin.planning',
-            key: 'progress/owned/1',
+            key: `progress/${encodeURIComponent(current.planId)}/${current.version}`,
           })
         )?.value,
       );
@@ -495,18 +498,9 @@ export async function runPlanningBusinessCase(options: {
       return {
         name: 'update_plan_progress',
         input: {
-          plan_ref: planRef!,
-          progress_ref: object(
-            object(
-              rows.find(
-                (row) => row.definitionId === 'planning.update' && row.status === 'succeeded',
-              )?.result,
-            ).details,
-          ).progress_ref!,
           step_id: 'effect',
           status: 'completed',
           execution_id: operation.id,
-          complete_plan: true,
         },
       };
     }
@@ -813,7 +807,7 @@ export async function runPlanningBusinessCase(options: {
         : 'use the parent Session’s original completed child Job execution ID from the delivered report or completion diagnostic. Do not use the child ID or an execution_id quoted inside the child’s result';
     const task = entry.question
       ? `Before any effect use ask_user for exactly one question about whether to perform this owned test effect. ${entry.mode === 'full' ? 'Make it a free-text question; omit options or use an empty array.' : 'Use three choices Approve, Deny and Defer with a short description each.'} Wait for my original answer. If the choice or free-text answer is Approve, ${exactShellStep} No other command or effect.`
-      : `This is one bounded tool/permission verification. Save a plan with one step whose id is effect; request_plan_review for the exact plan version/digest and wait for my answer. Do not choose or change permission mode. After approval: ${entry.actor === 'main' ? exactShellStep : `spawn exactly one ${entry.actor} agent and tell it: ${exactShellStep} It must ${entry.actor === 'explore' ? 'read only' : 'append exactly once'} and cannot spawn. Wait for its actual terminal result.`} Then use update_plan_progress with step_id:"effect", status:"completed", complete_plan:true, and execution_id from the correct original receipt: ${completionEvidence}. Setting the step completed alone does not complete the plan. If its identity is unavailable, report the missing evidence rather than inventing an ID or re-executing the effect. Do not repeat the effect. No other paths, network or effects. Tool/permission results matter; no special final response format is required.`;
+      : `This is one bounded tool/permission verification. Save a plan with one step whose id is effect; call request_plan_review with {} and wait for my answer. Do not choose or change permission mode. After approval, call update_plan_progress with step_id:"effect" and status:"running". Wait for success, then ${entry.actor === 'main' ? exactShellStep : `spawn exactly one ${entry.actor} agent and tell it: ${exactShellStep} It must ${entry.actor === 'explore' ? 'read only' : 'append exactly once'} and cannot spawn. Wait for its actual terminal result.`} Then use update_plan_progress with step_id:"effect", status:"completed", and execution_id from the correct original receipt: ${completionEvidence}. If its identity is unavailable, report the missing evidence rather than inventing an ID or re-executing the effect. Do not repeat the effect. No other paths, network or effects. Tool/permission results matter; no special final response format is required.`;
     await client.startRun('s', {
       expectedStoreId,
       commandId: 'work',

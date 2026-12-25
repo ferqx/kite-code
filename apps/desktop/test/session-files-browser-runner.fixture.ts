@@ -165,8 +165,6 @@ const provider = Bun.serve({
           call = {
             name: 'write_plan',
             input: {
-              plan_id: 'fixture',
-              expected_version: null,
               title: '持久方案',
               body: '# 初始方案\n核对上传原件，再完善报告。',
               steps: [{ id: 'review', title: '核对报告' }],
@@ -193,41 +191,21 @@ const provider = Bun.serve({
               content: '# 修订方案\n核对已保存原件，保留历史报告，然后重新审阅。',
             },
           };
-        if (step === 3) {
-          const current = (
-            await store.getExtensionRecord({
-              extensionId: 'builtin.planning',
-              sessionId: 's',
-              key: 'plan.current',
-            })
-          )?.value as { digest: string };
-          call = {
-            name: 'request_plan_review',
-            input: { plan_id: 'fixture', version: 2, digest: current.digest },
-          };
-        }
+        if (step === 3) call = { name: 'request_plan_review', input: {} };
         if (step === 4)
+          call = { name: 'update_plan_progress', input: { step_id: 'review', status: 'running' } };
+        if (step === 5)
           call = {
             name: 'write_file',
             input: { path: 'reviewed-report.txt', base: null, content: 'approved exact plan' },
           };
-        if (step === 5) {
-          const current = (await store.getExtensionRecord({
-            extensionId: 'builtin.planning',
-            sessionId: 's',
-            key: 'plan.current',
-          }))!.value as { digest: string };
+        if (step === 6) {
           call = {
             name: 'update_plan_progress',
             input: {
-              plan_id: 'fixture',
-              version: 2,
-              digest: current.digest,
-              expected_progress_revision: null,
               step_id: 'review',
               status: 'completed',
               execution_id: previous.executionId,
-              complete_plan: true,
             },
           };
         }
@@ -281,7 +259,6 @@ writeFileSync(
       'files.edit',
       'planning.write',
       'planning.review',
-      'planning.read',
       'planning.update',
     ].map((id) => ({ id })),
   }),

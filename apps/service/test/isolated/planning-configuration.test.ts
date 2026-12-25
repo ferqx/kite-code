@@ -29,18 +29,15 @@ test('external Plan drift during review rejects late approval and blocks workspa
         return {
           name: 'write_plan',
           input: {
-            plan_id: 'late',
-
             title: 'Review race',
             body: 'Review these exact bytes',
             steps: [{ id: 'a', title: 'Write output' }],
           },
         };
-      const current = (await f.record('plan.current'))!.value as Record<string, Json>;
       if (step === 1)
         return {
           name: 'request_plan_review',
-          input: { plan_ref: await f.planRef(current) },
+          input: {},
         };
       if (step === 2)
         return {
@@ -69,7 +66,8 @@ test('external Plan drift during review rejects late approval and blocks workspa
           })
         ).interactions.find((value) => value.kind === 'plan_review') ?? null,
     );
-    const plan = (await f.record('plan/late/1'))!.value as Record<string, Json>;
+    const pointer = (await f.record('plan.current'))!.value as { key: string };
+    const plan = (await f.record(pointer.key))!.value as Record<string, Json>;
     writeFileSync(
       join(f.profile.profilePath, String((plan.file as Record<string, Json>).path)),
       'Unreviewed external bytes',
@@ -658,8 +656,6 @@ test('ordinary file tools edit the exact Plan before approval through its owner;
         return {
           name: 'write_plan',
           input: {
-            plan_id: 'file-plan',
-
             title: 'Persisted plan',
             body: 'Original 中文 plan',
             steps: [{ id: 'a', title: 'Write result' }],
@@ -700,15 +696,13 @@ test('ordinary file tools edit the exact Plan before approval through its owner;
         expect(readFileSync(previousPath, 'utf8')).toBe('External changed 中文 plan');
         return {
           name: 'request_plan_review',
-          input: { plan_ref: await f.planRef(current) },
+          input: {},
         };
       }
       if (step === 5)
         return {
           name: 'update_plan_progress',
           input: {
-            plan_ref: await f.planRef(current),
-            progress_ref: null,
             step_id: 'a',
             status: 'running',
           },
@@ -720,18 +714,13 @@ test('ordinary file tools edit the exact Plan before approval through its owner;
         };
       if (step === 7) {
         const executions = await f.store.listExecutions('s');
-        const started = executions.find((x) => x.definitionId === 'planning.update')!;
         const effect = executions.filter((x) => x.definitionId === 'files.write').at(-1)!;
         return {
           name: 'update_plan_progress',
           input: {
-            plan_ref: await f.planRef(current),
-            progress_ref: (started.result as { details: { progress_ref: string } }).details
-              .progress_ref,
             step_id: 'a',
             status: 'completed',
             execution_id: effect.id,
-            complete_plan: true,
           },
         };
       }
@@ -747,7 +736,8 @@ test('ordinary file tools edit the exact Plan before approval through its owner;
       content: expect.stringContaining('Revised 中文 plan'),
     });
     expect((await f.done()).run?.status).toBe('completed');
-    expect((await f.record('plan/file-plan/1'))?.value).toMatchObject({
+    const planId = (card.request as { planId: string }).planId;
+    expect((await f.record(`plan/${encodeURIComponent(planId)}/1`))?.value).toMatchObject({
       body: 'Original 中文 plan',
     });
     expect((await f.record('plan.file.publication'))?.value).toMatchObject({ state: 'committed' });
@@ -837,13 +827,8 @@ test('default business catalogue is installed once; no host flags leaves ordinar
     expect(JSON.stringify(views)).toContain('idle-plan');
     expect((await f.store.getMetadata()).lastChangeCursor).toBe(queryCursor);
 
-    writeFileSync(
-      f.configurationPath,
-      JSON.stringify({
-        ...f.configuration,
-        tools: [{ id: 'planning.read', definitionVersion: 'wrong' }],
-      }),
-    );
+    f.configuration.tools = [{ id: 'planning.write', definitionVersion: 'wrong' }];
+    await f.reopen();
     await f.submit('wrong-version');
     const rejected = await f.done();
     expect(rejected.command.status).toBe('rejected');
@@ -869,26 +854,21 @@ test('requirePlan initializes before first real Provider call; user review and a
         return {
           name: 'write_plan',
           input: {
-            plan_id: 'p',
-
             title: 'Private plan',
             body: 'Write one harmless ledger',
             steps: [{ id: 'a', title: 'write' }],
           },
         };
       }
-      const current = (await f.record('plan.current'))!.value as Record<string, Json>;
       if (step === 1)
         return {
           name: 'request_plan_review',
-          input: { plan_ref: await f.planRef(current) },
+          input: {},
         };
       if (step === 2)
         return {
           name: 'update_plan_progress',
           input: {
-            plan_ref: await f.planRef(current),
-            progress_ref: null,
             step_id: 'a',
             status: 'running',
           },
@@ -900,22 +880,15 @@ test('requirePlan initializes before first real Provider call; user review and a
         };
       if (step === 4) {
         const executions = await f.store.listExecutions('s');
-        const started = executions.find(
-          (x) => x.runId === runId && x.definitionId === 'planning.update',
-        )!;
         const actual = executions.find(
           (x) => x.runId === runId && x.definitionId === 'files.write',
         )!;
         return {
           name: 'update_plan_progress',
           input: {
-            plan_ref: await f.planRef(current),
-            progress_ref: (started.result as { details: { progress_ref: string } }).details
-              .progress_ref,
             step_id: 'a',
             status: 'completed',
             execution_id: actual.id,
-            complete_plan: true,
           },
         };
       }
@@ -931,7 +904,10 @@ test('requirePlan initializes before first real Provider call; user review and a
     const file = executions.find(
       (row) => row.runId === done.run?.id && row.definitionId === 'files.write',
     )!;
-    const progress = (await f.record('progress/p/1'))?.value as Record<string, Json> | undefined;
+    const planId = (card.request as { planId: string }).planId;
+    const progress = (await f.record(`progress/${encodeURIComponent(planId)}/1`))?.value as
+      | Record<string, Json>
+      | undefined;
     console.log(
       JSON.stringify({
         planningEvidence: {
@@ -965,7 +941,7 @@ test('requirePlan initializes before first real Provider call; user review and a
     });
     expect(progress).toMatchObject({
       runId: done.run!.id,
-      planId: 'p',
+      planId,
       version: 1,
       completePlan: true,
       steps: {
@@ -1065,7 +1041,7 @@ test('global exact Planning Action saves without tool approvals in each trusted 
   }
 }, 15000);
 
-test('reusing an earlier Plan ID keeps old reviews historical and requires a new exact approval before effects', async () => {
+test('revising a plan twice in one Run keeps old reviews historical and requires a new exact approval before effects', async () => {
   const f = await fixture(
     { requirePlan: true },
     ['planning.write', 'planning.review', 'planning.update', 'files.write'],
@@ -1075,32 +1051,21 @@ test('reusing an earlier Plan ID keeps old reviews historical and requires a new
         return {
           name: 'write_plan',
           input: {
-            plan_id: planId,
-            ...(step === 0
-              ? {}
-              : {
-                  expected_plan_ref: await f.planRef(
-                    (await f.record('plan.current'))!.value as Record<string, Json>,
-                  ),
-                }),
             title: `Plan ${planId}`,
             body: step === 3 ? 'Reused A requires a new review' : `Original ${planId}`,
             steps: [{ id: 'a', title: 'One precise workspace write' }],
           },
         };
       }
-      const current = (await f.record('plan.current'))!.value as Record<string, Json>;
       if (step === 1 || step === 5)
         return {
           name: 'request_plan_review',
-          input: { plan_ref: await f.planRef(current) },
+          input: {},
         };
       if (step === 6)
         return {
           name: 'update_plan_progress',
           input: {
-            plan_ref: await f.planRef(current),
-            progress_ref: null,
             step_id: 'a',
             status: 'running',
           },
@@ -1115,7 +1080,6 @@ test('reusing an earlier Plan ID keeps old reviews historical and requires a new
         };
       if (step === 8) {
         const executions = await f.store.listExecutions('s');
-        const started = executions.find((x) => x.definitionId === 'planning.update')!;
         const written = executions.find(
           (execution) =>
             execution.definitionId === 'files.write' && execution.status === 'succeeded',
@@ -1123,13 +1087,9 @@ test('reusing an earlier Plan ID keeps old reviews historical and requires a new
         return {
           name: 'update_plan_progress',
           input: {
-            plan_ref: await f.planRef(current),
-            progress_ref: (started.result as { details: { progress_ref: string } }).details
-              .progress_ref,
             step_id: 'a',
             status: 'completed',
             execution_id: written.id,
-            complete_plan: true,
           },
         };
       }
@@ -1150,15 +1110,25 @@ test('reusing an earlier Plan ID keeps old reviews historical and requires a new
       content: expect.stringContaining('Reused A requires a new review'),
     });
     expect((await f.done()).run?.status).toBe('completed');
-    expect((await f.record('plan.current'))!.value).toMatchObject({ planId: 'A', version: 3 });
-    expect((await f.record('plan/A/1'))!.value).toMatchObject({ body: 'Original A' });
-    expect((await f.record('plan/B/2'))!.value).toMatchObject({ body: 'Original B' });
+    const planId = (old.request as { planId: string }).planId;
+    expect(reviewed.request).toMatchObject({ planId });
+    expect((await f.record('plan.current'))!.value).toMatchObject({ planId, version: 3 });
+    expect((await f.record(`plan/${encodeURIComponent(planId)}/1`))!.value).toMatchObject({
+      body: 'Original A',
+    });
+    expect((await f.record(`plan/${encodeURIComponent(planId)}/2`))!.value).toMatchObject({
+      body: 'Original B',
+    });
     const oldInteraction = (
       await f.store.listInteractions({ ...f.base, state: 'answered' })
     ).interactions.find((interaction) => interaction.id === old.id);
     expect(oldInteraction?.request).toEqual(old.request);
-    expect(await f.record(`run/${await f.runId()}/approval/A/1`)).not.toBeNull();
-    expect(await f.record(`run/${await f.runId()}/approval/A/3`)).not.toBeNull();
+    expect(
+      await f.record(`run/${await f.runId()}/approval/${encodeURIComponent(planId)}/1`),
+    ).not.toBeNull();
+    expect(
+      await f.record(`run/${await f.runId()}/approval/${encodeURIComponent(planId)}/3`),
+    ).not.toBeNull();
     const writes = (await f.store.listExecutions('s')).filter(
       (execution) => execution.definitionId === 'files.write',
     );
@@ -1179,6 +1149,46 @@ test('reusing an earlier Plan ID keeps old reviews historical and requires a new
   }
 }, 20000);
 
+test('write_plan keeps the same identity after a delegated plan file edit in this run', async () => {
+  const draft = { title: 'Draft', body: 'First draft', steps: [{ id: 'a', title: 'Work' }] };
+  let originalId: string | undefined;
+  const f = await fixture(
+    { requirePlan: true },
+    ['planning.write', 'planning.review', 'planning.update', 'files.read', 'files.edit'],
+    async (step, f): Promise<Call> => {
+      if (step === 0) return { name: 'write_plan', input: draft };
+      const current = (await f.record('plan.current'))!.value as Record<string, Json>;
+      const saved = (await f.record(String(current.key)))!.value as Record<string, Json>;
+      const path = join(f.profile.profilePath, String((saved.file as Record<string, Json>).path));
+      if (step === 1) {
+        originalId = String(current.planId);
+        return { name: 'read_file', input: { path } };
+      }
+      if (step === 2)
+        return { name: 'edit_file', input: { path, old_string: 'First', new_string: 'Second' } };
+      if (step === 3) {
+        expect(saved.body).toBe('Second draft');
+        return { name: 'write_plan', input: { ...draft, body: 'Third draft' } };
+      }
+      if (step === 4) return { name: 'request_plan_review', input: {} };
+      return null;
+    },
+    { mode: 'full' },
+  );
+  try {
+    await f.submit();
+    const card = await f.answer('plan_review');
+    expect(card.request).toMatchObject({
+      planId: originalId,
+      version: '3',
+      content: expect.stringContaining('Third draft'),
+    });
+    await f.done();
+  } finally {
+    await f.close();
+  }
+}, 30000);
+
 test('ordinary Plan file edit after approval creates v2 and cannot spend the original approval on workspace effects', async () => {
   let planPath = '';
   let approvedPath = '';
@@ -1197,8 +1207,6 @@ test('ordinary Plan file edit after approval creates v2 and cannot spend the ori
         return {
           name: 'write_plan',
           input: {
-            plan_id: 'approved-file',
-
             title: 'Approved current file',
             body: 'Original approved plan',
             steps: [{ id: 'a', title: 'A precise workspace write' }],
@@ -1210,7 +1218,7 @@ test('ordinary Plan file edit after approval creates v2 and cannot spend the ori
       if (step === 1)
         return {
           name: 'request_plan_review',
-          input: { plan_ref: await f.planRef(current) },
+          input: {},
         };
       if (step === 2) return { name: 'read_file', input: { path: planPath } };
       if (step === 3) {
@@ -1243,14 +1251,12 @@ test('ordinary Plan file edit after approval creates v2 and cannot spend the ori
         const edited = JSON.parse(String((execution.result as Record<string, Json>).content));
         expect(edited.path).toBe(planPath);
         expect(edited.plan_ref).toMatch(/^plan\.state\.[a-f0-9]{64}$/);
-        return { name: 'request_plan_review', input: { plan_ref: edited.plan_ref } };
+        return { name: 'request_plan_review', input: {} };
       }
       if (step === 6)
         return {
           name: 'update_plan_progress',
           input: {
-            plan_ref: await f.planRef(current),
-            progress_ref: null,
             step_id: 'a',
             status: 'running',
           },
@@ -1265,20 +1271,15 @@ test('ordinary Plan file edit after approval creates v2 and cannot spend the ori
         };
       if (step === 8) {
         const executions = await f.store.listExecutions('s');
-        const started = executions.find((x) => x.definitionId === 'planning.update')!;
         const written = executions
           .filter((e) => e.definitionId === 'files.write' && e.status === 'succeeded')
           .at(-1)!;
         return {
           name: 'update_plan_progress',
           input: {
-            plan_ref: await f.planRef(current),
-            progress_ref: (started.result as { details: { progress_ref: string } }).details
-              .progress_ref,
             step_id: 'a',
             status: 'completed',
             execution_id: written.id,
-            complete_plan: true,
           },
         };
       }
@@ -1289,6 +1290,7 @@ test('ordinary Plan file edit after approval creates v2 and cannot spend the ori
   try {
     await f.submit();
     const approved = await f.answer('plan_review');
+    const planId = (approved.request as { planId: string }).planId;
     expect(approved.request).toMatchObject({ version: '1' });
     const fresh = await f.answer('plan_review');
     expect(fresh.request).toMatchObject({
@@ -1320,8 +1322,12 @@ test('ordinary Plan file edit after approval creates v2 and cannot spend the ori
     expect(readFileSync(join(f.workspace, 'fresh-approval.txt'), 'utf8')).toBe(
       'Written under the exact new approval',
     );
-    expect(await f.record(`run/${await f.runId()}/approval/approved-file/1`)).not.toBeNull();
-    expect(await f.record(`run/${await f.runId()}/approval/approved-file/2`)).not.toBeNull();
+    expect(
+      await f.record(`run/${await f.runId()}/approval/${encodeURIComponent(planId)}/1`),
+    ).not.toBeNull();
+    expect(
+      await f.record(`run/${await f.runId()}/approval/${encodeURIComponent(planId)}/2`),
+    ).not.toBeNull();
     expect(
       (await f.store.listInteractions({ ...f.base })).interactions.map((card) => card.kind),
     ).toEqual(['plan_review', 'plan_review']);
@@ -1336,8 +1342,6 @@ test('Plan publication after physical write rejects pending approval and preserv
     let originalFile: { ino: number; size: number; mtimeMs: number } | undefined;
     let injected = 0;
     const planInput = {
-      plan_id: 'publication-recovery',
-
       title: 'Exact publication',
       body: 'Complete bytes before SQL commit',
       steps: [{ id: 'a', title: 'Write only after complete publication' }],
@@ -1356,14 +1360,11 @@ test('Plan publication after physical write rejects pending approval and preserv
             );
           return null;
         }
-        const current = (await f.record('plan.current'))!.value as Record<string, Json>;
         if (f.commandId === 'pending-review')
           return step === 0
             ? {
                 name: 'request_plan_review',
-                input: {
-                  plan_ref: await f.planRef(current),
-                },
+                input: {},
               }
             : step === 1
               ? askAfterFailure(
@@ -1398,14 +1399,12 @@ test('Plan publication after physical write rejects pending approval and preserv
         if (step === 1 && !externalChange)
           return {
             name: 'request_plan_review',
-            input: { plan_ref: await f.planRef(current) },
+            input: {},
           };
         if (step === 2 && !externalChange)
           return {
             name: 'update_plan_progress',
             input: {
-              plan_ref: await f.planRef(current),
-              progress_ref: null,
               step_id: 'a',
               status: 'running',
             },
@@ -1420,20 +1419,15 @@ test('Plan publication after physical write rejects pending approval and preserv
           };
         if (step === 4 && !externalChange) {
           const executions = await f.store.listExecutions('s');
-          const started = executions.find((x) => x.definitionId === 'planning.update')!;
           const written = executions
             .filter((e) => e.definitionId === 'files.write' && e.status === 'succeeded')
             .at(-1)!;
           return {
             name: 'update_plan_progress',
             input: {
-              plan_ref: await f.planRef(current),
-              progress_ref: (started.result as { details: { progress_ref: string } }).details
-                .progress_ref,
               step_id: 'a',
               status: 'completed',
               execution_id: written.id,
-              complete_plan: true,
             },
           };
         }
@@ -1471,6 +1465,8 @@ test('Plan publication after physical write rejects pending approval and preserv
         (e) => e.definitionId === 'planning.write',
       )!;
       expect(first.status).toBe('outcome_unknown');
+      const planId = ((await f.record('plan.current'))!.value as { planId: string }).planId;
+      expect(planId).toBeTruthy();
       expect((await f.record('plan.file.publication'))!.value).toMatchObject({ state: 'pending' });
       await f.submit('pending-review');
       const rejectedReview = await until(
@@ -1563,13 +1559,13 @@ test('Plan publication after physical write rejects pending approval and preserv
       }
       expect(injected).toBe(1);
       expect((await f.record('plan.current'))!.value).toMatchObject({
-        planId: 'publication-recovery',
+        planId,
         version: 1,
       });
-      expect((await f.record('plan/publication-recovery/1'))!.value).toMatchObject({
+      expect((await f.record(`plan/${encodeURIComponent(planId)}/1`))!.value).toMatchObject({
         body: planInput.body,
       });
-      expect(await f.record('plan/publication-recovery/2')).toBeNull();
+      expect(await f.record(`plan/${encodeURIComponent(planId)}/2`)).toBeNull();
       const writes = (await f.store.listExecutions('s')).filter(
         (e) => e.definitionId === 'planning.write',
       );

@@ -117,11 +117,11 @@ export async function fixture(
       definitionVersion:
         id === 'files.read' ? '5' : id === 'files.write' ? '3' : id === 'files.edit' ? '2' : '1',
     })),
-    planning: { requirePlan: true },
   };
-  writeFileSync(configurationPath, JSON.stringify(configuration), { mode: 0o600 });
+  writeFileSync(configurationPath, '{}', { mode: 0o600 });
   function createHost() {
     return createDefaultProcessConfiguration({
+      hostConfiguration: { configuration },
       userConfigurationPath: configurationPath,
       profile,
       planning,
@@ -235,37 +235,6 @@ export async function fixture(
     },
     async record(key: string) {
       return store.getExtensionRecord({ sessionId: 's', extensionId: planningExtensionId, key });
-    },
-    async planRef(plan: Record<string, Json>): Promise<string> {
-      const messages = requests.at(-1)?.messages as { role: string; content: string }[] | undefined;
-      // The frozen history can contain earlier references to the same plan version.
-      for (const message of [...(messages ?? [])].reverse()) {
-        if (message.role !== 'user') continue;
-        try {
-          const source = JSON.parse(message.content);
-          if (
-            source?.kind === 'current_plan_reference' &&
-            source.planId === plan.planId &&
-            source.version === plan.version &&
-            source.digest === plan.digest &&
-            typeof source.plan_ref === 'string'
-          )
-            return source.plan_ref;
-        } catch {}
-      }
-      for (const row of (await store.listExecutions('s')).reverse()) {
-        const data = (row.result as { details?: Record<string, Json> } | null)?.details;
-        const original = (data?.current ?? data) as Record<string, Json> | undefined;
-        if (
-          row.status === 'succeeded' &&
-          typeof data?.plan_ref === 'string' &&
-          original?.planId === plan.planId &&
-          original?.version === plan.version &&
-          original?.digest === plan.digest
-        )
-          return data.plan_ref;
-      }
-      throw Error('fixture_exact_plan_reference_missing');
     },
     async submit(commandId = 'work', sessionId = 's') {
       currentCommand = commandId;

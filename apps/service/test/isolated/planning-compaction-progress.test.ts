@@ -1,5 +1,4 @@
 import { expect, test } from 'bun:test';
-import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -55,7 +54,6 @@ test('approved plan compaction restores exact progress for the next decision wit
         tools: [
           { id: 'files.read', definitionVersion: '5' },
           { id: 'files.write', definitionVersion: '3' },
-          { id: 'planning.read', definitionVersion: '1' },
         ],
       },
     },
@@ -72,11 +70,6 @@ test('approved plan compaction restores exact progress for the next decision wit
     (result as { details?: Record<string, Json> } | undefined)?.details;
   const latestTool = async (definitionId: string) =>
     (await getRows()).filter((row) => row.definitionId === definitionId).at(-1);
-  const reference = async (definitionId: string, key: 'plan_ref' | 'progress_ref') => {
-    const value = readDetails((await latestTool(definitionId))?.result)?.[key];
-    assert(typeof value === 'string', `missing ${key} from ${definitionId}`);
-    return value;
-  };
   const write = (path: string, content: string) => ({
     name: 'write_file',
     input: { path, content },
@@ -92,7 +85,6 @@ test('approved plan compaction restores exact progress for the next decision wit
     () => ({
       name: 'write_plan',
       input: {
-        plan_id: 'intake-reconciliation',
         title: 'Reconcile the intake',
         body: 'Write each receipt once and inspect the north lot before reconciliation.',
         steps: [
@@ -103,13 +95,11 @@ test('approved plan compaction restores exact progress for the next decision wit
     }),
     async () => ({
       name: 'request_plan_review',
-      input: { plan_ref: await reference('planning.write', 'plan_ref') },
+      input: {},
     }),
     async () => ({
       name: 'update_plan_progress',
       input: {
-        plan_ref: await reference('planning.write', 'plan_ref'),
-        progress_ref: null,
         step_id: 'intake',
         status: 'running',
       },
@@ -118,23 +108,15 @@ test('approved plan compaction restores exact progress for the next decision wit
     async () => ({
       name: 'update_plan_progress',
       input: {
-        plan_ref: await reference('planning.write', 'plan_ref'),
-        progress_ref: await reference('planning.update', 'progress_ref'),
         step_id: 'intake',
         status: 'completed',
         execution_id: (await latestTool('files.write'))!.id,
       },
     }),
     () => ({ name: 'read_file', input: { path: 'inspection.txt', limit: 1000 } }),
-    async (request: ModelRequest) => ({
+    async () => ({
       name: 'update_plan_progress',
       input: {
-        plan_ref: JSON.parse(
-          request.messages.find(({ sourceIds }) =>
-            sourceIds?.some((id) => id.startsWith('builtin.planning:plan_reference:')),
-          )!.content,
-        ).plan_ref,
-        progress_ref: restored(request)?.progress_ref,
         step_id: 'reconcile',
         status: 'running',
       },
@@ -143,19 +125,12 @@ test('approved plan compaction restores exact progress for the next decision wit
       restored(request)?.steps?.intake?.status === 'completed'
         ? write('02-reconciliation.txt', 'reconciled\n')
         : write('01-intake.txt', 'duplicate\n'),
-    async (request: ModelRequest) => ({
+    async () => ({
       name: 'update_plan_progress',
       input: {
-        plan_ref: JSON.parse(
-          request.messages.find(({ sourceIds }) =>
-            sourceIds?.some((id) => id.startsWith('builtin.planning:plan_reference:')),
-          )!.content,
-        ).plan_ref,
-        progress_ref: await reference('planning.update', 'progress_ref'),
         step_id: 'reconcile',
         status: 'completed',
         execution_id: (await latestTool('files.write'))!.id,
-        complete_plan: true,
       },
     }),
   ];
@@ -337,9 +312,13 @@ test('approved plan compaction restores exact progress for the next decision wit
     expect(contains(runRequests[6]!, first!.id)).toBe(false);
     expect(contains(runRequests[6]!, progress.id)).toBe(false);
     expect(restored(runRequests[5]!)).toBeUndefined();
+    expect(readDetails((await latestTool('planning.write'))!.result)?.planId).toEqual(
+      expect.any(String),
+    );
+    expect(readDetails((await latestTool('planning.update'))!.result)?.completePlan).toBe(true);
     expect(restored(runRequests[6]!)).toMatchObject({
       kind: 'saved_plan_progress',
-      planId: 'intake-reconciliation',
+      planId: readDetails((await latestTool('planning.write'))!.result)!.planId,
       version: 1,
       steps: { intake: { status: 'completed', receipt: { executionId: first!.id } } },
       progress_ref: expect.stringMatching(/^progress\.state\./),

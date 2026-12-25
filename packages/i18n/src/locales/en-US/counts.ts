@@ -1,11 +1,5 @@
 export default {
   'activity': {
-    'planTurnEnded': 'Turn ended',
-    'planStepsComplete': 'All steps complete',
-    'planTurnFailed': 'Turn failed',
-    'planTurnCancelled': 'Turn cancelled',
-    'planTurnInterrupted': 'Turn interrupted',
-    'planStepsUnverified': 'Steps unverified',
     'expandPlanProgress': 'Expand plan steps for {title}. {progress}',
     'collapsePlanProgress': 'Collapse plan steps for {title}. {progress}',
     'planHistoryVersion': 'Version {version}',

@@ -8,7 +8,7 @@ import { createTemporaryCredentialBackend } from '@kite-ai/agent/config';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
-import type { ModelAdapter } from '@kite-ai/ai';
+import type { ModelAdapter, ModelTool } from '@kite-ai/ai';
 import {
   privateDirectory,
   removeTemporaryDirectory,
@@ -56,10 +56,10 @@ for (const mode of ['ordinary', 'formal', 'restricted'] as const)
     const locks = createWorkspaceSerialLocks(profile);
     host.bindWorkspaceSerialLocks?.(locks);
     const { storeId: expectedStoreId } = await store.getMetadata();
-    const catalogues: string[][] = [];
+    const catalogues: (readonly ModelTool[])[] = [];
     const model: ModelAdapter = {
       async *stream(request) {
-        catalogues.push(request.tools.map((t) => t.id));
+        catalogues.push(request.tools);
         yield { type: 'text_delta', text: 'Done' };
         yield { type: 'finish', reason: 'stop', usage: { inputTokens: 1, outputTokens: 1 } };
       },
@@ -118,7 +118,8 @@ for (const mode of ['ordinary', 'formal', 'restricted'] as const)
       });
       await runtime.waitForCommand('run', { timeoutMs: 15000 });
       expect(catalogues.length).toBeGreaterThan(0);
-      for (const tools of catalogues) {
+      for (const catalogue of catalogues) {
+        const tools = catalogue.map((tool) => tool.id);
         expect(tools).not.toContain('update_plan');
         const planning = tools.filter((id) =>
           ['read_plan', 'write_plan', 'request_plan_review', 'update_plan_progress'].includes(id),
@@ -126,6 +127,22 @@ for (const mode of ['ordinary', 'formal', 'restricted'] as const)
         expect(planning.sort()).toEqual(
           mode === 'formal' ? ['request_plan_review', 'update_plan_progress', 'write_plan'] : [],
         );
+        if (mode === 'formal') {
+          const expected: Record<string, string[]> = {
+            write_plan: ['body', 'steps', 'title'],
+            request_plan_review: [],
+            update_plan_progress: ['execution_id', 'status', 'step_id'],
+          };
+          for (const tool of catalogue.filter(({ id }) => planning.includes(id))) {
+            const properties = Object.keys(tool.inputSchema.properties ?? {}).sort();
+            expect(properties).toEqual(expected[tool.id]!);
+            expect(tool.inputSchema.additionalProperties).toBe(false);
+            expect([...((tool.inputSchema.required as string[] | undefined) ?? [])].sort()).toEqual(
+              properties.filter((key) => key !== 'execution_id'),
+            );
+            expect(tool.description).not.toMatch(/\b(?:plan_id|\w+_ref|complete_plan)\b/);
+          }
+        }
       }
     } finally {
       await runtime.close();

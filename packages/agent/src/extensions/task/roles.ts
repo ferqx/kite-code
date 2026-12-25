@@ -38,7 +38,6 @@ const readOnlyBindings = [
   ['builtin.task', 'task.message', '1'],
   ['builtin.web', 'web_fetch', '1'],
   ['builtin.shell', 'git.worktree', '1'],
-  ['builtin.planning', 'planning.read', '1'],
   ['builtin.skills', 'skills.load', '1'],
   ['builtin.skills', 'skills.search', '1'],
 ] as const;

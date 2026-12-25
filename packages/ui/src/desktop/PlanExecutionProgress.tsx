@@ -63,13 +63,6 @@ const stepIcons: Partial<
   completed: CheckmarkCircle02Icon,
 };
 
-const outcomeLabels = {
-  completed: 'planTurnEnded',
-  failed: 'planTurnFailed',
-  cancelled: 'planTurnCancelled',
-  aborted: 'planTurnInterrupted',
-} as const satisfies Record<PlanExecutionOutcome, string>;
-
 function HistorySteps({ steps }: { steps: PlanExecutionSnapshot['steps'] }) {
   const uiText = useTranslation('activity');
 
@@ -128,23 +121,8 @@ export function PlanExecutionProgress({
   const uiText = useTranslation('activity');
 
   const done = plan.steps.filter((step) => step.status === 'completed').length;
-  const current =
-    plan.steps.find((step) => step.status === 'running') ??
-    plan.steps.find((step) => step.status === 'blocked' || step.status === 'failed') ??
-    plan.steps.find((step) => step.status === 'pending' || step.status === 'compensated');
-  const allDone = !stale && plan.steps.length > 0 && done === plan.steps.length;
-  const turnStatus =
-    outcome === 'completed' && allDone
-      ? uiText('planStepsComplete')
-      : outcome
-        ? uiText(outcomeLabels[outcome])
-        : undefined;
-  const status = [turnStatus, stale && uiText('planStepsUnverified')].filter(Boolean).join(' · ');
   const count = `${done}/${plan.steps.length}`;
-  const detail = status || (current && `${stepLabels[current.status]} · ${current.title}`);
-  const progressLabel = detail
-    ? uiText('planExecutionProgressCompleted', [count, detail])
-    : uiText('planExecutionProgressCompletedWithDetails', [count]);
+  const progressLabel = uiText('planExecutionProgressCompletedWithDetails', [count]);
   return (
     <section className="background-execution-group" aria-label={uiText('plan')}>
       <h3>{uiText('plan')}</h3>
@@ -159,27 +137,22 @@ export function PlanExecutionProgress({
           >
             <TraceLine>
               <TraceIcon>
-                <HugeiconsIcon icon={Route01Icon} />
+                <HugeiconsIcon icon={Route01Icon} aria-hidden="true" />
               </TraceIcon>
               <TraceTitle>{plan.title}</TraceTitle>
-              <TraceDescription className="max-w-[60%] whitespace-normal [overflow-wrap:anywhere]">
-                {count}
-                {status && ` ${status}`}
-              </TraceDescription>
+              <TraceDescription>{count}</TraceDescription>
             </TraceLine>
           </TraceCollapsibleTrigger>
           <TraceCollapsibleContent>
             <Trace role="list" aria-label={uiText('planSteps')}>
               {plan.steps.map(({ id, title, status }) => {
                 const unconfirmed = status === 'running' && (stale || outcome !== undefined);
-                const icon = unconfirmed ? undefined : stepIcons[status];
-                const label = unconfirmed ? uiText('unverified') : stepLabels[status];
+                const icon = unconfirmed ? CircleIcon : (stepIcons[status] ?? CircleIcon);
+                const label = unconfirmed ? undefined : stepLabels[status];
                 const traceStatus =
-                  status === 'failed'
-                    ? 'error'
-                    : status === 'pending' || (status === 'running' && !unconfirmed)
-                      ? status
-                      : undefined;
+                  status === 'pending' || (status === 'running' && !unconfirmed)
+                    ? status
+                    : undefined;
                 return (
                   <TraceLine
                     key={id}
@@ -187,17 +160,11 @@ export function PlanExecutionProgress({
                     status={traceStatus}
                     data-plan-step-status={status}
                   >
-                    {icon && (
-                      <TraceIcon title={label}>
-                        <HugeiconsIcon icon={icon} aria-hidden="true" />
-                      </TraceIcon>
-                    )}
+                    <TraceIcon>
+                      <HugeiconsIcon icon={icon} aria-hidden="true" />
+                    </TraceIcon>
                     <TraceTitle title={title}>{title}</TraceTitle>
-                    {icon ? (
-                      <span className="sr-only">{label}</span>
-                    ) : (
-                      <TraceDescription>{label}</TraceDescription>
-                    )}
+                    {label && <span className="sr-only">{label}</span>}
                   </TraceLine>
                 );
               })}

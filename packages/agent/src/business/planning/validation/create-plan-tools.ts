@@ -7,14 +7,15 @@ import type {
   ExtensionRecord,
   Json,
   JsonSchema,
+  PublicExecution,
   ToolContext,
   ToolDefinition,
   ToolResult,
 } from '../../../extensions';
 import { readModelExecutionId } from '../../../model-identifier';
-import { modelReference, readModelReference } from '../../../model-reference';
+import { modelReference } from '../../../model-reference';
 import { AgentError } from '../../../storage/types';
-import { fileBaselineReference } from '../../../tools/files-tools';
+
 import type { PlanFile } from '../files';
 import type { createPlanContext } from './create-plan-context';
 import type { createPlanExtension } from './create-plan-extension';
@@ -237,36 +238,14 @@ export function createPlanTools(
     return plan.planId === original.planId && Number(plan.version) > Number(original.version);
   }
   const tools: ToolDefinition[] = [];
-  const functions: Record<
+  type PlanFunctions = Record<
     string,
     {
       input: JsonSchema;
       execute(input: Json, context: ActionContext): Promise<ToolResult>;
     }
-  > = {
-    'planning.read': {
-      input: empty,
-      async execute(_input, context) {
-        const current = await context.records.get('plan.current');
-        const pointer = decode(current);
-        const plan = pointer ? await context.records.get(string(pointer.key)) : null;
-        const own = await context.getExecution(context.executionId);
-        const progress = pointer
-          ? await context.records.get(
-              `progress/${encodeURIComponent(string(pointer.planId))}/${pointer.version}`,
-            )
-          : null;
-        return result({
-          current: current?.value ?? null,
-          plan: plan?.value ?? null,
-          ...(planFiles && plan && object(plan.value).file
-            ? { filePath: planFiles.path(object(plan.value).file as unknown as PlanFile) }
-            : {}),
-          runId: own?.runId ?? null,
-          progress: progress ? { revision: progress.revision, value: progress.value } : null,
-        });
-      },
-    },
+  >;
+  const functions = {
     'planning.write': {
       input: planInput,
       async execute(input, context) {
@@ -275,6 +254,11 @@ export function createPlanTools(
           current = decode(original),
           planId = string(value.planId);
         const own = await context.getExecution(context.executionId);
+        if (
+          value.pointerRevision !== undefined &&
+          value.pointerRevision !== (original?.revision ?? null)
+        )
+          throw new Error('plan_version_conflict');
         const runId = own?.runId;
         const policy = runId
           ? decode(await context.records.get(`run/${runId}/planning.policy`))
@@ -752,7 +736,7 @@ export function createPlanTools(
         const checkCompletion =
           value.completePlan === true ||
           (value.completePlan === undefined &&
-            requirement?.interactivePlan === true &&
+            (requirement?.interactivePlan === true || (own.kind === 'tool' && !!requirement)) &&
             value.status === 'completed');
         const completePlan =
           checkCompletion &&
@@ -816,328 +800,216 @@ export function createPlanTools(
         return result({ ...progress, revision: saved.revision });
       },
     },
-  };
-  const modelTools: Readonly<Record<string, { name: string; description: string }>> = {
-    'planning.read': {
-      name: 'read_plan',
-      description:
-        'Recover the saved plan, recorded step statuses, and their execution receipt references. After context compaction hides earlier implementation work, read before choosing the next step if neither current recorded progress nor a complete set of relevant original receipts is available. Use the recovered progress to avoid repeating completed work. Also use this to inspect a saved plan or retrieve missing plan_ref or progress_ref. For a first plan, start with write_plan.',
-    },
+  } satisfies PlanFunctions;
+
+  const planProperties = planInput.properties as Record<string, JsonSchema>;
+  const modelTools: Record<
+    keyof typeof functions,
+    Pick<ToolDefinition, 'description' | 'inputSchema'> & { name: string }
+  > = {
     'planning.write': {
       name: 'write_plan',
       description:
-        'Use this tool when the user explicitly asks to revise a saved plan, including in a regular follow-up after plan approval. Reuse the intended planId and the current plan_ref as expectedPlanRef. Ask which plan when the target is ambiguous. Save the revision and present it for approval before making project changes. Use this tool instead of editing a historical plan attachment. For an independent plan, use a new planId and omit expectedPlanRef. Update the plan body and every affected step title together. Name the current target in each affected title, including a renamed file or changed deliverable. Keep the step ID when the work is the same. Saving returns a plan_ref for review. fileBaseRef is only for explicit reconciliation of the exact externally changed plan file.',
+        'Save a plan or revise the current draft. A new run starts a new plan unless revising a saved one. Clarify ambiguous targets. Keep step IDs stable and update affected titles with the body. Request review before implementation.',
+      inputSchema: schema({
+        title: planProperties.title!,
+        body: planProperties.body!,
+        steps: planProperties.steps!,
+      }),
     },
     'planning.review': {
       name: 'request_plan_review',
       description:
-        'Present the exact saved plan version for approval, revision, or rejection. Use the plan_ref returned by write_plan or the matching runtime reference. The review presents the full plan and steps to the user. Any accompanying reply should add only useful clarifications. Every permission mode requires the user’s answer. After approval call update_plan_progress with status running for the first implementation step, and wait for that update to succeed before carrying out the step.',
+        'Present the current saved plan and steps for user approval, revision or rejection. Wait for approval before starting implementation.',
+      inputSchema: empty,
     },
     'planning.update': {
       name: 'update_plan_progress',
       description:
-        'After plan approval, set the step you are about to implement to running and wait for the update to succeed before executing it. Use the exact current planRef and latest progressRef for that version from runtime context or the last update. Use progressRef null when the approved version has no progress yet, including the first update on a new revision. For completed or compensated, cite the executionId of a real successful operation. This tool records progress and does not approve implementation.',
-    },
-  };
-  const reference = { type: 'string', minLength: 1, maxLength: 4096 };
-  const planProperties = planInput.properties as Record<string, JsonSchema>;
-  const modelSchemas: Record<string, JsonSchema> = {
-    'planning.read': empty,
-    'planning.write': schema(
-      {
-        planId: text,
-        expectedPlanRef: reference,
-        title: planProperties.title!,
-        body: planProperties.body!,
-        steps: planProperties.steps!,
-        fileBaseRef: { anyOf: [reference, { type: 'null' }] },
-      },
-      ['planId', 'title', 'body', 'steps'],
-    ),
-    'planning.review': schema({ planRef: reference }),
-    'planning.update': {
-      ...schema(
-        {
-          planRef: reference,
-          progressRef: { anyOf: [reference, { type: 'null' }] },
-          stepId: text,
-          status: { enum: ['pending', 'running', 'completed', 'failed', 'blocked', 'compensated'] },
-          executionId: text,
-          completePlan: { type: 'boolean' },
-        },
-        ['planRef', 'progressRef', 'stepId', 'status'],
-      ),
-      allOf: [
-        {
-          if: {
-            properties: { status: { enum: ['completed', 'compensated'] } },
-            required: ['status'],
+        'Mark each approved step running and wait for success before executing it. Cite a successful execution_id for completed or compensated. The plan finishes when all steps are completed.',
+      inputSchema: {
+        ...schema(
+          {
+            stepId: text,
+            status: {
+              enum: ['pending', 'running', 'completed', 'failed', 'blocked', 'compensated'],
+            },
+            executionId: text,
           },
-          // biome-ignore lint/suspicious/noThenProperty: JSON Schema conditional data.
-          then: { required: ['executionId'] },
-        },
-      ],
+          ['stepId', 'status'],
+        ),
+        allOf: [
+          {
+            if: {
+              properties: { status: { enum: ['completed', 'compensated'] } },
+              required: ['status'],
+            },
+            // biome-ignore lint/suspicious/noThenProperty: JSON Schema conditional data.
+            then: { required: ['executionId'] },
+          },
+        ],
+      },
     },
   };
-  async function referred(
-    value: Json,
-    kind: 'plan' | 'progress',
-    context: ToolContext,
-    update?: Record<string, Json>,
+  async function currentRunWriter(
+    read: Pick<ConditionReadContext, 'getExecution'>,
+    current: Record<string, Json>,
+    ref: Pick<Ref, 'sessionId' | 'originStoreId' | 'runId'>,
   ) {
-    if (typeof value === 'string' && value.startsWith(`${kind}.state.`)) {
-      const execution = await context.getExecution(context.executionId);
-      if (
-        !context.runId ||
-        !execution?.originStoreId ||
-        execution.runId !== context.runId ||
-        execution.sessionId !== context.sessionId
-      )
-        throw new AgentError('tool_reference_scope_denied');
-      const scope = { runId: context.runId, originStoreId: execution.originStoreId };
-      const pointer = decode(await context.records.get('plan.current'));
-      if (!pointer) throw new AgentError('tool_reference_unavailable');
-      const state =
-        kind === 'plan'
-          ? await getPlanContext().planReferenceSource(context.sessionId, scope, pointer)
-          : await getPlanContext().restoredProgressSource(context, scope, pointer);
-      if (
-        !state ||
-        state.reference !== value ||
-        !execution.sources?.some(
-          (source) => source.id === state.source.id && source.digest === state.source.digest,
-        )
-      )
-        throw new AgentError('tool_reference_unavailable');
-      return kind === 'plan' ? pointer : { revision: state.revision! };
-    }
-    const { result, execution } = await readModelReference(
-      value,
-      kind,
-      context,
-      planningExtensionId,
-      {
-        'planning.read': ['1'],
-        'planning.write': ['1'],
-        'planning.update': ['1'],
-      },
-    );
-    const data = object(result.details);
-    if (data[`${kind}_ref`] !== value) throw new AgentError('tool_reference_unavailable');
-    if (kind === 'plan') return object(data.current ?? data);
-    if (execution.runId !== context.runId) {
-      if (
-        update?.status === 'running' &&
-        execution.definitionId === 'planning.update' &&
-        execution.runId
-      ) {
-        const base = decode(
-          await context.records.get(`run/${context.runId}/plan.required`),
-        )?.revisionBase;
-        // The prior receipt identifies the revision base. The new version starts with
-        // an empty progress record, and the write still compares against that absence.
-        if (
-          base &&
-          isRevisionOf(update, object(base)) &&
-          getPlanContext().matchesProgress(data, object(base), execution.runId) &&
-          !(await context.records.get(
-            `progress/${encodeURIComponent(string(update.planId))}/${update.version}`,
-          ))
-        )
-          return { revision: null };
-      }
-      throw new AgentError('tool_reference_scope_denied');
-    }
-    return object(data.progress ?? data);
-  }
-  async function observedProgressRevision(
-    context: ToolContext,
-    plan: Record<string, Json>,
-    previousRef?: string,
-  ): Promise<string | undefined> {
-    if (!context.runId) return;
-    const own = await context.getExecution(context.executionId);
-    if (!own?.originStoreId || own.runId !== context.runId || own.sessionId !== context.sessionId)
-      return;
-    const scope = { runId: context.runId, originStoreId: own.originStoreId };
-    const approval = await getPlanContext().readPlanningState(context, scope);
-    if (approval.status !== 'approved' || approval.digest !== plan.digest) return;
-    const restored =
-      previousRef === undefined
-        ? await getPlanContext().restoredProgressSource(context, scope, plan)
-        : undefined;
+    if (typeof current.writerExecutionId !== 'string') return null;
+    const writer = await read.getExecution(current.writerExecutionId);
+    const delegated =
+      writer?.kind === 'job' && writer.definitionId === 'builtin.planning/planning.write';
+    const parent =
+      delegated && writer.parentExecutionId
+        ? await read.getExecution(writer.parentExecutionId)
+        : null;
+    const origin = parent ?? writer;
     if (
-      restored &&
-      own.sources?.some(
-        (source) => source.id === restored.source.id && source.digest === restored.source.digest,
-      )
+      writer?.status !== 'succeeded' ||
+      writer.definitionVersion !== '1' ||
+      writer.originStoreId !== ref.originStoreId ||
+      writer.sessionId !== ref.sessionId ||
+      !origin ||
+      origin.originStoreId !== ref.originStoreId ||
+      origin.sessionId !== ref.sessionId ||
+      origin.runId !== ref.runId ||
+      origin.status !== 'succeeded' ||
+      !(delegated
+        ? parent && ['files.write', 'files.edit'].includes(String(parent.definitionId))
+        : writer.definitionId === 'planning.write')
     )
-      return restored.revision;
-    let latest: string | undefined;
-    for (const { execution, content } of (await context.readDecisionToolResults?.()) ?? []) {
-      if (
-        execution.definitionId !== 'planning.update' ||
-        execution.definitionVersion !== '1' ||
-        execution.status !== 'succeeded' ||
-        execution.runId !== context.runId ||
-        execution.originStoreId !== own.originStoreId
-      )
-        continue;
-      const details = object(object(execution.result).details);
-      if (
-        !getPlanContext().matchesProgress(details, plan, context.runId) ||
-        typeof details.revision !== 'string'
-      )
-        continue;
-      if (
-        previousRef !== undefined &&
-        (typeof details.progress_ref !== 'string' || !content.includes(details.progress_ref))
-      )
-        continue;
-      latest ??= details.revision;
-      if (previousRef === undefined || details.progress_ref === previousRef) return latest;
-    }
-    return undefined;
+      return null;
+    return writer;
   }
-  function unresolvedReference(error: unknown) {
-    return (
-      error instanceof AgentError &&
-      [
-        'tool_reference_invalid',
-        'tool_reference_unavailable',
-        'tool_reference_scope_denied',
-      ].includes(error.code)
-    );
-  }
-  async function progressRevision(
-    input: Record<string, Json>,
-    reference: Json,
+  async function modelInput(
+    id: keyof typeof functions,
+    raw: Json,
     context: ToolContext,
   ): Promise<Json> {
-    if (reference === null) return null;
-    const progress: Record<string, Json> = await referred(
-      reference,
-      'progress',
-      context,
-      input,
-    ).catch(async (error: unknown) => {
-      if (!unresolvedReference(error)) throw error;
-      if ((error as AgentError).code === 'tool_reference_scope_denied')
-        throw new AgentError('plan_progress_reference_unavailable');
-      const revision = await observedProgressRevision(context, input);
-      if (revision === undefined) throw new AgentError('plan_progress_reference_unavailable');
-      return { revision };
-    });
-    const expected = progress.revision!;
+    const own = await context.getExecution(context.executionId);
     const runId = context.runId;
-    if (
-      input.status !== 'completed' ||
-      typeof reference !== 'string' ||
-      typeof expected !== 'string' ||
-      !runId ||
-      !getPlanContext().matchesProgress(progress, input, runId)
-    )
-      return expected;
-    const step = string(input.stepId);
-    const earlier = object(progress.steps);
-    if (Object.hasOwn(earlier, step) && object(earlier[step]).status !== 'pending') return expected;
-    const latest = await context.records.get(
-      `progress/${encodeURIComponent(string(input.planId))}/${input.version}`,
-    );
-    if (!latest || BigInt(latest.revision) !== BigInt(expected) + 1n) return expected;
-    const current = decode(latest);
-    if (!getPlanContext().matchesProgress(current, input, runId)) return expected;
-    const steps = object(current.steps);
-    if (!Object.hasOwn(steps, step) || object(steps[step]).status !== 'running') return expected;
-    // The adjacent revision opened this step. Both receipts must belong to the
-    // frozen decision; the eventual write still compares against its revision.
-    const observed = await observedProgressRevision(context, input, reference);
-    return observed === latest.revision ? observed : expected;
-  }
-  async function modelInput(id: string, raw: Json, context: ToolContext): Promise<Json> {
-    const value = { ...object(raw) };
+    if (!runId || !own?.originStoreId || own.runId !== runId || own.sessionId !== context.sessionId)
+      throw new AgentError('planning_run_mismatch');
+    const scope = { runId, originStoreId: own.originStoreId };
+    const record = await context.records.get('plan.current');
+    const plan = decode(record);
+    const observed = (source: { id: string; digest: string }) =>
+      own.sources?.some((item) => item.id === source.id && item.digest === source.digest);
+    if (plan) {
+      const { source } = await getPlanContext().planReferenceSource(context.sessionId, scope, plan);
+      if (!observed(source)) throw new AgentError('plan_reference_unavailable');
+    } else if (
+      id !== 'planning.write' ||
+      own.sources?.some((item) => item.id === `${planningExtensionId}:plan_reference:${runId}`)
+    ) {
+      throw new AgentError('plan_reference_unavailable');
+    }
+
+    const value = object(raw);
     if (id === 'planning.write') {
-      if (value.expectedPlanRef !== undefined) {
-        value.expectedVersion = (await referred(value.expectedPlanRef, 'plan', context)).version!;
-        delete value.expectedPlanRef;
-      } else if (value.expectedVersion === undefined) value.expectedVersion = null;
-      if (value.fileBaseRef !== undefined) {
-        if (value.fileBaseRef === null) value.fileBase = null;
-        else {
-          const current = decode(await context.records.get('plan.current'));
-          const saved = current ? decode(await context.records.get(string(current.key))) : null;
-          if (!planFiles || !saved?.file) throw new AgentError('tool_reference_target_mismatch');
-          value.fileBase = await fileBaselineReference(
-            value.fileBaseRef,
-            context,
-            planFiles.path(saved.file as unknown as PlanFile),
+      const policy = decode(await context.records.get(`run/${runId}/planning.policy`));
+      const pending = planFiles && decode(await context.records.get('plan.file.publication'));
+      const lastReview = decode(await context.records.get(`run/${runId}/plan.last-review`));
+      const revise =
+        policy?.revisionOnly === true ||
+        (plan &&
+          ((lastReview?.runId === runId &&
+            ['planId', 'version', 'digest'].every((key) => lastReview[key] === plan[key])) ||
+            (await currentRunWriter(context, plan, { ...scope, sessionId: context.sessionId }))));
+      if (revise && !plan) throw new AgentError('plan_missing');
+      let planId = revise ? string(plan!.planId) : `plan-${context.executionId}`;
+      let expectedVersion: Json = revise ? plan!.version! : null;
+      // A retry must finish the exact pending publication, even across runs.
+      if (pending?.state === 'pending') {
+        const key = string(pending.key);
+        const match = /^plan\/([^/]+)\/(\d+)$/.exec(key);
+        if (!match) throw new AgentError('plan_file_recovery_required');
+        planId = decodeURIComponent(match[1]!);
+        expectedVersion = plan?.planId === planId && plan.key !== key ? plan.version! : null;
+      }
+      return { ...value, planId, expectedVersion, pointerRevision: record?.revision ?? null };
+    }
+
+    const identity = { planId: plan!.planId!, version: plan!.version!, digest: plan!.digest! };
+    if (id === 'planning.review') return identity;
+    const progress = await context.records.get(
+      `progress/${encodeURIComponent(string(identity.planId))}/${identity.version}`,
+    );
+    if (progress) {
+      const restored = own.sources?.some(
+        (source) => source.id === `${planningExtensionId}:restored_progress:${runId}`,
+      )
+        ? await getPlanContext().restoredProgressSource(context, scope, identity)
+        : undefined;
+      if (!restored || restored.revision !== progress.revision || !observed(restored.source)) {
+        const matches = (execution: PublicExecution) => {
+          if (
+            execution.definitionId !== 'planning.update' ||
+            execution.definitionVersion !== '1' ||
+            execution.status !== 'succeeded' ||
+            execution.runId !== runId ||
+            execution.originStoreId !== own.originStoreId
+          )
+            return false;
+          const details = object(object(execution.result).details);
+          return (
+            details.revision === progress.revision &&
+            getPlanContext().matchesProgress(details, identity, runId)
           );
-        }
-        delete value.fileBaseRef;
+        };
+        const visible = await context.readDecisionToolResults?.(matches);
+        if (!visible?.some(({ execution }) => matches(execution)))
+          throw new AgentError('plan_progress_reference_unavailable');
       }
     }
-    if (value.planRef !== undefined) {
-      const plan = await referred(value.planRef, 'plan', context).catch((error: unknown) => {
-        if (!unresolvedReference(error)) throw error;
-        throw new AgentError('plan_reference_unavailable');
-      });
-      for (const name of ['planId', 'version', 'digest']) value[name] = plan[name]!;
-      delete value.planRef;
-    }
-    if (id === 'planning.update') {
-      if (typeof value.executionId === 'string')
-        value.executionId = readModelExecutionId(value.executionId);
-      if (value.runId === undefined) value.runId = context.runId;
-      if (value.progressRef !== undefined) {
-        value.expectedProgressRevision = await progressRevision(value, value.progressRef, context);
-        delete value.progressRef;
-      }
-    }
-    return value;
+    return {
+      ...identity,
+      runId,
+      expectedProgressRevision: progress?.revision ?? null,
+      stepId: value.stepId!,
+      status: value.status!,
+      ...(typeof value.executionId === 'string'
+        ? { executionId: readModelExecutionId(value.executionId) }
+        : {}),
+    };
   }
-  for (const [id, fn] of Object.entries(functions))
+  for (const id of Object.keys(modelTools) as (keyof typeof functions)[]) {
+    const { name, description, inputSchema } = modelTools[id];
     tools.push({
       id,
       version: '1',
       model: {
-        name: modelTools[id]!.name,
+        name,
         snakeCase: true,
       },
-      description: modelTools[id]!.description,
-      inputSchema: modelSchemas[id]!,
+      description,
+      inputSchema,
       execute: (input, context) =>
         guarded(async (raw, owner) => {
-          const response = await fn.execute(await modelInput(id, raw, context), owner);
-          if (
-            response.outcome !== 'succeeded' ||
-            !['planning.read', 'planning.write', 'planning.update'].includes(id)
-          )
-            return response;
-          const data = { ...object(response.details) };
-          data.plan_ref =
-            id === 'planning.read' && !data.current
-              ? null
-              : modelReference('plan', context.executionId);
-          if (id === 'planning.read')
-            data.progress_ref = data.progress
-              ? modelReference('progress', context.executionId)
-              : null;
+          const response = await functions[id].execute(await modelInput(id, raw, context), owner);
+          if (response.outcome !== 'succeeded' || id === 'planning.review') return response;
+          const data: Record<string, Json> = {
+            ...object(response.details),
+            plan_ref: modelReference('plan', context.executionId),
+          };
           if (id === 'planning.update')
             data.progress_ref = modelReference('progress', context.executionId);
           return { ...response, content: canonical(data), details: data };
         })(input, context),
     });
-  const actions: ActionDefinition[] = ['planning.write', 'planning.review', 'planning.update'].map(
-    (id) => ({
-      id,
-      version: '1',
-      description: `User ${id}`,
-      inputSchema: functions[id]!.input,
-      async prepare(input) {
-        return input;
-      },
-      execute: guarded(functions[id]!.execute),
-    }),
-  );
-  return { isRevisionOf, tools, actions, sealedRequest };
+  }
+  const actions: ActionDefinition[] = (
+    ['planning.write', 'planning.review', 'planning.update'] as const
+  ).map((id) => ({
+    id,
+    version: '1',
+    description: `User ${id}`,
+    inputSchema: functions[id].input,
+    async prepare(input) {
+      return input;
+    },
+    execute: guarded(functions[id].execute),
+  }));
+  return { isRevisionOf, currentRunWriter, tools, actions, sealedRequest };
 }

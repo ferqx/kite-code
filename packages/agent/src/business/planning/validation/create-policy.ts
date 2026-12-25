@@ -127,12 +127,7 @@ export function createPolicy(
     return true;
   }
   const options = Object.freeze({ ...inputOptions });
-  const management = new Set([
-    'planning.read',
-    'planning.write',
-    'planning.review',
-    'planning.update',
-  ]);
+  const management = new Set(['planning.write', 'planning.review', 'planning.update']);
   const existingWorkTools = new Set([
     'shell.read',
     'shell.stop',

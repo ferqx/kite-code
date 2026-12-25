@@ -19,21 +19,18 @@ async function initializePlanningHost(
   writeFileSync(
     configPath,
     JSON.stringify({
-      modelId: 'fixed',
-      models: [
-        {
-          id: 'fixed',
-          provider: 'compatible',
-          model: 'fixed',
+      agent: {
+        model: 'fixed:fixed',
+      },
+      providers: {
+        fixed: {
+          type: 'openai-compatible',
+          protocol: 'chat-completions',
           baseURL: `${providerURL}v1`,
           // The scripted Planning transport retains the original full plan instead of summarizing it.
-          modelCapabilities: { contextWindowTokens: 1000000 },
+          models: { fixed: { contextWindowTokens: 1_000_000 } },
         },
-      ],
-      tools: [
-        { id: 'files.read', definitionVersion: '5' },
-        { id: 'files.write', definitionVersion: '3' },
-      ],
+      },
     }),
     { mode: 0o600 },
   );
@@ -171,14 +168,8 @@ for (const entrance of [
           );
         }
         const db = new Database(f.profile.databasePath, { readonly: true });
-        let current: Record<string, unknown> | undefined, writeId: string | undefined;
+        let writeId: string | undefined;
         try {
-          const row = db
-            .query(
-              "SELECT result_json AS json FROM execution WHERE adapter_id='planning.write' AND state='succeeded' ORDER BY rowid DESC LIMIT 1",
-            )
-            .get() as { json: string } | null;
-          current = row ? JSON.parse(row.json).details : undefined;
           writeId = (
             db
               .query(
@@ -199,8 +190,6 @@ for (const entrance of [
               ? {
                   name: 'write_plan',
                   input: {
-                    plan_id: 'original-plan',
-
                     title: 'Original human plan',
                     body,
                     steps: [{ id: 'write-once', title: 'Write exactly once' }],
@@ -209,31 +198,31 @@ for (const entrance of [
               : step === 2
                 ? {
                     name: 'request_plan_review',
-                    input: {
-                      plan_ref: current?.plan_ref,
-                    },
+                    input: {},
                   }
                 : step === 3
                   ? {
-                      name: 'write_file',
-                      input: {
-                        path: 'after.txt',
-                        content: 'ORIGINAL_PLAN_ACTUAL_EFFECT',
-                      },
+                      name: 'update_plan_progress',
+                      input: { step_id: 'write-once', status: 'running' },
                     }
                   : step === 4
                     ? {
-                        name: 'update_plan_progress',
+                        name: 'write_file',
                         input: {
-                          plan_ref: current?.plan_ref,
-                          progress_ref: null,
-                          step_id: 'write-once',
-                          status: 'completed',
-                          execution_id: writeId,
-                          complete_plan: true,
+                          path: 'after.txt',
+                          content: 'ORIGINAL_PLAN_ACTUAL_EFFECT',
                         },
                       }
-                    : null;
+                    : step === 5
+                      ? {
+                          name: 'update_plan_progress',
+                          input: {
+                            step_id: 'write-once',
+                            status: 'completed',
+                            execution_id: writeId,
+                          },
+                        }
+                      : null;
         const delta = call
           ? {
               tool_calls: [
@@ -383,7 +372,7 @@ for (const entrance of [
           'ORIGINAL_PLAN_ACTUAL_EFFECT',
         );
       expect(existsSync(join(f.workspace, 'before.txt'))).toBe(false);
-      expect(calls).toBe(entrance === 'deny' ? 3 : entrance === 'active-queued' ? 7 : 6);
+      expect(calls).toBe(entrance === 'deny' ? 3 : entrance === 'active-queued' ? 8 : 7);
       expect(readFileSync(join(f.root, 'plan-attachment.bin'), 'utf8')).toContain(body);
       expect(
         network.filter((row) => row.method === 'GET' && row.path.includes('/artifacts/')),
@@ -436,7 +425,8 @@ for (const entrance of [
               .get() as { json: string }
           ).json,
         );
-        expect(current.planId).toBe('original-plan');
+        expect(current.planId).toBeString();
+        expect(current.planId.length).toBeGreaterThan(0);
         const progress =
           entrance === 'deny'
             ? null
@@ -446,7 +436,7 @@ for (const entrance of [
                     .query(
                       "SELECT json FROM extension_record WHERE extension_id='builtin.planning' AND scope_id='s' AND key=?",
                     )
-                    .get(`progress/original-plan/${current.version}`) as {
+                    .get(`progress/${encodeURIComponent(current.planId)}/${current.version}`) as {
                     json: string;
                   }
                 ).json,
@@ -598,7 +588,7 @@ for (const entrance of [
               "SELECT COUNT(*) AS n FROM execution WHERE adapter_id='planning.update' AND state='succeeded'",
             )
             .get(),
-        ).toEqual({ n: entrance === 'deny' ? 0 : 1 });
+        ).toEqual({ n: entrance === 'deny' ? 0 : 2 });
         expect(() =>
           process.kill(Number(readFileSync(join(f.root, 'plan-owned-pid'), 'utf8')), 0),
         ).toThrow();
@@ -638,25 +628,11 @@ test('CLI default Planning reads the complete original body then deny returns ca
     port: 0,
     async fetch() {
       const step = calls++;
-      const db = new Database(f.profile.databasePath, { readonly: true });
-      let current: { plan_ref: string } | undefined;
-      try {
-        const row = db
-          .query(
-            "SELECT result_json AS json FROM execution WHERE adapter_id='planning.write' AND state='succeeded' ORDER BY rowid DESC LIMIT 1",
-          )
-          .get() as { json: string } | null;
-        current = row ? JSON.parse(row.json).details : undefined;
-      } finally {
-        db.close();
-      }
       const call =
         step === 0
           ? {
               name: 'write_plan',
               input: {
-                plan_id: 'cli-denied',
-
                 title: 'CLI original plan',
                 body,
                 steps: [{ id: 'one', title: 'Never execute after denial' }],
@@ -665,9 +641,7 @@ test('CLI default Planning reads the complete original body then deny returns ca
           : step === 1
             ? {
                 name: 'request_plan_review',
-                input: {
-                  plan_ref: current?.plan_ref,
-                },
+                input: {},
               }
             : step === 2
               ? {
