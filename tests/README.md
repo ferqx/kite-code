@@ -22,7 +22,9 @@
 bun test --parallel=1 --max-concurrency=1 packages/agent/test/isolated/jobs/confined-shell.test.ts packages/agent/test/isolated/jobs/macos-host-shell.test.ts
 ```
 
-[额外写入授权测试](../packages/agent/test/isolated/permissions/shell-flat-input.test.ts)使用没有隐藏父目录的绝对路径，并单测隐藏路径拒绝。[执行反馈](../packages/agent/test/isolated/execution/shell-public-feedback.test.ts)通过当前 `exec_command` 和 `poll_command` 核对原命令及回执。[内部期限](../packages/agent/test/isolated/tools/shell/foreground.test.ts)由受控调用方提供，模型公开的 `wait_ms` 仅控制本次等待。
+[额外写入授权测试](../packages/agent/test/isolated/permissions/shell-flat-input.test.ts)使用没有隐藏父目录的绝对路径，并单测隐藏路径拒绝。[执行反馈](../packages/agent/test/isolated/execution/shell-public-feedback.test.ts)通过当前 `exec_command` 和 `poll_command` 核对原命令及回执。[内部期限](../packages/agent/test/isolated/tools/shell/foreground.test.ts)由受控调用方提供，模型在 `poll_command` 中使用的 `wait_ms` 仅控制本次等待。[Shell 入口回归](../packages/agent/test/isolated/tools/shell/unified-entry.test.ts)覆盖运行中合并、分页、补充输入和取消。
+
+2026-12-25 在 macOS 隔离 Service 中使用 OpenAI gpt-6-luna，对照 `eba4225ff` 和本次改动。前台和显式后台各启动一次 `sh probe.sh`，循环 90 次每秒写一行进度，末行写入 `FINAL-6842`。要求只返回退出码和末行。以没有剩余页且未到终态的续读计无效轮询，前台 61 → 0，后台 64 → 3。共计续读 127 → 4，模型请求 131 → 8。逐条核对模型调用和持久用量，总 token 903256 → 36901，其中缓存输入 887943 → 34973。两版都得到退出码 0 和准确末行。该口径仅适用于中间进度无需处理的任务，不代表费用降幅。
 
 ## 行为变更与现有测试
 

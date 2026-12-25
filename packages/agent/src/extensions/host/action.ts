@@ -12,6 +12,7 @@ import {
   type ExtensionRecordWrite,
   type Json,
   type OperationRef,
+  type RunRecord,
 } from '../../storage/types';
 import { executionArtifactId } from '../artifact-id';
 import type {
@@ -279,6 +280,47 @@ export function actionContext(
     scope.signal.throwIfAborted();
     throw childPreparationFailure(error);
   };
+  const hasPendingInput = async (run: RunRecord) => {
+    // The public human-input bridge registers raw intent and later creates
+    // its exact business input without emitting legacy command.accepted.
+    // Snapshot after the change cursor so both existing and racing input
+    // wake this accurate Run; ordinary terminal-only wait stays unchanged.
+    const pending = await this.options.store.listPendingInputs({
+      expectedStoreId: scope.command.originStoreId,
+      sessionId: run.sessionId,
+      targetRunId: run.id,
+      kind: 'input.steer',
+    });
+    if (pending.commands.length) return true;
+    const session = await this.options.store.getSession(run.sessionId);
+    if (session?.parentSessionId === null) {
+      const human = await this.options.store.readHumanWorkState({
+        expectedStoreId: scope.command.originStoreId,
+        sessionId: run.sessionId,
+        subjectId: scope.command.subjectId,
+      });
+      for (const id of human.pendingInputIds) {
+        const raw = await this.options.store.getCommand(id);
+        const body = raw?.request as {
+          observedRunId?: string;
+          contextSelectionId?: string;
+        } | null;
+        const fact = raw?.receipt as { state?: string } | null;
+        if (
+          raw?.kind === 'human.input' &&
+          raw.originStoreId === scope.command.originStoreId &&
+          raw.sessionId === run.sessionId &&
+          raw.subjectId === scope.command.subjectId &&
+          raw.cancelRequestedAt === null &&
+          body?.observedRunId === run.id &&
+          body.contextSelectionId === run.contextSelectionId &&
+          (fact?.state === 'pending' || fact?.state === 'unresolved')
+        )
+          return true;
+      }
+    }
+    return false;
+  };
   const waitAny = async (
     refs: readonly OperationRef[],
     options: { signal?: AbortSignal; timeoutMs?: number } = {},
@@ -304,7 +346,8 @@ export function actionContext(
     let deadline = Math.min(startedAt + timeout, runDeadline);
     const signal = options.signal ? AbortSignal.any([scope.signal, options.signal]) : scope.signal;
     const terminalShellTargets =
-      !observeUpdates && extension.id === 'builtin.shell'
+      extension.id === 'builtin.shell' &&
+      (!observeUpdates || definition.id === 'shell.execute' || definition.id === 'shell.read')
         ? new Set([
             scope.command.sessionId,
             scope.owner.sessionId,
@@ -351,46 +394,8 @@ export function actionContext(
           if (summary.waitingInteractionId) return { reason: 'interaction' as const, executions };
         }
       }
-      if (observeUpdates && run) {
-        // The public human-input bridge registers raw intent and later creates
-        // its exact business input without emitting legacy command.accepted.
-        // Snapshot after the change cursor so both existing and racing input
-        // wake this accurate Run; ordinary terminal-only wait stays unchanged.
-        const pending = await this.options.store.listPendingInputs({
-          expectedStoreId: scope.command.originStoreId,
-          sessionId: run.sessionId,
-          targetRunId: run.id,
-          kind: 'input.steer',
-        });
-        if (pending.commands.length) return { reason: 'input' as const, executions };
-        const session = await this.options.store.getSession(run.sessionId);
-        if (session?.parentSessionId === null) {
-          const human = await this.options.store.readHumanWorkState({
-            expectedStoreId: scope.command.originStoreId,
-            sessionId: run.sessionId,
-            subjectId: scope.command.subjectId,
-          });
-          for (const id of human.pendingInputIds) {
-            const raw = await this.options.store.getCommand(id);
-            const body = raw?.request as {
-              observedRunId?: string;
-              contextSelectionId?: string;
-            } | null;
-            const fact = raw?.receipt as { state?: string } | null;
-            if (
-              raw?.kind === 'human.input' &&
-              raw.originStoreId === scope.command.originStoreId &&
-              raw.sessionId === run.sessionId &&
-              raw.subjectId === scope.command.subjectId &&
-              raw.cancelRequestedAt === null &&
-              body?.observedRunId === run.id &&
-              body.contextSelectionId === run.contextSelectionId &&
-              (fact?.state === 'pending' || fact?.state === 'unresolved')
-            )
-              return { reason: 'input' as const, executions };
-          }
-        }
-      }
+      if (observeUpdates && run && (await hasPendingInput(run)))
+        return { reason: 'input' as const, executions };
       if (Date.now() >= deadline) return { reason: 'timeout' as const, executions };
       if (!this.options.waitForChange) throw new AgentError('wait_unavailable');
       let events: Awaited<ReturnType<NonNullable<ExtensionHostOptions['waitForChange']>>>;
@@ -416,7 +421,8 @@ export function actionContext(
         !events.some(
           ({ type, objectId, sessionId }) =>
             type !== 'execution.output' &&
-            (terminalShellTargets.has(objectId) ||
+            ((observeUpdates && sessionId === scope.command.sessionId) ||
+              terminalShellTargets.has(objectId) ||
               (type.startsWith('session.') &&
                 sessionId !== null &&
                 terminalShellTargets.has(sessionId))),
@@ -1811,6 +1817,24 @@ export function actionContext(
         const signal = scope.signal;
         signal.throwIfAborted();
         if (timeoutMs === 0) return readOutput(ref, options);
+        const shellRead = extension.id === 'builtin.shell' && definition.id === 'shell.read';
+        if (shellRead) {
+          const snapshot = await readOutput(ref, options);
+          if (terminal.has(snapshot.execution.status)) return snapshot;
+          // A managed preview publishes its first URL only after binding. It can
+          // outlive this Run. Never treat arbitrary stdout as a readiness signal.
+          const job =
+            options.afterSeq === '0'
+              ? await this.options.store.getExecution(snapshot.execution.id)
+              : undefined;
+          const access = (job?.input as { access?: { service?: string; network?: string } } | null)
+            ?.access;
+          if (!access?.service && access?.network !== 'preview') {
+            await waitAny([ref], { timeoutMs, signal });
+            signal.throwIfAborted();
+            return readOutput(ref, options);
+          }
+        }
         const startedAt = Date.now();
         const origin = await this.options.store.getExecution(executionId);
         const run = origin?.runId ? await this.options.store.getRun(origin.runId) : null;
@@ -1824,7 +1848,8 @@ export function actionContext(
           if (
             snapshot.page.items.length ||
             terminal.has(snapshot.execution.status) ||
-            Date.now() >= deadline
+            Date.now() >= deadline ||
+            (shellRead && run && (await hasPendingInput(run)))
           )
             return snapshot;
           if (!this.options.waitForChange) throw new AgentError('wait_unavailable');
@@ -1842,8 +1867,9 @@ export function actionContext(
             cursor = latest.cursor;
             if (
               events.some(
-                ({ sessionId, objectId }) =>
-                  sessionId === ref.sessionId && objectId === ref.executionId,
+                ({ sessionId, objectId, type }) =>
+                  sessionId === ref.sessionId &&
+                  (objectId === ref.executionId || (shellRead && type !== 'execution.output')),
               )
             )
               break;

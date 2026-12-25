@@ -452,6 +452,12 @@ export function createModelToolSurface(
       legacy?.length && presentation
         ? schemaProjection(presentation.inputSchema ?? tool.inputSchema, {
             ...presentation,
+            // Aliases for retired fields still decode against the original schema.
+            parameterNames: Object.fromEntries(
+              Object.entries(presentation.parameterNames ?? {}).filter(
+                ([key]) => !legacy.includes(key),
+              ),
+            ),
             omitParameters: [...(presentation.omitParameters ?? []), ...legacy],
           }).inputSchema
         : projected.inputSchema;

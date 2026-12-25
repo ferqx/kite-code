@@ -4,7 +4,7 @@ Auto 优先匹配可核实的工作区查询，macOS 的受支持离线脚本和
 
 当前 Auto 由宿主在 Job 启动前复核范围。已验证只读、macOS 受限草稿和[受控发布](documents/README.md)可以直接执行。[危险命令](../permissions/shell-hazards.ts)由原 Auto Job 做一次任务授权判断，其他需要批准的进程由用户确认。旧模型审核只用于解释历史记录。
 
-模型侧使用 `exec_command(cmd,workdir?,background?,wait_ms?,max_output_tokens?,description?)`、`poll_command(session_id,wait_ms?,max_output_tokens?)` 和 `terminate_session(session_id)`。每次启动创建原受管 Job，返回会话内整数 ID、当前状态及已留存输出。工具描述与参数说明约定 `background:true` 仅用于需要留在后台的耗时任务或持续服务，短命令使用默认值 `false`。启动默认等待 10000ms，续读默认等待 1000ms，两者均允许 0 至 30000ms。等待时长与后台用途独立。原受管命令为非交互，stdin 由宿主关闭。可选 `description` 随原调用保留，桌面会话工具行显示原命令摘要。
+模型侧使用 `exec_command(cmd,workdir?,background?,description?)`、`poll_command(session_id,wait_ms?,max_output_tokens?)` 和 `terminate_session(session_id)`。每次启动创建原受管 Job，返回会话内整数 ID、当前状态及已留存输出。前台默认最多等待 120 秒，宿主分段等待，每段至多 30 秒，中间不请求模型。持续服务和需要并行工作的命令用 `background:true`，最多等待 1 秒。首次等待扣除原授权等待，受所属 Run 期限约束。等待到期返回同一会话。旧调用的启动等待与输出预算仍可解码，不再对模型发布。原受管命令为非交互，stdin 由宿主关闭。可选 `description` 随原调用保留，桌面会话工具行显示原命令摘要。
 
 [命令拒绝回执](../shell-result-presentation.ts)同时核对原 Job 的终态、未派发记录和未尝试启动的证据。只有原 Job 有已回答的拒绝决定时，才向模型说明用户拒绝。自动拒绝沿用审核原因和替代措施。整数会话把说明放在 `guidance`，保留原错误码、输出和持久回执。见[实际模型请求与存储回归](../../test/isolated/execution/shell-public-feedback.test.ts)。
 
@@ -38,7 +38,7 @@ Windows 工具说明要求在同一个 Shell 中解析路径并执行删除或�
 
 `shell_read({shell_id,cursor?,limit?})` 的 cursor 绑定原 Job 和流位置；`caught_up` 只表示读到当前水位，`terminal` 才表示原执行终态，暂时无输出不表示完成。`shell_stop({shell_id})` 由宿主按原取消 Tool 稳定派生 command 身份，结果同时保原启动 `execution_id` 和独立 `cancellation_execution_id`；请求取消不冒充进程已停止，也不重放命令。`shell_wait({shell_id,wait_ms?})` 仅观察，期限到达不取消业务。
 
-当前 [模型目录](shell.ts)提供 `wait_ms` 控制 `exec_command` 和 `poll_command` 本次等待。数字 `poll_command` 从本次模型已见回执取得 `{afterSeq, offset}`。[扩展宿主](../extensions/host.ts)先取得 Store 变更游标，再读取原 Job 状态和输出页。有未读输出或已到终态时直接返回。尚在等待时订阅原 Job 变更，到期重读原状态和输出页。事件只用于唤醒，实际结果来自原 Store。等待使用本次调用的取消信号及 Run 期限。`has_more` 标记当前水位还有未交付内容，`terminal` 标记原 Job 结算。历史字符串续读沿其原分页契约，停止请求继续由 `terminate_session` 和准确的停止证明负责。 内置只读续读已派发后若被原 Tool/Run 的持久取消打断，只结算该次观察为取消，不推进已交付游标，不把观察取消当作原命令已停止。同名替代定义、其他错误和可能产生未知副作用的执行不适用。
+[模型目录](shell.ts)的 `poll_command` 从已交付回执取得 `{afterSeq, offset}`。默认等待 30 秒，`wait_ms` 范围为 0 至 30000。零等待或前页已有 `has_more:true` 时立即读取。[扩展宿主](../extensions/host/action.ts)按原 Job 等待终态，期间合并普通输出。受管预览首次发布地址可提前返回。补充输入和 Run 期限可结束等待，取消信号中断观察。事件只用于唤醒，实际状态与输出从 Store 重读。`has_more` 标记当前水位还有未交付内容，`terminal` 标记原 Job 结算。历史字符串续读沿其原分页契约，停止请求继续由 `terminate_session` 和准确的停止证明负责。 内置只读续读已派发后若被原 Tool/Run 的持久取消打断，只结算该次观察为取消，不推进已交付游标，不把观察取消当作原命令已停止。同名替代定义、其他错误和可能产生未知副作用的执行不适用。
 
 首次回执若已核实成功且全部保留输出已经返回，[模型呈现](../shell-result-presentation.ts)在 JSON 回执副本中明确提示继续任务。数字续读返回空页且原观察为运行中时，提示复用已经返回的就绪信息。数字续读在呈现前核对原启动回执的会话号与 Job 引用。已派发的 Windows Job 确认失败时，模型反馈使用原引用中的实际文件和网络范围。受限工作区的扩权提示以原进程清理已确认、诊断支持以及检查已保存效果为前提。持久回执保存原输出、退出码、状态和续读位置。 [当前入口回归](../../test/isolated/tools/shell/unified-entry.test.ts) · [模型结果回归](../../test/isolated/tools/shell/model-presentation.test.ts)
 
@@ -52,7 +52,7 @@ Windows 工具说明要求在同一个 Shell 中解析路径并执行删除或�
 
 对内建 Shell 的普通命令，若确认用户在启动前拒绝，且未尝试派发，下一轮模型仍收到“未执行、不得重试或绕过”；若本次明确申请了范围，反馈同时列出申请的文件与网络范围，不重复命令或路径。这里记录的是请求，不是进程实际权限或重试许可。
 
-内部调用的[显式执行期限](../../test/isolated/tools/shell/foreground.test.ts)从原 Job 进入派发或运行后计算。即使宿主支持续读，配置期限的调用仍在到期时取消原进程并等待停止凭证。模型入口的 `wait_ms` 只控制本次观察时长，时间到后原 Job 继续。模型投影将 `wait_ms` 转为内部和持久调用使用的 `yield_time_ms`。已封存的模型请求与调用历史按原字段呈现。用户取消、后台清理和实际停止证明沿原执行路径。
+内部调用的[显式执行期限](../../test/isolated/tools/shell/foreground.test.ts)从原 Job 进入派发或运行后计算。即使宿主支持续读，配置期限的调用仍在到期时取消原进程并等待停止凭证。模型续读的 `wait_ms` 只控制本次观察时长，时间到后原 Job 继续。模型投影将 `wait_ms` 转为内部和持久调用使用的 `yield_time_ms`。已封存的模型请求与调用历史按原字段呈现。用户取消、后台清理和实际停止证明沿原执行路径。
 
 Windows x64 源码运行使用本机登录的 `gpt-6-luna`（思考强度中）验证模型收到的工具声明及实际启动和续读。合成长任务使用 `background:true`，同轮短检索省略后台标记。使用 10000ms 等待的另一条短检索在首次回执后沿原会话续读一次并成功，Job 只派发一次。省略参数时的两个默认值及显式零等待由 [Shell 定向回归](../../test/isolated/tools/shell/shell.test.ts) 单独验证。
 

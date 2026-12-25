@@ -130,7 +130,7 @@ remove 只接受同仓库的 linked worktree，保护主树、当前来源、已
 | 桌面交互设计稿和图表 | `visualize` | `create` 新建对象，`revise` 基于指定稿修改，`compare` 只读比较。工具按需查找基稿与参考稿 |
 | 文件修改 | `write_file`、`edit_file` | `path,content` 写完整文本。`path,old_string,new_string,replace_all?` 做精确替换。整文件覆盖需要已知完整版本，精确替换无需预读 |
 | Git 工作树 | `git_worktree` | `action:create/exit`；create 创建并进入，exit 回原工作区且不删除 |
-| Shell | `exec_command`、`poll_command`、`terminate_session` | 以 `cmd` 启动，耗时任务或持续服务可显式使用 `background:true`，按 `wait_ms` 返回当前输出或原会话状态。使用返回的整数 `session_id` 续读或停止 |
+| Shell | `exec_command`、`poll_command`、`terminate_session` | 以 `cmd` 启动，耗时任务或持续服务可显式使用 `background:true`，返回当前输出或原会话状态。使用返回的整数 `session_id` 续读或停止 |
 | 问题与网页 | `ask_user`、`web_fetch` | 普通问题可直接收集自由文本或提供选项。网页时限用 `timeout_ms` |
 | 子 Agent | `spawn_agent`、`follow_up_agent`、`send_agent_message`、`interrupt_agent` | 创建时在顶层提供 `task_name` 和 `message`，可选 `agent_type`。继续、留言或中断使用返回的 `target`。用 `dispatch_id` 核对每次派发的结果 |
 | 子 Agent 目录 | `list_agents` | 每个直接子 Agent 一行，显示名称、收件人标识（如 `a8`）和当前状态。完整报告随完成通知交付 |
@@ -140,7 +140,9 @@ remove 只接受同仓库的 linked worktree，保护主树、当前来源、已
 
 `read_file` 可按当前模式授权读取工作区外的工程文本。可安全编辑的目标返回完整编辑基线，其他外部读取保持只读结果，也不因硬链接一律拒绝。统一权限仍检查禁止范围与实际路径，基线本身不授予写入权限。普通工作区或外部文件在本次读取中确认不存在时，返回正常观察 `File does not exist: "<path>".` 和 `exists:false`，界面不以失败红色呈现；不伪造空正文、行窗口或编辑基线。已存在的空文件仍返回真实空正文，并按原范围决定是否带编辑基线，不能与缺失混同。权限或保护路径拒绝、非法参数、私有附件／计划／输出文件损坏和未知效果继续保留原错误及恢复规则。外部目录不能成为新的项目指令来源。目录查看、文件查找和正文搜索统一通过 Shell；搜索使用随客户端封装的 rg；外部文件修改按下文的文件工具与权限边界执行。`list_directory/glob_files/search_content` 已移除。工作区自身必需的项目说明无法安全读取时明确停止。
 
-`exec_command` 的 `background` 默认为 `false`，短检索和其他短命令使用这一默认值。只有需要留在后台的耗时任务或持续服务才使用 `background:true`，例如耗时构建、完整测试套件或开发服务器。任务和服务均直接作为受管命令启动。依赖服务的步骤在原命令输出或实际检查确认就绪后执行。`wait_ms` 只限制本次等待，`exec_command` 默认最多等待 10 秒。正数首次等待不扣除命令等待批准的时间。`poll_command` 有尚未交付的输出就返回，否则最多等 1 秒或指定时长，原命令有新输出或进入终态时提前返回。设为 `0` 时直接读取当前状态和已保留的输出。`has_more` 表示当前是否还有未交付的已保存输出，`terminal` 表示原执行记录是否已结算。没有新增输出时，已交付的就绪信息仍可使用。发起 `terminate_session` 后以原执行的停止证明判定实际停止。
+`exec_command` 只需提供 `cmd`，还可指定 `description`、`workdir` 和 `background`。默认前台最多等待 120 秒。持续服务或有其他工作可并行时用 `background:true`，最多等待 1 秒。首次等待不计等待批准的时间。等待到期后原命令继续运行，使用同一 `session_id` 获取结果。依赖服务的步骤要等宿主返回就绪地址或另行确认服务可用。
+
+需要结果时再用 `poll_command`。默认最多等 30 秒，期间合并进度，命令结束、受管服务首次发布地址或用户补充指令时可以提前返回。上次已提示有剩余输出时直接续读。`wait_ms` 可设为 0 至 30000，0 立即读取当前状态。`has_more` 表示当前是否还有未交付的已保存输出，`terminal` 表示原执行记录是否已结算。没有新增输出时，已交付的就绪信息仍可使用。发起 `terminate_session` 后以原执行的停止证明判定实际停止。
 
 桌面端将可核实的续读与停止回执归到原命令卡片。展开可看原命令持续输出的日志，不需要模型先调用续读。失败或无法绑定的回执仍单独显示。手动停止仍在「后台执行」，输入框内「停止」只针对当前回复。请求受理不等于已停止；自然退出、确认停止和结果未知分别显示。
 
@@ -205,7 +207,7 @@ macOS 与 Windows 的 Auto 可以免确认启动本机静态预览。Kite 的 Sh
 - `{"cmd":"kite run task.js data.json > result.txt"}` 运行根目录中的同步 JavaScript。脚本通过 `files["data.json"]` 读取文本，用 `console.log` 输出。不需要额外的权限参数。可读取最多八个 txt、md、csv、json 文件，输出只能新建一个 txt、md 或 csv。工作区内填写根目录文件名。也可使用当前任务所选附件的工作副本相对路径作为输入，含空格的路径用单引号包裹。指定工作区外的文件时填写完整绝对路径，Auto 会合并确认本次读取和新建的目标。脚本只收到所选文件的文本。脚本和每个输入最多 256 KiB，输出最多 64 KiB，运行限时 250 毫秒。脚本无法使用 Node、进程、环境变量或网络。
 - `{"cmd":"kite dev dist","background":true}` 使用与静态预览相同的本机地址规则。目录中还需 server.js，定义同步函数 `function handle({method,path,query}) { return {path} }`。相对地址 api/ 下的 GET 和 HEAD 请求会重新加载该文件，返回 JSON。修正处理器错误后刷新即可。此方式不启动 Vite、Next 或任意项目进程。
 
-需要 Node 内置模块时，可使用 `kite run task.cjs` 运行独立脚本，仍通过 files 获取声明的文本和通过标准输出返回结果。需要本机安装 Node。使用 `kite dev dist --node` 配合后台模式时，dist/server.cjs 可导出 Node HTTP 请求处理函数或创建 HTTP 服务。只处理 api/ 下的 JSON 请求，使用返回的网址。也可在工作区根目录用 `{"cmd":"node server.js","background":true,"wait_ms":0}` 启动独立的 Node HTTP 服务，处理返回网址下的 GET 和 HEAD 请求。宿主负责监听，脚本中的 listen 不会直接打开端口，需固定端口时在命令后加 --port 8080。未指定端口时，只有约定的 server.js 或 server.cjs 入口按 Node 服务处理，其他 Node 脚本放到后台仍按普通任务执行。Node 在请求间保留内存状态，入口源码变化后在下一次请求时重启。每次处理最长 15 秒，仅支持有限的文本响应，不转发任意请求头和响应头，无法访问工作区依赖包或直接联网。
+需要 Node 内置模块时，可使用 `kite run task.cjs` 运行独立脚本，仍通过 files 获取声明的文本和通过标准输出返回结果。需要本机安装 Node。使用 `kite dev dist --node` 配合后台模式时，dist/server.cjs 可导出 Node HTTP 请求处理函数或创建 HTTP 服务。只处理 api/ 下的 JSON 请求，使用返回的网址。也可在工作区根目录用 `{"cmd":"node server.js","background":true}` 启动独立的 Node HTTP 服务，处理返回网址下的 GET 和 HEAD 请求。宿主负责监听，脚本中的 listen 不会直接打开端口，需固定端口时在命令后加 --port 8080。未指定端口时，只有约定的 server.js 或 server.cjs 入口按 Node 服务处理，其他 Node 脚本放到后台仍按普通任务执行。Node 在请求间保留内存状态，入口源码变化后在下一次请求时重启。每次处理最长 15 秒，仅支持有限的文本响应，不转发任意请求头和响应头，无法访问工作区依赖包或直接联网。
 
 离线 Python 单文件任务使用 `kite run report.py`。脚本通过 files 字典读取声明的文本，标准输出可排他创建一个新文件。Windows 需要标准安装位置的 CPython，macOS 使用 Xcode 或 Command Line Tools 中的 Python。只支持基础标准库，不加载虚拟环境和第三方包。
 
@@ -213,7 +215,7 @@ macOS 与 Windows 的 Auto 可以免确认启动本机静态预览。Kite 的 Sh
 
 已验证的 Node 26.15.1 环境中，纯 JavaScript 离线项目可以使用只读虚拟依赖路径。其他版本无需升级，仍可使用隔离副本。项目脚本和开发服务优先加载入口引用及其清单声明的依赖。使用 require 别名或动态导入导致范围不明时，可能需要读取更多依赖，仍受原项目预算限制。相同授权下，已验证的只读依赖副本最多空闲保留 90 秒。任务不会共享可写目录。依赖变化后请重启服务。
 
-已安装依赖时可使用 `{"cmd":"npm run dev","background":true}`。宿主核实 package.json 中 dev 仅为 vite 或 next dev，含额外前后置钩子时停止。也可使用 pnpm dev、bun dev、yarn dev 或 `{"cmd":"vite","background":true,"wait_ms":0}` 或将命令改为 `next dev`。指定端口时使用 `pnpm dev --port 5200` 或 `npm run dev -- --port 5200`。浏览器打开返回的地址。Vite 使用中间件提供 HTML、JS 和 CSS，React 与 React DOM 浏览器入口在受限进程内按需打包，可用 Node 原生加载 Vite 配置和不依赖外部进程的插件。自定义反向代理与需要原生构建子进程的插件不可用。连接返回地址时，已声明热更新的模块可以通过 Vite 客户端原地更新。
+已安装依赖时可使用 `{"cmd":"npm run dev","background":true}`。宿主核实 package.json 中 dev 仅为 vite 或 next dev，含额外前后置钩子时停止。也可使用 pnpm dev、bun dev、yarn dev 或 `{"cmd":"vite","background":true}` 或将命令改为 `next dev`。指定端口时使用 `pnpm dev --port 5200` 或 `npm run dev -- --port 5200`。浏览器打开返回的地址。Vite 使用中间件提供 HTML、JS 和 CSS，React 与 React DOM 浏览器入口在受限进程内按需打包，可用 Node 原生加载 Vite 配置和不依赖外部进程的插件。自定义反向代理与需要原生构建子进程的插件不可用。连接返回地址时，已声明热更新的模块可以通过 Vite 客户端原地更新。
 
 Next.js 15 的 App Router 需要安装对应平台的 SWC。Pages 在具备编译器和必要的类型依赖时也会启动原生开发服务器。使用 TSX 的项目应在本地安装 TypeScript、@types/node 和 @types/react。没有原生编译条件时，Pages 可使用受限的服务端渲染，修改后整页刷新。App Router 不会降级为静态页面。
 

@@ -56,8 +56,10 @@ const contentType = 'application/vnd.kite.shell-reference+json';
 const counterType = 'application/vnd.kite.shell-session-counter+json';
 const sessionIdSchema = { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER };
 const yieldSchema = { type: 'integer', minimum: 0, maximum: 30000 };
-const defaultExecWaitMs = 10000;
-const defaultPollWaitMs = 1000;
+const foregroundWaitMs = 120_000;
+const backgroundWaitMs = 1_000;
+const defaultPollWaitMs = 30_000;
+const outputPreviewTokens = 10_000;
 function args(input: Json): Record<string, Json> {
   if (!input || typeof input !== 'object' || Array.isArray(input))
     throw new AgentError('invalid_shell_arguments');
@@ -161,6 +163,25 @@ async function waitSession(context: ToolContext, ref: OperationRef, duration: nu
   return execution;
 }
 
+// A logical wait spans bounded observations of one Job, without a model step.
+async function observeStart(context: ToolContext, ref: OperationRef, background: boolean) {
+  let remaining = background ? backgroundWaitMs : foregroundWaitMs;
+  for (;;) {
+    const timeoutMs = Math.min(remaining, defaultPollWaitMs);
+    const start = Date.now();
+    const { reason, executions } = await context.operations.waitAny([ref], {
+      timeoutMs,
+      signal: context.signal,
+    });
+    context.signal.throwIfAborted();
+    const execution = executions[0];
+    if (!execution) throw new AgentError('shell_unverifiable');
+    remaining -= timeoutMs;
+    // A shorter timeout is the owning Run's deadline. Never extend it.
+    if (reason !== 'timeout' || remaining <= 0 || Date.now() - start < timeoutMs) return execution;
+  }
+}
+
 async function sessionOutput(
   input: {
     context: ToolContext;
@@ -172,6 +193,7 @@ async function sessionOutput(
   const { context, ref, sessionId, args: parameters } = input;
   let afterSeq = '0';
   let offset = 0;
+  let backlog = false;
   if ('waitMs' in input) {
     const priorDetails = (previous?: PublicExecution) =>
       (previous?.result as { details?: Record<string, Json> } | null)?.details;
@@ -183,22 +205,32 @@ async function sessionOutput(
     const position = priorDetails(prior)?.outputPosition as
       | { afterSeq: string; offset: number }
       | undefined;
-    if (position) ({ afterSeq, offset } = position);
+    if (position) {
+      ({ afterSeq, offset } = position);
+      backlog = priorDetails(prior)?.has_more === true;
+    }
   }
   const outputStart = { afterSeq, offset };
   const pageOptions = { afterSeq, limit: 200 };
   const { execution, page } =
     'waitMs' in input && context.operations.waitForOutput
-      ? await context.operations.waitForOutput(ref, { ...pageOptions, timeoutMs: input.waitMs })
+      ? await context.operations.waitForOutput(ref, {
+          ...pageOptions,
+          timeoutMs: backlog ? 0 : input.waitMs,
+        })
       : {
           execution:
-            'starter' in input ? input.starter : await waitSession(context, ref, input.waitMs),
+            'starter' in input
+              ? input.starter
+              : await waitSession(context, ref, backlog ? 0 : input.waitMs),
           page: await context.operations.readOutput(ref, pageOptions),
         };
   let remaining = Math.max(
     4,
-    Math.min(Number(parameters.max_output_tokens ?? 10000), context.modelInputTokenLimit ?? 10000) *
-      4,
+    Math.min(
+      Number(parameters.max_output_tokens ?? outputPreviewTokens),
+      context.modelInputTokenLimit ?? outputPreviewTokens,
+    ) * 4,
   );
   const output: string[] = [];
   const streams = { stdout: [] as string[], stderr: [] as string[] };
@@ -357,13 +389,14 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
         },
         ...(foreground
           ? {
-              max_output_tokens: outputTokens,
-              yield_time_ms: yieldSchema,
+              ...(!published
+                ? { max_output_tokens: outputTokens, yield_time_ms: yieldSchema }
+                : {}),
               background: {
                 type: 'boolean',
                 default: false,
                 description:
-                  'Set true only for a long-running task (e.g. a large build or full test suite) or persistent process (e.g. a dev server). Run it directly as the supervised command. Default false. The initial wait is independent (wait_ms).',
+                  'Use for a persistent service or to do independent work while this command runs. Run the supervised command directly.',
               },
               execution_timeout_ms: {
                 type: 'integer',
@@ -488,7 +521,13 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
           snakeCase: true,
           parameterNames: { command: 'cmd', yield_time_ms: 'wait_ms' },
           inputSchema: schema(true, true),
-          legacyParameters: ['filesystem', 'access', 'network'],
+          legacyParameters: [
+            'filesystem',
+            'access',
+            'network',
+            'yield_time_ms',
+            'max_output_tokens',
+          ],
           omitParameters: [
             'key',
             'permissions',
@@ -500,9 +539,9 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
         version: '1',
         description: [
           'Run one supervised shell command. Always pass the complete command in `cmd`, e.g. {"cmd":"git status --short"}. All other arguments are optional.',
-          `Wait up to wait_ms milliseconds (default ${defaultExecWaitMs}). Zero skips waiting, not execution. The command can keep running after the wait.${scopeGuidance}`,
-          'Use background:true only for a long-running task or a persistent process. For example, use {"cmd":"npm run dev","background":true}. Open the returned loopback URL. For short commands, omit it. Wait is independent of background.',
-          'Use poll_command with the numeric session_id to check a command with terminal:false, verify service readiness, or read remaining output when has_more:true. On success with terminal:true and has_more:false, continue the task without polling.',
+          `By default wait for completion for up to ${foregroundWaitMs / 1000} seconds. A running command keeps its session.${scopeGuidance}`,
+          'Use background:true for a service or independent parallel work, e.g. {"cmd":"npm run dev","background":true}. Continue other work without polling. Use a returned service URL when ready.',
+          'Use poll_command with the same numeric session_id only when you need the result to proceed, need to verify readiness, or need to read remaining output when has_more:true. On success with terminal:true and has_more:false, continue the task without polling.',
           'Use terminate_session with the same session_id to stop an active command. A poll continues the original command; a new exec_command starts separate work. Use execution_id as planning evidence. Commands follow parent cancellation.',
           'For portable offline JavaScript use kite run task.js. Use kite run task.js input.txt > output.txt for named files and a new output. No Node, modules or network. Use kite get URL for a single public HTTPS or loopback HTTP text request. For project scripts pass exact GET URLs as arguments, e.g. node read.mjs https://example.org/data. Use kite run task.cjs for a standalone Node program with built-in modules, files[name] and stdout. For offline Python use kite run task.py with files[name] and stdout. For scoped text GET requests use kite run task.py --fetch URL, then fetch(sys.argv[1]) inside the script. Use kite run main.mjs --project for an offline read-only copy of project JS and installed dependencies with stdout only. Use kite dev dist --node for a server.cjs HTTP JSON service under api/.',
           worktreeGuidance,
@@ -542,11 +581,10 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
               context,
               ref,
               sessionId,
-              starter: await waitSession(
-                context,
-                ref,
-                typeof yieldMs === 'number' ? yieldMs : defaultExecWaitMs,
-              ),
+              starter:
+                typeof yieldMs === 'number'
+                  ? await waitSession(context, ref, yieldMs)
+                  : await observeStart(context, ref, parsed.background),
               args: args(input),
             });
           }
@@ -601,7 +639,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
           ),
         },
         version: '1',
-        description: `Read retained output from the last delivered position. Return when output is available, the command settles, or wait_ms milliseconds elapse (default ${defaultPollWaitMs}). Use zero for an immediate poll. has_more:false means this poll reached the current output watermark; terminal is the command's lifecycle state. Use already returned readiness information to continue, and poll again when you need more output or the exit status.`,
+        description: `Read retained output from the last delivered position. Wait for completion or service readiness, aggregating progress for up to wait_ms milliseconds (default ${defaultPollWaitMs}). Omit wait_ms when waiting for a result. Use zero only for an immediate snapshot. Already reported unread output returns immediately. has_more:false means this poll reached the current output watermark; terminal is the command's lifecycle state. Use already returned readiness information to continue, and poll again when you need more output or the exit status.`,
         inputSchema: object(
           {
             shellId: { anyOf: [idSchema, sessionIdSchema] },

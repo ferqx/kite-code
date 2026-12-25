@@ -260,9 +260,14 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           { name: 'repeated' },
         ].map((step) => {
           const filename = `${step.name} fixture.${powerShell ? 'ps1' : 'sh'}`;
-          const text = powerShell
+          let text = powerShell
             ? `Set-Content -LiteralPath '${step.name}.txt' -Value '${step.name}'\n`
             : `#!/bin/bash\nprintf '${step.name}' > ${step.name}.txt\n`;
+          if (step.name === 'ordinary') {
+            text += powerShell
+              ? "Start-Sleep -Seconds 2\nWrite-Output 'midpoint'\nStart-Sleep -Seconds 1\nWrite-Output 'finished'\n"
+              : 'sleep 2\necho midpoint\nsleep 1\necho finished\n';
+          }
           writeFileSync(join(workspace, filename), text);
           return {
             ...step,
@@ -420,6 +425,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
         let previewSession: number | undefined;
         const indexBefore = readFileSync(join(workspace, '.git/index'));
         let index = 0;
+        let pollOrdinary = false;
         const reviews: string[] = [];
         evaluate = (proposal) => {
           expect(proposal.purpose).toBe('dangerous_shell');
@@ -473,8 +479,29 @@ for (const backend of ['powershell', 'git-bash'] as const) {
             expect(shellTool?.inputSchema.properties).toMatchObject({
               cmd: { type: 'string', minLength: 1, maxLength: 262144 },
             });
+            expect(Object.keys(shellTool!.inputSchema.properties!).sort()).toEqual([
+              'background',
+              'cmd',
+              'description',
+              'workdir',
+            ]);
+            if (pollOrdinary) {
+              pollOrdinary = false;
+              const reply = [...request.messages].reverse().find((m) => m.role === 'tool');
+              const session = JSON.parse(String(reply?.content)).session_id;
+              expect(typeof session).toBe('number');
+              yield {
+                type: 'tool_call',
+                id: crypto.randomUUID(),
+                name: 'poll_command',
+                arguments: JSON.stringify({ session_id: session }),
+              };
+              yield { ...finish, reason: 'tool_calls' };
+              return;
+            }
             const command = commands[index++];
             if (command !== undefined) {
+              pollOrdinary = command === scripts[0]!.command;
               if (command === projectCommand || command === projected) {
                 renameSync(parked, data);
                 expect(readdirSync(version)).toHaveLength(2305);
@@ -499,8 +526,8 @@ for (const backend of ['powershell', 'git-bash'] as const) {
                     ? { cmd: command, workdir: subdir }
                     : tunnels.includes(command)
                       ? { cmd: command, network: 'public' }
-                      : command === preview
-                        ? { cmd: command, background: true, wait_ms: 0 }
+                      : command === preview || pollOrdinary
+                        ? { cmd: command, background: true }
                         : { cmd: command },
                 ),
               };
@@ -532,7 +559,6 @@ for (const backend of ['powershell', 'git-bash'] as const) {
                 name: 'exec_command',
                 arguments: JSON.stringify({
                   cmd: (powerShell ? 'kite get ' : 'kite run report.cjs --get ') + previewUrl,
-                  wait_ms: 15000,
                 }),
               };
               yield { ...finish, reason: 'tool_calls' };
@@ -676,6 +702,15 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           expect(existsSync(join(workspace, 'another.txt'))).toBeFalse();
           expect(existsSync(join(workspace, 'repeated.txt'))).toBeFalse();
           const executions = await store.listExecutions(sessionId);
+          const polls = executions.filter((e) => e.definitionId === 'shell.read');
+          expect(polls).toHaveLength(1);
+          expect(polls[0]!.result).toMatchObject({
+            details: {
+              terminal: true,
+              has_more: false,
+              output: expect.stringMatching(/midpoint[\s\S]*finished/),
+            },
+          });
           expect(
             executions.some(
               (e) => e.definitionId === 'authorization.check' || e.authorization?.check,
@@ -1046,7 +1081,6 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
                   cmd: command,
                   filesystem: 'workspace_write',
                   network: 'none',
-                  wait_ms: 10000,
                 }),
               };
               yield { ...finish, reason: 'tool_calls' };

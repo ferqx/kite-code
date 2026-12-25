@@ -276,6 +276,12 @@ test.skipIf(process.platform !== 'darwin')(
           expect(schema?.properties).toHaveProperty('cmd');
           expect(schema?.properties).not.toHaveProperty('gui');
           expect(schema?.properties).not.toHaveProperty('network');
+          expect(Object.keys(schema!.properties).sort()).toEqual([
+            'background',
+            'cmd',
+            'description',
+            'workdir',
+          ]);
         }
         const delta = receipts.length
           ? { content: `${marker}_DONE` }
@@ -288,7 +294,7 @@ test.skipIf(process.platform !== 'darwin')(
                   name: 'exec_command',
                   arguments: JSON.stringify({
                     cmd: `${quote(executable)} ${quote(join(workspace, `${label}.pids`))} ${quote(effects)} ${quote(label)} ${quote(provider.url.port)}`,
-                    wait_ms: 0,
+                    background: true,
                   }),
                 },
               })),
@@ -382,8 +388,7 @@ test.skipIf(process.platform !== 'darwin')(
           installedLauncher: join(prefix, 'bin/kite-desktop'),
           installedCandidateRoot: candidateRoot,
           storeId,
-          producer:
-            'workspace program via the Native Full selection and exec_command with zero wait',
+          producer: 'workspace program via the Native Full selection and a background exec_command',
         }),
       );
       const fixture = join(root, 'driver.ts');

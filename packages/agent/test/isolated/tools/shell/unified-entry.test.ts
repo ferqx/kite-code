@@ -341,47 +341,48 @@ async function pendingJobApproval(f: Awaited<ReturnType<typeof fixture>>) {
   };
 }
 
-for (const answer of ['approve', 'deny', 'cancel'] as const)
-  test(`a pending Shell Job approval does not consume exec_command wait_ms before ${answer}`, async () => {
-    const f = await fixture([
-      calls(['exec_command', { cmd: 'printf original', wait_ms: 350 }]),
-      [finish],
-    ]);
-    f.requireJobApproval();
-    try {
-      const work = f.run();
-      void work.catch(() => {});
-      const card = await pendingJobApproval(f);
-      await Bun.sleep(650);
-      const rows = await f.store.listExecutions('s');
-      const parent = rows.find((row) => row.definitionId === 'shell.execute')!;
-      expect(rows.find((row) => row.id === card.executionId)?.status).toBe('planned');
-      expect(f.started).toEqual([]);
-      expect(parent.result).toBeNull();
-      expect(f.model.requests).toHaveLength(1);
-      if (answer === 'cancel') {
-        await f.runtime.cancelRun({
-          expectedStoreId: f.expectedStoreId,
-          subjectId: 'owner',
-          sessionId: 's',
-          commandId: 'cancel',
-          runId: parent.runId!,
-        });
-      } else {
-        await card.answer(answer);
+for (const wait of [undefined, 350])
+  for (const answer of ['approve', 'deny', 'cancel'] as const)
+    test(`a pending Shell Job approval does not consume the ${wait ?? 'default'} launch wait before ${answer}`, async () => {
+      const f = await fixture([
+        calls(['exec_command', { cmd: 'printf original', wait_ms: wait }]),
+        [finish],
+      ]);
+      f.requireJobApproval();
+      try {
+        const work = f.run();
+        void work.catch(() => {});
+        const card = await pendingJobApproval(f);
+        await Bun.sleep(650);
+        const rows = await f.store.listExecutions('s');
+        const parent = rows.find((row) => row.definitionId === 'shell.execute')!;
+        expect(rows.find((row) => row.id === card.executionId)?.status).toBe('planned');
+        expect(f.started).toEqual([]);
+        expect(parent.result).toBeNull();
+        expect(f.model.requests).toHaveLength(1);
+        if (answer === 'cancel') {
+          await f.runtime.cancelRun({
+            expectedStoreId: f.expectedStoreId,
+            subjectId: 'owner',
+            sessionId: 's',
+            commandId: 'cancel',
+            runId: parent.runId!,
+          });
+        } else {
+          await card.answer(answer);
+        }
+        await work;
+        expect(f.started).toEqual(answer === 'approve' ? [card.executionId] : []);
+        if (answer !== 'cancel') {
+          expect((await f.store.getExecution(parent.id))?.result).toMatchObject({
+            details: { terminal: true, status: answer === 'approve' ? 'succeeded' : 'failed' },
+          });
+          expect(f.model.requests).toHaveLength(2);
+        }
+      } finally {
+        await f.close();
       }
-      await work;
-      expect(f.started).toEqual(answer === 'approve' ? [card.executionId] : []);
-      if (answer !== 'cancel') {
-        expect((await f.store.getExecution(parent.id))?.result).toMatchObject({
-          details: { terminal: true, status: answer === 'approve' ? 'succeeded' : 'failed' },
-        });
-        expect(f.model.requests).toHaveLength(2);
-      }
-    } finally {
-      await f.close();
-    }
-  }, 15000);
+    }, 15000);
 
 test('a short approval and a short command each fit wait_ms even when their sum exceeds it', async () => {
   async function* output(): AsyncIterable<JobEvent> {
@@ -486,7 +487,7 @@ test('poll_command resumes the most recent sealed output cursor without reading 
   }
 }, 15000);
 
-test('poll_command wakes on persisted output before a live Job ends and advances only its delivered cursor', async () => {
+test('poll_command batches ordinary output until its deadline and drains reported backlog immediately', async () => {
   const firstOutput = Promise.withResolvers<void>();
   const laterOutput = Promise.withResolvers<void>();
   async function* output(): AsyncIterable<JobEvent> {
@@ -498,9 +499,9 @@ test('poll_command wakes on persisted output before a live Job ends and advances
   const f = await fixture(
     [
       calls(['exec_command', { cmd: 'serve workspace', background: true, wait_ms: 0 }]),
-      calls(['poll_command', { session_id: 1, wait_ms: 30000 }]),
+      calls(['poll_command', { session_id: 1, wait_ms: 600 }]),
       calls(['poll_command', { session_id: 1, wait_ms: 100 }]),
-      calls(['poll_command', { session_id: 1, wait_ms: 30000, max_output_tokens: 1 }]),
+      calls(['poll_command', { session_id: 1, wait_ms: 400, max_output_tokens: 1 }]),
       calls(['poll_command', { session_id: 1, wait_ms: 30000 }]),
       calls(['terminate_session', { session_id: 1 }]),
       calls(['poll_command', { session_id: 1, wait_ms: 30000 }]),
@@ -524,6 +525,7 @@ test('poll_command wakes on persisted output before a live Job ends and advances
       async () => (await f.store.listExecutions('s')).find(({ kind }) => kind === 'job'),
       (job) => job?.status === 'running',
     );
+    const start = Date.now();
     firstOutput.resolve();
     await until(
       () => f.store.listExecutionOutput({ executionId: running!.id }),
@@ -539,6 +541,7 @@ test('poll_command wakes on persisted output before a live Job ends and advances
         outputPosition: { afterSeq: '1', offset: 0 },
       },
     });
+    expect(Date.now() - start).toBeGreaterThanOrEqual(350);
     const quiet = await feedback(1);
     expect(quiet.result).toMatchObject({
       details: {
@@ -710,17 +713,17 @@ test('the current Shell model surface has three tools and rejects hidden legacy 
       'terminate_session',
     ]);
     expect(surface.tools[0]!.description).toContain(
-      'Use background:true only for a long-running task or a persistent process.',
+      'Use background:true for a service or independent parallel work',
     );
-    expect(surface.tools[0]!.description).toContain('wait_ms milliseconds (default 10000)');
+    expect(surface.tools[0]!.description).toContain('wait for completion for up to 120 seconds');
     expect(surface.tools[1]!.description).toContain(
-      'Return when output is available, the command settles, or wait_ms milliseconds elapse (default 1000)',
+      'aggregating progress for up to wait_ms milliseconds (default 30000)',
     );
     expect(surface.tools[0]!.inputSchema.properties).toMatchObject({
       background: {
         type: 'boolean',
         default: false,
-        description: expect.stringContaining('a large build or full test suite'),
+        description: expect.stringContaining('independent work'),
       },
     });
     const lifecycle = 'Kite stops remaining child processes when the command exits';
@@ -812,7 +815,7 @@ test('the current Shell model surface has three tools and rejects hidden legacy 
       },
     ]);
     expect(Object.keys(surface.tools[0]!.inputSchema.properties!).sort()).toEqual(
-      ['cmd', 'background', 'description', 'wait_ms', 'workdir', 'max_output_tokens'].sort(),
+      ['cmd', 'background', 'description', 'workdir'].sort(),
     );
     const decode = (input: Record<string, unknown>) =>
       surface.decode({
@@ -908,9 +911,8 @@ test('default foreground execution waits for one original Job and preserves its 
     expect(shell.inputSchema.properties).toMatchObject({
       cmd: { description: 'Required shell command.', minLength: 1 },
       background: {
-        description: expect.stringContaining('a long-running task'),
+        description: expect.stringContaining('independent work'),
       },
-      wait_ms: { maximum: 30000 },
     });
     expect(shell.inputSchema.properties).not.toHaveProperty('network');
     const jobs = view.executions.filter((execution) => execution.kind === 'job');
@@ -1486,7 +1488,7 @@ test.each([
     const description = f.model.requests[0]!.tools!.find(
       (tool) => tool.id === 'exec_command',
     )!.description;
-    expect(description).toContain('check a command with terminal:false');
+    expect(description).toContain('only when you need the result to proceed');
     expect(description).toContain('read remaining output when has_more:true');
     expect(description).toContain(
       'terminal:true and has_more:false, continue the task without polling',
@@ -1535,7 +1537,7 @@ test('a background Shell previews only on the next owning request without consum
     [
       calls(['exec_command', { cmd: 'printf test', background: true, wait_ms: 0 }]),
       [finish],
-      calls(['poll_command', { session_id: 'original' }]),
+      calls(['poll_command', { session_id: 'original', wait_ms: 0 }]),
       [finish],
       [finish],
       calls(['poll_command', { session_id: 'original' }]),
@@ -1872,3 +1874,106 @@ test('the unified execute wrapper preserves an unconfirmed cancellation reason a
     await f.close();
   }
 });
+
+for (const background of [false, true])
+  test('steering interrupts ' +
+    (background ? 'a poll' : 'a foreground wait') +
+    ' without restarting or cancelling the original Job', async () => {
+    const f = await fixture(
+      [
+        calls(['exec_command', { cmd: 'held read', background }]),
+        ...(background ? [calls(['poll_command', { session_id: 1 }])] : []),
+        [finish],
+      ],
+      true,
+      false,
+      [],
+    );
+    const work = f.run();
+    void work.catch(() => undefined);
+    try {
+      await until(
+        () => f.store.listExecutions('s'),
+        (rows) =>
+          rows.some((r) => r.kind === 'job' && r.status === 'running') &&
+          (!background ||
+            rows.some(
+              (r) =>
+                r.definitionId === 'shell.read' && ['running', 'dispatching'].includes(r.status),
+            )),
+      );
+      const view = await f.store.getView('s');
+      await f.runtime.submitCommand({
+        expectedStoreId: f.expectedStoreId,
+        sessionId: 's',
+        subjectId: 'owner',
+        commandId: 'steer',
+        request: {
+          kind: 'input.steer',
+          targetRunId: view.runs[0]!.id,
+          contextSelectionId: view.session.contextSelectionId,
+          content: 'Please keep the original task running and report current status.',
+        },
+      });
+      await f.runtime.waitForCommand('work', { timeoutMs: 4000 });
+      await work;
+      expect((await f.store.getCommand('steer'))?.status).toBe('applied');
+      expect(f.started).toHaveLength(1);
+      expect(f.cancelled).toHaveLength(0);
+      expect((await f.store.getExecution(f.started[0]!))?.status).toBe('running');
+      expect(f.model.requests).toHaveLength(background ? 3 : 2);
+      expect(
+        f.model.requests
+          .at(-1)!
+          .messages.some((m) => m.content?.includes('Please keep the original task running')),
+      ).toBe(true);
+    } finally {
+      await f.close();
+      await work.catch(() => undefined);
+    }
+  }, 12000);
+
+test('default polling coalesces live rows and returns the terminal tail once', async () => {
+  const gate = Promise.withResolvers<void>();
+  async function* output(): AsyncIterable<JobEvent> {
+    await gate.promise;
+    for (let i = 0; i < 5; i++) {
+      yield { type: 'output', stream: 'stdout', content: 'row' + i + '\n' };
+      await Bun.sleep(70);
+    }
+  }
+  const f = await fixture(
+    [
+      calls(['exec_command', { cmd: 'build', background: true }]),
+      calls(['poll_command', { session_id: 1 }]),
+      [finish],
+    ],
+    false,
+    false,
+    output(),
+  );
+  const work = f.run();
+  void work.catch(() => undefined);
+  try {
+    await until(
+      () => f.store.listExecutions('s'),
+      (rows) =>
+        rows.some(
+          (r) => r.definitionId === 'shell.read' && ['running', 'dispatching'].includes(r.status),
+        ),
+    );
+    gate.resolve();
+    await work;
+    expect(shellReceipt(f.model.requests[2]!)).toMatchObject({
+      terminal: true,
+      has_more: false,
+      output: 'row0\nrow1\nrow2\nrow3\nrow4\n',
+    });
+    expect(f.started).toHaveLength(1);
+    expect(f.model.requests).toHaveLength(3);
+  } finally {
+    gate.resolve();
+    await f.close();
+    await work.catch(() => undefined);
+  }
+}, 12000);

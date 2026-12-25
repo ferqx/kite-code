@@ -73,6 +73,11 @@ test('numeric Shell launch and poll use their own default waits and honor zero',
       async ensure() {
         return ref;
       },
+      async waitAny(refs: unknown[], options: { timeoutMs: number }) {
+        expect(refs).toEqual([ref]);
+        waits.push(options.timeoutMs);
+        return { reason: 'input', executions: [execution] };
+      },
       async wait(original: unknown, options: { timeoutMs: number }) {
         expect(original).toEqual(ref);
         waits.push(options.timeoutMs);
@@ -92,12 +97,14 @@ test('numeric Shell launch and poll use their own default waits and honor zero',
     details: { session_id: 1, terminal: false },
   });
   await poll.execute({ shellId: 1 }, context);
-  expect(waits).toEqual([10000, 1000]);
+  expect(waits).toEqual([30000, 30000]);
   expect(
     await execute.execute({ ...command, background: true, yield_time_ms: 0 }, context),
   ).toMatchObject({ details: { session_id: 2, terminal: false } });
   await poll.execute({ shellId: 2, yield_time_ms: 0 }, context);
-  expect(waits).toEqual([10000, 1000]);
+  expect(waits).toEqual([30000, 30000]);
+  await execute.execute({ ...command, background: true }, context);
+  expect(waits).toEqual([30000, 30000, 1000]);
 });
 
 for (const entry of [
