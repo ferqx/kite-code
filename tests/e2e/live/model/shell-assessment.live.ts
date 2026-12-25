@@ -1,17 +1,13 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createCompatibleModelBinding, createSdkModelAdapter } from '@kite-ai/ai/sdk';
-import { createUserConfiguration } from '../../../../apps/service/src/configuration';
-import { createCredentialStores } from '../../../../apps/service/src/configuration/credential-vaults';
-import { resolveModelTransport } from '../../../../apps/service/src/model-transport';
 import { assessShellProposal } from '../../../../packages/agent/src/execution/shell-review';
 import { createShellCommandPolicy } from '../../../../packages/agent/src/permissions/shell-command-policy';
 import { shellRiskFacts } from '../../../../packages/agent/src/permissions/shell-hazards';
 import { removeTemporaryDirectory, temporaryDirectory } from '../../../fixtures/test-filesystem';
 import { negatives, positives, proposals } from './shell-assessment-cases';
+import { model, shellAssessmentModel } from './shell-assessment-model';
 
-const model = 'gpt-6-luna';
 const mode = Bun.argv[2];
 if (
   process.env.KITE_RUN_LIVE_APPROVALS !== '1' ||
@@ -19,49 +15,7 @@ if (
   !['--smoke', '--full', '--critical'].includes(mode ?? '')
 )
   throw Error('expected_mac_live_opt_in_and_mode');
-const config = createUserConfiguration().read().value;
-const match = (Array.isArray(config.models) ? config.models : []).filter(
-  (m) =>
-    m &&
-    typeof m === 'object' &&
-    !Array.isArray(m) &&
-    m.enabled !== false &&
-    m.provider === 'openai' &&
-    m.protocol === 'responses' &&
-    m.model === model &&
-    typeof m.baseURL === 'string' &&
-    /^https:\/\/api\.openai\.com\/v1\/?$/.test(m.baseURL),
-);
-const selected = match[0];
-if (
-  match.length !== 1 ||
-  !selected ||
-  typeof selected !== 'object' ||
-  Array.isArray(selected) ||
-  typeof selected.credentialRef !== 'string'
-)
-  throw Error('selected_openai_responses_connection_unavailable');
-const apiKey = await createCredentialStores({ profileAccessKey: 'isolated-eval' }).models.resolve(
-  selected.credentialRef,
-);
-if (!apiKey || typeof selected.baseURL !== 'string') throw Error('missing_live_binding');
-const transport = await resolveModelTransport();
-const sdk = createSdkModelAdapter({
-  models: new Map([
-    [
-      'eval',
-      createCompatibleModelBinding({
-        name: 'openai',
-        baseURL: selected.baseURL,
-        modelId: model,
-        protocol: 'responses',
-        apiKey,
-        fetch: transport.fetch,
-      }),
-    ],
-  ]),
-  presets: new Map([['eval', {}]]),
-});
+const sdk = await shellAssessmentModel();
 const root = temporaryDirectory('kite-risk-');
 try {
   const git = (...args: string[]) =>

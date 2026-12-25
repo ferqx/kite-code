@@ -38,6 +38,12 @@ pub fn compile(
     port: u32,
     source: Option<&str>,
 ) -> Result<String, &'static str> {
+    // Only the host can designate its freshly allocated per-attempt directory.
+    // All other temp roots (including shared scratch) remain non-executable.
+    let (groups, executable_temp) = match groups {
+        [core @ .., grant] if core.len() == 18 => (core, Some(grant.as_slice())),
+        other => (other, None),
+    };
     let [read, read_files, metadata, maps, map_files, writes, create, locked, locked_files, private, denied_files, missing, ancestors, temp, hidden, source_ancestors, managed, managed_parents] =
         groups
     else {
@@ -63,6 +69,15 @@ pub fn compile(
         rule("allow file-read*", paths(read, read_files)?);
         rule("allow file-read-metadata", paths(&[], metadata)?);
     }
+    let denied_temp = if let Some(grant) = executable_temp {
+        if !fork || full || grant != &temp[..1] || !writes.contains(&temp[0]) {
+            return Err("invalid_profile");
+        }
+        rule("allow file-map-executable", paths(grant, &[])?);
+        &temp[1..]
+    } else {
+        temp.as_slice()
+    };
     rule("deny file-read*", paths(hidden, &[])?);
     if full {
         rule("allow", "file-map-executable".into());
@@ -100,11 +115,18 @@ pub fn compile(
     );
     rule("deny file-write-create", paths(&[], missing)?);
     rule("deny file-write-unlink", paths(&[], ancestors)?);
-    rule("deny process-exec file-map-executable", paths(temp, &[])?);
+    rule(
+        "deny process-exec file-map-executable",
+        paths(denied_temp, &[])?,
+    );
     match (network, port) {
         ("none", 0) | ("proxy", 0) => p.push_str("(deny network*)"),
         ("proxy", n) => p.push_str(&super::proxy_rule(n)?),
         ("localhost", 0) => p.push_str(r#"(allow network-outbound (remote ip "localhost:*"))"#),
+        ("loopback", 0) if fork && !full => p.push_str(
+            r#"(allow network-bind network-inbound (local ip "localhost:*"))
+(allow network-outbound (remote ip "localhost:*"))"#,
+        ),
         ("internet", 0) => p.push_str("(allow network*)"),
         _ => return Err("invalid_network_scope"),
     }
@@ -120,6 +142,23 @@ pub fn compile(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn recovery_is_local_to_the_requested_resource() {
+        let mut groups = vec![vec![]; 18];
+        groups[5] = vec!["/job".into()];
+        groups[13] = vec!["/job".into(), "/scratch".into()];
+        let plain = compile(&groups, true, false, "none", 0, None).unwrap();
+        assert!(plain.contains("(deny process-exec file-map-executable (subpath \"/job\")"));
+        groups.push(vec!["/scratch".into()]);
+        assert!(compile(&groups, true, false, "none", 0, None).is_err());
+        groups[18] = vec!["/job".into()];
+        let profile = compile(&groups, true, false, "loopback", 0, None).unwrap();
+        assert!(profile.contains("(deny process-exec file-map-executable (subpath \"/scratch\")"));
+        assert!(profile.contains("(allow network-bind network-inbound (local ip \"localhost:*\")"));
+        assert!(!profile.contains("(allow network*)"));
+        assert!(compile(&groups, false, false, "loopback", 0, None).is_err());
+    }
+
     #[test]
     fn profile_inputs_are_data() {
         let mut groups = vec![vec![]; 18];

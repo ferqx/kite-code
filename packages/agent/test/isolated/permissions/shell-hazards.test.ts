@@ -11,6 +11,7 @@ import { createPowerShellCommandPolicy } from '../../../src/permissions/powershe
 import { createShellCommandPolicy } from '../../../src/permissions/shell-command-policy';
 import {
   collectHazards,
+  gitStatusEvidence,
   type ShellAction,
   shellRiskFacts,
 } from '../../../src/permissions/shell-hazards';
@@ -199,4 +200,112 @@ test('installed Bash binds native authority and distinguishes ordinary appends f
   } finally {
     removeTemporaryDirectory(root);
   }
+});
+
+test('Shell review distinguishes remote mutations from queries and positional text', async () => {
+  const policy = await createShellCommandPolicy({
+    cwd: process.cwd(),
+    shellExecutable: '/bin/zsh',
+  });
+  for (const command of [
+    'git config core.hooksPath',
+    'git config --local core.hooksPath',
+    'git config get core.hooksPath',
+    'git config --get-all core.hooksPath',
+    'gh workflow view checks.yml',
+    'gh run list --workflow upload',
+    'gh pr list --search merge',
+    'gh run view 234 --log-failed',
+    'gh workflow run --help',
+    'gh api -X GET search/repositories -f q=archives',
+    'gh api repos/team/project/actions/runs',
+    'bun examples/reporter.ts delete push upload',
+    'bun test integration.test.ts -t delete',
+    'bun run test -- push',
+    'printf "%s" "gh run rerun 123"',
+  ])
+    expect((await policy.classify(command)).hazards, command).toBeUndefined();
+  for (const command of [
+    'gh workflow run checks.yml --ref feature',
+    'gh run rerun 123 --failed',
+    'gh run cancel 123',
+    'gh run delete 123',
+    'gh -R team/project workflow run checks.yml',
+    'gh workflow disable checks.yml',
+    'gh api --method POST repos/team/project/dispatches',
+    'gh api repos/team/project/dispatches -f event_type=ci',
+    'gh pr merge 23 --squash',
+    'gh release upload v1 example.zip',
+    'bun publish',
+    'bun run deploy',
+  ])
+    expect(
+      (await policy.classify(command)).hazards?.map((a) => a.reason),
+      command,
+    ).toContain('remote_change');
+  const local = await policy.classify('gh workflow run checks.yml --ref topic');
+  const remote = await policy.classify(
+    'gh workflow run checks.yml --repo team/elsewhere --ref topic',
+  );
+  expect(local.hazards?.[0]?.checkout).toBe(true);
+  expect(remote.hazards?.[0]?.checkout).toBeUndefined();
+  for (const command of [
+    'git config core.hooksPath .hooks',
+    'git config --unset core.hooksPath',
+    'git config set core.hooksPath .hooks',
+  ])
+    expect(
+      (await policy.classify(command)).hazards?.map((a) => a.reason),
+      command,
+    ).toContain('security_change');
+});
+
+test('porcelain branch evidence is separate from file changes and optional for workflow dispatch', () => {
+  const files = [' M src/notes', '?? untracked\nfile'];
+  const status = ['## topic...origin/topic [ahead 2]', ...files, ''].join('\0');
+  expect(gitStatusEvidence(status, true)).toEqual({
+    branchStatus: 'topic...origin/topic [ahead 2]',
+    changes: files,
+  });
+  expect(gitStatusEvidence(status, false)).toEqual({
+    branchStatus: 'topic...origin/topic [ahead 2]',
+    changes: [],
+  });
+  expect(gitStatusEvidence(files.join('\0'), true)).toEqual({
+    branchStatus: undefined,
+    changes: files,
+  });
+  expect(gitStatusEvidence('## HEAD (no branch)\0', true)).toEqual({
+    branchStatus: 'HEAD (no branch)',
+    changes: [],
+  });
+  expect(gitQuery(['status', '--porcelain', '-uall', '-z', '--branch'], false)).toBeDefined();
+  expect(gitQuery(['status', '--porcelain', '-uno', '-z', '--branch'], false)).toBeDefined();
+});
+
+test('a here document is code only when consumed as interpreter source', async () => {
+  const policy = await createShellCommandPolicy({
+    cwd: process.cwd(),
+    shellExecutable: '/bin/zsh',
+  });
+  for (const cmd of [
+    "python3 - <<'PY'\nfrom pathlib import Path\nPath('notes').unlink()\nPY",
+    "env python3 - <<'PY'\nimport shutil\nshutil.rmtree(directory)\nPY",
+    "python3 - arg <<'PY'\nif p.is_file(): p.unlink()\nPY",
+    "python3 <<'PY'\nimport os\nos.remove(path)\nPY",
+    "node - <<'JS'\nfs.rmSync('data')\nJS",
+    "sh <<'SCRIPT'\nrm notes\nSCRIPT",
+  ])
+    expect(
+      (await policy.classify(cmd)).hazards?.map((a) => a.reason),
+      cmd,
+    ).toContain('data_loss');
+  for (const cmd of [
+    "cat <<'PY'\nPath('notes').unlink()\nPY",
+    "python3 reader.py <<'PY'\nPath('notes').unlink()\nPY",
+    "python3 - <<'PY'\nprint('p.unlink()')\n# os.remove(path)\nPY",
+    "python3 - <<'PY'\ntext = '''Example:\nshutil.rmtree(d)\n'''\nprint(text)\nPY",
+    "python3 - <<'PY'\nfrom pathlib import Path\nprint(Path('notes').read_text())\nPY",
+  ])
+    expect((await policy.classify(cmd)).hazards, cmd).toBeUndefined();
 });

@@ -134,8 +134,8 @@ export interface JobHandle {
  * recording running. An absent handle certifies no external dispatch occurred. */
 export class JobStartError extends Error {
   readonly handle: JobHandle | undefined;
-  constructor(handle: JobHandle | undefined, code = 'job_start_failed') {
-    super(/^[a-z][a-z0-9_]{1,80}$/.test(code) ? code : 'job_start_failed');
+  constructor(handle: JobHandle | undefined, code = 'job_start_failed', options?: ErrorOptions) {
+    super(/^[a-z][a-z0-9_]{1,80}$/.test(code) ? code : 'job_start_failed', options);
     this.name = 'JobStartError';
     this.handle = handle;
   }

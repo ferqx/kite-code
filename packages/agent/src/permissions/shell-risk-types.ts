@@ -4,7 +4,13 @@ export type Hazard =
   | 'sensitive_data'
   | 'security_change'
   | 'scope_change';
-export type ShellAction = { reason: Hazard; program: string; targets: string[]; unbound?: boolean };
+export type ShellAction = {
+  reason: Hazard;
+  program: string;
+  targets: string[];
+  unbound?: boolean;
+  checkout?: boolean;
+};
 export type ShellRisk = {
   cwd: string;
   shell?: string;

@@ -19,6 +19,8 @@ import { type DesktopPreview, DesktopPreviewJobs } from '../jobs/desktop-preview
 import { bundledOfficeCliBinding } from '../jobs/officecli-runtime';
 import { bundledRipgrepPath, verifyRipgrepDigest } from '../jobs/ripgrep';
 import { creationParents } from '../jobs/shell-access';
+import { captureRecoveryInputs, recoveryContext } from '../jobs/shell-recovery';
+import { startCode } from '../jobs/shell-start';
 import { previewPlanner, type ScriptEngine, startPreview } from '../jobs/static-preview';
 import { captureWindowsGitBashRuntime, windowsGitProgram } from '../jobs/windows-git-bash';
 import {
@@ -85,6 +87,7 @@ import {
   managedShell,
   managedShellEnvironment,
   projectRuntimeRoots,
+  projectTest,
   shellCommandKind,
   shellToolIds,
   unsupportedAccess,
@@ -92,6 +95,7 @@ import {
 } from './shell-invocation';
 import type { ShellConfigurationOptions } from './shell-options';
 import { shellExplorationPresentation } from './shell-presentation';
+import { offerShellRecovery } from './shell-recovery';
 import {
   shellReviewDirectory,
   shellReviewWithDirectory,
@@ -469,7 +473,7 @@ export async function createShellConfiguration(input: {
       if (risk) risk.shell = powerShell ? 'powershell' : windows ? 'git-bash' : 'sh';
       const direct = risk && candidate && 'operands' in candidate ? undefined : candidate;
       // A project copy has no Git metadata and cannot publish deletions.
-      // Decide this before authorization. Never retry a failed copy in place.
+      // Only an independently approved native validation can leave a test copy.
       const projectCopy =
         automatic &&
         !!scratch &&
@@ -1110,6 +1114,32 @@ export async function createShellConfiguration(input: {
               ? await documents.publish(publication)
               : await documents.launch(delivery.proof);
             context.signal.throwIfAborted();
+            const verifyRecoveryInputs =
+              host &&
+              !windows &&
+              input.automaticShellReview &&
+              !parsed.permissions &&
+              !parsed.access &&
+              !parsed.gui &&
+              !desktopCommand &&
+              !worker &&
+              !direct &&
+              !verifiedRead &&
+              !scratchOnly &&
+              !publication &&
+              !fixedDelivery &&
+              !broker &&
+              (!testView || (testView === true && projectTest(command))) &&
+              defaultShellScope(scope) &&
+              acceptedScopeLeaves(context, 'shell.command').every((l) => l.mode === 'auto') &&
+              !search &&
+              !parsed.cancellation
+                ? captureRecoveryInputs(
+                    directory.path,
+                    cwd,
+                    classified.plainCommands ?? classified.groupedCommands,
+                  )
+                : undefined;
             dispatched = true;
             if (launch) readOnlyWindowsJobs.set(context.executionId, launch);
             try {
@@ -1120,6 +1150,66 @@ export async function createShellConfiguration(input: {
                 context,
               );
               handleOwners.set(handle, selectedJob);
+              if (host && verifyRecoveryInputs) {
+                const nativeAvailable =
+                  !roots?.length &&
+                  !host.protectedRoots.length &&
+                  !host.protectedFiles?.length &&
+                  !host.readonlyAssets?.length &&
+                  !host.runtimeReadOnlyRoots?.length;
+                offerShellRecovery(handle, {
+                  cwd: directory.path,
+                  nativeAvailable,
+                  projectCopy: !!testView,
+                  risk,
+                  verify: () => verifyRecoveryInputs(handle),
+                  async prepare(grant) {
+                    if (grant.kind === 'native' && !nativeAvailable)
+                      throw new AgentError('shell_recovery_unavailable');
+                    const current = await executionDirectory(parsed.workdir, context.sessionId);
+                    if (
+                      !isDeepStrictEqual(current, directory) ||
+                      !isDeepStrictEqual(readWrites(), gitWrites)
+                    )
+                      throw new AgentError('shell_workdir_changed');
+                    await verifyShellDispatchAssets(launchAssets, false, context.signal);
+                    const retry = await makeJob(
+                      directory.path,
+                      context.signal,
+                      true,
+                      roots,
+                      undefined,
+                      false,
+                      undefined,
+                      false,
+                      grant.kind !== 'native' && !!testView,
+                      grant.network === 'public_https',
+                    );
+                    return async () => {
+                      context.signal.throwIfAborted();
+                      try {
+                        verifyRecoveryInputs(handle);
+                      } catch (cause) {
+                        throw new JobStartError(undefined, 'shell_review_target_changed', {
+                          cause,
+                        });
+                      }
+                      try {
+                        const second = await retry.start(
+                          { command },
+                          recoveryContext(context, grant, handle),
+                        );
+                        handleOwners.set(second, retry);
+                        return second;
+                      } catch (error) {
+                        if (error instanceof JobStartError && error.handle)
+                          handleOwners.set(error.handle, retry);
+                        throw error;
+                      }
+                    };
+                  },
+                });
+              }
               previews.start(handle, context, command, desktopCli, cwd);
               return handle;
             } catch (error) {
@@ -1134,14 +1224,19 @@ export async function createShellConfiguration(input: {
               throw new JobStartError(
                 undefined,
                 error instanceof Error ? error.message : 'shell_preparation_failed',
+                { cause: error },
               );
             if (!options.host || error instanceof AgentError || error instanceof JobStartError)
               throw error;
             // Only a fixed non-secret adapter code crosses the ordinary Job
             // failure contract; private paths and native error text stay private.
             const message = error instanceof Error ? error.message : '';
+            const fallback = startCode('dispatch', error);
             throw new AgentError(
-              /^[a-z][a-z0-9_]{1,80}$/.test(message) ? message : 'shell_start_failed',
+              /^[a-z][a-z0-9_]{1,80}$/.test(message) ? message : fallback,
+              undefined,
+              false,
+              { cause: error },
             );
           }
         },

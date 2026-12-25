@@ -410,6 +410,7 @@ test('pure default Files metadata does not resolve Runtime or filesystem assets 
     '0023-shell-review.sql',
     '0024-shell-review-stop.sql',
     '0025-shell-assessment.sql',
+    '0026-shell-recovery.sql',
   ]);
 });
 

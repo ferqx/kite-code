@@ -431,6 +431,10 @@ test('public bundled sqlite leaf outside source tree reads its packaged migratio
     new URL('../../../src/storage/migrations/0025-shell-assessment.sql', import.meta.url),
     join(packageRoot, 'dist/storage/migrations/0025-shell-assessment.sql'),
   );
+  copyFileSync(
+    new URL('../../../src/storage/migrations/0026-shell-recovery.sql', import.meta.url),
+    join(packageRoot, 'dist/storage/migrations/0026-shell-recovery.sql'),
+  );
   writeFileSync(
     join(packageRoot, 'package.json'),
     JSON.stringify({

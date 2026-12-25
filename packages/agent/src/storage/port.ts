@@ -203,6 +203,12 @@ export interface PermissionControlRead {
   readonly revision: string;
 }
 export interface ShellReviewInput extends OwnedWrite {
+  /** The original Job remains running while its first, stopped launch is reviewed. */
+  recovery?: {
+    proposal: import('../permissions/shell-recovery').RecoveryProposal;
+    original: Json;
+    startedReference?: Json;
+  };
   lookupOnly?: boolean;
   executionId: string;
   attempt: number;
@@ -223,6 +229,7 @@ export type ShellReviewRecord = {
   recommendation?: string;
   reason?: string;
   context?: Json;
+  earlierTurns?: Json[][];
 };
 
 export interface DispatchInput extends OwnedWrite {

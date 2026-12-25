@@ -15,9 +15,11 @@ macOS [Seatbelt](../../native/process-policy/src/seatbelt.rs)统一生成受限�
 
 新正式/default/CI经八workspace的公共Runtime/Client/Store，旧`ExecutionBoundary`、State/Host writer和carrier不再被调度。原计划保留普通权限、取消/no-replay和实际资源责任，退役旧预算/State证明链；不能从旧实现推导当前新运行前提。
 
-当前 macOS 默认 ProcessService 装配宿主 Shell，保宿主工具链、HOME 和广泛读取；普通 Tool/Job 分别授权。正式 Shell 默认 Workspace 写/无网络，请求明确的外部写或联网后经三策略授权。Job.start 的独立 filesystem/network 范围仅来自最终 markDispatching 接受的根/子 Agent 快照，父子逐维取更窄值；Full 也先执行固定危险拒绝。实际 Profile/coordination 拒读写映射、runtimeAssets/解析资产只读及保护祖先 unlink 拒绝保持；network=none 拒绝 IP/Unix，Workspace+Internet 仍拒 Unix bind/outbound，temp native exec/map 拒绝。未知脚本只在实际批准范围执行，不因失败扩权重放。完整路径和边界归[Jobs owner](../../packages/agent/src/jobs/README.md#默认-macos-宿主-shell)，调用者及审核归[Service owner](../../apps/service/README.md#默认-shell-装配)。
+当前 macOS 默认 ProcessService 装配宿主 Shell，保宿主工具链、HOME 和广泛读取；普通 Tool/Job 分别授权。正式 Shell 默认 Workspace 写/无网络，请求明确的外部写或联网后经三策略授权。首次 Job.start 的独立 filesystem/network 范围仅来自最终 markDispatching 接受的根/子 Agent 快照，父子逐维取更窄值；Full 也先执行固定危险拒绝。实际 Profile/coordination 拒读写映射、runtimeAssets/解析资产只读及保护祖先 unlink 拒绝保持；network=none 拒绝 IP/Unix，Workspace+Internet 仍拒 Unix bind/outbound，temp native exec/map 拒绝。未知脚本只在实际批准范围执行，不因失败扩权重放。完整路径和边界归[Jobs owner](../../packages/agent/src/jobs/README.md#默认-macos-宿主-shell)，调用者及审核归[Service owner](../../apps/service/README.md#默认-shell-装配)。
 
 [普通 Shell Job 准入](../../packages/agent/src/execution/interactions.ts)中，默认 Auto 直接执行已获准的普通操作。命中危险效果或需要额外作用范围时，按[危险 Shell 授权](authorization.md#新运行的宿主授权与危险-shell-审核)处理。审批器不提供工具、业务回复或人工确认入口。拒绝只结束本次调用，[结果投递](../../packages/agent/src/shell-result-presentation.ts)从对应未派发 Job 提取原因和建议，不把审批拒绝误报成用户拒绝或进程失败。
+
+[macOS 运行时恢复](../../packages/agent/src/execution/dispatch/job.ts)在同一活跃 Job 中保留输出游标和取消关系。仅在初次沙箱进程明确失败且监督结束后，按[独立恢复审核](authorization.md#新运行的宿主授权与危险-shell-审核)作一次新的决定。局部补权仍使用 Rust 编译的 Seatbelt。嵌套隔离无法靠局部授权满足时，才允许受监督的当前用户进程。首次派发快照和引用保持原值，另存首次结果、输出分界、审批和第二个进程引用。恢复失败或第二次结果未知均不会再启动。
 
 macOS Auto 在选定执行路径前核实[危险操作](../../packages/agent/src/permissions/shell.ts)。Git 子命令和文件名可能同时形似副本的输入和输出，但私有副本没有仓库元数据，也不能发布删除。真实 Git 变更、复合命令中明确的删除及可识别的内层删除在原工作区沙箱的授权范围内先审后执行。审批失败或拒绝时不派发，副本失败也不会重试到原目录。一般测试和构建仍在离线副本运行。[实际派发测试](../../apps/service/test/isolated/shell-review.test.ts)
 

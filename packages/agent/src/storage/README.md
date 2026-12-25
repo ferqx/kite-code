@@ -2,9 +2,13 @@ Shell交付的原子终态、私有索引、collector恢复与Fork只读来源�
 
 # Store 边界
 
+[0026](migrations/0026-shell-recovery.sql)给运行中的内置 Shell Job 单独保存一次恢复记录，执行 ID 唯一。旧派发、准入审批和进程引用均不改写。[事务](sqlite/shell-review.ts)核对原执行、所有者、权限修订、任务上下文、输出序号及停止事实，保留初次失败、输出分界和第二次启动的独立引用。取消和终结封闭尚未完成的记录。持久化批准不能重建启动能力，冷恢复不会重跑命令。
+
 [0025](migrations/0025-shell-assessment.sql)为单次审批保存分级、范围、授权、禁止标记、原因和建议。核对同意原文后不另存引文。[授权来源](sqlite/shell-authority.ts)核对同一任务、会话链、内置提问执行及用户回执。问题和实际回答分开，未选选项不进入审批材料。审批期间有效输入改变会使旧决定失效。旧转人工记录可读，不能据此启动新进程。
 
-[0023](migrations/0023-shell-review.sql)增加仅供危险 Shell Job 使用的审核记录和旧写端隔离。首次领取先核真实任务与权限，派发同事务核对审核决定、任务输入及原尝试。同一宿主对并发准入只发出一次请求，重启遗留的 pending 不重新发起请求。[0024](migrations/0024-shell-review-stop.sql)把派发前取消及失败与未决审核的终止放在同一事务中。
+[0023](migrations/0023-shell-review.sql)增加仅供危险 Shell Job 使用的审核记录和旧写端隔离。首次领取先核真实任务与权限，派发同事务核对审核决定、任务输入及原尝试。同一宿主对同一执行的并发准入只领取一次审批，重启遗留的 pending 不重新发起请求。[0024](migrations/0024-shell-review-stop.sql)把派发前取消及失败与未决审核的终止放在同一事务中。
+
+[危险 Shell 历史](sqlite/shell-review-history.ts)在同一根会话、存储、用户和上下文选择内，用已经应用的原始用户消息确定轮次和先后。排队的后续输入可以早于原任务的回答入队，因此先按实际消息顺序排轮次，再按轮内命令顺序排指令和回答。早期记录用游标读取，逐项核实命令摘要并复用[回答校验](sqlite/shell-authority.ts)。不按指令个数截断历史或拒绝同一轮的追加输入。连续相同的用户文本可以合并展示，回答和修正保持原顺序。完整的输入身份和内容摘要进入[审批绑定](sqlite/shell-review.ts)。超长材料筛选后、结算时和派发前重新核对，输入变化使待审或已批准的旧提案失效。见[跨轮回归](../../test/isolated/storage/shell-review-history.test.ts)和[长会话回归](../../test/isolated/storage/shell-review-long-context.test.ts)。
 
 [0022](migrations/0022-retire-model-authorization.sql)在写事务内关闭旧审核命令及回执入口并更新恢复审计的 schema cookie。旧审核写 RPC 仅用于拒绝旧请求。历史读取、已派发操作的真实回执和取消清理仍可用。旧连接不能用旧凭据启动新 Tool 或 Job。见[模式测试](../../test/isolated/storage/trajectory-schema.test.ts)和[兼容性测试](../../test/isolated/execution/authorization-history-compatibility.test.ts)。
 

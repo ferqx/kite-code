@@ -324,6 +324,38 @@ function windowsInvocation(
   }
 }
 
+// Only pass here-document text to the matching interpreter. A command
+// receiving a script filename treats the same bytes as input data instead.
+function stdinProgram(node: Node, cwd: string) {
+  const statement = node.parent;
+  if (statement?.type !== 'redirected_statement') return;
+  const body = statement.childForFieldName('body');
+  const fd = node.childForFieldName('descriptor')?.text;
+  if (body?.type !== 'command' || (fd !== undefined && fd !== '0')) return;
+  const words = invocation(body, true);
+  if (!words) return;
+  const command = unwrap(words, cwd);
+  const [name, ...args] = command.words;
+  const program = executable(name ?? '');
+  const source = node.namedChildren.find((n) => n?.type === 'heredoc_body')?.text;
+  if (!source) return;
+  if (['sh', 'bash', 'zsh', 'dash'].includes(program) && (!args.length || args[0] === '-s'))
+    return { program, source, cwd: command.cwd, flag: '-c', shell: true };
+  if (args.length && args[0] !== '-') return;
+  if (/^python(?:\d+(?:\.\d+)?)?$/u.test(program)) {
+    // Skip comments and string literals, including multiline replacement
+    // text in scripts that edit other scripts.
+    const code = source.replace(
+      /#[^\n]*|'''[\s\S]*?'''|"""[\s\S]*?"""|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"/gu,
+      ' ',
+    );
+    return { program, source: code, cwd: command.cwd, flag: '-c', shell: false };
+  }
+  if (program === 'node' || program === 'bun')
+    return { program, source, cwd: command.cwd, flag: '-e', shell: false };
+  return;
+}
+
 /** Keep possible literal directories; a failed or conditional cd can retain its caller's cwd. */
 function scanTree(
   root: Node,
@@ -350,6 +382,19 @@ function scanTree(
     const item = stack.pop()!;
     const { node } = item;
     const directories = isolated.has(node.type) ? new Set(item.directories) : item.directories;
+    if (node.type === 'heredoc_redirect') {
+      const stdin = stdinProgram(node, cwd);
+      if (stdin) {
+        const inner = [stdin.program, stdin.flag, stdin.source];
+        const start = hazards.length;
+        if (stdin.shell) {
+          const denial = scanDanger(inner, stdin.cwd, parser, depth, hazards, installedBash);
+          if (denial) return denial;
+        } else collectHazards(hazards, inner);
+        if (stdin.cwd !== cwd || directories.size > initialCount)
+          for (const action of hazards.slice(start)) action.unbound = true;
+      }
+    }
     if (node.type === 'file_redirect' && node.lastNamedChild) {
       // With an explicit file descriptor the first child is the number.
       const operator = node.children.find((part) => part && !part.isNamed)?.text;

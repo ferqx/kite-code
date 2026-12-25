@@ -16,6 +16,7 @@ import { spawnAsset } from '../files-native-binding';
 import { MACOS_SHELL_START_TIMEOUT_MS } from '../platform/process/darwin-launchd-supervisor';
 import { ownedProcessKernelState } from '../platform/process/owned-process-observation';
 import { runtimeEnvironment } from '../platform/runtime';
+import { AgentError } from '../storage/types';
 import {
   type ConfinedPaths,
   captureConfinedLaunch,
@@ -26,13 +27,14 @@ import type { ShellOutputCollection } from './output-collection';
 import { prepareShellOutputCollection } from './output-collection';
 import { usePrivateCaches } from './private-caches';
 import { publicEgress } from './public-egress';
-
 import {
   copyShellProcessEvidence,
   decodeMacosShellProcessEvidence as decodeShellProcessEvidence,
   type MacosShellProcessEvidence as ShellProcessEvidence,
   shellProcessEvidenceEnded,
 } from './shell-process-evidence';
+import { bindRecoveryTemp } from './shell-recovery';
+import { spawnSupervisor, startCode, startPhase } from './shell-start';
 
 export { windowsGuardStatus } from '../files-native-binding';
 export type { MacosHostPaths } from './host-preparation';
@@ -363,26 +365,32 @@ function shellJob(
                 ].includes(error.message)
               ? error.message
               : 'shell_preparation_failed';
-          throw new JobStartError(undefined, code);
+          throw new JobStartError(undefined, code, { cause: error });
         }
       })();
-      const trusted = configuration.trustedWorkerLaunch?.(command, context);
-      const confined = prepare?.(command, shell, context);
+      const trusted = startPhase('worker', () =>
+        configuration.trustedWorkerLaunch?.(command, context),
+      );
+      const confined = startPhase('prepare', () => prepare?.(command, shell, context));
       if (confined?.prepareView) {
         try {
           await confined.prepareView(context.signal);
           context.signal.throwIfAborted();
-        } catch {
+        } catch (cause) {
           confined.cleanup();
           throw new JobStartError(
             undefined,
             context.signal.aborted ? 'shell_start_cancelled' : 'project_view_unavailable',
+            { cause },
           );
         }
       }
       const gui = confined?.hostScope?.gui;
       const collection =
-        confined && !confined.prepareView && configuration.outputCollection
+        confined &&
+        !confined.recoveryGrant &&
+        !confined.prepareView &&
+        configuration.outputCollection
           ? await prepareShellOutputCollection(
               configuration.outputCollection,
               context,
@@ -395,10 +403,10 @@ function shellJob(
         try {
           proxy = await publicEgress(context.signal);
           confined.bindEgress(proxy.port);
-        } catch {
+        } catch (cause) {
           proxy?.dispose();
           if (!collection) confined.cleanup();
-          throw new JobStartError(undefined, 'egress_unavailable');
+          throw new JobStartError(undefined, 'egress_unavailable', { cause });
         }
       }
       const launch = confined ?? {
@@ -409,6 +417,7 @@ function shellJob(
       const launchEnv = confined?.desktopEnv ?? {
         ...(trusted?.env ?? configuration.env),
         ...collection?.env,
+        ...(confined?.recoveryOutput ? { KITE_OUTPUT_DIR: confined.recoveryOutput } : {}),
       };
       const env = confined
         ? Object.fromEntries(
@@ -440,20 +449,39 @@ function shellJob(
         : env;
       if (confined && !confined.preserveHostHome && !trusted && !gui)
         usePrivateCaches(childEnv, confined.temp);
-      const releaseScratch = confined?.scratch?.acquire(context.executionId);
+      let releaseScratch: (() => void) | undefined;
       let proc: ChildProcess;
       try {
-        proc = spawn(bun, [...(trusted?.bunFlags ?? []), supervisor], {
-          cwd: workdir,
-          env: runtimeEnvironment(bun, launchEnv),
-          detached: true,
-          stdio: ['pipe', 'pipe', 'pipe'],
-        });
+        releaseScratch = startPhase('scratch', () =>
+          confined?.scratch?.acquire(context.executionId),
+        );
+        proc = spawnSupervisor(
+          () =>
+            spawn(bun, [...(trusted?.bunFlags ?? []), supervisor], {
+              cwd: workdir,
+              env: runtimeEnvironment(bun, launchEnv),
+              detached: true,
+              stdio: ['pipe', 'pipe', 'pipe'],
+            }),
+          context.signal,
+        );
       } catch (error) {
-        releaseScratch?.();
-        proxy?.dispose();
-        if (!collection) confined?.cleanup();
-        throw error;
+        try {
+          releaseScratch?.();
+          proxy?.dispose();
+          if (!collection) confined?.cleanup();
+        } catch (cleanup) {
+          const cause = new AggregateError([error, cleanup], 'shell_start_cleanup_unconfirmed');
+          startCode('cleanup', cause);
+          throw new AgentError('shell_start_cleanup_unconfirmed', undefined, false, { cause });
+        }
+        if (error instanceof AgentError || error instanceof JobStartError) throw error;
+        const code = startCode('spawn', error);
+        throw new JobStartError(
+          undefined,
+          context.signal.aborted ? 'shell_start_cancelled' : code,
+          { cause: error },
+        );
       }
       let settle!: () => void;
       let proveStop!: () => void;
@@ -513,7 +541,12 @@ function shellJob(
             ...(confined
               ? {
                   confinement: {
-                    backend: gui ? 'macos-gui-user-process' : 'macos-seatbelt',
+                    backend: gui
+                      ? 'macos-gui-user-process'
+                      : confined.recoveryGrant?.kind === 'native'
+                        ? 'macos-user-process'
+                        : 'macos-seatbelt',
+                    ...(confined.recoveryGrant ? { recoveryGrant: confined.recoveryGrant } : {}),
                     ...(confined.profileDigest ? { profileDigest: confined.profileDigest } : {}),
                     subprocesses: configuration.supervision ? 'coalition_owned' : 'denied',
                     ...confined.hostScope,
@@ -524,6 +557,17 @@ function shellJob(
           };
         },
       };
+      // One output allocation belongs to the Job, never one per process.
+      if (
+        confined?.hostScope &&
+        !gui &&
+        !confined.recoveryGrant &&
+        (!collection ||
+          (collection.outputIdentity &&
+            !collection.documentOrigin &&
+            collection.outputIdentity.canonical === resolve(confined.temp, 'out')))
+      )
+        bindRecoveryTemp(handle, confined.temp, collection?.outputIdentity);
       states.set(handle, state);
       void state.ready.catch(() => {});
       context.signal.addEventListener('abort', state.aborted, { once: true });
@@ -780,10 +824,10 @@ function shellJob(
       });
       // Internal diagnostics are bounded by immediate draining; they are not business output.
       proc.stderr!.resume();
-      proc.on('error', () => {
+      proc.on('error', (cause) => {
         // No PID from this original spawn error certifies that no broker was created.
         if (proc.pid === undefined) state.brokerNeverStarted = true;
-        let code = 'shell_supervisor_failed';
+        let code = startCode(proc.pid === undefined ? 'spawn' : 'supervisor', cause);
         try {
           finish(
             state,
@@ -795,7 +839,7 @@ function shellJob(
           code = 'shell_start_cleanup_unconfirmed';
           finish(state, { outcome: 'outcome_unknown', content: code }, false);
         }
-        state.rejectReady(new Error(code));
+        state.rejectReady(new Error(code, { cause }));
       });
       proc.once('exit', (code, signal) => {
         state.brokerExit = { code, signal, reaped: true };
@@ -942,6 +986,7 @@ function shellJob(
         throw new JobStartError(
           state.brokerNeverStarted && state.groupStopped ? undefined : handle,
           error instanceof Error ? error.message : 'shell_supervisor_failed',
+          { cause: error },
         );
       } finally {
         clearTimeout(timer);

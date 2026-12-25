@@ -300,16 +300,23 @@ for (const slow of [false, true])
             {
               type: 'tool_call',
               id: 'deadline-call',
-              name: 'shell_execute',
-              arguments: JSON.stringify({
-                command,
-                execution_timeout_ms: deadlineMs,
-              }),
+              name: 'exec_command',
+              arguments: JSON.stringify({ cmd: command }),
             },
             { ...finish, reason: 'tool_calls' },
           ],
           [finish],
         ]);
+        // Supply the deadline inside the trusted fixture. Models can only set an observation wait.
+        const shell = createShellExtension({
+          job: {
+            ...job,
+            async start(input, context) {
+              starts++;
+              return job.start(input, context);
+            },
+          },
+        });
         runtime = createRuntime({
           store,
           model,
@@ -326,15 +333,22 @@ for (const slow of [false, true])
             },
           },
           extensions: [
-            createShellExtension({
-              job: {
-                ...job,
-                async start(input, context) {
-                  starts++;
-                  return job.start(input, context);
-                },
-              },
-            }),
+            {
+              ...shell,
+              tools: shell.tools!.map((tool) =>
+                tool.id !== 'shell.execute'
+                  ? tool
+                  : {
+                      ...tool,
+                      execute(input, context) {
+                        return tool.execute(
+                          { ...(input as object), execution_timeout_ms: deadlineMs },
+                          context,
+                        );
+                      },
+                    },
+              ),
+            },
           ],
         });
         const expectedStoreId = (await store.getMetadata()).storeId;

@@ -115,6 +115,7 @@ test('readonly old schema stays byte-identical; writer upgrades once at the exac
       '0023-shell-review',
       '0024-shell-review-stop',
       '0025-shell-assessment',
+      '0026-shell-recovery',
     ]);
     expect(
       db
@@ -206,6 +207,7 @@ test('new Store starts with zero history boundary and exact checked-in migration
       '0023-shell-review.sql',
       '0024-shell-review-stop.sql',
       '0025-shell-assessment.sql',
+      '0026-shell-recovery.sql',
     ]);
   } finally {
     rmSync(directory, { recursive: true, force: true });
@@ -234,6 +236,7 @@ test.each([
   '0023-shell-review',
   '0024-shell-review-stop',
   '0025-shell-assessment',
+  '0026-shell-recovery',
 ])('%s carries forward only the previous valid recovery cookie', (id) => {
   const db = new Database(':memory:');
   try {

@@ -6,13 +6,17 @@ Auto 优先匹配可核实的工作区查询，macOS 的受支持离线脚本和
 
 模型侧使用 `exec_command(cmd,workdir?,background?,wait_ms?,max_output_tokens?,description?,network?)`、`poll_command(session_id,wait_ms?,max_output_tokens?)` 和 `terminate_session(session_id)`。每次启动创建原受管 Job，返回会话内整数 ID、当前状态及已留存输出。工具描述与参数说明约定 `background:true` 仅用于需要留在后台的耗时任务或持续服务，短命令使用默认值 `false`。启动默认等待 10000ms，续读默认等待 1000ms，两者均允许 0 至 30000ms。等待时长与后台用途独立。原受管命令为非交互，stdin 由宿主关闭。可选 `description` 随原调用保留，桌面会话工具行显示原命令摘要。
 
+[命令拒绝回执](../shell-result-presentation.ts)同时核对原 Job 的终态、未派发记录和未尝试启动的证据。只有原 Job 有已回答的拒绝决定时，才向模型说明用户拒绝。自动拒绝沿用审核原因和替代措施。整数会话把说明放在 `guidance`，保留原错误码、输出和持久回执。见[实际模型请求与存储回归](../../test/isolated/execution/shell-public-feedback.test.ts)。
+
+[运行时恢复](../execution/shell-recovery.ts)沿用同一个整数会话和输出位置。轮询可以先读到首次报错，只有终态表示整个任务已结束。[终态回执](../shell-result-presentation.ts)和[后台完成通知](../runtime/shell-completion.ts)说明首次退出、是否已启动第二次进程、实际范围及失败后的处理。恢复被拒时保留首次执行事实，不能声称命令从未运行。轮询本身不启动进程。
+
 当前模型历史中已有经核验的成功启动回执，且整数会话已结束、输出已读完时，省略同一 Job 的自动完成通知。显式引用、未读完的输出和缺少原回执的完成通知仍保留。原执行记录不变。
 
-新模型不填写 `key` 或 `cancellation`。内部 key 从已持久化的 Tool execution ID 无损派生为 `sh_` 短句柄，当前 UUID 对应26字符，不建别名表或旧摘要读取分支；同一逻辑 Tool 重入仍走原 `operations.ensure`，新 Tool 即使命令相同也有独立 Job。返回的 `shell_id` 用于原操作的读取、等待和停止；`execution_id` 是原启动 Tool 的执行记录 ID，用于查询执行证据或引用计划进度，后台受理不因此证明执行成功。当前模型续读已受理命令时使用同一 `session_id` 调用 `poll_command`；即使首次选择后台不符合任务要求，也不能为了改成前台再执行原命令。前台、后台和内部 `shell.launch` 一致提供两种身份；后续 read/wait/stop 的可信模型反馈仍显示原启动 Tool 的 `execution_id`，不把查询 Tool 或内部 Job 身份冒充原调用。模型呈现先核原 owner、引用和身份，不改写 stdout／stderr。结果未知时先核原执行，不能通过新调用找回结果。普通模型前后台均使用 attached 取消关系，原父 Command 取消传播保持。旧 `shell.launch` 内部注册、显式 key、nested permissions、timeoutMs 和 detached 契约保留，新模型目录隐藏这些旧参数；历史模型参数的投影使用原封存 descriptor，不按今日目录重写。恢复仍核原配置与执行来源，不为兼容重新派发未知效果。
+新模型不填写 `key` 或 `cancellation`。内部 key 从已持久化的 Tool execution ID 无损派生为 `sh_` 短句柄，当前 UUID 对应26字符，不建别名表或旧摘要读取分支；同一逻辑 Tool 重入仍走原 `operations.ensure`，新 Tool 即使命令相同也有独立 Job。旧接口返回的 `shell_id` 用于原操作的读取、等待和停止；`execution_id` 是原启动 Tool 的执行记录 ID，用于查询执行证据或引用计划进度，后台受理不因此证明执行成功。当前模型续读已受理命令时使用同一 `session_id` 调用 `poll_command`；即使首次选择后台不符合任务要求，也不能为了改成前台再执行原命令。整数会话通过 `session_id` 关联续读和原 Job。旧句柄的 read/wait/stop 回执仍显示原启动 Tool 的 `execution_id`。模型呈现先核原 owner、引用和身份，不改写 stdout／stderr。结果未知时先核原执行，不能通过新调用找回结果。普通模型前后台均使用 attached 取消关系，原父 Command 取消传播保持。旧 `shell.launch` 内部注册、显式 key、nested permissions、timeoutMs 和 detached 契约保留，新模型目录隐藏这些旧参数；历史模型参数的投影使用原封存 descriptor，不按今日目录重写。恢复仍核原配置与执行来源，不为兼容重新派发未知效果。
 
 `workdir` 只改变本次命令的真实工作目录，省略使用固定 Session cwd。相对值以该 cwd 解析；目录必须真实存在。派发前无法确认工作目录可用时，模型收到检查路径、目录类型和可访问性的说明，只有目标确实是会话默认目录时才可省略 `workdir`。本次命令未启动，宿主不会替换目录重试。[服务回归](../../../../apps/service/test/isolated/shell-configuration.permissions.cases.ts)核对原拒因、零派发和下一模型反馈。风险材料、目录身份、命令语义指纹、父 Tool→Job 证明及最终原生执行均绑定该目录；后续调用和 Files 路径不会因此改变。每个动态目录 Job 的 handle 仍交回创建它的原执行器观察、停止和释放。 会话命令 grant 绑定解析后的目录路径与设备/inode 身份；Tool→Job 父授权继承还比较包含目录身份的语义 review key；Job 启动前将当前身份对应的命令摘要与最终 Store 授权快照逐叶核对，已变化则拒绝启动。此核对不持有 OS 目录句柄，不保证最后一次核对到原生进程打开 cwd 之间的原子性。
 
-模型结果中的 `execution_id/cancellation_execution_id` 使用原 ID 的无损短表示，计划进度与执行证据入口准确解码。原 Store 回执仍保存原 ID；不做前缀搜索、近似纠错或选择最近调用，也不改变 Shell 身份与派发次数。
+整数会话启动回执中的 `execution_id` 与原 Tool ID 相同，自动完成通知和旧句柄的模型反馈使用无损短表示。计划进度与执行证据入口接受两种表示。原 Store 回执仍保存原 ID；不做前缀搜索、近似纠错或选择最近调用，也不改变 Shell 身份与派发次数。
 
 [共享系统提示](../model-context.ts)保留 Shell 使用指导，包括 PowerShell 下给 `rg` 传目录、用 `-g` 筛选文件。当前平台、解释器和随包 `rg` 版本由[动态环境](../working-environment.ts)提供。普通 Shell 的 [输出采集](shell-output.ts) 共用 Store 的 1 MiB JSON／记录预算，在运行中发布稳定前缀，随后有界保留最近输出，在原终态前按顺序发布省略量和尾部。标准输出和错误输出共用预算；两个流的省略字节分别保存。Git 工作树的受信 worker 继续使用完整帧读取。Store 和旧记录合同见 [Jobs owner](../jobs/README.md)。
 
@@ -48,7 +52,7 @@ Windows 工具说明要求在同一个 Shell 中解析路径并执行删除或�
 
 对内建 Shell 的普通命令，若确认用户在启动前拒绝，且未尝试派发，下一轮模型仍收到“未执行、不得重试或绕过”；若本次明确申请了范围，反馈同时列出申请的文件与网络范围，不重复命令或路径。这里记录的是请求，不是进程实际权限或重试许可。
 
-内部调用的显式执行期限从原 Job 进入派发或运行后计算。模型入口的 `wait_ms` 只控制本次观察时长，时间到后原 Job 继续。模型投影将 `wait_ms` 转为内部和持久调用使用的 `yield_time_ms`。已封存的模型请求与调用历史按原字段呈现。用户取消、后台清理和实际停止证明沿原执行路径。
+内部调用的[显式执行期限](../../test/isolated/tools/shell/foreground.test.ts)从原 Job 进入派发或运行后计算。即使宿主支持续读，配置期限的调用仍在到期时取消原进程并等待停止凭证。模型入口的 `wait_ms` 只控制本次观察时长，时间到后原 Job 继续。模型投影将 `wait_ms` 转为内部和持久调用使用的 `yield_time_ms`。已封存的模型请求与调用历史按原字段呈现。用户取消、后台清理和实际停止证明沿原执行路径。
 
 Windows x64 源码运行使用本机登录的 `gpt-6-luna`（思考强度中）验证模型收到的工具声明及实际启动和续读。合成长任务使用 `background:true`，同轮短检索省略后台标记。使用 10000ms 等待的另一条短检索在首次回执后沿原会话续读一次并成功，Job 只派发一次。省略参数时的两个默认值及显式零等待由 [Shell 定向回归](../../test/isolated/tools/shell/shell.test.ts) 单独验证。
 

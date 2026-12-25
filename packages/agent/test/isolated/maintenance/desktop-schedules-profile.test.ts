@@ -204,6 +204,7 @@ console.log(JSON.stringify({tasks:data.scheduledTasks(),runs:data.scheduledTaskR
         '0023-shell-review',
         '0024-shell-review-stop',
         '0025-shell-assessment',
+        '0026-shell-recovery',
       ]);
       coreChecksum = schema.checksum;
       originalAudits = sourceCore.query('SELECT * FROM recovery_audit ORDER BY run_id').all();

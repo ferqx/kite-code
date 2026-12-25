@@ -26,7 +26,8 @@ interface Profile {
   managedParents?: string[];
   full?: boolean;
   fork?: boolean;
-  network?: 'none' | 'internet' | 'localhost' | 'proxy';
+  network?: 'none' | 'internet' | 'localhost' | 'proxy' | 'loopback';
+  executableTemp?: string;
 }
 export function compileProfile(p: Profile, port = 0) {
   return processProfile(
@@ -49,6 +50,7 @@ export function compileProfile(p: Profile, port = 0) {
       p.sourceAncestors ?? [],
       p.managed ?? [],
       p.managedParents ?? [],
+      ...(p.executableTemp ? [[p.executableTemp]] : []),
     ],
     !!p.fork,
     !!p.full,
@@ -67,7 +69,15 @@ export function confinedProfile(
   protectedRoots: readonly string[],
   protectedFiles: readonly string[] = [],
   missingPrivateParents: readonly string[] = [],
-  host?: { maps: string[]; publish?: string; readFiles?: string[]; metadata?: string[] },
+  host?: {
+    maps: string[];
+    publish?: string;
+    readFiles?: string[];
+    metadata?: string[];
+    loopback?: boolean;
+    localConnect?: boolean;
+    executableTemp?: boolean;
+  },
 ): string {
   const system = [
     '/System',
@@ -112,6 +122,8 @@ export function confinedProfile(
     missing: [...missingPrivateParents],
     ancestors: [...parents],
     temp: [temp],
+    network: host?.loopback ? 'loopback' : host?.localConnect ? 'localhost' : 'none',
+    ...(host?.executableTemp ? { executableTemp: temp } : {}),
     fork: !!host,
   });
 }

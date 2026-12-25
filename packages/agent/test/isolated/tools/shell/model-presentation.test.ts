@@ -298,6 +298,39 @@ test('original command refusal wins over approval of the surrounding tool', () =
   expect(body).not.toContain('approval_denied');
 });
 
+test('numeric refusal feedback only attributes a denial to a verified answer on the original Job', () => {
+  const f = fixture('failed');
+  const receipt = {
+    session_id: 1,
+    execution_id: f.starter.id,
+    status: 'failed',
+    terminal: true,
+    has_more: false,
+    output: '',
+    error_code: 'approval_denied',
+  };
+  f.operation.result = {
+    outcome: 'failed',
+    content: 'approval_denied',
+    details: { adapterAttempted: false },
+  };
+  f.observed.result = f.operation.result;
+  f.result = {
+    outcome: 'failed',
+    content: canonicalJson(receipt),
+    details: { ...receipt, ref: f.ref, execution: f.observed },
+  };
+  f.starter.result = f.result;
+  expect(formatShellResult(f)).toBeUndefined();
+  f.operation.authorization = { dispatched: false };
+  const generic = JSON.parse(formatShellResult(f)!);
+  expect(generic).toMatchObject(receipt);
+  expect(generic.guidance).toContain('Approval was denied');
+  expect(generic.guidance).not.toContain('user denied');
+  f.observed.result = { outcome: 'failed', content: 'unverified' };
+  expect(formatShellResult(f)).toBeUndefined();
+});
+
 test('approval timeout continuation does not manufacture a review decision', () => {
   const f = fixture();
   f.operation.authorization!.policy = { evidenceId: 'original-policy', reason: 'timeout_continue' };

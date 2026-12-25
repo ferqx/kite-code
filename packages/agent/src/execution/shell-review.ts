@@ -1,31 +1,44 @@
 import type { AuthorizationRequest, PermissionDecision, Permissions } from '../extensions';
 import { semanticDigest } from '../json';
-import type { ExecutionAdmission, ShellReviewInput, Store } from '../storage/port';
+import { type RecoveryProposal, recoveryEvidence } from '../permissions/shell-recovery';
+import type {
+  ExecutionAdmission,
+  ShellReviewInput,
+  ShellReviewRecord,
+  Store,
+} from '../storage/port';
 import { AgentError, type Json, type OwnerRef } from '../storage/types';
 
-import { instructions, privateValue, readAssessment, shellDecision } from './shell-assessment';
+import {
+  instructions,
+  privateValue,
+  readAssessment,
+  recoveryInstructions,
+  shellDecision,
+} from './shell-assessment';
+import { reviewContext, reviewLimit, selectionInstructions } from './shell-review-context';
 
 type Reviewer = NonNullable<Permissions['shellReviewer']>;
 type Result = NonNullable<ShellReviewInput['result']>;
-async function evaluate(
+async function complete(
   reviewer: Reviewer,
   request: Pick<AuthorizationRequest, 'sessionId'>,
   record: Pick<ShellReviewInput, 'executionId' | 'expectedStoreId'>,
   payload: string,
-  context: Json[],
-  incomplete: boolean,
+  system: string,
+  requestId: string,
   signal: AbortSignal,
-): Promise<Result> {
+) {
   let text = '';
   let finished = false;
-  let usage: Json = null;
+  let usage: { inputTokens: number | null; outputTokens: number | null } | undefined;
   const stream = reviewer.model.stream(
     {
       modelId: reviewer.modelId,
-      requestId: 'shell-review-' + record.executionId,
+      requestId,
       tools: [],
       messages: [
-        { role: 'system', content: instructions },
+        { role: 'system', content: system },
         { role: 'user', content: payload },
       ],
     },
@@ -42,9 +55,21 @@ async function evaluate(
       usage = { inputTokens: event.usage.inputTokens, outputTokens: event.usage.outputTokens };
     }
   }
-  if (!finished) throw Error();
-  const { consent, ...assessment } = readAssessment(text);
-  const decision = shellDecision({ ...assessment, consent }, incomplete, context);
+  if (!finished || !usage) throw Error();
+  return { text, usage };
+}
+
+function adjudicate(text: string, context: Json[], incomplete: boolean, recovery: boolean): Result {
+  const { consent, ...assessment } = readAssessment(text, recovery);
+  // Permission expansion always needs affirmative evidence for the whole
+  // operation, independent of how the model grades its intrinsic risk.
+  const decision =
+    recovery &&
+    (incomplete ||
+      assessment.recovery !== 'safe_to_repeat' ||
+      !['medium', 'high'].includes(assessment.authorization))
+      ? 'reject'
+      : shellDecision({ ...assessment, consent }, incomplete, context);
   const reason =
     incomplete &&
     (assessment.risk === 'high' || assessment.risk === 'critical') &&
@@ -53,10 +78,10 @@ async function evaluate(
       : assessment.risk === 'critical' &&
           decision === 'reject' &&
           !assessment.prohibited &&
-          assessment.scopeMatch === 'matched'
+          assessment.scopeMatch !== 'exceeded'
         ? 'shell_review_explicit_consent_missing'
         : assessment.reason;
-  return { decision, reason, assessment, usage };
+  return { decision, reason, assessment };
 }
 
 // SQLite owns the durable reservation. Only concurrent callers in its live
@@ -90,6 +115,7 @@ export async function reviewShellJob(
     model: reviewer.binding,
     modelId: reviewer.modelId,
     instructions,
+    selectionInstructions,
     policy: decision.revision,
     attempt: execution.attempt,
     id: execution.id,
@@ -139,7 +165,18 @@ async function reserveAndReview(
   const existing = await store.shellReview(base);
   if (existing.state !== 'reserved') return { ...existing, binding };
   signal.throwIfAborted();
-  const result = await assessShellProposal(reviewer, request, base, risk, existing, signal);
+  const result = await assessShellProposal(
+    reviewer,
+    request,
+    base,
+    risk,
+    existing,
+    signal,
+    async () => {
+      const live = await store.shellReview({ ...base, lookupOnly: true });
+      if (live.state !== 'pending') throw new AgentError('shell_review_target_changed');
+    },
+  );
   const settled = await store.shellReview({ ...base, result });
   signal.throwIfAborted();
   return { ...settled, binding };
@@ -151,58 +188,111 @@ export async function assessShellProposal(
   request: Pick<AuthorizationRequest, 'sessionId' | 'input'>,
   base: Pick<ShellReviewInput, 'executionId' | 'expectedStoreId'>,
   risk: NonNullable<PermissionDecision['shellRisk']>,
-  existing: { context?: Json; description?: string },
+  existing: Pick<ShellReviewRecord, 'context' | 'description' | 'earlierTurns'>,
   signal: AbortSignal,
+  revalidate?: () => Promise<void>,
+  recovery?: RecoveryProposal,
 ): Promise<Result> {
   const input = request.input as Record<string, Json>;
-  const payload = JSON.stringify({
+  const current = Array.isArray(existing.context) ? existing.context : [];
+  const proposal = {
     purpose: 'dangerous_shell',
-    context: existing.context,
+    ...(recovery ? { recovery: recoveryEvidence(recovery) } : {}),
+    context: [],
     command: input.command,
     ...(existing.description ? { description: existing.description } : {}),
     shell: risk.shell,
     ...(risk.actions ? { actions: risk.actions } : {}),
     incomplete: risk.incomplete,
     workdir: risk.cwd,
-    scope: risk.nativeScope ?? input.access ?? input.permissions ?? 'workspace offline',
+    scope:
+      recovery?.grant ??
+      risk.nativeScope ??
+      input.access ??
+      input.permissions ??
+      'workspace offline',
     ...(risk.nativeScope ? { windowsNativeUserProcess: true } : {}),
     reasons: risk.reasons,
     observations: risk.evidence,
-  });
-  let result: Result;
+  };
+  const basePayload = JSON.stringify(proposal);
   if (
-    payload.length > 32768 ||
-    privateValue.test(payload) ||
-    !Array.isArray(existing.context) ||
-    !existing.context.some(
-      (c) => c && typeof c === 'object' && !Array.isArray(c) && c.source === 'user',
-    )
-  ) {
-    result = { decision: 'reject', reason: 'shell_review_private_or_missing_context' };
-  } else {
+    basePayload.length > reviewLimit ||
+    privateValue.test(basePayload) ||
+    current.some((entry) => privateValue.test(JSON.stringify(entry))) ||
+    !current.some((c) => c && typeof c === 'object' && !Array.isArray(c) && c.source === 'user')
+  )
+    return { decision: 'reject', reason: 'shell_review_private_or_missing_context' };
+
+  let usage: { inputTokens: number | null; outputTokens: number | null } | undefined;
+  let selection = 0;
+  let timedOut = false;
+  // Each model operation is independently cancellable. The single reserved
+  // Job still has only one decision and is revalidated at settlement.
+  async function run(system: string, payload: string, id: string) {
+    signal.throwIfAborted();
     const controller = new AbortController();
     const stop = AbortSignal.any([signal, controller.signal]);
-    const timer = setTimeout(() => controller.abort(), 30000);
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 30000);
     try {
-      result = await Promise.race([
-        evaluate(reviewer, request, base, payload, existing.context, risk.incomplete, stop),
-        new Promise<never>((_, reject) => {
-          stop.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
-        }),
+      const response = await Promise.race([
+        complete(reviewer, request, base, payload, system, id, stop),
+        new Promise<never>((_, reject) =>
+          stop.addEventListener('abort', () => reject(new Error('aborted')), { once: true }),
+        ),
       ]);
-    } catch {
-      result = {
-        decision: 'failed',
-        reason: controller.signal.aborted
-          ? 'shell_review_timeout'
-          : signal.aborted
-            ? 'shell_review_cancelled'
-            : 'shell_review_unavailable',
-      };
+      if (!usage) usage = response.usage;
+      else {
+        for (const key of ['inputTokens', 'outputTokens'] as const) {
+          const current = usage[key],
+            extra = response.usage[key];
+          usage[key] = current === null || extra === null ? null : current + extra;
+        }
+      }
+      return response.text;
     } finally {
       clearTimeout(timer);
       controller.abort();
     }
   }
-  return result;
+  const requestId = (recovery ? 'shell-recovery-' : 'shell-review-') + base.executionId;
+  try {
+    const context = await reviewContext(
+      existing.earlierTurns ?? [],
+      current,
+      reviewLimit - basePayload.length + 1,
+      JSON.stringify([base.expectedStoreId, request.sessionId, reviewer.binding, reviewer.modelId]),
+      async (payload) => {
+        const answer = await run(
+          selectionInstructions,
+          payload,
+          `${requestId}-context-${++selection}`,
+        );
+        // A user can narrow authority while a long prefix is being reduced.
+        // Never start another request using an invalidated reservation.
+        await revalidate?.();
+        return answer;
+      },
+    );
+    if (!context) return { decision: 'reject', reason: 'shell_review_context_incomplete', usage };
+    const payload = JSON.stringify({ ...proposal, context });
+    if (payload.length > reviewLimit || privateValue.test(payload))
+      return { decision: 'reject', reason: 'shell_review_private_or_missing_context', usage };
+    const text = await run(recovery ? recoveryInstructions : instructions, payload, requestId);
+    return { ...adjudicate(text, context, risk.incomplete, !!recovery), usage };
+  } catch (error) {
+    if (error instanceof AgentError && error.code === 'shell_review_target_changed') throw error;
+    return {
+      decision: 'failed',
+      reason: timedOut
+        ? 'shell_review_timeout'
+        : signal.aborted
+          ? 'shell_review_cancelled'
+          : 'shell_review_unavailable',
+      usage,
+    };
+  }
 }

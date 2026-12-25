@@ -4,6 +4,20 @@
 
 [客户端交互验收适用项](../docs/development/subsystems/clients.md#交互变更验收)。
 
+## macOS 原生 Shell 回归
+
+[运行时恢复](../apps/service/test/isolated/shell-recovery.test.ts)用真实 macOS 进程、隔离工作区和可控审批回答核对首次失败、审批等待、局部补权、单次原生执行、拒绝、取消和目标变化。包括通过 Bun 测试运行器触发嵌套 Seatbelt 的场景。运行 `bun test --parallel=1 --max-concurrency=1 apps/service/test/isolated/shell-recovery.test.ts`。另有[诊断与单次能力回归](../packages/agent/test/isolated/permissions/shell-recovery.test.ts)和[真实模型只审批回放](e2e/live/model/README.md#运行时恢复审批)。
+
+在 macOS 原生终端运行 [confined-shell](../packages/agent/test/isolated/jobs/confined-shell.test.ts) 和 [macos-host-shell](../packages/agent/test/isolated/jobs/macos-host-shell.test.ts)。启动测试的进程需要能加载 Seatbelt、创建本机测试监听和执行自有临时辅助程序。被测 Job 仍使用产品的原生沙箱。Kite 的普通离线 Shell 自身已经受限，在其中启动这组测试时，测试准备阶段就可能遇到 `sandbox_apply: Operation not permitted` 或 `EPERM`。对照时保留相同代码和测试选择，分别核对外层执行范围、实际派发及原命令退出状态。
+
+2026-12-25 在本机工作区使用隔离 Service、受控主调用和 OpenAI `gpt-6-luna` 独立审批器，按用户已明确同意的单次原生验证范围执行 38 个 Shell 测试文件。首次离线 Seatbelt 进程退出 1，287 通过、15 跳过、40 失败。核实停止后独立审批一次，同一 Job 的当前用户进程退出 0，327 通过、15 跳过、0 失败。没有人工审批卡，最终结果与同一组测试的直接宿主对照一致。
+
+```sh
+bun test --parallel=1 --max-concurrency=1 packages/agent/test/isolated/jobs/confined-shell.test.ts packages/agent/test/isolated/jobs/macos-host-shell.test.ts
+```
+
+[额外写入授权测试](../packages/agent/test/isolated/permissions/shell-flat-input.test.ts)使用没有隐藏父目录的绝对路径，并单测隐藏路径拒绝。[执行反馈](../packages/agent/test/isolated/execution/shell-public-feedback.test.ts)通过当前 `exec_command` 和 `poll_command` 核对原命令及回执。[内部期限](../packages/agent/test/isolated/tools/shell/foreground.test.ts)由受控调用方提供，模型公开的 `wait_ms` 仅控制本次等待。
+
 ## 行为变更与现有测试
 
 Worker 故障回归覆盖 [Run 退出取消及结算](../packages/agent/test/isolated/execution/run-loop-thread.test.ts)、[SQLite 读 Worker 重建](../packages/agent/test/isolated/storage/worker-exit.test.ts)、[渲染任务撤销](../apps/desktop/test/native-read-worker.test.ts)和[已核实全文交付](../apps/desktop/test/native-model-output.test.ts)。读窗口出处、旧历史和增量续接继续由[真实 HTTP／SQLite 回归](../apps/desktop/test/isolated/native-history-incremental-http.test.ts)核对。

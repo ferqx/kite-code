@@ -1,0 +1,171 @@
+import type { JobHandle } from '../extensions';
+import type { Json } from '../storage/types';
+import type { ShellRisk } from './shell-risk-types';
+
+export type RecoveryGrant =
+  | { kind: 'native'; filesystem: 'full_access'; network: 'internet' }
+  | {
+      kind: 'seatbelt';
+      filesystem: 'workspace_write';
+      network: 'none' | 'local_ip' | 'localhost' | 'public_https';
+      executableTemp: boolean;
+    };
+
+const operations = {
+  nested_seatbelt: 'sandbox-exec: sandbox_apply: Operation not permitted',
+  ip_listen: 'local IP bind or listen denied',
+  dynamic_listen: 'server could not listen on an OS-assigned port (port 0) in the offline sandbox',
+  local_connect: 'loopback connection denied',
+  https_connect: 'HTTPS connection denied',
+  temporary_executable: 'execution denied inside the original private temporary directory',
+} as const;
+type Denial = keyof typeof operations;
+export type RecoveryProposal = {
+  grant: RecoveryGrant;
+  signals: Denial[];
+  exitCode: number;
+  projectCopy: boolean;
+};
+
+export function recoveryEvidence(proposal: RecoveryProposal) {
+  return {
+    initialProcess: {
+      backend: 'macos-seatbelt',
+      filesystem: 'workspace_write',
+      network: 'none',
+      projectCopy: proposal.projectCopy,
+      exitCode: proposal.exitCode,
+      processTreeStopped: true,
+    },
+    priorNativeLaunchesForThisJob: 0,
+    proposedLaunch: {
+      ...proposal.grant,
+      projectCopy: proposal.grant.kind === 'seatbelt' && proposal.projectCopy,
+    },
+    untrustedDiagnostics: proposal.signals.map((key) => operations[key]),
+    ...(proposal.signals.includes('nested_seatbelt')
+      ? {
+          hostConstraint:
+            'macOS cannot apply a second Seatbelt profile inside the current one. Changing path or network rules cannot enable sandbox_apply.',
+        }
+      : {}),
+  };
+}
+
+// Only the live host can attach a second launch. No tool argument, stored
+// receipt, output text or poll can reconstruct the capability.
+export interface RecoveryHost {
+  cwd: string;
+  projectCopy: boolean;
+  nativeAvailable: boolean;
+  risk?: ShellRisk;
+  verify(): void;
+  prepare(grant: RecoveryGrant): Promise<() => Promise<JobHandle>>;
+}
+const candidates = new WeakMap<JobHandle, RecoveryHost>();
+export function offerShellRecovery(handle: JobHandle, host: RecoveryHost) {
+  if (temporaryRoots.has(handle)) candidates.set(handle, host);
+}
+export function takeShellRecovery(handle: JobHandle) {
+  const host = candidates.get(handle);
+  candidates.delete(handle);
+  return host;
+}
+
+const temporaryRoots = new WeakMap<JobHandle, string>();
+export function markTemporaryRoot(handle: JobHandle, temp: string) {
+  temporaryRoots.set(handle, `${temp}/`);
+}
+const denial = /\b(?:EPERM|EACCES)\b|operation not permitted|permission denied/i;
+const obj = (x: Json | undefined) =>
+  x && typeof x === 'object' && !Array.isArray(x) ? x : undefined;
+
+// Only emit categories. Raw process output is untrusted and can contain secrets.
+// Keep split diagnostics together without scanning an unbounded transcript.
+export class DenialEvidence {
+  private readonly temporaryRoot?: string;
+  constructor(handle: JobHandle) {
+    this.temporaryRoot = temporaryRoots.get(handle);
+  }
+  private tail = { stdout: '', stderr: '' };
+  private signals = new Set<Denial>();
+  add(stream: 'stdout' | 'stderr', chunk: string) {
+    const text = this.tail[stream] + chunk;
+    this.tail[stream] = text.slice(-512);
+    // A requested port of zero asks the OS to select an available port.
+    // Some runtimes report this listen denial without an errno. A fixed
+    // port conflict is not evidence that the sandbox prevented the bind.
+    if (/^[ \t]*(?:error:[ \t]*)?Failed to start server\.[ \t]*Is port 0 in use\?/im.test(text))
+      this.signals.add('dynamic_listen');
+    if (!denial.test(text)) return;
+    let previous = '';
+    for (const line of text.split(/[\r\n]/)) {
+      const context = previous;
+      previous = `${context + line}\n`.slice(-512);
+      if (!denial.test(line)) continue;
+      if (/\bsandbox-exec:\s*sandbox_apply:\s*(?:Operation not permitted\b|EPERM\b)/i.test(line))
+        this.signals.add('nested_seatbelt');
+      if (
+        /\b(?:bind|listen|uv_listen|socket\.bind)\b/i.test(line) ||
+        (/\bPermissionError\b/.test(line) && /\.(?:bind|listen)\s*\([^\n]*\n\s*$/.test(context))
+      )
+        this.signals.add('ip_listen');
+      if (/\b(?:connect|connectx|socket\.connect)\b/i.test(line)) {
+        if (/\b(?:localhost|127\.0\.0\.1)\b|::1\b/i.test(line)) this.signals.add('local_connect');
+        else if (/:443\b|https:\/\//i.test(line)) this.signals.add('https_connect');
+      }
+      if (
+        this.temporaryRoot &&
+        line.includes(this.temporaryRoot) &&
+        (/\b(?:spawn|exec(?:ve)?|execute|posix_spawn|executable|dlopen|map executable)\b/i.test(
+          line,
+        ) ||
+          /\b(?:subprocess|Popen|_execute_child)\b/.test(context) ||
+          /^(?:.*?\/)?(?:bash|zsh|sh):/i.test(line))
+      )
+        this.signals.add('temporary_executable');
+    }
+  }
+  proposal(
+    host: RecoveryHost,
+    result: { outcome: string; details?: Json },
+  ): RecoveryProposal | undefined {
+    const d = obj(result.details);
+    if (
+      result.outcome !== 'failed' ||
+      !d ||
+      d.groupStopped !== true ||
+      d.processTreeStopped !== true ||
+      d.forced === true ||
+      d.supervisorFailure ||
+      d.signal ||
+      typeof d.exitCode !== 'number' ||
+      !Number.isInteger(d.exitCode) ||
+      d.exitCode <= 0 ||
+      !this.signals.size
+    )
+      return;
+    const signals = [...this.signals].sort();
+    const first = { signals, exitCode: d.exitCode, projectCopy: host.projectCopy };
+    if (this.signals.has('nested_seatbelt')) {
+      if (!host.nativeAvailable) return;
+      return {
+        ...first,
+        grant: { kind: 'native', filesystem: 'full_access', network: 'internet' },
+      };
+    }
+    const listen = this.signals.has('ip_listen') || this.signals.has('dynamic_listen');
+    const local = listen || this.signals.has('local_connect');
+    const https = this.signals.has('https_connect');
+    if (https && (host.projectCopy || local)) return;
+    return {
+      ...first,
+      grant: {
+        kind: 'seatbelt',
+        filesystem: 'workspace_write',
+        network: listen ? 'local_ip' : local ? 'localhost' : https ? 'public_https' : 'none',
+        executableTemp: this.signals.has('temporary_executable'),
+      },
+    };
+  }
+}

@@ -12,6 +12,8 @@ export interface OutputDirectoryIdentity {
 export interface PreparedShellOutputDirectory {
   env: Readonly<Record<string, string>>;
   cleanupTransferred: true;
+  /** Existing allocation for another process of this same live Shell Job. */
+  outputIdentity?: OutputDirectoryIdentity;
   documentOrigin?: { root: string; path: string };
   /** Call after the original producer's process and durable terminal result are confirmed. */
   discardAfterFailedProducer?: () => Promise<void>;

@@ -552,7 +552,12 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
           const launched = await launch(input, context, 'execute');
           if ('outcome' in launched) return launched;
           const yieldMs = args(input).yield_time_ms;
-          if (typeof yieldMs === 'number' || context.readDecisionToolResults) {
+          // An internal execution deadline must stop the original Job. A
+          // model's observation wait only yields its current session state.
+          if (
+            parsed.timeoutMs === null &&
+            (typeof yieldMs === 'number' || context.readDecisionToolResults)
+          ) {
             const ref = launched.ref as unknown as OperationRef;
             const sessionId = await registerSession(context, ref);
             return sessionOutput({

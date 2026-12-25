@@ -46,6 +46,7 @@ export async function buildStorageAssets(outdir: string, desktop = false): Promi
     '0023-shell-review.sql',
     '0024-shell-review-stop.sql',
     '0025-shell-assessment.sql',
+    '0026-shell-recovery.sql',
   ])
     copyFileSync(new URL(`../migrations/${name}`, import.meta.url), join(migrations, name));
 }

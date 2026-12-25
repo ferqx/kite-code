@@ -26,8 +26,8 @@ import {
 import type { Json } from '../../../src/storage/types';
 import { createShellToolBehaviors } from '../../../src/tools/shell-approval';
 
-async function fixture() {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-shell-flat-policy-')));
+async function fixture(parent = tmpdir()) {
+  const root = realpathSync(mkdtempSync(join(parent, 'kite-shell-flat-policy-')));
   const workspace = join(root, 'workspace');
   mkdirSync(workspace);
   mkdirSync(join(root, 'control'));
@@ -587,7 +587,10 @@ test.skipIf(process.platform !== 'win32')(
 test.skipIf(process.platform !== 'darwin')(
   'access binds separate ceilings, exact paths and parent identities to the Shell digest',
   async () => {
-    const f = await fixture();
+    // Kite can put TMPDIR below a hidden control directory. An explicit
+    // write grant requires a visible path, including its ancestors.
+    const temp = realpathSync(tmpdir());
+    const f = await fixture(temp.includes('/.') ? process.cwd() : temp);
     try {
       const folder = join(f.workspace, 'export');
       mkdirSync(folder);
@@ -596,10 +599,17 @@ test.skipIf(process.platform !== 'darwin')(
       const target = { write_paths: [join(folder, 'output.md')] };
       const original = await digest(target);
       expect(original).toBeDefined();
-      expect(await digest({ write_paths: [join(folder, 'other.md')] })).not.toBe(original);
+      const other = await digest({ write_paths: [join(folder, 'other.md')] });
+      expect(other).toBeDefined();
+      expect(other).not.toBe(original);
       renameSync(folder, folder + '-moved');
       mkdirSync(folder);
-      expect(await digest(target)).not.toBe(original);
+      const replaced = await digest(target);
+      expect(replaced).toBeDefined();
+      expect(replaced).not.toBe(original);
+      const hidden = join(f.workspace, '.private');
+      mkdirSync(hidden);
+      expect(await digest({ write_paths: [join(hidden, 'output.md')] })).toBeUndefined();
       const scopes = await Promise.all(
         ['localhost', 'public', 'internet'].map((network) => digest({ network })),
       );

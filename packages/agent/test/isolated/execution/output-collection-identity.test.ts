@@ -60,6 +60,11 @@ test('output allocation persists complete native identity and leaves launch iden
     expect(f.collection.allocation.identity).toEqual(f.original);
     expect(f.result).toEqual({
       env: { KITE_OUTPUT_DIR: join(f.producer, 'out') },
+      outputIdentity: expect.objectContaining({
+        canonical: join(f.producer, 'out'),
+        device: expect.any(String),
+        inode: expect.any(String),
+      }),
       cleanupTransferred: true,
       discardAfterFailedProducer: expect.any(Function),
     });

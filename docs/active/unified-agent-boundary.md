@@ -130,7 +130,7 @@ Native 编辑重发在 Main 固定原 Store、Session、上下文选择、历史
 
 状态：active
 
-[危险 Shell 单次审核](authorization.md)在默认宿主与原 Job 权限交集中完成。Loop 不接入文件、网络或模型审批 I/O，实际执行和恢复沿原 Store 与 Job。
+[危险 Shell 单次审核](authorization.md)在默认宿主与原 Job 权限交集中完成。macOS 运行时的第二次启动必须由原宿主确认首次进程停止并独立核权，不能从轮询、持久记录或新宿主取得启动能力。Loop 不接入文件、网络或模型审批 I/O，实际执行和恢复沿原 Store 与 Job。
 
 附件元数据随原普通 Command 和准确 Message 保存；补充及新轮次不改写正文或静默丢失图片／文件。旧 public/raw/decision/business 链只供历史兼容。附件路径和图片内容是低信任资料，不能产生停止或批准；Store／Session／subject、请求摘要及实际应用回执分别核验。稳定 child 的管理核真实直接父子和当前工具授权，后续普通父轮次可以接纳原 child 的具名结果；Source/consume/ack 保准确来源与目标，不以技术 rootWork 相等代替权限。
 

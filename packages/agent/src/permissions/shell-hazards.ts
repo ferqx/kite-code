@@ -62,6 +62,76 @@ const leaf = (word: string) =>
     .replace(/\.(?:exe|cmd|com)$/iu, '')
     .toLowerCase();
 
+// A positional argument to a script or a search flag is not a CLI verb.
+const remoteVerbs = new Set([
+  'publish',
+  'unpublish',
+  'push',
+  'deploy',
+  'apply',
+  'destroy',
+  'delete',
+  'upload',
+  'set',
+  'merge',
+  'create',
+  'upgrade',
+]);
+
+function githubMutation(args: readonly string[]) {
+  let i = 0;
+  function nextWord() {
+    while (args[i] === '-R' || args[i] === '--repo' || args[i]?.startsWith('--repo='))
+      i += args[i]!.includes('=') ? 1 : 2;
+    return args[i++];
+  }
+  const group = nextWord();
+  if (!group || args.includes('--help') || args.includes('-h')) return false;
+  if (group === 'api') {
+    let data = false;
+    let method: string | undefined;
+    for (; i < args.length; i++) {
+      const arg = args[i]!;
+      if (arg === '-X' || arg === '--method') method = args[++i];
+      else if (/^(?:-X.+|--method=)/u.test(arg)) method = arg.replace(/^(?:-X=?|--method=)/u, '');
+      else if (/^(?:-[fF]|--(?:raw-field|field|input)(?:=|$))/u.test(arg)) data = true;
+    }
+    return method ? !/^(?:GET|HEAD|OPTIONS)$/iu.test(method) : data;
+  }
+  const verb = nextWord();
+  if (!verb) return false;
+  if (group === 'workflow') return ['run', 'enable', 'disable'].includes(verb);
+  if (group === 'run') return ['cancel', 'delete', 'rerun'].includes(verb);
+  return remoteVerbs.has(verb) || ['edit', 'close', 'reopen'].includes(verb);
+}
+
+function bunMutation(args: readonly string[]) {
+  const first = args[0] ?? '';
+  if (first === 'run') return remoteVerbs.has(args[1] ?? '');
+  if (first === 'test' || /[.](?:[cm]?[jt]sx?)$/iu.test(first)) return false;
+  return args.some((a) => remoteVerbs.has(a));
+}
+
+function gitConfigQuery(args: readonly string[]) {
+  const rest = args.filter(
+    (a) =>
+      !['--local', '--global', '--system', '--worktree', '--includes', '--no-includes'].includes(a),
+  );
+  return (
+    [
+      'get',
+      '--get',
+      '--get-all',
+      '--get-regexp',
+      '--get-urlmatch',
+      '--list',
+      'list',
+      '-l',
+    ].includes(rest[0] ?? '') ||
+    (rest.length === 1 && !rest[0]!.startsWith('-'))
+  );
+}
+
 // Operates on AST invocations only. Text arguments are never recursively treated as commands.
 export function collectHazards(
   actions: ShellAction[],
@@ -124,8 +194,7 @@ export function collectHazards(
     if (verb === 'credential' || verb === 'credential-store') add('sensitive_data');
     if (
       (verb === 'config' &&
-        !has('--get') &&
-        !has('--list') &&
+        !gitConfigQuery(tail) &&
         tail.some((v) =>
           /hooksPath|credential\.|sslVerify|safe\.directory|protocol\..*\.allow/i.test(v),
         )) ||
@@ -235,12 +304,23 @@ export function collectHazards(
     (program === 'rsync' && args.some((a) => a.includes(':')))
   )
     add('remote_change');
+  if (program === 'gh' && githubMutation(args)) {
+    const checkout =
+      args[0] === 'workflow' &&
+      !args.some((a) => a === '--repo' || a.startsWith('--repo=') || a.startsWith('-R'));
+    actions.push({
+      program,
+      reason: 'remote_change',
+      targets: [],
+      ...(checkout ? { checkout: true } : {}),
+    });
+  }
+  if (program === 'bun' && bunMutation(args)) add('remote_change');
   if (
     [
       'npm',
       'pnpm',
       'yarn',
-      'bun',
       'cargo',
       'docker',
       'dotnet',
@@ -248,7 +328,6 @@ export function collectHazards(
       'helm',
       'kubectl',
       'terraform',
-      'gh',
       'vercel',
       'fly',
       'wrangler',
@@ -257,22 +336,7 @@ export function collectHazards(
       'gcloud',
       'az',
     ].includes(program) &&
-    args.some((a) =>
-      [
-        'publish',
-        'unpublish',
-        'push',
-        'deploy',
-        'apply',
-        'destroy',
-        'delete',
-        'upload',
-        'set',
-        'merge',
-        'create',
-        'upgrade',
-      ].includes(a),
-    )
+    args.some((a) => remoteVerbs.has(a))
   )
     add('remote_change');
   if (
@@ -308,6 +372,13 @@ export function collectHazards(
 }
 
 const hash = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
+// Porcelain v1 -z begins with a separate branch record when --branch is
+// requested. A workflow dispatch needs the ref, not the working tree paths.
+export function gitStatusEvidence(stdout: string, includeChanges: boolean) {
+  const entries = stdout.split('\0').filter(Boolean);
+  const branchStatus = entries[0]?.startsWith('## ') ? entries.shift()!.slice(3) : undefined;
+  return { branchStatus, changes: includeChanges ? entries : [] };
+}
 const inspectGit = promisify(execFile);
 export async function shellRiskFacts(
   actions: readonly ShellAction[],
@@ -400,7 +471,11 @@ export async function shellRiskFacts(
     if (needed) reasons.add(action.reason);
   }
   if (!reasons.size) return;
-  if (actions.some((a) => a.program === 'git')) {
+  const gitChange = actions.some((a) => a.program === 'git');
+  // A standalone GitHub Actions invocation can name a ref without a git
+  // command in the same proposal. Provide local checkout context when
+  // available. Do not treat local status as the state of a remote runner.
+  if (gitChange || actions.some((a) => a.program === 'gh' && a.checkout)) {
     try {
       if (!git || !inside(cwd) || (await realpath(cwd)) !== cwd) throw Error();
       const repository = resolve(root, '.git');
@@ -441,14 +516,17 @@ export async function shellRiskFacts(
       const status = await inspectGit(
         git,
         [
-          ...gitQuery(['status', '--porcelain', '-uall', '-z'], false)!,
+          ...gitQuery(
+            ['status', '--porcelain', gitChange ? '-uall' : '-uno', '-z', '--branch'],
+            false,
+          )!,
           '--ignore-submodules=all',
           '--no-renames',
         ],
         options,
       );
       // A path may keep the same Git status while the user replaces its contents.
-      const changes = status.stdout.split('\0').filter(Boolean);
+      const { changes, branchStatus } = gitStatusEvidence(status.stdout, gitChange);
       if (changes.length > 128) incomplete = true;
       const types: string[] = [];
       for (const change of changes.slice(0, 128)) {
@@ -486,15 +564,15 @@ export async function shellRiskFacts(
       objectVersions.push(hash(config.stdout));
       records.push({
         head: head?.stdout.trim() ?? null,
-        status: changes,
-        statusPathTypes: types,
+        ...(branchStatus ? { branchStatus } : {}),
+        ...(gitChange ? { status: changes, statusPathTypes: types } : {}),
         ...(reasons.has('remote_change')
           ? { remotes: remotes.map((s) => s.replace(/\/\/[^/@]*@/g, '//').split(/[?#]/u)[0]) }
           : {}),
       });
     } catch {
       signal.throwIfAborted();
-      incomplete = true;
+      if (gitChange) incomplete = true;
     }
   }
   signal.throwIfAborted();

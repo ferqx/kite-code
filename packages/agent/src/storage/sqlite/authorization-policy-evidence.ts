@@ -160,6 +160,7 @@ export function currentTarget(
     Parameters<Store['resolveAutoAuthorization']>[0],
     'expectedStoreId' | 'owner' | 'targetExecutionId'
   >,
+  phase: 'planned' | 'shell_recovery' = 'planned',
 ) {
   db.identity(input.expectedStoreId);
   const target = db.row('SELECT * FROM execution WHERE id=?', input.targetExecutionId);
@@ -167,8 +168,12 @@ export function currentTarget(
     !target ||
     target.origin_store_id !== input.expectedStoreId ||
     !['tool', 'job'].includes(String(target.kind)) ||
-    target.state !== 'planned' ||
-    target.dispatched ||
+    (phase === 'shell_recovery'
+      ? target.kind !== 'job' ||
+        target.adapter_id !== 'shell.command' ||
+        target.state !== 'running' ||
+        !target.dispatched
+      : target.state !== 'planned' || !!target.dispatched) ||
     target.cancel_requested ||
     String(target.owner_generation) !== input.owner.generation
   )

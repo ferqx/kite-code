@@ -34,24 +34,95 @@ function appendCommandLookup(lines: string[], value: Json | undefined) {
   );
 }
 
-function automaticDenial(operation: ExecutionRecord, observed: Record<string, Json>) {
-  const details = object(object(operation.result)?.details);
+function shellDenial(operation: ExecutionRecord, observed: Record<string, Json>) {
+  const result = object(operation.result);
+  const details = object(result?.details);
   if (
-    operation.status === 'failed' &&
-    operation.authorization?.dispatched === false &&
-    observed.status === 'failed' &&
-    isDeepStrictEqual(operation.result, observed.result) &&
-    details?.adapterAttempted === false &&
-    details.automaticShellDenial === true &&
-    typeof details.reason === 'string'
+    operation.status !== 'failed' ||
+    operation.authorization?.dispatched !== false ||
+    observed.status !== 'failed' ||
+    !isDeepStrictEqual(operation.result, observed.result) ||
+    details?.adapterAttempted !== false
   )
+    return;
+  if (details.automaticShellDenial === true && typeof details.reason === 'string')
     return details.reason;
-  return;
+  if (result?.content !== 'approval_denied') return;
+  const human = operation.authorization.human;
+  return human?.state === 'answered' && human.decision === 'deny'
+    ? 'The user denied this command. It was not executed. Do not resubmit it or bypass the refusal.'
+    : 'Approval was denied for this command. It was not executed. Do not bypass the refusal.';
+}
+
+// Only a verified terminal receipt may describe the second process. The
+// original reference describes the first process and stays immutable.
+export function shellRecoveryGuidance(operation: ExecutionRecord, observed?: Record<string, Json>) {
+  if (
+    !terminal.has(operation.status) ||
+    operation.definitionId !== 'shell.command' ||
+    operation.authorization?.dispatched !== true ||
+    (observed &&
+      (operation.status !== observed.status ||
+        !isDeepStrictEqual(operation.result, observed.result)))
+  )
+    return;
+  const summary = object(object(object(operation.result)?.details)?.sandboxRecovery);
+  const grant = object(summary?.requested);
+  if (!summary || !grant || !Number.isSafeInteger(summary.firstExitCode)) return;
+  const first = 'The first sandboxed process stopped with exit code ' + summary.firstExitCode + '.';
+  if (summary.state === 'launch_unconfirmed')
+    return (
+      first +
+      ' The second launch could not be confirmed. Verify process state and existing effects before continuing.'
+    );
+  if (summary.state === 'not_repeated') {
+    const reason = typeof summary.reason === 'string' ? summary.reason : '';
+    const message =
+      reason === 'shell_recovery_output_exists'
+        ? 'The first process already produced files. Check those outputs before continuing.'
+        : reason === 'shell_review_target_changed' || reason === 'shell_workdir_changed'
+          ? 'The authorization or target changed. Check the current task and affected files.'
+          : reason === 'shell_review_timeout'
+            ? 'The independent review timed out. Check existing effects and continue independent work.'
+            : typeof summary.recommendation === 'string' && !/^shell_\w+$/.test(reason)
+              ? reason + ' ' + summary.recommendation
+              : 'No valid approval for another launch was confirmed. Check existing effects and narrow the operation.';
+    return (
+      first +
+      ' No second process was started. ' +
+      message +
+      ' Do not repeat the same command or bypass the restriction.'
+    );
+  }
+  if (summary.state !== 'repeated') return;
+  const access =
+    grant.kind === 'native'
+      ? 'outside Seatbelt with the current user’s file and network access'
+      : 'inside Seatbelt with ' +
+        [
+          grant.network === 'local_ip'
+            ? 'local IP listening (potentially on all interfaces) and loopback connections'
+            : grant.network === 'localhost'
+              ? 'outbound loopback connections'
+              : grant.network === 'public_https'
+                ? 'filtered public HTTPS access'
+                : '',
+          grant.executableTemp === true ? 'execution in a fresh private temporary directory' : '',
+        ]
+          .filter(Boolean)
+          .join(' and ');
+  return (
+    first +
+    ' One independently approved repeat ran ' +
+    access +
+    '. Output includes both attempts. The final status belongs to the second process.' +
+    (operation.status === 'succeeded'
+      ? ''
+      : ' Check existing effects before continuing. No further automatic repeat is available.')
+  );
 }
 
 function shellFailureGuidance(operation: ExecutionRecord, observed: Record<string, Json>) {
-  const rejection = automaticDenial(operation, observed);
-  if (rejection) return rejection;
   if (
     operation.status !== 'failed' ||
     operation.authorization?.dispatched !== true ||
@@ -240,7 +311,9 @@ export function formatShellResult(
     const verified = numericShellResult(input, identity);
     if (!verified) return;
     const { observed, receipt, starting } = verified;
-    let guidance = shellFailureGuidance(operation, observed);
+    const recovery = shellRecoveryGuidance(operation, observed);
+    let guidance =
+      recovery ?? shellDenial(operation, observed) ?? shellFailureGuidance(operation, observed);
     if (
       starting &&
       execution.status === 'succeeded' &&
@@ -251,6 +324,7 @@ export function formatShellResult(
       isDeepStrictEqual(operation.result, observed.result)
     )
       guidance =
+        (recovery ? recovery + ' ' : '') +
         'The command succeeded and all retained output has been delivered. Continue without polling this session.';
     else if (!starting && details.status === 'running' && !details.has_more && !details.output)
       guidance =
@@ -289,26 +363,9 @@ export function formatShellResult(
       terminal.has(status) &&
       operation.status === status &&
       isDeepStrictEqual(operation.result, observed.result);
-    const denied =
-      sameTerminal &&
-      operation.authorization?.dispatched === false &&
-      originalResult?.content === 'approval_denied' &&
-      originalDetails?.adapterAttempted === false;
-    const refusal = automaticDenial(operation, observed);
-    if (refusal) lines.push(refusal);
-    else if (
-      denied &&
-      operation.authorization?.human?.state === 'answered' &&
-      operation.authorization.human.decision === 'deny'
-    ) {
-      lines.push(
-        'The user denied this command. It was not executed. Do not resubmit it or bypass the refusal.',
-      );
-    } else if (denied) {
-      lines.push(
-        'Approval was denied for this command. It was not executed. Do not bypass the refusal.',
-      );
-    } else if (status === 'outcome_unknown') {
+    const denied = shellDenial(operation, observed);
+    if (denied) lines.push(denied);
+    else if (status === 'outcome_unknown') {
       lines.push(
         'The command result could not be confirmed. It may still be running or have produced effects. Do not restart it to recover its result.',
       );
@@ -332,7 +389,8 @@ export function formatShellResult(
       lines.push('The wait timed out. This wait did not stop the command.');
     if (Number.isSafeInteger(originalDetails?.exitCode))
       lines.push(`Exit code: ${originalDetails!.exitCode}.`);
-    const failureGuidance = shellFailureGuidance(operation, observed);
+    const failureGuidance =
+      shellRecoveryGuidance(operation, observed) ?? shellFailureGuidance(operation, observed);
     if (failureGuidance) lines.push(failureGuidance);
     if (sameTerminal && (status === 'succeeded' || status === 'failed'))
       appendCommandLookup(lines, originalDetails?.commandLookup);

@@ -207,6 +207,7 @@ export async function prepareOutputDirectory(
   });
   return {
     env: { KITE_OUTPUT_DIR: path },
+    outputIdentity,
     cleanupTransferred: true as const,
     async discardAfterFailedProducer() {
       if (await canDiscardFailedOutput()) await removeRuntimeTempAsync(identity);

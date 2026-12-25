@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { canonicalJson } from '../../json';
 import { dispatchScopeLeaves } from '../../permissions/dispatch-scope';
 import type { DispatchInput, ShellReviewInput, ShellReviewRecord } from '../port';
@@ -6,35 +5,16 @@ import { AgentError, type Json } from '../types';
 import { currentTarget } from './authorization-policy-evidence';
 import { verifyHostControlReads } from './host-control-dispatch';
 import type { SqliteOperations } from './operations';
-import type { Row } from './operations/contracts';
+import { hash, type Row } from './operations/contracts';
 import { shellAuthority } from './shell-authority';
+import { appendInstruction, earlierShellTurns, reviewAnswers } from './shell-review-history';
 
-const hash = (data: Json) => createHash('sha256').update(canonicalJson(data)).digest('hex');
 const object = (v: Json | undefined) =>
   v && typeof v === 'object' && !Array.isArray(v) ? v : null;
 function scope(db: SqliteOperations, job: Row, material = false) {
   const authority = shellAuthority(db, job);
-  const answers = new Map<string, Json>();
-  for (const answer of authority.questionAnswers) {
-    const entry = object(answer);
-    if (
-      entry?.authorization === 'task_clarification' &&
-      typeof entry.commandId === 'string' &&
-      Array.isArray(entry.questions)
-    ) {
-      answers.set(
-        entry.commandId,
-        entry.questions.map((value) => {
-          const q = object(value);
-          return {
-            question: q?.question ?? null,
-            ...(q?.selectedOptions ? { selectedOptions: q.selectedOptions } : {}),
-            ...(q?.text ? { text: q.text } : {}),
-          };
-        }),
-      );
-    }
-  }
+  const answers = reviewAnswers(authority.questionAnswers);
+  const earlier = earlierShellTurns(db, job, material && !authority.pending);
   const parent =
     job.parent_execution_id &&
     db.row(
@@ -51,7 +31,7 @@ function scope(db: SqliteOperations, job: Row, material = false) {
   const description =
     parent && typeof parent.description === 'string' ? parent.description : undefined;
   const rows = db.rows(
-    "SELECT id,session_id,kind,request_digest,cancelled FROM command WHERE origin_store_id=? AND root_work_command_id=? AND (id=? OR id IN (SELECT value FROM json_each(?)) OR (session_id=? AND kind='child.start') OR (kind='input.steer' AND session_id IN (?,?) AND status IN ('accepted','applied'))) ORDER BY CASE WHEN session_id=? THEN 0 ELSE 1 END,seq LIMIT 66",
+    "SELECT id,session_id,kind,request_digest,cancelled FROM command WHERE origin_store_id=? AND root_work_command_id=? AND (id=? OR id IN (SELECT value FROM json_each(?)) OR (session_id=? AND kind='child.start') OR (kind='input.steer' AND session_id IN (?,?) AND status IN ('accepted','applied'))) ORDER BY CASE WHEN session_id=? THEN 0 ELSE 1 END,seq",
     job.origin_store_id!,
     job.root_work_command_id!,
     job.root_work_command_id!,
@@ -61,18 +41,19 @@ function scope(db: SqliteOperations, job: Row, material = false) {
     job.root_session_id!,
     job.root_session_id!,
   );
-  if (!rows.length || rows.length > 65) throw new AgentError('shell_review_context_unavailable');
+  if (!rows.length) throw new AgentError('shell_review_context_unavailable');
   const digest = hash([
     rows.map((r) => [String(r.id), String(r.request_digest), Boolean(r.cancelled)]),
     authority.authorityDigest,
     description ?? null,
+    earlier.digest,
   ]);
   const context: Json[] = [];
   if (material && !authority.pending) {
     for (const row of rows) {
-      const questions = answers.get(String(row.id));
-      if (questions) {
-        context.push({ source: 'user', kind: 'ask_user', questions });
+      const answer = answers.get(String(row.id));
+      if (answer) {
+        context.push(answer);
         continue;
       }
       if (
@@ -84,7 +65,7 @@ function scope(db: SqliteOperations, job: Row, material = false) {
       const request = command && object(db.command(command).request);
       const text = row.kind === 'child.start' ? object(request?.input)?.content : request?.content;
       if (typeof text === 'string')
-        context.push({
+        appendInstruction(context, {
           source:
             row.session_id === job.root_session_id && row.kind !== 'child.start'
               ? 'user'
@@ -93,12 +74,16 @@ function scope(db: SqliteOperations, job: Row, material = false) {
         });
     }
   }
-  return { digest, context, description };
+  return { digest, context, description, earlierTurns: earlier.turns };
 }
 
 export function shellReview(db: SqliteOperations, input: ShellReviewInput): ShellReviewRecord {
   return db.tx(() => {
-    const target = currentTarget(db, { ...input, targetExecutionId: input.executionId });
+    const target = currentTarget(
+      db,
+      { ...input, targetExecutionId: input.executionId },
+      input.recovery ? 'shell_recovery' : 'planned',
+    );
     if (
       target.kind !== 'job' ||
       target.adapter_id !== 'shell.command' ||
@@ -109,8 +94,9 @@ export function shellReview(db: SqliteOperations, input: ShellReviewInput): Shel
     )
       throw new AgentError('shell_review_target_changed');
     verifyHostControlReads(db, target, input.expectedStoreId, input.controlReads);
+    if (input.recovery) return recover(db, target, input, input.recovery);
     const prior = db.row('SELECT * FROM shell_review WHERE execution_id=?', input.executionId);
-    const { context, digest, description } = scope(db, target, !prior);
+    const { context, digest, description, earlierTurns } = scope(db, target, !prior);
     if (!prior) {
       if (input.result || input.lookupOnly) throw new AgentError('shell_review_unavailable');
       db.run(
@@ -122,7 +108,12 @@ export function shellReview(db: SqliteOperations, input: ShellReviewInput): Shel
         digest,
         Date.now(),
       );
-      return { state: 'reserved' as const, context, ...(description ? { description } : {}) };
+      return {
+        state: 'reserved' as const,
+        context,
+        ...(earlierTurns.length ? { earlierTurns } : {}),
+        ...(description ? { description } : {}),
+      };
     }
     if (
       prior.policy !== input.revision ||
@@ -192,4 +183,150 @@ export function verifyShellReview(db: SqliteOperations, job: Row, input: Dispatc
     }
   }
   return 'classified';
+}
+
+// Recording the first failure and authorizing a second process are distinct
+// from the immutable original dispatch. A duplicate reservation is never a permit.
+function recover(
+  db: SqliteOperations,
+  job: Row,
+  input: ShellReviewInput,
+  request: NonNullable<ShellReviewInput['recovery']>,
+): ShellReviewRecord {
+  const changed = () => new AgentError('shell_review_target_changed');
+  const dispatch = JSON.parse(
+    String(job.dispatch_authorization_json),
+  ) as DispatchInput['authorization'];
+  const ref = object(JSON.parse(String(job.reference_json)));
+  const confinement = object(ref?.confinement);
+  const result = object(request.original);
+  const details = object(result?.details);
+  const parent = db.row(
+    "SELECT intent_json FROM execution WHERE id=? AND session_id=? AND kind='tool' AND adapter_id='shell.execute' AND root_work_command_id=? AND dispatched=1",
+    job.parent_execution_id!,
+    job.session_id!,
+    job.root_work_command_id!,
+  );
+  const intent = parent && object(JSON.parse(String(parent.intent_json)));
+  const raw = object(JSON.parse(String(job.intent_json)));
+  if (
+    !intent ||
+    !raw ||
+    intent.command !== raw.command ||
+    intent.workdir !== raw.workdir ||
+    intent.cancellation === 'detached' ||
+    intent.execution_timeout_ms !== undefined ||
+    intent.timeoutMs !== undefined ||
+    ['access', 'network', 'permissions', 'filesystem', 'gui'].some(
+      (k) => intent[k] !== undefined || raw[k] !== undefined,
+    ) ||
+    job.session_id !== job.root_session_id ||
+    !job.cancel_with_parent ||
+    dispatch.revision !== input.revision ||
+    dispatch.inputDigest !== input.inputDigest ||
+    !dispatch.snapshot ||
+    dispatch.interactionId ||
+    dispatch.grant ||
+    ref?.executionId !== job.id ||
+    confinement?.backend !== 'macos-seatbelt' ||
+    confinement.network !== 'none' ||
+    confinement.filesystem !== 'workspace_write' ||
+    confinement.subprocesses !== 'coalition_owned' ||
+    result?.outcome !== 'failed' ||
+    details?.processTreeStopped !== true ||
+    details.groupStopped !== true ||
+    details.exitCode !== request.proposal.exitCode ||
+    details.forced === true ||
+    details.supervisorFailure ||
+    !Number.isSafeInteger(request.proposal.exitCode) ||
+    request.proposal.exitCode <= 0
+  )
+    throw changed();
+  const leaves = [...dispatchScopeLeaves(dispatch.snapshot, 'shell_review_target_changed')];
+  if (
+    !leaves.length ||
+    leaves.some(
+      ({ namespace, data }) =>
+        namespace !== 'builtin.permissions' ||
+        data.mode !== 'auto' ||
+        data.workspaceTrust !== true ||
+        object(data.capability)?.hardAllowed !== true,
+    )
+  )
+    throw changed();
+  verifyHostControlReads(db, job, input.expectedStoreId, dispatch.controlReads);
+  const prior = db.row('SELECT * FROM shell_recovery WHERE execution_id=?', job.id!);
+  const evidence = scope(db, job, !prior);
+  const original = canonicalJson(request.original);
+  const proposed = canonicalJson(request.proposal);
+  if (!prior) {
+    if (input.result || input.lookupOnly || request.startedReference) throw changed();
+    db.run(
+      "INSERT INTO shell_recovery(execution_id,binding,context_digest,request_json,original_result_json,output_seq,state,started_at) VALUES(?,?,?,?,?,?,'pending',?)",
+      job.id!,
+      input.binding,
+      evidence.digest,
+      proposed,
+      original,
+      job.output_seq!,
+      Date.now(),
+    );
+    return {
+      state: 'reserved',
+      context: evidence.context,
+      earlierTurns: evidence.earlierTurns,
+      description: evidence.description,
+    };
+  }
+  if (
+    prior.context_digest !== evidence.digest ||
+    prior.binding !== input.binding ||
+    prior.request_json !== proposed ||
+    prior.original_result_json !== original
+  )
+    throw changed();
+  if (request.startedReference) {
+    if (prior.state !== 'approve_once' || input.result || input.lookupOnly) throw changed();
+    const next = object(request.startedReference);
+    const nextScope = object(next?.confinement);
+    if (
+      !next ||
+      !ref ||
+      next.executionId !== job.id ||
+      next.nonce === ref.nonce ||
+      !nextScope?.recoveryGrant ||
+      canonicalJson(nextScope.recoveryGrant) !== canonicalJson(request.proposal.grant)
+    )
+      throw changed();
+    db.run(
+      "UPDATE shell_recovery SET state='started', reference_json=? WHERE execution_id=?",
+      canonicalJson(request.startedReference),
+      job.id!,
+    );
+    return { state: 'approve_once' };
+  }
+  if (prior.state !== 'pending' || prior.output_seq !== job.output_seq) throw changed();
+  if (input.lookupOnly) return { state: 'pending' };
+  if (!input.result) throw changed();
+  const review = input.result;
+  if (
+    review.decision === 'approve_once' &&
+    (review.assessment?.recovery !== 'safe_to_repeat' ||
+      review.assessment.prohibited ||
+      review.assessment.scopeMatch === 'exceeded' ||
+      !['medium', 'high'].includes(review.assessment.authorization))
+  )
+    throw changed();
+  db.run(
+    'UPDATE shell_recovery SET state=?,review_json=?,reviewed_at=? WHERE execution_id=?',
+    review.decision,
+    canonicalJson(review as unknown as Json),
+    Date.now(),
+    job.id!,
+  );
+  return {
+    state: review.decision,
+    reason: review.reason,
+    recommendation: review.assessment?.recommendation,
+  };
 }

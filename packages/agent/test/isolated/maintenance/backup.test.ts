@@ -521,6 +521,7 @@ test('built maintenance leaf creates and inspects a backup from a consumer outsi
       '0023-shell-review.sql',
       '0024-shell-review-stop.sql',
       '0025-shell-assessment.sql',
+      '0026-shell-recovery.sql',
       '0002-recovery-audit.sql',
       '0003-session-reconciliation.sql',
       '0004-pending-input-order.sql',

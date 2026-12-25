@@ -1,5 +1,9 @@
 # Shell Job leaf
 
+macOS 默认离线 Shell 的[恢复执行](shell-recovery.ts)只在原进程明确停止后消费一次宿主能力。[原生策略](../../../../native/process-policy/src/seatbelt.rs)保留原保护范围，可单独允许环回外连、本机 IP 监听与环回外连、过滤的公网 HTTPS 代理或一个全新私有目录内的程序执行。监听可能绑定通配地址。共享草稿、旧临时目录和输出目录不获得执行权限。代理模式保留系统工具路径的祖先元数据，以及 macOS 开发工具选择链接与系统级 Xcode 许可配置的只读访问。原输出目录按身份核实并要求为空，已写入交付物时保留第一次结果。宿主检查可解析的字面文件参数，但不承诺追踪动态依赖或回滚副作用。
+
+无法在当前 Seatbelt 中重新应用 Seatbelt 时，独立审批可允许在原工作目录运行一次受监督的当前用户进程。该路径明确包含工作区外读写和联网，可能从测试副本切换到真实目录。宿主配置的受保护路径和只读资源不能经此路径解除。原生进程沿用监督、停止和取消链，不取得 GUI 授权。新进程也失败时返回其结果，不再扩权。
+
 [Rust Seatbelt 生成](../../../../native/process-policy/src/seatbelt.rs)从已核读写根、程序、保护项、网络类别及可选代理端点编译 macOS 规则。Windows 私有工作目录支持绑定解释器与单结果核验，多连接代理只连接原宿主端点。
 
 [静态开发预览](static-preview.ts)只在显式 preview 请求下由宿主绑定 127.0.0.1。Rust 校验目录、端口、资源路径和类型。请求须匹配实际 Host 与随机 URL 前缀，按原生文件句柄及根身份重新读取，单文件最多 8 MiB，无目录索引、脚本解释器或代理。首选端口在监听前遇到 EACCES 或 EADDRINUSE 才可尝试一次动态端口。精确端口、状态未知和取消不重试。终止时关闭连接、停止读取、释放根句柄。[受限缓存](private-caches.ts)在启动前把常见 Python、npm、Bun、XDG 缓存指向 Job 临时目录。程序运行后报告的拒绝不触发原命令重放。
@@ -227,6 +231,8 @@ macOS 宿主 Shell 给 launchd guardian 的认证保留 10 秒，Job adapter 等
 [Shell process evidence](shell-process-evidence.ts)的 closed v1 `shell-owned-coalition` 随原 reference／terminal 保存，不另建 journal。binding 固定原 Session／Execution／nonce，原 `supervisorPid` 保 broker，`launchdGuardianPid` 区分 launchd 直接拥有的 guardian。启动 reference 是独立不可变快照；terminal 保存原 root 的 WNOWAIT kind/status、准确 waitpid pid/raw status/match/reap、coalition 原 unique/pidversion／claim和terminal count1、registration 清理及 broker 的实际父方 exit/reap。guardian 的 exit 恒为 null，只记录实际原 birth 已 absent 或被新 birth reuse，不能代造 launchd reap。首个私有 terminal 不被后来帧覆写；缺 broker 回收在原有限期限内保 unknown，迟到停止证明不改写已记录的未知 effect。取消期限为 grace+4000ms，纯 decoder 只读原数据，不取得新控制权。
 
 Shell 在原 broker spawn 后立即登记所属 handle。启动超时、协议错误或首帧写入失败沿 `JobStartError` 把同一个 handle 交还 Execution；保持原双向通道，以原 nonce 取消并接收迟到 ready／停止证明，不提前发送 EOF。每次读取 reference 取得独立快照，迟到身份只补充原 handle 当前可证明的身份，不改写已经返回的快照或已记录的 unknown 效果。未确认原树停止及所属资源清理时，dispose 拒绝释放；取得原证明后可重试同一 handle，不能重发业务命令。无 PID 的原 spawn 失败仅在本次清理完成后按未创建 broker 结算；清理失败保 unknown，原因解除后凭原零 broker 证明重试同一清理，不再 spawn，也不覆盖原未知业务结果。[启动接管回归](../../test/isolated/jobs/shell-startup-handoff.test.ts)覆盖迟到 ready、协议／写入失败、停止未知、零 broker 清理重试及 Runtime 关闭。
+
+macOS Shell 在创建监督进程时，仅对同步抛出的 spawn EAGAIN／EINTR 重试一次，取消后或已返回进程对象后不重试。同步创建失败且清理完成时释放名额，清理未确认时保留未知状态。启动异常通过本进程的 `kite.shell.start.failure` 诊断通道传递阶段和原始异常，执行记录使用固定错误码或阶段与系统错误码（如 `shell_spawn_eacces`），不写入原始路径和参数。
 
 创建任何临时资源及调用 host resolver 前，纯平台／取消／输入／启动资产预检的失败以 `JobStartError(undefined)` 明确报告未尝试 adapter，保准确 failed／cancelled 并释放原名额。该证书不覆盖 `trustedWorkerLaunch`、`prepare` 或其后的未知资源清理。上述回归通过真实 Runtime／SQLite 连续核四次缺失监督器失败后，同一 Runtime 的健康 Shell 正常执行，原 binding 与执行名额均释放；不以重建 Runtime 绕过资源占用。
 

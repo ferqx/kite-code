@@ -301,6 +301,7 @@ describe('real unified SQLite Store', () => {
         'session',
         'session_project_instructions',
         'session_reconciliation',
+        'shell_recovery',
         'shell_review',
         'sqlite_sequence',
         'startup_worktree',

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, lstatSync, mkdtempSync, realpathSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdtempSync, readdirSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { type JobContext, JobStartError } from '../extensions';
@@ -22,6 +22,7 @@ import { captureProtectedFiles } from './protected-files';
 import { captureReadOnlySource } from './read-only-source';
 import { compileProfile, confinedProfile } from './seatbelt';
 import { creationParents } from './shell-access';
+import { consumeGrant } from './shell-recovery';
 import {
   type HostShellExecutionScope,
   type HostShellExecutionScopeResolver,
@@ -185,6 +186,42 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
       options.filesystemScope,
       context,
     );
+    const approved = consumeGrant(context);
+    const recovery = approved?.grant;
+    const output = approved?.output;
+    if (output) {
+      verifyLaunchIdentities([output]);
+      if (readdirSync(output.canonical).length) throw Error('shell_recovery_output_exists');
+    }
+    const recoveryOutput = output?.canonical;
+    const outputPaths = output ? [output.canonical] : [];
+    const launchBindings = output ? [...bindings, output] : bindings;
+    const native = recovery?.kind === 'native';
+    const local = recovery?.kind === 'seatbelt' ? recovery : undefined;
+    if (
+      recovery &&
+      (options.access ||
+        accepted.gui ||
+        accepted.filesystem !== 'workspace_write' ||
+        accepted.network !== 'none' ||
+        options.workspaceReadOnly ||
+        options.scratchOnly ||
+        options.publicationTarget ||
+        options.operands ||
+        !acceptedScopeLeaves(context, 'shell.command').every((l) => l.mode === 'auto'))
+    )
+      throw Error('invalid_shell_recovery');
+    if (
+      native &&
+      (protectedRoots.length ||
+        privateFiles.deniedPaths.length ||
+        sourceProjection ||
+        readonlyAssets.length ||
+        readonly.length ||
+        writable.length ||
+        options.isolatedTest)
+    )
+      throw Error('native_shell_recovery_unavailable');
     const access = options.access;
     if (access?.service || access?.read_paths || access?.network === 'preview')
       throw Error('preview_requires_host');
@@ -195,12 +232,16 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
         (access.write_paths && accepted.filesystem !== 'full_access'))
     )
       throw Error('shell_access_unavailable');
-    const scope: HostShellExecutionScope = access
-      ? {
-          filesystem: 'workspace_write' as const,
-          network: access.network ? ('internet' as const) : ('none' as const),
-        }
-      : accepted;
+    const scope: HostShellExecutionScope = native
+      ? { filesystem: 'full_access', network: 'internet' }
+      : local?.network === 'public_https'
+        ? { filesystem: 'workspace_write', network: 'internet' }
+        : access
+          ? {
+              filesystem: 'workspace_write' as const,
+              network: access.network ? ('internet' as const) : ('none' as const),
+            }
+          : accepted;
     const parents = creationParents(access);
     if (options.accessParents) verifyLaunchIdentities(options.accessParents);
     const filesystem = scope.filesystem;
@@ -294,13 +335,14 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
           cleanup,
         };
       }
-      if (scope.gui)
+      if (scope.gui || native)
         return {
+          ...(native ? { recoveryGrant: recovery, recoveryOutput } : {}),
           executable: realpathSync.native(shell),
           argv: ['-c', command],
           cwd: cwd.canonical,
           temp,
-          identities: [...bindings, runtimeTemp],
+          identities: [...launchBindings, runtimeTemp],
           runtimeTemp,
           preserveHostHome: true,
           hostScope: scope,
@@ -343,6 +385,9 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
               privateFiles.missingParents,
               {
                 maps: [...system, ...roots],
+                loopback: local?.network === 'local_ip',
+                localConnect: local?.network === 'localhost',
+                executableTemp: local?.executableTemp,
                 ...(publish
                   ? {
                       publish,
@@ -356,18 +401,25 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
               {
                 fork: true,
                 full: filesystem === 'full_access',
-                network: broker
-                  ? 'proxy'
-                  : scope.network === 'none'
-                    ? 'none'
-                    : access?.network === 'localhost'
+                executableTemp: local?.executableTemp ? temp : undefined,
+                network:
+                  local?.network === 'local_ip'
+                    ? 'loopback'
+                    : local?.network === 'localhost'
                       ? 'localhost'
-                      : 'internet',
+                      : broker
+                        ? 'proxy'
+                        : scope.network === 'none'
+                          ? 'none'
+                          : access?.network === 'localhost'
+                            ? 'localhost'
+                            : 'internet',
                 ...(broker
                   ? {
                       reads: [
                         workspace.canonical,
                         temp,
+                        ...outputPaths,
                         ...scratchRoots,
                         ...system,
                         ...roots,
@@ -380,10 +432,16 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
                         '/dev/urandom',
                         '/dev/random',
                         '/private/var/select/sh',
+                        // Apple command-line shims resolve the selected developer tools here.
+                        '/private/var/db/xcode_select_link',
+                        '/private/var/select/developer_dir',
+                        '/Library/Preferences/com.apple.dt.Xcode.plist',
                       ],
                       metadata: [
+                        ...system,
                         workspace.canonical,
                         temp,
+                        ...outputPaths,
                         ...scratchRoots,
                         ...roots,
                         ...assets.map((a) => a.canonical),
@@ -398,6 +456,7 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
                 writes: [
                   workspace.canonical,
                   ...writable.map((r) => r.canonical),
+                  ...outputPaths,
                   temp,
                   ...scratchRoots,
                 ],
@@ -414,7 +473,7 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
                 deniedFiles: [...privateFiles.deniedPaths],
                 missing: [...privateFiles.missingParents],
                 ancestors: renameProtected,
-                temp: [temp, ...scratchRoots],
+                temp: [temp, ...scratchRoots, ...outputPaths],
                 source: sourceProjection?.source.canonical,
                 sourceAncestors,
                 ...(managed
@@ -434,11 +493,22 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
         cwd: testView ? join(temp, 'project') : publication ? temp : cwd.canonical,
         temp,
         scratch,
-        identities: [...bindings, ...parents, runtimeTemp, ...(scratch ? [scratch.root] : [])],
+        identities: [
+          ...launchBindings,
+          ...parents,
+          runtimeTemp,
+          ...(scratch ? [scratch.root] : []),
+        ],
         runtimeTemp,
         profileDigest: createHash('sha256').update(profile).digest('hex'),
         preserveHostHome: !isolated && !broker,
-        hostScope: scope,
+        hostScope: local && local.network !== 'none' ? { ...scope, network: 'internet' } : scope,
+        ...(local ? { recoveryGrant: local, recoveryOutput } : {}),
+        ...(local && local.network !== 'none'
+          ? {
+              networkAccess: local.network === 'public_https' ? ('public' as const) : local.network,
+            }
+          : {}),
         ...(access?.network
           ? { networkAccess: broker ? ('public' as const) : access.network }
           : {}),
