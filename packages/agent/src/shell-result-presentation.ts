@@ -359,6 +359,14 @@ export function formatShellResult(
         (recovery ? recovery + ' ' : '') +
         'The command succeeded and all retained output has been delivered. Continue without polling this session.';
     else if (
+      starting &&
+      details.status === 'running' &&
+      details.stderr &&
+      object(starter.input)?.background === true
+    )
+      guidance =
+        'The command is still running. These diagnostics are provisional and automatic recovery may still be in progress. If you need the outcome, use poll_command on this session before deciding whether to stop or restart.';
+    else if (
       !starting &&
       details.status === 'running' &&
       !details.listeners &&

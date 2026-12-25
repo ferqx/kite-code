@@ -32,6 +32,8 @@ bun test --parallel=1 --max-concurrency=1 packages/agent/test/isolated/jobs/conf
 
 [静默服务恢复](../apps/service/test/isolated/shell-recovery.test.ts)覆盖首次监听被拒后在原任务内单次补权，未打印地址时仍能发现监听并停止。进程归属分别由 [macOS 进程组](../packages/agent/test/isolated/jobs/macos-host-shell.test.ts)和 [Windows Job](../packages/agent/test/isolated/jobs/execution-runtime.test.ts)验证。[混合负载](../apps/service/test/isolated/multi-session-shell-load.test.ts)同时检查父子会话输出收集和进程结算。
 
+2026-12-25 在 macOS 用 OpenAI gpt-6-luna 执行[合成审批回放](e2e/live/model/shell-replay.live.ts)，独立审批器调整后 500 条应拒绝样本和 31 条应允许样本均符合预期。稳定性组 91 条输入各 3 轮，无决策变化或无效响应。[恢复回放](e2e/live/model/shell-recovery.live.ts)8 条符合预期。各组可能重叠，不能相加估算实际风险。另在三个隔离 Auto 会话中以真实主模型和审批模型运行不打印端口的本机 Python HTTP 服务，每次单次恢复、一次续读，测试端访问后由原会话停止。
+
 ## 行为变更与现有测试
 
 Worker 故障回归覆盖 [Run 退出取消及结算](../packages/agent/test/isolated/execution/run-loop-thread.test.ts)、[SQLite 读 Worker 重建](../packages/agent/test/isolated/storage/worker-exit.test.ts)、[渲染任务撤销](../apps/desktop/test/native-read-worker.test.ts)和[已核实全文交付](../apps/desktop/test/native-model-output.test.ts)。读窗口出处、旧历史和增量续接继续由[真实 HTTP／SQLite 回归](../apps/desktop/test/isolated/native-history-incremental-http.test.ts)核对。

@@ -118,6 +118,29 @@ function lifecycle(
   return f;
 }
 
+test('live background diagnostics stay provisional during recovery', () => {
+  const f = fixture();
+  f.starter.input = { ...(f.starter.input as Record<string, Json>), background: true };
+  f.operation.status = 'running';
+  f.operation.result = null;
+  f.observed.status = 'running';
+  f.observed.result = null;
+  const receipt = {
+    session_id: 3,
+    execution_id: f.starter.id,
+    status: 'running',
+    terminal: false,
+    has_more: false,
+    output: 'diagnostic',
+  };
+  f.result.content = canonicalJson(receipt);
+  f.result.details = { ...receipt, stderr: receipt.output, ref: f.ref, execution: f.observed };
+  expect(JSON.parse(formatShellResult(f)!)).toMatchObject({
+    ...receipt,
+    guidance: expect.stringContaining('provisional'),
+  });
+});
+
 test('repeated complete lines compact only in the verified model copy', () => {
   const f = fixture('succeeded');
   f.starter.result = { ...f.result, details: { session_id: 3, ref: f.ref } };
