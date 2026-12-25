@@ -5,6 +5,8 @@ import { release } from 'node:os';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath } from 'node:url';
+import type { HostShellExecutionScopeResolver } from '../execution-runtime/sandbox';
+import { bindWindowsListeners } from '../execution-runtime/windows-listeners';
 import type {
   JobContext,
   JobDefinition,
@@ -36,7 +38,6 @@ import { prepareShellOutputCollection, type ShellOutputCollection } from './outp
 import { usePrivateCaches } from './private-caches';
 import { bundledRipgrepPath, verifyRipgrepDigest } from './ripgrep';
 import type { TrustedWorkerLaunch } from './shell';
-import type { HostShellExecutionScopeResolver } from './shell-scope';
 import { verifyWindowsBaseline } from './windows-baseline';
 import { windowsCommandLookup } from './windows-command-lookup';
 import {
@@ -1202,6 +1203,7 @@ async function createWindowsShellJobBackend(
         },
       };
       states.set(handle, state);
+      bindWindowsListeners(handle, owner);
       if (!(await admission)) throw new JobStartError(handle);
       return handle;
     },

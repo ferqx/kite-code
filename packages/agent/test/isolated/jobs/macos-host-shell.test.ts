@@ -18,6 +18,8 @@ import {
   privateDirectory,
   temporaryDirectory,
 } from '../../../../../tests/fixtures/test-filesystem';
+import { ExecutionRuntime } from '../../../src/execution-runtime';
+import { detectCapabilities } from '../../../src/execution-runtime/capabilities';
 import type { JobDefinition, JobEvent, JobHandle } from '../../../src/extensions';
 import { launchIdentity } from '../../../src/jobs/launch-identity';
 import {
@@ -1120,4 +1122,53 @@ macTest(
     );
   },
   30000,
+);
+
+macTest(
+  'runtime discovers the actual listening socket of its own background group',
+  async () => {
+    const paths = options();
+    const runtime = new ExecutionRuntime(
+      detectCapabilities({ platform: 'darwin', host: { ...paths, readonlyAssets: [] } }),
+    );
+    expect(runtime.capabilities.seatbelt).toBe('available');
+    const context = {
+      sessionId: 'listener-session',
+      executionId: 'listener-execution',
+      signal: new AbortController().signal,
+    };
+    const backend = createMacosHostShellJob(paths);
+    const command = `exec /usr/bin/python3 -u -c 'import socket,time; s=socket.socket(); s.bind(("127.0.0.1",0)); s.listen(1); print("http://127.0.0.1:1",s.getsockname()[1]); time.sleep(15)'`;
+    const handle = await runtime.start({
+      cwd: workspace,
+      context,
+      launch: {
+        kind: 'shell',
+        command,
+        backend,
+        scope: { filesystem: 'workspace_write', network: 'internet' },
+      },
+    });
+    try {
+      let output = '';
+      let found = false;
+      for await (const event of runtime.observe(handle)) {
+        if (event.type !== 'output' || event.stream !== 'stdout') continue;
+        output += event.content;
+        const port = /127[.]0[.]0[.]1:1 (\d+)\n/.exec(output);
+        if (!port || found) continue;
+        const sockets = await runtime.listeners(handle);
+        expect(sockets).toEqual([
+          { address: '127.0.0.1', port: Number(port[1]), pid: expect.any(Number) },
+        ]);
+        found = true;
+        await runtime.cancel(handle);
+      }
+      expect(found).toBeTrue();
+    } finally {
+      await runtime.dispose(handle);
+    }
+    await expect(runtime.listeners(handle)).rejects.toThrow('invalid_execution_handle');
+  },
+  25000,
 );

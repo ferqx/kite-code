@@ -15,9 +15,9 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { JobDefinition, JobEvent } from '@kite-ai/agent/extensions';
+import { confinedProfile } from '../../../src/execution-runtime/seatbelt';
 import { spawnAsset } from '../../../src/files-native-binding';
 import { launchIdentity } from '../../../src/jobs/launch-identity';
-import { confinedProfile } from '../../../src/jobs/seatbelt';
 import { createMacosConfinedShellJob } from '../../../src/jobs/shell';
 
 // Relocated Shell chunks load the same digest-verified native policy

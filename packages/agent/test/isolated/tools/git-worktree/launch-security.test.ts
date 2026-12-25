@@ -548,14 +548,40 @@ macos(
         await configuration.commandDigest(inner),
       );
       const job = configuration.extensions[0]!.jobs![0]!;
-      const handle = await job.start(
-        { command, permissions: { filesystem: 'workspace_write', network: 'none' } },
-        {
-          sessionId: 's',
-          executionId: 'real-list',
-          signal: new AbortController().signal,
-        },
+      const invocation = {
+        command,
+        permissions: { filesystem: 'workspace_write', network: 'none' },
+      };
+      const context = {
+        sessionId: 's',
+        executionId: 'real-list',
+        signal: new AbortController().signal,
+      };
+      await expect(job.start(invocation, context)).rejects.toThrow(
+        'shell_dispatch_scope_unavailable',
       );
+      const handle = await job.start(invocation, {
+        ...context,
+        dispatchAuthorization: {
+          revision: 'worktree-test',
+          snapshot: {
+            namespace: 'builtin.permissions',
+            version: '1',
+            data: {
+              mode: 'auto',
+              workspaceTrust: true,
+              capability: {
+                kind: 'job',
+                definitionId: 'shell.command',
+                definitionVersion: '1',
+                hardAllowed: true,
+                revision: 'worktree-test',
+                executionScope: invocation.permissions,
+              },
+            },
+          },
+        },
+      });
       try {
         let output = '';
         let terminal: JobEvent | undefined;

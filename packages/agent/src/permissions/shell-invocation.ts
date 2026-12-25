@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { acceptedScopeLeaves } from '../execution-runtime/authority';
 import type { AuthorizationRequest, JobContext } from '../extensions';
 import { sandboxRoute } from '../files-native-binding';
 import { editableProjectPath } from '../jobs/project-commit';
@@ -9,7 +10,6 @@ import { absoluteAccessPath } from '../shell-access';
 import { parseShellCommandInput, scopedNodeScript, scriptFetch, scriptGet } from '../shell-input';
 import * as winComputer from '../tools/windows-computer';
 import type { ShellConfigurationOptions } from './shell';
-import { acceptedScopeLeaves } from './shell-dispatch-scope';
 import { defaultShellScope } from './workspace-shell-read';
 
 export function shellCommandKind(request: AuthorizationRequest): 'tool' | 'job' | undefined {

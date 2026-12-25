@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { confinedProfile } from '../execution-runtime/seatbelt';
 import {
   startWindowsOwnedChild,
   WindowsOwnedChildStartError,
@@ -17,7 +18,6 @@ import {
 import { materialize, type NodeProject, sendProject, verifiedStore } from './node-project';
 import { checkoutProject, checkoutRuntime, macProjectLease } from './project-lease';
 import { networkGuest, type ScriptNetwork, scriptBroker } from './script-network';
-import { confinedProfile } from './seatbelt';
 import type { ScriptEngine } from './static-preview';
 
 async function collect(input: AsyncIterable<Uint8Array>, limit: number) {

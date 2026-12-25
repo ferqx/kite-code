@@ -205,7 +205,7 @@ export interface PermissionControlRead {
 export interface ShellReviewInput extends OwnedWrite {
   /** The original Job remains running while its first, stopped launch is reviewed. */
   recovery?: {
-    proposal: import('../permissions/shell-recovery').RecoveryProposal;
+    proposal: import('../execution-runtime/diagnosis').RecoveryProposal;
     original: Json;
     startedReference?: Json;
   };

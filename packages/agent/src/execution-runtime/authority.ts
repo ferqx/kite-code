@@ -1,7 +1,7 @@
 import type { JobContext } from '../extensions';
 import { desktopProof, hasDesktopGrant } from '../jobs/desktop-application';
+import { dispatchScopeLeaves } from '../permissions/dispatch-scope';
 import { AgentError } from '../storage/types';
-import { dispatchScopeLeaves } from './dispatch-scope';
 /** Interpret only the original accepted default-policy tree, including delegated AND policies. */
 export function acceptedScopeLeaves(context: JobContext, definitionId: string) {
   const authorization = context.dispatchAuthorization;

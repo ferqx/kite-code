@@ -1,6 +1,7 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import type { FetchLike, JSONRPCMessage, Transport } from '@modelcontextprotocol/client';
 import { JSONRPCMessageSchema } from '@modelcontextprotocol/core';
+import { stopStdioChild } from '../execution-runtime/process-supervisor';
 
 /** Bounded newline transport; the SDK's unbounded stdio read buffer is not used. */
 export class BoundedStdioTransport implements Transport {
@@ -84,20 +85,7 @@ export class BoundedStdioTransport implements Transport {
     if (this.closeTask) return this.closeTask;
     this.closeTask = (async () => {
       const child = this.child;
-      if (!child || child.exitCode !== null || child.signalCode !== null) return;
-      const exited = new Promise<void>((resolve) => child.once('close', () => resolve()));
-      child.stdin?.end();
-      child.kill('SIGTERM');
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      await Promise.race([
-        exited,
-        new Promise<void>((resolve) => {
-          timer = setTimeout(resolve, 250);
-        }),
-      ]);
-      if (timer) clearTimeout(timer);
-      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
-      await exited;
+      if (child) await stopStdioChild(child, 250);
     })();
     return this.closeTask;
   }

@@ -6,6 +6,8 @@
 
 ## macOS 原生 Shell 回归
 
+[跨平台执行运行时](../packages/agent/test/isolated/jobs/execution-runtime.test.ts)覆盖并发会话、重复启动、清理未确认、拒绝旧批准、端口关闭及 Windows 原 Job 的监听观察。macOS 的进程组端口观察在 [Host Shell 用例](../packages/agent/test/isolated/jobs/macos-host-shell.test.ts)中运行。平台联验沿用 [Platform Capability Probe](../.github/workflows/platform-capability-probe.yml)。
+
 [运行时恢复](../apps/service/test/isolated/shell-recovery.test.ts)用真实 macOS 进程、隔离工作区和可控审批回答核对首次失败、审批等待、局部补权、单次原生执行、拒绝、取消和目标变化。包括通过 Bun 测试运行器触发嵌套 Seatbelt 的场景。运行 `bun test --parallel=1 --max-concurrency=1 apps/service/test/isolated/shell-recovery.test.ts`。另有[诊断与单次能力回归](../packages/agent/test/isolated/permissions/shell-recovery.test.ts)和[真实模型只审批回放](e2e/live/model/README.md#运行时恢复审批)。
 
 在 macOS 原生终端运行 [confined-shell](../packages/agent/test/isolated/jobs/confined-shell.test.ts) 和 [macos-host-shell](../packages/agent/test/isolated/jobs/macos-host-shell.test.ts)。启动测试的进程需要能加载 Seatbelt、创建本机测试监听和执行自有临时辅助程序。被测 Job 仍使用产品的原生沙箱。Kite 的普通离线 Shell 自身已经受限，在其中启动这组测试时，测试准备阶段就可能遇到 `sandbox_apply: Operation not permitted` 或 `EPERM`。对照时保留相同代码和测试选择，分别核对外层执行范围、实际派发及原命令退出状态。

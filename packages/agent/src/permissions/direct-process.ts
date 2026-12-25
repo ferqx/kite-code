@@ -1,15 +1,15 @@
 import { lstatSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, relative, sep } from 'node:path';
+import { acceptedScopeLeaves } from '../execution-runtime/authority';
+import { publicEgress } from '../execution-runtime/network-broker';
 import type { JobContext, JobDefinition, JobEvent, JobHandle } from '../extensions';
 import { consoleDigest, consoleExecution } from '../files-native-binding';
 import { launchIdentity } from '../jobs/launch-identity';
 import { privateName, restrictedProjectName } from '../jobs/project-commit';
-import { publicEgress } from '../jobs/public-egress';
 import { shellCompletion } from '../jobs/shell-completion';
 import { AgentError } from '../storage/types';
 import { createWorkspaceFiles } from '../tools/files';
 import type { LiteralRead } from './shell-command-policy';
-import { acceptedScopeLeaves } from './shell-dispatch-scope';
 import { type commandRequest, isolatedProject } from './shell-invocation';
 import { textPlanner } from './text-sandbox';
 import { defaultShellScope, sensitive } from './workspace-shell-read';

@@ -13,6 +13,7 @@ import { open, readFile, unlink } from 'node:fs/promises';
 import { createConnection, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
+import { loopbackControlEndpoint } from '../../execution-runtime/ports';
 import type { JobContext, Json } from '../../extensions';
 import { runtimeEnvironment } from '../../platform/runtime';
 import { agentBrowserVersion } from './assets';
@@ -338,12 +339,7 @@ export function createNativeBrowserTransport(
     if (options.attachment) {
       const endpoint = new URL(options.attachment.cdpUrl);
       if (
-        endpoint.protocol !== 'ws:' ||
-        endpoint.hostname !== '127.0.0.1' ||
-        endpoint.username ||
-        endpoint.password ||
-        endpoint.search ||
-        endpoint.hash ||
+        !loopbackControlEndpoint(endpoint) ||
         !/^\/kite-native\/[a-f0-9-]{72}$/.test(endpoint.pathname)
       )
         throw failure('browser_attachment_invalid');

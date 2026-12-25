@@ -1,9 +1,9 @@
 import { lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import type { JobContext, JobHandle } from '../extensions';
-import { markTemporaryRoot, type RecoveryGrant } from '../permissions/shell-recovery';
+import { type LaunchIdentity, verifyLaunchIdentities } from '../jobs/launch-identity';
 import { AgentError } from '../storage/types';
-import { type LaunchIdentity, verifyLaunchIdentities } from './launch-identity';
+import { markTemporaryRoot, type RecoveryGrant } from './diagnosis';
 
 // The capability exists only on the fresh, single-use host context. It
 // never enters the tool schema or the original dispatch proof.

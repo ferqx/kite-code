@@ -33,7 +33,7 @@
 |---|---|---|
 | Service 装配 | [运行绑定](../../apps/service/src/configuration/create-run-binding.ts#L1390-L1426)创建 builtin.auto、审批模型身份、配置摘要和回退。[模型用途](../../apps/service/src/model-roles.ts)包含 autoApproval。 | 新 Run 不解析审批模型、密钥、预算、图像证据或超时。移除审批提供商也能启动。 |
 | 权限入口 | [策略](../../packages/agent/src/permissions/index.ts#L716-L935)先核 capability、硬限制、工作区信任，再分流 GUI、豁免、Full、安全读、accept_edits、Auto 和人工卡。Auto 既有专用检查也有通用检查。 | 在原入口替换 check 分支。仅关掉 reviewer 会留下不可用或等待路径。 |
-| 组合授权 | [父子交集](../../packages/agent/src/permissions/inheritance.ts)、[Grant](../../packages/agent/src/storage/sqlite/permission-grants.ts)、[派发范围](../../packages/agent/src/permissions/shell-dispatch-scope.ts)已经处理控制来源、策略叶、授权与身份。 | 保留所有独立策略的否决权、修订和撤销。新能力按维度求交，未知不得放大。 |
+| 组合授权 | [父子交集](../../packages/agent/src/permissions/inheritance.ts)、[Grant](../../packages/agent/src/storage/sqlite/permission-grants.ts)、[派发范围](../../packages/agent/src/execution-runtime/authority.ts)已经处理控制来源、策略叶、授权与身份。 | 保留所有独立策略的否决权、修订和撤销。新能力按维度求交，未知不得放大。 |
 | Shell | [Shell 权限](../../packages/agent/src/permissions/shell.ts#L1760-L1867)解析目录、参数、平台、GUI、交付来源和范围。[父子批准](../../packages/agent/src/tools/shell-approval.ts#L245-L280)已有特定模式下的复用。部分 Windows 路径只在 Job 决定。 | 固定附着 Job 可以共享一次用户决定。其余入口不能借父操作通行。 |
 | 历史和恢复 | [授权存储](../../packages/agent/src/storage/sqlite/authorization-check.ts)、[证据](../../packages/agent/src/storage/sqlite/authorization-policy-evidence.ts)、[最终派发](../../packages/agent/src/storage/sqlite/owner-dispatch.ts)承担不同职责。 | 保留历史解码与原始审批事实，切断旧结果对新派发的授权。 |
 | 文件恢复 | [Files 检查点](../../packages/agent/src/business/file-checkpoints/README.md)覆盖特定 write/edit 的前后内容和恢复。普通工作区 Files 在 Auto 已可直接执行。 | 复用可验证的内容和恢复能力。不能据此承诺 Shell 任意写入、重命名、删除或 Git 状态均可回滚。 |
@@ -45,11 +45,11 @@
 | 环境 | 已存在 | 取消审批模型前需要补齐 |
 |---|---|---|
 | macOS 普通 Shell | [策略生成](../../packages/agent/src/jobs/host-preparation.ts#L248-L309)允许广泛读取，工作区写入范围包含工作区、受管临时目录及特定附加根。网络为 none / internet，另有限制 Unix socket 的规则。 | 默认改为最小可读视图，分别列出工作区、附件、运行时和专属临时根。阻止访问宿主私有配置、数据库、认证材料、其他会话和宿主控制接口。限制工作区内敏感文件、可执行配置和 Git 元数据。 |
-| macOS 宿主装配 | [默认 host](../../apps/service/src/process-service.ts#L915-L946)传 protectedRoots 空数组，有单独运行时只读资产。另有[受限配置](../../packages/agent/src/jobs/seatbelt.ts)，不能据此推断普通命令都使用该配置。 | 核验最终生成的策略。注意 [guiAllowed](../../packages/agent/src/permissions/shell.ts#L776)与保护列表耦合，直接填数组可能影响 GUI。把 GUI 放到独立受控执行器。 |
+| macOS 宿主装配 | [默认 host](../../apps/service/src/process-service.ts#L915-L946)传 protectedRoots 空数组，有单独运行时只读资产。另有[受限配置](../../packages/agent/src/execution-runtime/seatbelt.ts)，不能据此推断普通命令都使用该配置。 | 核验最终生成的策略。注意 [guiAllowed](../../packages/agent/src/permissions/shell.ts#L776)与保护列表耦合，直接填数组可能影响 GUI。把 GUI 放到独立受控执行器。 |
 | Windows 受限模式 | [现行约束](../../docs/active/windows-shell-sandbox.md#L95)是 WRITE_RESTRICTED 和 ACL 限写，读取沿宿主 ACL。[离线设置](../../packages/agent/src/jobs/windows-shell.ts#L752-L773)提供应用提示，未承诺系统级禁网。Job Object 监管进程。 | 读隔离和强制网络隔离分别验收。候选为无额外网络能力的 [AppContainer](https://learn.microsoft.com/en-us/windows/win32/secauthz/appcontainer-isolation) 配合最小文件授权，或隔离 VM。验证 Git Bash、PowerShell、OfficeCLI、IPC 与清理兼容性。仅有 Runner 文件或环境变量不能视作具备能力。 |
 | Windows 原装 Git Bash、原生 GUI | [原装分支](../../packages/agent/src/jobs/windows-shell.ts#L562-L599)具有普通用户文件和网络访问，受限准备失败不应回退。 | 按真实能力单独申请，不能用“工作区离线”授权启动。 |
 | Linux | [默认 Service](../../apps/service/src/process-service.ts#L827)仅为 darwin / win32 装配该 Shell。仓库有 Linux 进程证据代码。 | 不把进程证据当成可用沙箱。保持现有支持范围，未装配时返回不可用。 |
-| 共用范围 | [Shell scope](../../packages/agent/src/jobs/shell-scope.ts)只有少数文件、网络和 GUI 组合。 | 加入读根、写回目标、执行资产、网络端点、IPC、凭据、子进程、运行预算和输出去向。宿主报告能强制执行的上限，不采信工具自报。 |
+| 共用范围 | [Shell scope](../../packages/agent/src/execution-runtime/sandbox.ts)只有少数文件、网络和 GUI 组合。 | 加入读根、写回目标、执行资产、网络端点、IPC、凭据、子进程、运行预算和输出去向。宿主报告能强制执行的上限，不采信工具自报。 |
 
 以上是源码与契约所能支持的判断，没有在真实平台上重新认证隔离能力。macOS 允许读取仍受操作系统实际 ACL 和隐私控制约束。脚本可读内容也可能经 stdout、工具结果、模型上下文或外部工具送出，禁网本身不足以防止泄露。
 

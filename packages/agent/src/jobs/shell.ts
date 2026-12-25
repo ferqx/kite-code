@@ -11,6 +11,9 @@ import type {
   StopConfirmation,
   ToolResult,
 } from '@kite-ai/agent/extensions';
+import { bindRecoveryTemp } from '../execution-runtime/grants';
+import { publicEgress } from '../execution-runtime/network-broker';
+import { superviseProcess } from '../execution-runtime/process-supervisor';
 import { JobStartError } from '../extensions';
 import { spawnAsset } from '../files-native-binding';
 import { MACOS_SHELL_START_TIMEOUT_MS } from '../platform/process/darwin-launchd-supervisor';
@@ -26,14 +29,12 @@ import { captureMacosHostLaunch, type MacosHostPaths } from './host-preparation'
 import type { ShellOutputCollection } from './output-collection';
 import { prepareShellOutputCollection } from './output-collection';
 import { usePrivateCaches } from './private-caches';
-import { publicEgress } from './public-egress';
 import {
   copyShellProcessEvidence,
   decodeMacosShellProcessEvidence as decodeShellProcessEvidence,
   type MacosShellProcessEvidence as ShellProcessEvidence,
   shellProcessEvidenceEnded,
 } from './shell-process-evidence';
-import { bindRecoveryTemp } from './shell-recovery';
 import { spawnSupervisor, startCode, startPhase } from './shell-start';
 
 export { windowsGuardStatus } from '../files-native-binding';
@@ -841,10 +842,8 @@ function shellJob(
         }
         state.rejectReady(new Error(code, { cause }));
       });
-      proc.once('exit', (code, signal) => {
-        state.brokerExit = { code, signal, reaped: true };
-      });
-      proc.on('close', () => {
+      superviseProcess(proc, (exit) => {
+        state.brokerExit = exit ?? undefined;
         if (
           startupCancelled &&
           brokerFrames === 1 &&

@@ -34,7 +34,7 @@ Windows 10 22H2 x64 是最低目标。当前 Windows Auto 未达到 macOS Auto �
 
 - **复合命令与写回。** 在可信工作区以默认离线范围复制并比较文件，或运行含管道和子 Shell 的字面命令组，macOS 可以只向副本提供选定输入，成功后排他发布一个新文件。Windows 的[通用规划](../../packages/agent/src/permissions/direct-process.ts)已接入 PowerShell 和单结果私有目录。[执行根](../../packages/agent/src/permissions/shell-review-worktree.ts)与 Files 在目录句柄持有期间的检查均使用完整整数文件标识，避免 NTFS 索引经 JavaScript 浮点数转换后误报目录变化。Git Bash 直接在严格容器启动时两台 Server 都报告 MSYS 初始化失败，现由同一隔离边界中的 Rust 工作进程计算已解析的字面复制、静默比较和输出组合。任意 Bash 程序不适用。已有只读组合和受管脚本的通过结果不覆盖这个缺陷。等价验证须覆盖两种 Windows Shell 的对应操作、短路和退出码、输入冲突、失败及取消不发布、未知结果不重放。
 - **获准目录的访问。** 具备 ProjFS 的 Windows 宿主可在私有工作目录按需提供当前 Job 选中的相对路径和运行中新增的普通文件。程序映像仍在原位置，数据视图改变了工作目录，无法给要求原绝对路径的程序提供相同语义。原目录模式继续逐对象核对和撤销权限，未向源目录添加继承权限。参见[真实目录回归](../../native/process-sandbox/tests/projection.rs)。
-- **通用受控联网。** macOS 的[受控出站](../../packages/agent/src/jobs/public-egress.ts)可供支持代理的程序访问公网 HTTPS。Windows 原生控制台无直接联网能力，防护服务仅增加阻断。[多连接通道](../../native/windows-sandbox-runner/src/proxy_channel.rs)每 Job 最多 16 条并发连接，累计 128 条，每条单独进入宿主 CONNECT 代理。请求半关闭后响应仍可回传。适用范围限于获准的控制台调用，不覆盖任意命令和跨 Job 端点。受管 GET、受管开发服务和同一 Job 内回环不能证明通用公网代理或独立 Job 间的动态端点隔离。必须分别验证允许目标、其他目标拒绝、端口重用、失联撤权和独立文件身份，不能依靠共享容器身份或持久回环豁免。
+- **通用受控联网。** macOS 的[受控出站](../../packages/agent/src/execution-runtime/network-broker.ts)可供支持代理的程序访问公网 HTTPS。Windows 原生控制台无直接联网能力，防护服务仅增加阻断。[多连接通道](../../native/windows-sandbox-runner/src/proxy_channel.rs)每 Job 最多 16 条并发连接，累计 128 条，每条单独进入宿主 CONNECT 代理。请求半关闭后响应仍可回传。适用范围限于获准的控制台调用，不覆盖任意命令和跨 Job 端点。受管 GET、受管开发服务和同一 Job 内回环不能证明通用公网代理或独立 Job 间的动态端点隔离。必须分别验证允许目标、其他目标拒绝、端口重用、失联撤权和独立文件身份，不能依靠共享容器身份或持久回环豁免。
 
 当前不支持的操作沿用既有授权或拒绝路径，受限派发失败不能自动切换更宽权限。上述缺陷与桌面 UAC 尚未实测、正式资格未通过分别记录。见[同提交证据及范围](../plans/2026-12-22-deterministic-authorization.md#283-统一受限执行和撤权)。
 
@@ -525,7 +525,7 @@ original_console 支持两种只读范围。在一级工作子目录运行显式
 
 在工作区根目录显式启动本地只读控制台程序时，Auto 的 public 申请必须经 Job 审批。宿主绑定程序与 Runner 摘要。此范围只给工作区内的程序映像授权，参数不推导任何数据文件或目录权限，派发时重新核授权交集。其他不能表达的窄范围不能自动改成 internet。默认离线路径不创建通道。
 
-[原生通道](../../native/process-sandbox/src/tunnel.rs)核实固定安装位置的映像与当前 Runner 摘要一致，使用同一 Job 和同一离线 AppContainer 启动非提权管道进程。它在容器内的随机回环端口接收连接，通过[分流管道](../../native/windows-sandbox-runner/src/proxy_channel.rs)传输字节。每个通道独立连接同一已核代理，并发上限 16，累计上限 128。宿主只连接当前授权 Job 持有的[认证代理](../../packages/agent/src/jobs/public-egress.ts)，由代理核对目标、DNS 全集和公网 443 端口。没有入站宿主代理授权、持久回环豁免或跨任务文件身份共享。启动失败、取消和任务结束均沿原 Job 树终止与清理，不自动改走原装进程。多连接传输的验证不能替代包管理器和开发服务实测。
+[原生通道](../../native/process-sandbox/src/tunnel.rs)核实固定安装位置的映像与当前 Runner 摘要一致，使用同一 Job 和同一离线 AppContainer 启动非提权管道进程。它在容器内的随机回环端口接收连接，通过[分流管道](../../native/windows-sandbox-runner/src/proxy_channel.rs)传输字节。每个通道独立连接同一已核代理，并发上限 16，累计上限 128。宿主只连接当前授权 Job 持有的[认证代理](../../packages/agent/src/execution-runtime/network-broker.ts)，由代理核对目标、DNS 全集和公网 443 端口。没有入站宿主代理授权、持久回环豁免或跨任务文件身份共享。启动失败、取消和任务结束均沿原 Job 树终止与清理，不自动改走原装进程。多连接传输的验证不能替代包管理器和开发服务实测。
 
 ## 可选网络防护服务
 

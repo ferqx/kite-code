@@ -61,7 +61,7 @@
 
 ### 一份可复核的执行方案
 
-[Shell 装配](../../packages/agent/src/permissions/shell.ts)由 planCommand 统一选择授权与启动路径，输入由宿主采集。授权时固定方案与摘要，派发时用最新对象身份和策略复算比较。沿用 `digestShellCommand` 和 [最终权限交集](../../packages/agent/src/permissions/shell-dispatch-scope.ts)，不把上一次计算结果当作仍有效的权限。
+[Shell 装配](../../packages/agent/src/permissions/shell.ts)由 planCommand 统一选择授权与启动路径，输入由宿主采集。授权时固定方案与摘要，派发时用最新对象身份和策略复算比较。沿用 `digestShellCommand` 和 [最终权限交集](../../packages/agent/src/execution-runtime/authority.ts)，不把上一次计算结果当作仍有效的权限。
 
 | 所需事实 | 从哪里取得 | 如何使用 |
 | --- | --- | --- |
@@ -103,7 +103,7 @@
 
 ### macOS
 
-基线中 [Rust 启动入口](../../native/process-sandbox/src/mac.rs)已有 `spawn_owned`，[guardian](../../packages/agent/src/platform/process/darwin-owned-coalition.ts)仍负责进程树证明。[受限规则](../../packages/agent/src/jobs/seatbelt.ts)与[宿主准备](../../packages/agent/src/jobs/host-preparation.ts)曾分别组装 Seatbelt。当前读写规则、程序映射和代理端点按同一份结构化约束交给 [Rust](../../native/process-policy/src/seatbelt.rs) 生成。保留现有 launchd 监督与 coalition 清理，不能用仅供测试的进程组回收代替。
+基线中 [Rust 启动入口](../../native/process-sandbox/src/mac.rs)已有 `spawn_owned`，[guardian](../../packages/agent/src/platform/process/darwin-owned-coalition.ts)仍负责进程树证明。[受限规则](../../packages/agent/src/execution-runtime/seatbelt.ts)与[宿主准备](../../packages/agent/src/jobs/host-preparation.ts)曾分别组装 Seatbelt。当前读写规则、程序映射和代理端点按同一份结构化约束交给 [Rust](../../native/process-policy/src/seatbelt.rs) 生成。保留现有 launchd 监督与 coalition 清理，不能用仅供测试的进程组回收代替。
 
 用通用进程方案跑一个带依赖的项目和一个未登记的 CLI。优先让测试读取实际依赖、写独立缓存和临时输出。构建、格式化需要写回时，沿用[项目发布事务](../../packages/agent/src/jobs/project-commit.ts)，明确允许的产物目录或普通文本目标，复核基线、链接和保护路径。原目录的变更仍有实际副作用，只有隔离结果可在发布前丢弃。不能只因名字是 `npm test` 就放行任意生命周期脚本。
 
@@ -115,7 +115,7 @@
 | --- | --- | --- |
 | 复合命令与写回 | 从[单映像执行](../../native/process-sandbox/src/system_image.rs)扩展为可固定解释器、工具链和必要子进程的私有工作目录。Git Bash 和 PowerShell 各用原方言执行完整命令，先支持准确输入与单个新结果，再共享项目差异发布 | 两种方言分别验证复制与比较、中文与空格路径、管道、短路、退出码、并发改源、取消。非零退出、输入被改、产生额外文件或未证实停止时零发布。核对原件和结果字节 |
 | 大目录及运行时选取文件 | 指定文件继续走原目录按句柄授权。对大目录先验证按需只读映射，Rust 在枚举及首次打开时按已授权根、对象身份和保护范围取数据。对已启用 [ProjFS](https://learn.microsoft.com/en-us/windows/win32/projfs/enabling-windows-projected-file-system) 的机器，复用既有单文件实验结论，重点验证容器内完整项目、[视图变化](https://learn.microsoft.com/en-us/windows/win32/projfs/handling-view-changes)和撤销。未启用时保留原有界资源集合，不自动安装组件 | 分开测大量无关同级项、大量已选项、启动后新增的合法文件与同名替换。普通程序按运行时路由读取，敏感项、树外链接和未选同级内容不可读。对比枚举量、打开量、复制字节、句柄峰值、ACL 及撤销时间。映射能完成任务与原路径透明读取分开报告 |
-| 受控公网与本机开发服务 | 将[单连接通道](../../native/process-sandbox/src/tunnel.rs)扩为同一离线容器内有界并发通道，每条连接经[宿主代理](../../packages/agent/src/jobs/public-egress.ts)核目的地、DNS 结果和端口。批准指定目标时代理须实际限制目标。程序身份、数据文件和出站范围分别授权。本机服务继续由宿主持有，绑定服务 Job、会话、根任务与路径前缀 | 用真实包管理器验证多连接和子进程。分别验证未准目标拒绝、不能直连、端口复用、跨 Job 拒绝、停止后撤销在途连接。防护失联要停止整树并禁发布。不能以同一容器自连证明其他 Job 可以安全访问 |
+| 受控公网与本机开发服务 | 将[单连接通道](../../native/process-sandbox/src/tunnel.rs)扩为同一离线容器内有界并发通道，每条连接经[宿主代理](../../packages/agent/src/execution-runtime/network-broker.ts)核目的地、DNS 结果和端口。批准指定目标时代理须实际限制目标。程序身份、数据文件和出站范围分别授权。本机服务继续由宿主持有，绑定服务 Job、会话、根任务与路径前缀 | 用真实包管理器验证多连接和子进程。分别验证未准目标拒绝、不能直连、端口复用、跨 Job 拒绝、停止后撤销在途连接。防护失联要停止整树并禁发布。不能以同一容器自连证明其他 Job 可以安全访问 |
 
 **最早验证的不确定项是大目录。** 先在 Windows 10 22H2 与 Windows 11 做一次真实构建的对照，比较原目录、按需投影和必要副本。ProjFS 是可选组件，投影路径和缓存语义可能不满足依赖原路径或实时变更的程序。若无法同时满足原路径、动态新增、保护项和撤权，就保留该缺口并报告具体失败场景。不能用增大上限、共享 SID、继承整树 ACL、人工批准宿主进程或测试机预装组件宣称解决。首轮不引入新的内核驱动或常驻提权服务。
 

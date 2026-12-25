@@ -21,6 +21,8 @@ macOS [Seatbelt](../../native/process-policy/src/seatbelt.rs)统一生成受限�
 
 [macOS 运行时恢复](../../packages/agent/src/execution/dispatch/job.ts)在同一活跃 Job 中保留输出游标和取消关系。仅在初次沙箱进程明确失败且监督结束后，按[独立恢复审核](authorization.md#新运行的宿主授权与危险-shell-审核)作一次新的决定。局部补权仍使用 Rust 编译的 Seatbelt。嵌套隔离无法靠局部授权满足时，才允许受监督的当前用户进程。首次派发快照和引用保持原值，另存首次结果、输出分界、审批和第二个进程引用。恢复失败或第二次结果未知均不会再启动。
 
+[运行时](../../packages/agent/src/execution-runtime/README.md)按会话和执行 ID 管理启动及回收。受管预览按实际绑定登记，工作树切换后不能借用别的绑定的端口。普通进程按原身份观察监听，程序输出的 URL、端口数字和历史进程记录均不能授予访问或终止权限。
+
 macOS Auto 在选定执行路径前核实[危险操作](../../packages/agent/src/permissions/shell.ts)。Git 子命令和文件名可能同时形似副本的输入和输出，但私有副本没有仓库元数据，也不能发布删除。真实 Git 变更、复合命令中明确的删除及可识别的内层删除在原工作区沙箱的授权范围内先审后执行。审批失败或拒绝时不派发，副本失败也不会重试到原目录。一般测试和构建仍在离线副本运行。[实际派发测试](../../apps/service/test/isolated/shell-review.test.ts)
 
 macOS Auto 的[字面参数副本](../../packages/agent/src/jobs/project-commit.ts)沿用离线项目 Seatbelt 和进程树停止证明。明确列出的候选名不代表创建请求。原工作区保持隔离，宿主仅在成功后按 Files 不存在基线发布实际新增的单个文件，沿用项目锁、日志恢复和写回配额。分组内的字面参数只用于选择受限副本，不参与只读判定或前缀许可。未匹配时沿用原有授权流程。

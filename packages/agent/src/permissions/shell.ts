@@ -1,13 +1,19 @@
 import { lstat, realpath } from 'node:fs/promises';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import {
-  createMacosHostShellJob,
-  createShellJob,
-  createWindowsShellJob,
-} from '@kite-ai/agent/jobs/shell';
 import { createShellExtension } from '@kite-ai/agent/shell';
-import type { AuthorizationRequest, Extension, JobDefinition, JobHandle } from '../extensions';
+import { ExecutionRuntime } from '../execution-runtime';
+import {
+  acceptedScopeLeaves,
+  hostExecutionScope,
+  verifyShellDigest,
+  verifyShellRisk,
+  workerExecutionScopes,
+} from '../execution-runtime/authority';
+import { createBackendFactory } from '../execution-runtime/backends';
+import { detectCapabilities } from '../execution-runtime/capabilities';
+import { captureRecoveryInputs } from '../execution-runtime/grants';
+import type { AuthorizationRequest, Extension } from '../extensions';
 import { JobStartError } from '../extensions';
 import {
   desktopProof,
@@ -19,7 +25,6 @@ import { type DesktopPreview, DesktopPreviewJobs } from '../jobs/desktop-preview
 import { bundledOfficeCliBinding } from '../jobs/officecli-runtime';
 import { bundledRipgrepPath, verifyRipgrepDigest } from '../jobs/ripgrep';
 import { creationParents } from '../jobs/shell-access';
-import { captureRecoveryInputs, recoveryContext } from '../jobs/shell-recovery';
 import { startCode } from '../jobs/shell-start';
 import { previewPlanner, type ScriptEngine, startPreview } from '../jobs/static-preview';
 import { captureWindowsGitBashRuntime, windowsGitProgram } from '../jobs/windows-git-bash';
@@ -30,7 +35,7 @@ import {
 import { runnerStamp, windowsUserLocale } from '../jobs/windows-shell';
 import { windowsShellDiagnostic } from '../jobs/windows-shell-diagnostics';
 import type { WorkingEnvironment } from '../model-context';
-import { compatibleAccessSchema, type ShellAccess } from '../shell-access';
+import { compatibleAccessSchema } from '../shell-access';
 import { parseShellCommandInput, permissionsSchema, shellGuiSchema } from '../shell-input';
 import { AgentError } from '../storage/types';
 import { createComputerTool } from '../tools/computer';
@@ -45,13 +50,7 @@ import {
 } from '../tools/git-worktree/protocol';
 import * as winComputer from '../tools/windows-computer';
 import { shellToolCapability as describe } from './capabilities';
-import {
-  consoleScope,
-  directPlanner,
-  type FileSelection,
-  publicConsole,
-  startDirectJob,
-} from './direct-process';
+import { consoleScope, directPlanner, publicConsole, startDirectJob } from './direct-process';
 import { createDocumentDelivery } from './document-delivery';
 import type { CapabilityDescription, PermissionPolicySnapshot } from './index';
 import { macosGitCandidates } from './macos-git';
@@ -68,14 +67,6 @@ import {
   verifyShellDispatchAssets,
 } from './shell-assets';
 import { createShellCommandPolicy } from './shell-command-policy';
-import {
-  acceptedScopeLeaves,
-  hostExecutionScope,
-  hostFilesystemScope,
-  verifyShellDigest,
-  verifyShellRisk,
-  workerExecutionScopes,
-} from './shell-dispatch-scope';
 import { literalPrefixArgv, prefixProgramIdentity } from './shell-file-evidence';
 import { shellRiskFacts } from './shell-hazards';
 import {
@@ -85,8 +76,6 @@ import {
   isolatedProject,
   managedEffects,
   managedShell,
-  managedShellEnvironment,
-  projectRuntimeRoots,
   projectTest,
   shellCommandKind,
   shellToolIds,
@@ -95,7 +84,6 @@ import {
 } from './shell-invocation';
 import type { ShellConfigurationOptions } from './shell-options';
 import { shellExplorationPresentation } from './shell-presentation';
-import { offerShellRecovery } from './shell-recovery';
 import {
   shellReviewDirectory,
   shellReviewWithDirectory,
@@ -107,8 +95,8 @@ import { windowsReadSequence } from './windows-read-pair';
 import { createReadPlanner, defaultShellScope, type ReadLaunch } from './workspace-shell-read';
 import { hashShellObject, worktreeAssets } from './worktree-shell-assets';
 
+export { hostExecutionScope, hostFilesystemScope } from '../execution-runtime/authority';
 export { inspectShellAssets } from './shell-assets';
-export { hostExecutionScope, hostFilesystemScope } from './shell-dispatch-scope';
 export { shellToolIds } from './shell-invocation';
 export type { ShellConfigurationOptions } from './shell-options';
 
@@ -262,7 +250,8 @@ export async function createShellConfiguration(input: {
         : undefined;
     };
     const host = options.host;
-    const guiAllowed = host && !host.protectedRoots.length && !host.protectedFiles?.length;
+    const capabilities = detectCapabilities(options);
+    const guiAllowed = capabilities.desktop;
     const macosGui = options.platform === 'darwin' && host?.macosGui === true && guiAllowed;
     const riskOptions = {
       bundledScript: input.bundledScript,
@@ -490,11 +479,14 @@ export async function createShellConfiguration(input: {
         );
       return { classified, read, direct, risk, projectCopy, unattended };
     }
+    const previews = new DesktopPreviewJobs(input.desktopPreview);
+    const runtime = new ExecutionRuntime(capabilities, (handle) => previews.stop(handle));
     const { previewFor, endpoints } = previewPlanner(
       cwd,
       supervisor,
       [...riskOptions.protectedPaths, ...(host ? [host.controlBase] : [])],
       input.scriptEngine,
+      runtime.ports,
     );
     function digestShellCommand(
       request: Pick<AuthorizationRequest, 'kind' | 'definitionId' | 'definitionVersion'>,
@@ -651,106 +643,23 @@ export async function createShellConfiguration(input: {
     };
     const { desktopCli, usesDesktop, legacyDesktop, desktopDisabled, usesManagedScratch } =
       desktopChecks(options, !!scratch, jobOptions.trustedWorkerLaunch, input.desktopEnabled);
-    const makeJob = async (
-      directory = cwd,
-      jobSignal?: AbortSignal,
-      omitDesktop = false,
-      worktreeRoots?: readonly { path: string; dev: string; ino: string }[],
-      slotProof?: string,
-      scratchOnly = false,
-      publicationTarget?: string,
-      workspaceReadOnly = false,
-      testView: boolean | FileSelection = false,
-      publicNetworkOnly = false,
-      access?: ShellAccess,
-      accessParents?: ReturnType<typeof creationParents>,
-    ) => {
-      const env = managedShellEnvironment(
-        options,
-        cwd,
-        !!scratch,
-        omitDesktop,
-        scratchOnly || workspaceReadOnly || !!testView || publicNetworkOnly,
-        publicationTarget,
-        bun.digest,
-      );
-      const launchOptions = {
-        ...jobOptions,
-        env,
-        trustedWorkerLaunch: (command: string) => {
-          const worker = jobOptions.trustedWorkerLaunch(command);
-          return worker && slotProof
-            ? { ...worker, env: { ...worker.env, KITE_WORKTREE_SLOT: slotProof } }
-            : worker;
-        },
-      };
-      return options.platform === 'win32' && options.windows && host
-        ? await createWindowsShellJob(
-            {
-              ...launchOptions,
-              ...options.windows,
-              ...(native
-                ? {
-                    expectedNativeRuntimeIdentity: native.identity,
-                    nativeWorktreePowerShell: nativeWorker,
-                  }
-                : {}),
-              cwd: directory,
-              workspaceRoot: cwd,
-              worktreeRoots,
-              controlBase: host.controlBase,
-              expectedSupervisorDigest: supervisor.digest,
-              expectedSupervisorStamp: supervisorStamp,
-              expectedRipgrep: searchAsset,
-              expectedGit: git,
-              readOnlyLaunch: (context) => readOnlyWindowsJobs.get(context.executionId),
-              executionScope: (context) => {
-                const read = readOnlyWindowsJobs.get(context.executionId);
-                const scope = executionScope(context, !!read?.queryWorker);
-                return defaultShellScope(scope) && read
-                  ? { filesystem: 'read_only', network: 'none' }
-                  : scope;
-              },
-            },
-            jobSignal && input.signal
-              ? AbortSignal.any([input.signal, jobSignal])
-              : (jobSignal ?? input.signal),
-            native,
-            configuredStagedRuntime,
-          )
-        : host
-          ? createMacosHostShellJob({
-              ...launchOptions,
-              cwd: directory,
-              ...host,
-              ...(omitDesktop ? { desktopCli: undefined } : {}),
-              workspaceRoot: cwd,
-              scratchOnly,
-              workspaceReadOnly,
-              isolatedTest: testView === true,
-              ...(testView === true || publicNetworkOnly
-                ? {
-                    runtimeReadOnlyRoots: [
-                      ...(host.runtimeReadOnlyRoots ?? []),
-                      ...projectRuntimeRoots(env.PATH, cwd),
-                    ],
-                  }
-                : {}),
-              operands: typeof testView === 'object' ? testView : undefined,
-              publicNetworkOnly,
-              access,
-              accessParents,
-              publicationTarget,
-              worktreeRoots,
-              managedWrites: (context) => managedWrites.get(context.executionId),
-              filesystemScope: hostFilesystemScope,
-              executionScope,
-            })
-          : createShellJob({ ...launchOptions, cwd: directory });
-    };
+    const makeJob = createBackendFactory({
+      options,
+      jobOptions,
+      supervisor,
+      bun,
+      searchAsset,
+      git,
+      supervisorStamp,
+      nativeWorker,
+      native,
+      configuredStagedRuntime,
+      executionScope,
+      readOnlyWindowsJobs,
+      managedWrites,
+      signal: input.signal,
+    });
     const job = await makeJob();
-    const previews = new DesktopPreviewJobs(input.desktopPreview);
-    const handleOwners = new WeakMap<JobHandle, JobDefinition>();
     const services = { endpoints, resolveInput: input.resolveInput };
     const extension = createShellExtension({
       ...(selected.includes('computer.execute') && host?.desktopCli && input.computerExecutor
@@ -870,7 +779,8 @@ export async function createShellConfiguration(input: {
               });
               let selectedJob = job;
               try {
-                if (executionScope(context).filesystem === 'workspace_write') {
+                const workerScope = executionScope(context);
+                if (workerScope.filesystem === 'workspace_write') {
                   const removal =
                     worker.phase === 'remove'
                       ? await removalScope(
@@ -896,17 +806,20 @@ export async function createShellConfiguration(input: {
                     throw new JobStartError(undefined, 'worktree_permission_denied');
                   if (extra?.roots) {
                     const { roots, slotProof } = extra;
-                    selectedJob = await makeJob(cwd, context.signal, false, roots, slotProof);
+                    selectedJob = await makeJob({
+                      directory: cwd,
+                      jobSignal: context.signal,
+                      worktreeRoots: roots,
+                      slotProof,
+                    });
                   } else if (extra) managedWrites.set(context.executionId, extra);
                 }
                 dispatched = true;
-                const handle = await selectedJob.start({ command }, context);
-                handleOwners.set(handle, selectedJob);
-                return handle;
-              } catch (error) {
-                if (error instanceof JobStartError && error.handle)
-                  handleOwners.set(error.handle, selectedJob);
-                throw error;
+                return await runtime.start({
+                  context,
+                  cwd,
+                  launch: { kind: 'worktree', command, backend: selectedJob, scope: workerScope },
+                });
               } finally {
                 managedWrites.delete(context.executionId);
                 workerScopes.delete(context.executionId);
@@ -961,7 +874,14 @@ export async function createShellConfiguration(input: {
                   { preview },
                 ),
               );
-              return await startPreview(job, context, preview, handleOwners, engine, services);
+              return await runtime.start({
+                context,
+                cwd,
+                launch: {
+                  kind: 'preview',
+                  start: (owners) => startPreview(job, context, preview, owners, engine, services),
+                },
+              });
             }
             if (classified.powerShell) {
               const denial = powerShellScopeDenial(classified.powerShell, executionScope(context));
@@ -1029,7 +949,14 @@ export async function createShellConfiguration(input: {
               consoleScope(scope, proxy) &&
               acceptedScopeLeaves(context, 'shell.command').some((leaf) => leaf.mode === 'auto')
             )
-              return startDirectJob(job, context, cwd, direct, handleOwners);
+              return runtime.start({
+                context,
+                cwd,
+                launch: {
+                  kind: 'direct',
+                  start: (owners) => startDirectJob(job, context, cwd, direct, owners),
+                },
+              });
             if (proxy) throw new AgentError('shell_dispatch_scope_unavailable');
             const launch = read;
             if (command.startsWith('computer_execute ') && (!parsed.gui || !desktopProof(context)))
@@ -1092,20 +1019,19 @@ export async function createShellConfiguration(input: {
               roots ||
               parsed.workdir !== undefined ||
               omitDesktop
-                ? await makeJob(
-                    directory.path,
-                    context.signal,
-                    omitDesktop || scratchOnly || !!publication || readOnly,
-                    roots,
-                    undefined,
+                ? await makeJob({
+                    directory: directory.path,
+                    jobSignal: context.signal,
+                    omitDesktop: omitDesktop || scratchOnly || !!publication || readOnly,
+                    worktreeRoots: roots,
                     scratchOnly,
-                    publication?.target,
-                    readOnly,
+                    publicationTarget: publication?.target,
+                    workspaceReadOnly: readOnly,
                     testView,
-                    broker,
-                    parsed.access,
-                    parents,
-                  )
+                    publicNetworkOnly: broker,
+                    access: parsed.access,
+                    accessParents: parents,
+                  })
                 : job;
             if (launch?.steps)
               selectedJob = windowsReadSequence(selectedJob, launch, readOnlyWindowsJobs);
@@ -1143,29 +1069,24 @@ export async function createShellConfiguration(input: {
             dispatched = true;
             if (launch) readOnlyWindowsJobs.set(context.executionId, launch);
             try {
-              const handle = await selectedJob.start(
-                {
-                  command: fixedDelivery ?? launch?.command ?? search ?? command,
-                },
+              const handle = await runtime.start({
                 context,
-              );
-              handleOwners.set(handle, selectedJob);
+                cwd: directory.path,
+                launch: {
+                  kind: verifiedRead?.officeCliDigest ? 'office' : 'shell',
+                  command: fixedDelivery ?? launch?.command ?? search ?? command,
+                  backend: selectedJob,
+                  scope,
+                },
+              });
               if (host && verifyRecoveryInputs) {
-                const nativeAvailable =
-                  !roots?.length &&
-                  !host.protectedRoots.length &&
-                  !host.protectedFiles?.length &&
-                  !host.readonlyAssets?.length &&
-                  !host.runtimeReadOnlyRoots?.length;
-                offerShellRecovery(handle, {
+                runtime.offerRecovery(handle, {
                   cwd: directory.path,
-                  nativeAvailable,
+                  nativeAvailable: !roots?.length,
                   projectCopy: !!testView,
                   risk,
                   verify: () => verifyRecoveryInputs(handle),
                   async prepare(grant) {
-                    if (grant.kind === 'native' && !nativeAvailable)
-                      throw new AgentError('shell_recovery_unavailable');
                     const current = await executionDirectory(parsed.workdir, context.sessionId);
                     if (
                       !isDeepStrictEqual(current, directory) ||
@@ -1173,18 +1094,14 @@ export async function createShellConfiguration(input: {
                     )
                       throw new AgentError('shell_workdir_changed');
                     await verifyShellDispatchAssets(launchAssets, false, context.signal);
-                    const retry = await makeJob(
-                      directory.path,
-                      context.signal,
-                      true,
-                      roots,
-                      undefined,
-                      false,
-                      undefined,
-                      false,
-                      grant.kind !== 'native' && !!testView,
-                      grant.network === 'public_https',
-                    );
+                    const retry = await makeJob({
+                      directory: directory.path,
+                      jobSignal: context.signal,
+                      omitDesktop: true,
+                      worktreeRoots: roots,
+                      testView: grant.kind !== 'native' && !!testView,
+                      publicNetworkOnly: grant.network === 'public_https',
+                    });
                     return async () => {
                       context.signal.throwIfAborted();
                       try {
@@ -1194,28 +1111,23 @@ export async function createShellConfiguration(input: {
                           cause,
                         });
                       }
-                      try {
-                        const second = await retry.start(
-                          { command },
-                          recoveryContext(context, grant, handle),
-                        );
-                        handleOwners.set(second, retry);
-                        return second;
-                      } catch (error) {
-                        if (error instanceof JobStartError && error.handle)
-                          handleOwners.set(error.handle, retry);
-                        throw error;
-                      }
+                      return runtime.start({
+                        context,
+                        cwd: directory.path,
+                        launch: {
+                          kind: 'recovery',
+                          command,
+                          backend: retry,
+                          grant,
+                          original: handle,
+                        },
+                      });
                     };
                   },
                 });
               }
               previews.start(handle, context, command, desktopCli, cwd);
               return handle;
-            } catch (error) {
-              if (error instanceof JobStartError && error.handle)
-                handleOwners.set(error.handle, selectedJob);
-              throw error;
             } finally {
               readOnlyWindowsJobs.delete(context.executionId);
             }
@@ -1240,13 +1152,9 @@ export async function createShellConfiguration(input: {
             );
           }
         },
-        observe: (handle) => (handleOwners.get(handle) ?? job).observe(handle),
-        cancel: (handle) => (handleOwners.get(handle) ?? job).cancel(handle),
-        async dispose(handle) {
-          previews.stop(handle);
-          await (handleOwners.get(handle) ?? job).dispose(handle);
-          handleOwners.delete(handle);
-        },
+        observe: (handle) => runtime.observe(handle),
+        cancel: (handle) => runtime.cancel(handle),
+        dispose: (handle) => runtime.dispose(handle),
       },
     });
     let workingEnvironment: WorkingEnvironment | undefined;

@@ -1,6 +1,6 @@
+import { type RecoveryProposal, recoveryEvidence } from '../execution-runtime/diagnosis';
 import type { AuthorizationRequest, PermissionDecision, Permissions } from '../extensions';
 import { semanticDigest } from '../json';
-import { type RecoveryProposal, recoveryEvidence } from '../permissions/shell-recovery';
 import type {
   ExecutionAdmission,
   ShellReviewInput,

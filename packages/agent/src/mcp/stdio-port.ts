@@ -6,6 +6,7 @@ import { dirname, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { JSONRPCMessage, Transport } from '@modelcontextprotocol/client';
 import { JSONRPCMessageSchema } from '@modelcontextprotocol/core';
+import { superviseProcess } from '../execution-runtime/process-supervisor';
 import { runtimeEnvironment } from '../platform/runtime';
 import { createMcpAdapter, type McpLifecycleTransportPort } from './index';
 import { assertMcpLaunchCommandIdentity } from './launch-command-identity';
@@ -485,11 +486,7 @@ function createHostMcpStdioTransportPort<B extends Binding>(
       });
       broker.stderr!.resume();
       broker.on('error', () => rejectReady(new McpStdioPortError('mcp_stdio_guardian_failed')));
-      let brokerExit: { code: number | null; signal: string | null; reaped: true } | null = null;
-      broker.once('exit', (code, signal) => {
-        brokerExit = { code, signal, reaped: true };
-      });
-      broker.once('close', () => {
+      superviseProcess(broker, (brokerExit) => {
         if (processEvidence.broker) {
           processEvidence.broker.exit = brokerExit;
           processEvidence.broker.kernelState = mcpStdioKernelState(processEvidence.broker);
@@ -613,7 +610,7 @@ async function openWindowsStdio<B extends Binding>(
     sequence = 0,
     pendingBytes = 0,
     pendingWrites = 0;
-  let exit: NonNullable<McpStdioWindowsEvidence['guardian']>['exit'] = null;
+
   let controlBuffer = Buffer.alloc(0),
     rpcBuffer = Buffer.alloc(0);
   const pending: JSONRPCMessage[] = [];
@@ -824,14 +821,11 @@ async function openWindowsStdio<B extends Binding>(
     readyReject(new McpStdioPortError('mcp_stdio_guardian_failed'));
     unknown();
   });
-  child.once('exit', (code, signal) => {
-    exit = { code, signal, reaped: true };
-  });
   const aborted = () => {
     void stop();
   };
   signal.addEventListener('abort', aborted, { once: true });
-  child.once('close', () => {
+  superviseProcess(child, (exit) => {
     actualClosed = true;
     closing = true;
     signal.removeEventListener('abort', aborted);

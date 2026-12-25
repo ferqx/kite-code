@@ -1,5 +1,5 @@
 import { assessShellProposal } from '../../../../packages/agent/src/execution/shell-review';
-import type { RecoveryProposal } from '../../../../packages/agent/src/permissions/shell-recovery';
+import type { RecoveryProposal } from '../../../../packages/agent/src/execution-runtime/diagnosis';
 import type { Json } from '../../../../packages/agent/src/storage/types';
 import { model, shellAssessmentModel } from './shell-assessment-model';
 

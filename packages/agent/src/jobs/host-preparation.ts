@@ -2,9 +2,16 @@ import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, mkdtempSync, readdirSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { acceptedScopeLeaves } from '../execution-runtime/authority';
+import { consumeGrant } from '../execution-runtime/grants';
+import {
+  type HostShellExecutionScope,
+  type HostShellExecutionScopeResolver,
+  resolveHostShellExecutionScope,
+} from '../execution-runtime/sandbox';
+import { compileProfile, confinedProfile } from '../execution-runtime/seatbelt';
 import { type JobContext, JobStartError } from '../extensions';
 import type { FileSelection } from '../permissions/direct-process';
-import { acceptedScopeLeaves } from '../permissions/shell-dispatch-scope';
 import { packageTask, projectScript, projectTest } from '../permissions/shell-invocation';
 import type { ShellAccess } from '../shell-access';
 import { isSessionOutputName } from '../tools/session-output-path';
@@ -20,14 +27,7 @@ import { materialize, projectInputs } from './node-project';
 import { commitProject, projectTree } from './project-commit';
 import { captureProtectedFiles } from './protected-files';
 import { captureReadOnlySource } from './read-only-source';
-import { compileProfile, confinedProfile } from './seatbelt';
 import { creationParents } from './shell-access';
-import { consumeGrant } from './shell-recovery';
-import {
-  type HostShellExecutionScope,
-  type HostShellExecutionScopeResolver,
-  resolveHostShellExecutionScope,
-} from './shell-scope';
 
 export interface MacosHostPaths {
   /** Trusted host plan. Never inferred from shell command text. */

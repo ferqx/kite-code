@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { connect, type Socket } from 'node:net';
 import { processLoopback, processTunnelHost } from '../files-native-binding';
 import { publicAddress } from '../platform/public-address';
+import { bindLoopback } from './ports';
 
 // The host resolves once and connects to the selected numeric address. No
 // shell-controlled resolver, upstream proxy, Authorization header or redirects.
@@ -73,14 +74,8 @@ export async function publicEgress(signal: AbortSignal) {
       client.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
     }
   });
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen({ port: 0, host: '127.0.0.1', exclusive: true }, () => {
-      server.off('error', reject);
-      server.on('error', dispose);
-      resolve();
-    });
-  });
+  await bindLoopback(server, 0, signal);
+  server.on('error', dispose);
   signal.addEventListener('abort', dispose, { once: true });
   if (signal.aborted) {
     dispose();

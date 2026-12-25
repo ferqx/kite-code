@@ -89,6 +89,9 @@ export function shellRecoveryGuidance(operation: ExecutionRecord, observed?: Rec
               : 'No valid approval for another launch was confirmed. Check existing effects and narrow the operation.';
     return (
       first +
+      (object(object(operation.reference)?.confinement)?.network === 'none'
+        ? ' This scope blocks localhost connections and listeners.'
+        : '') +
       ' No second process was started. ' +
       message +
       ' Do not repeat the same command or bypass the restriction.'

@@ -14,6 +14,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { superviseProcess } from '../../execution-runtime/process-supervisor';
 import { processEventFailure, processStartFailure } from './errors';
 import type { GitProcessProgress, GitResult } from './git';
 import {
@@ -172,8 +173,7 @@ export async function runWindowsGitProcess(
         failure ??= options.signal?.reason ?? new Error('worktree_inspection_cancelled');
         child.kill('SIGKILL');
       };
-      options.signal?.addEventListener('abort', abort, { once: true });
-      if (options.signal?.aborted) abort();
+
       const timer = setInterval(() => {
         if (failure) return;
         try {
@@ -186,17 +186,20 @@ export async function runWindowsGitProcess(
       child.on('error', (error) => {
         failure ??= processEventFailure(error, child.pid !== undefined);
       });
-      child.on('close', (code) => {
-        options.signal?.removeEventListener('abort', abort);
-        clearInterval(timer);
-        try {
-          if (!failure) drain(true);
-        } catch (error) {
-          failure = error;
-        }
-        if (failure) reject(failure);
-        else resolve(code ?? -1);
-      });
+      superviseProcess(
+        child,
+        (_exit, code) => {
+          clearInterval(timer);
+          try {
+            if (!failure) drain(true);
+          } catch (error) {
+            failure = error;
+          }
+          if (failure) reject(failure);
+          else resolve(code ?? -1);
+        },
+        { signal: options.signal, stop: abort },
+      );
     });
     result = {
       exitCode,

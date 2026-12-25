@@ -1,6 +1,6 @@
 import type { JobHandle } from '../extensions';
+import type { ShellRisk } from '../permissions/shell-risk-types';
 import type { Json } from '../storage/types';
-import type { ShellRisk } from './shell-risk-types';
 
 export type RecoveryGrant =
   | { kind: 'native'; filesystem: 'full_access'; network: 'internet' }

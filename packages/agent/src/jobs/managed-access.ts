@@ -2,10 +2,10 @@ import { lstatSync } from 'node:fs';
 import { get as httpGet } from 'node:http';
 import { get as httpsGet } from 'node:https';
 import { basename, dirname, isAbsolute, normalize, parse } from 'node:path';
+import { resolveTunnel } from '../execution-runtime/network-broker';
 import type { ShellAccess } from '../shell-access';
 import { createWorkspaceFiles } from '../tools/files';
 import { launchIdentity, verifyLaunchIdentities } from './launch-identity';
-import { resolveTunnel } from './public-egress';
 
 export function externalBinding(name: string, output: boolean) {
   if (!isAbsolute(name)) return null;
@@ -154,47 +154,4 @@ export async function managedResponse(target: ReturnType<typeof getTarget>, sign
   });
 }
 
-type Owner = { sessionId: string; rootWorkCommandId?: string; executionId: string };
-export class ActiveEndpoints {
-  private readonly active = new Map<
-    number,
-    { owner: Owner; prefix: string; signal: AbortSignal; revoke: AbortController }
-  >();
-  add(owner: Owner, port: number, prefix: string, signal: AbortSignal) {
-    if (!owner.rootWorkCommandId || signal.aborted) return;
-    // A reused port must never keep an older Job's in-flight requests alive.
-    this.active.get(port)?.revoke.abort();
-    const revoke = new AbortController();
-    const live = {
-      revoke,
-      owner: {
-        sessionId: owner.sessionId,
-        rootWorkCommandId: owner.rootWorkCommandId,
-        executionId: owner.executionId,
-      },
-      prefix,
-      signal: AbortSignal.any([signal, revoke.signal]),
-    };
-    this.active.set(port, live);
-    live.signal.addEventListener(
-      'abort',
-      () => {
-        if (this.active.get(port) === live) this.active.delete(port);
-      },
-      { once: true },
-    );
-  }
-  match(target: ReturnType<typeof getTarget> | null, request?: Owner) {
-    if (!request?.rootWorkCommandId || !target?.local || target.host !== '127.0.0.1') return;
-    const item = this.active.get(target.port);
-    if (
-      !item ||
-      item.signal.aborted ||
-      !target.path.startsWith(item.prefix) ||
-      item.owner.sessionId !== request.sessionId ||
-      item.owner.rootWorkCommandId !== request.rootWorkCommandId
-    )
-      return;
-    return { executionId: item.owner.executionId, signal: item.signal };
-  }
-}
+export { PortManager as ActiveEndpoints } from '../execution-runtime/ports';

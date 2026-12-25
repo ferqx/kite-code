@@ -8,7 +8,7 @@ Auto 优先匹配可核实的工作区查询，macOS 的受支持离线脚本和
 
 [命令拒绝回执](../shell-result-presentation.ts)同时核对原 Job 的终态、未派发记录和未尝试启动的证据。只有原 Job 有已回答的拒绝决定时，才向模型说明用户拒绝。自动拒绝沿用审核原因和替代措施。整数会话把说明放在 `guidance`，保留原错误码、输出和持久回执。见[实际模型请求与存储回归](../../test/isolated/execution/shell-public-feedback.test.ts)。
 
-[运行时恢复](../execution/shell-recovery.ts)沿用同一个整数会话和输出位置。轮询可以先读到首次报错，只有终态表示整个任务已结束。[终态回执](../shell-result-presentation.ts)和[后台完成通知](../runtime/shell-completion.ts)说明首次退出、是否已启动第二次进程、实际范围及失败后的处理。恢复被拒时保留首次执行事实，不能声称命令从未运行。轮询本身不启动进程。
+[运行时恢复](../execution-runtime/policy.ts)沿用同一个整数会话和输出位置。轮询可以先读到首次报错，只有终态表示整个任务已结束。[终态回执](../shell-result-presentation.ts)和[后台完成通知](../runtime/shell-completion.ts)说明首次退出、是否已启动第二次进程、实际范围及失败后的处理。恢复被拒时保留首次执行事实，不能声称命令从未运行。轮询本身不启动进程。
 
 当前模型历史中已有经核验的成功启动回执，且整数会话已结束、输出已读完时，省略同一 Job 的自动完成通知。显式引用、未读完的输出和缺少原回执的完成通知仍保留。原执行记录不变。
 

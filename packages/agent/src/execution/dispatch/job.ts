@@ -1,3 +1,6 @@
+import { ExecutionCoordinator } from '../../execution-runtime/coordinator';
+import type { DenialEvidence } from '../../execution-runtime/diagnosis';
+import { reviewRecovery } from '../../execution-runtime/policy';
 import type { JobDefinition, JobHandle, StopConfirmation, ToolResult } from '../../extensions';
 import { JobStartError } from '../../extensions';
 import { executionArtifactId } from '../../extensions/artifact-id';
@@ -6,7 +9,6 @@ import {
   bindWindowsShellDiagnostic,
 } from '../../jobs/windows-shell-diagnostics';
 import { canonicalJson } from '../../json';
-import { DenialEvidence, takeShellRecovery } from '../../permissions/shell-recovery';
 import type { FinishExecutionInput } from '../../storage/port';
 import {
   isStorageRequestSettled,
@@ -20,7 +22,6 @@ import {
 } from '../../storage/types';
 import { AuthorizationCheckUnavailableError } from '../authorization-check-feedback';
 import { AuthorizationCheckRejectedError, isPublicAuthorizationDeniedError } from '../interactions';
-import { reviewRecovery } from '../shell-recovery';
 import { authorizationDeniedContent, type StandaloneScope } from './contracts';
 import type { UnifiedExecution } from './core';
 
@@ -127,8 +128,7 @@ export async function performJob(
   let confirmation: StopConfirmation | undefined;
   let cancellation: Promise<void> | undefined;
   let result: ToolResult | undefined;
-  let evidence: DenialEvidence | undefined;
-  let recoverySummary: Record<string, Json> | undefined;
+  let coordinator: ExecutionCoordinator | undefined;
   const cancel = () => {
     if (!handle || cancellation) return;
     cancellation = definition.cancel(handle).then(
@@ -140,7 +140,7 @@ export async function performJob(
       },
     );
   };
-  const observe = async (terminalOnly = false) => {
+  const observe = async (terminalOnly = false, evidence?: DenialEvidence) => {
     if (!handle) throw new AgentError('child_handle_unavailable');
     for await (const event of definition.observe(handle)) {
       if (observedTerminal) throw new AgentError('job_event_after_terminal');
@@ -325,70 +325,48 @@ export async function performJob(
     shellDiagnostic?.mark('storeRunning');
     scope.signal.addEventListener('abort', cancel, { once: true });
     if (scope.signal.aborted) cancel();
-    const recoveryHost =
-      isBuiltinShellJob && !input.resumedChild && dispatchAuthorization
-        ? takeShellRecovery(handle)
-        : undefined;
-    if (recoveryHost) evidence = new DenialEvidence(handle);
-    await observe();
-    // Keep the logical Job, output cursor and cancellation edge. Only this
-    // live owner can move from a proven stop to one new supervised launch.
-    if (
-      recoveryHost &&
-      dispatchAuthorization &&
-      supervisionEnded &&
-      result &&
-      !scope.signal.aborted &&
-      !cancellation
-    ) {
-      const proposal = evidence?.proposal(recoveryHost, result);
-      evidence = undefined;
-      if (proposal) {
-        const decision = await reviewRecovery(
-          this,
-          scope,
-          existing,
-          dispatchAuthorization,
-          recoveryHost,
-          proposal,
-          result,
-        );
-        recoverySummary = decision.launch
-          ? { ...decision.summary, state: 'not_repeated', reason: 'shell_recovery_interrupted' }
-          : decision.summary;
-        if (decision.launch && decision.record && !scope.signal.aborted && !cancellation) {
-          await definition.dispose(handle);
+    if (isBuiltinShellJob && !input.resumedChild && dispatchAuthorization) {
+      const authorization = dispatchAuthorization;
+      coordinator = new ExecutionCoordinator();
+      await coordinator.supervise(handle, {
+        async observe(evidence) {
+          await observe(false, evidence);
+          return result!;
+        },
+        cancelled: () => scope.signal.aborted || !!cancellation || !supervisionEnded,
+        async retire() {
+          await definition.dispose(handle!);
           handle = undefined;
-          if (!scope.signal.aborted) {
-            try {
-              handle = await decision.launch();
-            } catch (error) {
-              if (error instanceof JobStartError && !error.handle) {
-                // The first process actually ran. Preserve its exit status and output.
-                recoverySummary = {
-                  ...decision.summary,
-                  state: 'not_repeated',
-                  reason: error.message,
-                };
-              } else {
-                observedTerminal = false;
-                supervisionEnded = false;
-                recoverySummary = { ...decision.summary, state: 'launch_unconfirmed' };
-                throw error;
-              }
-            }
-            if (handle) {
-              observedTerminal = false;
-              supervisionEnded = false;
-              recoverySummary = { ...decision.summary, state: 'repeated' };
-              if (scope.signal.aborted) cancel();
-              await decision.record(handle);
-              await observe();
-            }
-          }
-        }
-      }
-    }
+        },
+        attach(next) {
+          handle = next;
+          observedTerminal = false;
+          supervisionEnded = false;
+          if (scope.signal.aborted) cancel();
+        },
+        review: (host, proposal, original) =>
+          reviewRecovery(
+            {
+              store: this.options.store,
+              permissions: scope.bindings?.permissions ?? this.options.permissions,
+              signal: scope.signal,
+              owner: scope.owner,
+              rootWorkCommandId: scope.command.rootWorkCommandId,
+              resourcesHeldByAncestor: scope.resourcesHeldByAncestor,
+              checkFreshness: scope.checkFreshness,
+              admit: async () => {
+                await this.requirements(scope, 'dispatch', existing.id);
+                await this.options.dispatchAdmission?.(scope.signal);
+              },
+            },
+            existing,
+            authorization,
+            host,
+            proposal,
+            original,
+          ),
+      });
+    } else await observe();
     if (!supervisionEnded) {
       cancel();
       await cancellation;
@@ -490,12 +468,7 @@ export async function performJob(
     await cancellation;
   }
   try {
-    if (recoverySummary && result) {
-      result = {
-        ...result,
-        details: { ...(result.details as Record<string, Json>), sandboxRecovery: recoverySummary },
-      };
-    }
+    if (coordinator && result) result = coordinator.finish(result);
     await this.finishJobResult(scope, existing, result!);
   } finally {
     try {

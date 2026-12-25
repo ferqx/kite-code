@@ -2,10 +2,10 @@ import { createHash } from 'node:crypto';
 import { chmodSync, mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, sep } from 'node:path';
+import type { HostShellExecutionScope } from '../execution-runtime/sandbox';
+import { confinedProfile } from '../execution-runtime/seatbelt';
 import { launchIdentity, removeRuntimeTemp, verifyLaunchIdentities } from './launch-identity';
 import { captureProtectedFiles } from './protected-files';
-import { confinedProfile } from './seatbelt';
-import type { HostShellExecutionScope } from './shell-scope';
 
 export interface ConfinedPaths {
   readonly cwd: string;
@@ -30,7 +30,7 @@ export interface PreparedMacosShellLaunch {
   desktopEnv?: Record<string, string>;
   hostScope?: HostShellExecutionScope;
   recoveryOutput?: string;
-  recoveryGrant?: import('../permissions/shell-recovery').RecoveryGrant;
+  recoveryGrant?: import('../execution-runtime/diagnosis').RecoveryGrant;
   networkAccess?: 'public' | 'localhost' | 'local_ip' | 'internet';
   cleanup(): void;
 }

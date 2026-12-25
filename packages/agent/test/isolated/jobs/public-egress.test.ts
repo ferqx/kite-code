@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test';
 import { createServer } from 'node:http';
 import { connect } from 'node:net';
+import { publicEgress, resolveTunnel } from '../../../src/execution-runtime/network-broker';
 import { ActiveEndpoints, managedGet, resolveForGet } from '../../../src/jobs/managed-access';
-import { publicEgress, resolveTunnel } from '../../../src/jobs/public-egress';
 
 test('one resolution pins an eligible numeric address and rejects mixed public and private answers', async () => {
   const good = { address: '93.184.216.34', family: 4 };

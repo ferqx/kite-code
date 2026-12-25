@@ -6,7 +6,7 @@ import {
   offerShellRecovery,
   type RecoveryHost,
   takeShellRecovery,
-} from '../../../src/permissions/shell-recovery';
+} from '../../../src/execution-runtime/diagnosis';
 
 const host: RecoveryHost = {
   cwd: '/workspace',

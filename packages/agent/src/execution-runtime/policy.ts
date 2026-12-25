@@ -1,13 +1,29 @@
-import type { AuthorizationRequest, JobContext, JobHandle, ToolResult } from '../extensions';
+import { recoveryInstructions } from '../execution/shell-assessment';
+import { assessShellProposal } from '../execution/shell-review';
+import { selectionInstructions } from '../execution/shell-review-context';
+
+import type {
+  AuthorizationRequest,
+  JobContext,
+  JobHandle,
+  Permissions,
+  ToolResult,
+} from '../extensions';
 import { semanticDigest } from '../json';
-import type { RecoveryHost, RecoveryProposal } from '../permissions/shell-recovery';
-import type { ShellReviewInput } from '../storage/port';
+import type { ShellReviewInput, Store } from '../storage/port';
 import { AgentError, type ExecutionRecord, type Json } from '../storage/types';
-import type { StandaloneScope } from './dispatch/contracts';
-import type { UnifiedExecution } from './dispatch/core';
-import { recoveryInstructions } from './shell-assessment';
-import { assessShellProposal } from './shell-review';
-import { selectionInstructions } from './shell-review-context';
+import type { RecoveryHost, RecoveryProposal } from './diagnosis';
+
+interface PolicyContext {
+  store: Pick<Store, 'shellReview'>;
+  permissions: Permissions;
+  signal: AbortSignal;
+  owner: ShellReviewInput['owner'];
+  rootWorkCommandId: AuthorizationRequest['rootWorkCommandId'];
+  resourcesHeldByAncestor?: boolean;
+  checkFreshness?: () => Promise<void>;
+  admit: () => Promise<void>;
+}
 
 export type RecoveryDecision = {
   summary: Record<string, Json>;
@@ -15,16 +31,14 @@ export type RecoveryDecision = {
   record?: (handle: JobHandle) => Promise<void>;
 };
 export async function reviewRecovery(
-  runtime: UnifiedExecution,
-  scope: StandaloneScope,
+  scope: PolicyContext,
   job: ExecutionRecord,
   dispatch: NonNullable<JobContext['dispatchAuthorization']>,
   host: RecoveryHost,
   proposal: RecoveryProposal,
   original: ToolResult,
 ): Promise<RecoveryDecision> {
-  const { store } = runtime.options;
-  const permissions = scope.bindings?.permissions ?? runtime.options.permissions;
+  const { store, permissions } = scope;
   const reviewer = permissions.shellReviewer;
   const summary = { firstExitCode: proposal.exitCode, requested: proposal.grant };
   const stopped = (reason: string, recommendation?: string): RecoveryDecision => ({
@@ -39,7 +53,7 @@ export async function reviewRecovery(
   const signal = scope.signal;
   const request: AuthorizationRequest = {
     kind: 'job',
-    rootWorkCommandId: scope.command.rootWorkCommandId,
+    rootWorkCommandId: scope.rootWorkCommandId,
     sessionId: job.sessionId,
     runId: null,
     executionId: job.id,
@@ -130,8 +144,7 @@ export async function reviewRecovery(
     const fresh = await check();
     if (fresh.wider.revision !== wider.revision)
       throw new AgentError('shell_review_target_changed');
-    await runtime.requirements(scope, 'dispatch', job.id);
-    await runtime.options.dispatchAdmission?.(signal);
+    await scope.admit();
     signal.throwIfAborted();
     const accepted = await store.shellReview({ ...base, result: decision });
     if (accepted.state !== 'approve_once') return stopped('shell_recovery_unavailable');

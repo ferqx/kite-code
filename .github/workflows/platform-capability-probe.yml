@@ -158,6 +158,15 @@ jobs:
           } finally { $pipe.Dispose() }
           bun test apps/service/test/isolated/permission-management.test.ts -t 'actual SQLite mode CAS'
           if ($LASTEXITCODE -ne 0) { throw 'Auto was not available after service recovery' }
+      - name: Execution Runtime ownership, cancellation and local service lifecycle
+        if: ${{ !cancelled() && steps.shell_assets.outcome == 'success' }}
+        run: >-
+          bun test --parallel=1 --max-concurrency=1 --timeout=90000
+          packages/agent/test/isolated/jobs/execution-runtime.test.ts
+          packages/agent/test/isolated/permissions/shell-recovery.test.ts
+          packages/agent/test/isolated/tools/git-worktree/windows-process.test.ts
+          packages/agent/test/isolated/mcp/windows-stdio-port.test.ts
+          apps/service/test/isolated/shell-recovery.test.ts
       - name: Native Auto sandbox and loopback lifecycle
         run: >-
           bun test --parallel=1 --max-concurrency=1 --timeout=90000

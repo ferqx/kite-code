@@ -1,7 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import { lstatSync } from 'node:fs';
-import { createServer, type Server } from 'node:http';
+import { createServer } from 'node:http';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { acceptedScopeLeaves, hostExecutionScope } from '../execution-runtime/authority';
+import { bindLoopback as bindPreview } from '../execution-runtime/ports';
 import {
   type JobContext,
   type JobDefinition,
@@ -10,7 +12,6 @@ import {
   JobStartError,
 } from '../extensions';
 import { previewMime, previewPlan, processLoopback, sandboxRoute } from '../files-native-binding';
-import { acceptedScopeLeaves, hostExecutionScope } from '../permissions/shell-dispatch-scope';
 import { type ShellAccess, workingTextPath } from '../shell-access';
 import {
   frameworkCommand,
@@ -77,8 +78,8 @@ export function previewPlanner(
   supervisor: { path: string; digest: string },
   protectedRoots: readonly string[],
   fallback?: ScriptEngine,
+  endpoints = new ActiveEndpoints(),
 ) {
-  const endpoints = new ActiveEndpoints();
   const previewFor = (
     command: string,
     access?: ShellAccess,
@@ -214,44 +215,7 @@ function resolvePreview(
   return { preview, engine };
 }
 
-async function listen(server: Server, port: number) {
-  await new Promise<void>((resolve, reject) => {
-    const failed = (error: Error) => {
-      server.off('listening', ready);
-      reject(error);
-    };
-    const ready = () => {
-      server.off('error', failed);
-      resolve();
-    };
-    server.once('error', failed);
-    server.once('listening', ready);
-    try {
-      server.listen({ host: '127.0.0.1', port, exclusive: true });
-    } catch (error) {
-      server.off('error', failed);
-      server.off('listening', ready);
-      reject(error);
-    }
-  });
-}
-
-// Retry only a failed bind, never a command, a running server or a fixed port.
-export async function bindPreview(server: Server, port: number | null, signal: AbortSignal) {
-  signal.throwIfAborted();
-  try {
-    await listen(server, port ?? 5173);
-  } catch (error) {
-    if (
-      port !== null ||
-      server.listening ||
-      !['EACCES', 'EADDRINUSE'].includes(String((error as NodeJS.ErrnoException).code))
-    )
-      throw error;
-    signal.throwIfAborted();
-    await listen(server, 0);
-  }
-}
+export { bindLoopback as bindPreview } from '../execution-runtime/ports';
 
 export type WorkingInputResolver = (
   context: JobContext,
@@ -750,7 +714,7 @@ export async function startPreview(
     authority = '127.0.0.1:' + port;
     context.signal.throwIfAborted();
     context.signal.addEventListener('abort', onAbort, { once: true });
-    endpoints?.add(context, port, prefix, abort.signal);
+    endpoints?.register(context, server, prefix, abort.signal);
     const handle: JobHandle = {
       reference: {
         executor: plan.dynamic ? 'dynamic_preview' : 'static_preview',

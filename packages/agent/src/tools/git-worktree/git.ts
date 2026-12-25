@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { delimiter, dirname, join, resolve } from 'node:path';
+import { superviseProcess } from '../../execution-runtime/process-supervisor';
 import {
   gitCommandFailure,
   processEventFailure,
@@ -320,8 +321,7 @@ export class Git {
             : undefined;
           let hashedSize = 0n;
           const abort = () => child.kill('SIGKILL');
-          this.signal?.addEventListener('abort', abort, { once: true });
-          if (this.signal?.aborted) abort();
+
           let outSize = 0,
             errSize = 0,
             overflow = false;
@@ -354,21 +354,24 @@ export class Git {
             }
           });
           child.on('error', (error) => reject(processEventFailure(error, child.pid !== undefined)));
-          child.on('close', (code) => {
-            this.signal?.removeEventListener('abort', abort);
-            return this.signal?.aborted
-              ? reject(this.signal.reason)
-              : overflow
-                ? reject(new Error('inspection_limit'))
-                : resolve({
-                    exitCode: code ?? -1,
-                    stdout: Buffer.concat(stdout),
-                    stderr: Buffer.concat(stderr),
-                    ...(hash && options.outputHash && hashedSize === options.outputHash.bytes
-                      ? { stdoutHash: hash.digest('hex') }
-                      : {}),
-                  });
-          });
+          superviseProcess(
+            child,
+            (_exit, code) => {
+              return this.signal?.aborted
+                ? reject(this.signal.reason)
+                : overflow
+                  ? reject(new Error('inspection_limit'))
+                  : resolve({
+                      exitCode: code ?? -1,
+                      stdout: Buffer.concat(stdout),
+                      stderr: Buffer.concat(stderr),
+                      ...(hash && options.outputHash && hashedSize === options.outputHash.bytes
+                        ? { stdoutHash: hash.digest('hex') }
+                        : {}),
+                    });
+            },
+            { signal: this.signal, stop: abort },
+          );
           if (child.stdin) {
             child.stdin.on('error', () => {});
             child.stdin.end(options.input ?? '');
