@@ -1903,7 +1903,7 @@ nativeTest(
       hostBoundary: true,
       persistentPermissions: true,
       review: 'reject',
-      stop: true,
+      stop: 'after-ready',
       command: 'kite preview dist',
     });
     let url = '';
@@ -1933,6 +1933,11 @@ nativeTest(
       await f.submit();
       await f.done();
       expect(url).not.toBe('');
+      const polls = (await f.store.listExecutions('s')).filter(
+        (row) => row.definitionId === 'shell.read',
+      );
+      expect(polls[0]?.result).toMatchObject({ details: { terminal: false, output: url + '\n' } });
+      expect(polls[1]?.result).toMatchObject({ details: { terminal: false, output: '' } });
       expect(f.a.reviews).toEqual([]);
       expect(
         (

@@ -1,6 +1,7 @@
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { shellOutputGapMessage, shellOutputPreview } from '@kite-ai/trajectory';
+import { observationSliceMs, observeShell } from '../execution-runtime/observation';
 import type {
   Extension,
   JobDefinition,
@@ -55,10 +56,9 @@ const object = (properties: Record<string, Json>, required: string[]) => ({
 const contentType = 'application/vnd.kite.shell-reference+json';
 const counterType = 'application/vnd.kite.shell-session-counter+json';
 const sessionIdSchema = { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER };
-const yieldSchema = { type: 'integer', minimum: 0, maximum: 30000 };
+const yieldSchema = { type: 'integer', minimum: 0, maximum: observationSliceMs };
 const foregroundWaitMs = 120_000;
 const backgroundWaitMs = 1_000;
-const defaultPollWaitMs = 30_000;
 const outputPreviewTokens = 10_000;
 function args(input: Json): Record<string, Json> {
   if (!input || typeof input !== 'object' || Array.isArray(input))
@@ -150,7 +150,8 @@ async function registerSession(context: ToolContext, ref: OperationRef): Promise
 const isTerminal = (execution: PublicExecution) =>
   ['succeeded', 'failed', 'cancelled', 'outcome_unknown'].includes(execution.status);
 
-async function waitSession(context: ToolContext, ref: OperationRef, duration: number) {
+async function waitSession(context: ToolContext, ref: OperationRef, duration: number | undefined) {
+  if (duration === undefined) return observeShell(context.operations.waitAny, ref, context.signal);
   if (duration > 0) {
     try {
       return await context.operations.wait(ref, { timeoutMs: duration, signal: context.signal });
@@ -163,32 +164,13 @@ async function waitSession(context: ToolContext, ref: OperationRef, duration: nu
   return execution;
 }
 
-// A logical wait spans bounded observations of one Job, without a model step.
-async function observeStart(context: ToolContext, ref: OperationRef, background: boolean) {
-  let remaining = background ? backgroundWaitMs : foregroundWaitMs;
-  for (;;) {
-    const timeoutMs = Math.min(remaining, defaultPollWaitMs);
-    const start = Date.now();
-    const { reason, executions } = await context.operations.waitAny([ref], {
-      timeoutMs,
-      signal: context.signal,
-    });
-    context.signal.throwIfAborted();
-    const execution = executions[0];
-    if (!execution) throw new AgentError('shell_unverifiable');
-    remaining -= timeoutMs;
-    // A shorter timeout is the owning Run's deadline. Never extend it.
-    if (reason !== 'timeout' || remaining <= 0 || Date.now() - start < timeoutMs) return execution;
-  }
-}
-
 async function sessionOutput(
   input: {
     context: ToolContext;
     ref: OperationRef;
     sessionId: number;
     args: Record<string, Json>;
-  } & ({ starter: PublicExecution } | { waitMs: number }),
+  } & ({ starter: PublicExecution } | { waitMs: number | undefined }),
 ): Promise<ToolResult> {
   const { context, ref, sessionId, args: parameters } = input;
   let afterSeq = '0';
@@ -242,31 +224,44 @@ async function sessionOutput(
     const data = text.slice(gapLength);
     if (data) streams[stream].push(data);
   };
-  for (const part of page.items) {
-    if (part.executionId !== ref.executionId) throw new AgentError('shell_output_conflict');
-    const gap =
-      part.droppedBytes !== '0' && (part.stream === 'stdout' || part.stream === 'stderr')
-        ? `${shellOutputGapMessage({ stream: part.stream, droppedBytes: part.droppedBytes })}\n`
-        : '';
-    const content = gap + part.content;
-    const text = content.slice(offset);
-    const gapLength = Math.max(0, gap.length - offset);
-    if (Buffer.byteLength(text) > remaining) {
-      const characters: string[] = [];
-      for (const character of text) {
-        const size = Buffer.byteLength(character);
-        if (size > remaining) break;
-        characters.push(character);
-        remaining -= size;
-        offset += character.length;
+  // A storage page is not a model-output budget. Stay within the first
+  // snapshot, even if new output arrives while reading its remaining pages.
+  let items = page.items;
+  pages: for (;;) {
+    const before = afterSeq;
+    for (const part of items) {
+      if (part.executionId !== ref.executionId) throw new AgentError('shell_output_conflict');
+      const gap =
+        part.droppedBytes !== '0' && (part.stream === 'stdout' || part.stream === 'stderr')
+          ? `${shellOutputGapMessage({ stream: part.stream, droppedBytes: part.droppedBytes })}\n`
+          : '';
+      const content = gap + part.content;
+      const text = content.slice(offset);
+      const gapLength = Math.max(0, gap.length - offset);
+      if (Buffer.byteLength(text) > remaining) {
+        const characters: string[] = [];
+        for (const character of text) {
+          const size = Buffer.byteLength(character);
+          if (size > remaining) break;
+          characters.push(character);
+          remaining -= size;
+          offset += character.length;
+        }
+        saveOutput(characters.join(''), part.stream, gapLength);
+        break pages;
       }
-      saveOutput(characters.join(''), part.stream, gapLength);
-      break;
+      remaining -= Buffer.byteLength(text);
+      saveOutput(text, part.stream, gapLength);
+      afterSeq = part.throughSeq;
+      offset = 0;
     }
-    remaining -= Buffer.byteLength(text);
-    saveOutput(text, part.stream, gapLength);
-    afterSeq = part.throughSeq;
-    offset = 0;
+    if (!remaining || before === afterSeq || BigInt(afterSeq) >= BigInt(page.highWaterSeq)) break;
+    context.signal.throwIfAborted();
+    ({ items } = await context.operations.readOutput(ref, {
+      ...pageOptions,
+      afterSeq,
+      upperSeq: page.highWaterSeq,
+    }));
   }
   const terminal = isTerminal(execution);
   const hasMore = offset > 0 || BigInt(afterSeq) < BigInt(page.highWaterSeq);
@@ -584,7 +579,12 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
               starter:
                 typeof yieldMs === 'number'
                   ? await waitSession(context, ref, yieldMs)
-                  : await observeStart(context, ref, parsed.background),
+                  : await observeShell(
+                      context.operations.waitAny,
+                      ref,
+                      context.signal,
+                      parsed.background ? backgroundWaitMs : foregroundWaitMs,
+                    ),
               args: args(input),
             });
           }
@@ -632,14 +632,19 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
           inputSchema: object(
             {
               shellId: sessionIdSchema,
-              yield_time_ms: yieldSchema,
+              yield_time_ms: {
+                ...yieldSchema,
+                description:
+                  'Omit to wait until completion or readiness. Only specify a limit for a timed check.',
+              },
               max_output_tokens: outputTokens,
             },
             ['shellId'],
           ),
         },
         version: '1',
-        description: `Read retained output from the last delivered position. Wait for completion or service readiness, aggregating progress for up to wait_ms milliseconds (default ${defaultPollWaitMs}). Omit wait_ms when waiting for a result. Use zero only for an immediate snapshot. Already reported unread output returns immediately. has_more:false means this poll reached the current output watermark; terminal is the command's lifecycle state. Use already returned readiness information to continue, and poll again when you need more output or the exit status.`,
+        description:
+          'Wait for the original command to finish or a managed service to publish its address. Pass only session_id when waiting for a result, even for very long tasks. The runtime waits through progress without repeated calls. Set wait_ms only for a deliberate time limit (0 for an immediate snapshot). Unread pages return immediately. Use has_more to drain output and terminal to check completion. Reuse a service address already returned.',
         inputSchema: object(
           {
             shellId: { anyOf: [idSchema, sessionIdSchema] },
@@ -667,7 +672,8 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
               context,
               ref,
               sessionId: shellId,
-              waitMs: Number(inputArgs.yield_time_ms ?? defaultPollWaitMs),
+              waitMs:
+                typeof inputArgs.yield_time_ms === 'number' ? inputArgs.yield_time_ms : undefined,
               args: inputArgs,
             });
           const execution = await context.operations.get(ref);

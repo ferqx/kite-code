@@ -265,8 +265,8 @@ for (const backend of ['powershell', 'git-bash'] as const) {
             : `#!/bin/bash\nprintf '${step.name}' > ${step.name}.txt\n`;
           if (step.name === 'ordinary') {
             text += powerShell
-              ? "Start-Sleep -Seconds 2\nWrite-Output 'midpoint'\nStart-Sleep -Seconds 1\nWrite-Output 'finished'\n"
-              : 'sleep 2\necho midpoint\nsleep 1\necho finished\n';
+              ? "Start-Sleep -Seconds 2\nWrite-Output 'midpoint'\nStart-Sleep -Seconds 35\nWrite-Output 'finished'\n"
+              : 'sleep 2\necho midpoint\nsleep 35\necho finished\n';
           }
           writeFileSync(join(workspace, filename), text);
           return {
@@ -426,6 +426,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
         const indexBefore = readFileSync(join(workspace, '.git/index'));
         let index = 0;
         let pollOrdinary = false;
+        let pollStartedAt: number | undefined;
         const reviews: string[] = [];
         evaluate = (proposal) => {
           expect(proposal.purpose).toBe('dangerous_shell');
@@ -490,6 +491,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               const reply = [...request.messages].reverse().find((m) => m.role === 'tool');
               const session = JSON.parse(String(reply?.content)).session_id;
               expect(typeof session).toBe('number');
+              pollStartedAt = performance.now();
               yield {
                 type: 'tool_call',
                 id: crypto.randomUUID(),
@@ -498,6 +500,12 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               };
               yield { ...finish, reason: 'tool_calls' };
               return;
+            }
+            if (pollStartedAt !== undefined) {
+              const elapsed = performance.now() - pollStartedAt;
+              console.info(backend, 'single default poll elapsed ms', Math.round(elapsed));
+              expect(elapsed).toBeGreaterThan(30_000);
+              pollStartedAt = undefined;
             }
             const command = commands[index++];
             if (command !== undefined) {
@@ -643,7 +651,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               content: 'Read the fixture, run the exact scripts, then query the workspace again.',
             },
           });
-          const deadline = Date.now() + 95000;
+          const deadline = Date.now() + 129000;
           let runId: string | undefined;
           while (Date.now() < deadline) {
             if (!runId) {
@@ -978,7 +986,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
         removeTemporaryDirectory(root);
       }
     },
-    110000,
+    144000,
   );
 }
 

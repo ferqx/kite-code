@@ -466,10 +466,10 @@ export interface Operations {
       limit?: number;
     },
   ): Promise<ExecutionOutputPage>;
-  /** Observe persisted output from an exact operation without taking ownership of the Job. */
+  /** Observe persisted output without taking ownership. Only builtin Shell reads may omit the timeout. */
   waitForOutput?(
     ref: OperationRef,
-    options: { afterSeq: string; limit: number; timeoutMs: number },
+    options: { afterSeq: string; limit: number; timeoutMs?: number },
   ): Promise<{ execution: PublicExecution; page: ExecutionOutputPage }>;
   waitAny(
     refs: readonly OperationRef[],

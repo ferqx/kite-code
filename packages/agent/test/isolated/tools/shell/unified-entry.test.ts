@@ -720,7 +720,7 @@ test('the current Shell model surface has three tools and rejects hidden legacy 
     );
     expect(surface.tools[0]!.description).toContain('wait for completion for up to 120 seconds');
     expect(surface.tools[1]!.description).toContain(
-      'aggregating progress for up to wait_ms milliseconds (default 30000)',
+      'Pass only session_id when waiting for a result',
     );
     expect(surface.tools[0]!.inputSchema.properties).toMatchObject({
       background: {
@@ -1002,10 +1002,10 @@ test('foreground and original Shell read preserve interleaved output bytes acros
     expect(readFileSync(join(f.root, 'effects'), 'utf8')).toBe(`${job.id}\n`);
     const first = shellReceipt(f.model.requests[1]!);
     const next = shellReceipt(f.model.requests[2]!);
-    expect(first.output).toBe(expectedPage);
-    expect(first.output + next.output).toBe(expectedOutput);
+    expect(first.output).toBe(expectedOutput);
+    expect(next.output).toBe('');
     for (const [name, receipt, hasMore] of [
-      ['shell.execute', first, true],
+      ['shell.execute', first, false],
       ['shell.read', next, false],
     ] as const) {
       const stored = view.executions.find((entry) => entry.definitionId === name)!.result!;
@@ -1019,7 +1019,15 @@ test('foreground and original Shell read preserve interleaved output bytes acros
         outcome: 'succeeded',
         details: { ref: { executionId: job.id }, output: receipt.output, has_more: hasMore },
       });
-      expect(JSON.parse((stored as { content: string }).content)).toEqual(receipt);
+      const saved = JSON.parse((stored as { content: string }).content);
+      expect(receipt).toEqual(
+        name === 'shell.execute'
+          ? {
+              ...saved,
+              guidance: expect.stringContaining('Continue without polling this session'),
+            }
+          : saved,
+      );
     }
   } finally {
     await f.close();
@@ -1355,7 +1363,7 @@ for (const replaceExecutor of [false, true]) {
     const f = await fixture(
       [
         calls(['exec_command', { cmd: 'held read', background: true, wait_ms: 0 }]),
-        calls(['poll_command', { session_id: 1, wait_ms: 30000 }]),
+        calls(['poll_command', { session_id: 1 }]),
         [finish],
       ],
       true,
@@ -1937,12 +1945,13 @@ for (const background of [false, true])
   }, 12000);
 
 test('default polling coalesces live rows and returns the terminal tail once', async () => {
+  const lines = Array.from({ length: 210 }, (_, i) => `row${i}\n`);
   const gate = Promise.withResolvers<void>();
   async function* output(): AsyncIterable<JobEvent> {
     await gate.promise;
-    for (let i = 0; i < 5; i++) {
-      yield { type: 'output', stream: 'stdout', content: 'row' + i + '\n' };
-      await Bun.sleep(70);
+    for (let i = 0; i < lines.length; i++) {
+      yield { type: 'output', stream: 'stdout', content: lines[i]! };
+      if (i < 5) await Bun.sleep(70);
     }
   }
   const f = await fixture(
@@ -1970,7 +1979,7 @@ test('default polling coalesces live rows and returns the terminal tail once', a
     expect(shellReceipt(f.model.requests[2]!)).toMatchObject({
       terminal: true,
       has_more: false,
-      output: 'row0\nrow1\nrow2\nrow3\nrow4\n',
+      output: lines.join(''),
     });
     expect(f.started).toHaveLength(1);
     expect(f.model.requests).toHaveLength(3);

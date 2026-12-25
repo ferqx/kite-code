@@ -55,7 +55,7 @@ export type RequestedScope = {
 };
 function endpoint(
   command: string,
-  stop = false,
+  stop: boolean | 'after-ready' = false,
   background = false,
   child = false,
   review?:
@@ -157,6 +157,12 @@ function endpoint(
                     ...(permissions ?? {}),
                   },
                 },
+                ...(stop === 'after-ready'
+                  ? [
+                      { name: 'poll_command', input: { session_id: sessionId } },
+                      { name: 'poll_command', input: { session_id: sessionId } },
+                    ]
+                  : []),
                 {
                   name: stop ? 'terminate_session' : 'poll_command',
                   input: stop
@@ -281,7 +287,7 @@ export async function fixture(
     deny?: 'tool' | 'job';
     missing?: boolean;
     badAsset?: boolean;
-    stop?: boolean;
+    stop?: boolean | 'after-ready';
     command?: string;
     commands?: (string | { cmd: string })[];
     packagePath?: string;

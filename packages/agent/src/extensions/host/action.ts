@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { PendingUserCancellation, type StandaloneScope } from '../../execution';
+import { observationSliceMs, observeShell } from '../../execution-runtime/observation';
 import { canonicalJson, semanticDigest } from '../../json';
 import {
   type AgentCommandReceipt,
@@ -1817,33 +1818,35 @@ export function actionContext(
       },
       readOutput: async (ref, options = {}) => (await readOutput(ref, options)).page,
       waitForOutput: async (ref, { timeoutMs, ...options }) => {
-        if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 0 || timeoutMs > 30000)
+        const shellRead = extension.id === 'builtin.shell' && definition.id === 'shell.read';
+        if (
+          timeoutMs === undefined
+            ? !shellRead
+            : !Number.isSafeInteger(timeoutMs) || timeoutMs < 0 || timeoutMs > observationSliceMs
+        )
           throw new AgentError('invalid_wait_timeout');
         const signal = scope.signal;
         signal.throwIfAborted();
         if (timeoutMs === 0) return readOutput(ref, options);
-        const shellRead = extension.id === 'builtin.shell' && definition.id === 'shell.read';
-        if (shellRead) {
-          const snapshot = await readOutput(ref, options);
-          if (terminal.has(snapshot.execution.status)) return snapshot;
-          // A managed preview publishes its first URL only after binding. It can
-          // outlive this Run. Never treat arbitrary stdout as a readiness signal.
-          const job =
-            options.afterSeq === '0'
-              ? await this.options.store.getExecution(snapshot.execution.id)
-              : undefined;
-          const access = (job?.input as { access?: { service?: string; network?: string } } | null)
-            ?.access;
-          if (!access?.service && access?.network !== 'preview') {
-            await waitAny([ref], { timeoutMs, signal });
-            signal.throwIfAborted();
-            return readOutput(ref, options);
-          }
-        }
         const startedAt = Date.now();
         const origin = await this.options.store.getExecution(executionId);
         const run = origin?.runId ? await this.options.store.getRun(origin.runId) : null;
-        const deadline = Math.min(startedAt + timeoutMs, run?.deadlineAt ?? Infinity);
+        const deadline = Math.min(startedAt + (timeoutMs ?? Infinity), run?.deadlineAt ?? Infinity);
+        if (shellRead) {
+          const snapshot = await readOutput(ref, options);
+          if (terminal.has(snapshot.execution.status)) return snapshot;
+          const job = await this.options.store.getExecution(snapshot.execution.id);
+          const access = (job?.input as { access?: { service?: string; network?: string } } | null)
+            ?.access;
+          // Managed previews publish their first output only after binding.
+          // A previously delivered address must not turn into a wait for exit.
+          if (access?.service || access?.network === 'preview') {
+            if (options.afterSeq !== '0' && timeoutMs === undefined) return snapshot;
+          } else {
+            await observeShell(waitAny, ref, signal, timeoutMs, deadline);
+            return readOutput(ref, options);
+          }
+        }
         // Snapshot after the change cursor to include writes between the read and wait.
         let cursor = (await this.options.store.getMetadata()).lastChangeCursor;
         for (;;) {
@@ -1862,7 +1865,7 @@ export function actionContext(
             const events = await this.options.waitForChange(
               cursor,
               signal,
-              Math.max(0, deadline - Date.now()),
+              Math.min(observationSliceMs, Math.max(0, deadline - Date.now())),
             );
             const latest = events.at(-1);
             if (!latest) {
