@@ -1356,17 +1356,12 @@ export function Composer(incoming: ComposerProps) {
                         aria-description={
                           !canInspectUsage
                             ? undefined
-                            : [
-                                uiText(
-                                  context.forecastUnavailable
-                                    ? 'lastActualContextUnavailable'
-                                    : 'estimatedContext',
-                                  [context.exactTokens, cacheDescription],
-                                ),
-                                context.lastActualDescription,
-                              ]
-                                .filter(Boolean)
-                                .join('；')
+                            : uiText(
+                                context.forecastUnavailable
+                                  ? 'lastActualContextUnavailable'
+                                  : 'estimatedContext',
+                                [context.exactTokens, cacheDescription],
+                              )
                         }
                       >
                         <circle className="composer-context-track" cx="8" cy="8" r="6" />
@@ -1391,15 +1386,7 @@ export function Composer(incoming: ComposerProps) {
                       >
                         <div className="composer-context-section">
                           <div className="composer-context-heading">
-                            <span>
-                              {uiText(
-                                context.forecastUnavailable
-                                  ? 'lastActualContextUsage'
-                                  : context.lastActualDescription
-                                    ? 'nextContextEstimateUsage'
-                                    : 'contextUsage',
-                              )}
-                            </span>
+                            <span>{uiText('contextUsage')}</span>
                             <strong>{context.label}</strong>
                           </div>
                           {context.fillPercentage !== undefined && (
@@ -1408,11 +1395,6 @@ export function Composer(incoming: ComposerProps) {
                             </div>
                           )}
                           <div className="composer-context-detail">{context.details}</div>
-                          {context.lastActualDescription && (
-                            <div className="composer-context-detail">
-                              {context.lastActualDescription}
-                            </div>
-                          )}
                         </div>
                         <div className="composer-context-section">
                           <div className="composer-context-heading">

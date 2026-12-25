@@ -177,15 +177,7 @@ const ContextSummary = memo(function ContextSummary({ context }: { context?: Con
       context?.totalInputTokens;
   return (
     <section className="summary-overview-section">
-      <h3>
-        {uiText(
-          context?.forecastUnavailable
-            ? 'lastActualContextUsage'
-            : usage.lastActualDescription
-              ? 'nextContextEstimateUsage'
-              : 'context',
-        )}
-      </h3>
+      <h3>{uiText('context')}</h3>
       <div className="summary-context-total">
         <strong>{usage.label}</strong>
         <span className="summary-secondary" title={usage.exactTokens}>
@@ -203,9 +195,6 @@ const ContextSummary = memo(function ContextSummary({ context }: { context?: Con
           />
         )}
       </div>
-      {usage.lastActualDescription && (
-        <div className="summary-secondary">{usage.lastActualDescription}</div>
-      )}
       {context?.reportedBaseline && independent && (
         <div className="summary-secondary" data-context-breakdown-basis="local-estimate">
           {uiText('contextBreakdownLocalEstimate')}

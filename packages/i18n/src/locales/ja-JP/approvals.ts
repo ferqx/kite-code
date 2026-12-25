@@ -182,7 +182,6 @@ export default {
   'about': '約 {0}',
   'lastActualContext': '前回の実測入力 {0}',
   'lastActualTotalTokens': '前回の実測入力 {0} / {1} トークン、次回推定は不明',
-  'lastActualInputTokens': '前回の実測入力 {0} トークン',
   'contextTokenCounts': '{0} / {1} トークン',
   'contextBreakdownLocalEstimate':
     '内訳は独立したローカル推定値のため、実測ベースラインの合計とは一致しない場合があります。',

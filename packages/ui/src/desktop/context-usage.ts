@@ -47,14 +47,6 @@ export function describeContextUsage(usage?: ContextUsage, locale = currentLangu
     used !== undefined && capacity !== undefined ? Math.min(used, capacity) : undefined;
   const fillPercentage =
     meterValue !== undefined && capacity !== undefined ? (meterValue / capacity) * 100 : undefined;
-  const lastActual = usage?.lastActualInput?.inputTokens;
-  const lastActualDescription =
-    lastActual !== undefined &&
-    Number.isSafeInteger(lastActual) &&
-    lastActual >= 0 &&
-    !forecastUnavailable
-      ? displayText('activity', 'lastActualInputTokens', [formatTokenQuantity(lastActual)])
-      : undefined;
   const usedLabel =
     used === undefined ? displayText('activity', 'unknown') : formatTokenQuantity(used);
   const capacityLabel =
@@ -66,7 +58,6 @@ export function describeContextUsage(usage?: ContextUsage, locale = currentLangu
     fillPercentage,
     percentage,
     forecastUnavailable,
-    lastActualDescription,
     label:
       (forecastUnavailable
         ? displayText('activity', 'lastActualContext', [percentage ?? usedLabel])

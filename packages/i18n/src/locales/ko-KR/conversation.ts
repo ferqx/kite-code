@@ -285,8 +285,6 @@ export default {
   'remove': '{0} {1} 제거',
   'composerContextUsage': '컨텍스트 사용량 {0}',
   'contextUsageUnknown': '컨텍스트 사용량 알 수 없음',
-  'lastActualContextUsage': '이전 실제 입력 사용률',
-  'nextContextEstimateUsage': '다음 요청 컨텍스트 추정',
   'lastActualContextUnavailable': '이전 실제 입력 {0}; 다음 추정 없음; {1}',
   'estimatedContext': '예상 컨텍스트 {0}, {1}',
   'cacheHitRate': '캐시 적중률',

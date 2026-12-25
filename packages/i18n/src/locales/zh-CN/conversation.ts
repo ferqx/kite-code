@@ -275,8 +275,6 @@ export default {
   'remove': '移除{0} {1}',
   'composerContextUsage': '上下文占用{0}',
   'contextUsageUnknown': '上下文占用未知',
-  'lastActualContextUsage': '上次实际输入占用',
-  'nextContextEstimateUsage': '下次请求上下文估算',
   'lastActualContextUnavailable': '上次实际输入 {0}；下次估算未知；{1}',
   'estimatedContext': '上下文估算 {0}；{1}',
   'cacheHitRate': '缓存命中率',

@@ -294,8 +294,6 @@ export default {
   'remove': 'Remove {0} {1}',
   'composerContextUsage': 'Context usage {0}',
   'contextUsageUnknown': 'Context usage unavailable',
-  'lastActualContextUsage': 'Last actual context usage',
-  'nextContextEstimateUsage': 'Next request context estimate',
   'lastActualContextUnavailable': 'Last actual input {0}; next estimate unavailable; {1}',
   'estimatedContext': 'Estimated context: {0}; {1}',
   'cacheHitRate': 'Cache hit rate',

@@ -1739,6 +1739,9 @@ test('unavailable next forecast shows last actual receipt only, never estimated 
   try {
     await render(2);
     const ring = f.host.querySelector('.composer-context-usage')!;
+    const heading = () =>
+      f.host.querySelector('.summary-context-total')?.previousElementSibling?.textContent;
+    expect(heading()).toBe('上下文');
     expect(ring.getAttribute('aria-label')).toContain('上次实际输入');
     expect(ring.getAttribute('aria-description')).toContain('上次实际输入 177898 / 262144 tokens');
     expect(ring.getAttribute('aria-description')).toContain('下次估算未知');
@@ -1747,8 +1750,10 @@ test('unavailable next forecast shows last actual receipt only, never estimated 
     expect(f.host.textContent).not.toContain('100.7');
     forecast = false;
     await render(3);
-    expect(f.host.textContent).toContain('下次请求上下文估算');
-    expect(f.host.textContent).toContain('上次实际输入 173.7K tokens');
+    expect(heading()).toBe('上下文');
+    expect(f.host.textContent).not.toContain('上次实际输入');
+    expect(ring.getAttribute('aria-description')).toContain('上下文估算 190000 / 262144 tokens');
+    expect(ring.getAttribute('aria-description')).not.toContain('上次实际输入');
     expect(f.host.textContent).not.toContain('可用输入预算占用');
   } finally {
     await f.close();

@@ -170,7 +170,6 @@ export default {
   'about': '约 {0}',
   'lastActualContext': '上次实际输入 {0}',
   'lastActualTotalTokens': '上次实际输入 {0} / 总量 {1} tokens；下次估算未知',
-  'lastActualInputTokens': '上次实际输入 {0} tokens',
   'contextTokenCounts': '{0} / {1} tokens',
   'contextBreakdownLocalEstimate': '分项为独立本地估算，合计可能与实测基线总量不同。',
   'planReview': '计划审核',

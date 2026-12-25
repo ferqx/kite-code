@@ -293,8 +293,6 @@ export default {
   'remove': '{0} {1} を削除',
   'composerContextUsage': 'コンテキスト使用量 {0}',
   'contextUsageUnknown': 'コンテキスト使用量不明',
-  'lastActualContextUsage': '前回の実測入力使用率',
-  'nextContextEstimateUsage': '次回リクエストのコンテキスト推定',
   'lastActualContextUnavailable': '前回の実測入力 {0}、次回推定は不明、{1}',
   'estimatedContext': 'コンテキスト推定値 {0}、{1}',
   'cacheHitRate': 'キャッシュヒット率',
