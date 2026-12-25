@@ -8,6 +8,8 @@
 
 [跨平台执行运行时](../packages/agent/test/isolated/jobs/execution-runtime.test.ts)覆盖并发会话、重复启动、清理未确认、拒绝旧批准、端口关闭及 Windows 原 Job 的监听观察。macOS 的进程组端口观察在 [Host Shell 用例](../packages/agent/test/isolated/jobs/macos-host-shell.test.ts)中运行。平台联验沿用 [Platform Capability Probe](../.github/workflows/platform-capability-probe.yml)。
 
+[网络范围测试](../packages/agent/test/isolated/permissions/shell-flat-input.test.ts)核对解析与权限摘要。[Service 实测](../apps/service/test/isolated/sandbox-javascript.test.ts)不指定 network，覆盖同任务访问、外部本机连接、拒绝上传和重定向。
+
 [运行时恢复](../apps/service/test/isolated/shell-recovery.test.ts)用真实 macOS 进程、隔离工作区和可控审批回答核对首次失败、审批等待、局部补权、单次原生执行、拒绝、取消和目标变化。包括通过 Bun 测试运行器触发嵌套 Seatbelt 的场景。运行 `bun test --parallel=1 --max-concurrency=1 apps/service/test/isolated/shell-recovery.test.ts`。另有[诊断与单次能力回归](../packages/agent/test/isolated/permissions/shell-recovery.test.ts)和[真实模型只审批回放](e2e/live/model/README.md#运行时恢复审批)。
 
 在 macOS 原生终端运行 [confined-shell](../packages/agent/test/isolated/jobs/confined-shell.test.ts) 和 [macos-host-shell](../packages/agent/test/isolated/jobs/macos-host-shell.test.ts)。启动测试的进程需要能加载 Seatbelt、创建本机测试监听和执行自有临时辅助程序。被测 Job 仍使用产品的原生沙箱。Kite 的普通离线 Shell 自身已经受限，在其中启动这组测试时，测试准备阶段就可能遇到 `sandbox_apply: Operation not permitted` 或 `EPERM`。对照时保留相同代码和测试选择，分别核对外层执行范围、实际派发及原命令退出状态。
@@ -34,7 +36,7 @@ Worker 故障回归覆盖 [Run 退出取消及结算](../packages/agent/test/iso
 
 模型重连沿[真实 HTTP 断流](../apps/service/test/isolated/responses-loop.test.ts)核对至少七次每 5 秒的固定间隔重连和原轮恢复。 [Runtime 重连回归](../packages/agent/test/isolated/execution/model-attempt.test.ts)核对固定间隔中停止以及原工具零效果。 [桌面转写回归](../apps/desktop/test/isolated/native-transcript-dom.test.tsx)核对每次实际派发只产生一条「正在尝试重连」，等待和未派发的停止无额外消息，原轮次状态在重连中无秒数，恢复和停止后的记录及终态可重开读取。 [实际样式浏览器回归](../apps/desktop/test/native-live-tool-aggregation-browser-runner.fixture.ts)比较空回复通知与普通工具的文字颜色及会话间距。
 
-macOS 桌面图形 Shell 由 [Service 范围回归](../apps/service/test/isolated/shell-configuration.test.ts)核手动模式的原 Job 单次审批、Auto 本人确认、拒绝与取消零越权派发，以及默认无网络和获准联网对本机监听的实际效果。[开发 Shell 回归](isolated/unified-agent/development-desktop-shell.test.ts)核实际开发配对 Service 中获准的原 Job 经一次本人确认进入 Aqua、保存输出并清理，无审核模型调用。[Native Shell 制品](../apps/desktop/test/isolated/native-shell-lifecycle-bundle.test.ts)核窗口中的申请应用名称、审核中至完成的原 Job、Electron 自身沙箱、原输出与确切停止凭证。[原审批卡回归](../apps/desktop/test/isolated/native-approval-dom.test.tsx)核应用审批卡的应用名、用途及空白行，历史布尔请求使用「图形执行」，缺少图形权限证据的请求沿普通审批显示原命令。
+[Service 范围回归](../apps/service/test/isolated/shell-configuration.test.ts)覆盖三种模式下旧 `gui` 参数均不派发、不申请审批。[开发 Shell 回归](isolated/unified-agent/development-desktop-shell.test.ts)在配对 Service 验证参数错误和零 Job。[电脑操作](../apps/service/test/isolated/computer-execute.test.ts)仍核对独立应用授权。下列图形 Shell 实窗记录是移除该入口前的历史结果。
 
 2026-12-10，macOS arm64／Bun 1.4.4，Native Shell 制品整例 849 条断言通过。实窗看到审批前原 Job 为 planned，批准后 Electron 报告渲染进程自身沙箱已启用，原 Job 正常结束并移除 Aqua 登记。冷读核图形会话只有一次批准和一次 Shell Job；原普通 Shell 精确停止、Main／Service 强制退出与冷重开零重放回归通过。原流式渲染 Electron 和 Chrome 夹具经图形宿主 Job 各完成两项并确认全树停止。Service Shell 整文件 37 项通过。
 

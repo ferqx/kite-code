@@ -307,14 +307,10 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
     if (
       scope.gui &&
       (options.macosGui !== true ||
+        !desktop ||
         (context.dispatchAuthorization?.directApproval !== 'human' &&
-          !(
-            context.dispatchAuthorization?.acceptedGrant?.contractId === 'builtin.gui.session' &&
-            acceptedScopeLeaves(context, 'shell.command').every(
-              (leaf) => leaf.macosGui && leaf.guiCommandGrant,
-            )
-          ) &&
-          !(desktop && (hasDesktopGrant(context, desktop) || fullDesktopDispatch(context)))) ||
+          !hasDesktopGrant(context, desktop) &&
+          !fullDesktopDispatch(context)) ||
         protectedRoots.length ||
         privateFiles.deniedPaths.length ||
         writable.length ||
@@ -346,9 +342,10 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
           cleanup,
         };
       }
-      if (scope.gui || native)
+      if (native)
         return {
-          ...(native ? { recoveryGrant: recovery, recoveryOutput } : {}),
+          recoveryGrant: recovery,
+          recoveryOutput,
           executable: realpathSync.native(shell),
           argv: ['-c', command],
           cwd: cwd.canonical,
@@ -520,9 +517,11 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
               networkAccess: local.network === 'public_https' ? ('public' as const) : local.network,
             }
           : {}),
-        ...(access?.network
-          ? { networkAccess: broker ? ('public' as const) : access.network }
-          : {}),
+        ...(broker
+          ? { networkAccess: 'public' as const }
+          : access?.network
+            ? { networkAccess: access.network }
+            : {}),
         cleanup,
       };
       if (testView)

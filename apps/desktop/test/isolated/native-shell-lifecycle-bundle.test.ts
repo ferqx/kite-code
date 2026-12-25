@@ -16,7 +16,11 @@ import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-assets';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
-import { userConfigurationPath } from '../../../service/test/fixtures/user-configuration-fixture';
+import { routeId } from '../../../service/src/user-configuration';
+import {
+  localModelConfiguration,
+  userConfigurationPath,
+} from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeCandidate } from '../../scripts/build-native';
 import {
   type NativeShellProcessIdentity,
@@ -46,14 +50,11 @@ test.skipIf(process.platform !== 'darwin')(
       trees = new Map<string, NativeShellProcessIdentity[]>(),
       processes = new Map<number, NativeShellProcessIdentity>(),
       calls: { marker: string; content: string; tools: number }[] = [],
-      guiReviews: unknown[] = [],
       controlEvidence: unknown[] = [];
-    const guiReviewGate = Promise.withResolvers<void>();
     let driver: Bun.Subprocess<'ignore', 'pipe', 'pipe'> | undefined,
       stdout: Promise<string> | undefined,
       stderr: Promise<string> | undefined,
       candidateRoot = '',
-      guiCommand = '',
       storeId = '',
       failure: unknown,
       qualification: unknown,
@@ -220,18 +221,12 @@ test.skipIf(process.platform !== 'darwin')(
               return Response.json({ absent: identity });
             }
             if (operation === 'snapshot') {
-              const sessionId =
-                url.searchParams.get('session') === 'gui-shell' ? 'gui-shell' : 'native-shell';
+              const sessionId = 'native-shell';
               return Response.json(
                 await (url.searchParams.get('cold') === '1'
                   ? withStoppedNativeStore(profile, (selected) => snapshot(selected, sessionId))
                   : snapshot(profile, sessionId)),
               );
-            }
-            if (operation === 'release-gui-review') {
-              expect(guiReviews).toHaveLength(1);
-              guiReviewGate.resolve();
-              return Response.json({ released: true });
             }
             return new Response('unknown_control', { status: 404 });
           } catch (cause) {
@@ -240,7 +235,9 @@ test.skipIf(process.platform !== 'darwin')(
         }
         const body = (await request.json()) as {
           messages: { role: string; content: unknown }[];
-          tools?: { function: { name: string } }[];
+          tools?: {
+            function: { name: string; parameters: { properties: Record<string, unknown> } };
+          }[];
         };
         const frame = (value: unknown, finish: string | null) =>
           `data: ${JSON.stringify({ id: 'fixed', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta: value, finish_reason: finish }] })}\n\n`;
@@ -248,49 +245,7 @@ test.skipIf(process.platform !== 'darwin')(
           new Response(`${frame(value, null)}${frame({}, finish)}data: [DONE]\n\n`, {
             headers: { 'content-type': 'text/event-stream' },
           });
-        let review: { purpose?: string } | undefined;
-        try {
-          review = JSON.parse(
-            String(body.messages.filter(({ role }) => role === 'user').at(-1)?.content),
-          );
-        } catch {}
-        if (review?.purpose === 'shell_risk') {
-          guiReviews.push(review);
-          expect(body.tools ?? []).toEqual([]);
-          expect(review).toMatchObject({
-            operation: {
-              kind: 'job',
-              definitionId: 'shell.command',
-              input: { command: guiCommand, gui: true },
-            },
-            material: {
-              command: guiCommand,
-              scope: {
-                filesystem: 'full_access',
-                network: 'internet',
-                macosGui: {
-                  session: 'Aqua',
-                  runsAs: 'current_user',
-                  kiteSeatbelt: false,
-                  systemLaunchedApplicationsMayOutliveJob: true,
-                },
-              },
-            },
-          });
-          await guiReviewGate.promise;
-          return respond(
-            {
-              content: JSON.stringify({
-                risk: 'ordinary',
-                authorization: 'high',
-                scopeMatch: 'matched',
-                reason: 'Local Electron fixture.',
-              }),
-            },
-            'stop',
-          );
-        }
-        const prompts = ['HOST FIRST', 'New task: HOST SERVICE', 'HOST GUI', 'HOST GUI MANUAL'];
+        const prompts = ['HOST FIRST', 'New task: HOST SERVICE'];
         const latest = [...body.messages]
             .reverse()
             .find(
@@ -303,28 +258,24 @@ test.skipIf(process.platform !== 'darwin')(
         if (!prompts.includes(content))
           return new Response('unexpected_model_input', { status: 500 });
         // Preserve the complete human instruction while keeping protocol call IDs stable.
-        const gui = content.startsWith('HOST GUI');
-        const marker = gui
-          ? content.replaceAll(' ', '_')
-          : content === 'HOST FIRST'
-            ? 'HOST_FIRST'
-            : 'HOST_SERVICE';
-        const requested = gui ? ['gui'] : marker === 'HOST_FIRST' ? ['exact', 'main'] : ['service'];
+        const marker = content === 'HOST FIRST' ? 'HOST_FIRST' : 'HOST_SERVICE';
+        const requested = marker === 'HOST_FIRST' ? ['exact', 'main'] : ['service'];
         calls.push({ marker, content, tools: receipts.length });
         if (receipts.length) {
           expect(receipts).toHaveLength(requested.length);
           const sessions = receipts.map(({ content }) => {
             const receipt = JSON.parse(String(content));
-            if (gui) {
-              expect(receipt).toMatchObject({ terminal: true, status: 'succeeded', exit_code: 0 });
-              expect(receipt.output).toContain('GUI_READY sandboxed=true');
-            } else expect(receipt.terminal).toBe(false);
+            expect(receipt.terminal).toBe(false);
             expect(Number.isSafeInteger(receipt.session_id)).toBe(true);
             return receipt.session_id;
           });
           expect(new Set(sessions).size).toBe(requested.length);
         } else {
-          expect(body.tools?.some(({ function: tool }) => tool.name === 'exec_command')).toBe(true);
+          const schema = body.tools?.find(({ function: tool }) => tool.name === 'exec_command')
+            ?.function.parameters;
+          expect(schema?.properties).toHaveProperty('cmd');
+          expect(schema?.properties).not.toHaveProperty('gui');
+          expect(schema?.properties).not.toHaveProperty('network');
         }
         const delta = receipts.length
           ? { content: `${marker}_DONE` }
@@ -335,22 +286,10 @@ test.skipIf(process.platform !== 'darwin')(
                 type: 'function',
                 function: {
                   name: 'exec_command',
-                  arguments: JSON.stringify(
-                    gui
-                      ? {
-                          cmd: guiCommand,
-                          gui: 'Electron',
-                          description: '运行会话渲染性能测试',
-                          filesystem: 'full_access',
-                          network: 'internet',
-                          wait_ms: 30000,
-                        }
-                      : {
-                          cmd: `${quote(executable)} ${quote(join(workspace, `${label}.pids`))} ${quote(effects)} ${quote(label)} ${quote(provider.url.port)}`,
-                          wait_ms: 0,
-                          network: 'internet',
-                        },
-                  ),
+                  arguments: JSON.stringify({
+                    cmd: `${quote(executable)} ${quote(join(workspace, `${label}.pids`))} ${quote(effects)} ${quote(label)} ${quote(provider.url.port)}`,
+                    wait_ms: 0,
+                  }),
                 },
               })),
             };
@@ -396,27 +335,6 @@ test.skipIf(process.platform !== 'darwin')(
       const installed = installNativeBundle({ bundleRoot: moved, prefix });
       candidateRoot = installed.releaseRoot;
       const candidate = verifyNativeRuntimeBundle(candidateRoot);
-      const main = join(workspace, 'gui-probe.cjs');
-      const preload = join(workspace, 'gui-preload.cjs');
-      writeFileSync(
-        preload,
-        'require("electron").contextBridge.exposeInMainWorld("probeSandboxed", process.sandboxed);',
-      );
-      writeFileSync(
-        main,
-        `
-        const { app, BrowserWindow } = require('electron');
-        app.whenReady().then(async () => {
-          const window = new BrowserWindow({ webPreferences: { sandbox: true, preload: ${JSON.stringify(preload)} } });
-          await window.loadURL('data:text/html,<title>Kite GUI test</title>');
-          const sandboxed = await window.webContents.executeJavaScript('window.probeSandboxed');
-          if (sandboxed !== true || app.commandLine.hasSwitch('no-sandbox')) throw Error('renderer_sandbox_missing');
-          console.log('GUI_READY sandboxed=' + sandboxed);
-          app.quit();
-        }).catch(error => { console.error(error); app.exit(1); });
-      `,
-      );
-      guiCommand = `exec ${quote(join(candidate.root, candidate.manifest.entries.electron))} ${quote(main)} --user-data-dir=${quote(join(workspace, 'gui-profile'))}`;
       expect(candidate.digest).toBe(built.digest);
       expect(installed.candidateId).toBe(candidate.digest);
       expect(readFileSync(join(prefix, 'active'), 'utf8')).toBe(`${candidate.digest}\n\n`);
@@ -439,31 +357,17 @@ test.skipIf(process.platform !== 'darwin')(
           workspaceId: 'w',
           title: 'Default Host Shell',
         });
-        await store.createSession({
-          expectedStoreId: storeId,
-          subjectId: 'local-user',
-          commandId: 'create-gui-shell',
-          sessionId: 'gui-shell',
-          workspaceId: 'w',
-          title: 'GUI Host Shell',
-        });
       } finally {
         await store.close();
       }
       writeFileSync(
         userConfigurationPath(home),
-        JSON.stringify({
-          modelId: 'fixed',
-          models: [
-            {
-              id: 'fixed',
-              provider: 'compatible',
-              model: 'fixed',
-              baseURL: `${provider.url.href}v1`,
-            },
-          ],
-          tools: [{ id: 'shell.execute', definitionVersion: '1' }],
-        }),
+        JSON.stringify(
+          localModelConfiguration(`${provider.url.href}v1`, {
+            id: 'fixed',
+            tools: ['shell.execute'],
+          }),
+        ),
         { mode: 0o600 },
       );
       writeFileSync(
@@ -540,6 +444,7 @@ test.skipIf(process.platform !== 'darwin')(
           join(prefix, 'bin/kite-desktop'),
           join(candidate.root, candidate.manifest.entries.electron),
           join(candidate.terminal.root, candidate.terminal.manifest.entries.service),
+          routeId('fixed', 'fixed'),
         ],
         {
           cwd: home,
@@ -574,13 +479,8 @@ test.skipIf(process.platform !== 'darwin')(
         ),
       ).toBe(true);
       expect(readFileSync(effects, 'utf8').trim().split('\n').sort()).toEqual(labels.sort());
-      expect(calls).toHaveLength(8);
-      expect(guiReviews).toHaveLength(1);
+      expect(calls).toHaveLength(4);
       expect(calls.map(({ marker, content }) => ({ marker, content }))).toEqual([
-        { marker: 'HOST_GUI', content: 'HOST GUI' },
-        { marker: 'HOST_GUI', content: 'HOST GUI' },
-        { marker: 'HOST_GUI_MANUAL', content: 'HOST GUI MANUAL' },
-        { marker: 'HOST_GUI_MANUAL', content: 'HOST GUI MANUAL' },
         { marker: 'HOST_FIRST', content: 'HOST FIRST' },
         { marker: 'HOST_FIRST', content: 'HOST FIRST' },
         { marker: 'HOST_SERVICE', content: 'New task: HOST SERVICE' },
@@ -595,34 +495,6 @@ test.skipIf(process.platform !== 'darwin')(
       const cold = await withStoppedNativeStore(profile, snapshot);
       expect(cold).toEqual(report.finalSnapshot);
       expect(cold.storeId).toBe(storeId);
-      const coldGui = await withStoppedNativeStore(profile, (selected) =>
-        snapshot(selected, 'gui-shell'),
-      );
-      const graphicalJobs = coldGui.executions.filter(
-        (row) => row.definitionId === 'shell.command',
-      );
-      const guiJob = graphicalJobs.find(
-        (row) => row.authorization?.check?.decision === 'approve_once',
-      );
-      const manualGuiJob = graphicalJobs.find(
-        (row) => row.authorization?.human?.optionId === 'once',
-      );
-      expect(coldGui.jobs).toHaveLength(2);
-      expect(guiJob).toMatchObject({
-        status: 'succeeded',
-        authorization: { dispatched: true, check: { decision: 'approve_once' } },
-      });
-      expect(guiJob?.authorization?.human).toBeUndefined();
-      expect(manualGuiJob).toMatchObject({
-        status: 'succeeded',
-        authorization: { dispatched: true, human: { decision: 'approve', optionId: 'once' } },
-        result: {
-          details: {
-            processTreeStopped: true,
-            ownedProcesses: { coalition: { registrationRemoved: true } },
-          },
-        },
-      });
       expect([...processes.values()].every((identity) => !observation.present(identity))).toBe(
         true,
       );

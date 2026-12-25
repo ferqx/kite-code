@@ -334,8 +334,8 @@ test('desktop knowledge requires both host and caller desktop capability and sta
           ).rejects.toThrow('skill_capability_missing');
           continue;
         }
-        expect(loaded.body).toContain('KITE_AGENT_DESKTOP');
         if (process.platform !== 'darwin') {
+          expect(loaded.body).toContain('KITE_AGENT_DESKTOP');
           expect(loaded.body).toContain('snapshot --app');
           expect(loaded.body).toContain('STALE_REF');
           expect(loaded.body).not.toContain('computer_execute');
@@ -344,14 +344,8 @@ test('desktop knowledge requires both host and caller desktop capability and sta
         expect(loaded.body).toContain('computer_execute');
         expect(loaded.body).toContain('await computer.snapshot()');
         expect(loaded.body).toContain('STALE_REF');
-        const example = loaded.body.match(/submit `(\{[^\n]+?\})`/);
-        expect(JSON.parse(example![1]!)).toEqual({
-          cmd: '"$KITE_AGENT_DESKTOP" status --app ExampleApp',
-          gui: 'ExampleApp',
-          filesystem: 'full_access',
-          network: 'internet',
-        });
-        expect(loaded.body).toContain('If gui is absent or denied, stop');
+        expect(loaded.body).not.toMatch(/KITE_AGENT_DESKTOP|"gui"|"network"/);
+        expect(loaded.body).toContain('If the tool is unavailable');
       } finally {
         await source.dispose();
       }
@@ -382,7 +376,9 @@ test('the desktop skill loads on demand through the public skill ID without a br
         .execute({ id: 'computer-use' }, context);
       expect(loaded.outcome).toBe('succeeded');
       expect(loaded.content).toContain(
-        process.platform === 'win32' ? 'computer_execute' : 'KITE_AGENT_DESKTOP',
+        process.platform === 'win32' || process.platform === 'darwin'
+          ? 'computer_execute'
+          : 'KITE_AGENT_DESKTOP',
       );
     } finally {
       await assembly.dispose();

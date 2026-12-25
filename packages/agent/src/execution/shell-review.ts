@@ -208,6 +208,7 @@ export async function assessShellProposal(
     scope:
       recovery?.grant ??
       risk.nativeScope ??
+      risk.inferredScope ??
       input.access ??
       input.permissions ??
       'workspace offline',

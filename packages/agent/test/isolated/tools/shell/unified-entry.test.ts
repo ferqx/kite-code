@@ -629,7 +629,7 @@ test('confirmed Windows Shell cleanup presents the actual scope and recovery wit
         output: 'original durable output\n',
       });
       expect(presented.guidance).toContain('filesystem:"workspace_write" and network:"none"');
-      expect(presented.guidance.includes('Use network')).toBe(cleanupConfirmed);
+      expect(presented.guidance.includes('kite get')).toBe(cleanupConfirmed);
       expect(presented.guidance).not.toContain('Request filesystem:');
       if (cleanupConfirmed) {
         expect(presented.guidance).toContain('if the diagnostics confirm');
@@ -730,10 +730,7 @@ test('the current Shell model surface has three tools and rejects hidden legacy 
     expect(surface.tools[0]!.description).not.toContain(fileSafety);
     expect(surface.tools[0]!.description).not.toContain(hiddenHelper);
     const windows = createShellExtension({ job: f.job, permissionsSchema, windows: true });
-    for (const platform of [
-      windows,
-      createShellExtension({ job: f.job, permissionsSchema, macosGui: true }),
-    ]) {
+    for (const platform of [windows, createShellExtension({ job: f.job, permissionsSchema })]) {
       const definitions = platform.tools!;
       const exposed = createModelToolSurface(
         {
@@ -815,16 +812,7 @@ test('the current Shell model surface has three tools and rejects hidden legacy 
       },
     ]);
     expect(Object.keys(surface.tools[0]!.inputSchema.properties!).sort()).toEqual(
-      [
-        'cmd',
-        'background',
-        'description',
-        'wait_ms',
-        'network',
-        'gui',
-        'workdir',
-        'max_output_tokens',
-      ].sort(),
+      ['cmd', 'background', 'description', 'wait_ms', 'workdir', 'max_output_tokens'].sort(),
     );
     const decode = (input: Record<string, unknown>) =>
       surface.decode({
@@ -832,6 +820,7 @@ test('the current Shell model surface has three tools and rejects hidden legacy 
         name: 'exec_command',
         arguments: JSON.stringify({ cmd: 'read', ...input }),
       });
+    expect(decode({ gui: 'Terminal' }).model?.error).toBe('invalid_tool_arguments');
     for (const network of ['local', 'localhost', 'preview'])
       expect(decode({ access: { network } }).model?.error).toBeUndefined();
     expect(
@@ -922,8 +911,8 @@ test('default foreground execution waits for one original Job and preserves its 
         description: expect.stringContaining('a long-running task'),
       },
       wait_ms: { maximum: 30000 },
-      network: { enum: ['local', 'public', 'internet'] },
     });
+    expect(shell.inputSchema.properties).not.toHaveProperty('network');
     const jobs = view.executions.filter((execution) => execution.kind === 'job');
     expect(jobs).toHaveLength(1);
     expect(jobs[0]!.status).toBe('succeeded');

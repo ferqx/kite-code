@@ -36,7 +36,7 @@ Windows 同一进程只绑定一次当前宿主可执行文件的初始摘要。
 
 2026-11-07 先前单次执行确认差量：[确认](../../test/isolated/execution/execution-confirmation.test.ts)、[嵌套委托](../../test/isolated/extensions/nested-actions.test.ts)、[Auto等待](../../test/isolated/execution/auto-policy-waits.test.ts)、[计时](../../test/isolated/execution/authorization-timing.test.ts)及[运行中模式](../../test/isolated/execution/live-permission-mode.test.ts)五个整文件57项／405断言通过。默认 FileRestore 与信息回归25项／316断言通过；最后仅排队 Job 的成功父状态与 ToolContext 祖先事实透传变化，不进入 FileRestore 自身 Action 的证明分支，按差量复用其1项／80断言。证据核三模式 owner 人批、独立策略不支持时零卡、有限步骤及一次消费、跨 scope 拒借、取消、硬拒绝、原 SQL 篡改、真实单槽排队与两层持槽 failfast。不新增表、Store 方法、执行循环或版本。
 
-[GUI 会话授权](index.ts)在硬能力和工作区信任检查后、普通模式及自动审核分支之前生效。配对浏览器在打开或导航前匹配单次、会话站点或会话全站许可。Windows 电脑工具及 macOS 专用电脑动作使用独立的会话范围。应用名取自工具 app 或内部 Job 的 gui，名称与身份都进入授权摘要。首次仅接受人工确认，后续复用仍须匹配当前策略、会话和主体。普通 Shell 无法复用。macOS 显式 GUI 命令首次由人确认，固定操作共享已验证应用授权，其他命令按声明的应用名与完整命令摘要复用。见[范围测试](../../test/isolated/permissions/gui-session.test.ts)。
+[GUI 会话授权](index.ts)在硬能力和工作区信任检查后、普通模式及自动审核分支之前生效。配对浏览器在打开或导航前匹配单次、会话站点或会话全站许可。Windows 电脑工具及 macOS 专用电脑动作使用独立的会话范围。应用名取自工具 app 或内部 Job 的 gui，名称与身份都进入授权摘要。首次仅接受人工确认，后续复用仍须匹配当前策略、会话和主体。普通 Shell 无法复用。旧图形 Shell 许可不能派发新命令。见[范围测试](../../test/isolated/permissions/gui-session.test.ts)。
 
 实际注册的内置 `image.generate@1` 保留 network 和 external 效果。三种模式下通过工作区信任和硬权限检查后直接执行，不创建常规人工或模型审批。其他来源的同名工具不继承此能力。
 
@@ -56,7 +56,7 @@ MCP 动态 Tool 的审批材料通过 [untrustedMcpTool](mcp-tool-context.ts) �
 
 工作区内离线的[内置 OfficeCLI 查询](office-cli-read.ts)可通过只读分类，无需模型审核。分类首先核准安装包清单与实际二进制，范围仅为单条无重定向的帮助、版本及普通工作区文档的 `validate` 和有限 `get`／`query`；同名可执行文件、其他语法和文档写入不走这个路径。启动绑定准确的可执行文件，禁用自动更新及常驻进程，不继承用户 HOME 或其他环境变量；继续受原硬策略和宿主沙箱约束。Windows PowerShell 和受限 Git Bash 使用同一查询规则，在既有只读启动路径中固定实际可执行文件及参数；用普通用户权限运行的原生 Git Bash 不因此获得免审。
 
-Shell 的模型启动入口统一为 `shell_execute`，顶层 filesystem/network 由[共享输入解析](../shell-input.ts)解释为独立请求，省略默认工作区写入／离线；原 Job 仍使用既有 command/permissions 合同。新 description 只用于展示，从风险模型输入移除，命令摘要与批准复用不使用它；完整原 Tool 输入及派发完整性摘要不删字段。前后台使用同一路径，background:true 纳入执行语义摘要，默认前台与旧 shell.launch 摘要保持原算法。运行时派生 key 不参与命令权限摘要，新调用仍有独立执行身份。工具集合、父子交集、最终范围、硬限制及超时规则保持。
+Shell 的模型启动入口为 exec_command。受管访问由[共享输入解析](../shell-input.ts)从操作数推导。通用命令由[网络范围判断](../execution-runtime/network-scope.ts)读取命令分类结果，写入授权、独立审批和派发核对使用的范围。原 Job 仍使用既有 command/permissions 合同。新 description 只用于展示，从风险模型输入移除，命令摘要与批准复用不使用它；完整原 Tool 输入及派发完整性摘要不删字段。前后台使用同一路径，background:true 纳入执行语义摘要，默认前台与旧 shell.launch 摘要保持原算法。运行时派生 key 不参与命令权限摘要，新调用仍有独立执行身份。工具集合、父子交集、最终范围、硬限制及超时规则保持。
 
 默认 `explore` 的只读要求由可信任务指导和收窄工具集合表达，允许原权限内必要的临时脚本和探索产物，保持业务源码、配置和数据不变。当前版本同身份续作和冷恢复仍核原冻结指导与工具。Shell 继承父会话当前模式、权限交集和普通沙箱，不增加角色专属命令表或 OS 禁写。有限 safeRead 只决定普通策略免审，不等于角色允许列表。默认 Shell 的 Auto 合同同时核对操作风险和任务授权；需要审核的 Files 和 MCP 仍按自身任务授权合同评估，请求批准和 Full 沿各自普通策略，原 Planning 业务门禁、硬拒绝和最终派发证明保持。
 
@@ -204,7 +204,7 @@ Planning 默认宿主调用 `createBusinessPermissionPolicy`，并由 Planning o
 
 [shell.ts](shell.ts) 的 `createShellConfiguration` 接收 Workspace、选中工具及可信平台路径/环境，检查原资产后装配普通 Shell Tool/Job。输入请求与实际授权分开；`hostExecutionScope` 只读取最终已接纳证明，逐维求父子文件系统和网络交集。命令摘要绑定原命令、范围、环境、配置和执行/解析资产，真正启动前复核初始化时保存的同一资产清单。前台无截止时限规范化为 null，与显式600000不同；不改变执行端原默认行为，也不新增默认期限。Shell 描述仅处理版本1的准确 Tool execute／launch 或 Job command，非 Shell 请求返回未匹配，不覆盖合法同名 Model。固定危险拒绝在权限层判定，Job 不重复作业务拒绝；原 8192 proof 上限及失败关闭保持。Service 不保留策略或范围解释副本。
 
-除[固定桌面操作](../../../../docs/active/authorization.md#内置桌面应用操作)外，Auto 模式的桌面图形 Shell 仅对准确 Job 准备风险材料，包括原命令、实际执行目录和当前用户的 Aqua、文件、网络范围。材料的 digest 绑定本次范围和原执行资产。图形 Job 每次独立审核，父 Tool 与其他 Job 的审批证据不能继承。Job 启动时的 scope 读取同时检查直接批准类型、各叶图形范围及同一原命令的审核材料。 [授权契约](../../../../docs/active/authorization.md)
+[固定桌面操作](../../../../docs/active/authorization.md#内置桌面应用操作)由电脑工具发起。每个权限叶都须证明对应的应用身份。普通 Shell 和原生恢复均不能申请图形执行。
 
 [shell-search](shell-search.ts) 只为固定 rg 的已知参数形式提供只读证明，按长选项、短选项组和取值消费 argv，只有未作为参数值消费的 `--` 才终止选项。执行 hooks、外部解压 `-z/--search-zip`、未知／缩写参数均退出 safeRead，不新增普通 Shell hard deny；真正终止符后的内容仍按字面量处理。固定二进制和 no-config 重写保持，不能据命令名授予更大权限。该证明依赖有限参数识别，真实执行范围仍由原最终授权与平台后端决定。
 

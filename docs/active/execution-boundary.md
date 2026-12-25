@@ -19,6 +19,8 @@ macOS [Seatbelt](../../native/process-policy/src/seatbelt.rs)统一生成受限�
 
 [普通 Shell Job 准入](../../packages/agent/src/execution/interactions.ts)中，默认 Auto 直接执行已获准的普通操作。命中危险效果或需要额外作用范围时，按[危险 Shell 授权](authorization.md#新运行的宿主授权与危险-shell-审核)处理。审批器不提供工具、业务回复或人工确认入口。拒绝只结束本次调用，[结果投递](../../packages/agent/src/shell-result-presentation.ts)从对应未派发 Job 提取原因和建议，不把审批拒绝误报成用户拒绝或进程失败。
 
+Shell 由[执行运行时](../../packages/agent/src/execution-runtime/README.md#网络与服务)推导网络范围。受管请求仍核对目标和归属，普通进程按已接纳的范围执行。证书错误不触发扩权。
+
 [macOS 运行时恢复](../../packages/agent/src/execution/dispatch/job.ts)在同一活跃 Job 中保留输出游标和取消关系。仅在初次沙箱进程明确失败且监督结束后，按[独立恢复审核](authorization.md#新运行的宿主授权与危险-shell-审核)作一次新的决定。局部补权仍使用 Rust 编译的 Seatbelt，合并锁定自带运行资源和自定义只读资源。原生启动前再次检查自定义限制与本次批准的资源范围。嵌套隔离无法靠局部授权满足时，才允许受监督的当前用户进程。首次派发快照和引用保持原值，另存首次结果、输出分界、审批和第二个进程引用。恢复失败或第二次结果未知均不会再启动。
 
 [运行时](../../packages/agent/src/execution-runtime/README.md)按会话和执行 ID 管理启动及回收。受管预览按实际绑定登记，工作树切换后不能借用别的绑定的端口。普通进程按原身份观察监听，程序输出的 URL、端口数字和历史进程记录均不能授予访问或终止权限。
@@ -29,7 +31,7 @@ macOS Auto 的[字面参数副本](../../packages/agent/src/jobs/project-commit.
 
 默认 guardian 的新独占 launchd resource coalition 覆盖 fork/exec/setsid/orphan 后代；原 pidversion audit-token 信号、原 guardian/内核 count=1、原根退出和准确回收共同证明全树停止。注册撤销本身不作停止证明，失联或不确定保持 unknown。真实输出/终态仍通过原 Job Store 持久化，冷 GET 不重建旧 handle、不重放。Files 保原 scope/read-set 与完整 Terminal/Native outer/inner 资产保护；附件完整读取不授副作用权限，坏身份、来源/控制漂移和 unknown 不能换 ID 绕过。
 
-[内置桌面应用操作](authorization.md#内置桌面应用操作)在原 GUI Job 中由固定程序直接执行，按应用核对派发证据和程序身份。其他桌面图形 Shell 在原 Job 获得对应模式的直接批准后，以当前 macOS 用户身份启动于该用户的 Aqua launchd 域，使用宿主桌面、文件与网络权限。父子进程的原 coalition 和停止证据照常核验。经系统服务独立启动的应用不属于原 Job 的进程树。普通 Seatbelt 路径的文件、网络、临时目录及保护约束不因图形执行而扩大。 [授权契约](authorization.md) · [Jobs owner](../../packages/agent/src/jobs/README.md#默认-macos-宿主-shell)
+[内置桌面应用操作](authorization.md#内置桌面应用操作)在原 GUI Job 中由固定程序直接执行，按应用核对派发证据和程序身份。通用 Shell 不提供 Aqua 启动入口。父子进程的原 coalition 和停止证据照常核验。经系统服务独立启动的应用不属于原 Job 的进程树。普通 Seatbelt 路径的文件、网络、临时目录及保护约束不因图形执行而扩大。 [授权契约](authorization.md) · [Jobs owner](../../packages/agent/src/jobs/README.md#默认-macos-宿主-shell)
 
 默认 Service 仅装配 Windows 和 macOS 的 Shell 后端。受管项目与后台开发服务共用[授权契约](authorization.md)，在 Windows 的 AppContainer 或 macOS 的 Seatbelt 中加载只读项目副本。解释器无法直接联网。宿主持有监听器，确认服务就绪后才返回回环地址。同一会话和根任务只可复用仍在运行的精确端口和随机路径前缀。取消时撤销地址，关闭在途请求并核验原实例清理结果。普通脚本放到后台不增加网络权限。
 

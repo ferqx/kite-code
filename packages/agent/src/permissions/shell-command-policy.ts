@@ -521,6 +521,8 @@ export async function createShellCommandPolicy(input: {
   ): Promise<{
     /** File selection only. Never use grouped commands for read or prefix grants. */
     groupedCommands?: readonly (readonly string[])[];
+    /** Parsed commands with redirections. Never used for read proofs or prefix grants. */
+    networkOperands?: readonly (readonly string[])[];
     plainCommands: readonly (readonly string[])[] | null;
     readOnlyCommands: readonly (readonly string[])[] | null;
     hardDenied: string | null;
@@ -705,6 +707,11 @@ export async function createShellCommandPolicy(input: {
           const literals = plain && exact.every((words) => words !== null) ? exact : null;
           const syntax = {
             plainCommands: grouped ? null : literals,
+            ...(!tree.rootNode.hasError &&
+            (grouped || !literals) &&
+            exact.every((words) => words !== null)
+              ? { networkOperands: exact }
+              : {}),
             ...(grouped && literals ? { groupedCommands: literals } : {}),
             // The legacy search-only path accepts a single command or && chain.
             readOnlyCommands:

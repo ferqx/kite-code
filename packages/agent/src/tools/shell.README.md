@@ -4,7 +4,7 @@ Auto 优先匹配可核实的工作区查询，macOS 的受支持离线脚本和
 
 当前 Auto 由宿主在 Job 启动前复核范围。已验证只读、macOS 受限草稿和[受控发布](documents/README.md)可以直接执行。[危险命令](../permissions/shell-hazards.ts)由原 Auto Job 做一次任务授权判断，其他需要批准的进程由用户确认。旧模型审核只用于解释历史记录。
 
-模型侧使用 `exec_command(cmd,workdir?,background?,wait_ms?,max_output_tokens?,description?,network?)`、`poll_command(session_id,wait_ms?,max_output_tokens?)` 和 `terminate_session(session_id)`。每次启动创建原受管 Job，返回会话内整数 ID、当前状态及已留存输出。工具描述与参数说明约定 `background:true` 仅用于需要留在后台的耗时任务或持续服务，短命令使用默认值 `false`。启动默认等待 10000ms，续读默认等待 1000ms，两者均允许 0 至 30000ms。等待时长与后台用途独立。原受管命令为非交互，stdin 由宿主关闭。可选 `description` 随原调用保留，桌面会话工具行显示原命令摘要。
+模型侧使用 `exec_command(cmd,workdir?,background?,wait_ms?,max_output_tokens?,description?)`、`poll_command(session_id,wait_ms?,max_output_tokens?)` 和 `terminate_session(session_id)`。每次启动创建原受管 Job，返回会话内整数 ID、当前状态及已留存输出。工具描述与参数说明约定 `background:true` 仅用于需要留在后台的耗时任务或持续服务，短命令使用默认值 `false`。启动默认等待 10000ms，续读默认等待 1000ms，两者均允许 0 至 30000ms。等待时长与后台用途独立。原受管命令为非交互，stdin 由宿主关闭。可选 `description` 随原调用保留，桌面会话工具行显示原命令摘要。
 
 [命令拒绝回执](../shell-result-presentation.ts)同时核对原 Job 的终态、未派发记录和未尝试启动的证据。只有原 Job 有已回答的拒绝决定时，才向模型说明用户拒绝。自动拒绝沿用审核原因和替代措施。整数会话把说明放在 `guidance`，保留原错误码、输出和持久回执。见[实际模型请求与存储回归](../../test/isolated/execution/shell-public-feedback.test.ts)。
 
@@ -48,7 +48,7 @@ Windows 工具说明要求在同一个 Shell 中解析路径并执行删除或�
 
 使用 `background:true` 和完整命令 `kite preview dist` 在本机预览静态构建结果，可选 `--port 1024..65535`。不接受 detached、额外路径、其他工作目录和命令拼接。该命令是 Kite 工具内的受管操作，不能交给系统 Shell 解释。使用原 session_id 续读或终止。dev 服务使用 kite dev dist。离线脚本使用 kite run task.js 和可选的文件操作数及排他新建重定向。旧 network 的 preview 和 localhost 只在解码时接受。
 
-[特殊需求](../shell-access.ts)经[统一解析](../shell-input.ts)进入 Job。模型默认只传 cmd，宿主解析文件目标。顶层可选 network 的范围为 local、public、internet。Windows 通用进程仅提供 `network: internet`，两个平台的受管入口均支持单次公网或本机 GET、精确文件代理和回环服务。GUI 单独使用应用名，仍须真实桌面许可。旧 access 与顶层 filesystem、network 保留输入兼容，历史嵌套 permissions 只在内部解析。混用会在派发前失败。
+[特殊需求](../shell-access.ts)经[统一解析](../shell-input.ts)进入 Job。模型默认只传 cmd，宿主解析文件目标。[执行运行时](../execution-runtime/network-scope.ts)按受管 URL 或命令解析结果推导网络需求。两个平台的受管入口均支持单次公网或本机 GET、精确文件代理和回环服务。旧 access 与顶层 filesystem、network 保留输入兼容，历史嵌套 permissions 只在内部解析。混用会在派发前失败。
 
 对内建 Shell 的普通命令，若确认用户在启动前拒绝，且未尝试派发，下一轮模型仍收到“未执行、不得重试或绕过”；若本次明确申请了范围，反馈同时列出申请的文件与网络范围，不重复命令或路径。这里记录的是请求，不是进程实际权限或重试许可。
 
@@ -64,7 +64,7 @@ Windows x64 源码运行使用本机登录的 `gpt-6-luna`（思考强度中）�
 
 macOS 正式宿主的请求批准模式将默认人工审批保留在父 Tool：批准只结算这条实际命令，且准确绑定的附着 Job 才可消费父批准。Job 仍独立核验现行权限和原批准证据，并在原派发事务复核。仅此次不留后续授权；已保存的后续范围保留父 Tool 完整命令摘要（含原期限与执行方式），不把 Job 不含的父参数从授权中去掉。未核实的父子关系或独立审批策略按原规则处理。 [macOS Service 端到端回归](../../../../apps/service/test/isolated/shell-configuration.test.ts)覆盖一次批准不重复确认、同会话复用及参数变化后的独立审批。
 
-macOS 桌面 `exec_command` 的显式图形请求沿同一原 Job 保存。`gui` 接收用于审批展示的应用名称（如 `gui:Electron`），拒绝布尔值及空名称，需完整文件和联网范围。`cmd` 指定实际运行内容。首次人工会话许可按已验证的固定应用操作或完整图形命令分别绑定。普通图形命令同时匹配应用名、命令摘要和执行范围。派发复核当前许可后才可选择 Aqua 启动。普通 macOS Job 的失败呈现从已核实原引用读取执行范围，保留原退出码和输出。无网络范围会阻止本机 TCP 连接与监听，范围证据帮助模型解释 Bun 等程序的绑定失败。 [授权边界](../../../../docs/active/authorization.md) · [Jobs owner](../jobs/README.md#默认-macos-宿主-shell)
+`exec_command` 与后台启动均不接收 `gui`。旧调用按参数错误返回，不创建 Job、不申请桌面会话许可。普通 macOS Job 的失败呈现从已核实原引用读取执行范围，保留原退出码和输出。无网络范围会阻止本机 TCP 连接与监听，范围证据帮助模型解释 Bun 等程序的绑定失败。 [授权边界](../../../../docs/active/authorization.md) · [Jobs owner](../jobs/README.md#默认-macos-宿主-shell)
 
 同命令 scope 原样包装现有完整可信 commandDigest，不引入 trim、前缀、别名或脚本等价。同命令人工授权在当前策略允许时复用。Auto 仍要求实际模型批准或已有符合当前调用的模型审核依据。固定危险拒绝和当前权限继续核验。Shell owner 比对真实父定义、命令与规范化范围后构造自身 Job 的 parentProof，并绑定原父 Execution/inputDigest。Tool 的执行期限与 cancellation 保留原完整调用和 ensure 来源。默认风险审核超时结束本次调用，原 Tool 无派发和后续 Job。启动前材料复核只消费已接受的 materialReviewed 事实。
 
@@ -100,7 +100,7 @@ Service 显式装配 macOS host Shell，当前 Desktop 由同一 Electron 的 No
 
 kite run task.cjs  使用离线 Node，kite dev dist --node 使用 server.cjs 处理 JSON 接口。node server.js 搭配 background:true通过宿主监听和管道处理 GET 与 HEAD，入口变化后按需重启常驻进程。输入和输出边界与受管 JavaScript 一致，不继承工作区的模块目录。
 
-kite get 只接受 network 为 local 或 public 的对应 URL。kite run 的绝对路径通过单文件代理访问，不能与联网能力混用。输出按新建语义处理。
+kite get 从单个本机 HTTP 或公网 HTTPS 地址确定连接范围。kite run 的绝对路径通过单文件代理访问，不能与联网能力混用。输出按新建语义处理。
 
 显式项目命令 `kite run main.js --project`、`vite` 和 `next dev` 使用离线只读项目副本。后两者要求 background:true，也可使用仅指向对应框架的 npm run dev，限定入口与限制见[用户手册](../../../../docs/handbook/features/tools-and-approvals.md)。
 

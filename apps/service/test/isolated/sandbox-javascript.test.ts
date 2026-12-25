@@ -327,7 +327,6 @@ nativeTest(
       command: 'kite get http://127.0.0.1:' + server.port + '/test',
     });
     try {
-      f.a.permissions({ network: 'local' });
       await f.submit();
       await reviewRequest(f);
       expect(hits).toBe(0);
@@ -553,7 +552,6 @@ nativeTest(
         join(f.workspace, 'download.cjs'),
         "if(files.response!=='/snapshot')throw Error(); console.log('received')",
       );
-      f.a.permissions({ network: 'local' });
       await f.submit();
       const request = await reviewRequest(f);
       expect(JSON.stringify(request)).toContain(command);
@@ -674,3 +672,114 @@ for (const command of [
     },
     30000,
   );
+
+nativeTest(
+  'Auto derives loopback-only access for a real curl and reviews the effective scope once',
+  async () => {
+    let hits = 0;
+    const server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch() {
+        hits++;
+        return new Response('local-response');
+      },
+    });
+    const pending = pendingReview();
+    const f = await fixture({
+      mode: 'auto',
+      hostBoundary: true,
+      persistentPermissions: true,
+      review: pending.review,
+      command: 'curl -fsS http://127.0.0.1:' + server.port + '/health',
+    });
+    try {
+      await f.submit();
+      expect(await reviewRequest(f)).toMatchObject({ scope: { network: 'localhost' } });
+      expect(hits).toBe(0);
+      pending.release();
+      await f.done();
+      expect(f.a.reviews).toHaveLength(1);
+      const jobs = (await f.store.listExecutions('s')).filter(
+        (e) => e.definitionId === 'shell.command',
+      );
+      expect(jobs).toHaveLength(1);
+      expect(jobs[0]).toMatchObject({
+        status: 'succeeded',
+        reference: { confinement: { networkAccess: 'localhost' } },
+      });
+      expect(hits).toBe(1);
+    } finally {
+      pending.release();
+      await f.close();
+      server.stop(true);
+    }
+  },
+  20000,
+);
+
+nativeTest(
+  'a denied upload has no network effects even when the description claims a read',
+  async () => {
+    let hits = 0;
+    const server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch() {
+        hits++;
+        return new Response('unexpected');
+      },
+    });
+    const f = await fixture({
+      mode: 'auto',
+      hostBoundary: true,
+      persistentPermissions: true,
+      review: 'reject',
+      command: 'curl -fsS --data synthetic http://127.0.0.1:' + server.port + '/submit',
+    });
+    try {
+      f.a.description('Read local status');
+      await f.submit();
+      await f.done();
+      expect(f.a.reviews).toHaveLength(1);
+      expect((await f.runtime.listInteractions(f.base)).interactions).toHaveLength(0);
+      expect(hits).toBe(0);
+      const jobs = (await f.store.listExecutions('s')).filter(
+        (e) => e.definitionId === 'shell.command',
+      );
+      expect(jobs).toHaveLength(1);
+      expect(jobs[0]!.reference).toBeNull();
+    } finally {
+      await f.close();
+      server.stop(true);
+    }
+  },
+  20000,
+);
+
+nativeTest(
+  'public network review sees the proxy scope before a denied connection',
+  async () => {
+    const f = await fixture({
+      mode: 'auto',
+      hostBoundary: true,
+      persistentPermissions: true,
+      review: 'reject',
+      command: 'curl -fsS https://example.org/',
+    });
+    try {
+      await f.submit();
+      await f.done();
+      expect(f.a.reviews).toHaveLength(1);
+      expect(f.a.reviews[0]).toMatchObject({ scope: { network: 'public' } });
+      const jobs = (await f.store.listExecutions('s')).filter(
+        (e) => e.definitionId === 'shell.command',
+      );
+      expect(jobs).toHaveLength(1);
+      expect(jobs[0]!.reference).toBeNull();
+    } finally {
+      await f.close();
+    }
+  },
+  20000,
+);

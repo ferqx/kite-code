@@ -3,6 +3,7 @@ import { get as httpGet } from 'node:http';
 import { get as httpsGet } from 'node:https';
 import { basename, dirname, isAbsolute, normalize, parse } from 'node:path';
 import { resolveTunnel } from '../execution-runtime/network-broker';
+import { managedTarget } from '../execution-runtime/network-scope';
 import type { ShellAccess } from '../shell-access';
 import { createWorkspaceFiles } from '../tools/files';
 import { launchIdentity, verifyLaunchIdentities } from './launch-identity';
@@ -46,26 +47,10 @@ export async function withExternalFile<T>(
 // This is a single uncredentialed GET, never an HTTP tunnel. The exact URL is
 // part of the job digest. Do not inherit proxy variables, cookies or redirects.
 export function getTarget(command: string, access?: ShellAccess) {
-  const match = /^kite get (https?:\/\/[a-zA-Z0-9.:-]+(?:\/[\w./-]*)?)$/u.exec(command);
-  if (!match || match[0] !== command || command.length > 2048)
+  const target = managedTarget(command);
+  if (access?.network !== (target.local ? 'localhost' : 'public'))
     throw Error('network_target_invalid');
-  const url = new URL(match[1]!);
-  const local = access?.network === 'localhost';
-  if (local) {
-    if (
-      url.protocol !== 'http:' ||
-      !/^http:\/\/(?:127\.0\.0\.1|localhost):[0-9]+(?:\/|$)/u.test(match[1]!) ||
-      Number(url.port) < 1024
-    )
-      throw Error('network_target_invalid');
-  } else if (
-    access?.network !== 'public' ||
-    url.protocol !== 'https:' ||
-    url.port ||
-    !url.hostname.includes('.')
-  )
-    throw Error('network_target_invalid');
-  return { local, host: url.hostname, port: local ? Number(url.port) : 443, path: url.pathname };
+  return target;
 }
 // Cancelling a lookup cannot stop every OS resolver. Discard late answers
 // before creating a socket and release the waiting Job immediately.

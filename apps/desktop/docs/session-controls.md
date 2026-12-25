@@ -68,7 +68,7 @@
 
 [目录选择](../electron/caller/session.ts)在项目登记后读取当前 Store 的信任事实，仅对尚无决定的工作区保存首次授权。目录选择和首次输入准备均使用 `workspaceOnly: true`，不包含已有外部范围。已有项目沿用现有授权，首次输入准备只补齐 revision 为 0 的未授权项目。同一规范路径重建普通目录后，项目仍沿用原授权。撤销后禁止通过发送恢复授权，移除后重新添加使用新的工作区 ID。外部范围待确认不进入项目自动授权流程。
 
-除[受限的桌面应用操作](../../../docs/handbook/features/tools-and-approvals.md#桌面应用授权)外，macOS 桌面端的「自动审核」为每次图形 Shell 请求核对原命令，批准后开始原 Job。正在自动审批时，原命令工具行显示原请求填写的应用名称，审核状态来自同一会话的 Job。其他权限模式按已核实的 Job 策略在[共用审批卡](#原审批面板与授权观察)呈现应用操作。图形 Shell 的输出和终态归原 Job。 [产品范围](../../../docs/handbook/features/tools-and-approvals.md) · [Native Shell 制品回归](../test/isolated/native-shell-lifecycle-bundle.test.ts)
+[桌面应用授权](../../../docs/handbook/features/tools-and-approvals.md#桌面应用授权)由专用电脑操作触发。新的 Shell 请求不会打开 Shell GUI 审批卡。
 
 项目名称、会话与分区表单使用 [Dialog 的小型对话框布局](../../../packages/ui/src/desktop/components/ui/dialog.tsx)，与全窗[应用确认框](../../../packages/ui/src/desktop/FullPermissionConfirmationDialog.tsx)共用遮罩、标题和底部操作样式。表单保留输入焦点、字段校验和原操作的提交状态。全窗确认仍由独立原生窗口接管，取消、关闭与焦点恢复沿各自宿主处理。
 

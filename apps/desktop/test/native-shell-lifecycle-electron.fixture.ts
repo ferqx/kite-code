@@ -30,7 +30,7 @@ type Snapshot = {
   cursor: string;
   runs: { id: string; status: string }[];
   executions: (Execution & {
-    input: { command?: string; gui?: unknown };
+    input: { command?: string };
     originCommandId: string;
     reference: unknown;
   })[];
@@ -44,7 +44,7 @@ type Physical = {
   highWaterSeq?: string;
 };
 type FixtureGlobals = typeof globalThis & { shellPhysical: Physical[] };
-const [candidate, home, storeId, control, launcher, serviceRuntime, serviceEntry] =
+const [candidate, home, storeId, control, launcher, serviceRuntime, serviceEntry, modelId] =
     process.argv.slice(2) as string[],
   started = Date.now(),
   servicePids: number[] = [],
@@ -261,7 +261,7 @@ async function close() {
   stage('ordinary_native_exit', { mainPid: pid, servicePid });
 }
 async function send(marker: string, count: number) {
-  await selectNativeFixtureModel(page, 'fixed');
+  await selectNativeFixtureModel(page, 'fixed', modelId!);
   await page.getByRole('textbox', { name: '当前会话私有草稿', exact: true }).fill(marker);
   const button = page.getByRole('button', { name: '发送明确的新轮次', exact: true });
   await until(
@@ -318,7 +318,7 @@ async function fullOutput(output: Output) {
     output.items.map((item) => ({
       stream: item.stream,
       content: item.content,
-      seq: `${item.stream} · 输出序号 ${item.seq}`,
+      seq: `${item.stream} · 输出序号${item.seq}`,
     })),
   );
   for (const stream of ['stdout', 'stderr']) {
@@ -450,158 +450,6 @@ async function coldRead(baseline: Snapshot, count: number) {
     reconciledIds,
   });
 }
-async function verifyGui() {
-  await page.getByRole('button', { name: 'GUI Host Shell', exact: true }).click();
-  await until(
-    state,
-    (value) => value.selection?.session.id === 'gui-shell',
-    'original GUI session',
-  );
-  const permissions = page.getByRole('region', { name: '权限与工作区信任', exact: true });
-  await permissions.locator('input[name="permission-mode"][value="auto"]').check();
-  await permissions.getByRole('button', { name: '保存模式选择', exact: true }).click();
-  await permissions.getByText(/^当前模式：auto；默认模式：/).waitFor();
-  const guiSnapshot = () => read<Snapshot>('snapshot', { session: 'gui-shell' });
-  const guiJob = (snapshot: Snapshot) =>
-    snapshot.executions.find(
-      (entry) =>
-        entry.definitionId === 'shell.command' && entry.input.command?.includes('gui-probe.cjs'),
-    );
-  const approve = page.getByRole('button', { name: '允许操控 Electron', exact: true });
-  const reviewIcon = page.getByRole('img', { name: '正在自动审批', exact: true });
-  const pendingRow = page.locator('.tool-activity-summary', { has: reviewIcon });
-  const requestedApplication = pendingRow.getByText('申请的应用 · Electron', { exact: true });
-  await Promise.all([
-    send('HOST GUI', 1),
-    (async () => {
-      const pending = await until(
-        guiSnapshot,
-        (snapshot) => guiJob(snapshot)?.authorization?.check?.status === 'running',
-        'reviewing the original GUI Job',
-      );
-      const waiting = guiJob(pending);
-      assert.ok(waiting);
-      assert.equal(waiting.status, 'planned');
-      assert.equal(waiting.input.gui, 'Electron');
-      assert.equal(waiting.reference, null);
-      assert.equal(waiting.authorization?.dispatched, false);
-      assert.equal(waiting.authorization?.human, undefined);
-      assert.equal(pending.jobs[0]?.highWaterSeq, '0');
-      await requestedApplication.waitFor();
-      assert.match(
-        (await pendingRow.locator('.tool-command').textContent()) ?? '',
-        /gui-probe\.cjs/,
-      );
-      assert.equal(await approve.count(), 0);
-      await assertNormalUiErrorsAbsent('native_gui_waiting_for_review');
-      stage('native_gui_waiting_for_exact_review', { executionId: waiting.id });
-      assert.deepEqual(await read('release-gui-review'), { released: true });
-    })(),
-  ]);
-  await page.getByText('HOST_GUI_DONE', { exact: true }).waitFor();
-  assert.equal(await reviewIcon.count(), 0);
-  assert.equal(await approve.count(), 0);
-  const finalSnapshot = await guiSnapshot();
-  const gui = guiJob(finalSnapshot);
-  assert.ok(gui);
-  assert.equal(gui.status, 'succeeded');
-  assert.equal(gui.authorization?.dispatched, true);
-  assert.equal(gui.authorization?.check?.decision, 'approve_once');
-  assert.equal(gui.authorization?.human, undefined);
-  const guiReference = gui.reference as {
-    confinement?: { backend?: string };
-    ownedProcesses?: { coalition?: { domain?: string } };
-  };
-  assert.equal(guiReference?.confinement?.backend, 'macos-gui-user-process');
-  assert.match(guiReference?.ownedProcesses?.coalition?.domain ?? '', /^gui\//);
-  const guiDetails = (
-    gui.result as {
-      details?: {
-        processTreeStopped?: boolean;
-        ownedProcesses?: { coalition?: { registrationRemoved?: boolean } };
-      };
-    }
-  )?.details;
-  assert.equal(guiDetails?.processTreeStopped, true);
-  assert.equal(guiDetails?.ownedProcesses?.coalition?.registrationRemoved, true);
-  stage('native_gui_success_original_tree_stopped', { executionId: gui.id });
-
-  await permissions.locator('input[name="permission-mode"][value="full"]').check();
-  await permissions.getByRole('button', { name: '保存模式选择', exact: true }).click();
-  await permissions.getByText(/^当前模式：full；默认模式：/).waitFor();
-  const pendingManual = (snapshot: Snapshot) =>
-    snapshot.executions.find(
-      (entry) =>
-        entry.id !== gui.id &&
-        entry.definitionId === 'shell.command' &&
-        entry.input.command?.includes('gui-probe.cjs'),
-    );
-  let manualId: string | undefined;
-  await Promise.all([
-    send('HOST GUI MANUAL', 2),
-    (async () => {
-      await approve.waitFor();
-      const approval = page.getByRole('region', { name: '需要人工审批', exact: true });
-      const application = approval.locator('.approval-heading .approval-application');
-      const deny = approval.getByRole('button', { name: '拒绝', exact: true });
-      const draft = page.getByRole('textbox', { name: '当前会话私有草稿', exact: true });
-      const pending = pendingManual(await guiSnapshot());
-      assert.ok(pending);
-      manualId = pending.id;
-      assert.equal(pending.status, 'planned');
-      assert.equal(pending.reference, null);
-      assert.equal(pending.authorization?.dispatched, false);
-      await application.getByText('运行会话渲染性能测试', { exact: true }).waitFor();
-      assert.deepEqual(await application.locator('span, bdi').allTextContents(), [
-        '请求操作',
-        'Electron',
-        '运行会话渲染性能测试',
-      ]);
-      assert.equal(await approval.locator('.approval-command').count(), 0);
-      const emptyLine = approval.locator('.approval-tool-line[aria-hidden="true"]');
-      assert.equal(await emptyLine.textContent(), '');
-      assert.equal((await emptyLine.boundingBox())?.height, 24);
-      assert.equal(await approval.locator('[data-slot="tooltip-trigger"]').count(), 0);
-      assert.equal(await application.getAttribute('tabindex'), null);
-      assert.equal(
-        await approval.getByRole('button', { name: '更多批准方式', exact: true }).count(),
-        0,
-      );
-      assert.equal(await approve.getAttribute('aria-description'), '仅批准此次');
-      const shape = (control: typeof approve) =>
-        control.evaluate((node) => ({
-          radius: getComputedStyle(node).borderTopLeftRadius,
-          height: node.getBoundingClientRect().height,
-        }));
-      assert.deepEqual(await shape(approve), { radius: '9999px', height: 34 });
-      assert.deepEqual(await shape(deny), await shape(approve));
-      assert.equal(await draft.count(), 0);
-      const buttonPosition = await approve.boundingBox();
-      await application.hover();
-      assert.equal(await page.locator('.approval-command-tooltip').count(), 0);
-      assert.deepEqual(await approve.boundingBox(), buttonPosition);
-      assert.equal(await draft.count(), 0);
-      await assertNormalUiErrorsAbsent('native_gui_manual_ready');
-      stage('native_gui_manual_approval_shared_style', { executionId: manualId });
-      await approve.click();
-      await approval.waitFor({ state: 'hidden' });
-      await draft.waitFor();
-    })(),
-  ]);
-  await page.getByText('HOST_GUI_MANUAL_DONE', { exact: true }).waitFor();
-  const manual = (await guiSnapshot()).executions.find((entry) => entry.id === manualId);
-  assert.equal(manual?.status, 'succeeded');
-  assert.equal(manual?.authorization?.dispatched, true);
-  assert.equal(manual?.authorization?.human?.decision, 'approve');
-  assert.equal(manual?.authorization?.human?.optionId, 'once');
-  stage('native_gui_manual_original_job_succeeded', { executionId: manualId });
-  await page.getByRole('button', { name: 'Default Host Shell', exact: true }).click();
-  await until(
-    state,
-    (value) => value.selection?.session.id === 'native-shell',
-    'original Shell session',
-  );
-}
 try {
   assert.ok(completeOutput.length > 65536 && Buffer.byteLength(completeOutput) > 65536);
   await launch();
@@ -614,7 +462,6 @@ try {
   await permissions.locator('input[name="permission-mode"][value="full"]').check();
   await permissions.getByRole('button', { name: '保存模式选择', exact: true }).click();
   await permissions.getByText(/^当前模式：full；默认模式：/).waitFor();
-  await verifyGui();
   await send('HOST FIRST', 1);
   const exact = await originalJob('exact'),
     main = await originalJob('main');
@@ -681,7 +528,7 @@ try {
   await released();
   const afterMain = await read<Snapshot>('snapshot', { cold: '1' }),
     afterMainCalls = (await read<{ calls: number }>('count')).calls;
-  assert.equal(afterMainCalls, 6);
+  assert.equal(afterMainCalls, 2);
   stage('main_sigkill_default_service_and_tree_absent', {
     mainPid,
     servicePid,
@@ -701,7 +548,7 @@ try {
   const afterService = await read<Snapshot>('snapshot', { cold: '1' }),
     afterServiceCalls = (await read<{ calls: number }>('count')).calls,
     unconfirmed = afterService.executions.find((entry) => entry.id === service.id)!;
-  assert.equal(afterServiceCalls, 8);
+  assert.equal(afterServiceCalls, 4);
   assert.ok(['running', 'dispatching', 'outcome_unknown'].includes(unconfirmed.status));
   assert.notEqual(
     (unconfirmed.result as { details?: { processTreeStopped?: boolean } } | null)?.details

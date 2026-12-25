@@ -19,6 +19,8 @@ export type ShellRisk = {
   evidence: string;
   fingerprint: string;
   incomplete: boolean;
+  /** Host-derived egress for a process whose saved input contains no network request. */
+  inferredScope?: { filesystem: 'workspace_write'; network: 'localhost' | 'public' | 'internet' };
   /** Present only when the installed Windows shell runs as the non-elevated user. */
   nativeScope?: { filesystem: 'full_access'; network: 'internet' };
 };

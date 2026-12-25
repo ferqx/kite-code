@@ -1,3 +1,4 @@
+import { managedNetwork } from './execution-runtime/network-scope';
 import { modelIdentifier } from './model-identifier';
 import { accessScope, parseAccess, type ShellAccess } from './shell-access';
 import type { Json, JsonSchema } from './storage/types';
@@ -26,7 +27,8 @@ export const permissionsSchema = {
 };
 
 const guiApplicationNameLimit = 128;
-export const shellGuiSchema: JsonSchema = {
+// Private Job metadata for computer.execute. Never part of a Shell tool.
+export const computerJobAppSchema: JsonSchema = {
   type: 'string',
   minLength: 1,
   maxLength: guiApplicationNameLimit,
@@ -88,8 +90,7 @@ export function scriptOperands(command: string) {
 }
 // URL operands are ordinary argv. Only narrow scopes select the guest
 // transport. A local grant can identify exactly one task endpoint.
-export function scriptFetch(command: string, access?: ShellAccess) {
-  if (!['public', 'localhost'].includes(access?.network ?? '')) return;
+function fetchOperands(command: string) {
   const match =
     /^kite run ([A-Za-z0-9_][\w-]*\.py) --fetch ((?:https?:\/\/[\w.:/-]+)(?: https?:\/\/[\w.:/-]+){0,3})$/u.exec(
       command,
@@ -99,8 +100,13 @@ export function scriptFetch(command: string, access?: ShellAccess) {
     );
   if (!match || command !== match[0]) return;
   const urls = match[2]!.split(' ');
-  if (access?.network === 'localhost' && urls.length !== 1) return;
   return { file: match[1]!, urls };
+}
+export function scriptFetch(command: string, access?: ShellAccess) {
+  if (!['public', 'localhost'].includes(access?.network ?? '')) return;
+  const fetch = fetchOperands(command);
+  if (access?.network === 'localhost' && fetch?.urls.length !== 1) return;
+  return fetch;
 }
 export function scriptGet(command: string) {
   return /^kite run ([A-Za-z0-9_][\w-]*\.cjs) --get (https?:\/\/\S+)$/u.exec(command);
@@ -140,7 +146,7 @@ export function parseShellCommandInput(
     ...(kind === 'execute'
       ? ['background', 'execution_timeout_ms', 'timeoutMs', 'max_output_tokens', 'yield_time_ms']
       : []),
-    ...(scoped ? ['permissions', 'access', 'gui', ...(tool ? ['filesystem', 'network'] : [])] : []),
+    ...(scoped ? ['permissions', 'access', ...(tool ? ['filesystem', 'network'] : ['gui'])] : []),
   ];
   if (
     Object.keys(input).some((key) => !allowed.includes(key)) ||
@@ -201,6 +207,17 @@ export function parseShellCommandInput(
     input.gui === undefined;
   const service = implicit && background ? backgroundService(input.command) : undefined;
   const operands = scriptOperands(input.command);
+  const get = scriptGet(input.command);
+  const fetch = implicit && tool ? fetchOperands(input.command) : undefined;
+  const urls =
+    fetch?.urls ??
+    (get
+      ? [get[2]!]
+      : input.command.startsWith('kite get ')
+        ? [input.command.slice('kite get '.length)]
+        : undefined);
+  const inferred = implicit && tool && urls ? managedNetwork(urls) : undefined;
+  if (fetch && !inferred) return;
   const access =
     input.access !== undefined
       ? parseAccess(input.access)
@@ -209,7 +226,7 @@ export function parseShellCommandInput(
         : service
           ? { service }
           : implicit
-            ? operands?.access
+            ? (operands?.access ?? inferred)
             : undefined;
   if (operands && (!access || JSON.stringify(access) !== JSON.stringify(operands.access))) return;
   if (
@@ -240,7 +257,6 @@ export function parseShellCommandInput(
     return;
   const project = /^kite run [A-Za-z0-9_][\w-]*\.[cm]?js --project$/u.test(input.command);
   if (project && access) return;
-  const get = scriptGet(input.command);
   const proxy = scriptFetch(input.command, access);
   const nodeScript = scopedNodeScript(input.command, access);
   if (
@@ -287,10 +303,7 @@ export function parseShellCommandInput(
         filesystem: input.filesystem === undefined ? 'workspace_write' : input.filesystem,
         network: input.network === undefined ? 'none' : input.network,
       }
-    : (input.permissions ??
-      (input.gui !== undefined && tool
-        ? { filesystem: 'full_access', network: 'internet' }
-        : undefined));
+    : input.permissions;
   if (
     scope !== undefined &&
     (!scope ||
@@ -316,7 +329,9 @@ export function parseShellCommandInput(
   const gui = guiApplicationName !== undefined;
   if (
     gui &&
-    (kind === 'launch' ||
+    (kind !== 'job' ||
+      !input.command.startsWith('computer_execute ') ||
+      input.workdir !== undefined ||
       permissions?.filesystem !== 'full_access' ||
       permissions.network !== 'internet' ||
       input.cancellation === 'detached')

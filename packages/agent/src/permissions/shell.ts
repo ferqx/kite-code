@@ -13,6 +13,7 @@ import {
 import { createBackendFactory } from '../execution-runtime/backends';
 import { detectCapabilities } from '../execution-runtime/capabilities';
 import { captureRecoveryInputs } from '../execution-runtime/grants';
+import { processNetwork } from '../execution-runtime/network-scope';
 import type { AuthorizationRequest, Extension } from '../extensions';
 import { JobStartError } from '../extensions';
 import {
@@ -36,7 +37,7 @@ import { runnerStamp, windowsUserLocale } from '../jobs/windows-shell';
 import { windowsShellDiagnostic } from '../jobs/windows-shell-diagnostics';
 import type { WorkingEnvironment } from '../model-context';
 import { compatibleAccessSchema } from '../shell-access';
-import { parseShellCommandInput, permissionsSchema, shellGuiSchema } from '../shell-input';
+import { computerJobAppSchema, parseShellCommandInput, permissionsSchema } from '../shell-input';
 import { AgentError } from '../storage/types';
 import { createComputerTool } from '../tools/computer';
 import type { GitWorktreeHost } from '../tools/git-worktree';
@@ -341,6 +342,24 @@ export async function createShellConfiguration(input: {
       Number.parseInt(powerShell?.version ?? '0', 10),
     );
     const interpreter = shell;
+    // Each caller owns a fresh parsed request. Resolve its effective scope before
+    // planning, hashing, independent review and dispatch. Never mutate saved input.
+    async function classifyScope(
+      value: NonNullable<ReturnType<typeof commandRequest>>,
+      signal: AbortSignal,
+      path: string,
+    ) {
+      const classified = await commandPolicy.classify(value.command, signal, path);
+      const inferred =
+        host && !value.permissions && !value.access && !value.gui && !classified.hardDenied
+          ? processNetwork(classified)
+          : undefined;
+      if (inferred) {
+        value.executionScope = { ...value.executionScope, network: 'internet' };
+        if (inferred === 'localhost' && !windows) value.access = { network: 'localhost' };
+      }
+      return { classified, inferred };
+    }
     async function planCommand(
       value: NonNullable<ReturnType<typeof commandRequest>>,
       directory: Awaited<ReturnType<typeof executionDirectory>>,
@@ -349,7 +368,7 @@ export async function createShellConfiguration(input: {
       checkRisk: boolean,
       owner: Parameters<typeof previewFor>[2],
     ) {
-      const classified = await commandPolicy.classify(value.command, signal, directory.path);
+      const { classified, inferred } = await classifyScope(value, signal, directory.path);
       const read =
         host && !value.gui
           ? readPlan(value.command, classified, directory.path, value.executionScope)
@@ -457,6 +476,17 @@ export async function createShellConfiguration(input: {
               signal,
               native && !candidate && !read?.queryWorker && !managed ? nativeScope : undefined,
               !!unattended && value.executionScope.filesystem === 'full_access',
+              inferred && !native
+                ? {
+                    filesystem: 'workspace_write',
+                    network:
+                      value.access?.network === 'localhost'
+                        ? 'localhost'
+                        : automatic && !windows
+                          ? 'public'
+                          : 'internet',
+                  }
+                : undefined,
             )
           : undefined;
       if (risk) risk.shell = powerShell ? 'powershell' : windows ? 'git-bash' : 'sh';
@@ -605,11 +635,7 @@ export async function createShellConfiguration(input: {
         request.signal.throwIfAborted();
         return undefined;
       }
-      const classified = await commandPolicy.classify(
-        value.command,
-        request.signal,
-        directory.path,
-      );
+      const { classified } = await classifyScope(value, request.signal, directory.path);
       const plan =
         host && !value.gui
           ? readPlan(value.command, classified, directory.path, value.executionScope)
@@ -678,7 +704,6 @@ export async function createShellConfiguration(input: {
             : {}
         : {}),
       ...(host ? { permissionsSchema } : {}),
-      ...(macosGui ? { macosGui: true as const } : {}),
       ...(native ? { windowsNativeGitBash: true as const } : {}),
       ...(outputCollection ? { outputCollection: true } : {}),
       ...(windows ? { windows: true } : {}),
@@ -716,7 +741,7 @@ export async function createShellConfiguration(input: {
                   workdir: { type: 'string', minLength: 1, maxLength: 4096 },
                   permissions: permissionsSchema,
                   access: compatibleAccessSchema(),
-                  ...(macosGui ? { gui: shellGuiSchema } : {}),
+                  ...(macosGui ? { gui: computerJobAppSchema } : {}),
                 },
                 required: ['command'],
                 additionalProperties: false,
@@ -1244,6 +1269,7 @@ export async function createShellConfiguration(input: {
           const material = desktopRiskMaterial(desktop, value.command, directory.path);
           return { material, fingerprint: digest(material), reusable: false };
         }
+        if (value.gui) return null;
         const preparer =
           value.workdir === undefined
             ? riskPreparer
@@ -1252,19 +1278,9 @@ export async function createShellConfiguration(input: {
                 cwd: directory.path,
                 binding: { ...riskOptions.binding, cwd: directory },
               });
-        const reviewScope = value.gui
-          ? ({
-              ...value.executionScope,
-              macosGui: {
-                session: 'Aqua',
-                runsAs: 'current_user',
-                kiteSeatbelt: false,
-                systemLaunchedApplicationsMayOutliveJob: true,
-              },
-            } as const)
-          : native
-            ? nativeScope
-            : value.executionScope;
+        if (host && !native && !value.permissions && !value.access)
+          await classifyScope(value, request.signal, directory.path);
+        const reviewScope = native ? nativeScope : value.executionScope;
         const delivery = documents.review(
           value,
           directory.path,
@@ -1277,9 +1293,9 @@ export async function createShellConfiguration(input: {
         const current = await verifyShellReviewDirectory(
           directory,
           () => executionDirectory(value.workdir, request.sessionId),
-          host && !value.gui && reviewScope.filesystem === 'workspace_write' ? cwd : undefined,
+          host && reviewScope.filesystem === 'workspace_write' ? cwd : undefined,
           readWrites,
-          !value.gui,
+          true,
         );
         return shellReviewWithDirectory(prepared, current);
       },
@@ -1606,11 +1622,7 @@ export async function createShellConfiguration(input: {
         const value = commandRequest(request, !!host);
         if (!value || value.gui || managedShell(value) || value.command.length > 8192) return;
         const directory = await executionDirectory(value.workdir, request.sessionId);
-        const classified = await commandPolicy.classify(
-          value.command,
-          request.signal,
-          directory.path,
-        );
+        const { classified } = await classifyScope(value, request.signal, directory.path);
         if (classified.hardDenied) return;
         const argv = literalPrefixArgv(
           value.command,

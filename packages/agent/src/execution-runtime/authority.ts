@@ -10,7 +10,6 @@ export function acceptedScopeLeaves(context: JobContext, definitionId: string) {
     executionScope: unknown;
     nativeUserProcess: boolean;
     macosGui: boolean;
-    guiCommandGrant: boolean;
   }[] = [];
   if (!authorization?.revision) throw new AgentError('shell_dispatch_scope_unavailable');
   for (const { namespace, data } of dispatchScopeLeaves(
@@ -32,20 +31,7 @@ export function acceptedScopeLeaves(context: JobContext, definitionId: string) {
       capability.hardAllowed !== true
     )
       throw new AgentError('shell_dispatch_scope_unavailable');
-    const grant = authorization.acceptedGrant;
-    const scope = grant?.scope;
-    const guiCommandGrant = !!(
-      capability.guiSession === 'shell.command' &&
-      grant?.contractId === 'builtin.gui.session' &&
-      scope &&
-      typeof scope === 'object' &&
-      !Array.isArray(scope) &&
-      scope.tool === 'shell.command' &&
-      typeof capability.commandDigest === 'string' &&
-      scope.commandDigest === capability.commandDigest
-    );
     leaves.push({
-      guiCommandGrant,
       mode: data.mode,
       executionScope: capability.executionScope,
       nativeUserProcess: capability.windowsNativeUserProcess === true,
@@ -108,17 +94,17 @@ export function hostExecutionScope(
     if (scope.filesystem === 'workspace_write') filesystem = 'workspace_write';
     if (scope.network === 'none') network = 'none';
   }
-  const desktop = leaves.some((leaf) => leaf.macosGui) ? desktopProof(context) : undefined;
   const gui = leaves.some((leaf) => leaf.macosGui);
+  const desktop = gui && desktopProof(context);
   if (
     gui &&
-    (!leaves.every(
-      (leaf) =>
-        leaf.macosGui &&
-        (leaf.guiCommandGrant ||
-          (desktop && (leaf.mode === 'full' || hasDesktopGrant(context, desktop))) ||
-          context.dispatchAuthorization?.directApproval === 'human'),
-    ) ||
+    (!desktop ||
+      !leaves.every((leaf) => leaf.macosGui) ||
+      !(
+        leaves.every((leaf) => leaf.mode === 'full') ||
+        hasDesktopGrant(context, desktop) ||
+        context.dispatchAuthorization?.directApproval === 'human'
+      ) ||
       filesystem !== 'full_access' ||
       network !== 'internet')
   )

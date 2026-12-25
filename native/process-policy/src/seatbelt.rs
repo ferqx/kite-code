@@ -121,7 +121,12 @@ pub fn compile(
     );
     match (network, port) {
         ("none", 0) | ("proxy", 0) => p.push_str("(deny network*)"),
-        ("proxy", n) => p.push_str(&super::proxy_rule(n)?),
+        ("proxy", n) => {
+            p.push_str(&super::proxy_rule(n)?);
+            // System curl consults this service to verify the peer certificate.
+            // The only network endpoint remains the job's loopback proxy.
+            p.push_str("\n(allow mach-lookup (global-name \"com.apple.TrustEvaluationAgent\"))");
+        }
         ("localhost", 0) => p.push_str(r#"(allow network-outbound (remote ip "localhost:*"))"#),
         ("loopback", 0) if fork && !full => p.push_str(
             r#"(allow network-bind network-inbound (local ip "localhost:*"))
@@ -168,9 +173,11 @@ mod tests {
         let profile = compile(&groups, false, false, "none", 0, None).unwrap();
         assert!(profile.contains("(deny process-fork)") && profile.contains("(deny network*)"));
         assert!(compile(&groups, true, false, "none", 1443, None).is_err());
-        assert!(compile(&groups, true, false, "proxy", 1443, None)
-            .unwrap()
-            .contains("localhost:1443"));
+        let proxy = compile(&groups, true, false, "proxy", 1443, None).unwrap();
+        assert!(proxy.contains("localhost:1443"));
+        assert!(proxy.contains("com.apple.TrustEvaluationAgent"));
+        assert!(!proxy.contains("(allow network*)"));
+        assert!(!profile.contains("com.apple.TrustEvaluationAgent"));
         groups[5] = vec!["/a/../b".into()];
         assert!(compile(&groups, false, false, "none", 0, None).is_err());
     }

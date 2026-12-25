@@ -388,6 +388,7 @@ export async function shellRiskFacts(
   signal: AbortSignal,
   nativeScope?: ShellRisk['nativeScope'],
   externalWrite = false,
+  inferredScope?: ShellRisk['inferredScope'],
 ): Promise<ShellRisk | undefined> {
   if (!actions.length) return;
   const records: unknown[] = [];
@@ -584,6 +585,7 @@ export async function shellRiskFacts(
     evidence: data.slice(0, 8192),
     incomplete: incomplete || data.length > 8192,
     ...(nativeScope ? { nativeScope } : {}),
+    ...(inferredScope ? { inferredScope } : {}),
     fingerprint: hash(
       JSON.stringify([
         cwd,
@@ -592,6 +594,7 @@ export async function shellRiskFacts(
         incomplete,
         objectVersions,
         ...(nativeScope ? [nativeScope] : []),
+        ...(inferredScope ? [inferredScope] : []),
       ]),
     ),
   };

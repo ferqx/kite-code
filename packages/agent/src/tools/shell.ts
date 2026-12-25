@@ -14,12 +14,7 @@ import type {
 import { canonicalJson } from '../json';
 import { modelCursor, readModelCursor } from '../model-cursor';
 import { compatibleAccessSchema } from '../shell-access';
-import {
-  parseShellCommandInput,
-  shellGuiSchema,
-  shellOperationKey,
-  validShellOutputTokens,
-} from '../shell-input';
+import { parseShellCommandInput, shellOperationKey, validShellOutputTokens } from '../shell-input';
 import { AgentError } from '../storage/types';
 import { bindObservationOnlyExecutor } from '../tool-behavior';
 import {
@@ -34,7 +29,6 @@ export interface ShellToolsOptions {
   readonly job: JobDefinition;
   /** Only trusted scope-aware host assembly registers this optional request. */
   readonly permissionsSchema?: Json;
-  readonly macosGui?: true;
   readonly computer?: ToolDefinition;
   readonly windows?: true;
   readonly windowsNativeGitBash?: true;
@@ -305,7 +299,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
   const scopeGuidance = options.windowsNativeGitBash
     ? ' Eligible Auto calls use restricted workspace execution. Calls that require the installed Git Bash with ordinary Windows user file and network access follow the authorization policy for that scope.'
     : options.permissionsSchema
-      ? ' The host manages file permissions. Omit network for ordinary workspace work. Check prior effects before retrying.'
+      ? ' The host manages file and network access. Check prior effects before retrying.'
       : '';
   const windowsGuidance = options.windows
     ? [
@@ -392,22 +386,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
               permissions: options.permissionsSchema,
               ...(!published ? { access: compatibleAccessSchema() } : {}),
               filesystem: { enum: ['workspace_write', 'full_access'] },
-              network: published
-                ? {
-                    enum: ['local', 'public', 'internet'],
-                    description:
-                      'Omit for offline work. Use local for an exact loopback request, public for public HTTPS or internet for broader network needs. Use kite get URL to read text. For a project script using fetch, pass exact GET targets as arguments, e.g. node read.mjs https://example.org/data.',
-                  }
-                : { enum: ['none', 'internet', 'local', 'public'] },
-              ...(foreground && (published || options.macosGui)
-                ? {
-                    gui: {
-                      ...shellGuiSchema,
-                      description:
-                        'For a user-requested macOS graphical program or test, give the application name shown during approval, such as "Electron". Omit network for GUI commands. The command specifies what runs. Request session consent for the named application. Unverified graphical commands require separate consent for each distinct command. Omit gui for non-graphical commands. Approved commands run with the logged-in user’s native access.',
-                    },
-                  }
-                : {}),
+              ...(!published ? { network: { enum: ['none', 'internet', 'local', 'public'] } } : {}),
             }
           : {}),
       },
@@ -433,7 +412,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
       key = shellOperationKey(inputArgs.key, context.executionId),
       command = text(inputArgs, 'command');
     const parsed = parseShellCommandInput(input, kind, !!options.permissionsSchema);
-    if (!parsed || (parsed.gui && !options.macosGui))
+    if (!parsed)
       return {
         outcome: 'failed',
         content:
@@ -454,7 +433,6 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
             ...(parsed.workdir ? { workdir: parsed.workdir } : {}),
             ...(parsed.access ? { access: parsed.access } : {}),
             ...(parsed.permissions !== undefined ? { permissions: parsed.permissions } : {}),
-            ...(parsed.guiApplicationName ? { gui: parsed.guiApplicationName } : {}),
           },
         },
         cancellation: parsed.cancellation === 'detached' ? 'detached' : 'attached',
@@ -510,7 +488,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
           snakeCase: true,
           parameterNames: { command: 'cmd', yield_time_ms: 'wait_ms' },
           inputSchema: schema(true, true),
-          legacyParameters: ['filesystem', 'access'],
+          legacyParameters: ['filesystem', 'access', 'network'],
           omitParameters: [
             'key',
             'permissions',
@@ -526,7 +504,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
           'Use background:true only for a long-running task or a persistent process. For example, use {"cmd":"npm run dev","background":true}. Open the returned loopback URL. For short commands, omit it. Wait is independent of background.',
           'Use poll_command with the numeric session_id to check a command with terminal:false, verify service readiness, or read remaining output when has_more:true. On success with terminal:true and has_more:false, continue the task without polling.',
           'Use terminate_session with the same session_id to stop an active command. A poll continues the original command; a new exec_command starts separate work. Use execution_id as planning evidence. Commands follow parent cancellation.',
-          'For portable offline JavaScript use kite run task.js. Use kite run task.js input.txt > output.txt for named files and a new output. No Node, modules or network. Use kite run task.cjs for a standalone Node program with built-in modules, files[name] and stdout. For offline Python use kite run task.py with files[name] and stdout. For scoped text GET requests use kite run task.py --fetch URL with network local or public, then fetch(sys.argv[1]) inside the script. Use kite run main.mjs --project for an offline read-only copy of project JS and installed dependencies with stdout only. Use kite dev dist --node for a server.cjs HTTP JSON service under api/.',
+          'For portable offline JavaScript use kite run task.js. Use kite run task.js input.txt > output.txt for named files and a new output. No Node, modules or network. Use kite get URL for a single public HTTPS or loopback HTTP text request. For project scripts pass exact GET URLs as arguments, e.g. node read.mjs https://example.org/data. Use kite run task.cjs for a standalone Node program with built-in modules, files[name] and stdout. For offline Python use kite run task.py with files[name] and stdout. For scoped text GET requests use kite run task.py --fetch URL, then fetch(sys.argv[1]) inside the script. Use kite run main.mjs --project for an offline read-only copy of project JS and installed dependencies with stdout only. Use kite dev dist --node for a server.cjs HTTP JSON service under api/.',
           worktreeGuidance,
           windowsGuidance,
           outputGuidance,
@@ -546,7 +524,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
             return {
               outcome: 'failed',
               content:
-                'invalid_shell_arguments: No command was started. Check the command and optional network scope.',
+                'invalid_shell_arguments: No command was started. Check the command and its arguments.',
               details: { code: 'invalid_shell_arguments' },
             };
           const launched = await launch(input, context, 'execute');

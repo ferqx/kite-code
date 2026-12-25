@@ -23,6 +23,7 @@ import {
   inspectShellAssets,
   type ShellConfigurationOptions,
 } from '../../../src/permissions/shell';
+import { parseShellCommandInput } from '../../../src/shell-input';
 import type { Json } from '../../../src/storage/types';
 import { createShellToolBehaviors } from '../../../src/tools/shell-approval';
 
@@ -723,6 +724,74 @@ test.skipIf(process.platform !== 'darwin')(
         }
     } finally {
       await scratch.dispose();
+      f.close();
+    }
+  },
+);
+
+test('infer managed network from exact operands while preserving saved job scope', () => {
+  for (const [command, network] of [
+    ['kite get https://example.org/', 'public'],
+    ['kite get http://localhost:8080/', 'localhost'],
+    ['kite run report.cjs --get http://127.0.0.1:3333/path', 'localhost'],
+    ['node read.mjs https://example.org/a https://example.org/b', 'public'],
+    ['kite run read.py --fetch https://example.org/a', 'public'],
+  ] as const) {
+    const parsed = parseShellCommandInput({ command }, 'execute', true);
+    expect(parsed?.access).toEqual({ network });
+    expect(
+      parseShellCommandInput({ command, access: parsed!.access! }, 'job', true)?.executionScope,
+    ).toEqual(parsed!.executionScope);
+  }
+  for (const command of [
+    'kite get http://example.org/',
+    'kite get http://localhost:8080@remote.org/',
+    'kite run report.cjs --get http://localhost:80/',
+    'node read.mjs https://example.org/a http://localhost:8000/',
+    'node read.mjs http://localhost:8000/ http://localhost:8001/',
+    'kite run read.py --fetch https://example.org:444/a',
+  ])
+    expect(parseShellCommandInput({ command }, 'execute', true), command).toBeUndefined();
+});
+
+test.skipIf(process.platform !== 'darwin')(
+  'network follows parsed programs, not descriptions or filenames, and agrees with the job digest',
+  async () => {
+    const f = await fixture();
+    try {
+      for (const [command, network] of [
+        ['echo https://example.org', 'none'],
+        ['printf "git fetch"', 'none'],
+        ['git status --short', 'none'],
+        ['curl --version', 'none'],
+        ['curl -fsS https://example.org/ > out', 'internet'],
+        ['gh workflow run build.yml', 'internet'],
+        ['bun test', 'none'],
+        ['npm install --offline', 'none'],
+        ['git fetch origin', 'internet'],
+        ['git clone ./repo clone', 'none'],
+        ['npm install', 'internet'],
+        ['curl -s https://example.org/', 'internet'],
+        ['curl http://127.0.0.1:8000/', 'internet'],
+      ] as const) {
+        const request = f.request({ command, description: 'Download from https://example.org/' });
+        const job = {
+          ...request,
+          kind: 'job' as const,
+          definitionId: 'shell.command',
+          input: { command },
+        };
+        for (const call of [request, job]) {
+          const facts = await f.configuration.describeRequest(call);
+          expect(facts?.executionScope, command).toEqual({
+            filesystem: 'workspace_write',
+            network,
+          });
+          expect(facts?.hardAllowed, command).toBe(true);
+          expect(await f.configuration.commandDigest(call), command).toBe(facts?.commandDigest);
+        }
+      }
+    } finally {
       f.close();
     }
   },

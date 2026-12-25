@@ -1396,7 +1396,7 @@ int main(void) {
     20_000,
   );
   nativeTest(
-    'macOS GUI Shell requires human session consent before dispatch',
+    'retired Shell gui arguments never start a Job or request consent in any mode',
     async () => {
       const f = await fixture({
         hostBoundary: true,
@@ -1424,29 +1424,11 @@ int main(void) {
               makeDefault: false,
             });
           await f.submit(commandId);
-          const card = await f.card('shell.command');
-          expect(card.request).toMatchObject({
-            input: { gui, command: 'printf unexpected > gui-effect' },
-            policy: { macosGuiShell: true, mode },
-            options: [{ kind: 'once' }, { kind: 'scope', scope: { tool: 'shell.command', gui } }],
-          });
-          const before = await f.store.getExecution(card.executionId);
-          expect(before).toMatchObject({ status: 'planned', reference: null });
-          expect(existsSync(join(f.workspace, 'gui-effect'))).toBe(false);
-          await f.runtime.answerInteraction({
-            ...f.base,
-            presentationSessionId: 's',
-            commandId: `deny-${mode}`,
-            interactionId: card.id,
-            expectedRevision: card.revision,
-            answer: { kind: 'approval', decision: 'deny' },
-          });
           await f.done(commandId);
-          expect(await f.store.getExecution(card.executionId)).toMatchObject({
-            status: 'failed',
-            reference: null,
-            authorization: { dispatched: false },
-          });
+          expect((await f.store.listInteractions(f.base)).interactions).toHaveLength(0);
+          expect(
+            (await f.store.listExecutions('s')).filter((e) => e.definitionId === 'shell.command'),
+          ).toHaveLength(0);
         }
         expect(f.a.reviews).toHaveLength(0);
         expect(existsSync(join(f.workspace, 'gui-effect'))).toBe(false);
@@ -1455,40 +1437,5 @@ int main(void) {
       }
     },
     25_000,
-  );
-  nativeTest(
-    'GUI Shell reuses the same approved command only',
-    async () => {
-      const f = await fixture({
-        mode: 'auto',
-        hostBoundary: true,
-        macosGui: true,
-        persistentPermissions: true,
-        command: 'printf ready',
-        review: 'reject',
-      });
-      try {
-        f.a.permissions({ filesystem: 'full_access', network: 'internet', gui: 'Electron' });
-        await f.submit('work');
-        await f.approve('shell.command', 'approve-gui', 'same_command');
-        await f.done('work');
-        await f.submit('next');
-        await f.done('next');
-        expect((await f.store.listInteractions(f.base)).interactions).toHaveLength(1);
-        f.a.command('printf changed');
-        await f.submit('grant-changed');
-        await f.approve('shell.command', 'approve-changed', 'same_command');
-        await f.done('grant-changed');
-        expect(f.a.reviews).toHaveLength(0);
-        expect(
-          (await f.store.listExecutions('s')).filter(
-            (e) => e.definitionId === 'shell.command' && e.status === 'succeeded',
-          ),
-        ).toHaveLength(3);
-      } finally {
-        await f.close();
-      }
-    },
-    25000,
   );
 }

@@ -71,7 +71,7 @@ export interface CapabilityDescription extends CapabilityIdentity {
   readonly guiRequestedApp?: string;
   readonly guiTarget?: { readonly app: string; readonly identity: string };
   readonly browserSiteConsent?: true;
-  readonly guiSession?: 'computer.execute' | 'browser.execute' | 'shell.command';
+  readonly guiSession?: 'computer.execute' | 'browser.execute';
   /** Digest of the app bundle, verified desktop program location and fixed adapter. */
   readonly desktopApplication?: string;
   readonly reviewBehavior?: ToolBehaviorBinding;
@@ -238,16 +238,10 @@ function validDescription(description: CapabilityDescription) {
         /^[a-f0-9]{64}$/.test(description.guiTarget.identity))) &&
     (description.guiSession === undefined ||
       (description.definitionVersion === '1' &&
-        ((description.guiSession === 'shell.command' &&
-          description.kind === 'job' &&
-          description.definitionId === 'shell.command' &&
-          description.macosGuiShell === true &&
-          !description.desktopApplication &&
-          !!description.commandDigest) ||
-          (description.guiSession === 'browser.execute' &&
-            description.kind === 'tool' &&
-            description.definitionId === 'browser.execute' &&
-            description.approvalExempt === 'builtin.browser') ||
+        ((description.guiSession === 'browser.execute' &&
+          description.kind === 'tool' &&
+          description.definitionId === 'browser.execute' &&
+          description.approvalExempt === 'builtin.browser') ||
           (description.guiSession === 'computer.execute' &&
             ((description.kind === 'tool' &&
               description.definitionId === 'computer.execute' &&
@@ -263,10 +257,11 @@ function validDescription(description: CapabilityDescription) {
       (description.macosGuiShell === true &&
         description.definitionVersion === '1' &&
         ((description.kind === 'tool' &&
-          ['shell.execute', 'computer.execute'].includes(description.definitionId) &&
+          description.definitionId === 'computer.execute' &&
           !description.requiresApproval) ||
           (description.kind === 'job' &&
             description.definitionId === 'shell.command' &&
+            description.guiSession === 'computer.execute' &&
             description.requiresApproval === true)) &&
         description.executionScope?.filesystem === 'full_access' &&
         description.executionScope.network === 'internet' &&
@@ -573,16 +568,6 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
       if (description?.guiSession) {
         const tool = description.guiSession;
         const target = description.guiTarget;
-        const gui =
-          request.input && typeof request.input === 'object' && !Array.isArray(request.input)
-            ? request.input.gui
-            : undefined;
-        if (tool === 'shell.command' && (typeof gui !== 'string' || !gui.trim()))
-          return {
-            allowed: false,
-            revision: 'invalid-gui-target',
-            reason: 'invalid_shell_arguments',
-          };
         if (
           target &&
           (!request.input ||
@@ -600,28 +585,20 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
         const candidate: Omit<GrantCandidate, 'scopeDigest'> = {
           ruleId: 'builtin.gui.session',
           contractId: 'builtin.gui.session',
-          scope:
-            tool === 'shell.command'
-              ? { tool, gui: gui!, commandDigest: description.commandDigest! }
-              : { tool, ...target },
+          scope: { tool, ...target },
           bindings: [{ kind, definitionId, definitionVersion }],
           presentation:
-            tool === 'shell.command'
+            tool === 'browser.execute'
               ? {
-                  label: '会话内允许此图形命令',
-                  details: ['仅限相同命令与执行范围。可访问桌面、文件和网络。'],
+                  label: '本会话内允许操作内置浏览器',
+                  details: ['允许访问网页、读取页面和执行网页操作，不包括电脑上的其他应用。'],
                 }
-              : tool === 'browser.execute'
-                ? {
-                    label: '本会话内允许操作内置浏览器',
-                    details: ['允许访问网页、读取页面和执行网页操作，不包括电脑上的其他应用。'],
-                  }
-                : {
-                    label: '本会话内允许操作' + (target?.app ?? '电脑'),
-                    details: [
-                      '允许读取窗口和输入内容。视觉操作的截图可能包含敏感信息，会保存在会话中并发送给模型。',
-                    ],
-                  },
+              : {
+                  label: '本会话内允许操作' + (target?.app ?? '电脑'),
+                  details: [
+                    '允许读取窗口和输入内容。视觉操作的截图可能包含敏感信息，会保存在会话中并发送给模型。',
+                  ],
+                },
         };
         description = {
           ...description,
@@ -663,9 +640,6 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
                     ? { windowsNativeUserProcess: true }
                     : {}),
                   ...(description.macosGuiShell ? { macosGuiShell: true } : {}),
-                  ...(description.guiSession === 'shell.command'
-                    ? { guiSession: description.guiSession }
-                    : {}),
                   ...(description.guiTarget ? { guiTarget: { ...description.guiTarget } } : {}),
                   ...(description.desktopApplication
                     ? { desktopApplication: description.desktopApplication }
@@ -801,24 +775,6 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
         return policy.allowed.some((entry) => sameCapability(entry, job))
           ? { ...controlProof, allowed: true, revision: boundRevision }
           : deny('capability_not_allowed');
-      }
-      if (description.desktopApplication && policy.mode === 'full')
-        return { ...controlProof, allowed: true, revision: boundRevision };
-      if (description.macosGuiShell) {
-        return {
-          ...deny('approval_required'),
-          ...offerProof,
-          approval: {
-            request: {
-              mode: policy.mode,
-              reason: 'approval_required',
-              macosGuiShell: true,
-              effects: [...description.effects],
-              executionScope: description.executionScope!,
-            },
-            options: approvalOptions(grantOffers),
-          },
-        };
       }
       if (!description.requiresApproval && policy.mode === 'full')
         return { ...offerProof, allowed: true, revision: boundRevision };

@@ -170,7 +170,7 @@ function endpoint(
         checkService && results.length === 1 && !reviewPayload
           ? {
               name: 'exec_command',
-              input: { cmd: await checkService(), network: 'local', wait_ms: 4000 },
+              input: { cmd: await checkService(), wait_ms: 4000 },
             }
           : sequence && !reviewPayload
             ? step

@@ -870,7 +870,7 @@ Plan 文件编辑委派到 `planning.write` 后，FileCheckpoint 只从准确父
 
 ## 默认 Shell 装配
 
-配对的 macOS Electron Service 启用图形执行申请。普通图形命令在 Auto 中需要用户授权。已验证的 Desktop 操作仍按适配器的实际范围核对。文档草稿和固定发布路径不授予 GUI 权限。
+配对的 macOS Electron Service 仅为专用电脑操作提供图形执行能力。Shell 不接受应用名，也不产生图形命令审批。
 
 同一 Service 内，主会话和子会话的内置 Shell Job 不使用 Kite 的并发槽。可信宿主显式传入的 `processConcurrency` 仍只限制声明通用进程资源的非 Shell 任务。取消与关闭未知保留原 Job 的持久归属和资源清理。 [SQLite 调度回归](../../packages/agent/test/isolated/tools/shell/process-capacity.test.ts)
 

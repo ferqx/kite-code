@@ -499,11 +499,9 @@ for (const backend of ['powershell', 'git-bash'] as const) {
                     ? { cmd: command, workdir: subdir }
                     : tunnels.includes(command)
                       ? { cmd: command, network: 'public' }
-                      : command === localGet
-                        ? { cmd: command, network: 'local' }
-                        : command === preview
-                          ? { cmd: command, background: true, wait_ms: 0 }
-                          : { cmd: command },
+                      : command === preview
+                        ? { cmd: command, background: true, wait_ms: 0 }
+                        : { cmd: command },
                 ),
               };
               yield { ...finish, reason: 'tool_calls' };
@@ -534,7 +532,6 @@ for (const backend of ['powershell', 'git-bash'] as const) {
                 name: 'exec_command',
                 arguments: JSON.stringify({
                   cmd: (powerShell ? 'kite get ' : 'kite run report.cjs --get ') + previewUrl,
-                  network: 'local',
                   wait_ms: 15000,
                 }),
               };
