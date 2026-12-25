@@ -290,6 +290,7 @@ export async function fixture(
     background?: boolean;
     persistentPermissions?: boolean;
     hostBoundary?: boolean;
+    runtimeAssets?: 'bundled' | 'custom' | 'mixed';
     macosGui?: true;
     desktopCli?: string;
     desktopCliDigest?: string;
@@ -437,7 +438,18 @@ export async function fixture(
                       : {}),
                     ...(options.desktopCli ? { desktopCli: options.desktopCli } : {}),
                     protectedRoots: [],
-                    readonlyAssets: [],
+                    ...(options.runtimeAssets === 'bundled' || options.runtimeAssets === 'mixed'
+                      ? {
+                          bundledRuntime: {
+                            assets: [built.outputs[0]!.path],
+                            roots: [join(root, 'assets')],
+                          },
+                        }
+                      : {}),
+                    readonlyAssets:
+                      options.runtimeAssets === 'custom' || options.runtimeAssets === 'mixed'
+                        ? [built.outputs[0]!.path]
+                        : [],
                     runtimeReadOnlyRoots: options.office
                       ? [options.office.bin, join(options.office.helper, '..')]
                       : [],

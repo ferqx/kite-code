@@ -73,6 +73,7 @@ export class ExecutionRuntime {
     offerShellRecovery(handle, {
       ...host,
       nativeAvailable,
+      hasBundledRuntime: this.capabilities.hasBundledRuntime,
       prepare: async (grant) => {
         if (grant.kind === 'native' && !nativeAvailable)
           throw new JobStartError(undefined, 'shell_recovery_unavailable');

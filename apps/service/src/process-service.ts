@@ -893,6 +893,15 @@ async function packagedShellAssets(
       ? { KITE_AGENT_DESKTOP: desktopAssets.desktopCli }
       : {}),
   };
+  // Only this default host knows the provenance of the bundled runtime.
+  // Deployment-specific restrictions stay in the separate host lists.
+  const runtimeRoots = [
+    ...(frameworks ? [frameworks] : []),
+    ...(officeCli ? [dirname(officeCli)] : []),
+    ...(desktopAssets ? [desktopAssets.root] : []),
+    ...(helper ? [dirname(helper)] : []),
+    ...(officeSkills ? [officeSkills] : []),
+  ];
   return {
     platform: process.platform as 'darwin' | 'win32',
     configurationId: windows
@@ -922,14 +931,11 @@ async function packagedShellAssets(
       temporaryRoot: prepareOutputStaging(join(profile.coordinationPath, 'shell-staging')),
       trustedExecutables: [],
       protectedRoots: [],
-      readonlyAssets: frameworks ? [nodeFfiAsset()] : [],
-      runtimeReadOnlyRoots: [
-        ...(frameworks ? [frameworks] : []),
-        ...(officeCli ? [dirname(officeCli)] : []),
-        ...(desktopAssets ? [desktopAssets.root] : []),
-        ...(helper ? [dirname(helper)] : []),
-        ...(officeSkills ? [officeSkills] : []),
-      ],
+      readonlyAssets: [],
+      runtimeReadOnlyRoots: windows ? runtimeRoots : [],
+      ...(!windows
+        ? { bundledRuntime: { assets: frameworks ? [nodeFfiAsset()] : [], roots: runtimeRoots } }
+        : {}),
     },
   };
 }

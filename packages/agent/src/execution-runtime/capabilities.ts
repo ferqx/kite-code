@@ -38,6 +38,9 @@ export function detectCapabilities(
     backend,
     desktop: !!host && !protectedPaths,
     recovery: seatbelt,
+    hasBundledRuntime: !!(
+      host?.bundledRuntime?.assets.length || host?.bundledRuntime?.roots.length
+    ),
     nativeValidation:
       seatbelt &&
       !protectedPaths &&

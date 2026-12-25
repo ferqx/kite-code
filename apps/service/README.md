@@ -766,6 +766,8 @@ R10 公共上下文使用 `GET /v1/sessions/{id}/context?storeId=&contextSelecti
 
 [公共上下文集成测试](../../tests/isolated/unified-agent/client-context.test.ts) 使用真实 Service、SQLite Worker、固定 Model 与普通 Action/Job 证明空闲选择、原回执幂等、分页、历史不删除、活 Job 拒绝选择、终态结果被 rewind 抑制后明确 include，以及错误身份/revision/context 的局部拒绝。实际新模型请求排除 rewind 前旧消息，按准确 source ID 纳入显式结果并保存原 Store/execution/revision/inclusion；held Model 期间新的 include 返回 input_busy，零命令、零 Job 重放。合法 1 MiB 追加输入的最坏转义正文在 8 MiB context 页与实际新 Model 中完整保留，较小显式预算准确报超限。活动 Run 中显式 include 的 steer 整合不在本切片。
 
+macOS 下，[进程服务](src/process-service.ts)将随 Kite 分发的运行文件和目录登记为 `bundledRuntime`。自定义保护和只读配置单独传递，即使路径重合也会阻止[原生恢复](../../packages/agent/src/execution-runtime/README.md)。
+
 Service 的权限职责限于 HTTP 接口与主体/Store/Session 身份校验、当前控制事实读取和可信能力装配。三策略分类、已知 builtin effects（含 Task 与 MCP source/auth 固定分类）、计划权限交集、Workflow 最低审批和明确文件恢复审批规则由 Agent 权限模块实现；Shell 的输入解释、命令摘要、危险拒绝与最终 scope 读取也由同一模块负责。宿主只注入当前模式/trust/revision、真实已注册能力和 transport 可用性、平台资产路径及环境，Core 保留审核/人工接纳及最终派发事务。
 
 默认权限规则位于 [Agent 独立权限模块](../../packages/agent/src/permissions/README.md)，通过 `@kite-ai/agent/permissions` 装配：`createPermissionPolicy({readPolicy,describeCapability,readCheckContext?})` 返回 Core 的 `Permissions`。每次调用读取宿主当前策略 `{mode:accept_edits|auto|full,workspaceTrust,revision,allowed}` 与真实已注册 capability 的 kind/definition/version/revision/effects/hardAllowed/safeRead；Tool 描述或远端文本不是能力依据。策略与能力语义的稳定摘要共同成为 approval policy revision，即使宿主忘记增加显式 revision，实际 trust/模式/allowlist/能力变化也使旧批准失效。构造及 import 不执行 I/O。

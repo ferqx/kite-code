@@ -12,6 +12,8 @@
 
 在 macOS 原生终端运行 [confined-shell](../packages/agent/test/isolated/jobs/confined-shell.test.ts) 和 [macos-host-shell](../packages/agent/test/isolated/jobs/macos-host-shell.test.ts)。启动测试的进程需要能加载 Seatbelt、创建本机测试监听和执行自有临时辅助程序。被测 Job 仍使用产品的原生沙箱。Kite 的普通离线 Shell 自身已经受限，在其中启动这组测试时，测试准备阶段就可能遇到 `sandbox_apply: Operation not permitted` 或 `EPERM`。对照时保留相同代码和测试选择，分别核对外层执行范围、实际派发及原命令退出状态。
 
+2026-12-25 在登记自带只读资源的隔离 Service 中，以受控主调用执行 `confined-shell` 与 `macos-host-shell` 两个文件。首次 4 通过、35 失败。OpenAI `gpt-6-luna` 独立审批一次后，同一 Job 原生执行 39 通过、0 失败。自定义只读资源单独配置或与自带资源混合时，回归测试均确认没有原生重跑。
+
 2026-12-25 在本机工作区使用隔离 Service、受控主调用和 OpenAI `gpt-6-luna` 独立审批器，按用户已明确同意的单次原生验证范围执行 38 个 Shell 测试文件。首次离线 Seatbelt 进程退出 1，287 通过、15 跳过、40 失败。核实停止后独立审批一次，同一 Job 的当前用户进程退出 0，327 通过、15 跳过、0 失败。没有人工审批卡，最终结果与同一组测试的直接宿主对照一致。
 
 ```sh

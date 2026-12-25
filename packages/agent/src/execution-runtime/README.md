@@ -7,7 +7,7 @@
 ## 平台与生命周期
 
 - [后端工厂](backends.ts)装配 macOS、Windows 和显式 POSIX 适配器。[授权交集](authority.ts)从派发证据取得范围，[沙箱](sandbox.ts)和 [Seatbelt 编译入口](seatbelt.ts)执行范围。原装 Windows Git Bash 使用完整安装及原非提升用户权限，沿用 [Windows 执行边界](../../../../docs/active/windows-shell-sandbox.md)。
-- [能力检测](capabilities.ts)读取宿主配置和当前进程的 Seatbelt 状态。探针不可用时标记未知，保留原生启动核验。检测不授予权限。已知宿主受限或配置保护路径时不建议原生恢复。无法提前确定测试内部是否使用嵌套隔离时，仍以首次执行事实判断。
+- [能力检测](capabilities.ts)读取宿主配置和当前进程的 Seatbelt 状态。探针不可用时标记未知，保留原生启动核验。检测不授予权限。已知宿主受限或配置自定义保护路径时不建议原生恢复。仅 Service 标记的自带资源可以列入单次原生审批，审批材料须说明当前用户可能修改这些文件。无法提前确定测试内部是否使用嵌套隔离时，仍以首次执行事实判断。
 - [进程监督](process-supervisor.ts)将退出与管道关闭分开，并按原进程处理取消。Worktree 和 OfficeCLI 复用 Shell 执行计划。独立 Git 子进程、内置浏览器和 MCP 复用适用的监督原语，保留各自的守护进程、进程树证明和授权。没有增加常驻服务。
 
 ## 网络与服务

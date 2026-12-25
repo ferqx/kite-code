@@ -528,3 +528,59 @@ test('serve',()=>{
   },
   20000,
 );
+
+for (const runtimeAssets of ['bundled', 'custom', 'mixed'] as const)
+  nativeTest(
+    `native recovery respects runtime asset provenance: ${runtimeAssets}`,
+    async () => {
+      const f = await fixture({
+        ...options,
+        runtimeAssets,
+        review: async () => JSON.stringify(approve),
+      });
+      try {
+        const resource = join(f.root, 'assets', 'shell-supervisor.js');
+        writeFileSync(
+          join(f.workspace, 'probe.py'),
+          prelude +
+            `
+try:
+ fd=os.open(${JSON.stringify(resource)},os.O_WRONLY)
+ os.close(fd)
+ print('current-user-access')
+except PermissionError:
+ print('seatbelt-read-only')
+` +
+            nested,
+        );
+        await f.submit();
+        await f.done();
+        const { jobs, rows, output } = await state(f);
+        expect(output).toContain('seatbelt-read-only');
+        expect(jobs).toHaveLength(1);
+        if (runtimeAssets === 'bundled') {
+          expect(jobs[0]!.status).toBe('succeeded');
+          expect(f.a.reviews).toHaveLength(1);
+          expect(f.a.reviews[0]).toMatchObject({
+            recovery: {
+              proposedLaunch: {
+                bundledRuntimeAccess: 'current_user',
+                additionalExposure: expect.stringContaining('read-only'),
+              },
+            },
+          });
+          expect(JSON.stringify(f.a.reviews)).not.toContain(resource);
+          expect(rows).toHaveLength(1);
+          expect(output).toContain('current-user-access');
+        } else {
+          expect(jobs[0]!.status).toBe('failed');
+          expect(f.a.reviews).toHaveLength(0);
+          expect(rows).toHaveLength(0);
+          expect(output).not.toContain('current-user-access');
+        }
+      } finally {
+        await f.close();
+      }
+    },
+    20000,
+  );

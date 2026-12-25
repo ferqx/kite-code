@@ -27,6 +27,11 @@ export interface ShellConfigurationOptions {
     readonly protectedRoots: readonly string[];
     /** Trusted private names may be absent or rotate. These are never read as executable assets. */
     readonly protectedFiles?: readonly string[];
+    /** Selected by the packaged Service only. Always locked in Seatbelt. */
+    readonly bundledRuntime?: {
+      readonly assets: readonly string[];
+      readonly roots: readonly string[];
+    };
     readonly readonlyAssets: readonly string[];
     readonly runtimeReadOnlyRoots: readonly string[];
   };

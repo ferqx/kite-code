@@ -54,6 +54,9 @@ export interface MacosHostPaths {
   readonly desktopCli?: string;
   readonly protectedRoots: readonly string[];
   readonly protectedFiles?: readonly string[];
+  readonly bundledRuntime?: NonNullable<
+    import('../permissions/shell-options').ShellConfigurationOptions['host']
+  >['bundledRuntime'];
   readonly readonlyAssets?: readonly string[];
   readonly runtimeReadOnlyRoots?: readonly string[];
   readonly scratch?: import('./shell-scratch').ShellScratch;
@@ -80,13 +83,21 @@ function ancestors(path: string) {
 
 export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readonly string[]) {
   if (process.platform !== 'darwin') throw Error('host_shell_platform_unsupported');
+  const runtimeAssets = [
+    ...(options.readonlyAssets ?? []),
+    ...(options.bundledRuntime?.assets ?? []),
+  ];
+  const runtimeRoots = [
+    ...(options.runtimeReadOnlyRoots ?? []),
+    ...(options.bundledRuntime?.roots ?? []),
+  ];
   if (
     [
       options.protectedRoots,
       options.additionalWritableRoots ?? [],
       options.protectedFiles ?? [],
-      options.readonlyAssets ?? [],
-      options.runtimeReadOnlyRoots ?? [],
+      runtimeAssets,
+      runtimeRoots,
     ].some((paths) => paths.length > 128)
   )
     throw Error('host_shell_paths_invalid');
@@ -118,15 +129,13 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
     )
   )
     throw Error('host_shell_workspace_protected');
-  const readonly = (options.runtimeReadOnlyRoots ?? []).map((path) => launchIdentity(path));
-  const assets = [
-    ...new Set([...binaries, '/usr/bin/sandbox-exec', ...(options.readonlyAssets ?? [])]),
-  ].map((path) => launchIdentity(path, !lstatSync(realpathSync.native(path)).isDirectory()));
+  const readonly = runtimeRoots.map((path) => launchIdentity(path));
+  const assets = [...new Set([...binaries, '/usr/bin/sandbox-exec', ...runtimeAssets])].map(
+    (path) => launchIdentity(path, !lstatSync(realpathSync.native(path)).isDirectory()),
+  );
   // Trusted executables remain identity-bound. Only explicit host limits deny
   // writes to their paths; ordinary Full does not seal their parent directories.
-  const readonlyAssetPaths = new Set(
-    (options.readonlyAssets ?? []).map((path) => realpathSync.native(path)),
-  );
+  const readonlyAssetPaths = new Set(runtimeAssets.map((path) => realpathSync.native(path)));
   const readonlyAssets = assets.filter((asset) => readonlyAssetPaths.has(asset.canonical));
   const bindings = [
     cwd,
@@ -216,8 +225,10 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
       (protectedRoots.length ||
         privateFiles.deniedPaths.length ||
         sourceProjection ||
-        readonlyAssets.length ||
-        readonly.length ||
+        options.readonlyAssets?.length ||
+        options.runtimeReadOnlyRoots?.length ||
+        ((readonlyAssets.length || readonly.length) &&
+          recovery.bundledRuntimeAccess !== 'current_user') ||
         writable.length ||
         options.isolatedTest)
     )

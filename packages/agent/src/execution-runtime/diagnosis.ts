@@ -3,7 +3,12 @@ import type { ShellRisk } from '../permissions/shell-risk-types';
 import type { Json } from '../storage/types';
 
 export type RecoveryGrant =
-  | { kind: 'native'; filesystem: 'full_access'; network: 'internet' }
+  | {
+      kind: 'native';
+      filesystem: 'full_access';
+      network: 'internet';
+      bundledRuntimeAccess?: 'current_user';
+    }
   | {
       kind: 'seatbelt';
       filesystem: 'workspace_write';
@@ -40,6 +45,12 @@ export function recoveryEvidence(proposal: RecoveryProposal) {
     priorNativeLaunchesForThisJob: 0,
     proposedLaunch: {
       ...proposal.grant,
+      ...(proposal.grant.kind === 'native' && proposal.grant.bundledRuntimeAccess
+        ? {
+            additionalExposure:
+              'The current user may be able to modify bundled Kite runtime files that Seatbelt normally keeps read-only. This launch does not grant administrator access.',
+          }
+        : {}),
       projectCopy: proposal.grant.kind === 'seatbelt' && proposal.projectCopy,
     },
     untrustedDiagnostics: proposal.signals.map((key) => operations[key]),
@@ -58,6 +69,7 @@ export interface RecoveryHost {
   cwd: string;
   projectCopy: boolean;
   nativeAvailable: boolean;
+  hasBundledRuntime?: boolean;
   risk?: ShellRisk;
   verify(): void;
   prepare(grant: RecoveryGrant): Promise<() => Promise<JobHandle>>;
@@ -151,7 +163,12 @@ export class DenialEvidence {
       if (!host.nativeAvailable) return;
       return {
         ...first,
-        grant: { kind: 'native', filesystem: 'full_access', network: 'internet' },
+        grant: {
+          kind: 'native',
+          filesystem: 'full_access',
+          network: 'internet',
+          ...(host.hasBundledRuntime ? { bundledRuntimeAccess: 'current_user' as const } : {}),
+        },
       };
     }
     const listen = this.signals.has('ip_listen') || this.signals.has('dynamic_listen');

@@ -100,7 +100,10 @@ export function shellRecoveryGuidance(operation: ExecutionRecord, observed?: Rec
   if (summary.state !== 'repeated') return;
   const access =
     grant.kind === 'native'
-      ? 'outside Seatbelt with the current user’s file and network access'
+      ? 'outside Seatbelt with the current user’s file and network access' +
+        (grant.bundledRuntimeAccess === 'current_user'
+          ? ', including possible writes to bundled Kite runtime files'
+          : '')
       : 'inside Seatbelt with ' +
         [
           grant.network === 'local_ip'

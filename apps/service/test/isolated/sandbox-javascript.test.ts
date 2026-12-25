@@ -230,14 +230,44 @@ nativeTest(
   20000,
 );
 
+// Hold the independent review so the test observes the pre-dispatch
+// state. Auto never produces a human approval card for these operations.
+function pendingReview() {
+  let release!: () => void;
+  const barrier = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return {
+    release,
+    async review() {
+      await barrier;
+      return JSON.stringify({
+        risk: 'medium',
+        authorization: 'high',
+        scopeMatch: 'matched',
+        prohibited: false,
+        reason: 'Bounded fixture operation.',
+        recommendation: 'Inspect the result.',
+      });
+    },
+  };
+}
+async function reviewRequest(f: Awaited<ReturnType<typeof fixture>>) {
+  const request = await until(async () => f.a.reviews[0]);
+  expect(request.purpose).toBe('dangerous_shell');
+  expect((await f.runtime.listInteractions(f.base)).interactions).toHaveLength(0);
+  return request;
+}
+
 nativeTest(
   'Auto binds one approved external input and exact new output without native shell authority',
   async () => {
+    const pending = pendingReview();
     const f = await fixture({
       mode: 'auto',
       hostBoundary: true,
       persistentPermissions: true,
-      review: 'reject',
+      review: pending.review,
       command: 'node task.cjs',
     });
     const outside = temporaryDirectory('kite-text-broker-');
@@ -251,12 +281,13 @@ nativeTest(
       );
       f.a.permissions({ access: { read_paths: [source], write_paths: [target] } });
       await f.submit();
-      const card = await f.card('shell.command');
-      expect(JSON.stringify(card.request)).toContain(source);
-      expect(JSON.stringify(card.request)).toContain(target);
+      const request = await reviewRequest(f);
+      expect(JSON.stringify(request)).toContain(source);
+      expect(JSON.stringify(request)).toContain(target);
       expect(() => readFileSync(target)).toThrow();
-      await f.approve('shell.command', 'external-once');
+      pending.release();
       await f.done();
+      expect(f.a.reviews).toHaveLength(1);
       expect(readFileSync(target, 'utf8')).toBe('node sample\n');
       expect(
         (
@@ -265,9 +296,9 @@ nativeTest(
             sessionId: 's',
           })
         ).interactions,
-      ).toHaveLength(1);
-      expect(f.a.reviews).toEqual([]);
+      ).toHaveLength(0);
     } finally {
+      pending.release();
       await f.close();
       removeTemporaryDirectory(outside);
     }
@@ -287,20 +318,22 @@ nativeTest(
         return new Response(null, { status: 302, headers: { location: '/never' } });
       },
     });
+    const pending = pendingReview();
     const f = await fixture({
       mode: 'auto',
       hostBoundary: true,
       persistentPermissions: true,
-      review: 'reject',
+      review: pending.review,
       command: 'kite get http://127.0.0.1:' + server.port + '/test',
     });
     try {
       f.a.permissions({ network: 'local' });
       await f.submit();
-      await f.card('shell.command');
+      await reviewRequest(f);
       expect(hits).toBe(0);
-      await f.approve('shell.command', 'get-once');
+      pending.release();
       await f.done();
+      expect(f.a.reviews).toHaveLength(1);
       expect(hits).toBe(1);
       expect(
         (await f.store.listExecutions('s'))
@@ -308,6 +341,7 @@ nativeTest(
           .map((e) => e.status),
       ).toEqual(['failed']);
     } finally {
+      pending.release();
       await f.close();
       server.stop(true);
     }
@@ -506,11 +540,12 @@ nativeTest(
       },
     });
     const command = 'kite run download.cjs --get http://127.0.0.1:' + server.port + '/snapshot';
+    const pending = pendingReview();
     const f = await fixture({
       mode: 'auto',
       hostBoundary: true,
       persistentPermissions: true,
-      review: 'reject',
+      review: pending.review,
       command,
     });
     try {
@@ -520,11 +555,12 @@ nativeTest(
       );
       f.a.permissions({ network: 'local' });
       await f.submit();
-      const card = await f.card('shell.command');
-      expect(JSON.stringify(card.request)).toContain(command);
+      const request = await reviewRequest(f);
+      expect(JSON.stringify(request)).toContain(command);
       expect(hits).toBe(0);
-      await f.approve('shell.command', 'download-once');
+      pending.release();
       await f.done();
+      expect(f.a.reviews).toHaveLength(1);
       expect(hits).toBe(1);
       expect(
         (await f.store.listExecutions('s'))
@@ -532,6 +568,7 @@ nativeTest(
           .map((e) => e.status),
       ).toEqual(['succeeded']);
     } finally {
+      pending.release();
       await f.close();
       server.stop(true);
     }
