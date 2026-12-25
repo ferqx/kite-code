@@ -18,10 +18,7 @@ import type { AuthorizationRequest } from '../../../src/extensions';
 import { createPermissionPolicy } from '../../../src/permissions';
 import { createShellConfiguration, linkedGitWrites } from '../../../src/permissions/shell';
 import { createRuntime } from '../../../src/runtime';
-import {
-  shellRiskInstructions,
-  shellRiskReviewContractDigest,
-} from '../../../src/shell-risk-review';
+import { shellRiskInstructions } from '../../../src/shell-risk-review';
 import { openSqliteStore } from '../../../src/sqlite';
 import { createShellToolBehaviors } from '../../../src/tools/shell-approval';
 import { fixtureReviewBinding } from '../../fixtures/review-behavior';
@@ -46,7 +43,7 @@ test('Shell review retains independent risk assessment and in-scope project read
   expect(shellRiskInstructions).toContain('Never request manual approval.');
 });
 
-test('a recovered Shell binding keeps its identity but requires fresh model evidence after a review upgrade', async () => {
+test('a recovered Shell binding cannot enable approval callbacks through legacy identity', async () => {
   const tool = {
     id: 'shell.execute',
     version: '1',
@@ -81,22 +78,12 @@ test('a recovered Shell binding keeps its identity but requires fresh model evid
     input: { command: 'pwd' },
     signal: new AbortController().signal,
   };
-  expect(recovered!.configurationDigest).not.toBe(current!.configurationDigest);
-  const fresh = await recovered!.prepareReview!(request);
-  expect(fresh?.instructions).toBe(shellRiskInstructions);
-  expect(fresh?.fingerprint).not.toBe(materialFingerprint);
-  expect(fresh?.fingerprint).toBe((await recovered!.prepareReview!(request))?.fingerprint);
-  expect((await current!.prepareReview!(request))?.fingerprint).toBe(materialFingerprint);
-  expect(
-    recovered!.interpretReview!(
-      JSON.stringify({
-        risk: 'ordinary',
-        authorization: 'medium',
-        scopeMatch: 'matched',
-        reason: 'Fixture',
-      }),
-    )?.evidence,
-  ).toMatchObject({ contractDigest: shellRiskReviewContractDigest });
+  expect(recovered!.configurationDigest).toBe(current!.configurationDigest);
+  for (const binding of [current, recovered]) {
+    expect(binding!.prepareReview).toBeUndefined();
+    expect(binding!.interpretReview).toBeUndefined();
+    expect(await binding!.grantOffers!(request, 'auto')).toEqual([]);
+  }
 });
 
 test.skipIf(process.platform !== 'darwin')(
@@ -417,17 +404,6 @@ async function captureWorktreeReview(
       model: {
         async *stream(request) {
           captured.push(request);
-          const staleApprove = captured.length === 1 && revokeRelationship !== undefined;
-          if (staleApprove) revokeRelationship?.();
-          yield {
-            type: 'text_delta',
-            text: JSON.stringify({
-              risk: staleApprove ? 'ordinary' : 'critical',
-              authorization: staleApprove ? 'medium' : 'low',
-              scopeMatch: staleApprove ? 'matched' : 'uncertain',
-              reason: staleApprove ? 'Checked the original checkout.' : 'Controlled denial.',
-            }),
-          };
           yield finish;
         },
       },
@@ -452,20 +428,45 @@ async function captureWorktreeReview(
       commandId: 'work',
       request: { kind: 'run.start', content: 'Inspect one scoped operation.' },
     });
-    expect((await runtime.waitForCommand('work', { timeoutMs: 10000 })).status).toBe('applied');
-    if (revokeRelationship) expect(captured.length).toBeGreaterThanOrEqual(1);
-    else expect(captured).toHaveLength(1);
+    const end = Date.now() + 3000;
+    let card:
+      | Awaited<ReturnType<typeof runtime.listInteractions>>['interactions'][number]
+      | undefined;
+    while (!card && Date.now() < end) {
+      card = (await runtime.listInteractions({ ...scope, state: 'pending' })).interactions[0];
+      if (!card) await Bun.sleep(10);
+    }
+    if (!card) throw Error('expected_exact_shell_confirmation');
+    const prepared = await checker.prepareRiskReview({
+      kind: 'tool',
+      definitionId: 'shell.execute',
+      definitionVersion: '1',
+      sessionId: 's',
+      runId: null,
+      executionId: 'diagnostic',
+      signal: new AbortController().signal,
+      input: { command: 'pwd; git status --short', workdir: worktree },
+    });
+    revokeRelationship?.();
+    await runtime.answerInteraction({
+      ...scope,
+      presentationSessionId: 's',
+      commandId: 'decide',
+      interactionId: card.id,
+      expectedRevision: card.revision,
+      answer: revokeRelationship
+        ? { kind: 'approval', decision: 'approve', optionId: 'once' }
+        : { kind: 'approval', decision: 'deny' },
+    });
+    expect((await runtime.waitForCommand('work', { timeoutMs: 3000 })).status).toBe('applied');
+    expect(captured).toHaveLength(0);
     const rows = await store.listExecutions('s');
     expect(rows.find((r) => r.definitionId === 'shell.execute')).toMatchObject({
       status: 'failed',
       authorization: { dispatched: false },
     });
-    if (revokeRelationship)
-      expect(rows.find((r) => r.definitionId === 'shell.execute')?.result).toMatchObject({
-        details: { code: 'authorization_check_binding_changed' },
-      });
-    expect(rows.some((r) => r.definitionId === 'shell.command')).toBe(false);
-    return JSON.parse(captured[0]!.messages.find((m) => m.role === 'user')!.content);
+    expect(rows.some((row) => row.definitionId === 'shell.command')).toBe(false);
+    return { material: prepared?.material as Record<string, unknown> };
   } finally {
     await runtime.close();
   }

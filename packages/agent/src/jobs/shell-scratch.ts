@@ -23,6 +23,14 @@ function contains(root: string, path: string) {
 export class ShellScratch {
   private entries = new Map<string, Entry>();
   private closed = false;
+  private remainingFiles = 32;
+  private remainingBytes = 4 * 1024 * 1024;
+  consumeProjectChanges(files: number, bytes: number) {
+    if (this.closed || files > this.remainingFiles || bytes > this.remainingBytes)
+      throw Error('project_change_limit');
+    this.remainingFiles -= files;
+    this.remainingBytes -= bytes;
+  }
   private readonly owner?: ScratchOwner;
   constructor(owner?: ScratchOwner) {
     this.owner = owner;

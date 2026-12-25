@@ -3,6 +3,7 @@ import { selectProfile } from '@kite-ai/agent/profile';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { runServiceProcess } from '../../src/main';
 import { createPermissionManagement } from '../../src/permission-management';
+import { routeId } from '../../src/user-configuration';
 import { mixedShellConfiguration } from './multi-session-shell-load.shared';
 import type { LoadTelemetry } from './multi-session-stream-load.types';
 
@@ -48,7 +49,7 @@ await runServiceProcess({
     };
     timer = setInterval(sample, 100);
     sample();
-    const tools = ['task.spawn', 'shell.execute', 'shell.read', 'shell.wait', 'shell.stop'];
+    const tools = ['task.spawn', 'shell.execute', 'shell.read', 'shell.stop'];
     const configuration = createDefaultProcessConfiguration({
       profile,
       observerSubjectId: host.subjectId,
@@ -58,8 +59,8 @@ await runServiceProcess({
         {
           id: 'worker',
           version: '1',
-          modelId: 'mixed-child',
-          toolIds: ['shell.execute', 'shell.read', 'shell.wait', 'shell.stop'],
+          modelId: routeId('mixed', 'mixed-child'),
+          toolIds: ['shell.execute', 'shell.read', 'shell.stop'],
         },
       ],
       permissionPolicy: {
@@ -68,17 +69,24 @@ await runServiceProcess({
           workspaceTrust: true,
           revision: 'isolated-mixed-shell-authorized',
           allowed: [
-            ...['mixed-parent', 'mixed-child'].map((definitionId) => ({
-              kind: 'model' as const,
-              definitionId,
-              definitionVersion: '1',
-            })),
+            ...[routeId('mixed', 'mixed-parent'), routeId('mixed', 'mixed-child')].map(
+              (definitionId) => ({
+                kind: 'model' as const,
+                definitionId,
+                definitionVersion: '1',
+              }),
+            ),
             ...tools.map((definitionId) => ({
               kind: 'tool' as const,
               definitionId,
               definitionVersion: '1',
             })),
-            ...['shell.command', 'agent/worker'].map((definitionId) => ({
+            ...[
+              'shell.command',
+              'agent/worker',
+              'builtin.files/collect-outputs',
+              'builtin.files/collect',
+            ].map((definitionId) => ({
               kind: 'job' as const,
               definitionId,
               definitionVersion: '1',

@@ -10,6 +10,7 @@ import {
   type ModelEvent,
   type ModelRequest,
 } from '@kite-ai/ai';
+import { historicalShellTool } from '../../../../../../tests/fixtures/historical-shell-tool';
 import { createArtifactStore } from '../../../../src/artifacts';
 import type { AuthorizationRequest, JobDefinition, JobEvent } from '../../../../src/extensions';
 import { createTaskExtension } from '../../../../src/extensions/task';
@@ -686,17 +687,17 @@ for (const registration of [
   'builtin',
   'same-name-extension',
   'unknown-tool-version',
-  'auto-approved',
+  'direct-auto',
 ] as const)
   test(`parent Model receives only registered child Shell diagnostics (${registration}) without trusting the final report`, async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-child-shell-evidence-')));
     const store = await openSqliteStore({ dataRoot: join(root, 'data'), profile: 'test' });
     const storeId = (await store.getMetadata()).storeId;
     const commands = ['./validate.sh', 'curl -sS http://127.0.0.1:53666/service'];
-    const trustedRegistration = registration === 'builtin' || registration === 'auto-approved';
+    const trustedRegistration = registration === 'builtin' || registration === 'direct-auto';
     const report =
-      registration === 'auto-approved'
-        ? 'Unverified child claim: no approval was requested.'
+      registration === 'direct-auto'
+        ? 'Unverified child claim: model approved everything.'
         : 'Unverified child claim: everything succeeded.';
     const child = createFixedModel([
       call('exec_command', { cmd: commands[0] }),
@@ -744,10 +745,7 @@ for (const registration of [
                 job: {
                   status: 'failed',
                   exitCode: 17,
-                  effectiveScope:
-                    registration === 'auto-approved'
-                      ? { filesystem: 'workspace_write', network: 'none' }
-                      : null,
+                  effectiveScope: null,
                 },
                 stderr: {
                   text: 'SNAPSHOT_MISSING: registered snapshot was not found\n',
@@ -755,23 +753,8 @@ for (const registration of [
                   omitted: false,
                 },
               });
-              if (registration === 'auto-approved') {
-                expect(validator!.authorization).toEqual({
-                  tool: {
-                    check: {
-                      status: 'succeeded',
-                      decision: 'approve_once',
-                      requireApproval: false,
-                    },
-                  },
-                  job: { policy: { reason: 'parent_review' } },
-                });
-                expect(sources[0]!.message.content).toContain('approve_once');
-                expect(sources[0]!.message.content).toContain(
-                  'reused the approval basis of its own original request',
-                );
-                expect(sources[0]!.message.content).not.toContain('parent_review');
-              } else expect(validator!.authorization).toBeUndefined();
+              expect(validator!.authorization).toBeUndefined();
+              expect(sources[0]!.message.content).not.toContain('approve_once');
               expect(service).toMatchObject({
                 requestedPermissions: { filesystem: 'workspace_write', network: 'internet' },
                 job: { status: 'succeeded', exitCode: 0 },
@@ -855,7 +838,9 @@ for (const registration of [
       },
       async dispose() {},
     };
-    const originalShell = createShellExtension({ job, permissionsSchema: { type: 'object' } });
+    // Model the historical scope-bearing tool when checking archived child evidence.
+    const current = createShellExtension({ job, permissionsSchema: { type: 'object' } });
+    const originalShell = { ...current, tools: current.tools!.map(historicalShellTool) };
     const selectedShell =
       registration === 'same-name-extension'
         ? { ...originalShell, id: 'fixture.same-name-shell' }
@@ -923,7 +908,7 @@ for (const registration of [
           effects: shell ? ['process', 'unknown'] : [],
           ...(shell
             ? {
-                autoReview: 'check' as const,
+                autoReview: 'none' as const,
                 reviewBehavior: fixtureReviewBinding(behaviors, request),
                 executionScope: scope,
                 autoReviewKey: hash(JSON.stringify({ command: input.command, scope })),
@@ -945,9 +930,9 @@ for (const registration of [
       reusable: false,
     });
     const behaviors =
-      registration === 'auto-approved'
+      registration === 'direct-auto'
         ? createShellToolBehaviors({
-            extensions: [selectedShell],
+            extensions: [current],
             snapshot: { fixture: 'controlled-child-shell', host: {} },
             commandDigest: (request) =>
               hash(
@@ -968,14 +953,14 @@ for (const registration of [
       extensions,
       toolBehaviors: behaviors,
       permissions:
-        registration === 'auto-approved'
+        registration === 'direct-auto'
           ? policy
           : {
               async authorize() {
                 return { allowed: true, revision: 'fixture' };
               },
             },
-      ...(registration === 'auto-approved'
+      ...(registration === 'direct-auto'
         ? {
             authorizationCheck: {
               id: 'controlled-risk',

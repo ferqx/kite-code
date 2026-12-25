@@ -1,10 +1,10 @@
-# Agent Note: Windows 10 API compatibility baseline; Win11-first native evidence
+# Agent Note: Windows 10 API compatibility baseline and desktop verification
 
 Status: implemented
 
 ## Problem
-The Windows Shell candidate is developed and exercised on Windows 11. The
-current scope explicitly does not include a physical Windows 10 machine or VM.
+The hosted Windows Server image can share a build number with a desktop OS.
+It cannot demonstrate Windows 10 or Windows 11 client behavior.
 We still need a precise compatibility claim that prevents accidental Win11-only
 imports or an implicit lower-OS fallback.
 
@@ -19,19 +19,22 @@ imports or an implicit lower-OS fallback.
 3. The runner manifest contains the exact `minimumWindowsVersion` value; the
    TypeScript resolver rejects a missing or different value. The API audit must
    use only APIs whose documented minimum version is no later than Windows 10.
-4. Win11 native E2E and the Platform Capability Probe remain the priority
-   actual evidence. Windows 10 has no physical/VM conformance gate in this
-   scope.
+4. Record Windows 10 build 19045 and Windows 11 client results separately
+   using the [desktop workflow](../../../../.github/workflows/windows-desktop-auto.yml).
+   A missing client remains unverified. Server runs cover regressions only.
 5. This changes only the candidate compatibility objective. It neither marks
    Windows production-supported nor removes the separate native evidence and
    release-gate requirements for production qualification.
 
 ## Alternatives considered
 
-<!-- agent-note-format: alternatives-not-recorded (pre-format Agent Note) -->
+Build-only classification would count Server as Windows 11. Check the OS product
+type and build together before running the shared sandbox scenarios.
 
 ## Consequences
 - A future Win11-only API import, an altered manifest baseline, or an older
   Windows invocation is detected by build/review, manifest validation, or the
   startup gate instead of silently changing compatibility.
-- This Agent Note supersedes the earlier two-client physical-evidence prerequisite
+- The [current design](../../../../docs/plans/2026-12-22-deterministic-authorization.md)
+  requires actual client evidence for a parity claim. API compatibility can still
+  be checked independently.

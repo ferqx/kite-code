@@ -189,12 +189,14 @@
         "tree-sitter-bash": "0.25.1",
         "turndown": "7.2.4",
         "web-tree-sitter": "0.25.10",
+        "ws": "8.23.1",
         "yaml": "2.9.0",
       },
       "devDependencies": {
         "@modelcontextprotocol/server": "2.5.0",
         "@types/jsdom": "28.0.3",
         "@types/turndown": "5.0.6",
+        "@types/ws": "8.18.2",
       },
     },
     "packages/ai": {

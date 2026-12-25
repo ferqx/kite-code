@@ -88,15 +88,8 @@ for (const mode of ['run', 'interrupt'] as const)
         { id: f.run.id, origin_command_id: 'work' },
       ]);
       expect(f.calls()).toBe(1);
-      expect(f.reviews).toHaveLength(1);
-      expect(f.reviewProof()).toEqual([
-        {
-          state: 'succeeded',
-          outcome: null,
-          decision: 'ask_user',
-          target: (f.reviews[0]!.input.target as { executionId: string }).executionId,
-        },
-      ]);
+      expect(f.reviews).toHaveLength(0);
+      expect(f.reviewProof()).toEqual([]);
       expect(existsSync(join(f.workspace, 'effect'))).toBe(false);
       if (mode === 'run') {
         expect(recovered.run?.id).toBe(f.run.id);
@@ -162,6 +155,8 @@ for (const mode of ['paired', 'shared'] as const)
         );
         const built = await Bun.build({
           entrypoints: [driverSource, daemonSource],
+          // The entry module must retain its own import.meta.url when imported by this driver.
+          external: [fileURLToPath(new URL('../../host/main.ts', import.meta.url))],
           target: 'bun',
           packages: 'external',
           outdir: join(f.root, 'artifact'),
@@ -194,14 +189,7 @@ for (const mode of ['paired', 'shared'] as const)
         )
           throw Error('recovery_run_configuration_unavailable');
         const original = JSON.parse(originalRow.config_json);
-        // Recovery binds the sealed reviewer and selected capabilities; current
-        // Files protection is checked by its owner rather than a pathFiles snapshot.
-        expect(original.snapshot.authorizationCheck).toEqual({
-          id: 'fixture.recovery.task-review',
-          version: '1',
-          modelId: 'fixed',
-          timeoutMs: 8000,
-        });
+        expect(original.snapshot.authorizationCheck ?? null).toBeNull();
         expect(original.tools).toContainEqual({
           extensionId: 'builtin.files',
           id: 'files.write',
@@ -450,15 +438,8 @@ for (const mode of ['paired', 'shared'] as const)
           }
 
           expect(f.calls()).toBe(operation === 'run' ? 2 : 1);
-          expect(f.reviews).toHaveLength(1);
-          expect(f.reviewProof()).toEqual([
-            {
-              state: 'succeeded',
-              outcome: null,
-              decision: 'ask_user',
-              target: (f.reviews[0]!.input.target as { executionId: string }).executionId,
-            },
-          ]);
+          expect(f.reviews).toHaveLength(0);
+          expect(f.reviewProof()).toEqual([]);
           expect(existsSync(join(f.workspace, 'effect'))).toBe(operation === 'run');
         } finally {
           if (started) await daemon('stop');
@@ -519,15 +500,8 @@ test('actual recovered Run observation abort releases original approval wait wit
     ).toEqual([{ state: 'pending', accepted_decision_revision: null }]);
     expect((await service.client.getRun(f.run.id)).isActive).toBe(true);
     expect(f.calls()).toBe(1);
-    expect(f.reviews).toHaveLength(1);
-    expect(f.reviewProof()).toEqual([
-      {
-        state: 'succeeded',
-        outcome: null,
-        decision: 'ask_user',
-        target: (f.reviews[0]!.input.target as { executionId: string }).executionId,
-      },
-    ]);
+    expect(f.reviews).toHaveLength(0);
+    expect(f.reviewProof()).toEqual([]);
     expect(existsSync(join(f.workspace, 'effect'))).toBe(false);
   } finally {
     await service.close();

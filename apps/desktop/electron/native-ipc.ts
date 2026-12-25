@@ -1,5 +1,6 @@
 import { lstat, realpath } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import { windowsGuardStatus, windowsSandboxGuard } from '@kite-ai/agent/jobs/shell';
 import type { IpcMain, IpcMainInvokeEvent } from 'electron';
 import { type DesktopEditor, isDesktopApplicationId } from '../src/file-changes-bridge';
 import {
@@ -983,6 +984,23 @@ export function registerNativeIpc(options: {
         if (!options.fileApplications) throw Error('file_applications_unavailable');
         value = await caller.listFileApplications(request.generation, options.fileApplications);
         checkSender();
+      } else if (
+        request.method === 'settings.general.sandbox.enable' ||
+        request.method === 'settings.general.sandbox.dismiss' ||
+        request.method === 'settings.general.sandbox.read'
+      ) {
+        if (!options.desktopShell || process.platform !== 'win32')
+          throw Error('desktop_shell_settings_unavailable');
+        caller.assertGeneration(request.generation);
+        checkSender();
+        if (request.method !== 'settings.general.sandbox.read') {
+          const code = await windowsSandboxGuard(
+            request.method === 'settings.general.sandbox.enable' ? 'enable' : 'dismiss',
+          );
+          if (code !== 0 && code !== 3) throw Error('sandbox_guard_unavailable');
+        }
+        checkSender();
+        value = { kind: 'settings.general.sandbox', status: await windowsGuardStatus() };
       } else if (
         request.method === 'settings.general.shell.read' ||
         request.method === 'settings.general.shell.save'

@@ -292,127 +292,6 @@ async function fixture(
   };
 }
 
-test('risk-only Loop seals original risk, derives approval, and omits business materials', async () => {
-  const f = await fixture();
-  try {
-    expect((await f.run()).status).toBe('completed');
-    expect(f.counts()).toMatchObject({ effects: 2, contexts: 0, reviews: 1 });
-    expect(f.reviewedExecutions).toEqual([true, true]);
-    const check = (await f.store.listExecutions('s')).find((e) => e.definitionId === 'reviewer')!;
-    expect(check.result).toMatchObject({
-      content:
-        '{"risk":"ordinary","authorization":"medium","scopeMatch":"matched","reason":"Exact bounded fixture effect."}',
-      authorizationCheckOutput: {
-        version: 1,
-        answer: { decision: 'approve_once' },
-        evidence: { risk: 'ordinary' },
-      },
-    });
-    expect(f.model.requests.at(-1)!.messages.filter((m) => m.role === 'tool')).toHaveLength(2);
-  } finally {
-    await f.close();
-  }
-});
-
-test('changed reviewed content and incomplete dependencies prevent cross-call approval reuse', async () => {
-  for (const options of [{ changed: true }, { reusable: false }]) {
-    const f = await fixture(options);
-    try {
-      expect((await f.run()).status).toBe('completed');
-      expect(f.counts()).toMatchObject({ effects: 2, contexts: 0, reviews: 2 });
-    } finally {
-      await f.close();
-    }
-  }
-});
-
-test('critical classification is a readable refusal and the business Loop continues', async () => {
-  const f = await fixture({ risk: 'critical', calls: 1 });
-  try {
-    expect((await f.run()).status).toBe('completed');
-    expect(f.counts()).toMatchObject({ effects: 0, reviews: 1 });
-    const result = f.model.requests.at(-1)!.messages.find((m) => m.role === 'tool')!;
-    expect(result.content).toContain('Exact bounded fixture effect.');
-  } finally {
-    await f.close();
-  }
-});
-
-test('new risk contract rejects decision-shaped output as a technical failure with no effects', async () => {
-  const f = await fixture({ invalid: true, calls: 1 });
-  try {
-    expect((await f.run()).status).toBe('completed');
-    expect(f.counts()).toMatchObject({ effects: 0, reviews: 1 });
-    expect(f.model.requests.at(-1)!.messages.find((m) => m.role === 'tool')!.content).toContain(
-      'approval model returned an invalid decision',
-    );
-    expect(
-      (
-        await f.runtime.listInteractions({
-          expectedStoreId: f.expectedStoreId,
-          sessionId: 's',
-          state: 'pending',
-        })
-      ).interactions,
-    ).toHaveLength(0);
-  } finally {
-    await f.close();
-  }
-});
-
-test('hung fact preparation times out without a model call or waiting for the read to finish', async () => {
-  const f = await fixture({ hangPreparation: true, calls: 1 });
-  try {
-    expect((await f.run()).status).toBe('completed');
-    expect(f.counts()).toMatchObject({ effects: 0, reviews: 0, contexts: 0 });
-    const check = (await f.store.listExecutions('s')).find((e) => e.definitionId === 'reviewer')!;
-    expect(check.result).toMatchObject({ code: 'authorization_check_timeout' });
-    expect(f.reviewedExecutions).toEqual([]);
-  } finally {
-    await f.close();
-  }
-});
-
-test('Auto Shell binds user intent to an explicitly authorized high-risk upload without a second confirmation', async () => {
-  // Only the local fixture counter is dispatched. No CLI or network is involved.
-  const f = await fixture({ risk: 'high', shellPolicy: true, verifiedUpload: true, calls: 1 });
-  try {
-    expect((await f.run()).status).toBe('completed');
-    expect(f.counts()).toMatchObject({ effects: 1, reviews: 1 });
-    expect(f.reviewedExecutions).toEqual([true]);
-    expect(
-      (await f.runtime.listInteractions({ expectedStoreId: f.expectedStoreId, sessionId: 's' }))
-        .interactions,
-    ).toEqual([]);
-  } finally {
-    await f.close();
-  }
-});
-
-test.each([
-  'critical',
-  'high',
-] as const)('Auto Shell ends an unresolved %s check without dispatch or a human card', async (risk) => {
-  const f = await fixture({ risk, shellPolicy: true, calls: 1 });
-  try {
-    const work = f.run();
-    const outcome = await Promise.race([work, Bun.sleep(4000).then(() => null)]);
-    expect(outcome?.status).toBe('completed');
-    expect(f.counts()).toMatchObject({ effects: 0, reviews: 1 });
-    expect(
-      (await f.runtime.listInteractions({ expectedStoreId: f.expectedStoreId, sessionId: 's' }))
-        .interactions,
-    ).toEqual([]);
-    const effect = (await f.store.listExecutions('s')).find(
-      (e) => e.definitionId === 'fixture.effect',
-    );
-    expect(effect?.authorization?.dispatched).toBe(false);
-    expect(effect?.result).toMatchObject({ details: { code: 'permission_denied' } });
-  } finally {
-    await f.close();
-  }
-});
-
 test('Accept Edits retains its original exact call without review', async () => {
   const mode = 'accept_edits';
   const f = await fixture({ risk: 'high', mode, shellPolicy: true, calls: 1 });
@@ -452,56 +331,6 @@ test('Accept Edits retains its original exact call without review', async () => 
   }
 });
 
-test('preparation failures remain readable technical failures rather than approval or refusal', async () => {
-  const f = await fixture({ preparationFails: true, calls: 1 });
-  try {
-    expect((await f.run()).status).toBe('completed');
-    expect(f.counts()).toMatchObject({ effects: 0, reviews: 0 });
-    const text = f.model.requests.at(-1)!.messages.find((m) => m.role === 'tool')!.content;
-    expect(text).toContain('preparing the trusted review materials failed');
-    expect(text).not.toContain('private preparation body');
-  } finally {
-    await f.close();
-  }
-});
-
-test('a preparation failure does not become timeout approval while its check is being persisted', async () => {
-  const f = await fixture({ preparationFails: true, delayedEnsure: true, calls: 1 });
-  try {
-    expect((await f.run()).status).toBe('completed');
-    expect(f.counts()).toMatchObject({ effects: 0, reviews: 0 });
-    const check = (await f.store.listExecutions('s')).find((e) => e.definitionId === 'reviewer')!;
-    expect(check.result).toMatchObject({ code: 'authorization_check_preparation_failed' });
-    expect(f.model.requests.at(-1)!.messages.find((m) => m.role === 'tool')!.content).toContain(
-      'preparing the trusted review materials failed',
-    );
-  } finally {
-    await f.close();
-  }
-});
-
-test('user cancellation during fact preparation never becomes timeout continuation', async () => {
-  const f = await fixture({ hangPreparation: true, reviewBudgetMs: 5000, calls: 1 });
-  try {
-    const work = f.run();
-    void work.catch(() => {});
-    const deadline = Date.now() + 3000;
-    while (!f.counts().preparations && Date.now() < deadline) await Bun.sleep(5);
-    expect(f.counts().preparations).toBe(1);
-    await f.runtime.cancelCommand({
-      expectedStoreId: f.expectedStoreId,
-      commandId: 'cancel',
-      sessionId: 's',
-      subjectId: 'owner',
-      targetCommandId: 'work',
-    });
-    expect((await work).status).toBe('cancelled');
-    expect(f.counts()).toMatchObject({ effects: 0, reviews: 0 });
-  } finally {
-    await f.close();
-  }
-});
-
 test('Full bypasses the semantic reviewer and fact preparation under the original policy', async () => {
   const f = await fixture({ mode: 'full', calls: 1 });
   try {
@@ -512,100 +341,51 @@ test('Full bypasses the semantic reviewer and fact preparation under the origina
   }
 });
 
-for (const disconnects of [1, 2])
-  test(`Shell risk reviewer retries disconnected approval only, count ${disconnects}`, async () => {
-    const f = await fixture({ disconnects, calls: 1 });
-    try {
-      await f.run();
-      expect(f.counts()).toMatchObject({ reviews: 2, effects: disconnects === 1 ? 1 : 0 });
-      const checks = (await f.store.listExecutions('s')).filter(
-        (e) => e.definitionId === 'reviewer',
-      );
-      expect(checks).toHaveLength(1);
-      expect((checks[0]!.result as { reviewAttempts: unknown[] }).reviewAttempts).toHaveLength(2);
-    } finally {
-      await f.close();
-    }
-  });
-test('Shell risk reviewed material change prevents the second model request and dispatch', async () => {
-  const f = await fixture({ disconnects: 1, changeDuringReview: true, calls: 1 });
-  try {
-    await f.run();
-    expect(f.counts()).toMatchObject({ reviews: 1, effects: 0 });
-    const check = (await f.store.listExecutions('s')).find((e) => e.definitionId === 'reviewer')!;
-    expect(check.result).toMatchObject({ code: 'context_refresh_required' });
-  } finally {
-    await f.close();
-  }
-});
-test('Shell risk reviewer timeout budget exhausts closed without sandbox continuation', async () => {
-  const f = await fixture({ hangReview: true, reviewBudgetMs: 250, calls: 1 });
-  try {
-    await f.run();
-    expect(f.counts().reviews).toBeGreaterThan(1);
-    expect(f.counts().reviews).toBeLessThanOrEqual(2);
-    expect(f.counts().effects).toBe(0);
-    expect(f.reviewedExecutions).toEqual([]);
-  } finally {
-    await f.close();
-  }
-});
-
-for (const mode of ['auto', 'accept_edits', 'full'] as const)
-  test(`Shell review retries preserve the actual ${mode} policy`, async () => {
-    const f = await fixture({ mode, disconnects: 1, calls: 1 });
+for (const options of [
+  { risk: 'critical' },
+  { hangReview: true },
+  { invalid: true },
+  { changeDuringReview: true },
+  { disconnects: 2 },
+  { delayedEnsure: true },
+  { hangPreparation: true },
+  { preparationFails: true },
+  { verifiedUpload: true },
+  { reusable: false },
+] as const)
+  test(`Auto requires an independent user decision and never starts the old risk path ${JSON.stringify(options)}`, async () => {
+    const f = await fixture({ ...options, mode: 'auto', shellPolicy: true, calls: 1 });
     try {
       const work = f.run();
       void work.catch(() => {});
-      if (mode === 'accept_edits') {
-        let card:
-          | Awaited<ReturnType<typeof f.runtime.listInteractions>>['interactions'][number]
-          | undefined;
-        const deadline = Date.now() + 4000;
-        while (!card && Date.now() < deadline) {
-          card = (
-            await f.runtime.listInteractions({
-              expectedStoreId: f.expectedStoreId,
-              sessionId: 's',
-              state: 'pending',
-            })
-          ).interactions[0];
-          if (!card) await Bun.sleep(10);
-        }
-        expect(card).toBeDefined();
-        expect(f.counts()).toMatchObject({ effects: 0, reviews: 0 });
-        await f.runtime.answerInteraction({
-          expectedStoreId: f.expectedStoreId,
-          commandId: 'answer',
-          presentationSessionId: card!.presentationSessionId,
-          interactionId: card!.id,
-          expectedRevision: card!.revision,
-          subjectId: 'owner',
-          answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
-        });
+      let card:
+        | Awaited<ReturnType<typeof f.runtime.listInteractions>>['interactions'][number]
+        | undefined;
+      const deadline = Date.now() + 5000;
+      while (!card && Date.now() < deadline) {
+        card = (
+          await f.runtime.listInteractions({
+            expectedStoreId: f.expectedStoreId,
+            sessionId: 's',
+            state: 'pending',
+          })
+        ).interactions[0];
+        if (!card) await Bun.sleep(10);
       }
-      await work;
-      expect(f.counts()).toMatchObject({ reviews: mode === 'auto' ? 2 : 0, effects: 1 });
-      if (mode !== 'auto') expect(f.counts().preparations).toBe(0);
-    } finally {
-      await f.close();
-    }
-  });
-
-for (const replaceScriptAt of ['retry', 'complete'] as const)
-  test(`native script replacement at ${replaceScriptAt} invalidates the sealed Shell review before dispatch`, async () => {
-    const f = await fixture({
-      replaceScriptAt,
-      disconnects: replaceScriptAt === 'retry' ? 1 : 0,
-      calls: 1,
-    });
-    try {
-      await f.run();
-      const check = (await f.store.listExecutions('s')).find((e) => e.definitionId === 'reviewer')!;
-      expect(f.counts()).toMatchObject({ reviews: 1, effects: 0 });
-      expect(check.status).toBe('failed');
-      expect(check.result).toMatchObject({ code: 'context_refresh_required' });
-      expect(check.result).not.toHaveProperty('authorizationCheckOutput');
+      expect(card).toBeDefined();
+      expect(f.counts().effects).toBe(0);
+      await f.runtime.answerInteraction({
+        expectedStoreId: f.expectedStoreId,
+        commandId: 'answer',
+        presentationSessionId: card!.presentationSessionId,
+        interactionId: card!.id,
+        expectedRevision: card!.revision,
+        subjectId: 'owner',
+        answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
+      });
+      expect((await work).status).toBe('completed');
+      expect(f.counts()).toMatchObject({ effects: 1, reviews: 0, preparations: 0 });
+      expect(f.reviewedExecutions).toEqual([false]);
     } finally {
       await f.close();
     }

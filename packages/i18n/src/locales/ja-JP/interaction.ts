@@ -33,7 +33,7 @@ export default {
   'loadCompleteAttachment': '添付全体を読み込む',
   'cancelLoading': '読み込みをキャンセル',
   'requestApproval': 'ワークスペース内の編集',
-  'automaticReview': '自動審査',
+  'automaticReview': '自動実行',
   'fullAccess': 'フルアクセス',
   'applicationUnconfirmedCheckTheOriginalReceiptOr':
     '適用未確認。元の応答を確認するか再読込後に選び直してください。',

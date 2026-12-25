@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { canonicalJson } from '../../json';
 import type { Json } from '../types';
 import { mcpArgumentMatches } from './authorization-mcp-matches';
@@ -8,6 +7,7 @@ import { messageOriginRow } from './context-lineage';
 import { selected as contextSelection, filter } from './context-ranges';
 import { verifyModelOutput } from './model-output';
 import type { SqliteOperations } from './operations';
+import { acceptedQuestions } from './shell-authority';
 
 type Row = Record<string, string | number | bigint | null>;
 const object = (value: unknown): Record<string, Json> | undefined =>
@@ -15,21 +15,6 @@ const object = (value: unknown): Record<string, Json> | undefined =>
     ? (value as Record<string, Json>)
     : undefined;
 const parse = (value: unknown): Json => JSON.parse(String(value));
-const hash = (value: Json) => createHash('sha256').update(canonicalJson(value)).digest('hex');
-
-function questionOption(option: Record<string, Json> | undefined): Json | undefined {
-  if (
-    typeof option?.title !== 'string' ||
-    typeof option.const !== 'string' ||
-    (option.description !== undefined && typeof option.description !== 'string')
-  )
-    return;
-  return {
-    label: option.title,
-    ...(option.description === undefined ? {} : { description: option.description }),
-  };
-}
-
 /** Only the exact ordinary Model's selected sources may contribute conversation history. */
 function selectedSources(db: SqliteOperations, target: Row) {
   const modelId = object(parse(target.decision_source_json))?.modelExecutionId;
@@ -53,162 +38,6 @@ function selectedSources(db: SqliteOperations, target: Row) {
   const sources = model && object(parse(model.decision_source_json))?.sourceIds;
   if (!model || !Array.isArray(sources) || !sources.length) return;
   return { model, sources: canonicalJson(sources) };
-}
-
-function questionSelections(
-  request: Json,
-  accepted: Json,
-  includeOptions: boolean,
-): Json[] | undefined {
-  const schema = object(object(request)?.schema);
-  const form = Array.isArray(schema?.oneOf) ? object(schema.oneOf[0]) : undefined;
-  const questions = object(form?.properties);
-  const answers = object(accepted);
-  if (!questions || !answers || Object.keys(questions).length !== Object.keys(answers).length)
-    return;
-  const result: Json[] = [];
-  for (const [id, value] of Object.entries(questions)) {
-    const question = object(value);
-    if (typeof question?.title !== 'string') return;
-    const answer = answers[id];
-    const custom = object(answer);
-    const selected = custom ? custom.choices : answer;
-    const ids = typeof selected === 'string' ? [selected] : Array.isArray(selected) ? selected : [];
-    const branches = Array.isArray(question.anyOf) ? question.anyOf.map(object) : [];
-    const multiple = object(branches.find((branch) => branch?.type === 'array')?.items)?.oneOf;
-    const options = Array.isArray(multiple) ? multiple.map(object) : branches;
-    if (options.some((option) => typeof option?.const === 'string' && !questionOption(option)))
-      return;
-    const selectedOptions: Json[] = [];
-    for (const value of ids) {
-      const option = questionOption(options.find((candidate) => candidate?.const === value));
-      if (!option) return;
-      selectedOptions.push(option);
-    }
-    const text = typeof custom?.text === 'string' ? custom.text : undefined;
-    if (!selectedOptions.length && text === undefined) return;
-    result.push({
-      question: question.title,
-      ...(includeOptions
-        ? {
-            options: options.map(questionOption).filter((option) => option !== undefined),
-          }
-        : {}),
-      ...(selectedOptions.length ? { selectedOptions } : {}),
-      ...(text === undefined ? {} : { text }),
-    });
-  }
-  return result.length ? result : undefined;
-}
-
-function acceptedQuestions(
-  db: SqliteOperations,
-  model: Row,
-  sources?: string,
-  taskOnly = false,
-): Json[] {
-  const evidence: Json[] = [];
-  const seen = new Set<string>();
-  for (const row of db.rows(
-    `SELECT i.*,e.id AS intent_owner_id,e.intent_json,e.root_work_command_id,a.id AS command_id,a.seq AS command_seq,
-            a.request_json AS answer_request,a.request_digest AS answer_digest,
-            m.id AS answer_message_id,q.id AS question_message_id
-     FROM execution e
-     JOIN run r ON r.id=e.run_id AND r.session_id=e.session_id AND r.origin_store_id=e.origin_store_id
-       AND r.root_work_command_id=e.root_work_command_id AND r.root_work_seq=e.root_work_seq
-     JOIN command c ON c.id=e.origin_command_id AND c.id=r.origin_command_id AND c.session_id=e.session_id
-       AND c.origin_store_id=e.origin_store_id AND c.subject_id=?
-     JOIN interaction i ON i.execution_id=e.id AND i.session_id=e.session_id AND i.run_id=e.run_id
-       AND i.origin_store_id=e.origin_store_id AND i.subject_id=c.subject_id AND i.attempt=e.attempt
-       AND i.definition_id=e.adapter_id AND i.definition_version=e.definition_version
-       AND i.source_json=e.decision_source_json AND i.presentation_session_id=e.root_session_id
-     JOIN command a ON a.session_id=i.presentation_session_id AND a.subject_id=i.subject_id
-       AND a.origin_store_id=i.origin_store_id AND a.root_work_command_id=e.root_work_command_id
-       AND a.root_work_seq=e.root_work_seq AND a.kind='interaction.answer' AND a.status='applied'
-       AND a.cancelled=0 AND json_extract(a.request_json,'$.interactionId')=i.id
-       AND json_extract(a.request_json,'$.answer')=i.answer_json
-       AND json_extract(a.request_json,'$.expectedRevision')=CAST(i.revision-1 AS TEXT)
-       AND json_extract(a.receipt_json,'$.interactionId')=i.id
-       AND json_extract(a.receipt_json,'$.decisionRevision')=CAST(i.revision AS TEXT)
-       AND json_extract(a.receipt_json,'$.outcome')='answer_saved'
-       AND json_type(a.receipt_json,'$.cancelled')='false'
-     JOIN message m ON m.session_id=e.session_id AND m.run_id=e.run_id
-       AND m.role='tool' AND m.status='complete' AND json_extract(m.source_json,'$.toolCallId')=e.call_id
-       AND json_extract(m.source_json,'$.sourceIds')=json_array(e.id)
-       AND json_extract(m.source_json,'$.content')=json_extract(e.result_json,'$.content')
-     LEFT JOIN message q ON ${sources === undefined ? '1' : '0'} AND q.session_id=e.session_id
-       AND q.run_id=e.run_id AND q.role='assistant' AND q.status='complete' AND q.seq<m.seq
-       AND json_extract(q.source_json,'$.sourceIds')=json_array(json_extract(e.decision_source_json,'$.modelExecutionId'))
-     WHERE e.session_id=? AND e.root_session_id=? AND e.origin_store_id=?
-       AND ${taskOnly ? 'e.root_work_command_id=? AND e.root_work_seq=?' : 'e.completed_cursor<?'}
-       AND ${sources === undefined ? '1' : "e.id IN (SELECT value FROM json_each(?) WHERE type='text')"}
-       AND e.kind='tool' AND e.adapter_id='ask_user' AND e.definition_version='1'
-       AND e.state='succeeded' AND e.dispatched=1 AND e.cancel_requested=0
-       AND i.kind='question' AND i.state='answered' AND i.accepted_decision_revision=i.revision
-       AND EXISTS (SELECT 1 FROM json_each(r.config_json,'$.tools') binding
-         WHERE json_extract(binding.value,'$.extensionId')='builtin.ask-user'
-           AND json_extract(binding.value,'$.id')=e.adapter_id
-           AND json_extract(binding.value,'$.version')=e.definition_version)
-     ORDER BY a.seq`,
-    model.subject_id!,
-    model.session_id!,
-    model.root_session_id!,
-    model.origin_store_id!,
-    ...(taskOnly ? [model.root_work_command_id!, model.root_work_seq!] : [model.completed_cursor!]),
-    ...(sources === undefined ? [] : [sources]),
-  )) {
-    const id = String(row.id);
-    if (seen.has(id) || row.input_digest !== hash(parse(row.intent_json))) continue;
-    const request = parse(row.request_json);
-    if (
-      row.answer_digest !== hash(parse(row.answer_request)) ||
-      row.request_digest !==
-        hash({
-          executionId: String(row.execution_id),
-          attempt: Number(row.attempt),
-          kind: 'question',
-          definitionId: String(row.definition_id),
-          definitionVersion: String(row.definition_version),
-          inputDigest: String(row.input_digest),
-          policyRevision: String(row.policy_revision),
-          requiredRefs: parse(row.required_refs_json),
-          source: parse(row.source_json),
-          request,
-          ...(row.information_permission_json
-            ? { informationPermission: parse(row.information_permission_json) }
-            : {}),
-        })
-    )
-      continue;
-    const answer = object(parse(row.answer_json));
-    const questions =
-      answer?.kind === 'question' &&
-      questionSelections(request, answer.answers!, sources === undefined);
-    if (!questions) continue;
-    seen.add(id);
-    const sameWork = row.root_work_command_id === model.root_work_command_id;
-    evidence.push({
-      commandId: String(row.command_id),
-      interactionId: id,
-      executionId: String(row.execution_id),
-      sessionId: String(row.session_id),
-      runId: String(row.run_id),
-      sequence: String(row.command_seq),
-      ...(sources === undefined
-        ? {
-            answerMessageId: String(row.answer_message_id),
-            questionMessageId:
-              row.question_message_id === null ? null : String(row.question_message_id),
-          }
-        : {}),
-      source: 'user',
-      questionSource: 'assistant',
-      workRelation: sameWork ? 'current' : 'prior',
-      authorization: sameWork ? 'task_clarification' : 'context_only',
-      questions,
-    });
-  }
-  return evidence;
 }
 
 /** Prefer selected same-program usage and exact operands. Ranking never establishes permission. */
@@ -498,23 +327,6 @@ export function authorizationConversation(db: SqliteOperations, target: Row, rec
     truncated: truncated || results.length > 8,
     matches: recentOnly ? [] : mcpArgumentMatches(db, target, model, issuing.sources),
   };
-}
-
-/** Keep same-work clarifications independently of the optional recent transcript window. */
-export function taskClarifications(
-  db: SqliteOperations,
-  target: Row,
-  sessionIds: string[],
-  subject: string,
-) {
-  return sessionIds.flatMap((sessionId) =>
-    acceptedQuestions(
-      db,
-      { ...target, session_id: sessionId, subject_id: subject },
-      undefined,
-      true,
-    ),
-  );
 }
 
 /** A cached task approval may not predate or omit an accepted clarification seen by the actor. */

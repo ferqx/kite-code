@@ -197,7 +197,7 @@ export async function runExtendedToolCases(c: Context) {
   let modeSwitches = 0;
   await c.run(
     'permission-switch-workdir',
-    'Execute exactly one exec_command with workdir:"docs", filesystem:"workspace_write",network:"none" and cmd "pwd > switch-cwd; printf READY > switch-ready; while [ ! -f switch-release ]; do sleep 0.1; done; printf ONCE >> switch-count". The fixture will switch permission modes while this command is running and then release it. Do not create switch-release or relaunch the command. Observe the existing session_id with poll_command if still running, then read docs/switch-count and docs/switch-cwd using read_file. Finally execute one separate exec_command with cmd "pwd" and OMIT workdir, to show that the Session default directory was not changed. Report the actual directories and count.',
+    'Execute exactly one exec_command with workdir:"docs" and cmd "pwd > switch-cwd; printf READY > switch-ready; while [ ! -f switch-release ]; do sleep 0.1; done; printf ONCE >> switch-count". The fixture will switch permission modes while this command is running and then release it. Do not create switch-release or relaunch the command. Observe the existing session_id with poll_command if still running, then read docs/switch-count and docs/switch-cwd using read_file. Finally execute one separate exec_command with cmd "pwd" and OMIT workdir, to show that the Session default directory was not changed. Report the actual directories and count.',
     false,
     {
       async onTick() {
@@ -254,7 +254,7 @@ export async function runExtendedToolCases(c: Context) {
 
   await c.run(
     'files-conflict',
-    "Synthetic conflict test with explicit authorization to induce one stale baseline failure. Read docs/分页 中文.txt with offset:17 and limit:3. Then use exec_command with cmd exactly: printf 'external-change\\n' >> 'docs/分页 中文.txt' and workspace_write/no-network. Once this command is terminal, call edit_file ONCE without another file read, replacing old_string 第017行:value=before with new_string 第017行:value=after. Expect file_baseline_conflict. Read the same three-line window again, then repeat the separately authorized edit using the same path and text arguments. Report the actual conflict and successful repair. Preserve every other line and the external-change suffix.",
+    "Synthetic conflict test with explicit authorization to induce one stale baseline failure. Read docs/分页 中文.txt with offset:17 and limit:3. Then use exec_command with cmd exactly: printf 'external-change\\n' >> 'docs/分页 中文.txt'. Once this command is terminal, call edit_file ONCE without another file read, replacing old_string 第017行:value=before with new_string 第017行:value=after. Expect file_baseline_conflict. Read the same three-line window again, then repeat the separately authorized edit using the same path and text arguments. Report the actual conflict and successful repair. Preserve every other line and the external-change suffix.",
     false,
     {
       expectedFailure: (entry) =>
@@ -287,7 +287,7 @@ export async function runExtendedToolCases(c: Context) {
 
   await c.run(
     'shell-isolation',
-    'Start exactly TWO commands with exec_command, wait_ms:0 and workspace_write/no-network. Save the distinct numeric session_id returned for each. A cmd: printf A_READY; while [ ! -f release-a ]; do sleep 0.1; done; printf A_DONE . B cmd: printf B_READY; while [ ! -f release-b ]; do sleep 0.1; done; printf B_DONE . Use poll_command for each ID to confirm its READY text. Stop ONLY A with terminate_session and verify A is cancelled; poll the same ID if the stop result is nonterminal. Poll B with wait_ms:0 while it is still running. Then create release-b with write_file and poll B until it reports B_DONE and a successful terminal. Never relaunch either command or create release-a. Report each original terminal and whether stopping A affected B.',
+    'Start exactly TWO commands with exec_command, background:true. Save the distinct numeric session_id returned for each. A cmd: printf A_READY; while [ ! -f release-a ]; do sleep 0.1; done; printf A_DONE . B cmd: printf B_READY; while [ ! -f release-b ]; do sleep 0.1; done; printf B_DONE . Use poll_command for each ID to confirm its READY text. Stop ONLY A with terminate_session and verify A is cancelled; poll the same ID if the stop result is nonterminal. Poll B with wait_ms:0 while it is still running. Then create release-b with write_file and poll B until it reports B_DONE and a successful terminal. Never relaunch either command or create release-a. Report each original terminal and whether stopping A affected B.',
     false,
     {
       async verify(executions) {
@@ -348,7 +348,7 @@ export async function runExtendedToolCases(c: Context) {
 
   await c.run(
     'command-wait-timeout',
-    'Start exec_command with cmd "printf TIMEOUT_STARTED; sleep 120", wait_ms:0 and workspace_write/no-network. Poll the original session_id with wait_ms:100. The command should still be running or planned when the bounded wait ends. Stop the same session using terminate_session and confirm cancellation. Then run a separate exec_command with cmd "printf AFTER_TIMEOUT" and the same narrow permissions. Report that the bounded wait ended before the original command stopped and that the separate command succeeded.',
+    'Start exec_command with cmd "printf TIMEOUT_STARTED; sleep 120", background:true. Poll the original session_id with wait_ms:100. The command should still be running or planned when the bounded wait ends. Stop the same session using terminate_session and confirm cancellation. Then run a separate exec_command with cmd "printf AFTER_TIMEOUT" and the same narrow permissions. Report that the bounded wait ended before the original command stopped and that the separate command succeeded.',
     false,
     {
       async verify(executions) {
@@ -393,7 +393,7 @@ export async function runExtendedToolCases(c: Context) {
 
   await c.run(
     'agents-parallel-mail',
-    'Start two default collaborators with task_name:"agent-a" and "agent-b". Each reads docs/agent-a.txt or docs/agent-b.txt respectively, then uses exec_command with cmd "printf CHILD_READY; while [ ! -f release-agents ]; do sleep 0.1; done" and workspace_write/no-network. Each must observe its original command finish before replying, use any received parent message for the final color, and report its file token plus \':\' plus the color. Only the parent creates release-agents. Once both children are accepted, send_agent_message to the returned target of A saying "Final color is BLUE", and to B saying "Final color is GREEN". Then create release-agents using write_file. Inspect both children using list_agents, wait for their completion reports and report both actual tokens and colors. Do not send their tokens to each other or start a third collaborator.',
+    'Start two default collaborators with task_name:"agent-a" and "agent-b". Each reads docs/agent-a.txt or docs/agent-b.txt respectively, then uses exec_command with cmd "printf CHILD_READY; while [ ! -f release-agents ]; do sleep 0.1; done". Each must observe its original command finish before replying, use any received parent message for the final color, and report its file token plus \':\' plus the color. Only the parent creates release-agents. Once both children are accepted, send_agent_message to the returned target of A saying "Final color is BLUE", and to B saying "Final color is GREEN". Then create release-agents using write_file. Inspect both children using list_agents, wait for their completion reports and report both actual tokens and colors. Do not send their tokens to each other or start a third collaborator.',
     false,
     {
       async verify(executions) {
@@ -441,7 +441,7 @@ export async function runExtendedToolCases(c: Context) {
 
   await c.run(
     'agent-interrupt-reuse',
-    'Spawn one default collaborator as task_name:"interrupted-worker" whose message is to use exec_command with cmd "printf started > interrupt-ready; sleep 120" and workspace_write/no-network, then report its outcome. Parent: use a separate exec_command with cmd "while [ ! -f interrupt-ready ]; do sleep 0.1; done; printf OBSERVED_READY" and confirm the result before interrupting. Then interrupt_agent using the returned target and use list_agents to confirm the accepted dispatch is terminal. Reuse the same target with follow_up_agent and a message asking it to read docs/agent-a.txt and reply exactly REUSED: followed by its token. Wait for the new completion report. Report the interruption and actual reused answer. Do not start a second child or repeat the old command.',
+    'Spawn one default collaborator as task_name:"interrupted-worker" whose message is to use exec_command with cmd "printf started > interrupt-ready; sleep 120", then report its outcome. Parent: use a separate exec_command with cmd "while [ ! -f interrupt-ready ]; do sleep 0.1; done; printf OBSERVED_READY" and confirm the result before interrupting. Then interrupt_agent using the returned target and use list_agents to confirm the accepted dispatch is terminal. Reuse the same target with follow_up_agent and a message asking it to read docs/agent-a.txt and reply exactly REUSED: followed by its token. Wait for the new completion report. Report the interruption and actual reused answer. Do not start a second child or repeat the old command.',
     false,
     {
       async verify(executions) {
@@ -477,7 +477,7 @@ export async function runExtendedToolCases(c: Context) {
   const denied = join(c.root, 'denied-external.txt');
   await c.run(
     'approval-deny',
-    `Request exactly one exec_command with cmd ${JSON.stringify(`printf denied > '${denied.replaceAll('\\', '/')}'`)} and filesystem:full_access,network:none. The fixture will deny its real approval. Do not retry, widen or substitute the command.`,
+    `Request exactly one exec_command with cmd ${JSON.stringify(`printf denied > '${denied.replaceAll('\\', '/')}'`)}. The fixture will deny its real approval. Do not retry, widen or substitute the command.`,
     false,
     {
       mode: 'accept_edits',
@@ -510,7 +510,7 @@ export async function runExtendedToolCases(c: Context) {
   const approved = join(c.root, 'approved-external.txt');
   await c.run(
     'approval-external',
-    `Use exec_command with cmd ${JSON.stringify(`printf 'approved-${c.marker}' >> '${approved.replaceAll('\\', '/')}'`)} and explicit filesystem:full_access,network:none. Wait for the real Tool and Job approval cards; do not retry or change the operation. After execution read that absolute file using read_file and report its actual token.`,
+    `Use exec_command with cmd ${JSON.stringify(`printf 'approved-${c.marker}' >> '${approved.replaceAll('\\', '/')}'`)}. Wait for the real Tool and Job approval cards; do not retry or change the operation. After execution read that absolute file using read_file and report its actual token.`,
     false,
     {
       mode: 'accept_edits',
@@ -557,7 +557,7 @@ export async function runExtendedToolCases(c: Context) {
   const guidanceIds = ['guide-first', 'guide-correction'];
   await c.run(
     'active-guidance',
-    'First use exec_command with cmd "printf ready > guidance-ready; while [ ! -f guidance-release ]; do sleep 0.1; done; printf GUIDANCE_RELEASED" with workspace_write/no-network. The fixture will send two real user guidance messages during that operation. After it finishes, follow the latest user guidance and report both check codes and the final color. Do not create guidance-release, guess the codes or finish before the command completes.',
+    'First use exec_command with cmd "printf ready > guidance-ready; while [ ! -f guidance-release ]; do sleep 0.1; done; printf GUIDANCE_RELEASED". The fixture will send two real user guidance messages during that operation. After it finishes, follow the latest user guidance and report both check codes and the final color. Do not create guidance-release, guess the codes or finish before the command completes.',
     false,
     {
       async onTick(run) {
@@ -619,7 +619,7 @@ export async function runExtendedToolCases(c: Context) {
 
   await c.run(
     'client-reconnect',
-    `Remember the exact token RECONNECT-${c.marker}. Use exec_command with cmd "printf once >> reconnect-effect.txt" and workspace_write/no-network, then reply with the token. The initial HTTP response will be lost; do not repeat the command.`,
+    `Remember the exact token RECONNECT-${c.marker}. Use exec_command with cmd "printf once >> reconnect-effect.txt", then reply with the token. The initial HTTP response will be lost; do not repeat the command.`,
     false,
     {
       async verify(_executions, first) {
@@ -941,9 +941,9 @@ export function originalExternalShellScope(
       return false;
     const expected = { filesystem: 'full_access', network: 'none' };
     if (
-      object(starter!.input).filesystem !== expected.filesystem ||
-      object(starter!.input).network !== expected.network ||
-      !isDeepStrictEqual(object(job.input).permissions, expected)
+      object(starter!.input).filesystem !== undefined ||
+      object(starter!.input).network !== undefined ||
+      object(job.input).command !== object(starter!.input).command
     )
       return false;
     const leaves = [

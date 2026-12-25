@@ -1,5 +1,8 @@
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ExecutionCoordinator } from '../../execution-runtime/coordinator';
+import type { DenialEvidence } from '../../execution-runtime/diagnosis';
+import { reviewRecovery } from '../../execution-runtime/policy';
 import type { JobDefinition, JobHandle, StopConfirmation, ToolResult } from '../../extensions';
 import { JobStartError } from '../../extensions';
 import { executionArtifactId } from '../../extensions/artifact-id';
@@ -20,7 +23,7 @@ import {
   type RequirementEvaluation,
 } from '../../storage/types';
 import { AuthorizationCheckUnavailableError } from '../authorization-check-feedback';
-import { isPublicAuthorizationDeniedError } from '../interactions';
+import { AuthorizationCheckRejectedError, isPublicAuthorizationDeniedError } from '../interactions';
 import { authorizationDeniedContent, type StandaloneScope } from './contracts';
 import type { UnifiedExecution } from './core';
 import { captureCheckoutIdentity, captureWorktreeObservation } from './worktree-observation';
@@ -129,6 +132,7 @@ export async function performJob(
   let confirmation: StopConfirmation | undefined;
   let cancellation: Promise<void> | undefined;
   let result: ToolResult | undefined;
+  let coordinator: ExecutionCoordinator | undefined;
   const cancel = () => {
     if (!handle || cancellation) return;
     cancellation = definition.cancel(handle).then(
@@ -140,7 +144,7 @@ export async function performJob(
       },
     );
   };
-  const observe = async (terminalOnly = false) => {
+  const observe = async (terminalOnly = false, evidence?: DenialEvidence) => {
     if (!handle) throw new AgentError('child_handle_unavailable');
     for await (const event of definition.observe(handle)) {
       if (observedTerminal) throw new AgentError('job_event_after_terminal');
@@ -175,6 +179,7 @@ export async function performJob(
             details: { actualResult: JSON.parse(JSON.stringify(event.result)) as Json },
           };
       } else if (!terminalOnly) {
+        if (event.type === 'output') evidence?.add(event.stream, event.content);
         const stream = event.type === 'progress' ? 'progress' : event.stream;
         const content =
           event.type === 'progress'
@@ -285,6 +290,7 @@ export async function performJob(
         bindWindowsShellDiagnostic(
           {
             sessionId: scope.command.sessionId,
+            rootWorkCommandId: scope.command.rootWorkCommandId,
             executionId,
             signal: scope.signal,
             dispatchAuthorization,
@@ -339,7 +345,48 @@ export async function performJob(
     shellDiagnostic?.mark('storeRunning');
     scope.signal.addEventListener('abort', cancel, { once: true });
     if (scope.signal.aborted) cancel();
-    await observe();
+    if (isBuiltinShellJob && !input.resumedChild && dispatchAuthorization) {
+      const authorization = dispatchAuthorization;
+      coordinator = new ExecutionCoordinator();
+      await coordinator.supervise(handle, {
+        async observe(evidence) {
+          await observe(false, evidence);
+          return result!;
+        },
+        cancelled: () => scope.signal.aborted || !!cancellation || !supervisionEnded,
+        async retire() {
+          await definition.dispose(handle!);
+          handle = undefined;
+        },
+        attach(next) {
+          handle = next;
+          observedTerminal = false;
+          supervisionEnded = false;
+          if (scope.signal.aborted) cancel();
+        },
+        review: (host, proposal, original) =>
+          reviewRecovery(
+            {
+              store: this.options.store,
+              permissions: scope.bindings?.permissions ?? this.options.permissions,
+              signal: scope.signal,
+              owner: scope.owner,
+              rootWorkCommandId: scope.command.rootWorkCommandId,
+              resourcesHeldByAncestor: scope.resourcesHeldByAncestor,
+              checkFreshness: scope.checkFreshness,
+              admit: async () => {
+                await this.requirements(scope, 'dispatch', existing.id);
+                await this.options.dispatchAdmission?.(scope.signal);
+              },
+            },
+            existing,
+            authorization,
+            host,
+            proposal,
+            original,
+          ),
+      });
+    } else await observe();
     if (!supervisionEnded) {
       cancel();
       await cancellation;
@@ -422,7 +469,13 @@ export async function performJob(
             ? { code: error.code, authorizationCheck: error.check }
             : {}),
           ...(!attempted && !input.resumedChild && isPublicAuthorizationDeniedError(error)
-            ? { code: error.code, reason: error.reason }
+            ? {
+                code: error.code,
+                reason: error.reason,
+                ...(error instanceof AuthorizationCheckRejectedError
+                  ? { automaticShellDenial: true }
+                  : {}),
+              }
             : {}),
           stopConfirmation: confirmation
             ? (JSON.parse(JSON.stringify(confirmation)) as Json)
@@ -435,6 +488,7 @@ export async function performJob(
     await cancellation;
   }
   try {
+    if (coordinator && result) result = coordinator.finish(result);
     const worktreeObservation =
       isBuiltinShellJob && observedTerminal
         ? captureWorktreeObservation(scope.bindings?.sources, definition.id, result!)

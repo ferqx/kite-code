@@ -1,13 +1,23 @@
 import { expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { linkSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  linkSync,
+  lstatSync,
+  mkdirSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { temporaryDirectory } from '../../../../../tests/fixtures/test-filesystem';
-import type { JobDefinition } from '../../../src/extensions';
+import { type JobDefinition, JobStartError } from '../../../src/extensions';
 import { createShellCommandPolicy } from '../../../src/permissions/shell-command-policy';
-import { windowsReadPair } from '../../../src/permissions/windows-read-pair';
+import { windowsReadSequence } from '../../../src/permissions/windows-read-pair';
 import {
   createReadPlanner,
+  windowsQuery,
+  windowsReadSteps,
   workspaceShellRead,
 } from '../../../src/permissions/workspace-shell-read';
 
@@ -39,8 +49,8 @@ test.skipIf(process.platform !== 'win32')(
         'git log -5 --oneline',
       ];
       for (const query of queries) expect((await read(query))?.git).toEqual(git);
-      expect(await read(queries.join(' && '))).toBeUndefined();
-      expect(await read('git.exe status; pwd')).toBeUndefined();
+      expect((await read(queries.join(' && ')))?.steps).toHaveLength(3);
+      expect((await read('git.exe status; pwd'))?.steps).toHaveLength(2);
       expect(await read('git status || git branch')).toBeUndefined();
       expect(await read('git status | head -1')).toBeUndefined();
       expect(await read('pwd && pwd')).toBeDefined();
@@ -67,14 +77,14 @@ test.skipIf(process.platform !== 'win32')(
         const pair = await read(
           'git status --short ' + op + ' rg -n "windows-setup|native_build" scripts',
         );
-        expect(pair?.pair?.operator).toBe(op);
-        expect(pair?.pair?.status).toContain('git.exe');
-        expect(pair?.pair?.search).toContain('rg.exe');
+        expect(pair?.steps?.[1]?.operator).toBe(op);
+        expect(pair?.steps?.[0]?.command).toContain('git.exe');
+        expect(pair?.steps?.[1]?.command).toContain('rg.exe');
       }
       for (const command of [
         'git status; rg -n needle ../outside',
         'git status; rg --pre=echo needle scripts',
-        'git status; rg needle scripts; pwd',
+        'git status; rg needle scripts; git add .',
         'git status; rg needle scripts > log',
         'git status; rg "$(pwd)" scripts',
         'git reset --hard; rg needle scripts',
@@ -154,6 +164,31 @@ git status --short --branch && printf '\n--- worktrees ---\n' && git worktree li
           env: { PATH: '/usr/bin:/bin', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
         });
       expect(run(verified!)).toBe(run(report));
+      const read = createReadPlanner(ctx);
+      const discard = async (src: string) =>
+        read(src, await policy.classify(src), root, {
+          filesystem: 'workspace_write',
+          network: 'none',
+        });
+      for (const src of [
+        'cat a.txt >/dev/null',
+        'git -C . status --short 1> /dev/null',
+        'git clean -nd -- a.txt >/dev/null',
+      ]) {
+        const planned = await discard(src);
+        expect(planned?.command, src).toEndWith(' >/dev/null');
+        expect(run(planned!.command)).toBe('');
+      }
+      for (const src of [
+        'cat a.txt 2>/dev/null',
+        'cat .env >/dev/null',
+        'cat link >/dev/null',
+        'cat a.txt >/dev/null > b.txt',
+        'cat a.txt >/dev/null; rm b.txt',
+        'rm a.txt >/dev/null',
+        'git clean -fd -- a.txt >/dev/null',
+      ])
+        expect(await discard(src), src).toBeUndefined();
       expect(run((await plan("echo '第一行'\n\ncat a.txt | head -1"))!)).toBe('第一行\nmarker\n');
       const command = await plan("pwd && cat 'a b.txt' | head -1; grep absent a.txt || cat b.txt");
       expect(
@@ -255,7 +290,13 @@ test.skipIf(process.platform !== 'darwin')(
       symlinkSync(join(root, 'sample.zip'), join(root, 'local-link.zip'));
       linkSync(join(tmp, 'outside.zip'), join(root, 'hardlink.zip'));
 
-      const ctx = { root, cwd: root, shell, protectedPaths: [join(root, 'private.txt')] };
+      const ctx = {
+        root,
+        cwd: root,
+        shell,
+        runtime: process.execPath,
+        protectedPaths: [join(root, 'private.txt')],
+      };
       const policy = await createShellCommandPolicy({ cwd: root, shellExecutable: shell });
       const plan = async (cmd: string) =>
         workspaceShellRead(ctx, (await policy.classify(cmd)).readExpression);
@@ -272,6 +313,22 @@ test.skipIf(process.platform !== 'darwin')(
           encoding: 'utf8',
           env: { PATH: root, PERL5OPT: '-Mnot_a_real_perl_module', UNZIPOPT: '-t' },
         });
+      if (process.platform === 'darwin') {
+        const file = join(root, 'package.json');
+        writeFileSync(file, '{"name":"kite","private":true}');
+        const query =
+          'node -e "const p=require(\'./package.json\'); console.log(JSON.stringify({name:p.name}))"';
+        const compiled = await plan(query);
+        expect(run(compiled!)).toBe('{"name":"kite"}\n');
+        expect(await plan(query.replace('package', '../package'))).toBeUndefined();
+        expect(await plan(query.replace('package', '.env'))).toBeUndefined();
+        expect(await plan(query.replace('console', 'process.exit();console'))).toBeUndefined();
+        linkSync(file, join(root, 'linked.json'));
+        expect(await plan(query)).toBeUndefined();
+        rmSync(file);
+        symlinkSync(join(root, 'linked.json'), file);
+        expect(() => run(compiled!)).toThrow();
+      }
       expect(run(hash!)).toContain('text with spaces.txt');
       expect(run(listing!)).toContain('item.txt');
       expect(() => realpathSync(join(root, 'item.txt'))).toThrow();
@@ -341,6 +398,8 @@ test.skipIf(process.platform !== 'win32')(
 
 test('verified read pair orders output, short-circuits and stops on cancellation or missing dispatch', async () => {
   async function run(operator: ';' | '&&', code: number, mode = 'normal') {
+    const file = realpathSync.native(import.meta.path);
+    const stat = lstatSync(file, { bigint: true });
     const trace: string[] = [];
     const controller = new AbortController();
     const bindings = new Map();
@@ -352,11 +411,25 @@ test('verified read pair orders output, short-circuits and stops on cancellation
       async start(_input, ctx) {
         const { command } = bindings.get(ctx.executionId);
         trace.push('start ' + command);
+        if (command === 'json' && mode === 'startup')
+          throw new JobStartError({ reference: command });
         return { reference: command };
       },
       async *observe(handle) {
-        const exitCode = handle.reference === 'status' ? code : 0;
-        yield { type: 'output', stream: 'stdout', content: String(handle.reference) };
+        const exitCode =
+          handle.reference === 'status'
+            ? code
+            : mode === 'startup' && handle.reference === 'json'
+              ? 1
+              : 0;
+        yield {
+          type: 'output',
+          stream: 'stdout',
+          content:
+            handle.reference === 'json'
+              ? '{"name":"kite","private":true}'
+              : String(handle.reference),
+        };
         yield {
           type: 'terminal',
           supervision: 'ended',
@@ -379,9 +452,33 @@ test('verified read pair orders output, short-circuits and stops on cancellation
         if (mode === 'cancel') controller.abort();
       },
     };
-    const adapter = windowsReadPair(
+    const adapter = windowsReadSequence(
       backend,
-      { command: 'pair', pair: { status: 'status', search: 'rg', operator } },
+      {
+        command: 'pair',
+        steps: [
+          { command: 'status', operator: ';', git: true, usesRipgrep: false },
+          { command: 'rg', operator, git: false, usesRipgrep: true },
+          ...(['multi', 'startup'].includes(mode)
+            ? [
+                {
+                  command: 'json',
+                  operator: ';' as const,
+                  git: false,
+                  usesRipgrep: false,
+                  selection: {
+                    path: './package.json',
+                    file,
+                    device: String(stat.dev),
+                    inode: String(stat.ino),
+                    fields: [['name', 'name']],
+                    indent: '0',
+                  },
+                },
+              ]
+            : []),
+        ],
+      },
       bindings,
     );
     const handle = await adapter.start(
@@ -396,6 +493,23 @@ test('verified read pair orders output, short-circuits and stops on cancellation
     expect(bindings.size).toBe(0);
     return trace;
   }
+  expect(await run('&&', 1, 'multi')).toEqual([
+    'start status',
+    'status',
+    'dispose status',
+    'start json',
+    '{"name":"kite"}\n',
+    'succeeded',
+    'dispose json',
+  ]);
+  expect(await run('&&', 1, 'startup')).toEqual([
+    'start status',
+    'status',
+    'dispose status',
+    'start json',
+    'failed',
+    'dispose json',
+  ]);
   const both = [
     'start status',
     'status',
@@ -416,4 +530,66 @@ test('verified read pair orders output, short-circuits and stops on cancellation
     'dispose status',
     'cancelled',
   ]);
+});
+
+test('Windows installed Git and bundled rg receive only the approved literal arguments', () => {
+  const git = 'C:/Program Files/Git/mingw64/bin/git.exe',
+    rg = 'C:/Kite/rg.exe';
+  const status = windowsQuery(['git', 'status', '--short'], git, rg)?.command;
+  expect(status).toStartWith(
+    "& 'C:/Program Files/Git/mingw64/bin/git.exe' '--no-pager' '--no-optional-locks'",
+  );
+  expect(status).toContain("'core.fsmonitor=false'");
+  expect(status).toEndWith("'status' '--short'\nexit $LASTEXITCODE");
+  expect(windowsQuery(['rg', "it's $HOME", 'input.txt'], git, rg, true)?.command).toBe(
+    "& 'C:/Kite/rg.exe' '--no-config' 'it''s $HOME' 'input.txt' > $null\nexit $LASTEXITCODE",
+  );
+  for (const args of [
+    ['git', 'push'],
+    ['git', '-c', 'alias.a=foo'],
+    ['rg', '--pre', 'helper'],
+    ['rg', 'a\u2019b'],
+    ['date', '+%A'],
+    ['bash', 'script.sh'],
+  ])
+    expect(windowsQuery(args, git, rg)).toBeUndefined();
+  expect(windowsQuery(['git', 'status'], undefined, rg)).toBeUndefined();
+  expect(windowsQuery(['rg', 'x'], git, undefined)).toBeUndefined();
+});
+
+test('read-only Windows output preserves the literal Bash subset and exact line endings', () => {
+  const output = (...argv: string[]) => windowsQuery(argv, undefined, undefined)?.command;
+  expect(output('printf', 'literal')).toBe("[Console]::Write('literal')");
+  expect(output('printf', '%s\\t%%\\n', '中文')).toBe("[Console]::Write('中文\t%\n')");
+  expect(output('printf', '%s', "it's $HOME")).toBe("[Console]::Write('it''s $HOME')");
+  expect(output('echo', 'one', 'two')).toBe("[Console]::Write('one two\n')");
+  for (const args of [
+    ['printf', '-v', 'a'],
+    ['printf', '%d', '1'],
+    ['printf', '%s'],
+    ['printf', 'extra', 'value'],
+    ['printf', '\\x41'],
+    ['echo', '-n', 'a'],
+    ['echo', '\u2019'],
+  ])
+    expect(output(...args)).toBeUndefined();
+});
+
+test('Windows list planning binds every read and rejects partial sequences', () => {
+  const a = { argv: ['git', 'status'] },
+    b = { argv: ['rg', 'needle'] };
+  const compile = (argv: readonly string[]) =>
+    argv[0] === 'unknown' ? undefined : { command: argv.join(' ') };
+  const list = { left: a, right: b, operator: '&&' } as const;
+  expect(windowsReadSteps(list, compile)).toEqual([
+    { operator: ';', command: 'git status', git: true, usesRipgrep: false },
+    { operator: '&&', command: 'rg needle', git: false, usesRipgrep: true },
+  ]);
+  for (const operator of ['|', '||'] as const)
+    expect(windowsReadSteps({ ...list, operator }, compile)).toBeUndefined();
+  expect(windowsReadSteps({ ...list, right: { argv: ['unknown'] } }, compile)).toBeUndefined();
+  let tree: Parameters<typeof windowsReadSteps>[0] = list;
+  for (let i = 2; i < 16; i++) tree = { left: tree, right: b, operator: ';' };
+  expect(windowsReadSteps(tree, compile)).toHaveLength(16);
+  expect(windowsReadSteps({ operator: ';', left: tree, right: b }, compile)).toBeUndefined();
 });

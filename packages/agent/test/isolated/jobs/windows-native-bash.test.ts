@@ -1,8 +1,11 @@
 import { expect, spyOn, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import {
+  privateDirectory,
+  temporaryDirectory,
+} from '../../../../../tests/fixtures/test-filesystem';
 import {
   type JobContext,
   type JobEvent,
@@ -13,7 +16,10 @@ import {
   captureInstalledWindowsGitBashRuntime,
   discoverInstalledWindowsGitBash,
 } from '../../../src/jobs/windows-git-bash';
-import { createWindowsShellJob } from '../../../src/jobs/windows-shell';
+import {
+  createWindowsShellJob,
+  requireUnelevatedWindowsUser,
+} from '../../../src/jobs/windows-shell';
 import { createPermissionPolicy } from '../../../src/permissions';
 import { createShellConfiguration } from '../../../src/permissions/shell';
 
@@ -90,16 +96,16 @@ async function cancelExplicitWorkdirRecheck(
 test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
   'original Git Bash uses the accepted user scope, reports its real install, and reaps the owned Job on stop',
   async () => {
-    const root = mkdtempSync(join(tmpdir(), 'kite-original-bash-'));
+    const root = temporaryDirectory('kite-original-bash-');
     const cwd = join(root, 'workspace'),
       control = join(root, 'control'),
       stateRoot = join(root, 'state');
-    for (const dir of [cwd, control, stateRoot]) mkdirSync(dir);
+    for (const dir of [cwd, control, stateRoot]) privateDirectory(dir);
     const { shell } = discoverInstalledWindowsGitBash();
     const installed = await captureInstalledWindowsGitBashRuntime(shell);
     const supervisorPath = resolve(
       import.meta.dir,
-      '../../../../../native/windows-sandbox-runner/target/release/kite-windows-runner.exe',
+      '../../../dist/platform/process/windows-shell/kite-windows-runner.exe',
     );
     const opts = {
       kind: 'native-git-bash' as const,
@@ -205,12 +211,41 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
         opened.mockRestore();
       }
     })();
+    // Hosted Windows runners may have an elevated token. Test the installation
+    // independently and require the actual Job owner to refuse that token.
+    const probe = Bun.spawnSync(
+      [
+        shell,
+        '--noprofile',
+        '--norc',
+        '-c',
+        'set -eo pipefail; test -s /etc/profile; /usr/bin/cygpath -w /usr/bin/bash.exe; /usr/bin/printf kite | /usr/bin/tr a-z A-Z; git --version',
+      ],
+      { cwd, env: opts.env },
+    );
+    expect(probe.exitCode, probe.stderr.toString()).toBe(0);
+    expect(probe.stdout.toString().toLowerCase()).toContain(shell.toLowerCase());
+    expect(probe.stdout.toString()).toContain('KITEgit version ');
+    try {
+      requireUnelevatedWindowsUser();
+    } catch (error) {
+      if (process.env.KITE_TEST_STANDARD_USER === '1') throw error;
+      expect(error).toMatchObject({ message: 'windows_native_shell_elevated' });
+      await expect(
+        native.start({ command: 'printf forbidden > elevated.txt' }, context('elevated')),
+      ).rejects.toThrow('windows_native_shell_elevated');
+      expect(existsSync(join(cwd, 'elevated.txt'))).toBeFalse();
+      expect(existsSync(join(stateRoot, 'runtime'))).toBeFalse();
+      expect(readdirSync(control)).toEqual([]);
+      console.log('Verified installed Bash and refusal of elevated launch');
+      return;
+    }
     const dispatchReads = spyOn(fs, 'open');
     const first = await native
       .start(
         {
           command:
-            "printf 'owned' > ../approved.txt; /usr/bin/cygpath -w /usr/bin/bash.exe; git --version",
+            'set -eo pipefail; test -s /etc/profile; /usr/bin/printf OWNED | /usr/bin/tr A-Z a-z > ../approved.txt; /usr/bin/cygpath -w /usr/bin/bash.exe; git --version',
         },
         context('approved'),
       )

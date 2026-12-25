@@ -319,13 +319,18 @@ export function withFullAccessFiles(options: {
       request.kind !== 'tool' ||
       request.definitionId !== 'files.read' ||
       request.definitionVersion !== '5' ||
-      decision.check?.requireApproval === true ||
-      (decision.approval !== undefined && !decision.check)
+      decision.check !== undefined
     )
       return null;
     const leaves = [...dispatchScopeLeaves(decision.snapshot, 'file_dispatch_scope_unavailable')];
     if (
-      !leaves.some((leaf) => leaf.namespace === 'builtin.permissions' && leaf.data.mode === 'auto')
+      !leaves.length ||
+      !leaves.every(
+        (leaf) =>
+          leaf.namespace === 'builtin.permissions' &&
+          leaf.data.mode === 'auto' &&
+          leaf.data.workspaceTrust === true,
+      )
     )
       return null;
     const initial = await readScope.describeRequest(request);
@@ -496,7 +501,7 @@ export function withFullAccessFiles(options: {
           ? tool
           : {
               ...tool,
-              description: `${tool.description} Ordinary external absolute file targets use the current permission mode: Full allows, Auto reviews, Request Approval asks the user. External read results include an edit baseline when the target supports native safe mutation; other readable external targets retain read-only results. Protected resources and inherited restrictions still apply. External files are outside workspace checkpoints.`,
+              description: `${tool.description} Ordinary external absolute file targets use the current permission mode: Full allows, Auto and Request Approval require user authorization. External read results include an edit baseline when the target supports native safe mutation; other readable external targets retain read-only results. Protected resources and inherited restrictions still apply. External files are outside workspace checkpoints.`,
               inputSchema: {
                 ...tool.inputSchema,
                 properties: {

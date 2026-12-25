@@ -1,5 +1,4 @@
 import { expect, test } from 'bun:test';
-import { createHash } from 'node:crypto';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,10 +14,6 @@ import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { ModelAccessError, type ModelAdapter, type ModelRequest } from '@kite-ai/ai';
 import { createCompatibleModelBinding, createSdkModelAdapter } from '@kite-ai/ai/sdk';
 import type { Transport } from '@modelcontextprotocol/client';
-import {
-  effectiveModelInputCapacity,
-  estimateModelContext,
-} from '../../../../packages/agent/src/context-estimate';
 import type { AgentRuntime as RuntimeCore } from '../../../../packages/agent/src/runtime/core';
 
 // Distinct original, valid PNG images; same coordinate selects a different fixture page.
@@ -310,8 +305,7 @@ async function fixture(
         }),
   } as RuntimeOptions['authorizationCheck'];
   let runtime!: ReturnType<typeof createRuntime>;
-  // The real permission policy and context reader create the same auto-check
-  // contract used by the Service, not a mock review-request projection.
+  // Exercise actual policy admission while a legacy host supplies a checker.
   const permissions = createPermissionPolicy({
     readPolicy(request) {
       return {
@@ -417,12 +411,31 @@ async function fixture(
         content: 'Inspect the synthetic test page, then click its approved local target.',
       },
     });
+    const pending = async () =>
+      (await runtime.listInteractions({ ...scope, state: 'pending' })).interactions[0];
+    const end = Date.now() + 5000;
+    let card = await pending();
+    while (!card && Date.now() < end) {
+      await Bun.sleep(10);
+      card = await pending();
+    }
+    expect(card).toBeDefined();
+    expect(actualCalls.filter((c) => c.operation === 'click')).toHaveLength(0);
+    expect(JSON.stringify(card!.request)).not.toContain(latestPage);
+    await runtime.answerInteraction({
+      expectedStoreId,
+      subjectId: 'owner',
+      commandId: 'answer',
+      presentationSessionId: card!.presentationSessionId,
+      interactionId: card!.id,
+      expectedRevision: card!.revision,
+      answer:
+        mode === 'deny'
+          ? { kind: 'approval', decision: 'deny' }
+          : { kind: 'approval', decision: 'approve', optionId: 'once' },
+    });
     const settlement = await runtime.waitForCommand('work', { timeoutMs: 10000 });
     const executions = await store.listExecutions('s');
-    const originalReview = await (runtime as RuntimeCore).readOriginalModelInput({
-      ...scope,
-      executionId: reviews[0]!.requestId,
-    });
     const issuing = requests[offset + activeSteps.length - 1]!;
     const originalIssuing = await (runtime as RuntimeCore).readOriginalModelInput({
       ...scope,
@@ -453,7 +466,6 @@ async function fixture(
       actualCalls,
       executions,
       settlement,
-      originalReview,
       originalIssuing,
       issuing,
       latestPage,
@@ -481,12 +493,12 @@ for (const mode of [
   'sdk',
   'sdk-text',
 ] as const)
-  test(`native MCP action review is scoped to actual issuing Model visual input: ${mode}`, async () => {
+  test(`native MCP action waits for the user without transmitting visual input to another model: ${mode}`, async () => {
     const result = await fixture(mode);
     expect(result.settlement.status).toBe('applied');
-    expect(result.reviews).toHaveLength(1);
-    const review = result.reviews[0]!;
-    const images = review.messages.flatMap((m) => m.images ?? []);
+    expect(result.reviews).toHaveLength(0);
+    expect(result.wires).toHaveLength(0);
+    expect(result.fallbackRequests).toHaveLength(0);
     expect(result.actualCalls.filter((c) => c.operation === 'observe')).toHaveLength(
       mode === 'history' ? 12 : mode === 'unseen' ? 1 : 2,
     );
@@ -500,10 +512,6 @@ for (const mode of [
     expect(result.originalIssuing.request.messages.flatMap((m) => m.images ?? [])).toEqual(
       result.issuing.messages.flatMap((m) => m.images ?? []),
     );
-    expect(result.originalReview.request).toEqual(review);
-    expect(result.fallbackRequests).toHaveLength(mode === 'fallback' ? 1 : 0);
-    if (mode === 'fallback')
-      expect(result.fallbackRequests[0]!.messages.flatMap((m) => m.images ?? [])).toEqual([]);
     if (mode === 'unseen')
       expect(
         result.executions.find((e) => (e.input as { operation?: string })?.operation === 'observe')
@@ -513,58 +521,10 @@ for (const mode of [
       expect(
         result.executions.filter((e) => e.definitionId === 'mcp.connection.local'),
       ).toHaveLength(2);
-    expect(result.wires).toHaveLength(mode === 'sdk' || mode === 'sdk-text' ? 1 : 0);
-    if (mode === 'sdk' || mode === 'sdk-text') {
-      const wire = result.wires[0]!;
-      const messages = wire.messages as {
-        content?: string | { type: string; image_url?: { url: string }; text?: string }[];
-      }[];
-      const nativeImages = messages.flatMap((m) =>
-        Array.isArray(m.content)
-          ? m.content.filter((p) => p.type === 'image_url').map((p) => p.image_url?.url)
-          : [],
-      );
-      expect(nativeImages).toEqual(
-        mode === 'sdk' ? [`data:image/png;base64,${result.latestPage}`] : [],
-      );
-      expect(JSON.stringify(wire).split(result.latestPage)).toHaveLength(mode === 'sdk' ? 2 : 1);
-      expect(JSON.stringify(wire)).not.toContain(result.oldPage);
-    }
-    expect(result.originalReview.bodyHash).toMatch(/^[a-f0-9]{64}$/);
     const effect = result.executions.find(
       (e) => e.kind === 'tool' && (e.input as { operation?: string })?.operation === 'click',
     )!;
     expect(effect.authorization?.dispatched).toBe(mode !== 'deny');
-    expect(images.map((x) => x.data)).toEqual(
-      ['vision', 'deny', 'history', 'sdk'].includes(mode) ? [result.latestPage] : [],
-    );
-    const reviewText = review.messages.map((x) => x.content).join('\n');
-    if (mode === 'budget') {
-      const capacity = effectiveModelInputCapacity({ contextWindowTokens: 5600 }, 256)
-        .usableInputTokens!;
-      expect(estimateModelContext(review).estimate.totalInputTokens).toBeLessThanOrEqual(capacity);
-      expect(reviewText).toContain('context budget');
-    }
-    if (mode === 'text' || mode === 'fallback' || mode === 'sdk-text')
-      expect(reviewText).toContain('no image was sent');
-    if (mode === 'reconnect') expect(reviewText).toContain('connection generation');
-    if (mode === 'stale') expect(reviewText).toContain('No single current visual observation');
-    if (mode === 'foreign-source' || mode === 'foreign-session')
-      expect(reviewText).toContain('No directly related observation');
-    if (['vision', 'deny', 'history', 'sdk'].includes(mode)) {
-      expect(result.visualSource?.sessionId).toBe(effect.sessionId);
-      expect(result.visualSource?.runId).toBe(effect.runId);
-      expect(result.visualSource?.originStoreId).toBe(effect.originStoreId);
-      expect(result.visualRef?.scope).toEqual({ kind: 'execution', id: result.visualSourceId! });
-      expect(result.visualArtifact?.hash).toBe(
-        createHash('sha256').update(Buffer.from(result.latestPage, 'base64')).digest('hex'),
-      );
-      expect(reviewText).toContain(result.visualSourceId!);
-      expect(reviewText).toContain('1 × 1');
-    }
-    expect(review.messages.map((x) => x.content).join('\n')).not.toContain(pageA);
-    expect(review.messages.map((x) => x.content).join('\n')).not.toContain(pageB);
-    expect(review.messages.map((x) => x.content).join('\n')).toContain(
-      'Inspect the synthetic test page',
-    );
+    expect(effect.authorization?.check).toBeUndefined();
+    expect(effect.authorization?.human).toBeDefined();
   }, 15000);

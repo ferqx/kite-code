@@ -138,8 +138,8 @@ test('Mac Request Approval ranges belong only to supported attached Tool; Auto a
   expect(await f.job!.grantOffers!(f.jobRequest, 'accept_edits')).toEqual([]);
   const detached = { ...f.parentRequest, input: { ...f.baseInput, cancellation: 'detached' } };
   expect(await f.tool!.grantOffers!(detached, 'accept_edits')).toEqual([]);
-  expect(await f.tool!.grantOffers!(detached, 'auto')).toHaveLength(1);
-  expect(await f.job!.grantOffers!(f.jobRequest, 'auto')).toHaveLength(1);
+  expect(await f.tool!.grantOffers!(detached, 'auto')).toHaveLength(0);
+  expect(await f.job!.grantOffers!(f.jobRequest, 'auto')).toHaveLength(0);
   expect(setup('windows_original_git_bash_current_user_job').tool!.authorizeChild).toBeUndefined();
   expect(setup('windows_unelevated_powershell_job').tool!.authorizeChild).toBeUndefined();
 });

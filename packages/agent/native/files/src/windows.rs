@@ -30,6 +30,11 @@ use windows_sys::Win32::Storage::FileSystem::*;
 use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
+// READ_CONTROL | SYNCHRONIZE | FILE_READ_ATTRIBUTES | FILE_TRAVERSE | FILE_LIST_DIRECTORY.
+// Keep the same traversal handle for pre-existing and newly created parents.
+// DELETE is needed only on the temporary leaf that will be renamed.
+const DIRECTORY_ACCESS: u32 = 0x1200a1;
+
 // A failed close never reconstructs or retries a HANDLE. Its complete owner is retained.
 static RETAINED: Mutex<Vec<Owner>> = Mutex::new(Vec::new());
 static UNRELEASED: Mutex<Vec<usize>> = Mutex::new(Vec::new());
@@ -69,6 +74,9 @@ fn nt_status(status: i32) -> Result<()> {
     }
 }
 fn equal(a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
     let a: Vec<u16> = a.encode_utf16().collect();
     let b: Vec<u16> = b.encode_utf16().collect();
     unsafe {
@@ -233,21 +241,49 @@ fn facts(handle: HANDLE) -> Result<FileStat> {
         .into(),
     })
 }
-fn final_path(handle: HANDLE) -> Result<String> {
-    let mut bytes = vec![0u16; 32768];
-    let length =
-        unsafe { GetFinalPathNameByHandleW(handle, bytes.as_mut_ptr(), bytes.len() as u32, 0) };
-    if length == 0 || length as usize >= bytes.len() {
+fn with_final_path<T>(handle: HANDLE, inspect: impl FnOnce(&[u16]) -> Result<T>) -> Result<T> {
+    // Most paths fit in a small stack buffer. Always query the original
+    // handle, including the retry for a long canonical path.
+    let mut short = [0u16; 512];
+    let mut length =
+        unsafe { GetFinalPathNameByHandleW(handle, short.as_mut_ptr(), short.len() as u32, 0) }
+            as usize;
+    if length == 0 {
         return Err(os_error());
     }
-    let path =
-        String::from_utf16(&bytes[..length as usize]).map_err(|_| fail("file_path_invalid"))?;
-    let path = path
-        .strip_prefix("\\\\?\\")
-        .ok_or_else(|| fail("file_path_invalid"))?
-        .to_owned();
+    let mut long;
+    let bytes = if length < short.len() {
+        &short[..length]
+    } else {
+        if length > 32768 {
+            return Err(fail("file_path_invalid"));
+        }
+        long = vec![0u16; length];
+        length =
+            unsafe { GetFinalPathNameByHandleW(handle, long.as_mut_ptr(), long.len() as u32, 0) }
+                as usize;
+        if length == 0 {
+            return Err(os_error());
+        }
+        if length >= long.len() {
+            return Err(fail("file_changed"));
+        }
+        &long[..length]
+    };
+    let path = bytes
+        .strip_prefix(&[92, 92, 63, 92]) // Win32 extended path prefix
+        .ok_or_else(|| fail("file_path_invalid"))?;
+    inspect(path)
+}
+
+fn decode_path(bytes: &[u16]) -> Result<String> {
+    let path = String::from_utf16(bytes).map_err(|_| fail("file_path_invalid"))?;
     absolute(&path)?;
     Ok(path)
+}
+
+fn final_path(handle: HANDLE) -> Result<String> {
+    with_final_path(handle, decode_path)
 }
 
 enum Object {
@@ -340,7 +376,7 @@ impl Owner {
             let dir = Dir::from_std_file(native_open(
                 null_mut(),
                 &format!("\\??\\{drive}"),
-                0x1200a1,
+                DIRECTORY_ACCESS,
                 Some(true),
                 null_mut(),
                 false,
@@ -357,7 +393,7 @@ impl Owner {
                 let dir = Dir::from_std_file(native_open(
                     parent.object.raw(),
                     name,
-                    0x1200a1,
+                    DIRECTORY_ACCESS,
                     Some(true),
                     null_mut(),
                     false,
@@ -438,6 +474,14 @@ impl Owner {
         result
     }
     fn add(&mut self, object: Object, path: String, temporary: bool) -> Result<u32> {
+        Ok(self.register(object, path, temporary)?.0)
+    }
+    fn register(
+        &mut self,
+        object: Object,
+        path: String,
+        temporary: bool,
+    ) -> Result<(u32, FileStat)> {
         self.serial = self
             .serial
             .checked_add(1)
@@ -462,26 +506,31 @@ impl Owner {
         let entry = self.entries.get_mut(&id).unwrap();
         entry.path = actual;
         entry.identity = stat.identity();
-        Ok(id)
+        Ok((id, stat))
     }
     fn verify(&mut self, id: u32) -> Result<FileStat> {
-        let entry = self.entry(id)?;
-        let (handle, path, identity) = (
-            entry.object.raw(),
-            entry.path.clone(),
-            entry.identity.clone(),
-        );
+        let handle = self.entry(id)?.object.raw();
         let stat = self.facts(handle)?;
-        if stat.identity() != identity || !equal(&final_path(handle)?, &path) {
+        let entry = self.entry(id)?;
+        // Re-query the original handle every time. An exact UTF-16 match
+        // already equals the validated path; case changes take the full path.
+        if stat.identity() != entry.identity
+            || !with_final_path(handle, |path| {
+                if entry.path.encode_utf16().eq(path.iter().copied()) {
+                    return Ok(true);
+                }
+                Ok(equal(&decode_path(path)?, &entry.path))
+            })?
+        {
             return Err(fail("file_root_changed"));
         }
         Ok(stat)
     }
     pub fn verify_root(&mut self) -> Result<()> {
-        let ids: Vec<_> = self.ancestors.iter().copied().chain([self.root]).collect();
-        for id in ids {
-            self.verify(id)?;
+        for i in 0..self.ancestors.len() {
+            self.verify(self.ancestors[i])?;
         }
+        self.verify(self.root)?;
         Ok(())
     }
     pub fn stat(&mut self, id: u32) -> Result<FileStat> {
@@ -548,7 +597,7 @@ impl Owner {
             "directory" => Object::Directory(ManuallyDrop::new(Dir::from_std_file(native_open(
                 entry.object.raw(),
                 &name,
-                0x1200a1,
+                DIRECTORY_ACCESS,
                 Some(true),
                 null_mut(),
                 false,
@@ -586,7 +635,11 @@ impl Owner {
                 let result = native_open(
                     entry.object.raw(),
                     &name,
-                    0x13019f,
+                    if kind == "create-directory" {
+                        DIRECTORY_ACCESS
+                    } else {
+                        0x13019f
+                    },
                     Some(kind == "create-directory"),
                     descriptor,
                     true,
@@ -611,12 +664,145 @@ impl Owner {
             }
             _ => return Err(fail("file_io_invalid")),
         };
-        let id = self.add(object, path, false)?;
-        if (kind == "directory") != (self.stat(id)?.kind == "directory") {
+        // Registration already obtained the kind from this exact handle
+        // and verified its final path. Later operations still revalidate it.
+        let (id, stat) = self.register(object, path, false)?;
+        if (kind == "directory") != (stat.kind == "directory") {
             return Err(fail("file_not_regular"));
         }
         Ok(id)
     }
+    // One synchronous observation with no JS callbacks. No directory in
+    // the chain can be renamed or deleted while these handles are held.
+    fn project_chain(&mut self, directories: &[u32]) -> Result<Vec<String>> {
+        self.verify_root()?;
+        let mut changes = Vec::with_capacity(directories.len() + 1);
+        let mut previous = None;
+        for id in std::iter::once(self.root).chain(directories.iter().copied()) {
+            let stat = self.verify(id)?;
+            let entry = self.entry(id)?;
+            entry.object.dir()?;
+            if stat.owner != self.sid {
+                return Err(fail("file_owner_invalid"));
+            }
+            if let Some(parent) = previous {
+                let (prefix, _) = entry
+                    .path
+                    .rsplit_once('\\')
+                    .ok_or_else(|| fail("file_path_invalid"))?;
+                if !equal(prefix, self.entry(parent)?.path.trim_end_matches('\\')) {
+                    return Err(fail("file_path_invalid"));
+                }
+            }
+            previous = Some(id);
+            changes.push(stat.ctime_ns);
+        }
+        Ok(changes)
+    }
+
+    pub fn read_project_siblings(
+        &mut self,
+        directories: &[u32],
+        names: &[String],
+        mut remaining: usize,
+        stamps: Option<&[String]>,
+    ) -> Result<Vec<crate::ProjectLeaf>> {
+        if !self.protect_reads
+            || directories.is_empty()
+            || directories.len() > 33
+            || names.is_empty()
+            || names.len() > 32
+            || remaining > 128 * 1024 * 1024
+        {
+            return Err(fail("file_limit_invalid"));
+        }
+        let before = self.project_chain(directories)?;
+        let parent = *directories.last().unwrap();
+        let start = remaining;
+        let mut batch = Vec::with_capacity(names.len());
+        for name in names {
+            component(name)?;
+            let dir = self.entry(parent)?;
+            let path = child(&dir.path, name);
+            if self.protected(&path) {
+                return Err(fail("file_path_protected"));
+            }
+            let opened = native_open(
+                dir.object.raw(),
+                name,
+                0x120089,
+                Some(false),
+                null_mut(),
+                false,
+            );
+            if opened
+                .as_ref()
+                .is_err_and(|e| e.reason == "file_close_unknown")
+            {
+                self.uncertain = true;
+            }
+            let file = Object::File(ManuallyDrop::new(File::from_std(opened?)));
+            let (id, stat) = self.register(file, path, false)?;
+            let expected = stamps.and_then(|values| values.get(batch.len()));
+            let result = self.read_project_leaf(id, stat, remaining, expected);
+            self.close_id(id)?;
+            let leaf = result?;
+            remaining -= leaf.length as usize;
+            batch.push(leaf);
+            if start - remaining >= 1024 * 1024 {
+                break;
+            }
+        }
+        if self.project_chain(directories)? != before {
+            return Err(fail("file_changed"));
+        }
+        Ok(batch)
+    }
+
+    fn read_project_leaf(
+        &mut self,
+        id: u32,
+        stat: FileStat,
+        remaining: usize,
+        expected: Option<&String>,
+    ) -> Result<crate::ProjectLeaf> {
+        if stat.kind != "file" || stat.owner != self.sid || stat.nlink != "1" {
+            return Err(fail("file_owner_invalid"));
+        }
+        let len: usize = stat.size.parse().map_err(|_| fail("file_too_large"))?;
+        if len > remaining.min(12 * 1024 * 1024) {
+            return Err(fail("file_too_large"));
+        }
+        let stamp = format!("{}:{}:{}:{}:{}",stat.dev,stat.ino,len,stat.mtime_ns,stat.ctime_ns);
+        let reused = expected == Some(&stamp);
+        let mut data = Vec::new();
+        if !reused {
+            data.resize(len, 0);
+            let mut file = self.entry(id)?.object.file()?;
+            file.read_exact(&mut data).map_err(io_error)?;
+            if file.read(&mut [0]).map_err(io_error)? != 0 {
+                return Err(fail("file_changed"));
+            }
+        }
+        let after = self.verify(id)?;
+        if after.nlink != "1"
+            || after.owner != stat.owner
+            || after.size != stat.size
+            || after.ctime_ns != stat.ctime_ns
+            || after.mtime_ns != stat.mtime_ns
+        {
+            return Err(fail("file_changed"));
+        }
+        Ok(crate::ProjectLeaf {
+            stamp,
+            length: len as u32,
+            reused,
+            bytes: data.into(),
+            device: stat.dev,
+            inode: stat.ino,
+        })
+    }
+
     pub fn read(&mut self, id: u32, bytes: &mut [u8]) -> Result<u32> {
         if bytes.is_empty() || bytes.len() > 65536 {
             return Err(fail("file_io_invalid"));
@@ -1025,12 +1211,68 @@ mod tests {
         let root =
             std::env::temp_dir().join(format!("kite-files-{label}-{}-{nonce}", std::process::id()));
         fs::create_dir(&root).unwrap();
+        // Elevated runners default to the Administrators group. These private
+        // fixtures must satisfy the same principal check as user-owned roots.
+        let owner: Vec<u16> = format!("O:{}\0", current_sid().unwrap())
+            .encode_utf16()
+            .collect();
+        let path: Vec<u16> = root
+            .as_os_str()
+            .to_string_lossy()
+            .encode_utf16()
+            .chain([0])
+            .collect();
+        let mut sd = null_mut();
+        unsafe {
+            check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                owner.as_ptr(),
+                1,
+                &mut sd,
+                null_mut(),
+            ))
+            .unwrap();
+            let changed = check(windows_sys::Win32::Security::SetFileSecurityW(
+                path.as_ptr(),
+                OWNER_SECURITY_INFORMATION,
+                sd,
+            ));
+            free(sd.cast()).unwrap();
+            changed.unwrap();
+        }
         fs::canonicalize(root)
             .unwrap()
             .to_string_lossy()
             .strip_prefix("\\\\?\\")
             .unwrap()
             .into()
+    }
+    #[test]
+    fn long_handle_paths_recheck_the_entire_name() {
+        let root = root("long-handle");
+        let mut owner = Owner::new(root.to_string_lossy().into(), vec![], false).unwrap();
+        let mut id = owner.root();
+        let mut expected = root.to_string_lossy().into_owned();
+        for _ in 0..5 {
+            let name = "a".repeat(106);
+            expected = child(&expected, &name);
+            id = owner
+                .open_at(id, name, "create-directory".into(), true)
+                .unwrap();
+        }
+        assert!(expected.encode_utf16().count() > 512);
+        assert!(equal(
+            &final_path(owner.entry(id).unwrap().object.raw()).unwrap(),
+            &expected
+        ));
+        owner.verify_owner(id).unwrap();
+        let held = owner.entries.get(&id).unwrap().path.clone();
+        owner.entries.get_mut(&id).unwrap().path = held.to_ascii_uppercase();
+        owner.verify_owner(id).unwrap();
+        owner.entries.get_mut(&id).unwrap().path = format!("{held}x");
+        assert_eq!(owner.verify_owner(id).unwrap_err().reason, "file_root_changed");
+        owner.entries.get_mut(&id).unwrap().path = held;
+        owner.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn close_unknown_keeps_parents_and_never_retries_the_uncertain_original() {
@@ -1160,6 +1402,31 @@ mod tests {
         owner.close().unwrap();
         fs::remove_dir_all(root).unwrap();
     }
+    #[test]
+    fn publish_relative_to_freshly_created_parents() {
+        let root = root("create-publish");
+        let mut owner = Owner::new(root.to_string_lossy().into(), vec![], true).unwrap();
+        let mut parent = owner.root();
+        for name in ["first", "second"] {
+            parent = owner
+                .open_at(parent, name.into(), "create-directory".into(), true)
+                .unwrap();
+            owner.verify_owner(parent).unwrap();
+        }
+        let temp = owner.open_at(parent, "stage".into(), "temporary".into(), true).unwrap();
+        owner.write(temp, b"snapshot").unwrap();
+        owner.sync(temp).unwrap();
+        owner.publish_at(parent, "stage".into(), "file.js".into(), true).unwrap();
+        owner.close_handle(temp).unwrap();
+        let leaf = owner.open_at(parent, "file.js".into(), "read".into(), true).unwrap();
+        owner.verify_owner(leaf).unwrap();
+        let mut bytes = [0u8; 8];
+        assert_eq!(owner.read(leaf, &mut bytes).unwrap(), 8);
+        assert_eq!(&bytes, b"snapshot");
+        owner.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn actual_publication_followed_by_failed_confirmation_retains_unknown() {
         let root = root("publish");

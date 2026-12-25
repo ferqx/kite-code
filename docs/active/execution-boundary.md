@@ -11,19 +11,33 @@ projection、release-controlled execution policy 或对应 feature flag 时。
 
 ## 当前 V1.3 边界
 
+macOS [Seatbelt](../../native/process-policy/src/seatbelt.rs)统一生成受限执行规则。Windows [原生程序](../../native/process-sandbox/src/system_image.rs)按授权区分原目录、独立工作目录及解释器执行。授权判断与资源执行分开，审核不得扩大原范围。
+
 新正式/default/CI经八workspace的公共Runtime/Client/Store，旧`ExecutionBoundary`、State/Host writer和carrier不再被调度。原计划保留普通权限、取消/no-replay和实际资源责任，退役旧预算/State证明链；不能从旧实现推导当前新运行前提。
 
-当前 macOS 默认 ProcessService 装配宿主 Shell，保宿主工具链、HOME 和广泛读取；普通 Tool/Job 分别授权。正式 Shell 默认 Workspace 写/无网络，请求明确的外部写或联网后经三策略授权。Job.start 的独立 filesystem/network 范围仅来自最终 markDispatching 接受的根/子 Agent 快照，父子逐维取更窄值；Full 也先执行固定危险拒绝。实际 Profile/coordination 拒读写映射、runtimeAssets/解析资产只读及保护祖先 unlink 拒绝保持；network=none 拒绝 IP/Unix，Workspace+Internet 仍拒 Unix bind/outbound，temp native exec/map 拒绝。未知脚本只在实际批准范围执行，不因失败扩权重放。完整路径和边界归[Jobs owner](../../packages/agent/src/jobs/README.md#默认-macos-宿主-shell)，调用者及审核归[Service owner](../../apps/service/README.md#默认-shell-装配)。
+当前 macOS 默认 ProcessService 装配宿主 Shell，保宿主工具链、HOME 和广泛读取；普通 Tool/Job 分别授权。正式 Shell 默认 Workspace 写/无网络，请求明确的外部写或联网后经三策略授权。首次 Job.start 的独立 filesystem/network 范围仅来自最终 markDispatching 接受的根/子 Agent 快照，父子逐维取更窄值；Full 也先执行固定危险拒绝。实际 Profile/coordination 拒读写映射、runtimeAssets/解析资产只读及保护祖先 unlink 拒绝保持；network=none 拒绝 IP/Unix，Workspace+Internet 仍拒 Unix bind/outbound，temp native exec/map 拒绝。未知脚本只在实际批准范围执行，不因失败扩权重放。完整路径和边界归[Jobs owner](../../packages/agent/src/jobs/README.md#默认-macos-宿主-shell)，调用者及审核归[Service owner](../../apps/service/README.md#默认-shell-装配)。
+
+[普通 Shell Job 准入](../../packages/agent/src/execution/interactions.ts)中，默认 Auto 直接执行已获准的普通操作。命中危险效果或需要额外作用范围时，按[危险 Shell 授权](authorization.md#新运行的宿主授权与危险-shell-审核)处理。审批器不提供工具、业务回复或人工确认入口。拒绝只结束本次调用，[结果投递](../../packages/agent/src/shell-result-presentation.ts)从对应未派发 Job 提取原因和建议，不把审批拒绝误报成用户拒绝或进程失败。
+
+Shell 由[执行运行时](../../packages/agent/src/execution-runtime/README.md#网络与服务)推导网络范围。受管请求仍核对目标和归属，普通进程按已接纳的范围执行。证书错误不触发扩权。
+
+[macOS 运行时恢复](../../packages/agent/src/execution/dispatch/job.ts)在同一活跃 Job 中保留输出游标和取消关系。仅在初次沙箱进程明确失败且监督结束后，按[独立恢复审核](authorization.md#新运行的宿主授权与危险-shell-审核)作一次新的决定。局部补权仍使用 Rust 编译的 Seatbelt，合并锁定自带运行资源和自定义只读资源。原生启动前再次检查自定义限制与本次批准的资源范围。嵌套隔离无法靠局部授权满足时，才允许受监督的当前用户进程。首次派发快照和引用保持原值，另存首次结果、输出分界、审批和第二个进程引用。恢复失败或第二次结果未知均不会再启动。
+
+[运行时](../../packages/agent/src/execution-runtime/README.md)按会话和执行 ID 管理启动及回收。受管预览按实际绑定登记，工作树切换后不能借用别的绑定的端口。普通进程按原身份观察监听，程序输出的 URL、端口数字和历史进程记录均不能授予访问或终止权限。
+
+macOS Auto 在选定执行路径前核实[危险操作](../../packages/agent/src/permissions/shell.ts)。Git 子命令和文件名可能同时形似副本的输入和输出，但私有副本没有仓库元数据，也不能发布删除。真实 Git 变更、复合命令中明确的删除及可识别的内层删除在原工作区沙箱的授权范围内先审后执行。审批失败或拒绝时不派发，副本失败也不会重试到原目录。一般测试和构建仍在离线副本运行。[实际派发测试](../../apps/service/test/isolated/shell-review.test.ts)
+
+macOS Auto 的[字面参数副本](../../packages/agent/src/jobs/project-commit.ts)沿用离线项目 Seatbelt 和进程树停止证明。明确列出的候选名不代表创建请求。原工作区保持隔离，宿主仅在成功后按 Files 不存在基线发布实际新增的单个文件，沿用项目锁、日志恢复和写回配额。分组内的字面参数只用于选择受限副本，不参与只读判定或前缀许可。未匹配时沿用原有授权流程。
 
 默认 guardian 的新独占 launchd resource coalition 覆盖 fork/exec/setsid/orphan 后代；原 pidversion audit-token 信号、原 guardian/内核 count=1、原根退出和准确回收共同证明全树停止。注册撤销本身不作停止证明，失联或不确定保持 unknown。真实输出/终态仍通过原 Job Store 持久化，冷 GET 不重建旧 handle、不重放。Files 保原 scope/read-set 与完整 Terminal/Native outer/inner 资产保护；附件完整读取不授副作用权限，坏身份、来源/控制漂移和 unknown 不能换 ID 绕过。
 
-[内置桌面应用操作](authorization.md#内置桌面应用操作)在原 GUI Job 中由固定程序直接执行，按应用核对派发证据和程序身份。其他桌面图形 Shell 在原 Job 获得对应模式的直接批准后，以当前 macOS 用户身份启动于该用户的 Aqua launchd 域，使用宿主桌面、文件与网络权限。父子进程的原 coalition 和停止证据照常核验。经系统服务独立启动的应用不属于原 Job 的进程树。普通 Seatbelt 路径的文件、网络、临时目录及保护约束不因图形执行而扩大。 [授权契约](authorization.md) · [Jobs owner](../../packages/agent/src/jobs/README.md#默认-macos-宿主-shell)
+[内置桌面应用操作](authorization.md#内置桌面应用操作)在原 GUI Job 中由固定程序直接执行，按应用核对派发证据和程序身份。通用 Shell 不提供 Aqua 启动入口。父子进程的原 coalition 和停止证据照常核验。经系统服务独立启动的应用不属于原 Job 的进程树。普通 Seatbelt 路径的文件、网络、临时目录及保护约束不因图形执行而扩大。 [授权契约](authorization.md) · [Jobs owner](../../packages/agent/src/jobs/README.md#默认-macos-宿主-shell)
 
-默认 Service 仅装配 Windows 和 macOS 的 Shell 后端。
+默认 Service 仅装配 Windows 和 macOS 的 Shell 后端。受管项目与后台开发服务共用[授权契约](authorization.md)，在 Windows 的 AppContainer 或 macOS 的 Seatbelt 中加载只读项目副本。解释器无法直接联网。宿主持有监听器，确认服务就绪后才返回回环地址。同一会话和根任务只可复用仍在运行的精确端口和随机路径前缀。取消时撤销地址，关闭在途请求并核验原实例清理结果。普通脚本放到后台不增加网络权限。
 
 原 Profile Skill verifier 的准确来源投影及历史 native 验证保留为旧机制证据；当前普通 Skill 只有知识读取，不执行验证或补偿代码。普通 Shell 没有该来源例外，显式 POSIX 与固定 confined 工厂分别保各自合同。
 
-Windows 的普通 Shell Job 支持受限 Git Bash、Windows PowerShell 5.1 和已核实的本机 PowerShell 7。权限及令牌范围见 [Windows active](windows-shell-sandbox.md)。各平台运行、资源指标及正式发行资格分别核验。
+Windows 的普通 Shell Job 使用原装 Git Bash、Windows PowerShell 5.1 和已核实的本机 PowerShell 7。原装 Bash 按当前非提升用户的文件和网络能力派发。可信 Auto 对普通调用直接放行，危险调用审核一次。只读 Git 和 rg 可由受限任务按固定参数启动。显式数据目录可由离线容器通过按需视图提供。权限及令牌范围见 [Windows active](windows-shell-sandbox.md)。各平台运行、资源指标及正式发行资格分别核验。
 
 [执行边界作业](../../.github/workflows/execution-boundary-conformance.yml)在各支持主机执行负例并归档日志；[平台作业](../../.github/workflows/platform-capability-probe.yml)对源码树外运行的候选归档诊断，手动触发额外执行 formal 核验。发布候选在每次运行中保留完整 formal 门禁。当前宿主开放范围由上述实现和运行证据界定；下文保历史投影、威胁模型及仍适用的安全约束，未知/未完成范围继续拒绝。
 
@@ -405,3 +419,47 @@ TUI 的 `/permissions` 只用于选择 interaction mode，不显示或授予 pro
 事件入口重新验证 Full-qualified sandbox；失败时不改变 Runtime authorization 或 interaction mode。
 > 路径同步：执行边界引用当前无版本命名的 runtime state/store 文件；格式版本继续作为数据 metadata。
 > Capability boundary synchronization: sandbox recovery now imports capability digest helpers through the Builtin capability subpath rather than the root barrel.
+
+## 受管脚本的执行边界
+
+[受管任务](../../packages/agent/src/jobs/static-preview.ts)按授权快照核对运行时和目标。Windows 常驻 HTTP 处理器与单次脚本均由独立 Rust 入口在 AppContainer 内启动。宿主保留监听套接字和文件句柄，解释器不能通过管道申请新能力。单次脚本必须有停止证明方可发布结果。服务停止和入口重载等待原进程结束。没有确认清理时保留未知状态，不改用普通 Shell。开发任务的成功不构成完整生产平台资格。
+
+开发服务的热更新复用原回环监听器，限定来源、随机路径及协议。Vite 和 Pages 另外核对服务令牌。浏览器不能通过该通道向脚本发送命令。宿主按原有 Files 范围复核源码，停止时撤销连接和更新队列。小批量变更只作用于本 Job 的来宾内存，不写入宿主项目或其他任务的依赖副本。
+
+macOS Seatbelt 将脚本副本明确列为只读根，包括创建和删除。Next.js 原生开发处理器单独允许一次性 .next 子目录缓存，原生编译器只能来自快照中核对过的包。默认配置的 webpack 开发包使用独立的随机基路径，浏览器开发脚本允许 eval，其他入口不修改脚本策略。
+
+Windows Files 使用相同的目录遍历权限打开和创建父目录，保留原句柄、禁止删除共享及私有 DACL。创建后仍相对原父句柄发布，失败时不改用绝对路径或自动重试。Windows Server 2022 和 2025 均执行此检查。
+
+Windows 项目依赖的同目录批读仅对开启读取保护的 Files 实例可用。批内不回调 JavaScript，原目录链保持禁止删除共享。批次两端复核卷根、工作区及每级目录的身份和路径，对工作区及子目录另核对原所有者和变化时间。文件仍逐个从父句柄打开和验证，未通过全批检查不能交给来宾。捕获中断或关闭状态不确定时不换路径重试。
+
+只读依赖的索引和原始捕获保存在宿主内存。已经物化的普通依赖可在受限临时目录中短时独占复用，必须重新验证当前授权和完整内容，不保留任何原进程授权。复用键包含工作区身份、会话、当前授权叶子和有效范围、显式授权、保护路径、入口、执行器及编译模式。每次在 Rust 复核依赖目录，索引缺失或变化时重新列举。无论索引是否命中都严格打开所选原文件，检查文件身份、长度、修改和变化时间、所有者、链接数和最终路径。命中后再校验保留字节摘要；原生扩展必须重读。摘要不匹配、结果不确定或取消均停止。进程只留最近一次完整捕获的普通依赖，90 秒无新捕获即失效，调用方得到独立缓冲区。没有持久化可写目录、跨任务授权或解释器复用。
+
+虚拟文件路径不增加权限。宿主只将受限捕获的普通依赖打包，每次从当前已验证字节重算内容标识并检查包摘要，来宾只读打开独立磁盘 ZIP，源码单独位于内存层。物理路径仍受 OS 强制隔离。仅已核验运行时的纯脚本和无原生扩展的 Pages 渲染器可选择此路径。原生模块、代理脚本、Vite 和 App Router 保持原受限实现。失败不会自动在另一实现重跑。
+
+分卷复用只避免重复压缩，不能跳过当前 Files 身份及权限核验。宿主和来宾都核验分卷字节，取消不提交半成品。文件替换或包路径变化后按新的内容重建所需分卷。没有对用户设置目录监听或赋予后台进程访问原工作区的权限。
+
+离线项目的静态文件选择只会缩小已授权的传输集合。图不明确时在首次执行前沿用原受限视图。静态选择不承担安全隔离，来宾启动后缺失模块按原错误返回，不切换执行路径重放。
+
+间接 require 在项目第一次捕获时就保留原授权内的依赖，动态调用不通过重放或扩大范围恢复。原绑定、预算、保护路径及进程级隔离不变。
+
+macOS 和 Windows 的受限物理依赖都使用单槽独占租约，空闲上限 90 秒。前者由 Files 核验临时树并逐项比对，后者由 Rust Runner 固定文件并验证全树摘要。缓存污染中止本次启动，不能在同一业务调用内按失败结果重试。
+
+Windows 单次项目的解释器租约和依赖租约互相独立。只复用一个文件，不能复用旧进程或授权。解释器副本在新隔离目录中由当前执行器完整核验，原件同时重验，审批策略不读取缓存状态。
+
+macOS 默认 Shell 的 guardian 核实宿主已绑定的 Files 伴随组件路径、清单和摘要，通过 [Rust spawn_owned](../../native/process-sandbox/src/mac.rs) 在原 launchd coalition 内启动现有 Seatbelt 命令。保留原 PID、非阻塞输出、取消与确认回收，不能以测试进程组替代 coalition。
+
+[通用进程库](../../native/process-sandbox/README.md)的资源对照夹具提供独立的宿主内部契约。只有调用方已授权的单个执行映像、只读资源和新建工作目录可以进入。执行前按当前范围复核私有副本，子进程沿用原隔离，监听请求尚不受支持，拒绝后不换执行器。该库尚未接管默认 Shell，不能将原生夹具通过视为产品审批或网络验收。
+
+通用进程的断网、禁止监听、受管回环服务是不同约束。若要求绑定阶段就失败，Windows 后端拒绝启动，macOS 通过 Seatbelt 执行。受管回环尚未接入新入口。
+
+通用进程准备与内容复核在每个文件和每个 64 KiB 块之间检查取消。检查未通过时不启动程序。Windows 临时根在创建时指定受保护的用户独占 DACL，租约根和内容重新核验所有者。失败的资源对象需关闭后由新授权重建。
+
+通用执行器使用 stdin、stdout、stderr 三条独立管道。输入最多 8 MiB，输出按调用共用最多 64 MiB 的总预算，超出即停。Windows 默认 Shell 复用相同的 Rust 身份派发和三句柄启动原语，仍通过原 Job 流和持久回执提供后台续读、取消及终态，未把直接调用库视为公开工具。
+
+流式输出通过有界队列非阻塞投递，关闭或积压时停止，进程结束后最多等待 2 秒确认管道工作线程。未启动的输入校验失败、复核取消，以及确认结束和完整清理的输出预算错误允许复用原资源。完整性或回收未知仍隔离。macOS Shell 对原路径读写范围和指定代理端口使用共享 Rust 策略，受管服务与代理均核对实际绑定地址。
+
+CONNECT 只接受通过共享 Rust 检查的 ASCII 域名及 443 端口，DNS 后仍复核全部地址，代理凭据不跨 Job。
+
+macOS 代理的 Seatbelt 出站授权限定为 localhost 指定端口的 TCP。端口过滤不提供对端认证，不能由此开放任意来宾监听或其他网络。
+
+Windows 默认 Job 对有界控制台调用复用通用 Rust 启动与回收，按[Windows Shell 执行边界](windows-shell-sandbox.md)约束输入和交付。仅宿主授权的 Auto Job 可进入，原请求、根、操作数与映像均进入派发摘要。普通受限令牌的网络提示不作为解除确认的证据。

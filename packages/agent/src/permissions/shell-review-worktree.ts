@@ -21,7 +21,9 @@ export function shellReviewDirectory(
     if (powerShell && workdir !== undefined && requested.startsWith('\\\\'))
       throw new AgentError('shell_workdir_unavailable');
     const path = workdir === undefined ? cwd : await realpath(requested);
-    const stat = await lstat(path);
+    // The Files dispatcher checks the original directory using bigint stats.
+    // An NTFS file index can exceed the exact integer range of a JS number.
+    const stat = await lstat(path, { bigint: true });
     if (!stat.isDirectory()) throw new AgentError('shell_workdir_unavailable');
     const identity = { dev: String(stat.dev), ino: String(stat.ino) };
     let reviewWorktree:

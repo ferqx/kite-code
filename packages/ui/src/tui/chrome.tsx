@@ -232,8 +232,8 @@ export function TuiFooter({
   const { stdout } = useStdout();
   const permission = facts.permissionMode
     ? (language === 'zh-CN'
-        ? { accept_edits: '请求批准', auto: '自动审核', full: '完全访问' }
-        : { accept_edits: 'Request approval', auto: 'Automatic check', full: 'Full access' })[
+        ? { accept_edits: '请求批准', auto: '自动执行', full: '完全访问' }
+        : { accept_edits: 'Request approval', auto: 'Auto-execute', full: 'Full access' })[
         facts.permissionMode
       ]
     : undefined;

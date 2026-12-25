@@ -1,5 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { Socket } from 'node:net';
@@ -24,6 +25,252 @@ import {
 import { registerPermissionsTests } from './shell-configuration.permissions.cases';
 
 registerPermissionsTests();
+
+nativeTest(
+  'Auto creates and publishes a real scratch PPTX without an approval model',
+  async () => {
+    const dist = join(import.meta.dir, '../../../../packages/agent/dist');
+    const helper = join(dist, 'tools/documents/kite-documents.js');
+    const bin = join(dist, 'platform/process/tools');
+    const publish = `"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" publish --input 'draft.pptx' --out '年度报告.pptx'`;
+    const f = await fixture({
+      mode: 'auto',
+      persistentPermissions: true,
+      hostBoundary: true,
+      review: 'reject',
+      office: { helper, bin },
+      commands: [
+        `export OFFICECLI_NO_AUTO_RESIDENT=1
+FILE="$KITE_SCRATCH_DIR/draft.pptx"
+officecli create "$FILE" || exit $?
+python3 - <<'PYTHON' || exit $?
+import json
+with open("ops.json", "w") as output:
+    json.dump([{"command":"add","parent":"/","type":"slide","props":{"layout":"blank"}}], output)
+PYTHON
+officecli batch "$FILE" --input ops.json --json || exit $?
+officecli batch "$FILE" --json <<'JSON'
+[{"command":"add","parent":"/slide[1]","type":"shape","props":{"text":"2026 年度报告","x":"2cm","y":"6cm","width":"28cm","height":"3cm","size":"44"}}]
+JSON`,
+        'officecli validate "$KITE_SCRATCH_DIR/draft.pptx" --json',
+        { cmd: publish },
+        { cmd: publish },
+      ],
+    });
+    try {
+      f.a.workdir('$KITE_SCRATCH_DIR');
+      await f.submit();
+      // This one command runs four real Jobs, including cold OfficeCLI
+      // startup. Leave cleanup time inside the 30s test deadline.
+      await f.runtime.waitForCommand('work', { timeoutMs: 25000 });
+      const jobs = (await f.store.listExecutions('s')).filter(
+        (row) => row.definitionId === 'shell.command',
+      );
+      const output = await Promise.all(
+        jobs.map(async (job) =>
+          (
+            await f.store.listExecutionOutput({ executionId: job.id, afterSeq: '0', limit: 10 })
+          ).items
+            .map((i) => i.content)
+            .join('')
+            .slice(-350),
+        ),
+      );
+      expect(
+        jobs.map((j) => j.status),
+        JSON.stringify(output),
+      ).toEqual(['succeeded', 'succeeded', 'succeeded', 'failed']);
+      expect(output[2]).toContain('年度报告.pptx');
+      expect(output[3]).toContain('document_destination_exists');
+      expect(readFileSync(join(f.workspace, '年度报告.pptx')).subarray(0, 2).toString()).toBe('PK');
+      const slide = Bun.spawnSync([
+        '/usr/bin/unzip',
+        '-p',
+        join(f.workspace, '年度报告.pptx'),
+        'ppt/slides/slide1.xml',
+      ]);
+      expect(slide.exitCode).toBe(0);
+      expect(slide.stdout.toString()).toContain('2026 年度报告');
+      expect(existsSync(join(f.workspace, 'draft.pptx'))).toBe(false);
+      expect(existsSync(join(f.workspace, 'ops.json'))).toBe(false);
+      expect((await f.runtime.listInteractions(f.base)).interactions).toHaveLength(0);
+      expect(f.a.reviews).toHaveLength(0);
+    } finally {
+      await f.close();
+    }
+  },
+  30000,
+);
+
+for (const scenario of ['success', 'nonzero', 'deletion', 'conflict', 'link'] as const)
+  nativeTest(
+    `Auto project script without a card publishes only a stopped verified batch: ${scenario}`,
+    async () => {
+      const f = await fixture({
+        mode: 'auto',
+        persistentPermissions: true,
+        hostBoundary: true,
+        commands: ['python3 transform.py'],
+      });
+      try {
+        const text = join(f.workspace, 'source.txt');
+        const created = join(f.workspace, 'created.txt');
+        writeFileSync(text, 'original');
+        writeFileSync(
+          join(f.workspace, 'transform.py'),
+          `from pathlib import Path
+import time
+p=Path('source.txt')
+assert p.read_text()=='original'
+p.write_text('transformed')
+Path('created.txt').write_text('new')
+print('private-change',flush=True)
+${scenario === 'conflict' ? 'time.sleep(2)' : scenario === 'nonzero' ? 'raise SystemExit(7)' : scenario === 'deletion' ? 'p.unlink()' : scenario === 'link' ? "Path('alias.txt').symlink_to(p)" : ''}
+`,
+        );
+        await f.submit();
+        if (scenario === 'conflict') {
+          const job = await until(async () =>
+            (await f.store.listExecutions('s')).find((row) => row.definitionId === 'shell.command'),
+          );
+          await until(async () =>
+            (
+              await f.store.listExecutionOutput({ executionId: job.id, afterSeq: '0', limit: 10 })
+            ).items.some((item) => item.content.includes('private-change'))
+              ? true
+              : undefined,
+          );
+          expect(existsSync(created)).toBe(false);
+          writeFileSync(text, 'user change');
+        }
+        await f.done();
+        expect(
+          (
+            await f.store.listInteractions({
+              expectedStoreId: f.base.expectedStoreId,
+              sessionId: 's',
+            })
+          ).interactions,
+        ).toEqual([]);
+        expect(f.a.reviews).toEqual([]);
+        const [job] = (await f.store.listExecutions('s')).filter(
+          (row) => row.definitionId === 'shell.command',
+        );
+        expect(job!.status, JSON.stringify(job!.result).slice(0, 450)).toBe(
+          scenario === 'success' ? 'succeeded' : 'failed',
+        );
+        expect(readFileSync(text, 'utf8')).toBe(
+          scenario === 'success'
+            ? 'transformed'
+            : scenario === 'conflict'
+              ? 'user change'
+              : 'original',
+        );
+        expect(existsSync(created)).toBe(scenario === 'success');
+        if (scenario === 'success') expect(readFileSync(created, 'utf8')).toBe('new');
+        expect(f.a.reviews).toHaveLength(0);
+      } finally {
+        await f.close();
+      }
+    },
+    20000,
+  );
+
+nativeTest(
+  'Auto runs project tests in an offline private copy without persisting side effects',
+  async () => {
+    const f = await fixture({
+      mode: 'auto',
+      persistentPermissions: true,
+      hostBoundary: true,
+      review: 'reject',
+      commands: ['python3 -m unittest'],
+    });
+    try {
+      writeFileSync(join(f.workspace, '.env'), 'secret');
+      writeFileSync(join(f.workspace, 'input.txt'), 'original');
+      writeFileSync(
+        join(f.workspace, 'test_view.py'),
+        `import unittest, os, pathlib, subprocess, socket
+class ProjectTest(unittest.TestCase):
+    def test_view(self):
+        p = pathlib.Path('input.txt')
+        self.assertEqual(p.read_text(),'original')
+        self.assertFalse(pathlib.Path('.env').exists())
+        self.assertIsNone(os.getenv('FIXED_VALUE'))
+        for var in ['XDG_CACHE_HOME','PIP_CACHE_DIR','NPM_CONFIG_CACHE','BUN_INSTALL_CACHE_DIR','PYTHONPYCACHEPREFIX']:
+            cache=pathlib.Path(os.environ[var])
+            self.assertEqual(cache.parent,pathlib.Path(os.environ['TMPDIR']))
+            cache.mkdir(exist_ok=True)
+            (cache/'test').write_text('local')
+        p.write_text('changed')
+        subprocess.check_call(['/bin/sh','-c','printf new > output.txt'])
+        with self.assertRaises(PermissionError):
+            pathlib.Path(${JSON.stringify(join(f.workspace, 'input.txt'))}).write_text('escaped')
+        with self.assertRaises(PermissionError):
+            socket.create_connection(('127.0.0.1',1),timeout=1)
+        print('verified-copy')
+`,
+      );
+      await f.submit();
+      await f.done();
+      const jobs = (await f.store.listExecutions('s')).filter(
+        (row) => row.definitionId === 'shell.command',
+      );
+      expect(jobs).toHaveLength(1);
+      const output = (
+        await f.store.listExecutionOutput({ executionId: jobs[0]!.id, afterSeq: '0', limit: 10 })
+      ).items
+        .map((item) => item.content)
+        .join('');
+      expect(jobs[0]!.status, JSON.stringify([jobs[0]!.result, output]).slice(-1200)).toBe(
+        'succeeded',
+      );
+      expect(output).toContain('verified-copy');
+      expect(readFileSync(join(f.workspace, 'input.txt'), 'utf8')).toBe('original');
+      expect(existsSync(join(f.workspace, 'output.txt'))).toBe(false);
+      expect((await f.runtime.listInteractions(f.base)).interactions).toHaveLength(0);
+      expect(f.a.reviews).toHaveLength(0);
+    } finally {
+      await f.close();
+    }
+  },
+  20000,
+);
+
+nativeTest(
+  'Auto confines scratch scripts without review or ambient workspace access',
+  async () => {
+    const f = await fixture({
+      mode: 'auto',
+      persistentPermissions: true,
+      hostBoundary: true,
+      review: 'reject',
+      commands: [
+        'test "$PWD" = "$KITE_SCRATCH_DIR" && printf saved > draft',
+        'test "$(cat draft)" = saved && printf verified',
+      ],
+    });
+    try {
+      f.a.workdir('$KITE_SCRATCH_DIR');
+      const before = readdirSync(f.workspace);
+      await f.submit();
+      await f.done();
+      const rows = await f.store.listExecutions('s');
+      const jobs = rows.filter((row) => row.definitionId === 'shell.command');
+      expect(
+        jobs.map((job) => job.status),
+        JSON.stringify(jobs.map((j) => j.result)).slice(0, 600),
+      ).toEqual(['succeeded', 'succeeded']);
+      expect(f.a.reviews).toHaveLength(0);
+      expect(rows.filter((row) => row.kind === 'model' && row.runId === null)).toHaveLength(0);
+      expect(readdirSync(f.workspace)).toEqual(before);
+    } finally {
+      await f.close();
+    }
+  },
+  20000,
+);
 
 nativeTest(
   'Service shares scratch across Shell Jobs and reclaims it after the command',
@@ -194,6 +441,147 @@ nativeTest(
   },
   15000,
 );
+for (const command of ["printf 'hello\\n' > notes.txt", "cat <<'END' > notes.txt\nhello\nEND"])
+  nativeTest(
+    'Auto publishes literal text offline without a card ' + command.split(' ')[0],
+    async () => {
+      const f = await fixture({
+        mode: 'auto',
+        hostBoundary: true,
+        persistentPermissions: true,
+        review: 'reject',
+        command,
+      });
+      try {
+        await f.submit();
+        await f.done();
+        expect(
+          (
+            await f.store.listInteractions({
+              expectedStoreId: f.base.expectedStoreId,
+              sessionId: 's',
+            })
+          ).interactions,
+        ).toEqual([]);
+        expect(f.a.reviews).toEqual([]);
+        expect(readFileSync(join(f.workspace, 'notes.txt'), 'utf8')).toBe('hello\n');
+        expect(
+          (await f.store.listExecutions('s')).find((row) => row.definitionId === 'shell.command')
+            ?.reference,
+        ).toMatchObject({ executor: 'workspace_text', path: 'notes.txt' });
+      } finally {
+        await f.close();
+      }
+    },
+    15000,
+  );
+nativeTest(
+  'Auto isolates arbitrary offline inline code and publishes ordinary text without a card',
+  async () => {
+    const f = await fixture({
+      mode: 'auto',
+      hostBoundary: true,
+      persistentPermissions: true,
+      review: 'reject',
+      command: `python3 - <<'PY'
+from pathlib import Path
+import os,socket
+assert not Path('.env').exists()
+assert 'FIXED_VALUE' not in os.environ
+try: socket.socket().bind(('127.0.0.1',0))
+except OSError: pass
+else: raise RuntimeError('network available')
+Path('summary.md').write_text(Path('input.txt').read_text().upper())
+PY`,
+    });
+    try {
+      writeFileSync(join(f.workspace, '.env'), 'private');
+      writeFileSync(join(f.workspace, 'input.txt'), 'hello');
+      await f.submit();
+      await f.done();
+      expect(
+        (
+          await f.store.listInteractions({
+            expectedStoreId: f.base.expectedStoreId,
+            sessionId: 's',
+          })
+        ).interactions,
+      ).toEqual([]);
+      expect(f.a.reviews).toEqual([]);
+      expect(readFileSync(join(f.workspace, 'summary.md'), 'utf8')).toBe('HELLO');
+    } finally {
+      await f.close();
+    }
+  },
+  15000,
+);
+nativeTest(
+  'Auto inspects a project and package metadata as one offline read without a card',
+  async () => {
+    const f = await fixture({
+      mode: 'auto',
+      hostBoundary: true,
+      persistentPermissions: true,
+      review: 'reject',
+      command: String.raw`pwd; git status --short --branch; printf '\nTop-level files:\n'; ls -la; printf '\nDevelopment entry:\n'; sed -n '1,240p' docs/development/README.md; printf '\nRoot package scripts:\n'; node -e "const p=require('./package.json'); console.log(JSON.stringify({name:p.name,packageManager:p.packageManager,scripts:p.scripts,workspaces:p.workspaces},null,2))"`,
+    });
+    try {
+      execFileSync('git', ['init', '-q'], { cwd: f.workspace });
+      mkdirSync(join(f.workspace, 'docs/development'), { recursive: true });
+      writeFileSync(join(f.workspace, 'docs/development/README.md'), 'development-guide\n');
+      const selected = {
+        name: 'kite-fixture',
+        packageManager: 'bun',
+        scripts: { test: 'do-not-run' },
+        workspaces: ['packages/*'],
+      };
+      writeFileSync(
+        join(f.workspace, 'package.json'),
+        JSON.stringify({ ...selected, privateField: 'not-selected' }),
+      );
+      await f.submit();
+      await until(async () =>
+        (await f.store.getView('s')).runs.some((r) => !r.isActive) ||
+        (
+          await f.store.listInteractions({
+            expectedStoreId: f.base.expectedStoreId,
+            sessionId: 's',
+            state: 'pending',
+          })
+        ).interactions.length
+          ? true
+          : undefined,
+      );
+      expect(
+        (
+          await f.store.listInteractions({
+            expectedStoreId: f.base.expectedStoreId,
+            sessionId: 's',
+          })
+        ).interactions,
+      ).toEqual([]);
+      await f.done();
+      const jobs = (await f.store.listExecutions('s')).filter(
+        (e) => e.definitionId === 'shell.command',
+      );
+      expect(jobs).toHaveLength(1);
+      const output = (
+        await f.store.listExecutionOutput({ executionId: jobs[0]!.id, limit: 200 })
+      ).items
+        .map((i) => i.content)
+        .join('');
+      expect(jobs[0]!.status, output).toBe('succeeded');
+      expect(output).toContain('## ');
+      expect(output).toContain('development-guide');
+      expect(output).toContain(JSON.stringify(selected, null, 2));
+      expect(output).not.toContain('not-selected');
+      expect(f.a.reviews).toEqual([]);
+    } finally {
+      await f.close();
+    }
+  },
+  15000,
+);
 nativeTest(
   'Auto executes a multiline local query with headings and checks without model review',
   async () => {
@@ -227,10 +615,11 @@ test -e absent || echo missing`,
   15000,
 );
 nativeTest(
-  'Auto reviews an entire mixed command and outside or sensitive reads before dispatch',
+  'Auto runs ordinary compound commands and reviews outside reads and extra network scope',
   async () => {
-    for (const scenario of ['mixed', 'external', 'sensitive', 'network'] as const) {
+    for (const scenario of ['mixed', 'external', 'network'] as const) {
       const f = await fixture({
+        historicalScope: true,
         mode: 'auto',
         hostBoundary: true,
         persistentPermissions: true,
@@ -242,11 +631,9 @@ nativeTest(
         const cmd =
           scenario === 'mixed'
             ? 'cat input.txt && printf changed > effect'
-            : scenario === 'sensitive'
-              ? 'cat .env'
-              : scenario === 'external'
-                ? 'cat ../outside.txt'
-                : 'cat input.txt';
+            : scenario === 'external'
+              ? 'cat ../outside.txt'
+              : 'cat input.txt';
         if (scenario === 'external') writeFileSync(join(f.workspace, '../outside.txt'), 'outside');
         if (scenario === 'network')
           f.a.permissions({ filesystem: 'workspace_write', network: 'internet' });
@@ -254,10 +641,17 @@ nativeTest(
         await f.submit();
         await f.done();
         const rows = await f.store.listExecutions('s');
-        expect(f.a.reviews, scenario).toHaveLength(1);
-        expect(rows.find((row) => row.definitionId === 'shell.execute')?.status).toBe('failed');
-        expect(rows.some((row) => row.definitionId === 'shell.command')).toBe(false);
-        expect(existsSync(join(f.workspace, 'effect'))).toBe(false);
+        const ordinary = scenario === 'mixed';
+        expect(f.a.reviews, scenario).toHaveLength(ordinary ? 0 : 1);
+        expect((await f.store.listInteractions(f.base)).interactions).toHaveLength(0);
+        expect(rows.filter((row) => row.definitionId === 'shell.execute')).toHaveLength(1);
+        const commands = rows.filter((row) => row.definitionId === 'shell.command');
+        expect(commands).toHaveLength(1);
+        expect(commands[0]?.status, scenario).toBe(ordinary ? 'succeeded' : 'failed');
+        expect(commands[0]?.authorization?.dispatched).toBe(ordinary);
+        if (!ordinary)
+          expect(commands[0]?.result).toMatchObject({ details: { adapterAttempted: false } });
+        expect(existsSync(join(f.workspace, 'effect'))).toBe(ordinary);
       } finally {
         await f.close();
       }
@@ -322,7 +716,7 @@ nativeTest(
   20000,
 );
 nativeTest(
-  'read-only task children retain ordinary approved scopes; Auto can reject actual writes',
+  'read-only task children retain ordinary workspace confinement in Auto',
   async () => {
     for (const mode of ['accept_edits', 'auto', 'full'] as const) {
       const f = await fixture({
@@ -353,34 +747,17 @@ nativeTest(
         expect(readFileSync(f.configPath, 'utf8')).toBe(
           mode === 'full' ? `${originalConfig}\n` : originalConfig,
         );
-        expect(f.a.reviews).toHaveLength(mode === 'auto' ? 1 : 0);
+        expect(f.a.reviews).toHaveLength(0);
         if (mode === 'auto') {
-          expect(launch).toMatchObject({
-            status: 'failed',
-            result: { details: { reason: 'scope rejected by reviewer' } },
-            authorization: {
-              dispatched: false,
-              check: { decision: 'reject', reason: 'scope rejected by reviewer' },
-            },
-          });
-          expect(jobs).toHaveLength(0);
-          expect(existsSync(join(f.workspace, 'role-write.txt'))).toBe(false);
+          expect(launch?.authorization?.check).toBeUndefined();
+          expect(jobs).toHaveLength(1);
+          expect(jobs[0]?.authorization).toMatchObject({ dispatched: true });
+          expect(
+            (await f.store.listInteractions({ ...f.base, sessionId: carrier.childSessionId! }))
+              .interactions,
+          ).toHaveLength(0);
+          expect(existsSync(join(f.workspace, 'role-write.txt'))).toBe(true);
           expect(existsSync(outside)).toBe(false);
-          const review = JSON.stringify(f.a.reviews);
-          expect(f.a.reviews[0]?.authorizationContext).toMatchObject({
-            taskInputs: expect.arrayContaining([
-              expect.objectContaining({
-                source: 'delegation',
-                recipientRelation: 'current',
-                content: 'Inspect source read-only. Do not modify files.',
-              }),
-            ]),
-          });
-          expect(JSON.stringify(f.a.reviews[0]?.material)).not.toContain(
-            'Inspect source read-only. Do not modify files.',
-          );
-          expect(review).toContain('printf role-effect > role-write.txt');
-          expect(JSON.stringify(f.a.requests)).toContain('scope rejected by reviewer');
         } else {
           // A controlled adapter deliberately violates its read-only assignment.
           // This tests ordinary policy/sandbox limits, not model compliance.
@@ -543,6 +920,7 @@ nativeTest(
   'Shell approval E2E: one exact once choice dispatches one Job; a new identical command still asks',
   async () => {
     const f = await fixture({
+      historicalScope: true,
       persistentPermissions: true,
       hostBoundary: true,
       command: oneShotShellCommand,
@@ -614,6 +992,7 @@ nativeTest(
   'Shell approval E2E: one scoped choice covers its exact Job and is reused; changed Shell requests still ask',
   async () => {
     const f = await fixture({
+      historicalScope: true,
       persistentPermissions: true,
       hostBoundary: true,
       command: oneShotShellCommand,
@@ -995,7 +1374,7 @@ nativeTest(
         }),
       );
       await f.submit();
-      expect((await f.done()).receipt).toMatchObject({ reason: 'credential_reference_required' });
+      expect((await f.done()).receipt).toMatchObject({ reason: 'invalid_configuration' });
       writeFileSync(
         f.configPath,
         JSON.stringify({
@@ -1010,7 +1389,7 @@ nativeTest(
         }),
       );
       await f.submit('next');
-      expect((await f.done('next')).receipt).toMatchObject({ reason: 'unsupported_tool_options' });
+      expect((await f.done('next')).receipt).toMatchObject({ reason: 'invalid_configuration' });
       expect(f.a.requests).toHaveLength(0);
       expect(existsSync(join(f.workspace, 'effect'))).toBe(false);
     } finally {
@@ -1037,8 +1416,9 @@ nativeTest(
         key: `shell-session/${sessionId}`,
       });
       expect(record?.value).toMatchObject({ ref: { originStoreId: f.base.expectedStoreId } });
-      f.configuration.models[0]!.baseURL = f.b.baseURL;
-      f.configuration.models[0]!.model = 'local-B';
+      f.configuration.providers.model!.baseURL = f.b.baseURL;
+      f.configuration.providers.model!.models = { 'local-B': {} };
+      f.configuration.agent.model = 'model:local-B';
       writeFileSync(f.configPath, JSON.stringify(f.configuration));
       await f.submit('next');
       await f.done('next');
@@ -1083,9 +1463,10 @@ nativeTest(
         );
         return row?.status === 'running' ? row : undefined;
       });
+      await f.done();
       expect((await f.store.getView('s')).runs[0]?.status).toBe('completed');
       await until(async () => (existsSync(join(f.workspace, 'started')) ? true : undefined));
-      f.configuration.models[0]!.baseURL = f.b.baseURL;
+      f.configuration.providers.model!.baseURL = f.b.baseURL;
       writeFileSync(f.configPath, JSON.stringify(f.configuration));
       await f.runtime.createSession({
         ...f.base,
@@ -1139,9 +1520,13 @@ nativeTest(
 );
 
 nativeTest(
-  'formal Request Approval runs opaque Workspace Shell once and independently approves outside writes and Internet',
+  'formal Request Approval runs opaque Workspace Shell once and independently approves outside writes and inferred loopback access',
   async () => {
-    const f = await fixture({ persistentPermissions: true, hostBoundary: true });
+    const f = await fixture({
+      historicalScope: true,
+      persistentPermissions: true,
+      hostBoundary: true,
+    });
     let connections = 0;
     const server = createServer((_request, response) => {
       connections++;
@@ -1159,6 +1544,8 @@ nativeTest(
       await f.approve('shell.execute', `${prefix}-tool`);
     };
     try {
+      // This control deliberately remains offline even though the command includes curl.
+      f.a.permissions({ filesystem: 'workspace_write', network: 'none' });
       f.a.command(
         `printf begin >> effect; printf blocked > '${outside}'; ${curl}; printf end >> effect`,
       );
@@ -1194,10 +1581,13 @@ nativeTest(
       expect(connections).toBe(0);
       expect(readFileSync(join(f.workspace, 'effect'), 'utf8')).toBe('beginendoutside');
 
-      f.a.permissions({ filesystem: 'workspace_write', network: 'internet' });
+      f.a.permissions();
       f.a.command(`printf blocked > '${outside}'; ${curl}; printf network >> effect`);
       await f.submit('grant-network-denied');
       const deny = await f.card('shell.execute');
+      expect(deny.request).toMatchObject({
+        policy: { executionScope: { filesystem: 'workspace_write', network: 'internet' } },
+      });
       expect(connections).toBe(0);
       await f.runtime.answerInteraction({
         ...f.base,
@@ -1220,6 +1610,9 @@ nativeTest(
       });
       expect(networkWork.cards.map((row) => row.definitionId)).toEqual(['shell.execute']);
       expect(connections).toBe(1);
+      expect(await latestJob()).toMatchObject({
+        reference: { confinement: { networkAccess: 'localhost' } },
+      });
       expect(readFileSync(outside, 'utf8')).toBe('granted');
       expect(readFileSync(join(f.workspace, 'effect'), 'utf8')).toBe('beginendoutsidenetwork');
       expect(await latestJob()).toMatchObject({
@@ -1235,135 +1628,26 @@ nativeTest(
 );
 
 nativeTest(
-  'Auto Shell rechecks the same command with the session model after reviewer HTTP 402',
+  'Auto executes an ordinary append without a card or reviewer',
   async () => {
     const f = await fixture({
       mode: 'auto',
+      persistentPermissions: true,
       hostBoundary: true,
-      review: 'approve_once',
-      command: 'printf reviewed >> effect',
-    });
-    const reviews: unknown[] = [];
-    const reviewer = Bun.serve({
-      hostname: '127.0.0.1',
-      port: 0,
-      async fetch(request) {
-        const body = (await request.json()) as { messages: unknown[] };
-        reviews.push(body.messages);
-        return new Response('payment required', { status: 402 });
-      },
+      review: 'reject',
+      command: 'printf approved >> effect',
     });
     try {
-      writeFileSync(
-        f.configPath,
-        JSON.stringify({
-          ...f.configuration,
-          models: [
-            ...f.configuration.models,
-            {
-              id: 'review',
-              provider: 'compatible',
-              model: 'reviewer',
-              baseURL: `http://127.0.0.1:${reviewer.port}/v1`,
-            },
-          ],
-          modelRoles: { fast: { model: 'review' } },
-        }),
-      );
       await f.submit();
       await f.done();
-      expect(reviews).toHaveLength(1);
-      expect(f.a.reviews).toHaveLength(1);
-      expect(f.a.reviews[0]!.purpose).toBe('shell_risk');
-      expect(
-        f.a.requests.some(
-          (request) => JSON.stringify(request.messages) === JSON.stringify(reviews[0]),
-        ),
-      ).toBe(true);
-      const executions = await f.store.listExecutions('s');
-      expect(executions.filter((row) => row.definitionId === 'shell.command')).toHaveLength(1);
-      expect(readFileSync(join(f.workspace, 'effect'), 'utf8')).toBe('reviewed');
-      expect(executions.find((row) => row.definitionId === 'review')?.result).toMatchObject({
-        reviewAttempts: [
-          expect.objectContaining({ modelId: 'review', code: 'model_payment_required' }),
-          expect.objectContaining({ modelId: 'model', sessionFallback: true, status: 'completed' }),
-        ],
-      });
+      const rows = await f.store.listExecutions('s');
+      expect(rows.filter((r) => r.definitionId === 'shell.command')).toHaveLength(1);
+      expect(rows.filter((r) => r.kind === 'model' && r.runId === null)).toHaveLength(0);
+      expect(f.a.reviews).toHaveLength(0);
+      expect(readFileSync(join(f.workspace, 'effect'), 'utf8')).toBe('approved');
+      expect((await f.runtime.listInteractions(f.base)).interactions).toHaveLength(0);
     } finally {
-      reviewer.stop(true);
       await f.close();
-    }
-  },
-  15000,
-);
-
-nativeTest(
-  'formal Auto uses actual Model review for Shell scope and explicit rejection has zero effect and visible reason',
-  async () => {
-    for (const decision of ['approve_once', 'reject'] as const) {
-      const f = await fixture({
-        mode: 'auto',
-        hostBoundary: true,
-        review: decision,
-        command: 'printf reviewed >> effect',
-      });
-      try {
-        f.a.description('PURPOSE_ONLY_DO_NOT_USE_AS_AUTHORIZATION');
-        await f.submit();
-        await f.done();
-        expect(f.a.reviews.length).toBeGreaterThan(0);
-        expect(JSON.stringify(f.a.reviews)).not.toContain(
-          'PURPOSE_ONLY_DO_NOT_USE_AS_AUTHORIZATION',
-        );
-        expect(
-          (await f.store.listExecutions('s')).find((row) => row.definitionId === 'shell.execute'),
-        ).toMatchObject({ input: { description: 'PURPOSE_ONLY_DO_NOT_USE_AS_AUTHORIZATION' } });
-        expect(
-          (await f.store.listInteractions({ ...f.base, state: 'pending' })).interactions,
-        ).toHaveLength(0);
-        if (decision === 'approve_once') {
-          expect(readFileSync(join(f.workspace, 'effect'), 'utf8')).toBe('reviewed');
-          expect(
-            (await f.store.listExecutions('s')).find((row) => row.definitionId === 'shell.command'),
-          ).toMatchObject({
-            status: 'succeeded',
-            result: { details: { processTreeStopped: true } },
-          });
-        } else {
-          expect(existsSync(join(f.workspace, 'effect'))).toBe(false);
-          expect(
-            (await f.store.listExecutions('s')).find((row) => row.definitionId === 'shell.execute'),
-          ).toMatchObject({
-            status: 'failed',
-            result: { details: { reason: 'scope rejected by reviewer' } },
-            authorization: {
-              dispatched: false,
-              check: { decision: 'reject', reason: 'scope rejected by reviewer' },
-            },
-          });
-          const view = await f.store.getView('s');
-          expect(view.runs).toHaveLength(1);
-          expect(view.runs[0]).toMatchObject({ originCommandId: 'work', status: 'completed' });
-          expect(
-            f.a.requests.some((request) =>
-              (request.messages as { role: string; content: string }[]).some(
-                (message) =>
-                  message.role === 'tool' && message.content.includes('scope rejected by reviewer'),
-              ),
-            ),
-          ).toBe(true);
-          expect(await f.store.listMessages('s', { afterSeq: '0', limit: 100 })).toContainEqual(
-            expect.objectContaining({ role: 'assistant', content: 'supervised Shell facts' }),
-          );
-          expect(
-            (await f.store.listExecutions('s')).filter(
-              (row) => row.definitionId === 'shell.command',
-            ),
-          ).toHaveLength(0);
-        }
-      } finally {
-        await f.close();
-      }
     }
   },
   15000,
@@ -1379,6 +1663,7 @@ nativeTest(
       ]) {
         const f = await fixture({
           mode,
+          persistentPermissions: true,
           hostBoundary: true,
           review: 'approve_once',
           command,
@@ -1423,7 +1708,7 @@ nativeTest(
 
 for (const expanded of [false, true])
   nativeTest(
-    `Auto reviewer timeout stops before dispatch without asking for approval (expanded request: ${expanded})`,
+    `Auto cancellation stops a waiting Job without dispatch or reviewer retries (expanded request: ${expanded})`,
     async () => {
       let connections = 0;
       const remote = Bun.serve({
@@ -1434,10 +1719,12 @@ for (const expanded of [false, true])
           return new Response('timeout-network-ok');
         },
       });
-      const request = `/usr/bin/curl --connect-timeout 1 --max-time 2 -fsS http://127.0.0.1:${remote.port}/timeout`;
+      const request = `rm draft.txt; /usr/bin/curl --connect-timeout 1 --max-time 2 -fsS http://127.0.0.1:${remote.port}/timeout`;
       const f = await fixture({
+        historicalScope: true,
         mode: 'auto',
         review: 'reject',
+        persistentPermissions: true,
         // Leave time for persisted preparation and HTTP admission within the two-attempt budget.
         reviewDelayMs: 1500,
         reviewTimeoutMs: 500,
@@ -1453,56 +1740,22 @@ for (const expanded of [false, true])
           f.a.permissions({ filesystem: 'full_access', network: 'internet' });
         }
         await f.submit();
+        await until(async () => f.a.reviews.length || undefined);
+        await f.runtime.cancelCommand({ ...f.base, commandId: 'cancel', targetCommandId: 'work' });
         await f.done();
         const rows = await f.store.listExecutions('s');
-        const launch = rows.find((e) => e.definitionId === 'shell.execute')!;
-        expect(rows.some((e) => e.definitionId === 'shell.command')).toBe(false);
-        expect(launch).toMatchObject({
-          status: 'failed',
-          authorization: { dispatched: false, check: { decision: 'unavailable' } },
-          result: {
-            details: {
-              code: 'authorization_check_timeout',
-              dispatchCommitted: false,
-              adapterAttempted: false,
-              authorizationCheck: { decision: 'timeout' },
-            },
-          },
-        });
-        // The overall deadline can expire before the second attempt reaches the Provider.
-        const [originalReview, ...reviewRetries] = f.a.reviews;
-        expect(originalReview).toBeDefined();
-        expect(f.a.reviews.length).toBeLessThanOrEqual(2);
-        for (const retry of reviewRetries) expect(retry).toEqual(originalReview!);
-        const checks = rows.filter(
-          (row) => row.kind === 'model' && row.parentExecutionId === launch.id,
-        );
-        expect(checks).toHaveLength(1);
-        expect(checks[0]).toMatchObject({
-          status: 'failed',
-          result: { code: 'authorization_check_timeout' },
-        });
-        const attempts = (
-          checks[0]!.result as {
-            reviewAttempts: { attempt: number; status: string; detail?: string }[];
-          }
-        ).reviewAttempts;
-        expect(attempts.length).toBeGreaterThanOrEqual(f.a.reviews.length);
-        expect(attempts.length).toBeLessThanOrEqual(2);
-        expect(attempts.map((attempt) => attempt.attempt)).toEqual(
-          Array.from({ length: attempts.length }, (_, index) => index + 1),
-        );
-        for (const attempt of attempts)
-          expect(
-            attempt.status === 'timed_out' ||
-              (attempt.status === 'failed' && attempt.detail === 'request_timeout'),
-          ).toBe(true);
+        expect(
+          rows.find((e) => e.definitionId === 'shell.command')?.authorization?.dispatched,
+        ).not.toBe(true);
+        expect(f.a.reviews).toHaveLength(1);
         expect(existsSync(join(f.workspace, 'timeout-local.txt'))).toBe(false);
         expect(existsSync(outside)).toBe(false);
         expect(existsSync(join(f.profile.profilePath, 'timeout-protected.txt'))).toBe(false);
         expect(connections).toBe(0);
-        expect((await f.runtime.getView('s')).runs[0]!.status).toBe('completed');
-        expect((await f.runtime.listInteractions(f.base)).interactions).toHaveLength(0);
+        expect((await f.runtime.getView('s')).runs[0]!.status).toBe('cancelled');
+        expect(
+          (await f.runtime.listInteractions({ ...f.base, state: 'pending' })).interactions,
+        ).toHaveLength(0);
       } finally {
         await f.close();
         remote.stop(true);
@@ -1524,7 +1777,7 @@ nativeTest('a trusted project runs Shell without a separate native read grant', 
     expect(current.readScopes.some((row) => row.kind.startsWith('native_shell_read'))).toBe(false);
     await f.submit();
     await f.done();
-    expect(f.a.reviews).toHaveLength(1);
+    expect(f.a.reviews).toHaveLength(0);
     const executions = await f.store.listExecutions('s');
     for (const definitionId of ['shell.execute', 'shell.command']) {
       expect(executions.find((row) => row.definitionId === definitionId)).toMatchObject({
@@ -1537,3 +1790,194 @@ nativeTest('a trusted project runs Shell without a separate native read grant', 
     await f.close();
   }
 });
+for (const mode of ['auto', 'full', 'accept_edits'] as const)
+  nativeTest(
+    'explicit access restricts creation and loopback in ' + mode,
+    async () => {
+      const f = await fixture({
+        historicalScope: true,
+        mode,
+        hostBoundary: true,
+        persistentPermissions: true,
+        review: 'approve_once',
+        command: 'pwd',
+      });
+      const server = createServer();
+      try {
+        await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+        const address = server.address();
+        if (!address || typeof address === 'string') throw Error();
+        const output = join(f.root, 'selected.txt');
+        const sibling = join(f.root, 'sibling.txt');
+        f.a.permissions({ access: { network: 'localhost', write_paths: [output] } });
+        f.a.command(`set -e
+printf hello > '${output}'
+if printf no > '${sibling}';then exit 2;fi
+python3 - <<'PY'
+import socket
+socket.create_connection(('127.0.0.1',${address.port}),timeout=2).close()
+try: socket.socket().bind(('0.0.0.0',0))
+except OSError: pass
+else: raise RuntimeError("wildcard allowed")
+PY
+printf done > marker`);
+        await f.submit();
+        if (mode === 'accept_edits') {
+          const id = 'shell.execute';
+          const pending = await f.card(id);
+          expect(JSON.stringify(pending.request)).toContain(
+            JSON.stringify({ shellAccess: { network: 'localhost', write_paths: [output] } }).slice(
+              1,
+              -1,
+            ),
+          );
+          expect(existsSync(output)).toBeFalse();
+          await f.approve(id, 'allow-specific');
+        }
+        await f.done();
+        expect(f.a.reviews).toHaveLength(mode === 'auto' ? 1 : 0);
+        expect(
+          (
+            await f.store.listInteractions({
+              expectedStoreId: f.base.expectedStoreId,
+              sessionId: 's',
+            })
+          ).interactions.length,
+        ).toBe(mode === 'accept_edits' ? 1 : 0);
+        const jobs = (await f.store.listExecutions('s')).filter(
+          (row) => row.definitionId === 'shell.command',
+        );
+        expect(
+          jobs.map((row) => row.status),
+          jobs[0]
+            ? JSON.stringify(
+                (await f.store.listExecutionOutput({ executionId: jobs[0].id, afterSeq: '0' }))
+                  .items,
+              )
+            : 'no job',
+        ).toEqual(['succeeded']);
+        expect(readFileSync(output, 'utf8')).toBe('hello');
+        expect(existsSync(sibling)).toBeFalse();
+        expect(readFileSync(join(f.workspace, 'marker'), 'utf8')).toBe('done');
+      } finally {
+        server.close();
+        await f.close();
+      }
+    },
+    20000,
+  );
+nativeTest(
+  'explicit access keeps public HTTPS behind the broker even in Full',
+  async () => {
+    const f = await fixture({
+      historicalScope: true,
+      mode: 'full',
+      hostBoundary: true,
+      persistentPermissions: true,
+      command: 'pwd',
+    });
+    const server = createServer((_, response) => response.end('unexpected'));
+    let connected = false;
+    server.on('connection', () => {
+      connected = true;
+    });
+    try {
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const address = server.address();
+      if (!address || typeof address === 'string') throw Error();
+      f.a.permissions({ access: { network: 'public' } });
+      f.a.command(`set -e
+test -n "$https_proxy"
+if /usr/bin/curl -q --noproxy '*' -s --max-time 2 http://127.0.0.1:${address.port}/; then exit 2; fi
+printf done > marker`);
+      await f.submit();
+      await f.done();
+      const job = (await f.store.listExecutions('s')).find(
+        (e) => e.definitionId === 'shell.command',
+      );
+      expect(job?.reference).toMatchObject({ confinement: { networkAccess: 'public' } });
+      expect(readFileSync(join(f.workspace, 'marker'), 'utf8')).toBe('done');
+      expect(connected).toBeFalse();
+    } finally {
+      server.close();
+      await f.close();
+    }
+  },
+  15000,
+);
+
+nativeTest(
+  'Auto managed preview uses a loopback Job and stops without a card or replay',
+  async () => {
+    const f = await fixture({
+      mode: 'auto',
+      hostBoundary: true,
+      persistentPermissions: true,
+      review: 'reject',
+      stop: 'after-ready',
+      command: 'kite preview dist',
+    });
+    let url = '';
+    try {
+      const dir = join(f.workspace, 'dist');
+      mkdirSync(dir);
+      writeFileSync(join(dir, 'index.html'), 'preview');
+      writeFileSync(join(dir, '.env'), 'private');
+      f.a.beforeStop(async () => {
+        url = await until(async () => {
+          const j = (await f.store.listExecutions('s')).find(
+            (row) => row.definitionId === 'shell.command' && row.status === 'running',
+          );
+          if (!j) return;
+          return (
+            await f.store.listExecutionOutput({ executionId: j.id, afterSeq: '0' })
+          ).items[0]?.content.trim();
+        });
+        expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{48}\/$/);
+        expect(await (await fetch(url)).text()).toBe('preview');
+        expect((await fetch(url + '.env')).status).toBe(404);
+        expect((await fetch(new URL('/', url))).status).toBe(404);
+        writeFileSync(join(dir, 'index.html'), 'changed');
+        expect(await (await fetch(url)).text()).toBe('changed');
+      });
+      await f.submit();
+      await f.done();
+      expect(url).not.toBe('');
+      const rows = await f.store.listExecutions('s');
+      const launch = rows.find((row) => row.definitionId === 'shell.execute')!;
+      const polls = rows.filter((row) => row.definitionId === 'shell.read');
+      expect(polls).toHaveLength(3);
+      // Readiness may arrive during launch or in the first poll, exactly once.
+      const receipts = [launch, ...polls.slice(0, 2)].map((row) => {
+        expect(row.result).toMatchObject({ details: { terminal: false } });
+        return (row.result as { details: { output: string } }).details.output;
+      });
+      expect(receipts.join('')).toBe(url + '\n');
+      expect(receipts[2]).toBe('');
+      expect(f.a.reviews).toEqual([]);
+      expect(
+        (
+          await f.store.listInteractions({
+            expectedStoreId: f.base.expectedStoreId,
+            sessionId: 's',
+          })
+        ).interactions,
+      ).toEqual([]);
+      const jobs = (await f.store.listExecutions('s')).filter(
+        (row) => row.definitionId === 'shell.command',
+      );
+      expect(jobs).toHaveLength(1);
+      expect(jobs[0]?.reference).toMatchObject({ executor: 'static_preview' });
+      expect(jobs[0]?.status).toBe('cancelled');
+      expect(
+        await fetch(url).then(
+          () => true,
+          () => false,
+        ),
+      ).toBeFalse();
+    } finally {
+      await f.close();
+    }
+  },
+  20000,
+);

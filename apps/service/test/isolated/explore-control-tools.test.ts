@@ -18,6 +18,7 @@ import {
 import { startService } from '../../src';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
+import { localModelConfiguration } from '../fixtures/user-configuration-fixture';
 
 const finish: ModelEvent = {
   type: 'finish',
@@ -57,18 +58,9 @@ async function scenario(options: { networkOff?: boolean; shell?: boolean } = {})
   ];
   writeFileSync(
     configPath,
-    JSON.stringify({
-      modelId: 'fixed',
-      models: [
-        {
-          id: 'fixed',
-          provider: 'compatible',
-          model: 'unused-controlled-model',
-          baseURL: 'http://127.0.0.1:9/v1',
-        },
-      ],
-      tools: toolIds.map((id) => ({ id })),
-    }),
+    JSON.stringify(
+      localModelConfiguration('http://127.0.0.1:9/v1', { id: 'fixed', tools: toolIds }),
+    ),
   );
   let dns = 0;
   const webRequests: string[] = [];
@@ -166,7 +158,7 @@ async function scenario(options: { networkOff?: boolean; shell?: boolean } = {})
           yield* options.shell
             ? call('exec_command', {
                 cmd: 'printf explore-shell-ready; sleep 30',
-                wait_ms: 0,
+                background: true,
               })
             : call('web_fetch', { url: `http://explore.fixture.test:${web.port}/page` });
         else if (options.shell && childStep === 3) {

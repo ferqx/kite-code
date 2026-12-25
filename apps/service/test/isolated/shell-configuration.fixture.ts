@@ -10,10 +10,12 @@ import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { launchIdentity } from '../../../../packages/agent/src/jobs/launch-identity';
 import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
+import { historicalShellTool } from '../../../../tests/fixtures/historical-shell-tool';
 import { fixtureScopeOption } from '../../../../tests/fixtures/permission-grant';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createCodexLocalSource } from '../../src/codex-auth';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 import { localModelConfiguration } from '../fixtures/user-configuration-fixture';
 
@@ -54,27 +56,45 @@ export type RequestedScope = {
 };
 function endpoint(
   command: string,
-  stop = false,
+  stop: boolean | 'after-ready' = false,
   background = false,
   child = false,
-  review?: 'approve_once' | 'reject' | 'ask_user',
+  review?:
+    | 'approve_once'
+    | 'reject'
+    | 'ask_user'
+    | ((messages: readonly { role: string; content: string }[]) => Promise<string>),
   childPreset?: 'explore',
   reviewDelayMs = 0,
   childCount = 1,
   computer = false,
-  sequence?: string[],
+  sequence?: (string | { cmd: string })[],
 ) {
   let actualCommand = command;
   const childTask = childPreset
     ? 'Inspect source read-only. Do not modify files.'
     : 'child-shell-task';
-  let permissions: (RequestedScope & { gui?: true | string }) | undefined;
+  let permissions:
+    | { network: 'local' | 'public' }
+    | { background: true }
+    | (RequestedScope & { gui?: true | string })
+    | {
+        access: {
+          service?: 'dev' | 'preview';
+          read_paths?: string[];
+          network?: 'local' | 'public' | 'localhost' | 'preview';
+          write_paths?: string[];
+        };
+      }
+    | undefined;
   let description: string | undefined;
   let workdir: string | undefined;
   const reviews: Record<string, unknown>[] = [];
+  let checkService: (() => Promise<string>) | undefined;
   let beforeStop: ((sessionId: number) => Promise<void>) | undefined;
   const requests: Record<string, unknown>[] = [];
   const server = Bun.serve({
+    idleTimeout: 0,
     hostname: '127.0.0.1',
     port: 0,
     async fetch(request) {
@@ -87,7 +107,11 @@ function endpoint(
           const parsed = fixtureReviewRequest(
             messages.filter((row) => row.role === 'user').at(-1)?.content ?? '',
           ) as Record<string, unknown>;
-          if (parsed?.purpose === 'authorization_check' || parsed?.purpose === 'shell_risk') {
+          if (
+            parsed?.purpose === 'dangerous_shell' ||
+            parsed?.purpose === 'authorization_check' ||
+            parsed?.purpose === 'shell_risk'
+          ) {
             reviewPayload = parsed;
             reviews.push(parsed);
           }
@@ -129,11 +153,17 @@ function endpoint(
                   input: {
                     cmd: actualCommand,
                     ...(workdir === undefined ? {} : { workdir }),
-                    wait_ms: 0,
+                    ...(stop || background || checkService ? { background: true } : {}),
                     ...(description === undefined ? {} : { description }),
                     ...(permissions ?? {}),
                   },
                 },
+                ...(stop === 'after-ready'
+                  ? [
+                      { name: 'poll_command', input: { session_id: sessionId } },
+                      { name: 'poll_command', input: { session_id: sessionId } },
+                    ]
+                  : []),
                 {
                   name: stop ? 'terminate_session' : 'poll_command',
                   input: stop
@@ -142,23 +172,29 @@ function endpoint(
                 },
                 { name: 'poll_command', input: { session_id: sessionId, wait_ms: 4000 } },
               ];
+      const step = sequence?.[results.length];
       const call =
-        sequence && !reviewPayload
-          ? sequence[results.length]
-            ? {
-                name: 'exec_command',
-                input: {
-                  cmd: sequence[results.length],
-                  wait_ms: 4000,
-                  ...(workdir && { workdir }),
-                },
-              }
-            : undefined
-          : reviewPayload ||
-              (background && results.length > 0) ||
-              (!(child && !isChild) && results.length > 0 && sessionId === undefined)
-            ? undefined
-            : calls[results.length];
+        checkService && results.length === 1 && !reviewPayload
+          ? {
+              name: 'exec_command',
+              input: { cmd: await checkService() },
+            }
+          : sequence && !reviewPayload
+            ? step
+              ? {
+                  name: 'exec_command',
+                  input: {
+                    ...(typeof step === 'string'
+                      ? { cmd: step, ...(workdir && { workdir }) }
+                      : step),
+                  },
+                }
+              : undefined
+            : reviewPayload ||
+                (background && results.length > 0) ||
+                (!(child && !isChild) && results.length > 0 && sessionId === undefined)
+              ? undefined
+              : calls[checkService && results.length > 1 ? results.length - 1 : results.length];
       if (call?.name === 'terminate_session') await beforeStop?.(sessionId!);
       const chunk = (delta: unknown, reason: string | null) =>
         `data: ${JSON.stringify({ id: 'local', object: 'chat.completion.chunk', created: 1, model: body.model, choices: [{ index: 0, delta, finish_reason: reason }] })}\n\n`;
@@ -177,21 +213,32 @@ function endpoint(
               }
             : {
                 content: reviewPayload
-                  ? JSON.stringify(
-                      reviewPayload.purpose === 'shell_risk'
-                        ? {
-                            risk:
-                              review === 'approve_once'
-                                ? 'ordinary'
-                                : review === 'reject'
-                                  ? 'critical'
-                                  : 'high',
-                            authorization: 'medium',
-                            scopeMatch: review === 'approve_once' ? 'matched' : 'uncertain',
-                            reason: 'scope rejected by reviewer',
-                          }
-                        : { decision: review, reason: 'scope rejected by reviewer' },
-                    )
+                  ? typeof review === 'function'
+                    ? await review(messages)
+                    : JSON.stringify(
+                        reviewPayload.purpose === 'shell_risk'
+                          ? {
+                              risk:
+                                review === 'approve_once'
+                                  ? 'ordinary'
+                                  : review === 'reject'
+                                    ? 'critical'
+                                    : 'high',
+                              authorization: 'medium',
+                              scopeMatch: review === 'approve_once' ? 'matched' : 'uncertain',
+                              reason: 'scope rejected by reviewer',
+                            }
+                          : reviewPayload.purpose === 'dangerous_shell' && review !== 'ask_user'
+                            ? {
+                                risk: 'high',
+                                authorization: review === 'approve_once' ? 'medium' : 'none',
+                                scopeMatch: 'matched',
+                                prohibited: review === 'reject',
+                                reason: 'scope rejected by reviewer',
+                                recommendation: 'Preview affected targets without changing them.',
+                              }
+                            : { decision: review, reason: 'scope rejected by reviewer' },
+                      )
                   : 'supervised Shell facts',
               },
           null,
@@ -205,7 +252,7 @@ function endpoint(
   return {
     requests,
     reviews,
-    permissions(value?: RequestedScope & { gui?: true | string }) {
+    permissions(value?: typeof permissions) {
       permissions = value;
     },
     workdir(value?: string) {
@@ -213,6 +260,9 @@ function endpoint(
     },
     description(value?: string) {
       description = value;
+    },
+    checkService(callback: () => Promise<string>) {
+      checkService = callback;
     },
     beforeStop(callback: (sessionId: number) => Promise<void>) {
       beforeStop = callback;
@@ -226,20 +276,28 @@ function endpoint(
 }
 export async function fixture(
   options: {
+    historicalScope?: boolean;
     mode?: 'full' | 'accept_edits' | 'auto';
-    review?: 'approve_once' | 'reject' | 'ask_user';
+    review?:
+      | 'approve_once'
+      | 'reject'
+      | 'ask_user'
+      | ((messages: readonly { role: string; content: string }[]) => Promise<string>);
     reviewDelayMs?: number;
     reviewTimeoutMs?: number;
     deny?: 'tool' | 'job';
     missing?: boolean;
     badAsset?: boolean;
-    stop?: boolean;
+    stop?: boolean | 'after-ready';
     command?: string;
-    commands?: string[];
+    commands?: (string | { cmd: string })[];
+    packagePath?: string;
+    office?: { helper: string; bin: string };
     computer?: boolean;
     background?: boolean;
     persistentPermissions?: boolean;
     hostBoundary?: boolean;
+    runtimeAssets?: 'bundled' | 'custom' | 'mixed';
     macosGui?: true;
     desktopCli?: string;
     desktopCliDigest?: string;
@@ -301,19 +359,16 @@ export async function fixture(
       definitionVersion: '1',
     })),
   };
-  const document =
-    options.desktopCli || options.persistentPermissions
-      ? localModelConfiguration(a.baseURL, {
-          id: 'model',
-          tools: [
-            ...(options.computer ? ['computer.execute'] : []),
-            ...(options.child ? ['task.spawn'] : []),
-            'shell.execute',
-            'shell.read',
-            'shell.stop',
-          ],
-        })
-      : configuration;
+  const document = localModelConfiguration(a.baseURL, {
+    id: 'model',
+    tools: [
+      ...(options.computer ? ['computer.execute'] : []),
+      ...(options.child ? ['task.spawn'] : []),
+      'shell.execute',
+      'shell.read',
+      'shell.stop',
+    ],
+  });
   writeFileSync(configPath, JSON.stringify(document));
   const codexHome = join(root, 'codex-home');
   const sourceHome =
@@ -333,6 +388,9 @@ export async function fixture(
   if (options.desktopCliDigest) writeFileSync(stub, 'never executed');
   const windows = options.desktopCliDigest ? launchIdentity(stub, true) : undefined;
   const hostOptions: Parameters<typeof createDefaultProcessConfiguration>[0] = {
+    ...(options.missing
+      ? { hostConfiguration: { configuration: { tools: configuration.tools } } }
+      : {}),
     ...(options.computer ? { ordinaryHostTools: true as const } : {}),
     userConfigurationPath: profile.profilePath + '/config.jsonc',
     profile,
@@ -342,7 +400,21 @@ export async function fixture(
           shell: {
             platform: windows ? ('win32' as const) : ('darwin' as const),
             configurationId: 'qualified-fixture-1',
-            env: { PATH: '/usr/bin:/bin', FIXED_VALUE: 'trusted-fixed' },
+            env: options.office
+              ? {
+                  PATH:
+                    options.office.bin +
+                    ':/Applications/Xcode.app/Contents/Developer/usr/bin:/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin',
+                  KITE_DOCUMENTS_HELPER: options.office.helper,
+                  KITE_DOCUMENTS_BUN: process.execPath,
+                  OFFICECLI_SKIP_UPDATE: '1',
+                }
+              : {
+                  PATH:
+                    options.packagePath ??
+                    '/Applications/Xcode.app/Contents/Developer/usr/bin:/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin',
+                  FIXED_VALUE: 'trusted-fixed',
+                },
             supervisorPath:
               windows?.canonical ??
               (options.badAsset ? join(root, 'absent-guardian.js') : built.outputs[0]!.path),
@@ -373,8 +445,21 @@ export async function fixture(
                       : {}),
                     ...(options.desktopCli ? { desktopCli: options.desktopCli } : {}),
                     protectedRoots: [],
-                    readonlyAssets: [],
-                    runtimeReadOnlyRoots: [],
+                    ...(options.runtimeAssets === 'bundled' || options.runtimeAssets === 'mixed'
+                      ? {
+                          bundledRuntime: {
+                            assets: [built.outputs[0]!.path],
+                            roots: [join(root, 'assets')],
+                          },
+                        }
+                      : {}),
+                    readonlyAssets:
+                      options.runtimeAssets === 'custom' || options.runtimeAssets === 'mixed'
+                        ? [built.outputs[0]!.path]
+                        : [],
+                    runtimeReadOnlyRoots: options.office
+                      ? [options.office.bin, join(options.office.helper, '..')]
+                      : [],
                   },
                 }
               : {}),
@@ -389,7 +474,16 @@ export async function fixture(
               workspaceTrust: true,
               revision: 'trusted-shell-fixture',
               allowed: [
-                { kind: 'model' as const, definitionId: 'model', definitionVersion: '1' },
+                {
+                  kind: 'model' as const,
+                  definitionId: routeId('model', 'model'),
+                  definitionVersion: '1',
+                },
+                {
+                  kind: 'model' as const,
+                  definitionId: routeId('model', 'local-B'),
+                  definitionVersion: '1',
+                },
                 ...['shell.execute', 'shell.read', 'shell.stop']
                   .filter((id) => options.deny !== 'tool' || id !== 'shell.execute')
                   .map((id) => ({
@@ -421,6 +515,29 @@ export async function fixture(
   });
   const runtime = createRuntime({
     ...host,
+    // Only the old explicit-scope approval cases need the earlier model surface.
+    async resolveRunConfiguration(input) {
+      const selected = await host.resolveRunConfiguration!(input);
+      const read = selected.readStepCapabilities;
+      if (!options.historicalScope || !read) return selected;
+      return {
+        ...selected,
+        async readStepCapabilities(step) {
+          const current = await read(step);
+          return {
+            ...current,
+            extensions: current.extensions?.map((extension) =>
+              extension.id !== 'builtin.shell'
+                ? extension
+                : {
+                    ...extension,
+                    tools: extension.tools!.map(historicalShellTool),
+                  },
+            ),
+          };
+        },
+      };
+    },
     extensions: host.extensions!.map((extension) =>
       !options.delayCollection || extension.id !== 'builtin.files'
         ? extension
@@ -449,6 +566,7 @@ export async function fixture(
                 // Durable sequence gap models a child with more local history than its root.
                 const db = new Database(profile.databasePath);
                 try {
+                  db.run('PRAGMA busy_timeout=3000');
                   db.run('UPDATE session SET next_seq=next_seq+100 WHERE id=?', [
                     context.sessionId,
                   ]);
@@ -511,7 +629,7 @@ export async function fixture(
     workspace,
     a,
     b,
-    configuration,
+    configuration: document,
     configPath,
     runtime,
     store,
@@ -521,11 +639,11 @@ export async function fixture(
     base,
     createHost: () => createDefaultProcessConfiguration(hostOptions),
     releaseCollection,
-    submit: (id = 'work') =>
+    submit: (id = 'work', content = `新任务：${id}`) =>
       runtime.submitCommand({
         ...base,
         commandId: id,
-        request: { kind: 'run.start', content: `新任务：${id}` },
+        request: { kind: 'run.start', content },
       }),
     done: (id = 'work') => runtime.waitForCommand(id, { timeoutMs: 8000 }),
     async card(definitionId: string) {

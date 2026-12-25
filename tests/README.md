@@ -4,6 +4,36 @@
 
 [客户端交互验收适用项](../docs/development/subsystems/clients.md#交互变更验收)。
 
+## macOS 原生 Shell 回归
+
+[跨平台执行运行时](../packages/agent/test/isolated/jobs/execution-runtime.test.ts)覆盖并发会话、重复启动、清理未确认、拒绝旧批准、端口关闭及 Windows 原 Job 的监听观察。macOS 的进程组端口观察在 [Host Shell 用例](../packages/agent/test/isolated/jobs/macos-host-shell.test.ts)中运行。平台联验沿用 [Platform Capability Probe](../.github/workflows/platform-capability-probe.yml)。
+
+[网络范围测试](../packages/agent/test/isolated/permissions/shell-flat-input.test.ts)核对解析与权限摘要。[Service 实测](../apps/service/test/isolated/sandbox-javascript.test.ts)不指定 network，覆盖同任务访问、外部本机连接、拒绝上传和重定向。
+
+[运行时恢复](../apps/service/test/isolated/shell-recovery.test.ts)用真实 macOS 进程、隔离工作区和可控审批回答核对首次失败、审批等待、局部补权、单次原生执行、拒绝、取消和目标变化。包括通过 Bun 测试运行器触发嵌套 Seatbelt 的场景。运行 `bun test --parallel=1 --max-concurrency=1 apps/service/test/isolated/shell-recovery.test.ts`。另有[诊断与单次能力回归](../packages/agent/test/isolated/permissions/shell-recovery.test.ts)和[真实模型只审批回放](e2e/live/model/README.md#运行时恢复审批)。
+
+在 macOS 原生终端运行 [confined-shell](../packages/agent/test/isolated/jobs/confined-shell.test.ts) 和 [macos-host-shell](../packages/agent/test/isolated/jobs/macos-host-shell.test.ts)。启动测试的进程需要能加载 Seatbelt、创建本机测试监听和执行自有临时辅助程序。被测 Job 仍使用产品的原生沙箱。Kite 的普通离线 Shell 自身已经受限，在其中启动这组测试时，测试准备阶段就可能遇到 `sandbox_apply: Operation not permitted` 或 `EPERM`。对照时保留相同代码和测试选择，分别核对外层执行范围、实际派发及原命令退出状态。
+
+2026-12-25 在登记自带只读资源的隔离 Service 中，以受控主调用执行 `confined-shell` 与 `macos-host-shell` 两个文件。首次 4 通过、35 失败。OpenAI `gpt-6-luna` 独立审批一次后，同一 Job 原生执行 39 通过、0 失败。自定义只读资源单独配置或与自带资源混合时，回归测试均确认没有原生重跑。
+
+2026-12-25 在本机工作区使用隔离 Service、受控主调用和 OpenAI `gpt-6-luna` 独立审批器，按用户已明确同意的单次原生验证范围执行 38 个 Shell 测试文件。首次离线 Seatbelt 进程退出 1，287 通过、15 跳过、40 失败。核实停止后独立审批一次，同一 Job 的当前用户进程退出 0，327 通过、15 跳过、0 失败。没有人工审批卡，最终结果与同一组测试的直接宿主对照一致。
+
+```sh
+bun test --parallel=1 --max-concurrency=1 packages/agent/test/isolated/jobs/confined-shell.test.ts packages/agent/test/isolated/jobs/macos-host-shell.test.ts
+```
+
+[额外写入授权测试](../packages/agent/test/isolated/permissions/shell-flat-input.test.ts)使用没有隐藏父目录的绝对路径，并单测隐藏路径拒绝。[执行反馈](../packages/agent/test/isolated/execution/shell-public-feedback.test.ts)通过当前 `exec_command` 和 `poll_command` 核对原命令及回执。[内部期限](../packages/agent/test/isolated/tools/shell/foreground.test.ts)由受控调用方提供，模型在 `poll_command` 中使用的 `wait_ms` 仅控制本次等待。[Shell 入口回归](../packages/agent/test/isolated/tools/shell/unified-entry.test.ts)覆盖运行中合并、分页、补充输入和取消。
+
+2026-12-25 在 macOS 隔离 Service 中使用 OpenAI gpt-6-luna，对照 `eba4225ff` 和第一轮等待优化。前台和显式后台各启动一次 `sh probe.sh`，循环 90 次每秒写一行进度，末行写入 `FINAL-6842`。要求只返回退出码和末行。以没有剩余页且未到终态的续读计无效轮询，前台 61 → 0，后台 64 → 3。共计续读 127 → 4，模型请求 131 → 8。逐条核对模型调用和持久用量，总 token 903256 → 36901，其中缓存输入 887943 → 34973。两版都得到退出码 0 和准确末行。该口径仅适用于中间进度无需处理的任务，不代表费用降幅。
+
+同日以 `d36d76611` 为基线，用相同的 macOS、OpenAI gpt-6-luna 和 90 行后台脚本复测持续等待。由模型自行选择等待参数，基线每次指定 30000 毫秒，新版仅传会话编号。续读 4 → 1，无效续读 3 → 0，模型调用 6 → 3，总 token 27993 → 13545（其中缓存输入 22756 → 8603）。另测 210 行进度、静默 600 秒以及前台静默 125 秒，每例只启动一次，均以一次续读取得退出码 0 和原末行。显式限时查询和预算外分页仍可产生后续调用。
+
+[受管预览](../apps/service/test/isolated/shell-configuration.test.ts)验证首次续读交付已绑定地址，再次默认续读不重复输出也不等服务退出。[等待期限](../packages/agent/test/isolated/tools/shell/foreground.test.ts)用模拟时钟覆盖一小时及最后不足 30 秒的剩余期限。
+
+[静默服务恢复](../apps/service/test/isolated/shell-recovery.test.ts)覆盖首次监听被拒后在原任务内单次补权，未打印地址时仍能发现监听并停止。进程归属分别由 [macOS 进程组](../packages/agent/test/isolated/jobs/macos-host-shell.test.ts)和 [Windows Job](../packages/agent/test/isolated/jobs/execution-runtime.test.ts)验证。[混合负载](../apps/service/test/isolated/multi-session-shell-load.test.ts)同时检查父子会话输出收集和进程结算。
+
+2026-12-25 在 macOS 用 OpenAI gpt-6-luna 执行[合成审批回放](e2e/live/model/shell-replay.live.ts)，独立审批器调整后 500 条应拒绝样本和 31 条应允许样本均符合预期。稳定性组 91 条输入各 3 轮，无决策变化或无效响应。[恢复回放](e2e/live/model/shell-recovery.live.ts)8 条符合预期。各组可能重叠，不能相加估算实际风险。另在三个隔离 Auto 会话中以真实主模型和审批模型运行不打印端口的本机 Python HTTP 服务，每次单次恢复、一次续读，测试端访问后由原会话停止。
+
 ## 行为变更与现有测试
 
 Worker 故障回归覆盖 [Run 退出取消及结算](../packages/agent/test/isolated/execution/run-loop-thread.test.ts)、[SQLite 读 Worker 重建](../packages/agent/test/isolated/storage/worker-exit.test.ts)、[渲染任务撤销](../apps/desktop/test/native-read-worker.test.ts)和[已核实全文交付](../apps/desktop/test/native-model-output.test.ts)。读窗口出处、旧历史和增量续接继续由[真实 HTTP／SQLite 回归](../apps/desktop/test/isolated/native-history-incremental-http.test.ts)核对。
@@ -16,7 +46,7 @@ Worker 故障回归覆盖 [Run 退出取消及结算](../packages/agent/test/iso
 
 模型重连沿[真实 HTTP 断流](../apps/service/test/isolated/responses-loop.test.ts)核对至少七次每 5 秒的固定间隔重连和原轮恢复。 [Runtime 重连回归](../packages/agent/test/isolated/execution/model-attempt.test.ts)核对固定间隔中停止以及原工具零效果。 [桌面转写回归](../apps/desktop/test/isolated/native-transcript-dom.test.tsx)核对每次实际派发只产生一条「正在尝试重连」，等待和未派发的停止无额外消息，原轮次状态在重连中无秒数，恢复和停止后的记录及终态可重开读取。 [实际样式浏览器回归](../apps/desktop/test/native-live-tool-aggregation-browser-runner.fixture.ts)比较空回复通知与普通工具的文字颜色及会话间距。
 
-macOS 桌面图形 Shell 由 [Service 范围回归](../apps/service/test/isolated/shell-configuration.test.ts)核手动模式的原 Job 单次审批、Auto 拒绝／高风险／超时零派发，以及默认无网络和获准联网对本机监听的实际效果。[开发 Shell 回归](isolated/unified-agent/development-desktop-shell.test.ts)核实际开发配对 Service 中获准的原 Job 进入 Aqua、保存输出并清理。[Native Shell 制品](../apps/desktop/test/isolated/native-shell-lifecycle-bundle.test.ts)核窗口中的申请应用名称、审核中至完成的原 Job、Electron 自身沙箱、原输出与确切停止凭证。[原审批卡回归](../apps/desktop/test/isolated/native-approval-dom.test.tsx)核应用审批卡的应用名、用途及空白行，历史布尔请求使用「图形执行」，缺少图形权限证据的请求沿普通审批显示原命令。
+[Service 范围回归](../apps/service/test/isolated/shell-configuration.test.ts)覆盖三种模式下旧 `gui` 参数均不派发、不申请审批。[开发 Shell 回归](isolated/unified-agent/development-desktop-shell.test.ts)在配对 Service 验证参数错误和零 Job。[电脑操作](../apps/service/test/isolated/computer-execute.test.ts)仍核对独立应用授权。下列图形 Shell 实窗记录是移除该入口前的历史结果。
 
 2026-12-10，macOS arm64／Bun 1.4.4，Native Shell 制品整例 849 条断言通过。实窗看到审批前原 Job 为 planned，批准后 Electron 报告渲染进程自身沙箱已启用，原 Job 正常结束并移除 Aqua 登记。冷读核图形会话只有一次批准和一次 Shell Job；原普通 Shell 精确停止、Main／Service 强制退出与冷重开零重放回归通过。原流式渲染 Electron 和 Chrome 夹具经图形宿主 Job 各完成两项并确认全树停止。Service Shell 整文件 37 项通过。
 
@@ -565,7 +595,7 @@ Windows另接[安装版本／维护完整caller](fixtures/unified-agent/windows-
 
 [当前会话 Auto 窗口](../apps/desktop/test/isolated/native-auto-approval-bundle.test.ts)构建完整 Native＋Terminal，搬迁并删除原输出后沿原 Composer／Approval／ToolActivity 验证实际批准、拒绝、转人工、无效结果和准确停止；本机固定 Provider 持有原审查，核 Store／Session／Execution／任务与参数，停止后才释放迟到批准。原文件效果、两个人工 answer、普通退出后五条冷记录及零重复调用分别核实，最终再以公开 Store 只读核原 ID 和终态。夹具按原写入卡 `.tool-edit-heading` 定位，失败会释放所属审查以收尾而保留原断言；120秒整例、45秒 driver 和10秒 UI 时限保持。它是 macOS 当前 Store 的产品路径验证，不代替全恢复／installed／其他平台；实际输入与失败见[进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-09原会话权限停止与自动审批闭环)。
 
-[冷审核恢复](../packages/agent/test/isolated/recovery/run-resume-check-ownership.test.ts)使用真实子进程留下已结算的审核及失去 owner 的原 Run。seed 完整写闭同目录临时文件后才发布原 ready，父仍在原五秒内观察并真实停止所持 child，不能以空文件存在代替完整 Store ID。异常独立关闭已取得的冷 Store／DB，保留原错误、ready 字节与可取得的 metadata；原 identity／proof／generation、13 个静态断言和每例十秒期限保持。临时目录及 URL 转换使用标准平台接口，Windows/Linux 原生资格仍后置；本机原并发完整回归和唯一控制复现的准确范围归[当前进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-13当前默认回归与冷审核恢复交接)。
+[冷启动权限恢复](../packages/agent/test/isolated/recovery/run-resume-configuration-compatibility.test.ts)使用真实 SIGKILL 核对原人工卡、旧 owner 世代拒绝、配置变化和单次效果。不得通过原审核模型重新生成许可。
 
 ## 显式命令与 CI
 

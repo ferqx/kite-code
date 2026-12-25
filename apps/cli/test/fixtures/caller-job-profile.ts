@@ -64,7 +64,7 @@ export async function callerJobProfile() {
                 name: 'exec_command',
                 arguments: JSON.stringify({
                   cmd: `printf 'JOB_${key}_UTF8 中🙂é\\n'; while :; do /bin/sleep 1; done`,
-                  wait_ms: 0,
+                  background: true,
                 }),
               },
             })),

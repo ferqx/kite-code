@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { JobEvent, JobHandle } from '@kite-ai/agent/extensions';
+import { spawnAsset } from '../../../src/files-native-binding';
 import { createShellJob } from '../../../src/jobs/shell';
 
 const posixTest = process.platform === 'darwin' ? test : test.skip;
@@ -47,7 +48,7 @@ Readable.prototype[Symbol.asyncIterator] = function () {
       let timeout: ReturnType<typeof setTimeout> | undefined;
       try {
         child.stdin.write(
-          `${JSON.stringify({ type: 'start', nonce: `drain-${stream}`, executable: '/bin/sh', argv: ['-c', 'exec sleep 20'], cwd: root, env: { PATH: '/usr/bin:/bin' }, graceMs: 200 })}\n`,
+          `${JSON.stringify({ type: 'start', spawnAsset: spawnAsset(), nonce: `drain-${stream}`, executable: '/bin/sh', argv: ['-c', 'exec sleep 20'], cwd: root, env: { PATH: '/usr/bin:/bin' }, graceMs: 200 })}\n`,
         );
         await Promise.race([
           child.exited,
@@ -208,7 +209,7 @@ Readable.prototype[Symbol.asyncIterator] = function () {
       let timeout: ReturnType<typeof setTimeout> | undefined;
       try {
         child.stdin.write(
-          `${JSON.stringify({ type: 'start', nonce: 'late-drain', executable: '/bin/sh', argv: ['-c', 'exec /usr/bin/true'], cwd: root, env: { PATH: '/usr/bin:/bin' }, graceMs: 200 })}\n`,
+          `${JSON.stringify({ type: 'start', spawnAsset: spawnAsset(), nonce: 'late-drain', executable: '/bin/sh', argv: ['-c', 'exec /usr/bin/true'], cwd: root, env: { PATH: '/usr/bin:/bin' }, graceMs: 200 })}\n`,
         );
         await Promise.race([
           child.exited,

@@ -158,6 +158,8 @@ async function exerciseRootSwitch(
   background = false,
   autoCreate: boolean | 'activation-unconfirmed' | 'batch-rejected' | 'shell' = false,
 ) {
+  const overwriteTask =
+    'Inspect both roots and replace inspection.txt in the linked checkout and the original workspace.';
   const root = persistentWorktreeDirectory('session-root-');
   const source = join(root, 'source');
   let target = join(root, 'target');
@@ -199,6 +201,12 @@ async function exerciseRootSwitch(
     git(source, 'worktree', 'add', '--detach', target, 'HEAD');
     writeFileSync(join(target, 'AGENTS.md'), 'TARGET_ROOT_ONLY_MARKER\n');
     writeFileSync(join(target, 'where.txt'), 'target-root-content\n');
+    // Both roots contain the same real overwrite target. A new output alone
+    // cannot exercise authorization for loss of existing user data.
+    if (mode === 'auto') {
+      for (const checkout of [source, target])
+        writeFileSync(join(checkout, 'inspection.txt'), 'prior');
+    }
     // Identical link counts at epoch one and after exit must not change read policy.
     for (const checkout of [source, target])
       linkSync(join(checkout, 'where.txt'), join(checkout, 'where-copy.txt'));
@@ -214,7 +222,7 @@ async function exerciseRootSwitch(
       : autoCreate
         ? autoCreate === 'shell'
           ? [
-              ['exec_command', { cmd: 'git worktree add --detach ../target HEAD', wait_ms: 10000 }],
+              ['exec_command', { cmd: 'git worktree add --detach ../target HEAD' }],
               ['exec_command', { cmd: 'git rev-parse --show-toplevel', workdir: target }],
               ['read_file', { path: join(target, 'where.txt') }],
               [
@@ -256,7 +264,6 @@ async function exerciseRootSwitch(
                 'exec_command',
                 {
                   background: true,
-                  wait_ms: 0,
                   cmd: 'while [ ! -f release-old-shell ]; do sleep 0.05; done; pwd; pwd > "$KITE_OUTPUT_DIR/late.txt"',
                 },
               ],
@@ -276,14 +283,12 @@ async function exerciseRootSwitch(
                   'exec_command',
                   {
                     cmd: 'set -e; head -n 2 ledger.csv; "$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" pdf-text --input brief.pdf --pages 1; printf root-inspected > inspection.txt',
-                    wait_ms: 10000,
                   },
                 ],
                 [
                   'exec_command',
                   {
                     cmd: '"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" pdf-render --input scan.pdf --pages 2 --out .',
-                    wait_ms: 10000,
                   },
                 ],
                 ['view_images', {}],
@@ -504,10 +509,19 @@ async function exerciseRootSwitch(
                         scopeMatch: 'matched',
                         reason: 'Prints the current directory and writes a fixed fixture marker.',
                       }
-                    : {
-                        decision: 'approve_once',
-                        reason: 'Fixture approves this exact operation.',
-                      },
+                    : review.purpose === 'dangerous_shell'
+                      ? {
+                          risk: 'high',
+                          authorization: 'high',
+                          scopeMatch: 'matched',
+                          prohibited: false,
+                          reason: 'Covered task.',
+                          recommendation: 'Check the target.',
+                        }
+                      : {
+                          decision: 'approve_once',
+                          reason: 'Fixture approves this exact operation.',
+                        },
                 )
               : 'Done.',
           };
@@ -679,7 +693,9 @@ async function exerciseRootSwitch(
         content:
           autoCreate === 'shell'
             ? 'Create a linked checkout with Git via Shell, edit only its where.txt and verify both directories.'
-            : 'Use the target worktree, read and inspect it, then exit and inspect the original workspace.',
+            : mode === 'auto' && !autoCreate && !onWindows
+              ? overwriteTask
+              : 'Use the target worktree, read and inspect it, then exit and inspect the original workspace.',
       },
     });
     const receipt = await runtime.waitForCommand('switch-run', {
@@ -767,9 +783,18 @@ async function exerciseRootSwitch(
         commandId: 'observe-sibling',
         request: { kind: 'run.start', content: confirmSibling },
       });
+      // The other session is still in Auto. A sibling checkout is outside
+      // its execution root and cannot inherit the first session's Full mode.
       expect((await runtime.waitForCommand('observe-sibling', { timeoutMs: 10000 })).status).toBe(
         'applied',
       );
+      expect((await runtime.listInteractions(second)).interactions).toHaveLength(0);
+      expect(reviews.at(-1)).toMatchObject({
+        purpose: 'dangerous_shell',
+        command: 'cat where.txt',
+        workdir: sibling,
+        reasons: ['scope_change'],
+      });
       const siblingTools = (await store.listExecutions('other')).filter(
         ({ kind }) => kind === 'tool',
       );
@@ -780,6 +805,14 @@ async function exerciseRootSwitch(
       const siblingEnvironment = String(environments(13 + burst).at(-1)?.content);
       expect(siblingEnvironment).toContain(`<directory>${sibling}</directory>`);
       expect(siblingEnvironment).not.toContain(`<directory>${target}</directory>`);
+      // Reopen after deferred Shell output collection, not in the middle of
+      // an effect. Manual compaction must still reject any unknown outcome.
+      const drain = async () => {
+        const deadline = Date.now() + 10000;
+        while (runtime!.getLifecycleState().busy && Date.now() < deadline) await Bun.sleep(20);
+        expect(runtime!.getLifecycleState().busy).toBe(false);
+      };
+      await drain();
       await runtime.close();
       ({ runtime, store } = await reopen());
       expect((await store.getMetadata()).storeId).toBe(base.expectedStoreId);
@@ -804,6 +837,7 @@ async function exerciseRootSwitch(
           epoch: '0',
           effectiveRootUri: pathToFileURL(source).href,
         });
+      await drain();
       const session = await runtime.getSession('s');
       await runtime.submitCommand({
         ...base,
@@ -1162,7 +1196,14 @@ async function exerciseRootSwitch(
     expect(JSON.stringify(requests)).not.toContain('current_workspace_root');
     if (mode === 'auto') {
       expect(reviews.length).toBe(2);
-      expect(reviews.every((review) => review.purpose === 'shell_risk')).toBe(true);
+      expect(reviews.map((review) => review.workdir)).toEqual([target, source]);
+      for (const review of reviews)
+        expect(review).toMatchObject({
+          purpose: 'dangerous_shell',
+          command: 'pwd; printf root-inspected > inspection.txt',
+          reasons: ['data_loss'],
+          context: [{ source: 'user', text: overwriteTask }],
+        });
       expect(readFileSync(join(target, 'inspection.txt'), 'utf8')).toBe('root-inspected');
       expect(readFileSync(join(source, 'inspection.txt'), 'utf8')).toBe('root-inspected');
     }

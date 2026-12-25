@@ -5,7 +5,7 @@ import { additionalFailureExplanations, denialExplanations } from './tool-failur
 const explanations: Readonly<Record<string, string>> = {
   ...additionalFailureExplanations,
   invalid_shell_arguments:
-    'The command arguments are invalid. Check the current tool schema and use the declared filesystem and network values independently.',
+    'The command arguments are invalid. Check the current tool schema and provide only supported arguments.',
   shell_reference_not_found:
     'The original Shell session was not found. Use the session_id returned by exec_command for this conversation.',
   shell_unverifiable:

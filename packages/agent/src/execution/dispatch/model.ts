@@ -45,32 +45,6 @@ import {
 } from './contracts';
 import type { UnifiedExecution } from './core';
 
-export async function authorizationCheck(
-  this: UnifiedExecution,
-  scope: ToolScope,
-  input: Omit<
-    Parameters<typeof runInternalModelCall>[0],
-    'purpose' | 'store' | 'resources' | 'owner' | 'signal' | 'checkpoint' | 'dispatchAdmission'
-  >,
-): Promise<void> {
-  await this.liveScope(scope, input.execution.id, async (bound) =>
-    runInternalModelCall({
-      purpose: 'authorization_check',
-      ...input,
-      store: this.options.store,
-      resources: this.options.resources,
-      owner: bound.owner,
-      signal: bound.signal,
-      dispatchAdmission: this.options.dispatchAdmission,
-      checkpoint: async () => {
-        bound.signal.throwIfAborted();
-        await bound.checkpoint?.();
-        await bound.checkFreshness?.();
-      },
-    }),
-  );
-}
-
 export async function internalModel(
   this: UnifiedExecution,
   scope: ToolScope,

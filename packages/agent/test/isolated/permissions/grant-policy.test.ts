@@ -203,7 +203,18 @@ test('native Windows process authority excludes a previously offered exact comma
       grantSatisfiesDefaultCheck: true,
       grantOffers: [candidate],
       executionScope: { filesystem: 'full_access', network: native ? 'internet' : 'none' },
-      ...(native ? { windowsNativeUserProcess: true as const } : {}),
+      ...(native
+        ? {
+            windowsNativeUserProcess: true as const,
+            shellRisk: {
+              cwd: 'C:/repo',
+              reasons: ['data_loss' as const],
+              evidence: 'fixture',
+              fingerprint: 'f'.repeat(64),
+              incomplete: false,
+            },
+          }
+        : {}),
     }),
   });
   const invocation: AuthorizationRequest = {
@@ -228,4 +239,72 @@ test('native Windows process authority excludes a previously offered exact comma
     executionScope: { filesystem: 'full_access', network: 'internet' },
   });
   expect(await p.reuseRevision!(invocation, cap, candidate, fresh)).toBeNull();
+});
+
+test('trusted Auto classifies the original Windows Job without disabling independent decisions', async () => {
+  const cap = { kind: 'job', definitionId: 'shell.command', definitionVersion: '1' } as const;
+  const scope = { filesystem: 'full_access', network: 'internet' } as const;
+  const risk = {
+    reasons: ['data_loss' as const],
+    fingerprint: 'f'.repeat(64),
+    evidence: '[]',
+    cwd: 'C:/repo',
+    incomplete: false,
+    nativeScope: scope,
+  };
+  const input = { ...request(), ...cap, input: { command: 'rm draft.txt' } };
+  let mode: 'auto' | 'accept_edits' | 'full' = 'auto',
+    trusted = true,
+    hardAllowed = true,
+    dangerous = false,
+    manual = false;
+  const policy = createPermissionPolicy({
+    readPolicy: () => ({ mode, workspaceTrust: trusted, revision: 'native', allowed: [cap] }),
+    describeCapability: () => ({
+      ...cap,
+      hardAllowed,
+      revision: 'host',
+      safeRead: false,
+      windowsNativeUserProcess: true,
+      effects: ['process', 'network', 'external'],
+      executionScope: scope,
+      commandDigest: 'a'.repeat(64),
+      autoReview: 'none',
+      ...(dangerous ? { shellRisk: risk } : {}),
+      ...(manual ? { requiresApproval: true as const } : {}),
+    }),
+  });
+  const ordinary = await policy.authorize({ ...input, input: { command: 'date +%A' } });
+  expect(ordinary.allowed).toBeTrue();
+  expect(ordinary.approval).toBeUndefined();
+  expect(ordinary.shellRisk).toBeUndefined();
+  dangerous = true;
+  const pending = await policy.authorize(input);
+  expect(pending.allowed).toBeFalse();
+  expect(pending.shellRisk).toEqual(risk);
+  expect(pending.approval?.request).toMatchObject({
+    windowsNativeUserProcess: true,
+    executionScope: scope,
+  });
+  expect(pending.approval?.options).toHaveLength(1);
+  expect(pending.revision).not.toBe(ordinary.revision);
+  manual = true;
+  const required = await policy.authorize(input);
+  expect(required.allowed).toBeFalse();
+  expect(required.shellRisk).toBeUndefined();
+  manual = false;
+  trusted = false;
+  expect(await policy.authorize(input)).toMatchObject({
+    allowed: false,
+    reason: 'workspace_untrusted',
+  });
+  trusted = true;
+  hardAllowed = false;
+  expect((await policy.authorize(input)).shellRisk).toBeUndefined();
+  hardAllowed = true;
+  mode = 'accept_edits';
+  expect((await policy.authorize(input)).shellRisk).toBeUndefined();
+  expect((await policy.authorize(input)).allowed).toBeFalse();
+  mode = 'full';
+  expect((await policy.authorize(input)).allowed).toBeTrue();
 });

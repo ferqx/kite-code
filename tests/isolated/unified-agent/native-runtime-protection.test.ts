@@ -12,8 +12,11 @@ import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-asset
 import { launchPairedService } from '@kite-ai/service/paired';
 import { terminalSqliteEngineRoot } from '@kite-ai/service/sqlite-release-assets';
 import { buildNativeCandidate } from '../../../apps/desktop/scripts/build-native';
-import { ownedUserConfiguration } from '../../../apps/service/test/fixtures/user-configuration-fixture';
-import { buildTerminalBundle } from '../../../scripts/release/terminal-bundle';
+import {
+  localModelConfiguration,
+  ownedUserConfiguration,
+} from '../../../apps/service/test/fixtures/user-configuration-fixture';
+import { testTerminalBundle } from '../../fixtures/formal-optional-capabilities/candidate';
 import { privateDirectory, temporaryDirectory } from '../../fixtures/test-filesystem';
 
 const hash = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
@@ -45,7 +48,7 @@ test.skipIf(process.platform !== 'darwin')(
     const requests: Message[][] = [];
     const coldAssets: ReturnType<typeof acquireArtifactAccess>[] = [];
     try {
-      const terminal = await buildTerminalBundle({ destination: join(root, 'terminal-build') });
+      const terminal = await testTerminalBundle(root, join(root, 'terminal-build'));
       const electron = createRequire(
         resolve(import.meta.dir, '../../../apps/desktop/package.json'),
       )('electron') as string;
@@ -110,22 +113,12 @@ test.skipIf(process.platform !== 'darwin')(
           );
         },
       });
-      const config = JSON.stringify({
-        modelId: 'fixed',
-        models: [
-          {
-            id: 'fixed',
-            provider: 'compatible',
-            model: 'fixed',
-            baseURL: `${provider.url.href}v1`,
-          },
-        ],
-        tools: [
-          { id: 'files.read', definitionVersion: '5' },
-          { id: 'files.write', definitionVersion: '3' },
-        ],
-      });
-      writeFileSync(join(profile.profilePath, 'config.jsonc'), config, { mode: 0o600 });
+      const config = JSON.stringify(
+        localModelConfiguration(`${provider.url.href}v1`, {
+          id: 'fixed',
+          tools: ['files.read', 'files.write'],
+        }),
+      );
       writeFileSync(userConfiguration.path, config, { mode: 0o600 });
       const free = () => {
         for (const path of [built.root, built.terminal.root])
@@ -199,6 +192,7 @@ test.skipIf(process.platform !== 'darwin')(
       let runId = receiptRunId(command.receipt),
         run = runId ? await client.getRun(runId) : null;
       while (!run || run.isActive) {
+        if (command.status === 'rejected') throw Error(JSON.stringify(command.receipt));
         if (Date.now() > deadline) throw Error('native_protection_run_deadline');
         await Bun.sleep(10);
         command = await client.getCommand('protected-work');
@@ -244,7 +238,7 @@ test.skipIf(process.platform !== 'darwin')(
       for (const [path, bytes] of originals) expect(readFileSync(path)).toEqual(bytes);
       for (const [path, bytes] of manifests) expect(readFileSync(path)).toEqual(bytes);
       expect(readFileSync(join(root, 'neighbor.txt'), 'utf8')).toBe('实际邻居 UTF8 😀\r\n');
-      expect(readFileSync(join(profile.profilePath, 'config.jsonc'), 'utf8')).toBe(config);
+      expect(readFileSync(userConfiguration.path, 'utf8')).toBe(config);
       const after = verifyNativeRuntimeBundle(built.root);
       expect(after.digest).toBe(built.digest);
       expect(after.terminal.digest).toBe(built.terminal.digest);

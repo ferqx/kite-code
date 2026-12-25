@@ -1,18 +1,14 @@
 import { expect, test } from 'bun:test';
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createFixedModel, type ModelEvent } from '@kite-ai/ai';
+import {
+  createPrivateText,
+  privateDirectory,
+  removeTemporaryDirectory,
+  temporaryDirectory,
+} from '../../../../../tests/fixtures/test-filesystem';
 import { createRuntime } from '../../../src';
 import { createArtifactStore } from '../../../src/artifacts';
 import type { ToolContext } from '../../../src/extensions';
@@ -21,9 +17,9 @@ import { openSqliteStore } from '../../../src/sqlite';
 import type { Json } from '../../../src/storage/types';
 
 function fixture() {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-tool-paths-')));
+  const root = temporaryDirectory('kite-tool-paths-');
   const workspace = join(root, 'workspace');
-  mkdirSync(workspace);
+  privateDirectory(workspace);
   const files = createWorkspaceFiles({
     root: workspace,
     protectedPaths: ['private'],
@@ -56,7 +52,7 @@ function fixture() {
         } as ToolContext),
     async close() {
       await files.close();
-      rmSync(root, { recursive: true, force: true });
+      removeTemporaryDirectory(root);
     },
   };
 }
@@ -64,7 +60,7 @@ function fixture() {
 test('three Model file tools and internal queries normalize workspace paths while preserving results and checkpoint capture', async () => {
   const f = fixture();
   try {
-    mkdirSync(join(f.workspace, 'nested'));
+    privateDirectory(join(f.workspace, 'nested'));
     const path = join(f.workspace, 'nested', 'Exact.txt');
     const write = await f.call('write', { path, content: 'original\n', base: null });
     expect(write.outcome).toBe('succeeded');
@@ -161,7 +157,7 @@ test('parent creation rejects protected scopes, real file blockers, links and ca
     expect(protectedWrite.details).toMatchObject({ code: 'file_path_protected' });
     expect(protectedWrite.content).toContain('Approval does not bypass');
     expect(existsSync(join(f.workspace, 'private'))).toBe(false);
-    writeFileSync(join(f.workspace, 'blocker'), 'keep');
+    createPrivateText(join(f.workspace, 'blocker'), 'keep');
     const blocked = await f.call('write', {
       path: 'blocker/child/file.txt',
       content: 'bad',
@@ -173,7 +169,7 @@ test('parent creation rejects protected scopes, real file blockers, links and ca
     expect(blocked.content).toContain('Parent directory "blocker"');
     expect(readFileSync(join(f.workspace, 'blocker'), 'utf8')).toBe('keep');
     const outside = join(f.root, 'outside');
-    mkdirSync(outside);
+    privateDirectory(outside);
     symlinkSync(
       outside,
       join(f.workspace, 'escape'),
@@ -203,7 +199,7 @@ test('parent creation rejects protected scopes, real file blockers, links and ca
 test('directory defaults, absolute roots and native Windows separators select the fixed workspace', async () => {
   const f = fixture();
   try {
-    writeFileSync(join(f.workspace, 'local.txt'), 'local');
+    createPrivateText(join(f.workspace, 'local.txt'), 'local');
     const inputs = [{ limit: 50 }, { path: '' }, { path: '.' }, { path: f.workspace }];
     for (const input of inputs) {
       const result = await f.files.list({
@@ -216,8 +212,8 @@ test('directory defaults, absolute roots and native Windows separators select th
       });
     }
     if (process.platform === 'win32') {
-      mkdirSync(join(f.workspace, 'nested'));
-      writeFileSync(join(f.workspace, 'nested', 'file.txt'), 'native');
+      privateDirectory(join(f.workspace, 'nested'));
+      createPrivateText(join(f.workspace, 'nested', 'file.txt'), 'native');
       for (const path of [
         'nested\\file.txt',
         join(f.workspace.toUpperCase(), 'nested', 'file.txt'),
@@ -327,10 +323,10 @@ test('Tool path conversion rejects escapes before capture and preserves native p
   const f = fixture();
   try {
     const sibling = `${f.workspace}-other`;
-    mkdirSync(sibling);
-    writeFileSync(join(sibling, 'outside.txt'), 'outside');
-    mkdirSync(join(f.workspace, 'private'));
-    writeFileSync(join(f.workspace, 'private', 'secret.txt'), 'private');
+    privateDirectory(sibling);
+    createPrivateText(join(sibling, 'outside.txt'), 'outside');
+    privateDirectory(join(f.workspace, 'private'));
+    createPrivateText(join(f.workspace, 'private', 'secret.txt'), 'private');
     const paths = [
       join(sibling, 'outside.txt'),
       '../workspace-other/outside.txt',

@@ -196,55 +196,55 @@ async function fixture(phase: 'prepare' | 'queue') {
 }
 
 for (const phase of ['prepare', 'queue'] as const)
-  test(`Auto total budget covers actual ${phase} waiting without waiting for the original gate`, async () => {
+  test(`no approval workload or implicit timeout grant during ${phase}`, async () => {
     const f = await fixture(phase);
     try {
       await f.start();
-      await bounded(f.effect.waiting);
-      expect(f.counts()).toEqual({
-        effects: 1,
-        reviews: 0,
-        holderStarts: phase === 'queue' ? 1 : 0,
-        preparationCalls: phase === 'prepare' ? 1 : 0,
-        preparationReleased: false,
-      });
-      const executions = await f.store.listExecutions('s');
-      const check = executions.find((entry) => entry.definitionId === 'reviewer')!;
-      expect(check.status).toBe('failed');
-      expect(check.result).toMatchObject({ code: 'authorization_check_timeout', incomplete: true });
-      const timing = (
-        check.result as {
-          timing: {
-            budgetMs: number;
-            prepareMs: number;
-            queueMs: number;
-            providerMs: number;
-            totalMs: number;
-          };
-        }
-      ).timing;
-      expect(timing.budgetMs).toBe(40);
-      expect(timing.totalMs).toBeGreaterThanOrEqual(timing.budgetMs);
-      expect(timing.prepareMs).toBeGreaterThanOrEqual(0);
-      expect(timing.queueMs).toBeGreaterThanOrEqual(0);
-      expect(timing.providerMs).toBe(0);
-      expect(timing.prepareMs + timing.queueMs + timing.providerMs).toBe(timing.totalMs);
-      if (phase === 'prepare') expect(timing.queueMs).toBe(0);
-      else {
-        expect(timing.queueMs).toBeGreaterThan(0);
-        expect(executions.find((entry) => entry.definitionId === 'fixture.hold')!.status).toBe(
-          'dispatching',
-        );
-        // An unsettled sibling still holds the original batch join and shared
-        // permit; timeout continuation does not add capacity or skip that join.
-        expect(f.model.requests).toHaveLength(1);
+      const expectedStoreId = (await f.store.getMetadata()).storeId;
+      if (phase === 'queue') {
+        await Bun.sleep(100);
+        expect(f.counts().effects).toBe(0);
+        f.release();
       }
-      f.release();
+      const card = await bounded(
+        (async () => {
+          for (let i = 0; i < 300; i++) {
+            const found = (
+              await f.runtime.listInteractions({
+                expectedStoreId,
+                sessionId: 's',
+                state: 'pending',
+              })
+            ).interactions[0];
+            if (found) return found;
+            await Bun.sleep(8);
+          }
+          throw Error('missing approval');
+        })(),
+      );
+      await Bun.sleep(100);
+      expect(f.counts()).toMatchObject({
+        reviews: 0,
+        effects: 0,
+        preparationCalls: 0,
+        holderStarts: phase === 'queue' ? 1 : 0,
+      });
+      expect(
+        (await f.store.listExecutions('s')).some((row) => row.definitionId === 'reviewer'),
+      ).toBe(false);
+      await f.runtime.answerInteraction({
+        expectedStoreId,
+        subjectId: 'owner',
+        commandId: 'allow',
+        presentationSessionId: 's',
+        interactionId: card.id,
+        expectedRevision: card.revision,
+        answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
+      });
+      await bounded(f.effect.waiting);
       await f.runtime.waitForCommand('work');
-      expect((await f.store.getView('s')).runs[0]!.status).toBe('completed');
-      expect(f.counts().reviews).toBe(0);
-      expect(f.model.requests).toHaveLength(2);
+      expect(f.counts()).toMatchObject({ reviews: 0, effects: 1, preparationCalls: 0 });
     } finally {
       await f.close();
     }
-  }, 10_000);
+  }, 10000);

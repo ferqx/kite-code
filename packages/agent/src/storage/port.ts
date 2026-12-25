@@ -202,6 +202,36 @@ export interface PermissionControlRead {
   readonly scope: string;
   readonly revision: string;
 }
+export interface ShellReviewInput extends OwnedWrite {
+  /** The original Job remains running while its first, stopped launch is reviewed. */
+  recovery?: {
+    proposal: import('../execution-runtime/diagnosis').RecoveryProposal;
+    original: Json;
+    startedReference?: Json;
+  };
+  lookupOnly?: boolean;
+  executionId: string;
+  attempt: number;
+  revision: string;
+  binding: string;
+  inputDigest: string;
+  controlReads?: readonly PermissionControlRead[];
+  result?: {
+    decision: 'approve_once' | 'reject' | 'failed';
+    assessment?: Omit<import('../execution/shell-assessment').ShellAssessment, 'consent'>;
+    reason: string;
+    usage?: Json;
+  };
+}
+export type ShellReviewRecord = {
+  state: 'reserved' | 'pending' | 'approve_once' | 'reject' | 'ask_user' | 'failed';
+  description?: string;
+  recommendation?: string;
+  reason?: string;
+  context?: Json;
+  earlierTurns?: Json[][];
+};
+
 export interface DispatchInput extends OwnedWrite {
   executionId: string;
   /** Captured by the trusted Host, not extension result or caller input. */
@@ -213,6 +243,7 @@ export interface DispatchInput extends OwnedWrite {
     snapshot?: { namespace: string; version: string; data: Json };
     controlReads?: readonly PermissionControlRead[];
     checkExecutionId?: string;
+    shellReviewBinding?: string;
     policyEvidenceId?: string;
     materialReviewed?: true;
     interactionId?: string;
@@ -1257,6 +1288,7 @@ export interface Store {
   ): Promise<ExecutionRecord>;
   persistInternalModelPartial(input: PersistAuthorizationCheckPartialInput): Promise<void>;
   finishInternalModel(input: Omit<FinishExecutionInput, 'message'>): Promise<ExecutionRecord>;
+  shellReview(input: ShellReviewInput): Promise<ShellReviewRecord>;
   ensureAuthorizationCheck(input: EnsureAuthorizationCheckInput): Promise<AuthorizationCheckFact>;
   resolveAutoAuthorization(
     input: ResolveAutoAuthorizationInput,

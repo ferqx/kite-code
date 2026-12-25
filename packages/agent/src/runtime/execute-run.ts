@@ -485,7 +485,6 @@ export async function executeRunWithThread(
         jobs: current.selected.jobs,
         sources: current.sources,
         permissions: current.permissions,
-        authorizationCheck: binding.authorizationCheck,
         toolBehaviors: current.selected.toolBehaviors,
         conditions: current.conditions,
         executionRoot: current.executionRoot,

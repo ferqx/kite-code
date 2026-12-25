@@ -782,7 +782,7 @@ export function checkUnifiedFormalConsumers(root: string): {
               name === 'release-candidate.yml'
                 ? 'bun run release:build --product native --directory dist/unified-native --terminal dist/unified-terminal --archive dist/unified-native.tar.gz'
                 : name === 'platform-capability-probe.yml'
-                  ? 'bun run release:build --directory dist/unified-terminal'
+                  ? 'bun scripts/release/platform-build.ts --directory dist/probe/owned/unified-terminal'
                   : 'bun test --parallel=1 --max-concurrency=1 packages/agent/test/isolated/windows-path-security/default.test.ts packages/agent/test/isolated/config/mcp-selection-windows.test.ts apps/desktop/test/isolated/windows-node-access.test.ts';
             const consumer = steps.findIndex(
               (step) =>
@@ -799,12 +799,42 @@ export function checkUnifiedFormalConsumers(root: string): {
               add('formal-ci-native-build-environment-missing', location, jobName);
           }
           const platformDiagnostic = name === 'platform-capability-probe.yml';
+          if (platformDiagnostic) {
+            const labels = ['macos-15-arm64', 'windows-2022-x64', 'windows-2025-x64'];
+            const rows = matrix?.include;
+            if (
+              job['runs-on'] !== '${{ matrix.os }}' ||
+              (job.env as Record<string, unknown>)?.QUALIFICATION_RUNNER_CLASS !==
+                '${{ matrix.runner_class }}' ||
+              !Array.isArray(rows) ||
+              rows.length !== labels.length ||
+              !labels.every((label) =>
+                rows.some(
+                  (row) =>
+                    row.os === label.slice(0, label.lastIndexOf('-')) &&
+                    row.runner_class === label + '-github-hosted',
+                ),
+              ) ||
+              !steps.some(
+                (step) =>
+                  step.if === "runner.os == 'Windows'" &&
+                  step.run === 'bun scripts/release/verify-windows-product.ts ${{ matrix.os }}',
+              )
+            )
+              add(
+                'formal-ci-platform-matrix',
+                location,
+                'requires macOS 15 and Windows Server 2022/2025 with matching native runner classes',
+              );
+          }
           const platformRelease = name === 'release-candidate.yml';
           const platformProbe = 'bun run scripts/release/unified-platform-probe.ts';
           const platformVerify = 'bun run scripts/release/unified-platform-verify.ts';
           if (platformDiagnostic || platformRelease) {
             const report = `\${{ github.workspace }}/dist/unified-evidence/platform.json`;
-            const candidate = `\${{ github.workspace }}/dist/unified-terminal`;
+            const candidate = platformDiagnostic
+              ? `\${{ github.workspace }}/dist/probe/owned/unified-terminal`
+              : `\${{ github.workspace }}/dist/unified-terminal`;
             const commandIndex = (command: string, condition?: string) =>
               steps.findIndex(
                 (step) =>

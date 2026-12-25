@@ -161,7 +161,6 @@ export async function runLiveTreePermissions(
           'task.list',
           'task.interrupt',
         ],
-        checker: options.model,
         hostModel: options.hostModel,
       });
       checks.independentCustomCheckerNotDefaultAuto = true;

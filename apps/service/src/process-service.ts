@@ -19,7 +19,6 @@ import {
   enableWindowsShellDiagnostics,
   recoverShellScratch,
   shellSupervisorAsset,
-  windowsGitBashPreparation,
   windowsShellAssets,
   withBundledRipgrep,
 } from '@kite-ai/agent/jobs/shell';
@@ -92,6 +91,7 @@ import {
   borrowWindowsPairedArtifact,
   retainWindowsPairedArtifact,
 } from './windows-paired-artifact';
+import { boundWindowsEnvironment } from './windows-shell-environment';
 
 type ProcessResources = {
   runtime?: ReturnType<typeof createRuntime>;
@@ -561,10 +561,6 @@ export async function assembleProcessService(
           await Promise.all([modelPool?.close(), loopScheduler?.close()]);
           await scratchRecovery;
           await startupWorktree?.close();
-          if (desktopPair && windowsDesktop) {
-            const stateRoot = join(selected.profilePath, 'windows-sandbox');
-            await windowsGitBashPreparation.drain(stateRoot);
-          }
           await registryRuntime?.close();
           await trace?.close();
           registryRuntime?.releasePreparedAssets();
@@ -754,12 +750,6 @@ export async function assembleProcessService(
     if (desktopShell && shell) void desktopShell.warm(shell).catch(() => {});
     if (desktopPair && windows)
       closeShellDiagnostics = enableWindowsShellDiagnostics(windows.stateRoot);
-    if (desktopPair && windows?.kind === 'native-git-bash' && windows.confinedBashCompatibility)
-      windowsGitBashPreparation.start(
-        windows.stateRoot,
-        windows.confinedBashCompatibility,
-        windows.fullShellExecutable,
-      );
     return service;
   } catch (error) {
     try {
@@ -889,6 +879,30 @@ async function packagedShellAssets(
       ),
     ),
   );
+  const env = {
+    ...ripgrep.env,
+    ...(helper && documentRuntime
+      ? {
+          KITE_DOCUMENTS_BUN: documentRuntime,
+          KITE_DOCUMENTS_HELPER: helper,
+          ...(process.versions.electron ? { KITE_DOCUMENTS_NODE: process.execPath } : {}),
+        }
+      : {}),
+    ...(officeSkills ? { KITE_OFFICE_SKILLS_DIR: officeSkills } : {}),
+    ...(officeCli ? { KITE_OFFICE_CLI: officeCli } : {}),
+    ...(!windows && desktopAssets?.desktopCli
+      ? { KITE_AGENT_DESKTOP: desktopAssets.desktopCli }
+      : {}),
+  };
+  // Only this default host knows the provenance of the bundled runtime.
+  // Deployment-specific restrictions stay in the separate host lists.
+  const runtimeRoots = [
+    ...(frameworks ? [frameworks] : []),
+    ...(officeCli ? [dirname(officeCli)] : []),
+    ...(desktopAssets ? [desktopAssets.root] : []),
+    ...(helper ? [dirname(helper)] : []),
+    ...(officeSkills ? [officeSkills] : []),
+  ];
   return {
     platform: process.platform as 'darwin' | 'win32',
     configurationId: windows
@@ -896,21 +910,7 @@ async function packagedShellAssets(
         ? 'default.windows-powershell'
         : 'default.windows-host-shell-v1'
       : 'default.macos-host-shell-v1',
-    env: {
-      ...ripgrep.env,
-      ...(helper && documentRuntime
-        ? {
-            KITE_DOCUMENTS_BUN: documentRuntime,
-            KITE_DOCUMENTS_HELPER: helper,
-            ...(process.versions.electron ? { KITE_DOCUMENTS_NODE: process.execPath } : {}),
-          }
-        : {}),
-      ...(officeSkills ? { KITE_OFFICE_SKILLS_DIR: officeSkills } : {}),
-      ...(officeCli ? { KITE_OFFICE_CLI: officeCli } : {}),
-      ...(!windows && desktopAssets?.desktopCli
-        ? { KITE_AGENT_DESKTOP: desktopAssets.desktopCli }
-        : {}),
-    },
+    env: windows ? boundWindowsEnvironment(env) : env,
     supervisorPath,
     bunExecutable: process.execPath,
     shellExecutable: windows?.shell ?? '/bin/sh',
@@ -932,14 +932,11 @@ async function packagedShellAssets(
       temporaryRoot: prepareOutputStaging(join(profile.coordinationPath, 'shell-staging')),
       trustedExecutables: [],
       protectedRoots: [],
-      readonlyAssets: frameworks ? [nodeFfiAsset()] : [],
-      runtimeReadOnlyRoots: [
-        ...(frameworks ? [frameworks] : []),
-        ...(officeCli ? [dirname(officeCli)] : []),
-        ...(desktopAssets ? [desktopAssets.root] : []),
-        ...(helper ? [dirname(helper)] : []),
-        ...(officeSkills ? [officeSkills] : []),
-      ],
+      readonlyAssets: [],
+      runtimeReadOnlyRoots: windows ? runtimeRoots : [],
+      ...(!windows
+        ? { bundledRuntime: { assets: frameworks ? [nodeFfiAsset()] : [], roots: runtimeRoots } }
+        : {}),
     },
   };
 }

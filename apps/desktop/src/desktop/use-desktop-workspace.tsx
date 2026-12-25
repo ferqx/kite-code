@@ -38,6 +38,7 @@ import type { useConversationSummary } from './use-conversation-summary';
 import type { useDesktopNavigation } from './use-desktop-navigation';
 import type { useDesktopState } from './use-desktop-state';
 import type { useFirstSubmission } from './use-first-submission';
+import { useSandboxGuard } from './use-sandbox-guard';
 import type { useSessionSelection } from './use-session-selection';
 
 export function useDesktopWorkspace(
@@ -662,7 +663,22 @@ export function useDesktopWorkspace(
   const permissionFacts = !sessionUnavailable
     ? (state?.selection?.permissions ?? state?.selection?.permissionModeFacts)
     : undefined;
-  const composerPermission = permissionFacts?.mode.mode;
+  const sandboxGuard = useSandboxGuard(
+    bridge,
+    state?.generation,
+    desktopState.nativeWindow && document.documentElement.dataset.platform === 'windows',
+    async () => {
+      if (!state?.selection) return;
+      const intent = viewIntent.current;
+      const result = await bridge.request({
+        method: 'permission.refresh',
+        generation: state.generation,
+      });
+      if (intent === viewIntent.current && state.generation === generation.current) apply(result);
+    },
+  );
+  const preferred = permissionFacts?.mode.mode;
+  const composerPermission = sandboxGuard && preferred === 'auto' ? 'accept_edits' : preferred;
   const permissionScope = nativeHistoryScope(state);
   const observedPermissionRevision = permissionFacts?.mode.revision;
   const permissionChoiceObserved =
@@ -873,7 +889,8 @@ export function useDesktopWorkspace(
     !!resolvedChoice.choice?.modelId;
   const nextModelObserved =
     resolvedChoice?.identity === choiceIdentity && !!resolvedChoice.choice?.modelId;
-  const preparedPermission = newPermission ?? selection?.permissions?.mode.mode ?? 'auto';
+  const desired = newPermission ?? selection?.permissions?.mode.mode ?? 'auto';
+  const preparedPermission = sandboxGuard && desired === 'auto' ? 'accept_edits' : desired;
   const attachmentGeneration = state?.generation,
     attachmentSessionId = selection?.session.id,
     attachmentView = selection?.viewSelection,
@@ -1829,6 +1846,7 @@ export function useDesktopWorkspace(
     hasUnresolvedPermission,
     sessionUnavailable,
     permissionScope,
+    sandboxGuard,
     composerPermission,
     scopedActiveRun,
     libraryPreview,

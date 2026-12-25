@@ -48,16 +48,17 @@ for (const mode of ['accept_edits', 'auto'] as const) {
     writeFileSync(
       userConfigurationPath,
       JSON.stringify({
-        modelId: 'fixture',
-        models: [
-          {
-            id: 'fixture',
-            provider: 'compatible',
-            model: 'unused',
+        providers: {
+          local: {
+            type: 'openai-compatible',
             baseURL: 'http://127.0.0.1:9/v1',
+            models: { fixture: {} },
           },
-        ],
-        tools: ['task.spawn', 'task.message', 'task.follow_up'].map((id) => ({ id })),
+        },
+        agent: {
+          model: 'local:fixture',
+          tools: { mode: 'selected', include: ['task.spawn', 'task.message', 'task.follow_up'] },
+        },
       }),
     );
     const reviews: ModelRequest[] = [];
@@ -283,8 +284,7 @@ for (const mode of ['accept_edits', 'auto'] as const) {
         });
       }
       await settled('follow');
-      expect(reviews).toHaveLength(mode === 'auto' ? 1 : 0);
-      if (mode === 'auto') expect(JSON.stringify(reviews[0])).toContain('task.follow_up');
+      expect(reviews).toHaveLength(0);
 
       const received = await until('child-received', async () =>
         (await mailTo(childIdentity)).find(({ state }) => state === 'received'),
@@ -320,7 +320,7 @@ for (const mode of ['accept_edits', 'auto'] as const) {
       ).toMatchObject([{ status: 'succeeded' }, { status: 'failed' }]);
       expect(await mailTo(identity)).toHaveLength(1);
       expect(await mailTo(childIdentity)).toHaveLength(1);
-      expect(reviews).toHaveLength(mode === 'auto' ? 1 : 0);
+      expect(reviews).toHaveLength(0);
 
       await initializeLivePermissionFixture({
         ...identity,
@@ -346,7 +346,7 @@ for (const mode of ['accept_edits', 'auto'] as const) {
         result: { details: { code: 'permission_denied', reason: 'workspace_untrusted' } },
       });
       expect(await mailTo(childIdentity)).toHaveLength(1);
-      expect(reviews).toHaveLength(mode === 'auto' ? 1 : 0);
+      expect(reviews).toHaveLength(0);
     } finally {
       await runtime.close();
       await store.close();

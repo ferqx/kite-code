@@ -24,6 +24,7 @@ import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-r
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { startService } from '../../src';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 const intent = {
@@ -144,25 +145,31 @@ async function fixture(
     },
   };
   const configuration = {
-    modelId: 'parent',
-    models: ['parent', 'child'].map((id) => ({
-      id,
-      provider: 'compatible',
-      model: id,
-      baseURL: `http://127.0.0.1:${provider.port}/v1`,
-      credentialRef: 'credential:12345678-1234-1234-1234-123456789abc',
-    })),
-    tools: [
-      { id: 'files.read', definitionVersion: '5' },
-      { id: 'files.write', definitionVersion: '3' },
-      ...['task.spawn', 'task.events', 'task.list'].map((id) => ({ id, definitionVersion: '1' })),
-      ...(scenario === 'pending_job'
-        ? ['shell.execute'].map((id) => ({
-            id,
-            definitionVersion: '1',
-          }))
-        : []),
-    ],
+    providers: {
+      local: {
+        type: 'openai-compatible',
+        baseURL: `http://127.0.0.1:${provider.port}/v1`,
+        credentialRef: 'credential:12345678-1234-1234-1234-123456789abc',
+        models: { parent: {}, child: {} },
+      },
+    },
+    agent: {
+      model: 'local:parent',
+      tools: {
+        mode: 'selected',
+        include: [
+          'planning.write',
+          'planning.update',
+          'planning.review',
+          'files.read',
+          'files.write',
+          'task.spawn',
+          'task.events',
+          'task.list',
+          ...(scenario === 'pending_job' ? ['shell.execute'] : []),
+        ],
+      },
+    },
   };
   const configurationPath = join(profile.profilePath, 'config.jsonc');
   writeFileSync(configurationPath, JSON.stringify(configuration));
@@ -186,7 +193,12 @@ async function fixture(
         }
       : {}),
     child: [
-      { id: 'worker', version: '1', modelId: 'child', toolIds: ['files.read', 'files.write'] },
+      {
+        id: 'worker',
+        version: '1',
+        modelId: routeId('local', 'child'),
+        toolIds: ['files.read', 'files.write'],
+      },
     ],
     ...(scenario === 'pending_job'
       ? {
@@ -213,7 +225,7 @@ async function fixture(
         allowed: [
           ...['parent', 'child'].map((id) => ({
             kind: 'model' as const,
-            definitionId: id,
+            definitionId: routeId('local', id),
             definitionVersion: '1',
           })),
           ...['task.spawn', 'task.events', 'task.list', 'shell.execute'].map((id) => ({
@@ -245,7 +257,7 @@ async function fixture(
           const execution = await store.planExecution(input);
           if (
             input.kind === 'model' &&
-            input.definitionId === 'parent' &&
+            input.definitionId === routeId('local', 'parent') &&
             input.sessionId === 's' &&
             workId === 'work' &&
             input.originCommandId === workId &&
@@ -459,6 +471,14 @@ async function fixture(
         const command = await runtime.waitForCommand(workId, { timeoutMs: 8000 });
         const run = await f.run();
         if (!run) throw new Error(`original_run_missing:${JSON.stringify(command)}`);
+        const carrier = (await store.listExecutions('s')).find(
+          (e) => e.rootWorkCommandId === workId && e.definitionId === 'agent/worker',
+        );
+        if (carrier?.childSessionId)
+          await until(
+            async () =>
+              (await store.getView(carrier.childSessionId!)).runs.find((r) => !r.isActive) ?? null,
+          );
         return run;
       } catch (error) {
         console.error(
@@ -699,7 +719,7 @@ test('child dispatch retains parent Planning AND current custom task-review or d
         expect(card.sessionId).not.toBe('s');
         expect(existsSync(join(f.workspace, 'child.txt'))).toBe(false);
         await f.approve('files.write');
-        expect(f.reviews).toHaveLength(1);
+        expect(f.reviews).toHaveLength(0);
       }
       await f.done();
       expect(existsSync(join(f.workspace, 'child.txt'))).toBe(scenario === 'ask');
@@ -723,7 +743,7 @@ test('original parent head/proof drift during custom child task-review refuses d
       await delegateApprovals(f);
       const card = await f.card('approval');
       expect(card.definitionId).toBe('files.write');
-      expect(f.reviews).toHaveLength(1);
+      expect(f.reviews).toHaveLength(0);
       const db = new Database(join(f.profile.profilePath, 'core.db'));
       try {
         db.run('PRAGMA busy_timeout=100');

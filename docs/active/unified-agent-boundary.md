@@ -78,7 +78,7 @@ Native异常提示沿已观察的原Run生成展示Alert，不写入聊天历史
 
 模型启停的串行后继证明沿 [Service](../../apps/service/README.md#native-provider-与下一次模型绑定) → 原 [HostMutation journal](../../packages/agent/src/storage/sqlite/host-mutations-README.md) → [Client](../../packages/client/README.md) → [Native Main](../../apps/desktop/docs/planning-and-settings.md#native-提供商与模型设置) 交接。仅已应用的模型更新可附完整 `postReadSet`，它绑定原发布候选与实际 ETag；Main 只有在同一热提交、完整 scope 和后续 GET 四字段一致时才生成后继观察。该证明不授权重放、跨身份续写或跳过 CAS；失败、未知、外部变化和冷 journal 不恢复旧队列。renderer 的正常连续交互、同模型合并和关闭设置后后台保存只管理未派发意图，不取消或修改活动 Run 的封存配置。管理页的异常自动恢复只执行GET或原HostMutation ID的结果查询，包含当前Store冷未决项；普通GET不能解除unknown或恢复已丢弃尾部。明确暂态网络错误可重试原afterCommandId校验，只有原scope与proof仍一致才能继续已接受队列。恢复不重发POST、密钥、原secret或远端发现，也不修改活动Run。默认模型与普通模型均可启停，用户配置可保留指向已禁用模型的默认ID；新运行仍须使用已启用且configured的路由，不能自动替代已禁用默认。活动Run及其后续模型请求继续按原封存配置运行，不因该偏好更新取消或重绑定。
 
-内置 [computer-use](../../packages/agent/src/skills/README.md) 由 Agent 将平台说明和通用步骤合成一份知识文档。原生程序由 [Service 构建](../../apps/service/scripts/build-desktop-assets.ts)分发，Agent 提供技能说明和独立的 [computer.execute](../../packages/agent/src/tools/computer.ts)。Windows x64 桌面端的[技能](../../packages/agent/assets/skills/computer-use/windows.md)依赖 `computer.execute`。Service 为每次调用创建独立的 [QuickJS WASM 环境](../../apps/service/src/windows-computer-executor.ts)，[原生适配器](../../packages/agent/src/tools/windows-computer.ts)直接启动校验过的程序，不提交 Shell Job。Windows 浏览器脚本也使用[独立 WASM 环境](../../apps/service/src/windows-browser-executor.ts)，通过配对通道访问获准的 Electron 页面。macOS 计算机脚本与浏览器脚本共享进程隔离实现，使用各自的宿主 API 和独立进程。非 Windows 宿主在校验程序后允许桌面技能依赖 `shell.execute`，各平台都须与本轮工具和调用者能力相交。macOS 桌面操作通过已有的 GUI Shell Job [按应用授权](authorization.md#内置桌面应用操作)，普通 Shell 不增加系统服务访问权限，技能开关不能隔离系统桌面。目录读取不会启动原生程序或请求辅助功能授权。
+内置 [computer-use](../../packages/agent/src/skills/README.md) 由 Agent 将平台说明和通用步骤合成一份知识文档。原生程序由 [Service 构建](../../apps/service/scripts/build-desktop-assets.ts)分发，Agent 提供技能说明和独立的 [computer.execute](../../packages/agent/src/tools/computer.ts)。Windows x64 桌面端的[技能](../../packages/agent/assets/skills/computer-use/windows.md)依赖 `computer.execute`。Service 为每次调用创建独立的 [QuickJS WASM 环境](../../apps/service/src/windows-computer-executor.ts)，[原生适配器](../../packages/agent/src/tools/windows-computer.ts)直接启动校验过的程序，不提交 Shell Job。Windows 浏览器脚本也使用[独立 WASM 环境](../../apps/service/src/windows-browser-executor.ts)，通过配对通道访问获准的 Electron 页面。macOS 计算机脚本与浏览器脚本共享进程隔离实现，使用各自的宿主 API 和独立进程。非 Windows 宿主在校验程序后允许桌面技能依赖 `shell.execute`，各平台都须与本轮工具和调用者能力相交。macOS 桌面操作通过电脑工具的内部 Job [按应用授权](authorization.md#内置桌面应用操作)，普通 Shell 不增加系统服务访问权限，技能开关不能隔离系统桌面。目录读取不会启动原生程序或请求辅助功能授权。
 
 Native MCP／Skills 全局设置沿[独立用户 API](../../apps/service/README.md#http-oauth-与原认证结果)读取用户配置，不获取当前 Session／Workspace、扫描项目或创建隐藏实体。Skills 目录读取 metadata，本地技能导入与用户安装项卸载由桌面 Main 在固定用户目录内处理；MCP 使用现有 HostMutation 的闭合 user marker 与明确 user transport owner 管理认证和设置连接，协议白名单不执行工具。原 Session Action、来源批准与实际 Tool／Job 权限保持，DB7 以显式记录版本保原 ID 的只读恢复，冷启动不重 POST。当前产品范围归[桌面手册](../handbook/clients/desktop/README.md)，长期理由归[用户级设置决定](../../.agents/notes/implemented/architecture/2026-10-24-user-global-extension-settings.md)。
 
@@ -134,13 +134,17 @@ Native 编辑重发在 Main 固定原 Store、Session、上下文选择、历史
 
 状态：active
 
+[危险 Shell 单次审核](authorization.md)在默认宿主与原 Job 权限交集中完成。macOS 运行时的第二次启动必须由原宿主确认首次进程停止并独立核权，不能从轮询、持久记录或新宿主取得启动能力。Loop 不接入文件、网络或模型审批 I/O，实际执行和恢复沿原 Store 与 Job。
+
+[Execution Runtime](../../packages/agent/src/execution-runtime/README.md)是宿主内部模块。Loop 只使用既有 Job 接口。派发层通过有限回调连接[协调器](../../packages/agent/src/execution-runtime/coordinator.ts)，权限与进程后端保留原主子会话范围。浏览器、MCP 和 Git 共享进程监督原语，各自核实进程树与资源释放。
+
 附件元数据随原普通 Command 和准确 Message 保存；补充及新轮次不改写正文或静默丢失图片／文件。旧 public/raw/decision/business 链只供历史兼容。附件路径和图片内容是低信任资料，不能产生停止或批准；Store／Session／subject、请求摘要及实际应用回执分别核验。稳定 child 的管理核真实直接父子和当前工具授权，后续普通父轮次可以接纳原 child 的具名结果；Source/consume/ack 保准确来源与目标，不以技术 rootWork 相等代替权限。
 
 实际创建父续 Run 的 child 结果才投影为独立公共 Message，须沿原 Source／carrier／revision、consume 和 idle report 回执核对真实目标 Run 的创建来源；原 active 接纳后来结束也不补气泡，不能用 Run 当前活动状态猜历史时机。投影不另写普通消息造成模型双重接收，展示名称和正文不取得人类输入或执行授权；大型结果预览必须明确完整性。具体证明与分页由 [Store owner](../../packages/agent/src/storage/README.md#人类工作与完成报告事务)维护。
 
 后台 Job 目录的来源观察沿 [Store](../../packages/agent/src/storage/README.md#跨会话原-job-目录) → [Service](../../apps/service/README.md#后台目录的来源投影) → [Client](../../packages/client/README.md) → [Native](../../apps/desktop/docs/background.md#native-当前会话环境信息与子详情) 交接。`includeSourceTool:true` 只公开同原 Session／Store／root work 的直接父 Tool ID／定义／版本及有限的 Shell 启动事实。持久回执证明父 Tool 交回数字会话且原 Job 尚活动时，目录可投影继续执行的事实。 内置创建子 Agent 的原 carrier 可提供创建命令生成的稳定目标，供 Desktop 在续派回执前显示已核实的接收者名称。Desktop 的后台 Shell 列表依据准确父 Tool 的显式后台请求和已实际运行的 Job，普通数字会话续读继续服务原工具行。默认响应保持原闭合结构，来源缺失和取消边均不授予后台身份。工具正文和授权材料不进入来源投影。该观察不扩大读取或停止 authority，不改原 Job、取消和冷恢复边界。
 
-自动权限检查沿[权限 owner](../../packages/agent/src/permissions/README.md)与 Core 的 `authorization.check`／`authorizationCheck` 执行，只记录原 Session 内无 Run Model，不创建子 Agent。工具包导出实际执行定义和可信行为，宿主静态登记并封存准确 kind／id／version、contractRef／configurationDigest；Tool.execute/resume 与 Job 生命周期不变。默认 policy 明确选择 check.behavior，独立 checker／人工上限保留，Loop 不按工具名选择审核算法。
+[权限 owner](../../packages/agent/src/permissions/README.md)和宿主按当前模式、工具行为及作用域判断实际操作。可批准的缺口交给用户。Loop 不选择审核算法。工具包导出实际执行定义和可信行为，宿主静态登记并封存准确 kind／id／version、contractRef／configurationDigest。Tool.execute/resume 与 Job 生命周期不变。旧 `authorization.check` 和 `authorizationCheck` 只保留历史读取和拒绝旧写入所需的兼容语义，不再签发执行权限。
 
 [统一 v1 回执](../../packages/agent/src/authorization-check-output.ts)在完整 EOF、stop、零 ToolCall 后由选中解释器产生。Worker 核目标／attempt／inputDigest、Run 冻结行为、sealed input、完整 ModelOutput 和私有 owner 来源，再消费通用 answer。默认 Shell 复用 Core 任务来源并单独封存有界上下文。仅可信登记的 Shell 审核行为取得这份材料，审核模型请求转交时仍需真实人工决定。同会话精确命令和同用户同工作区持久前缀只免去重复人工确认，须同时核对新的审核依据和原授权。默认 Shell 的超时停止要求进入原检查，截止后禁止成功结算、人工兜底或派发依据。准确父 Tool→自身 Job 复用原审核或有效批准；macOS 请求批准的准确附着 Shell 复核原 Tool 的默认人工批准，不重复出卡，范围与最终派发约束见[授权契约](authorization.md)。旧超时依据仍可按原合同读取。具体边界归 [Store owner](../../packages/agent/src/storage/README.md#只读授权观察)。
 
@@ -150,7 +154,7 @@ Native 编辑重发在 Main 固定原 Store、Session、上下文选择、历史
 
 Agent 的共享系统来源由[Kite 基础模板及授权与审批规则](../../packages/agent/src/prompts/agent-contract.md)和[静态 Shell 指导](../../packages/agent/src/working-environment.ts)组装。动态环境使用独立用户角色来源。Service 提供当前执行根、已核实的 Git 检出与分支、可读的权限模式及可信装配选出的 Shell 方言与解释器版本，Shell 派发仍核独立的执行和授权事实。普通 Shell 创建工作树不改变会话执行根。逐次指定的 `workdir` 和 Files 绝对路径各自按原权限核验，不能继承受管工作树授权。Runtime 从当前执行根代次的已选历史提取目录线索，由 Service 核验 Git 归属。[环境快照](../../packages/agent/src/runtime/environment-context.ts)独立于固定系统指令，不作为权限或切换依据。调整固定提示词及其组装须取得用户明确准许。工作树失败和文件基线冲突的恢复指引随对应工具回执给出，并使用该次调用的原始事实。 [系统提示组装](../../packages/agent/src/model-context.ts) [工作树回执](../../packages/agent/src/tools/git-worktree/README.md#记录与恢复) [文件回执](../../packages/agent/src/tools/files-tools.ts)
 
-除内置程序的固定应用操作外，配对 macOS 桌面的图形 Shell 通过冻结的工具参数显式申请。应用名称随原请求保存供桌面审批呈现，卡头中的操作目的取自通过所属关系核实的原 Shell Tool 请求。执行以原命令为准。原 Job 取得对应模式的单次直接批准，Store 接纳后实际进入 Aqua 会话。图形命令以当前登录用户权限运行，仍沿持久 Job 和所属 coalition 观察输出与停止。 [授权](authorization.md) · [执行边界](execution-boundary.md) · [设计取舍](../../.agents/notes/implemented/architecture/2026-12-10-macos-gui-shell-auto-review.md)
+Shell 不接受图形执行参数。专用电脑操作由固定程序按已核实的应用身份执行，保留 Job 监督与取消。 [授权](authorization.md) · [执行边界](execution-boundary.md) · [设计取舍](../../.agents/notes/implemented/architecture/2026-12-10-macos-gui-shell-auto-review.md)
 
 可信宿主或历史绑定向模型提供 `wait_agent` 时，按派发等待在原父 Run 与原 Tool 内执行。无参时 Store 按原等待决策的 Model 完成水位，核实同 Run 的创建及启动新子轮的继续任务，返回准确 carrier。Host 核实原接收资格，Store 保留原接纳事务及该范围的已提交观察位置。等待期间的部分成功由客户端读取原记录，主模型持续休眠。轻量会话视图从封存 Model 提供准确的创建批次和原 Tool 绑定，供 Desktop 在回执抵达前定位同一组。Desktop 从原 Tool 输入、无参等待的实时 Store 投影与准确保存回执取得只读派发事实，按同一父轮的创建组呈现。冷读沿原 Store 事件顺序展示已核实的完成，操作仍由原 Tool 与 Job 的权限决定。工具目录冻结、运行取消及原邮箱接纳边界沿当前契约。普通邮箱观察的十进制游标只定位调用者当前邮箱事件，历史内部游标的格式和恢复见 [Task owner](../../packages/agent/src/extensions/task/README.md#完成通知与观察)。[Desktop 创建组投影](../../apps/desktop/src/native-agent-groups.ts)
 
@@ -757,7 +761,7 @@ Native首次页面授权候选在原browser.open Tool内先取得既有持久Que
 
 ## Trajectory 与 Trace 独立消费者边界
 
-普通 Shell 的 1 MiB 输出保留预算覆盖原 Job 的头尾及省略区间。Store 沿原输出事件顺序发布稳定前缀，原终态前追加省略记录和保留的尾部，公开游标继续读取已发布记录。模型输出预算应用于 `exec_command` 和 `poll_command` 保存并发送给模型的同一输出段。桌面工具卡复用该段，旧回执走原预算投影。Main 在原工具消息核验时准备延迟 Shell 输出，桌面展开直接呈现。完整读取游标仍绑定原 Job 的有界输出记录。采集和呈现的当前合同归 [Jobs owner](../../packages/agent/src/jobs/README.md) 与 [Shell tools](../../packages/agent/src/tools/shell.README.md)。
+Shell 启动由宿主按前后台用途等待，默认续读由 Execution Runtime 在原 Job 上持续等待，受管服务就绪或确认自定义后台进程监听时可返回。监听事实不授予访问权限。补充输入可中断等待，显式等待到期不停止命令。内部等待分段、普通进度和模型预算内的存储分页都不单独触发模型请求。普通 Shell 的 1 MiB 输出保留预算覆盖原 Job 的头尾及省略区间。Store 沿原输出事件顺序发布稳定前缀，原终态前追加省略记录和保留的尾部，公开游标继续读取已发布记录。模型输出预算应用于 `exec_command` 和 `poll_command` 保存并发送给模型的同一输出段。桌面工具卡复用该段，模型副本可将已完成且无剩余页的连续相同行折叠为一行和出现总数。旧回执走原预算投影。Main 在原工具消息核验时准备延迟 Shell 输出，桌面展开直接呈现。完整读取游标仍绑定原 Job 的有界输出记录。采集和呈现的当前合同归 [Jobs owner](../../packages/agent/src/jobs/README.md) 与 [Shell tools](../../packages/agent/src/tools/shell.README.md)。
 
 [Trajectory](../../packages/trajectory/README.md)与[Trace SDK](../../packages/trace-extension-sdk/README.md)是明确新增的两个 workspace，根清单共十包。纯协议保存闭合事件／Evidence／完整性、固定上界分页、原来源身份和确定性投影；SDK公共入口只承担有限消费、broker context与明确ACK／reject，不提供通用CAS／outbox。纯入口不导入Agent、SQLite、Provider、React、Electron或宿主网络／文件I/O；SDK本地打包叶与guest入口分别检查。
 

@@ -147,6 +147,7 @@ export type CLIArguments =
     }
   | { kind: 'web'; server?: string; dataRoot?: string; json: boolean }
   | { kind: 'help'; command?: CLICommand }
+  | { kind: 'sandbox'; action: 'status' | 'enable' | 'remove' }
   | { kind: 'version' };
 
 /** Diagnostics name the invalid vocabulary; never interpolate task, endpoint or profile values. */
@@ -272,7 +273,17 @@ export function parseCLIArguments(argv: readonly string[]): CLIArguments {
   const has = (flag: string) => values.has(flag),
     value = (flag: string) => values.get(flag)?.[0];
   const command = words[0];
-  if (command === 'sandbox') fail('retired_command');
+  if (command === 'sandbox') {
+    const action = words[1];
+    if (action === 'setup') fail('retired_command');
+    if (
+      words.length !== 2 ||
+      values.size ||
+      (action !== 'status' && action !== 'enable' && action !== 'remove')
+    )
+      fail('invalid_argument');
+    return { kind: 'sandbox', action };
+  }
   if (has('--version') || command === 'version') {
     if (has('--version') && command === 'version') fail('invalid_version_combination');
     if (values.size > (has('--version') ? 1 : 0) || words.length > (command === 'version' ? 1 : 0))

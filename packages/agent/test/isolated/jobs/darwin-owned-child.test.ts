@@ -401,11 +401,11 @@ darwinTest(
     const script = join(root, 'count-cleanup.ts');
     writeFileSync(
       script,
-      `import {dlopen as nativeDlopen,ptr,toArrayBuffer} from 'bun:ffi';
-import {mock} from 'bun:test';
-const actualDlopen=nativeDlopen;
+      `import {mock} from 'bun:test';
+const ffi=${JSON.stringify(join(import.meta.dir, '../../../src/platform/native-ffi.ts'))};
+const {dlopen:actualDlopen,ptr,toArrayBuffer}=await import(ffi);
 let signals=0,reaps=0,reaped=false,lateSignals=0;
-mock.module('bun:ffi',()=>({ptr,toArrayBuffer,dlopen(path,options){
+mock.module(ffi,()=>({ptr,toArrayBuffer,dlopen(path,options){
  const library=actualDlopen(path,options);
  const symbols={...library.symbols};
  if(symbols.kill){const kill=symbols.kill;symbols.kill=(...args)=>{signals++;if(reaped)lateSignals++;return kill(...args)};}
@@ -444,16 +444,11 @@ darwinTest(
     const script = join(root, 'gc-launch.ts');
     writeFileSync(
       script,
-      `import {dlopen as nativeDlopen,ptr,toArrayBuffer} from 'bun:ffi';
-import {mock} from 'bun:test';
-const actualDlopen=nativeDlopen;
+      `import {mock} from 'bun:test';
+const binding = ${JSON.stringify(join(import.meta.dir, '../../../src/files-native-binding.ts'))};
+const nativeSpawn = (await import(binding)).spawnOwned();
 let collections=0;
-mock.module('bun:ffi',()=>({ptr,toArrayBuffer,dlopen(path,options){
- const library=actualDlopen(path,options);
- const symbols={...library.symbols};
- if(symbols.posix_spawn){const spawn=symbols.posix_spawn;symbols.posix_spawn=(...args)=>{Bun.gc(true);collections++;return spawn(...args)};}
- return {...library,symbols,close:()=>library.close()};
-}}));
+mock.module(binding,()=>({spawnOwned:()=> (...args)=>{Bun.gc(true);collections++;return nativeSpawn(...args)}}));
 const {startDarwinOwnedChild}=await import(${JSON.stringify(join(import.meta.dir, '../../../src/platform/process/darwin-owned-child.ts'))});
 const child=startDarwinOwnedChild({executable:${JSON.stringify(executable)},argv:['args',${JSON.stringify(argument)}],cwd:${JSON.stringify(root)},env:{OWNED_ENV:${JSON.stringify(environment)}}});
 const drain=Promise.all([new Response(child.stdout).text(),new Response(child.stderr).text()]);

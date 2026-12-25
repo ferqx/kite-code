@@ -304,16 +304,24 @@ try {
     },
   );
   console.error('pages_stage', 'lost original answer');
-  let saved = (await state()).interactionSubmissions.find((s) => s.interaction.id === original.id)!;
+  const saved = (await state()).interactionSubmissions.find(
+    (s) => s.interaction.id === original.id,
+  )!;
   assert.ok(saved);
   assert.equal(saved.phase, 'unknown');
   const commandId = saved.intent.commandId;
   await select('other');
   await request({ method: 'lookupInteraction', generation: 1, commandId });
-  saved = (await state()).interactionSubmissions.find((s) => s.intent.commandId === commandId)!;
-  assert.equal(saved.phase, 'accepted');
-  assert.equal(saved.intent.expectedStoreId, storeId);
-  assert.equal(saved.interaction.presentationSessionId, 's');
+  // Accepted ordinary answers move to durable metadata outside the selected Session.
+  const recovered = (await state()).answerSubmissions?.find(
+    (s) => s.request.commandId === commandId,
+  );
+  assert.ok(recovered);
+  assert.equal(recovered.phase, 'accepted');
+  assert.equal(recovered.request.expectedStoreId, storeId);
+  assert.equal(recovered.scope.sessionId, 's');
+  assert.equal(recovered.interaction.id, original.id);
+  assert.equal(recovered.request.expectedRevision, original.revision);
   assert.equal(await app.evaluate('globalThis.__pagesPosts'), 1);
   await app.evaluate('globalThis.fetch=globalThis.__pagesFetch');
   // Closing and switching abort only a pending page query, including a late response.

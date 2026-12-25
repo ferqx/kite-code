@@ -27,7 +27,7 @@ const finish: ModelEvent = {
 };
 
 for (const identicalRequest of [false, true])
-  test(`Auto seals ${identicalRequest ? 'identical large public requests' : 'identical small private metadata'} independently across sessions`, async () => {
+  test(`retired checks never archive ${identicalRequest ? 'identical large public requests' : 'identical small private metadata'} independently across sessions`, async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-body-scope-')));
     const profile = { dataRoot: join(root, 'data'), profile: 'test' };
     const store = await openSqliteStore(profile);
@@ -168,49 +168,17 @@ for (const identicalRequest of [false, true])
           (execution) =>
             execution.originCommandId === commandId && execution.definitionId === 'fixture/effect',
         );
-        expect(action?.status).toBe('succeeded');
+        expect(action?.status).toBe('failed');
+        expect(action?.authorization?.check).toBeUndefined();
       };
       await run('first', 'one');
       await run('first', 'two');
       await run('second', 'one');
       await Promise.all([run('concurrent-a', 'one'), run('concurrent-b', 'one')]);
-      expect(effects).toBe(5);
-      expect(reviews).toBe(5);
-      const first = await references('first');
-      expect(first).toHaveLength(2);
-      expect(first[0]).toEqual(first[1]);
-      expect(first[0]!.hash).toBe(legacy.hash);
-      const refs = [
-        first[0]!,
-        ...(await references('second')),
-        ...(await references('concurrent-a')),
-        ...(await references('concurrent-b')),
-      ];
-      expect(new Set(refs.map((reference) => reference.id)).size).toBe(4);
-      expect(new Set(refs.map((reference) => reference.hash)).size).toBe(1);
-      for (const reference of refs) {
-        expect(reference.id).toStartWith('model-body-');
-        expect(reference.id.length).toBeLessThanOrEqual(128);
-        expect(
-          JSON.parse(
-            Buffer.from(
-              await artifacts.readReference({
-                expectedStoreId,
-                reference,
-              }),
-            ).toString(),
-          ),
-        ).toEqual(metadata);
-        expect(
-          await failureCode(
-            artifacts.read({
-              ...owner(reference.sessionId === 'second' ? 'first' : 'second'),
-              refId: reference.id,
-              scope: { kind: 'session', id: reference.sessionId === 'second' ? 'first' : 'second' },
-            }),
-          ),
-        ).toBe('artifact_reference_not_found');
-      }
+      expect(effects).toBe(0);
+      expect(reviews).toBe(0);
+      for (const session of ['first', 'second', 'concurrent-a', 'concurrent-b'])
+        expect(await references(session)).toEqual([]);
       expect(
         JSON.parse(
           Buffer.from(
@@ -251,10 +219,7 @@ for (const identicalRequest of [false, true])
       const requests = publications.filter((reference) =>
         reference.id.startsWith('authorization-check-request-'),
       );
-      expect(new Set(requests.map((reference) => reference.id)).size).toBe(4);
-      expect(new Set(requests.map((reference) => reference.hash)).size).toBe(
-        identicalRequest ? 1 : 4,
-      );
+      expect(requests).toHaveLength(0);
     } finally {
       await runtime.close();
       rmSync(root, { recursive: true, force: true });

@@ -1,6 +1,5 @@
 import { type ContextSources, sealCompressor } from '../context';
 import type { ScopedBindings } from '../execution';
-import { defaultAuthorizationCheckTimeoutMs } from '../execution/authorization-timing';
 import type { NecessaryConditions, Permissions } from '../extensions';
 import { lifecycleActionCommandId } from '../extensions/lifecycle';
 import { imageGenerationExtensionId, imageGenerationToolId } from '../generated-image';
@@ -21,8 +20,8 @@ import {
   type RunExecutionCheckpoint,
   type RuntimeOptions,
   type StepCapabilitiesReader,
-  sealAuthorizationCheck,
   sealSources,
+  validateLegacyChecker,
 } from './contracts';
 import type { AgentRuntime } from './core';
 
@@ -114,7 +113,6 @@ export async function run(
   let maxConcurrentSubagents: number | undefined;
   let bindings = this.runDefinitions();
   let sources: ContextSources | undefined;
-  let authorizationCheck = this.defaultChecker;
   let permissions: Permissions | undefined;
   let conditions: NecessaryConditions | undefined;
   let initializeRequirements = this.options.initializeRunRequirements;
@@ -217,7 +215,6 @@ export async function run(
             (extension) => !this.extensions.some((base) => base.id === extension.id),
           ),
           afterTurn,
-          authorizationCheck,
           permissions,
           sources,
           conditions,
@@ -239,9 +236,7 @@ export async function run(
       maxConcurrentSubagents = resolved.maxConcurrentSubagents;
       sources = resolved.sources;
       permissions = resolved.permissions;
-      authorizationCheck = sealAuthorizationCheck(
-        resolved.authorizationCheck ?? this.defaultChecker,
-      );
+      validateLegacyChecker(resolved.authorizationCheck);
       conditions = resolved.conditions;
       initializeRequirements = resolved.initializeRequirements ?? initializeRequirements;
       readStepCapabilities = resolved.readStepCapabilities;
@@ -268,14 +263,7 @@ export async function run(
         ...(snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot)
           ? snapshot
           : { value: snapshot }),
-        authorizationCheck: authorizationCheck
-          ? {
-              id: authorizationCheck.id,
-              version: authorizationCheck.version,
-              modelId: authorizationCheck.modelId,
-              timeoutMs: authorizationCheck.timeoutMs ?? defaultAuthorizationCheckTimeoutMs,
-            }
-          : null,
+        authorizationCheck: null,
       },
       definitions,
       maxConcurrentSubagents,
@@ -283,7 +271,6 @@ export async function run(
       bindings.extensions,
       permissions,
       bindings.toolBehaviors,
-      authorizationCheck,
       this.options.readMaxConcurrentSubagents
         ? this.sessionChildCapacity(continuationRun)
         : undefined,
@@ -332,7 +319,6 @@ export async function run(
     permissions,
     conditions,
     initializeRequirements,
-    authorizationCheck,
     nativeWebSearch,
     readStepCapabilities,
     afterTurn,
@@ -561,7 +547,6 @@ export function scopedRunBinding(
     jobs: binding.jobs ?? this.runDefinitions().jobs,
     sources: binding.sources ?? this.options.sources,
     permissions: binding.permissions,
-    authorizationCheck: binding.authorizationCheck,
     toolBehaviors: binding.toolBehaviors,
     conditions: binding.conditions,
     retain: this.retainRunBinding(runId, binding).retain,
@@ -638,21 +623,14 @@ export async function rebuildRunBinding(
       resolved.modelHiddenToolIds,
       resolved.toolBehaviors,
     );
-    const checker = sealAuthorizationCheck(resolved.authorizationCheck ?? this.defaultChecker);
+    validateLegacyChecker(resolved.authorizationCheck);
     const snapshot = resolved.snapshot as Record<string, Json> | null;
     const previous = run.configuration as Record<string, Json>;
     const configuration = this.configurationSnapshot(
       resolved.modelId,
       {
         ...(snapshot ?? {}),
-        authorizationCheck: checker
-          ? {
-              id: checker.id,
-              version: checker.version,
-              modelId: checker.modelId,
-              timeoutMs: checker.timeoutMs ?? defaultAuthorizationCheckTimeoutMs,
-            }
-          : null,
+        authorizationCheck: null,
       },
       catalogue.definitions,
       typeof previous.maxConcurrentSubagents === 'number'
@@ -662,7 +640,6 @@ export async function rebuildRunBinding(
       catalogue.extensions,
       resolved.permissions,
       catalogue.toolBehaviors,
-      checker,
       this.sealedSessionChildCapacity(run.configuration),
     );
 
@@ -673,7 +650,6 @@ export async function rebuildRunBinding(
       jobs: catalogue.jobs,
       extensions: catalogue.extensions,
       toolBehaviors: catalogue.toolBehaviors,
-      authorizationCheck: checker,
       sources: sealSources(resolved.sources),
       compressor: sealCompressor(resolved.compressor ?? this.options.compressor),
       dispose,

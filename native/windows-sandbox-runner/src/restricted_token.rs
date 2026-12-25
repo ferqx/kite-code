@@ -324,6 +324,113 @@ impl TokenInformation {
     }
 }
 
+/// Check the exact AppContainer identity and empty capabilities before resume.
+/// The caller owns the process handle and the expected profile SID.
+pub(crate) fn verify_offline_container(
+    process: HANDLE,
+    expected: PSID,
+) -> RestrictedTokenResult<()> {
+    use windows::Win32::Security::{
+        EqualSid, TokenAppContainerSid, TokenCapabilities, TokenIsAppContainer,
+        TOKEN_APPCONTAINER_INFORMATION,
+    };
+    let mut token = HANDLE::default();
+    unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) }
+        .map_err(|_| error("container_token_unavailable", "cannot open process token"))?;
+    let facts = (|| {
+        let flag = query_token_information(token, TokenIsAppContainer)?;
+        let identity = query_token_information(token, TokenAppContainerSid)?;
+        let caps = query_token_information(token, TokenCapabilities)?;
+        if flag.len() != size_of::<u32>()
+            || caps.len() < size_of::<u32>()
+            || identity.len() < size_of::<TOKEN_APPCONTAINER_INFORMATION>()
+        {
+            return Err(error(
+                "container_token_invalid",
+                "incomplete token information",
+            ));
+        }
+        unsafe {
+            let sid =
+                (*identity.as_ptr().cast::<TOKEN_APPCONTAINER_INFORMATION>()).TokenAppContainer;
+            if *flag.as_ptr().cast::<u32>() != 1
+                || *caps.as_ptr().cast::<u32>() != 0
+                || sid.0.is_null()
+                || !IsValidSid(sid).as_bool()
+                || EqualSid(sid, expected).is_err()
+            {
+                return Err(error(
+                    "container_token_mismatch",
+                    "expected offline invocation identity",
+                ));
+            }
+        }
+        Ok(())
+    })();
+    unsafe { CloseHandle(token) }
+        .map_err(|_| error("container_token_close_failed", "token cleanup unknown"))?;
+    facts
+}
+
+/// An elevated caller may default to a group owner. Change only the
+/// suspended child's default owner, never the host token or an existing ACL.
+pub(crate) fn require_output_owner(process: HANDLE) -> Result<(), String> {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+    use windows::Win32::Security::{EqualSid, TokenOwner, TOKEN_OWNER};
+    let sid = primary_user_sid()?;
+    let user = PSID(sid.as_ptr().cast_mut().cast());
+    let mut token = HANDLE::default();
+    unsafe { OpenProcessToken(process, TOKEN_QUERY | TOKEN_ADJUST_DEFAULT, &mut token) }
+        .map_err(|_| "output_token_unavailable")?;
+    let _guard = unsafe { OwnedHandle::from_raw_handle(token.0) };
+    let matches = || -> Result<bool, String> {
+        let current =
+            query_token_information(token, TokenOwner).map_err(|_| "output_owner_query")?;
+        if current.len() < size_of::<TOKEN_OWNER>() {
+            return Err("output_owner_invalid".into());
+        }
+        Ok(unsafe { EqualSid((*current.as_ptr().cast::<TOKEN_OWNER>()).Owner, user) }.is_ok())
+    };
+    if !matches()? {
+        let owner = TOKEN_OWNER { Owner: user };
+        unsafe {
+            SetTokenInformation(
+                token,
+                TokenOwner,
+                (&owner as *const TOKEN_OWNER).cast(),
+                size_of::<TOKEN_OWNER>() as u32,
+            )
+        }
+        .map_err(|_| "output_owner_set")?;
+        if !matches()? {
+            return Err("output_owner_invalid".into());
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn primary_user_sid() -> Result<Vec<u32>, String> {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+    let mut token = HANDLE::default();
+    unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }
+        .map_err(|_| "private_token_open")?;
+    let _owner = unsafe { OwnedHandle::from_raw_handle(token.0) };
+    let info = query_token_information(token, TokenUser).map_err(|_| "private_token_query")?;
+    if info.len() < size_of::<TOKEN_USER>() {
+        return Err("private_token_short".into());
+    }
+    let sid = unsafe { (*info.as_ptr().cast::<TOKEN_USER>()).User.Sid };
+    if sid.0.is_null() || !unsafe { IsValidSid(sid).as_bool() } {
+        return Err("private_sid_invalid".into());
+    }
+    let bytes = unsafe { windows::Win32::Security::GetLengthSid(sid) } as usize;
+    let mut copy = vec![0u32; bytes.div_ceil(4)];
+    unsafe {
+        std::ptr::copy_nonoverlapping(sid.0.cast::<u8>(), copy.as_mut_ptr().cast(), bytes);
+    }
+    Ok(copy)
+}
+
 fn query_token_information(
     token: HANDLE,
     class: windows::Win32::Security::TOKEN_INFORMATION_CLASS,
@@ -1269,6 +1376,33 @@ pub fn spawn_current_user_in_job(
     stdout_write: HANDLE,
     stderr_write: HANDLE,
 ) -> RestrictedTokenResult<RestrictedProcess> {
+    spawn_with_job_identity(
+        job,
+        executable,
+        command_line,
+        cwd,
+        env_block,
+        stdin_read,
+        stdout_write,
+        stderr_write,
+        None,
+    )
+}
+
+/// The profile is supplied by the runner. Only the three pipes are inherited.
+/// Bind and verify the exact AppContainer SID while the child is still suspended.
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_with_job_identity(
+    job: HANDLE,
+    executable: &str,
+    command_line: &str,
+    cwd: &str,
+    env_block: &[u16],
+    stdin_read: HANDLE,
+    stdout_write: HANDLE,
+    stderr_write: HANDLE,
+    profile: Option<&crate::appcontainer_profile::TransientStrictAppContainerProfile>,
+) -> RestrictedTokenResult<RestrictedProcess> {
     if !usable_handle(job) {
         return Err(error(
             "current_user_process_job_assign_failed",
@@ -1281,7 +1415,27 @@ pub fn spawn_current_user_in_job(
     validate_environment_block(env_block)?;
     let mut handles = [stdin_read, stdout_write, stderr_write];
     validate_stdio_handles(&handles)?;
-    let attributes = AttributeList::new(1)?;
+    let attributes = AttributeList::new(if profile.is_some() { 2 } else { 1 })?;
+    let mut caps = windows::Win32::Security::SECURITY_CAPABILITIES::default();
+    if let Some(container) = profile {
+        caps.AppContainerSid = container.sid();
+        unsafe {
+            UpdateProcThreadAttribute(
+                attributes.raw,
+                0,
+                windows::Win32::System::Threading::PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES
+                    as usize,
+                Some(
+                    (&mut caps as *mut windows::Win32::Security::SECURITY_CAPABILITIES)
+                        .cast::<c_void>(),
+                ),
+                size_of::<windows::Win32::Security::SECURITY_CAPABILITIES>(),
+                None,
+                None,
+            )
+        }
+        .map_err(|e| error("appcontainer_attributes_failed", e.to_string()))?;
+    }
     unsafe {
         UpdateProcThreadAttribute(
             attributes.raw,
@@ -1353,6 +1507,11 @@ pub fn spawn_current_user_in_job(
                 format!("AssignProcessToJobObject failed: {windows_error}"),
             )
         })?;
+    }
+    if let Some(container) = profile {
+        container
+            .verify_offline_child(process.process)
+            .map_err(|e| error("appcontainer_identity_failed", e))?;
     }
     process.resume()?;
     Ok(process)

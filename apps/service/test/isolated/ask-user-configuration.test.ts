@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import { createTemporaryCredentialBackend } from '@kite-ai/agent/config';
+import type { Json } from '@kite-ai/agent/extensions';
 import { createPermissionPolicy } from '@kite-ai/agent/permissions';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
@@ -14,6 +15,7 @@ import { createClient } from '@kite-ai/client';
 import { createDefaultProcessConfiguration } from '@kite-ai/service/configuration';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { startService } from '../../src';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 const questions = {
@@ -36,7 +38,7 @@ async function fixture(
   input: {
     mode?: 'accept_edits' | 'auto' | 'full';
     planning?: boolean;
-    tools?: unknown[];
+    tools?: Json[];
     child?: boolean;
     explicitChild?: boolean;
   } = {},
@@ -110,33 +112,25 @@ async function fixture(
       );
     },
   });
+  const model = input.child ? 'parent' : 'fixed';
   const config = {
-    modelId: 'fixed',
-    models: [
-      {
-        id: 'fixed',
-        provider: 'compatible',
-        model: input.child ? 'parent' : 'fixed',
-        baseURL: `${provider.url.href}v1`,
+    providers: {
+      local: {
+        type: 'openai-compatible',
+        baseURL: provider.url.href + 'v1',
+        models: { [model]: {}, ...(input.child ? { child: {} } : {}) },
       },
-      ...(input.child
-        ? [
-            {
-              id: 'child',
-              provider: 'compatible',
-              model: 'child',
-              baseURL: `${provider.url.href}v1`,
-            },
-          ]
-        : []),
-    ],
-    ...(input.tools ? { tools: input.tools } : {}),
-    ...(input.child ? { tools: [{ id: 'task.spawn' }] } : {}),
+    },
+    agent: {
+      model: 'local:' + model,
+      ...(input.child ? { tools: { mode: 'selected', include: ['task.spawn', 'ask_user'] } } : {}),
+    },
   };
   writeFileSync(join(profile.profilePath, 'config.jsonc'), JSON.stringify(config));
   const host = createDefaultProcessConfiguration({
     userConfigurationPath: profile.profilePath + '/config.jsonc',
     profile,
+    ...(input.tools ? { hostConfiguration: { configuration: { tools: input.tools } } } : {}),
     credentialBackend: createTemporaryCredentialBackend(),
     planning: { requirePlan: input.planning ?? false },
     ...(input.child
@@ -145,7 +139,7 @@ async function fixture(
             {
               id: 'worker',
               version: '1',
-              modelId: 'child',
+              modelId: routeId('local', 'child'),
               ...(input.explicitChild ? { toolIds: ['ask_user'] } : {}),
             },
           ],
@@ -157,8 +151,8 @@ async function fixture(
         workspaceTrust: true,
         revision: 'owned',
         allowed: [
-          { kind: 'model', definitionId: 'fixed', definitionVersion: '1' },
-          { kind: 'model', definitionId: 'child', definitionVersion: '1' },
+          { kind: 'model', definitionId: routeId('local', model), definitionVersion: '1' },
+          { kind: 'model', definitionId: routeId('local', 'child'), definitionVersion: '1' },
           ...['ask_user', 'task.spawn'].map((id) => ({
             kind: 'tool' as const,
             definitionId: id,
@@ -234,7 +228,7 @@ async function fixture(
     disableQuestions() {
       writeFileSync(
         join(profile.profilePath, 'config.jsonc'),
-        JSON.stringify({ ...config, tools: [{ id: 'ask_user', enabled: false }] }),
+        JSON.stringify({ ...config, agent: { ...config.agent, tools: { mode: 'none' } } }),
       );
     },
     async waitForCompletionModel() {
@@ -524,7 +518,36 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
           rootWorkCommandId: 'next',
         });
         const nextTools = f.requests.at(-1)!.tools as { function: { name: string } }[] | undefined;
-        expect(nextTools?.some((tool) => tool.function.name === 'ask_user') ?? false).toBe(false);
+        // Existing sessions keep the original tool schema, but no longer have
+        // the disabled capability. A fresh session omits it altogether.
+        expect(nextTools?.some((tool) => tool.function.name === 'ask_user')).toBe(true);
+        const nextConfig = (await f.client.getRun(nextReceipt.runId))
+          .configuration as typeof configuration;
+        expect(nextConfig.snapshot.actualCapabilities.tools.some((t) => t.id === 'ask_user')).toBe(
+          false,
+        );
+        await f.client.createSession({
+          expectedStoreId: f.expectedStoreId,
+          sessionId: 'fresh',
+          workspaceId: 'w',
+          commandId: 'new-session',
+          title: 'Fresh',
+        });
+        const before = f.requests.length;
+        await f.client.startRun('fresh', {
+          expectedStoreId: f.expectedStoreId,
+          commandId: 'fresh-run',
+          kind: 'run.start',
+          content: 'New explicit work',
+        });
+        expect((await f.runtime.waitForCommand('fresh-run', { timeoutMs: 5000 })).status).toBe(
+          'applied',
+        );
+        expect(f.requests.length).toBeGreaterThan(before);
+        const freshTools = f.requests[before]!.tools as
+          | { function: { name: string } }[]
+          | undefined;
+        expect(freshTools?.some((t) => t.function.name === 'ask_user') ?? false).toBe(false);
         expect((await f.client.getRun(run.id)).configuration).toEqual(saved.configuration);
       }
     } finally {
@@ -532,13 +555,14 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
     }
   }, 15000);
 
-for (const entry of [
+const overrides: Record<string, Json>[] = [
   { id: 'ask_user', enabled: false },
   { id: 'ask_user', remove: true },
   { id: 'ask_user', definitionVersion: '99' },
   { id: 'ask_user', options: { invented: true } },
   { id: 'unknown-tool' },
-])
+];
+for (const entry of overrides)
   test(`configuration locally handles ${JSON.stringify(entry)}`, async () => {
     const f = await fixture({ tools: [entry] });
     try {

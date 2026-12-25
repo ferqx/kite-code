@@ -1,14 +1,24 @@
 # Ordinary Shell Tools
 
-模型侧使用 `exec_command(cmd,workdir?,background?,wait_ms?,max_output_tokens?,description?,filesystem?,network?)`、`poll_command(session_id,wait_ms?,max_output_tokens?)` 和 `terminate_session(session_id)`。每次启动创建原受管 Job，返回会话内整数 ID、当前状态及已留存输出。工具描述与参数说明约定 `background:true` 仅用于需要留在后台的耗时任务或持续服务，短命令使用默认值 `false`。启动默认等待 10000ms，续读默认等待 1000ms，两者均允许 0 至 30000ms。等待时长与后台用途独立。原受管命令为非交互，stdin 由宿主关闭。可选 `description` 随原调用保留，桌面会话工具行显示原命令摘要。
+Auto 优先匹配可核实的工作区查询，macOS 的受支持离线脚本和文本重定向可自动进入项目副本。实际可用的副本、写回与联网条件见 [Job 边界](../jobs/README.md)。选择更宽的执行范围或更改命令必须重新核对授权。
+
+当前 Auto 由宿主在 Job 启动前复核范围。已验证只读、macOS 受限草稿和[受控发布](documents/README.md)可以直接执行。[危险命令](../permissions/shell-hazards.ts)由原 Auto Job 做一次任务授权判断，其他需要批准的进程由用户确认。旧模型审核只用于解释历史记录。
+
+模型侧使用 `exec_command(cmd,workdir?,background?,description?)`、`poll_command(session_id,wait_ms?,max_output_tokens?)` 和 `terminate_session(session_id)`。每次启动创建原受管 Job，返回会话内整数 ID、当前状态及已留存输出。前台默认最多等待 120 秒，宿主分段等待，每段至多 30 秒，中间不请求模型。持续服务和需要并行工作的命令用 `background:true`，最多等待 1 秒。首次等待扣除原授权等待，受所属 Run 期限约束。等待到期返回同一会话。启动不接受等待与输出预算参数，续读时可指定。原受管命令为非交互，stdin 由宿主关闭。可选 `description` 随原调用保留，桌面会话工具行显示原命令摘要。
+
+[命令拒绝回执](../shell-result-presentation.ts)同时核对原 Job 的终态、未派发记录和未尝试启动的证据。只有原 Job 有已回答的拒绝决定时，才向模型说明用户拒绝。自动拒绝沿用审核原因和替代措施。整数会话把说明放在 `guidance`，保留原错误码、输出和持久回执。见[实际模型请求与存储回归](../../test/isolated/execution/shell-public-feedback.test.ts)。
+
+[运行时恢复](../execution-runtime/policy.ts)沿用同一个整数会话和输出位置。轮询可以先读到首次报错，只有终态表示整个任务已结束。[终态回执](../shell-result-presentation.ts)和[后台完成通知](../runtime/shell-completion.ts)说明首次退出、是否已启动第二次进程、实际范围及失败后的处理。恢复被拒时保留首次执行事实，不能声称命令从未运行。轮询本身不启动进程。
 
 当前模型历史中已有经核验的成功启动回执，且整数会话已结束、输出已读完时，省略同一 Job 的自动完成通知。显式引用、未读完的输出和缺少原回执的完成通知仍保留。原执行记录不变。
 
-新模型不填写 `key` 或 `cancellation`。内部 key 从已持久化的 Tool execution ID 无损派生为 `sh_` 短句柄，当前 UUID 对应26字符，不建别名表或旧摘要读取分支；同一逻辑 Tool 重入仍走原 `operations.ensure`，新 Tool 即使命令相同也有独立 Job。返回的 `shell_id` 用于原操作的读取、等待和停止；`execution_id` 是原启动 Tool 的执行记录 ID，用于查询执行证据或引用计划进度，后台受理不因此证明执行成功。当前模型续读已受理命令时使用同一 `session_id` 调用 `poll_command`；即使首次选择后台不符合任务要求，也不能为了改成前台再执行原命令。前台、后台和内部 `shell.launch` 一致提供两种身份；后续 read/wait/stop 的可信模型反馈仍显示原启动 Tool 的 `execution_id`，不把查询 Tool 或内部 Job 身份冒充原调用。模型呈现先核原 owner、引用和身份，不改写 stdout／stderr。结果未知时先核原执行，不能通过新调用找回结果。普通模型前后台均使用 attached 取消关系，原父 Command 取消传播保持。旧 `shell.launch` 内部注册、显式 key、nested permissions、timeoutMs 和 detached 契约保留，新模型目录隐藏这些旧参数；历史模型参数的投影使用原封存 descriptor，不按今日目录重写。恢复仍核原配置与执行来源，不为兼容重新派发未知效果。
+[模型呈现](../shell-result-presentation.ts)只在核实原数字回执、任务结束且无截断或后续分页时折叠长段连续相同的完整行。`repeated_output_lines` 记录折叠后从 1 开始的行号和包含保留行在内的总次数。换行格式、最后的未完成行、原始存储和续读游标不变。
+
+新模型不填写 `key` 或 `cancellation`。内部 key 从已持久化的 Tool execution ID 无损派生为 `sh_` 短句柄，当前 UUID 对应26字符，不建别名表或旧摘要读取分支；同一逻辑 Tool 重入仍走原 `operations.ensure`，新 Tool 即使命令相同也有独立 Job。旧接口返回的 `shell_id` 用于原操作的读取、等待和停止；`execution_id` 是原启动 Tool 的执行记录 ID，用于查询执行证据或引用计划进度，后台受理不因此证明执行成功。当前模型续读已受理命令时使用同一 `session_id` 调用 `poll_command`；即使首次选择后台不符合任务要求，也不能为了改成前台再执行原命令。整数会话通过 `session_id` 关联续读和原 Job。旧句柄的 read/wait/stop 回执仍显示原启动 Tool 的 `execution_id`。模型呈现先核原 owner、引用和身份，不改写 stdout／stderr。结果未知时先核原执行，不能通过新调用找回结果。普通模型前后台均使用 attached 取消关系，原父 Command 取消传播保持。旧 `shell.launch` 内部注册、显式 key、nested permissions、timeoutMs 和 detached 契约保留，新模型目录隐藏这些旧参数；历史模型参数的投影使用原封存 descriptor，不按今日目录重写。恢复仍核原配置与执行来源，不为兼容重新派发未知效果。
 
 `workdir` 只改变本次命令的真实工作目录，省略使用固定 Session cwd。相对值以该 cwd 解析；目录必须真实存在。派发前无法确认工作目录可用时，模型收到检查路径、目录类型和可访问性的说明，只有目标确实是会话默认目录时才可省略 `workdir`。本次命令未启动，宿主不会替换目录重试。[服务回归](../../../../apps/service/test/isolated/shell-configuration.permissions.cases.ts)核对原拒因、零派发和下一模型反馈。风险材料、目录身份、命令语义指纹、父 Tool→Job 证明及最终原生执行均绑定该目录；后续调用和 Files 路径不会因此改变。每个动态目录 Job 的 handle 仍交回创建它的原执行器观察、停止和释放。 会话命令 grant 绑定解析后的目录路径与设备/inode 身份；Tool→Job 父授权继承还比较包含目录身份的语义 review key；Job 启动前将当前身份对应的命令摘要与最终 Store 授权快照逐叶核对，已变化则拒绝启动。此核对不持有 OS 目录句柄，不保证最后一次核对到原生进程打开 cwd 之间的原子性。
 
-模型结果中的 `execution_id/cancellation_execution_id` 使用原 ID 的无损短表示，计划进度与执行证据入口准确解码。原 Store 回执仍保存原 ID；不做前缀搜索、近似纠错或选择最近调用，也不改变 Shell 身份与派发次数。
+整数会话启动回执中的 `execution_id` 与原 Tool ID 相同，自动完成通知和旧句柄的模型反馈使用无损短表示。计划进度与执行证据入口接受两种表示。原 Store 回执仍保存原 ID；不做前缀搜索、近似纠错或选择最近调用，也不改变 Shell 身份与派发次数。
 
 [共享系统提示](../model-context.ts)保留 Shell 使用指导，包括 PowerShell 下给 `rg` 传目录、用 `-g` 筛选文件。当前平台、解释器和随包 `rg` 版本由[动态环境](../working-environment.ts)提供。普通 Shell 的 [输出采集](shell-output.ts) 共用 Store 的 1 MiB JSON／记录预算，在运行中发布稳定前缀，随后有界保留最近输出，在原终态前按顺序发布省略量和尾部。标准输出和错误输出共用预算；两个流的省略字节分别保存。Git 工作树的受信 worker 继续使用完整帧读取。Store 和旧记录合同见 [Jobs owner](../jobs/README.md)。
 
@@ -22,7 +32,7 @@ Windows 工具说明要求在同一个 Shell 中解析路径并执行删除或�
 
 原 Windows Job 的已结算查找失败回执可携带命令名与候选路径。模型展示核对原 Job 和终态身份后，提供候选绝对路径、来源及单独核验可执行文件和运行时的提示。原命令退出码、双流内容和授权证据继续归该次执行回执。依赖本地进程状态的工作先选定磁盘保存点，同次调用完成修改、保存和关闭，后续调用从磁盘重新打开核对。 [模型结果回归](../../test/isolated/tools/shell/model-presentation.test.ts)
 
-受限 Windows PowerShell 辅助进程指引要求在原 Job 内保存并关闭，提示提前选择程序支持的单进程模式。确需访问受拒的双向本地命名管道时，模型可以通过原授权入口为该条命令申请 `filesystem:full_access` 并保持 `network:none`。共享冲突后先核落盘结果并确认文件已释放，再发起下一次调用。 [原生实机对照](../jobs/README.md#默认-windows-git-bash)
+受限 Windows PowerShell 优先使用单进程模式。双向管道或辅助进程失败后先检查进程清理与已保存效果，不能自动改用完整权限重跑。
 
 原命令及其子进程结束后，打开的编辑会话和仅在进程内的未保存状态不能留给后续 `shell_execute`。后续调用重新打开已保存的工作区文件，每组编辑、保存和关闭在同一个仍运行的命令内完成。模型反馈只有核对原操作的准确终态且 `cleanupConfirmed`、`processTreeStopped` 均为 true 时，才说明进程作用域已结束、从落盘文件继续；不根据进程峰值或外层 Runner 的终止请求猜测有多少驻留进程。反馈由现有呈现层追加，原回执、输出与审批决定保持。[原 Loop 回归](../../test/isolated/tools/shell/unified-entry.test.ts)覆盖确认与未确认清理、后续模型输入、一次派发和原始结果不变。
 
@@ -30,7 +40,7 @@ Windows 工具说明要求在同一个 Shell 中解析路径并执行删除或�
 
 `shell_read({shell_id,cursor?,limit?})` 的 cursor 绑定原 Job 和流位置；`caught_up` 只表示读到当前水位，`terminal` 才表示原执行终态，暂时无输出不表示完成。`shell_stop({shell_id})` 由宿主按原取消 Tool 稳定派生 command 身份，结果同时保原启动 `execution_id` 和独立 `cancellation_execution_id`；请求取消不冒充进程已停止，也不重放命令。`shell_wait({shell_id,wait_ms?})` 仅观察，期限到达不取消业务。
 
-当前 [模型目录](shell.ts)提供 `wait_ms` 控制 `exec_command` 和 `poll_command` 本次等待。数字 `poll_command` 从本次模型已见回执取得 `{afterSeq, offset}`。[扩展宿主](../extensions/host.ts)先取得 Store 变更游标，再读取原 Job 状态和输出页。有未读输出或已到终态时直接返回。尚在等待时订阅原 Job 变更，到期重读原状态和输出页。事件只用于唤醒，实际结果来自原 Store。等待使用本次调用的取消信号及 Run 期限。`has_more` 标记当前水位还有未交付内容，`terminal` 标记原 Job 结算。历史字符串续读沿其原分页契约，停止请求继续由 `terminate_session` 和准确的停止证明负责。 内置只读续读已派发后若被原 Tool/Run 的持久取消打断，只结算该次观察为取消，不推进已交付游标，不把观察取消当作原命令已停止。同名替代定义、其他错误和可能产生未知副作用的执行不适用。
+[模型目录](shell.ts)的 `poll_command` 从已交付回执取得 `{afterSeq, offset}`。省略 `wait_ms` 时由[执行运行时](../execution-runtime/observation.ts)持续等待，显式设置时只等指定的 0 至 30000 毫秒。零等待或前页已有 `has_more:true` 时立即读取。[扩展宿主](../extensions/host/action.ts)按原 Job 等待终态，期间合并普通输出。同一回执可按初始输出水位跨存储页读取，保留模型预算和字符偏移。受管预览首次发布地址时返回，已交付地址后的默认续读直接读取快照。后台命令仍在运行且首次回执含标准错误时，模型会收到诊断尚未结算的提醒。普通后台进程等待期间查到属于该 Job 的 TCP 监听时，返回 `listeners` 中的地址和端口，终态仍以 `terminal` 为准。补充输入和 Run 期限可结束等待，取消信号中断观察。事件只用于唤醒，实际状态与输出从 Store 重读。`has_more` 标记当前水位还有未交付内容，`terminal` 标记原 Job 结算。历史字符串续读沿其原分页契约，停止请求继续由 `terminate_session` 和准确的停止证明负责。 内置只读续读已派发后若被原 Tool/Run 的持久取消打断，只结算该次观察为取消，不推进已交付游标，不把观察取消当作原命令已停止。同名替代定义、其他错误和可能产生未知副作用的执行不适用。
 
 首次回执若已核实成功且全部保留输出已经返回，[模型呈现](../shell-result-presentation.ts)在 JSON 回执副本中明确提示继续任务。数字续读返回空页且原观察为运行中时，提示复用已经返回的就绪信息。数字续读在呈现前核对原启动回执的会话号与 Job 引用。已派发的 Windows Job 确认失败时，模型反馈使用原引用中的实际文件和网络范围。受限工作区的扩权提示以原进程清理已确认、诊断支持以及检查已保存效果为前提。持久回执保存原输出、退出码、状态和续读位置。 [当前入口回归](../../test/isolated/tools/shell/unified-entry.test.ts) · [模型结果回归](../../test/isolated/tools/shell/model-presentation.test.ts)
 
@@ -38,15 +48,17 @@ Windows 工具说明要求在同一个 Shell 中解析路径并执行删除或�
 
 内部和原历史前台调用保留 `execution_timeout_ms`，范围 1 至 3600000 毫秒，省略时前台路径沿原 Job 的终态结算。当前模型投影隐藏执行期限字段，公开已有的 `background` 布尔值。内部校验拒绝同时使用 `background:true` 和前台期限，零 Job 派发。内部 `shell_wait` 使用 0 至 30000 毫秒的观察期限，默认 30000 毫秒。 [前台内部路径](shell-foreground.ts)
 
-`filesystem` 和 `network` 是独立的顶层申请，省略分别为 `workspace_write`、`none`；只填一个不会开放另一个。`network:internet` 包括 localhost、127.0.0.1、::1、局域网和互联网；风险通过不为 `network:none` 申请增加联网能力。`filesystem:full_access` 申请外部写入，不切换 Full 审批模式，也不自动扩大实际执行范围。默认普通宿主不再额外遮挡 Profile、配置、认证、controlBase 或整目录运行资产；自定义显式保护及 confined 宿主仍沿其原约束。原权限模块统一解析新申请与旧 Job 输入，执行器仍只使用最终接纳的授权证明。description 不进入风险模型输入、命令语义指纹或 Job input；原调用参数和完整性绑定仍保真。
+使用 `background:true` 和完整命令 `kite preview dist` 在本机预览静态构建结果，可选 `--port 1024..65535`。不接受 detached、额外路径、其他工作目录和命令拼接。该命令是 Kite 工具内的受管操作，不能交给系统 Shell 解释。使用原 session_id 续读或终止。dev 服务使用 kite dev dist。离线脚本使用 kite run task.js 和可选的文件操作数及排他新建重定向。旧 network 的 preview 和 localhost 只在解码时接受。
+
+[特殊需求](../shell-access.ts)经[统一解析](../shell-input.ts)进入 Job。模型默认只传 cmd，宿主解析文件目标。[执行运行时](../execution-runtime/network-scope.ts)按受管 URL 或命令解析结果推导网络需求。两个平台的受管入口均支持单次公网或本机 GET、精确文件代理和回环服务。新模型调用传入 access、filesystem、network 或 permissions 会在派发前失败。宿主内部的执行范围和历史记录独立保留。
 
 对内建 Shell 的普通命令，若确认用户在启动前拒绝，且未尝试派发，下一轮模型仍收到“未执行、不得重试或绕过”；若本次明确申请了范围，反馈同时列出申请的文件与网络范围，不重复命令或路径。这里记录的是请求，不是进程实际权限或重试许可。
 
-内部调用的显式执行期限从原 Job 进入派发或运行后计算。模型入口的 `wait_ms` 只控制本次观察时长，时间到后原 Job 继续。模型投影将 `wait_ms` 转为内部和持久调用使用的 `yield_time_ms`。已封存的模型请求与调用历史按原字段呈现。用户取消、后台清理和实际停止证明沿原执行路径。
+内部调用的[显式执行期限](../../test/isolated/tools/shell/foreground.test.ts)从原 Job 进入派发或运行后计算。即使宿主支持续读，配置期限的调用仍在到期时取消原进程并等待停止凭证。模型续读的 `wait_ms` 只控制本次观察时长，时间到后原 Job 继续。模型投影将 `wait_ms` 转为内部和持久调用使用的 `yield_time_ms`。已封存的模型请求与调用历史按原字段呈现。用户取消、后台清理和实际停止证明沿原执行路径。
 
 Windows x64 源码运行使用本机登录的 `gpt-6-luna`（思考强度中）验证模型收到的工具声明及实际启动和续读。合成长任务使用 `background:true`，同轮短检索省略后台标记。使用 10000ms 等待的另一条短检索在首次回执后沿原会话续读一次并成功，Job 只派发一次。省略参数时的两个默认值及显式零等待由 [Shell 定向回归](../../test/isolated/tools/shell/shell.test.ts) 单独验证。
 
-原装 Windows Git Bash 的工具说明明确指出它没有文件或网络沙箱；若任务必须由系统强制窄范围，不应选择它。非完全模式不能把旧 detached 调用转为原装用户进程；正常后台运行仍跟随父操作。其他支持范围请求的宿主在工具说明开头和参数中要求 Agent 先选范围。本地命令（包括技能查找、验证和交付）在工作区范围足够时使用 `workspace_write`。仅在已获任务授权的操作确需超出该范围时，才申请 `filesystem:full_access`；加载技能本身不授予更宽权限。Windows 本地辅助进程的启动和双向管道可能需要完整文件范围，即使源文件在工作区内。本地文件和管道操作使用 `network:none`。Windows 工作区命令失败且原 Job 确认已清理时，模型反馈标明原实际范围，提示先核实受限原因和落盘效果再申请新调用。执行范围由本次授权、当前模式和硬上限决定。
+原装 Windows Git Bash 使用当前用户的文件和网络能力。不能提供强制隔离时不发布细粒度参数。已确认结束的受限命令优先核对失败原因与已保存结果。旧 detached 调用不能转为原装用户进程。
 
 首次正数等待以原 Job 的初次授权结算时间和等待起点中较晚者计时，资源排队计入等待。原 Run 截止时间及取消始终有效，零等待快照和后续轮询不延长。
 
@@ -54,7 +66,7 @@ Windows x64 源码运行使用本机登录的 `gpt-6-luna`（思考强度中）�
 
 macOS 正式宿主的请求批准模式将默认人工审批保留在父 Tool：批准只结算这条实际命令，且准确绑定的附着 Job 才可消费父批准。Job 仍独立核验现行权限和原批准证据，并在原派发事务复核。仅此次不留后续授权；已保存的后续范围保留父 Tool 完整命令摘要（含原期限与执行方式），不把 Job 不含的父参数从授权中去掉。未核实的父子关系或独立审批策略按原规则处理。 [macOS Service 端到端回归](../../../../apps/service/test/isolated/shell-configuration.test.ts)覆盖一次批准不重复确认、同会话复用及参数变化后的独立审批。
 
-macOS 桌面 `exec_command` 的显式图形请求沿同一原 Job 保存。`gui` 接收用于审批展示的应用名称（如 `gui:Electron`），拒绝布尔值及空名称，需完整文件和联网范围。`cmd` 指定实际运行内容。首次人工会话许可按已验证的固定应用操作或完整图形命令分别绑定。普通图形命令同时匹配应用名、命令摘要和执行范围。派发复核当前许可后才可选择 Aqua 启动。普通 macOS Job 的失败呈现从已核实原引用读取执行范围，保留原退出码和输出。无网络范围会阻止本机 TCP 连接与监听，范围证据帮助模型解释 Bun 等程序的绑定失败。 [授权边界](../../../../docs/active/authorization.md) · [Jobs owner](../jobs/README.md#默认-macos-宿主-shell)
+`exec_command` 与后台启动均不接收 `gui`。旧调用按参数错误返回，不创建 Job、不申请桌面会话许可。普通 macOS Job 的失败呈现从已核实原引用读取执行范围，保留原退出码和输出。无网络范围会阻止本机 TCP 连接与监听，范围证据帮助模型解释 Bun 等程序的绑定失败。 [授权边界](../../../../docs/active/authorization.md) · [Jobs owner](../jobs/README.md#默认-macos-宿主-shell)
 
 同命令 scope 原样包装现有完整可信 commandDigest，不引入 trim、前缀、别名或脚本等价。同命令人工授权在当前策略允许时复用。Auto 仍要求实际模型批准或已有符合当前调用的模型审核依据。固定危险拒绝和当前权限继续核验。Shell owner 比对真实父定义、命令与规范化范围后构造自身 Job 的 parentProof，并绑定原父 Execution/inputDigest。Tool 的执行期限与 cancellation 保留原完整调用和 ensure 来源。默认风险审核超时结束本次调用，原 Tool 无派发和后续 Job。启动前材料复核只消费已接受的 materialReviewed 事实。
 
@@ -87,3 +99,11 @@ Service 显式装配 macOS host Shell，当前 Desktop 由同一 Electron 的 No
 可信worker在首层输出解码时拒绝非法或截断UTF-8，不能让替换字符掩盖输出损坏；普通Shell原二进制/替换字符行为不变。[真实原生回归](../../test/isolated/tools/git-worktree/launch-security.test.ts)同时核合法U+FFFD和原监督停止证明。macOS只读发现并封存系统native Git，不使用会向沙箱外写xcrun缓存的Apple调度桩，也不通过额外写范围放行它。
 
 保留会话执行根时，模型可用普通 Shell 创建持久工作树，核实成功后逐次指定绝对 `workdir`，文件工具使用绝对路径。默认 cwd 和写入范围不变。需要自动进入时使用 `git_worktree create`。普通 Shell 不增加工作树 AST 硬拦截，无法据此承诺拦截任意程序间接创建；临时目标的实际拒绝由 Worktree Tool／worker 执行。非常危险系统级命令的现有兜底保留。
+
+kite run task.cjs  使用离线 Node，kite dev dist --node 使用 server.cjs 处理 JSON 接口。node server.js 搭配 background:true通过宿主监听和管道处理 GET 与 HEAD，入口变化后按需重启常驻进程。输入和输出边界与受管 JavaScript 一致，不继承工作区的模块目录。
+
+kite get 从单个本机 HTTP 或公网 HTTPS 地址确定连接范围。kite run 的绝对路径通过单文件代理访问，不能与联网能力混用。输出按新建语义处理。
+
+显式项目命令 `kite run main.js --project`、`vite` 和 `next dev` 使用离线只读项目副本。后两者要求 background:true，也可使用仅指向对应框架的 npm run dev，限定入口与限制见[用户手册](../../../../docs/handbook/features/tools-and-approvals.md)。
+
+`kite run report.py` 为独立的离线 Python 入口，输入输出沿用受管文件协议。不会自动安装解释器、包或激活虚拟环境。

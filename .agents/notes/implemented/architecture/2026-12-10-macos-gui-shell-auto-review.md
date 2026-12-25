@@ -2,6 +2,8 @@
 
 Status: implemented
 
+2026-12-25 update. The [Shell entry removal](2026-12-10-macos-gui-shell-approval.md) supersedes the graphical command decisions below. Sandbox failures use [runtime recovery](2026-12-25-shell-runtime-recovery.md) without an application label or an Aqua launch.
+
 The [application-scoped decision](2026-12-16-desktop-application-approval.md) supersedes the per-command requirement only for verified built-in desktop operations. All other GUI commands retain the existing boundary.
 
 ## Problem

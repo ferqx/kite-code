@@ -22,6 +22,7 @@ import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { createWorktreeHost } from '../../src/worktree-host';
 import { legacyWorktreeModel } from '../fixtures/legacy-worktree-model';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
+import { localModelConfiguration } from '../fixtures/user-configuration-fixture';
 
 const onWindows = process.platform === 'win32' && process.arch === 'x64';
 const native = process.platform === 'darwin' || onWindows ? test : test.skip;
@@ -144,18 +145,12 @@ native(
     try {
       writeFileSync(
         join(profile.profilePath, 'config.jsonc'),
-        JSON.stringify({
-          modelId: 'fixed',
-          models: [
-            {
-              id: 'fixed',
-              provider: 'compatible',
-              model: 'fixed',
-              baseURL: `http://127.0.0.1:${server.port}/v1`,
-            },
-          ],
-          tools: [{ id: 'git.worktree', definitionVersion: '1' }],
-        }),
+        JSON.stringify(
+          localModelConfiguration(`http://127.0.0.1:${server.port}/v1`, {
+            id: 'fixed',
+            tools: ['git.worktree'],
+          }),
+        ),
       );
       const supervisor = await Bun.build({
         entrypoints: [
@@ -458,9 +453,7 @@ native(
       expect(executions.filter((row) => row.definitionId === 'shell.command')).toHaveLength(5);
       expect(
         requestTools.every(
-          (names, i) =>
-            names.includes(i === 0 ? 'search_tools' : 'git_worktree') &&
-            !names.includes('exec_command'),
+          (names) => names.includes('git_worktree') && !names.includes('exec_command'),
         ),
       ).toBe(true);
       // This known fixture has no links, generated files or unretained commits.

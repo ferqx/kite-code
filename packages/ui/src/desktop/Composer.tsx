@@ -181,6 +181,7 @@ export interface ComposerProps {
   onReasoningEffortChange?: (effort: ThinkingEffort) => void;
   onModelChange?: (provider: string, name: string) => void;
   modelDisabled?: boolean;
+  sandboxGuard?: { show: boolean; busy: boolean; failed: boolean; enable(): void; dismiss(): void };
   permission?: 'accept_edits' | 'auto' | 'full';
   fullPermissionScope?: string;
   onPermissionChange?: (permission: 'accept_edits' | 'auto' | 'full') => void;
@@ -936,6 +937,7 @@ export function Composer(incoming: ComposerProps) {
     props.readGate?.permission) &&
     props.onPermissionChange && (
       <PermissionSelector
+        sandboxGuard={props.sandboxGuard}
         open={permissionMenuOpen}
         onOpenChange={(open) => {
           if (
@@ -1017,6 +1019,32 @@ export function Composer(incoming: ComposerProps) {
   return (
     <ReadGate blocked={props.readOnly}>
       {props.context}
+      {props.sandboxGuard?.show && !props.readOnly && (
+        <div className="flex items-center justify-between gap-2 px-2 py-1 text-sm">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={props.sandboxGuard.busy}
+            onClick={props.sandboxGuard.enable}
+          >
+            {translate(locale, 'settings', 'sandboxGuardEnable')}
+          </Button>
+          {props.sandboxGuard.failed && (
+            <span role="alert">{translate(locale, 'settings', 'sandboxGuardFailed')}</span>
+          )}
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={props.sandboxGuard.busy}
+            onClick={props.sandboxGuard.dismiss}
+            aria-label={translate(locale, 'settings', 'sandboxGuardDismiss')}
+          >
+            <HugeiconsIcon icon={Cancel01Icon} />
+          </Button>
+        </div>
+      )}
       <ImageGallery
         images={(props.images ?? []).map((image) => ({
           id: image.id,

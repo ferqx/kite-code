@@ -42,7 +42,7 @@
 | --- | --- |
 | [权限策略](../../packages/agent/src/permissions/index.ts) 已对准确 safeRead、允许的工作区编辑和可信 `autoReview:none` 直接允许 | 保留这些路径，不声称本次新建了全工具免审 |
 | 默认 Auto 只对需要检查的 Shell 使用风险合同，ordinary 允许、high 转准确人工、critical 拒绝 | 保留分类含义与当前固定危险拒绝 |
-| [审核模型装配](../../apps/service/src/authorization-check-model.ts) 继承业务 reasoning，支持时限制输出至 256 tokens | 为默认审核建立独立低 reasoning preset，继续使用当前已配置模型和连接 |
+| [审核模型装配](https://github.com/ferqx/kite-code/blob/c718a1a3e/apps/service/src/authorization-check-model.ts) 继承业务 reasoning，支持时限制输出至 256 tokens | 为默认审核建立独立低 reasoning preset，继续使用当前已配置模型和连接 |
 | [Service 配置](../../apps/service/src/configuration.ts) 默认审核总预算 10 秒；Runtime 已有超时继续、在途等待和批准复用 | 默认预算改为 3 秒，保留显式配置；复用原设施 |
 | [InteractionGate](../../packages/agent/src/execution/interactions.ts) 当前 grant 要求原完整 policyRevision 与当前一致 | 改为统一结构化范围及稳定策略绑定；原完整 revision 仍保存为批准来源 |
 | [接纳事务](../../packages/agent/src/storage/sqlite/interaction-operations.ts) 已保存 grant；[最终事务](../../packages/agent/src/storage/sqlite/operations.ts) 已复核 grant/epoch | 扩展原事务，不增加第二套授权状态机 |
@@ -241,7 +241,7 @@ Tool 获准后的 prepare 仍产生实际计划。原 prepare/mutation 证明桥
 | Agent execution/runtime | [interactions](../../packages/agent/src/execution/interactions.ts)、[runtime](../../packages/agent/src/runtime.ts)、[timing](../../packages/agent/src/execution/authorization-timing.ts)；接入通用工具行为、移出本次触及的领域审批选择，完成结构化消费、现有复用与最终证据接线 |
 | 审核交接 | [Model 检查执行](../../packages/agent/src/execution/authorization-check.ts)、[输出回执](../../packages/agent/src/authorization-check-output.ts)、[SQL 检查](../../packages/agent/src/storage/sqlite/authorization-check.ts)；统一通用封存回执，移除旧格式适配，Worker 不装配工具回调 |
 | Agent storage | [types](../../packages/agent/src/storage/types.ts)、[port](../../packages/agent/src/storage/port.ts)、[grant SQL](../../packages/agent/src/storage/sqlite/permission-grants.ts)、[接纳](../../packages/agent/src/storage/sqlite/interaction-operations.ts)、[派发](../../packages/agent/src/storage/sqlite/operations.ts)、[worktree 原桥](../../packages/agent/src/storage/sqlite/worktree-authorization.ts)、[迁移](../../packages/agent/src/storage/sqlite/migrations.ts)、[worker 资产](../../packages/agent/src/storage/worker/build-assets.ts) |
-| Service | [权限装配](../../apps/service/src/permission-configuration.ts)、[配置](../../apps/service/src/configuration.ts)、[审核 preset](../../apps/service/src/authorization-check-model.ts)、[HTTP schema](../../apps/service/src/http/schema/index.ts)；默认预算、可信注册和公开投影 |
+| Service | [权限装配](../../apps/service/src/permission-configuration.ts)、[配置](../../apps/service/src/configuration.ts)、[审核 preset](https://github.com/ferqx/kite-code/blob/c718a1a3e/apps/service/src/authorization-check-model.ts)、[HTTP schema](../../apps/service/src/http/schema/index.ts)；默认预算、可信注册和公开投影 |
 | Client 与 UI | 原生成 Client、[共享交互](../../packages/ui/src/interactions.tsx)、[TUI 审批](../../packages/ui/src/tui/approval-panel.tsx)、Native 原 Approval 组件与 [stdio](../../apps/cli/src/stdio-interactions.ts)；选项、原卡状态及目录 |
 
 核心不依赖 Service，不向旧 `packages/agent-kernel` 回迁；领域动作与路径语义留在规则及实际适配器。

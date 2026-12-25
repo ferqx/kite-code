@@ -220,7 +220,9 @@ export function graphicalJob(
     value.guiApplicationName,
     value.workdir ? undefined : cli,
   );
-  return { requiresApproval: true as const, guiSession: 'shell.command' as const, ...desktop };
+  if (!desktop.desktopApplication)
+    return { hardAllowed: false, denialReason: 'computer_target_unavailable' };
+  return { requiresApproval: true as const, ...desktop };
 }
 export function desktopCapability(
   command: string,

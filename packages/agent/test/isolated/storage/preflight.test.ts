@@ -415,6 +415,26 @@ test('public bundled sqlite leaf outside source tree reads its packaged migratio
     new URL('../../../src/storage/migrations/0021-context-calibration.sql', import.meta.url),
     join(packageRoot, 'dist/storage/migrations/0021-context-calibration.sql'),
   );
+  copyFileSync(
+    new URL('../../../src/storage/migrations/0022-retire-model-authorization.sql', import.meta.url),
+    join(packageRoot, 'dist/storage/migrations/0022-retire-model-authorization.sql'),
+  );
+  copyFileSync(
+    new URL('../../../src/storage/migrations/0023-shell-review.sql', import.meta.url),
+    join(packageRoot, 'dist/storage/migrations/0023-shell-review.sql'),
+  );
+  copyFileSync(
+    new URL('../../../src/storage/migrations/0024-shell-review-stop.sql', import.meta.url),
+    join(packageRoot, 'dist/storage/migrations/0024-shell-review-stop.sql'),
+  );
+  copyFileSync(
+    new URL('../../../src/storage/migrations/0025-shell-assessment.sql', import.meta.url),
+    join(packageRoot, 'dist/storage/migrations/0025-shell-assessment.sql'),
+  );
+  copyFileSync(
+    new URL('../../../src/storage/migrations/0026-shell-recovery.sql', import.meta.url),
+    join(packageRoot, 'dist/storage/migrations/0026-shell-recovery.sql'),
+  );
   writeFileSync(
     join(packageRoot, 'package.json'),
     JSON.stringify({

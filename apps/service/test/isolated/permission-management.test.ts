@@ -7,7 +7,11 @@ import { createRuntime, type RuntimeOptions } from '@kite-ai/agent';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { createFixedModel } from '@kite-ai/ai';
-import { createPermissionManagement } from '../../src/permission-management';
+import {
+  prepareWindowsSidecars,
+  privateDirectory,
+} from '../../../../tests/fixtures/test-filesystem';
+import { createPermissionManagement, effectiveMode } from '../../src/permission-management';
 
 async function expectCode(work: Promise<unknown>, code: string) {
   let actual: unknown;
@@ -24,6 +28,8 @@ async function fixture(child = false) {
     workspace = join(root, 'workspace');
   mkdirSync(workspace);
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'new' });
+  if (process.platform === 'win32') privateDirectory(profile.profilePath);
+  prepareWindowsSidecars(profile);
   let store = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
   let childSessionId: string | undefined;
   const finish = {
@@ -132,6 +138,7 @@ async function fixture(child = false) {
     },
     async reopen() {
       await runtime.close();
+      prepareWindowsSidecars(profile);
       store = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
       runtime = createRuntime({ store, permissions });
       management = createPermissionManagement({ runtime, profile });
@@ -770,6 +777,47 @@ test.skipIf(process.platform === 'win32')(
       unlinkSync(parent);
       mkdirSync(path, { recursive: true });
       expect((await f.management.readTrust(input)).trusted).toBe(true);
+    } finally {
+      await f.close();
+    }
+  },
+);
+
+test('unavailable guard suspends saved and default Auto without changing manual or Full', () => {
+  for (const state of ['offer', 'hidden'] as const) {
+    expect(effectiveMode('auto', state)).toBe('accept_edits');
+    expect(effectiveMode('full', state)).toBe('full');
+    expect(effectiveMode('accept_edits', state)).toBe('accept_edits');
+  }
+  expect(effectiveMode('auto', 'ready')).toBe('auto');
+});
+
+test.skipIf(process.platform !== 'win32' || process.env.KITE_EXPECT_GUARD !== '0')(
+  'Windows unavailable sandbox pauses Auto at the host and preserves explicit Full',
+  async () => {
+    const f = await fixture();
+    const scope = { ...f.identity, sessionId: 's' };
+    try {
+      let ready: boolean | undefined;
+      const initial = await f.management.readMode(scope, (value) => {
+        ready = value;
+      });
+      expect(ready).toBe(false);
+      expect(initial).toMatchObject({ mode: 'accept_edits', defaultMode: 'accept_edits' });
+      const request = {
+        ...scope,
+        commandId: 'disabled-auto',
+        mode: 'auto' as const,
+        ifRevision: initial.revision,
+        ifDefaultRevision: initial.defaultRevision,
+        makeDefault: false,
+      };
+      await expectCode(f.management.setMode(request), 'windows_sandbox_required');
+      expect((await f.management.readMode(scope)).revision).toBe(initial.revision);
+      await f.management.setMode({ ...request, mode: 'full', commandId: 'explicit-full' });
+      await f.reopen();
+      expect((await f.management.readMode(scope)).mode).toBe('full');
+      expect((await f.management.readDefaultMode!(f.identity)).mode).toBe('accept_edits');
     } finally {
       await f.close();
     }

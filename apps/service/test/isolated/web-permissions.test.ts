@@ -1,6 +1,4 @@
 import { expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
@@ -9,9 +7,15 @@ import type { PermissionMode } from '@kite-ai/agent/permissions';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { createClient } from '@kite-ai/client';
-import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
+import {
+  createPrivateText,
+  privateDirectory,
+  removeTemporaryDirectory,
+  temporaryDirectory,
+} from '../../../../tests/fixtures/test-filesystem';
 import { startService } from '../../src';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 const reviewReason = 'Exact requested destination rejected by the safety reviewer';
@@ -23,9 +27,9 @@ async function fixture(
   batch = false,
   suffix = '',
 ) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-web-permission-')));
+  const root = temporaryDirectory('kite-web-permission-');
   const workspace = join(root, 'workspace');
-  mkdirSync(workspace);
+  privateDirectory(workspace);
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'new' });
   privateDirectory(profile.profilePath);
   let dns = 0,
@@ -97,23 +101,22 @@ async function fixture(
       });
     },
   });
-  writeFileSync(
+  createPrivateText(
     join(profile.profilePath, 'config.jsonc'),
     JSON.stringify({
-      modelId: 'local',
-      models: [
-        {
-          id: 'local',
-          provider: 'compatible',
-          model: 'local',
+      agent: { model: 'local:local' },
+      providers: {
+        local: {
+          type: 'openai-compatible',
           baseURL: `http://127.0.0.1:${provider.port}/v1`,
+          models: { local: {} },
         },
-      ],
-      tools: [{ id: 'web_fetch', definitionVersion: '1' }],
+      },
     }),
   );
   const host = createDefaultProcessConfiguration({
-    userConfigurationPath: `${profile.profilePath}/config.jsonc`,
+    hostConfiguration: { configuration: { tools: [{ id: 'web_fetch', definitionVersion: '1' }] } },
+    userConfigurationPath: join(profile.profilePath, 'config.jsonc'),
     profile,
     permissionPolicy: {
       readPolicy: () => ({
@@ -121,7 +124,7 @@ async function fixture(
         workspaceTrust: true,
         revision: 'actual-web-policy',
         allowed: [
-          { kind: 'model', definitionId: 'local', definitionVersion: '1' },
+          { kind: 'model', definitionId: routeId('local', 'local'), definitionVersion: '1' },
           { kind: 'tool', definitionId: 'web_fetch', definitionVersion: '1' },
         ],
       }),
@@ -231,7 +234,7 @@ async function fixture(
       } finally {
         await provider.stop(true);
         await web.stop(true);
-        rmSync(root, { recursive: true, force: true });
+        removeTemporaryDirectory(root);
       }
     },
   };
@@ -284,7 +287,7 @@ test('default Auto web_fetch skips risk review while actual fetch and network gu
       expect(
         ((run.configuration as Record<string, unknown>).snapshot as Record<string, unknown>)
           .defaultAutoReview,
-      ).toBe('shell_risk');
+      ).toBe('dangerous_shell');
       if (!guard) {
         expect(await f.tool()).toMatchObject({ status: 'succeeded' });
         expect(JSON.stringify((await f.tool())?.result)).toContain('complete approved body');

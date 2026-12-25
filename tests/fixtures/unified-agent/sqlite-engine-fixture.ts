@@ -1,6 +1,6 @@
 /** Integrity-only metadata. Fake library bytes never qualify an executable SQLite engine. */
 import { createHash } from 'node:crypto';
-import { chmodSync, writeFileSync } from 'node:fs';
+import { chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   type TerminalBundleManifest,
@@ -14,7 +14,7 @@ import {
   terminalSqliteEngineRoot,
 } from '@kite-ai/service/sqlite-release-assets';
 import { windowsBootstrapFfi } from '../../../packages/agent/src/platform/windows-native-frontdoors';
-import { privateDirectory } from '../test-filesystem';
+import { createPrivateText, privateDirectory } from '../test-filesystem';
 
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 export function fixtureTerminalSqlite(
@@ -32,7 +32,7 @@ export function fixtureTerminalSqlite(
   privateDirectory(join(root, 'entrypoints'));
   for (const path of terminalHostEntrypoints) {
     const bytes = Buffer.from(`integrity-only inert entry ${path}`);
-    writeFileSync(join(root, path), bytes, { mode: 0o644 });
+    createPrivateText(join(root, path), bytes);
     chmodSync(join(root, path), 0o644);
     files.push({ path, size: bytes.length, sha256: sha(bytes), mode: 420 });
   }
@@ -47,7 +47,7 @@ export function fixtureTerminalSqlite(
       const bytes = Buffer.from(`integrity-only inert Windows asset ${path}`);
       privateDirectory(join(root, path, '..'));
       const mode = path.endsWith('.exe') ? 493 : 420;
-      writeFileSync(join(root, path), bytes, { mode });
+      createPrivateText(join(root, path), bytes);
       files.push({ path, size: bytes.length, sha256: sha(bytes), mode });
     }
   }
@@ -79,7 +79,7 @@ export function fixtureTerminalSqlite(
     ...(dynamic ? [[libraryName, library] as const] : []),
   ] as const) {
     const path = `${engineRoot}/${name}`;
-    writeFileSync(join(root, path), bytes, { mode: 0o644 });
+    createPrivateText(join(root, path), bytes);
     chmodSync(join(root, path), 0o644);
     files.push({ path, size: bytes.length, sha256: sha(bytes), mode: 420 });
   }

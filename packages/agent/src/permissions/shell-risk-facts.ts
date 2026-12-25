@@ -32,12 +32,6 @@ export type ShellRiskSnapshot =
 export interface ShellRiskScope {
   filesystem: 'workspace_write' | 'full_access';
   network: 'none' | 'internet';
-  macosGui?: {
-    session: 'Aqua';
-    runsAs: 'current_user';
-    kiteSeatbelt: false;
-    systemLaunchedApplicationsMayOutliveJob: true;
-  };
 }
 
 /** Command-selected reads stay inside the workspace. Only the host supplies bundled bytes. */
@@ -179,7 +173,7 @@ export function createShellRiskPreparer(input: {
       if (commands?.length === 1) {
         const argv = commands[0]!;
         const name = argv[0]!;
-        const rewritten = !scope.macosGui && (await input.rewritten(command));
+        const rewritten = await input.rewritten(command);
         const resolved = rewritten ? input.rgPath : await executable(name, signal);
         const environmentKnown =
           input.sanitizedEnvironment ||
@@ -322,7 +316,7 @@ export function createShellRiskPreparer(input: {
       return {
         material,
         fingerprint: digest(JSON.stringify({ binding: input.binding, material, programIdentity })),
-        reusable: !scope.macosGui && !candidates && !reference && reusable,
+        reusable: !candidates && !reference && reusable,
         snapshots,
       };
     },

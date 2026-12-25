@@ -9,10 +9,11 @@ import {
 import { AgentError } from '../storage/types';
 import { gitQuery as buildGitQuery } from './git-read';
 import { reviewFileCandidates } from './shell-file-evidence';
-import { readOnlyRipgrepPaths } from './shell-search';
-
 // ParseInput comes from the same PowerShell installation as the job. The helper
 // projects syntax only. It never resolves a model-supplied name by importing a module.
+import { collectHazards, type ShellAction } from './shell-hazards';
+import { readOnlyRipgrepPaths } from './shell-search';
+
 const inspectAst = `
 function Get-Literal($node, $allowNumber = $false) {
     if ($node -is [System.Management.Automation.Language.StringConstantExpressionAst]) { return $node.Value }
@@ -68,6 +69,9 @@ foreach ($node in $nodes) {
                 }
             )
             $commands.Add(@{ name = $node.GetCommandName(); arguments = $arguments;
+                statement = $node.Extent.Text;
+                standalone = $node.Parent -is [System.Management.Automation.Language.PipelineAst] -and
+                    $node.Parent.Parent -eq $root.EndBlock -and $node.Parent.Extent.Text -ceq $node.Extent.Text;
                 bareStatement = $node.Parent -is [System.Management.Automation.Language.PipelineAst] -and
                     $node.Parent.PipelineElements.Count -eq 1 -and $node.Redirections.Count -eq 0;
                 piped = $node.Parent -is [System.Management.Automation.Language.PipelineAst] -and $node.Parent.PipelineElements[0] -ne $node })
@@ -95,6 +99,8 @@ type Invocation = {
   arguments: Argument[];
   piped: boolean;
   bareStatement: boolean;
+  standalone: boolean;
+  statement: string;
 };
 type Syntax = {
   valid: boolean;
@@ -504,6 +510,8 @@ export interface PowerShellAssessment {
 }
 
 export interface PowerShellClassification extends PowerShellAssessment {
+  hazards?: ShellAction[];
+  operandCommands?: string[][];
   readonly entryScript?: string;
   /** Investigation hints only. Never establish native execution semantics or a safe read. */
   readonly literalArgv?: readonly string[];
@@ -511,6 +519,11 @@ export interface PowerShellClassification extends PowerShellAssessment {
   readonly usesRipgrep?: true;
   readonly pinRipgrep?: 'command' | 'script';
   readonly gitQuery?: readonly string[];
+  readonly gitSteps?: readonly {
+    command: string;
+    argv?: readonly string[];
+    query?: readonly string[];
+  }[];
   readonly officeCli?: { readonly argv: readonly string[]; readonly configuredAlias: boolean };
 }
 
@@ -559,11 +572,58 @@ export function createPowerShellCommandPolicy(
       let uncertain = !syntax.simple || !within(workspace, cwd);
       let network = networkPath(cwd);
       let outsideWrite = false;
+      const operandCommands = syntax.commands.flatMap((c) => {
+        const args = nativeArguments(c);
+        return c.name && args ? [[c.name, ...args]] : [];
+      });
+      const hazards: ShellAction[] = [];
+      for (const cmd of syntax.commands) {
+        if (!cmd.name) continue;
+        const name = commandName(cmd.name).name;
+        collectHazards(
+          hazards,
+          [
+            name,
+            ...cmd.arguments.map((arg) =>
+              arg.parameter
+                ? '-' + arg.parameter + (arg.attached ? ':attached' : '')
+                : (arg.value ?? '\0'),
+            ),
+          ],
+          true,
+        );
+      }
+      for (const redirect of syntax.redirects)
+        if (redirect.value) collectHazards(hazards, ['redirect', redirect.value]);
       let denial = syntax.valid ? null : 'shell_command_syntax_invalid';
       const paths: PathInput[] = [];
       let pinRipgrep = false;
       let usesRipgrep = false;
       let gitQuery: readonly string[] | undefined;
+      const batch =
+        syntax.simple &&
+        syntax.commands.length > 1 &&
+        syntax.commands.length <= 16 &&
+        syntax.redirects.length === 0 &&
+        syntax.commands.every(
+          (c) =>
+            c.standalone &&
+            c.bareStatement &&
+            c.name &&
+            [
+              'git',
+              'git.exe',
+              'get-location',
+              'get-childitem',
+              'get-content',
+              'write-output',
+              'get-item',
+            ].includes(c.name.toLowerCase()),
+        );
+      const approvedGit = new Map<
+        Invocation,
+        { argv: readonly string[]; query: readonly string[] }
+      >();
       for (const invocation of syntax.commands) {
         if (!invocation.name) {
           uncertain = true;
@@ -603,13 +663,14 @@ export function createPowerShellCommandPolicy(
           const query = args && buildGitQuery(args);
           if (
             !query ||
-            syntax.commands.length !== 1 ||
+            (!batch && syntax.commands.length !== 1) ||
             !invocation.bareStatement ||
             args?.some(networkPath)
           )
             uncertain = true;
           else {
-            gitQuery = query;
+            if (batch) approvedGit.set(invocation, { argv: [invocation.name, ...args!], query });
+            else gitQuery = query;
           }
         } else if (
           (name === 'get-filehash' && (bare || module === 'utility')) ||
@@ -714,6 +775,12 @@ export function createPowerShellCommandPolicy(
       const reviewFiles =
         single?.name && args ? reviewFileCandidates([single.name, ...args]) : undefined;
       return {
+        ...(hazards.length ? { hazards } : {}),
+        ...(syntax.valid &&
+        syntax.commands.length === operandCommands.length &&
+        !syntax.redirects.length
+          ? { operandCommands }
+          : {}),
         uncertain,
         network,
         outsideWrite,
@@ -733,6 +800,14 @@ export function createPowerShellCommandPolicy(
             }
           : {}),
         ...(readOnly && gitQuery ? { gitQuery } : {}),
+        ...(readOnly && approvedGit.size
+          ? {
+              gitSteps: syntax.commands.map((c) => ({
+                command: c.statement,
+                ...approvedGit.get(c),
+              })),
+            }
+          : {}),
       };
     },
   };

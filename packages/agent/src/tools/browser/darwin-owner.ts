@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { PassThrough } from 'node:stream';
+import { superviseProcess } from '../../execution-runtime/process-supervisor';
 import {
   isOwnedProcessIdentity,
   type OwnedProcessIdentity,
@@ -84,8 +85,7 @@ export function startDarwinBrowserOwner(input: {
     finished = false,
     invalid = false,
     terminalSeen = false;
-  let exit: OwnedProcessRecord['exit'] = null,
-    eof = false,
+  let eof = false,
     errorEof = false;
   let resolveReady!: () => void, rejectReady!: (cause: Error) => void;
   const ready = new Promise<void>((resolve, reject) => {
@@ -263,10 +263,7 @@ export function startDarwinBrowserOwner(input: {
     stderr.end();
   });
   child.stderr.on('error', malformed);
-  child.once('exit', (code, signal) => {
-    exit = { code, signal, reaped: true };
-  });
-  child.once('close', () => {
+  superviseProcess(child, (exit) => {
     evidence.fdClosed = child.stdin.destroyed && eof && errorEof;
     if (evidence.broker)
       evidence.broker = {

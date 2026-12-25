@@ -136,17 +136,14 @@ export async function createChildSpawnFixture(input: {
     mkdirSync(profile.profilePath, { recursive: true, mode: 0o700 });
     const configurationPath = join(profile.profilePath, 'config.jsonc');
     save(configurationPath, {
-      // Pin the review deadline asserted by this fixture independently of host defaults.
-      autoApproval: { timeoutMs: 8000 },
-      modelId: 'live',
-      models: [
-        {
-          id: 'live',
-          provider: 'compatible',
-          model: 'test-injected-live',
+      providers: {
+        local: {
+          type: 'openai-compatible',
           baseURL: 'http://127.0.0.1:1/v1',
+          models: { live: {} },
         },
-      ],
+      },
+      agent: { model: 'local:live' },
     });
     const built = await Bun.build({
       entrypoints: [
@@ -218,7 +215,6 @@ export async function createChildSpawnFixture(input: {
       actor: string;
       snapshot: Json;
       toolIds: readonly string[];
-      checkerTimeout: number | null;
     }[] = [];
     const requests: ModelRequest[] = [];
     const observedModel: ModelAdapter = {
@@ -243,16 +239,11 @@ export async function createChildSpawnFixture(input: {
         actor,
         snapshot: binding.snapshot ?? null,
         toolIds: binding.toolIds ?? [],
-        checkerTimeout: binding.authorizationCheck?.timeoutMs ?? null,
       });
-      assert(
-        binding.authorizationCheck?.timeoutMs === 8000,
-        'child-spawn-original-review-deadline',
-      );
+      assert(!binding.authorizationCheck, 'child-spawn-unexpected-approval-model');
       return {
         ...binding,
         model: observedModel,
-        authorizationCheck: { ...binding.authorizationCheck!, model: observedModel },
       };
     };
     const runtime = createRuntime({

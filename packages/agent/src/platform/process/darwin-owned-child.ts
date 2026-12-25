@@ -1,25 +1,16 @@
 import { readSync } from 'node:fs';
 import { Readable } from 'node:stream';
+import { type SpawnAsset, spawnOwned } from '../../files-native-binding';
 import { dlopen, ptr, toArrayBuffer } from '../native-ffi';
 import {
   type OwnedProcessIdentity,
   observeOwnedProcessIdentity,
 } from './owned-process-observation';
 
-// Darwin SDK ABI (arm64/x86_64): opaque spawn handles are pointer slots,
+// Darwin SDK ABI (arm64/x86_64):
 // siginfo_t is 104 bytes. No process is started on import.
 function loadSystem() {
   return dlopen('/usr/lib/libSystem.B.dylib', {
-    posix_spawn: { args: ['ptr', 'ptr', 'ptr', 'ptr', 'ptr', 'ptr'], returns: 'i32' },
-    posix_spawnattr_init: { args: ['ptr'], returns: 'i32' },
-    posix_spawnattr_destroy: { args: ['ptr'], returns: 'i32' },
-    posix_spawnattr_setflags: { args: ['ptr', 'i16'], returns: 'i32' },
-    posix_spawn_file_actions_init: { args: ['ptr'], returns: 'i32' },
-    posix_spawn_file_actions_destroy: { args: ['ptr'], returns: 'i32' },
-    posix_spawn_file_actions_addchdir_np: { args: ['ptr', 'ptr'], returns: 'i32' },
-    posix_spawn_file_actions_addopen: { args: ['ptr', 'i32', 'ptr', 'i32', 'u16'], returns: 'i32' },
-    posix_spawn_file_actions_adddup2: { args: ['ptr', 'i32', 'i32'], returns: 'i32' },
-    posix_spawn_file_actions_addclose: { args: ['ptr', 'i32'], returns: 'i32' },
     pipe: { args: ['ptr'], returns: 'i32' },
     // Fixed-arity kernel entry: libc fcntl is variadic (Darwin arm64 stack ABI).
     __fcntl: { args: ['i32', 'i32', 'i32'], returns: 'i32' },
@@ -56,6 +47,7 @@ export interface DarwinOwnedChild {
 }
 
 export function startDarwinOwnedChild(input: {
+  asset?: SpawnAsset;
   executable: string;
   argv: readonly string[];
   cwd: string;
@@ -72,6 +64,7 @@ export function startDarwinOwnedChild(input: {
     )
   )
     throw Error('darwin_owned_child_invalid_start');
+  const spawn = spawnOwned(input.asset);
   const system = loadSystem();
   let proc: ReturnType<typeof loadProc>;
   try {
@@ -84,9 +77,6 @@ export function startDarwinOwnedChild(input: {
   const errno = () => new DataView(toArrayBuffer(api.__error()!, 0, 4)).getInt32(0, true);
   const failure = (operation: string, code: number | null): Error =>
     Object.assign(Error(`darwin_owned_child_${operation}`), { errno: code });
-  const check = (operation: string, result: number) => {
-    if (result !== 0) throw failure(operation, result);
-  };
   const fds = new Set<number>();
   const closeFd = (fd: number) => {
     if (fds.delete(fd)) api.close(fd);
@@ -101,27 +91,7 @@ export function startDarwinOwnedChild(input: {
       system.close();
     }
   };
-  const attr = new BigUint64Array(1);
-  const actions = new BigUint64Array(1);
-  let attrReady = false;
-  let actionsReady = false;
-  const cstring = (value: string) => Buffer.from(`${value}\0`);
-  const executable = cstring(input.executable);
-  const cwd = cstring(input.cwd);
-  const nullDevice = cstring('/dev/null');
-  const args = [executable, ...input.argv.map(cstring)];
-  const environment = Object.entries(input.env).map(([key, value]) => cstring(`${key}=${value}`));
-  const vector = (values: Buffer[]) =>
-    BigUint64Array.from([...values.map((value) => BigInt(ptr(value))), 0n]);
-  const argv = vector(args);
-  const env = vector(environment);
-  // ptr() provides addresses, not a pinning contract. This strong local set is
-  // actually read after spawn returns, keeping every pointee alive across all
-  // intervening native calls and JS allocations (including a forced GC).
-  const launchStrings = [executable, cwd, nullDevice, ...args, ...environment];
-  const launchVectors = [argv, env];
-  let launchMemoryValid = true;
-  const pidSlot = new Int32Array(1);
+  let pid: number;
   let stdout: Readable | undefined;
   let stderr: Readable | undefined;
   const output = (fd: number): Readable => {
@@ -182,16 +152,7 @@ export function startDarwinOwnedChild(input: {
     return stream;
   };
   try {
-    check('attr_init', api.posix_spawnattr_init(ptr(attr)));
-    attrReady = true;
-    check('actions_init', api.posix_spawn_file_actions_init(ptr(actions)));
-    actionsReady = true;
-    // SETSID makes the original PID both PGID and SID. CLOEXEC_DEFAULT prevents
-    // unrelated parent FDs from leaking; only explicit file actions survive.
-    check('attr_flags', api.posix_spawnattr_setflags(ptr(attr), 0x4400));
-    check('chdir', api.posix_spawn_file_actions_addchdir_np(ptr(actions), ptr(cwd)));
-    check('stdin', api.posix_spawn_file_actions_addopen(ptr(actions), 0, ptr(nullDevice), 0, 0));
-    const pipe = (target: number) => {
+    const pipe = () => {
       const slots = new Int32Array(2);
       if (api.pipe(ptr(slots)) !== 0) throw failure('pipe', errno());
       const reader = slots[0]!;
@@ -210,18 +171,19 @@ export function startDarwinOwnedChild(input: {
         (api.__fcntl(reader, 3, 0) & 4) !== 4
       )
         throw failure('nonblocking', errno());
-      check('dup', api.posix_spawn_file_actions_adddup2(ptr(actions), writer, target));
-      check('close_reader', api.posix_spawn_file_actions_addclose(ptr(actions), reader));
-      check('close_writer', api.posix_spawn_file_actions_addclose(ptr(actions), writer));
       return { reader, writer };
     };
-    const out = pipe(1);
-    const err = pipe(2);
+    const out = pipe();
+    const err = pipe();
     stdout = output(out.reader);
     stderr = output(err.reader);
-    check(
-      'spawn',
-      api.posix_spawn(ptr(pidSlot), ptr(executable), ptr(actions), ptr(attr), ptr(argv), ptr(env)),
+    pid = spawn(
+      input.executable,
+      input.argv,
+      input.cwd,
+      Object.entries(input.env).map(([key, value]) => key + '=' + value),
+      out.writer,
+      err.writer,
     );
     spawned = true;
     closeFd(out.writer);
@@ -233,16 +195,8 @@ export function startDarwinOwnedChild(input: {
     for (const fd of fds) closeFd(fd);
     throw error;
   } finally {
-    // Do not throw after successful spawn and lose the already-created root.
-    // An invalid terminator preserves its owner but prevents a stop proof/reap.
-    launchMemoryValid =
-      launchStrings.every((value) => value.length > 0 && value[value.length - 1] === 0) &&
-      launchVectors.every((value) => value.length > 0 && value[value.length - 1] === 0n);
-    if (actionsReady) api.posix_spawn_file_actions_destroy(ptr(actions));
-    if (attrReady) api.posix_spawnattr_destroy(ptr(attr));
     release();
   }
-  const pid = pidSlot[0]!;
   const identity = observeOwnedProcessIdentity(pid);
   let reapReceipt: DarwinOwnedChildEvidence['waitpid'] = null;
   const info = Buffer.alloc(104);
@@ -303,7 +257,7 @@ export function startDarwinOwnedChild(input: {
   const stopped = (): boolean => {
     // A waitable original root is the ownership anchor. EPERM/ESRCH from kill
     // cannot prove a held-zombie group stopped. Bound libproc enumeration.
-    if (!launchMemoryValid || !observe()) return false;
+    if (!observe()) return false;
     pids.fill(0);
     const count = proc.symbols.proc_listpgrppids(pid, ptr(pids), pids.byteLength);
     if (count <= 0 || count >= pids.length) return false;

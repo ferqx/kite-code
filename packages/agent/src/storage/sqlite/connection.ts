@@ -342,7 +342,12 @@ export function initializeStoreSchema(database: Database): void {
           id === '0018-event-history' ||
           id === '0019-indexed-facts' ||
           id === '0020-event-lookup-indexes' ||
-          id === '0021-context-calibration',
+          id === '0021-context-calibration' ||
+          id === '0022-retire-model-authorization' ||
+          id === '0023-shell-review' ||
+          id === '0024-shell-review-stop' ||
+          id === '0025-shell-assessment' ||
+          id === '0026-shell-recovery',
       );
       const violation = supportsStartupForeignKeyCheck
         ? hasStartupForeignKeyViolations(database)

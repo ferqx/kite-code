@@ -17,3 +17,5 @@ Status: implemented
 ## Consequences
 
 旧模型返回的转人工请求不能授予权限或新建卡片。不迁移旧版审核合同，恢复仍须通过原有合同摘要和权限核验。转人工输出的原文保留在审核记录，反馈只说明未获授权并提供可执行的替代步骤。拒绝的解释为数据，不授予后续操作权限。参见[权限策略](../../../../packages/agent/src/permissions/README.md)。
+
+[取消模型审批的设计](./2026-12-22-deterministic-authorization.md)针对新执行，本文仍解释原审核决定与历史记录。

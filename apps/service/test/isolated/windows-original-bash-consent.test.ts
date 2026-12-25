@@ -1,18 +1,26 @@
 import { expect, test } from 'bun:test';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRuntime, prepareOutputDirectory } from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import { createTemporaryCredentialBackend } from '@kite-ai/agent/config';
+import { withBundledRipgrep } from '@kite-ai/agent/jobs/shell';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import type { ModelAdapter, ModelEvent } from '@kite-ai/ai';
 import { readApprovalOptions } from '@kite-ai/client';
 import { discoverInstalledWindowsGitBash } from '../../../../packages/agent/src/jobs/windows-git-bash';
-import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { requireUnelevatedWindowsUser } from '../../../../packages/agent/src/jobs/windows-shell';
+import {
+  createPrivateText,
+  prepareWindowsSidecars,
+  privateDirectory,
+  temporaryDirectory,
+} from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
+import { minimalWindowsEnvironment } from '../../src/windows-shell-environment';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 const finish: Extract<ModelEvent, { type: 'finish' }> = {
@@ -21,15 +29,13 @@ const finish: Extract<ModelEvent, { type: 'finish' }> = {
   usage: { inputTokens: 1, outputTokens: 1 },
 };
 test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
-  'Git Shell Auto reviews the exact sandboxed or native Job and hands uncertain effects to the owner',
+  'original Git Bash runs ordinary Auto jobs directly and reviews only actual hazards',
   async () => {
     const root = temporaryDirectory('kite-bash-consent-');
     const cwd = join(root, 'workspace'),
-      control = join(root, 'control'),
       stateRoot = join(root, 'state');
-    for (const path of [cwd, control]) mkdirSync(path);
-    privateDirectory(stateRoot);
-    writeFileSync(
+    for (const path of [cwd, stateRoot, join(root, 'temp')]) privateDirectory(path);
+    createPrivateText(
       join(cwd, 'owned-service.ts'),
       `import { renameSync } from 'node:fs';
 const server = Bun.serve({
@@ -48,22 +54,90 @@ server.stop(true);
     const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'owned' });
     privateDirectory(profile.profilePath);
     const cfg = join(profile.profilePath, 'config.jsonc');
-    writeFileSync(
+    // Use the actual Service reviewer and its OpenAI-compatible transport.
+    // Only the final answer is controlled by this isolated provider.
+    const reviews: Record<string, unknown>[] = [];
+    let reply = 'reject',
+      ordinary = 0,
+      manual = 0;
+    const provider = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      async fetch(request) {
+        const body = (await request.json()) as {
+          model: string;
+          messages: { role: string; content: string }[];
+          tools?: unknown[];
+        };
+        const payload = JSON.parse(body.messages.filter((m) => m.role === 'user').at(-1)!.content);
+        reviews.push({ ...payload, toolCount: body.tools?.length ?? 0 });
+        const frame = (delta: unknown, finishReason: string | null) =>
+          `data: ${JSON.stringify({ id: 'windows-review', object: 'chat.completion.chunk', created: 1, model: body.model, choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
+        return new Response(
+          frame(
+            {
+              content: JSON.stringify(
+                reply === 'malformed'
+                  ? { decision: reply }
+                  : {
+                      risk: 'high',
+                      authorization: reply === 'approve_once' ? 'high' : 'none',
+                      scopeMatch: reply === 'ask_user' ? 'uncertain' : 'matched',
+                      prohibited: reply === 'reject',
+                      reason: 'Owned test decision',
+                      recommendation: 'Inspect targets first.',
+                    },
+              ),
+            },
+            null,
+          ) +
+            frame({}, 'stop') +
+            'data: [DONE]\n\n',
+          { headers: { 'content-type': 'text/event-stream' } },
+        );
+      },
+    });
+    for (const name of ['allow', 'deny', 'unclear', 'invalid', 'cmd', 'powershell'])
+      createPrivateText(join(cwd, `${name}.txt`), 'keep');
+
+    createPrivateText(
       cfg,
       JSON.stringify({
-        modelId: 'owned',
-        models: [
-          {
-            id: 'owned',
-            provider: 'compatible',
-            model: 'unused',
-            baseURL: 'http://127.0.0.1:9/v1',
+        providers: {
+          local: {
+            type: 'openai-compatible',
+            baseURL: provider.url.href + 'v1',
+            models: { unused: {} },
           },
-        ],
-        tools: [{ id: 'shell.execute', definitionVersion: '1' }],
+        },
+        agent: {
+          model: 'local:unused',
+          tools: { mode: 'selected', include: ['shell.execute', 'shell.read', 'shell.stop'] },
+        },
       }),
     );
     const { shell } = discoverInstalledWindowsGitBash();
+    privateDirectory(join(cwd, '.git'));
+    const init = Bun.spawnSync([Bun.which('git')!, 'init', '--quiet'], { cwd });
+    expect(init.exitCode, init.stderr.toString()).toBe(0);
+    createPrivateText(join(cwd, 'query.txt'), 'owned-query-input\n');
+    let elevated = false;
+    try {
+      requireUnelevatedWindowsUser();
+    } catch (error) {
+      expect(error).toMatchObject({ message: 'windows_native_shell_elevated' });
+      if (process.env.KITE_TEST_STANDARD_USER === '1') throw error;
+      elevated = true;
+    }
+    const environment = minimalWindowsEnvironment(
+      Object.fromEntries(
+        Object.entries(process.env).filter(
+          (entry): entry is [string, string] =>
+            typeof entry[1] === 'string' &&
+            !['HOME', 'USERPROFILE', 'TEMP', 'TMP'].includes(entry[0].toUpperCase()),
+        ),
+      ),
+    );
     const host = createDefaultProcessConfiguration({
       profile,
       userConfigurationPath: cfg,
@@ -74,17 +148,17 @@ server.stop(true);
         platform: 'win32',
         configurationId: 'windows-original-consent',
         env: {
-          SystemRoot: process.env.SystemRoot!,
-          PATH: process.env.PATH!,
+          ...withBundledRipgrep(environment).env,
           HOME: root,
           USERPROFILE: root,
           TEMP: join(root, 'temp'),
+          TMP: join(root, 'temp'),
           GIT_CONFIG_NOSYSTEM: '1',
           GIT_CONFIG_GLOBAL: 'NUL',
         },
         supervisorPath: resolve(
           import.meta.dir,
-          '../../../../native/windows-sandbox-runner/target/release/kite-windows-runner.exe',
+          '../../../../packages/agent/dist/platform/process/windows-shell/kite-windows-runner.exe',
         ),
         bunExecutable: process.execPath,
         shellExecutable: shell,
@@ -92,32 +166,28 @@ server.stop(true);
           kind: 'native-git-bash',
           stateRoot,
           fullShellExecutable: shell,
-          confinedBashCompatibility: resolve(
-            import.meta.dir,
-            '../../../../native/windows-msys-compat/target/release/ktipc.dll',
-          ),
         },
         host: {
-          controlBase: control,
+          controlBase: profile.coordinationPath,
           protectedRoots: [],
           readonlyAssets: [],
           runtimeReadOnlyRoots: [],
         },
       },
     });
+    prepareWindowsSidecars(profile);
     const store = await openSqliteStore(profile);
     const expectedStoreId = (await store.getMetadata()).storeId;
     const locks = createWorkspaceSerialLocks(profile);
     host.bindWorkspaceSerialLocks?.(locks);
     let businessNext = false,
-      risk: 'ordinary' | 'high' | 'critical' = 'ordinary',
-      checks = 0,
       command = '',
-      fullAccess = false,
+      preview = false,
       service = false;
-    let releaseReview: (() => void) | undefined;
+    let previewSession: number | undefined;
+    const previewOutput: string[] = [];
     const business: ModelAdapter = {
-      async *stream(_request, { signal }) {
+      async *stream(request, { signal }) {
         if (businessNext) {
           businessNext = false;
           yield {
@@ -126,13 +196,31 @@ server.stop(true);
             name: 'exec_command',
             arguments: JSON.stringify({
               cmd: command,
-              wait_ms: service ? 1000 : 20000,
-              ...(service ? { background: true } : {}),
-              ...(fullAccess ? { filesystem: 'full_access', network: 'none' } : {}),
+              ...(service || preview ? { background: true } : {}),
             }),
           };
           yield { ...finish, reason: 'tool_calls' };
         } else {
+          if (preview) {
+            // A command may outlive the first wait. Observe the original session
+            // until it exits. Never issue the command a second time.
+            const reply = [...request.messages].reverse().find((m) => m.role === 'tool');
+            const result = JSON.parse(String(reply?.content));
+            previewSession ??= result.session_id;
+            expect(typeof previewSession).toBe('number');
+            expect(result.session_id).toBe(previewSession);
+            previewOutput.push(result.output);
+            if (!result.terminal || result.has_more) {
+              yield {
+                type: 'tool_call',
+                id: crypto.randomUUID(),
+                name: 'poll_command',
+                arguments: JSON.stringify({ session_id: previewSession, wait_ms: 10000 }),
+              };
+              yield { ...finish, reason: 'tool_calls' };
+              return;
+            }
+          }
           if (service && !signal.aborted)
             await new Promise<void>((resolve) => {
               signal.addEventListener('abort', () => resolve(), { once: true });
@@ -140,32 +228,6 @@ server.stop(true);
           yield { type: 'text_delta', text: 'Done' };
           yield finish;
         }
-      },
-    };
-    const reviewer: ModelAdapter = {
-      async *stream(request) {
-        checks++;
-        if (fullAccess) {
-          const payload = JSON.parse(request.messages.find(({ role }) => role === 'user')!.content);
-          expect(payload).toMatchObject({
-            operation: { kind: 'job', input: { command } },
-            material: { scope: { filesystem: 'full_access', network: 'internet' } },
-          });
-        }
-        if (fullAccess && risk === 'ordinary')
-          await new Promise<void>((resolve) => {
-            releaseReview = resolve;
-          });
-        yield {
-          type: 'text_delta',
-          text: JSON.stringify({
-            risk,
-            authorization: 'medium',
-            scopeMatch: risk === 'high' ? 'uncertain' : 'matched',
-            reason: 'Controlled fixture classification.',
-          }),
-        };
-        yield finish;
       },
     };
     const runtime = createRuntime({
@@ -182,9 +244,6 @@ server.stop(true);
         return {
           ...selected,
           model: business,
-          ...(selected.authorizationCheck
-            ? { authorizationCheck: { ...selected.authorizationCheck, model: reviewer } }
-            : {}),
         };
       },
     });
@@ -217,50 +276,71 @@ server.stop(true);
           path = join(cwd, file),
           cards = new Set<string>();
         const actual = () => (existsSync(path) ? readFileSync(path, 'utf8') : '');
-        const cases =
+        const standard = {
+          approved: `printf x >> ${file}`,
+          denied: `date +%A >> ${file}`,
+          cancel: elevated ? 'date +%A' : serviceCommand,
+          query: 'git status --short && rg owned-query-input query.txt',
+          dry: 'git -C . clean -nd -- query.txt',
+          clean: 'git -C . clean -fd -- query.txt',
+          discard: 'rg owned-query-input query.txt >/dev/null',
+          read: 'date +%A',
+          native:
+            'test -s /etc/profile && /usr/bin/printf OWNED | /usr/bin/tr A-Z a-z >> native.txt',
+          preview:
+            "powershell.exe -NoProfile -NonInteractive -Command 'Remove-Item -LiteralPath powershell.txt -WhatIf'",
+          cmd: 'cmd.exe //c del cmd.txt',
+          powershell:
+            "powershell.exe -NoProfile -NonInteractive -Command 'Remove-Item -LiteralPath powershell.txt'",
+          allow: 'rm allow.txt',
+          deny: 'date +%A && rm deny.txt',
+          unclear: 'rm unclear.txt',
+          invalid: 'rm invalid.txt',
+          outside: 'printf outside > ../outside.txt',
+          externalAppend: 'printf outside >> ../outside.txt',
+        };
+        type Choice = keyof typeof standard;
+        const hazards: Choice[] = [
+          'clean',
+          'cmd',
+          'powershell',
+          'allow',
+          'deny',
+          'unclear',
+          'invalid',
+          'outside',
+          'externalAppend',
+        ];
+        const cases: Choice[] =
           mode === 'full'
             ? ['approved', 'cancel']
             : mode === 'auto'
-              ? [
-                  'read',
-                  'approved',
-                  'denied',
-                  'outside',
-                  'critical',
-                  'native',
-                  'native-high',
-                  'native-critical',
-                ]
+              ? ['query', 'discard', 'dry', 'read', 'approved', 'native', 'preview', ...hazards]
               : ['approved', 'denied'];
         for (const [i, choice] of cases.entries()) {
           const before = actual(),
-            startChecks = checks,
             id = mode + '-' + i;
+          const review = hazards.includes(choice);
+          const previousReviews = reviews.length;
+          reply =
+            choice === 'allow' || choice === 'clean'
+              ? 'approve_once'
+              : choice === 'unclear'
+                ? 'ask_user'
+                : choice === 'invalid'
+                  ? 'malformed'
+                  : 'reject';
           businessNext = true;
-          fullAccess = choice.startsWith('native');
-          service = choice === 'cancel';
-          risk = choice.endsWith('critical')
-            ? 'critical'
-            : choice === 'denied' || choice === 'native-high'
-              ? 'high'
-              : 'ordinary';
-          command = fullAccess
-            ? `printf x >> ../${choice}.txt`
-            : service
-              ? serviceCommand
-              : choice === 'read'
-                ? 'date +%A'
-                : choice === 'outside'
-                  ? 'printf outside > ../outside.txt'
-                  : choice === 'denied' || choice === 'critical'
-                    ? `date +%A >> ${file}`
-                    : `printf x >> ${file}`;
+          preview = choice === 'preview' && !elevated;
+          service = choice === 'cancel' && !elevated;
+          command = standard[choice];
           await runtime.submitCommand({
             ...identity,
             commandId: id,
             request: { kind: 'run.start', content: 'Run the owned fixture.' },
           });
-          const deadline = Date.now() + 25000;
+          const started = Date.now();
+          const deadline = started + (preview ? 60000 : 25000);
           let cancelled = false,
             answered = 0,
             settled = false;
@@ -272,7 +352,7 @@ server.stop(true);
               if (cards.has(item.id)) continue;
               cards.add(item.id);
               answered++;
-              expect(mode).toBe('accept_edits');
+              expect(mode === 'accept_edits', id).toBeTrue();
               expect(item.definitionId).toBe('shell.command');
 
               const [choiceView, sessionOption] = readApprovalOptions(item.request);
@@ -280,23 +360,22 @@ server.stop(true);
 
               expect(choiceView?.kind).toBe('once');
 
-              if (fullAccess || mode === 'accept_edits')
-                expect(structuredClone(item.request)).toMatchObject({
-                  input: { command },
-                  policy: {
-                    windowsNativeUserProcess: true,
-                    executionScope: { filesystem: 'full_access', network: 'internet' },
-                  },
-                  options: [
-                    {
-                      kind: 'once',
-                      presentation: {
-                        label: expect.stringContaining('当前 Windows 用户文件和网络（不限工作区）'),
-                        details: expect.arrayContaining([expect.stringContaining('不限于工作区')]),
-                      },
+              expect(structuredClone(item.request)).toMatchObject({
+                input: { command },
+                policy: {
+                  windowsNativeUserProcess: true,
+                  executionScope: { filesystem: 'full_access', network: 'internet' },
+                },
+                options: [
+                  {
+                    kind: 'once',
+                    presentation: {
+                      label: expect.stringContaining('当前 Windows 用户文件和网络（不限工作区）'),
+                      details: expect.arrayContaining([expect.stringContaining('不限于工作区')]),
                     },
-                  ],
-                });
+                  },
+                ],
+              });
               expect(actual()).toBe(before);
               await runtime.answerInteraction({
                 ...identity,
@@ -305,20 +384,10 @@ server.stop(true);
                 interactionId: item.id,
                 expectedRevision: item.revision,
                 answer:
-                  choice === 'approved'
+                  mode === 'accept_edits' && choice === 'approved'
                     ? { kind: 'approval', decision: 'approve', optionId: 'once' }
                     : { kind: 'approval', decision: 'deny' },
               });
-            }
-            if (releaseReview) {
-              expect(choice).toBe('native');
-              expect(existsSync(join(root, 'native.txt'))).toBe(false);
-              const job = (await store.listExecutions(sessionId)).find(
-                (row) => row.rootWorkCommandId === id && row.definitionId === 'shell.command',
-              );
-              expect(job?.authorization?.dispatched).not.toBe(true);
-              releaseReview();
-              releaseReview = undefined;
             }
             const run = (await store.getView(sessionId)).runs.find(
               (row) => row.originCommandId === id,
@@ -356,52 +425,126 @@ server.stop(true);
             }
             await Bun.sleep(30);
           }
-          expect(settled).toBe(true);
-          expect(answered).toBe(mode === 'accept_edits' ? 1 : 0);
-          expect(actual()).toBe(before + (choice === 'approved' ? 'x' : ''));
-          if (mode === 'auto') expect(checks - startChecks).toBe(1);
-          if (fullAccess) {
-            const job = (await store.listExecutions(sessionId)).find(
-              (row) => row.rootWorkCommandId === id && row.definitionId === 'shell.command',
+          if (!settled) {
+            const items = (await store.listExecutions(sessionId)).filter(
+              (e) => e.rootWorkCommandId === id,
             );
-            if (choice === 'native') {
-              expect(readFileSync(join(root, 'native.txt'), 'utf8')).toBe('x');
-              expect(job).toMatchObject({
-                status: 'succeeded',
-                authorization: { dispatched: true, check: { decision: 'approve_once' } },
-                reference: {
-                  confinement: {
-                    backend: 'windows-native-git-bash-job',
-                    filesystem: 'full_access',
-                    network: 'internet',
-                  },
-                },
-                result: { details: { cleanupConfirmed: true, processTreeStopped: true } },
-              });
-            } else {
-              expect(existsSync(join(root, `${choice}.txt`))).toBe(false);
-              expect(job?.authorization?.dispatched).toBe(false);
-              expect(job?.status).toBe('failed');
-            }
-          }
-          if (choice === 'outside') {
-            const job = (await store.listExecutions(sessionId)).find(
-              (row) => row.rootWorkCommandId === id && row.definitionId === 'shell.command',
-            );
-            expect(job?.result).toMatchObject({
-              outcome: 'failed',
-              details: { cleanupConfirmed: true, processTreeStopped: true },
+            console.error('Unsettled Bash Job', id, {
+              command,
+              previewOutput,
+              answered,
+              cancelled,
+              items: items.map((e) => [e.definitionId, e.status, e.result]),
             });
-            expect(existsSync(join(root, 'outside.txt'))).toBe(false);
           }
-          if (choice === 'read') {
+          expect(settled, id).toBe(true);
+          expect(
+            (await store.listExecutions(sessionId)).some(
+              (e) => e.definitionId === 'authorization.check',
+            ),
+          ).toBeFalse();
+          expect(reviews.length, id).toBe(previousReviews + Number(review));
+          if (mode === 'auto') {
+            manual += answered;
+            if (!review) ordinary++;
+          }
+          if (review) {
+            expect(reviews.at(-1)).toMatchObject({
+              purpose: 'dangerous_shell',
+              command,
+              toolCount: 0,
+              windowsNativeUserProcess: true,
+              scope: { filesystem: 'full_access', network: 'internet' },
+              reasons: ['data_loss'],
+            });
+          }
+          if (choice === 'query' || choice === 'discard' || choice === 'dry') {
+            expect(answered, id).toBe(0);
             const job = (await store.listExecutions(sessionId)).find(
               (row) => row.rootWorkCommandId === id && row.definitionId === 'shell.command',
             );
             expect(job?.status, JSON.stringify(job?.result)).toBe('succeeded');
-            expect(job?.result).toMatchObject({
-              details: { exitCode: 0, cleanupConfirmed: true, processTreeStopped: true },
+            expect(job?.reference).toMatchObject({
+              confinement: { filesystem: 'read_only', network: 'none' },
             });
+            const output = await store.listExecutionOutput({
+              executionId: job!.id,
+              afterSeq: '0',
+              limit: 50,
+            });
+            const text = output.items
+              .filter((item) => item.stream === 'stdout')
+              .map((item) => item.content)
+              .join('');
+            if (choice === 'query') {
+              expect(text).toContain('?? query.txt');
+              expect(text).toContain('owned-query-input');
+            } else if (choice === 'dry') {
+              expect(text).toContain('query.txt');
+              expect(readFileSync(join(cwd, 'query.txt'), 'utf8')).toContain('owned-query-input');
+            } else expect(text).toBe('');
+            continue;
+          }
+          expect(answered, id).toBe(Number(mode === 'accept_edits'));
+          const job = (await store.listExecutions(sessionId)).find(
+            (row) => row.rootWorkCommandId === id && row.definitionId === 'shell.command',
+          );
+          const refused =
+            choice === 'denied' || (review && choice !== 'allow' && choice !== 'clean');
+          if (refused) {
+            expect(job?.authorization?.dispatched, id).toBe(false);
+            expect(job?.status, id).toBe('failed');
+            expect(actual()).toBe(before);
+            expect(existsSync(join(root, 'outside.txt'))).toBeFalse();
+            if (['deny', 'unclear', 'invalid', 'cmd', 'powershell'].includes(choice))
+              expect(readFileSync(join(cwd, choice + '.txt'), 'utf8')).toBe('keep');
+            continue;
+          }
+          if (elevated) {
+            expect(job?.status, JSON.stringify(job?.result)).toBe('failed');
+            expect(job?.result).toMatchObject({ content: 'windows_native_shell_elevated' });
+            expect(actual()).toBe(before);
+            expect(existsSync(join(cwd, 'native.txt'))).toBeFalse();
+            expect(existsSync(join(cwd, 'allow.txt'))).toBeTrue();
+            continue;
+          }
+          if (choice !== 'cancel') {
+            expect(
+              job?.status,
+              JSON.stringify({ choice, result: job?.result, previewOutput }),
+            ).toBe('succeeded');
+            expect(job).toMatchObject({
+              authorization: { dispatched: true },
+              reference: {
+                confinement: {
+                  backend: 'windows-native-git-bash-job',
+                  filesystem: 'full_access',
+                  network: 'internet',
+                },
+              },
+              result: {
+                details: { cleanupConfirmed: true, processTreeStopped: true, exitCode: 0 },
+              },
+            });
+          }
+          expect(actual()).toBe(before + (choice === 'approved' ? 'x' : ''));
+          if (preview) {
+            expect(previewOutput.join('')).toContain('powershell.txt');
+            expect(readFileSync(join(cwd, 'powershell.txt'), 'utf8')).toBe('keep');
+            const rows = (await store.listExecutions(sessionId)).filter(
+              (e) => e.rootWorkCommandId === id,
+            );
+            expect(rows.filter((e) => e.definitionId === 'shell.command')).toHaveLength(1);
+            console.info('Installed Bash preview', {
+              polls: rows.filter((e) => e.definitionId === 'shell.read').length,
+              elapsedMs: Date.now() - started,
+            });
+          }
+          if (choice === 'native')
+            expect(readFileSync(join(cwd, 'native.txt'), 'utf8')).toBe('owned');
+          if (choice === 'clean') expect(existsSync(join(cwd, 'query.txt'))).toBeFalse();
+          if (choice === 'allow') expect(existsSync(join(cwd, 'allow.txt'))).toBeFalse();
+          if (choice === 'read') {
             const output = await store.listExecutionOutput({
               executionId: job!.id,
               afterSeq: '0',
@@ -435,15 +578,16 @@ server.stop(true);
           }
         }
       }
-      expect(existsSync(join(stateRoot, 'runtime'))).toBe(true);
+      expect(existsSync(join(stateRoot, 'runtime'))).toBe(false);
     } finally {
-      releaseReview?.();
+      provider.stop(true);
       await runtime.close();
       await store.close();
       await locks.close();
     }
     // A cold host can observe the settled approvals and results. Observation is not
     // new launch authority and must not rerun either the approved or the refused command.
+    prepareWindowsSidecars(profile);
     const coldStore = await openSqliteStore(profile);
     const cold = createRuntime({ store: coldStore, permissions: host.permissions! });
     try {
@@ -455,11 +599,22 @@ server.stop(true);
         ).toEqual([]);
         expect(
           (await cold.listInteractions({ expectedStoreId, sessionId })).interactions,
-        ).toHaveLength(sessionId === 'full' ? 0 : 2);
+        ).toHaveLength(sessionId === 'accept_edits' ? 2 : 0);
+        if (elevated) {
+          expect(existsSync(join(cwd, `${sessionId}.txt`))).toBeFalse();
+          continue;
+        }
         expect(readFileSync(join(cwd, `${sessionId}.txt`), 'utf8')).toBe('x');
       }
       expect(existsSync(join(cwd, 'deadline-late'))).toBe(false);
-      expect(readFileSync(join(root, 'native.txt'), 'utf8')).toBe('x');
+      if (!elevated) expect(readFileSync(join(cwd, 'native.txt'), 'utf8')).toBe('owned');
+      expect(existsSync(join(cwd, 'allow.txt'))).toBe(elevated);
+      for (const name of ['cmd', 'powershell'])
+        expect(readFileSync(join(cwd, name + '.txt'), 'utf8')).toBe('keep');
+      expect(existsSync(join(cwd, 'query.txt'))).toBe(elevated);
+      expect(reviews).toHaveLength(9);
+      expect({ ordinary, manual }).toEqual({ ordinary: 7, manual: 0 });
+      console.info('Installed Bash Auto', { elevated, reviews: reviews.length, ordinary, manual });
     } finally {
       await cold.close();
       await coldStore.close();

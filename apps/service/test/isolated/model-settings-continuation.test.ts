@@ -483,7 +483,7 @@ test('model role settings resolve provider-form routes, follow the default after
           reasoningEffort: 'low',
           purposes: {
             sessionTitle: { model: a.id },
-            autoApproval: { model: b.id, reasoningEffort: 'high' },
+            autoApproval: { model: 'missing-retired-route' },
           },
         },
       },
@@ -495,7 +495,6 @@ test('model role settings resolve provider-form routes, follow the default after
         reasoningEffort: 'low',
         purposes: {
           sessionTitle: { model: a.id },
-          autoApproval: { model: b.id, reasoningEffort: 'high' },
         },
       },
     });
@@ -506,10 +505,6 @@ test('model role settings resolve provider-form routes, follow the default after
         reasoningEffort: 'low',
         purposes: {
           sessionTitle: { model: 'service:remote-a' },
-          autoApproval: {
-            model: 'service:remote-b',
-            reasoningEffort: 'high',
-          },
         },
       },
     });

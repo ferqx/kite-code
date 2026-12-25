@@ -22,6 +22,160 @@ import {
 
 export function registerPermissionsTests() {
   nativeTest(
+    'one authorized native Shell builds and runs an unknown CLI with late-bound input',
+    async () => {
+      const name = 'tool' + crypto.randomUUID().replaceAll('-', '');
+      const f = await fixture({
+        mode: 'auto',
+        hostBoundary: true,
+        persistentPermissions: true,
+        command:
+          '/usr/bin/clang source.c -o ' +
+          name +
+          ' && ./' +
+          name +
+          ' | /usr/bin/tr a-z A-Z > result && test -s result',
+      });
+      try {
+        writeFileSync(
+          join(f.workspace, 'source.c'),
+          `#include <stdio.h>
+int main(void) {
+  char file[40],text[40];
+  FILE *r=fopen("route","r");
+  if(!r || !fgets(file,sizeof(file),r))return 3;
+  FILE *data=fopen(file,"r");
+  if(!data || !fgets(text,sizeof(text),data))return 4;
+  puts(text);
+  return 0;
+}`,
+        );
+        writeFileSync(join(f.workspace, 'route'), 'selected.data');
+        writeFileSync(join(f.workspace, 'selected.data'), 'native');
+        await f.submit();
+        await f.runtime.waitForCommand('work', { timeoutMs: 20000 });
+        expect(f.a.reviews).toEqual([]);
+        expect((await f.store.listInteractions(f.base)).interactions).toHaveLength(0);
+        // The foreground wait can return a still-running compiler on a cold host.
+        const jobs = await until(async () => {
+          const rows = (await f.store.listExecutions('s')).filter(
+            (e) => e.definitionId === 'shell.command',
+          );
+          return rows.some((row) => ['planned', 'dispatching', 'running'].includes(row.status))
+            ? undefined
+            : rows;
+        });
+        expect(
+          jobs.map((j) => j.status),
+          JSON.stringify(jobs.map((j) => j.result)),
+        ).toEqual(['succeeded']);
+        expect(readFileSync(join(f.workspace, 'result'), 'utf8')).toBe('NATIVE\n');
+        expect((await f.runtime.listInteractions(f.base)).interactions).toHaveLength(0);
+      } finally {
+        await f.close();
+      }
+    },
+    30000,
+  );
+  nativeTest(
+    'Auto preserves compound control flow and publishes at most one selected result',
+    async () => {
+      const f = await fixture({
+        mode: 'auto',
+        persistentPermissions: true,
+        hostBoundary: true,
+        review: 'reject',
+        commands: [
+          'false || { (cat first | tr a-z A-Z) | tee second; }',
+          '(cp first lost && false)',
+          '{ cp first extra; cp first another; }',
+          '{ cp first tampered; rm first; }',
+          '(cat first | tee made) && { cmp first made || exit 2; }',
+        ],
+      });
+      try {
+        writeFileSync(join(f.workspace, 'first'), 'sample');
+        await f.submit();
+        await f.done();
+        const jobs = (await f.store.listExecutions('s')).filter(
+          (j) => j.definitionId === 'shell.command',
+        );
+        expect(jobs.map((j) => j.status)).toEqual([
+          'succeeded',
+          'failed',
+          'failed',
+          'failed',
+          'succeeded',
+        ]);
+        expect(f.a.reviews.map(({ command }) => command)).toEqual([
+          '{ cp first tampered; rm first; }',
+        ]);
+        expect(jobs[3]?.authorization?.dispatched).toBe(false);
+        expect((await f.runtime.listInteractions(f.base)).interactions).toHaveLength(0);
+        expect(readFileSync(join(f.workspace, 'second'), 'utf8')).toBe('SAMPLE');
+        for (const name of ['first', 'made'])
+          expect(readFileSync(join(f.workspace, name), 'utf8')).toBe('sample');
+        for (const name of ['lost', 'extra', 'another', 'tampered'])
+          expect(existsSync(join(f.workspace, name))).toBeFalse();
+      } finally {
+        await f.close();
+      }
+    },
+    20000,
+  );
+  nativeTest(
+    'Auto confines literal file operands and publishes only a verified new result',
+    async () => {
+      const f = await fixture({
+        mode: 'auto',
+        persistentPermissions: true,
+        hostBoundary: true,
+        review: 'reject',
+        commands: [
+          "cp input.txt result.txt && cmp -s input.txt result.txt && printf '%s\\n' '--- verified ---' && cat result.txt",
+          'cp input.txt lost.txt && false',
+          'cp input.txt wrong.txt && rm input.txt',
+          'cat input.txt && printf "%s" missing.txt',
+          'cat input.txt missing.txt',
+          'cp input.txt out && cmp input.txt out',
+        ],
+      });
+      try {
+        writeFileSync(join(f.workspace, 'input.txt'), 'synthetic');
+        writeFileSync(join(f.workspace, '.env'), 'private');
+        await f.submit();
+        await f.done();
+        const jobs = (await f.store.listExecutions('s')).filter(
+          (j) => j.definitionId === 'shell.command',
+        );
+        expect(
+          jobs.map((j) => j.status),
+          JSON.stringify(jobs.map((j) => j.result)),
+        ).toEqual(['succeeded', 'failed', 'failed', 'succeeded', 'failed', 'succeeded']);
+        expect((await f.runtime.listInteractions(f.base)).interactions).toHaveLength(0);
+        expect(readFileSync(join(f.workspace, 'input.txt'), 'utf8')).toBe('synthetic');
+        expect(readFileSync(join(f.workspace, 'result.txt'), 'utf8')).toBe('synthetic');
+        expect(existsSync(join(f.workspace, 'lost.txt'))).toBeFalse();
+        expect(f.a.reviews.map(({ command }) => command)).toEqual([
+          'cp input.txt wrong.txt && rm input.txt',
+        ]);
+        expect(jobs[2]?.authorization?.dispatched).toBe(false);
+        expect(existsSync(join(f.workspace, 'wrong.txt'))).toBeFalse();
+        expect(existsSync(join(f.workspace, 'missing.txt'))).toBeFalse();
+        expect(readFileSync(join(f.workspace, 'out'), 'utf8')).toBe('synthetic');
+        const output = await f.store.listExecutionOutput({
+          executionId: jobs[0]!.id,
+          afterSeq: '0',
+        });
+        expect(output.items.map((i) => i.content).join('')).toContain('synthetic');
+      } finally {
+        await f.close();
+      }
+    },
+    20000,
+  );
+
+  nativeTest(
     'unavailable workdir reaches the next model without starting a Shell Job',
     async () => {
       const f = await fixture({ mode: 'accept_edits', hostBoundary: true });
@@ -312,11 +466,14 @@ export function registerPermissionsTests() {
           const scope = { ...f.base, sessionId };
           const db = new Database(f.profile.databasePath, { readonly: true });
           try {
-            const child = db
-              .query<{ seq: number }, [string]>(
-                "SELECT seq FROM command WHERE session_id=? AND kind='extension.invoke'",
-              )
-              .get(sessionId)!;
+            const child = await until(
+              async () =>
+                db
+                  .query<{ seq: number }, [string]>(
+                    "SELECT seq FROM command WHERE session_id=? AND kind='extension.invoke'",
+                  )
+                  .get(sessionId) ?? undefined,
+            );
             const root = db
               .query<{ next_seq: number }, []>("SELECT next_seq FROM session WHERE id='s'")
               .get()!;
@@ -640,7 +797,12 @@ export function registerPermissionsTests() {
     nativeTest(
       `explicit workdir selects the actual supervised process directory and leaves Session cwd fixed: ${mode}`,
       async () => {
-        const f = await fixture({ mode, hostBoundary: true, review: 'approve_once' });
+        const f = await fixture({
+          historicalScope: true,
+          mode,
+          hostBoundary: true,
+          review: 'approve_once',
+        });
         const nested = join(f.workspace, 'nested'),
           outside = join(f.root, 'outside');
         mkdirSync(nested);
@@ -794,7 +956,7 @@ export function registerPermissionsTests() {
     30000,
   );
   nativeTest(
-    'default delegated Shell preserves accepted parent/child policy snapshots for Full and Auto model approval',
+    'default delegated Shell preserves accepted parent/child policy snapshots for Full and unattended Auto',
     async () => {
       const f = await fixture({
         hostBoundary: true,
@@ -858,7 +1020,7 @@ export function registerPermissionsTests() {
         const approvedJob = await childJob('grant-child');
         expect(approvedJob).toMatchObject({
           status: 'succeeded',
-          authorization: { policy: { reason: 'parent_review' } },
+          authorization: { dispatched: true },
           result: { details: { processTreeStopped: true } },
         });
         expect(approvedJob.sessionId).not.toBe('s');
@@ -882,7 +1044,7 @@ export function registerPermissionsTests() {
             authorization: { dispatched: true },
           }),
         ]);
-        expect(f.a.reviews).toHaveLength(1);
+        expect(f.a.reviews).toHaveLength(0);
         expect(readFileSync(outside, 'utf8')).toBe('full');
         expect(readFileSync(join(f.workspace, 'effect'), 'utf8')).toBe('fullauto');
         expect(snapshots.map(permissionSnapshot)).toEqual(
@@ -899,12 +1061,12 @@ export function registerPermissionsTests() {
                 policies: [
                   expect.objectContaining({
                     scope: 'parent',
-                    allowed: mode === 'full',
+                    allowed: true,
                     snapshot: parent,
                   }),
                   expect.objectContaining({
                     scope: 'child',
-                    allowed: mode === 'full',
+                    allowed: true,
                     snapshot: child,
                   }),
                 ],
@@ -1074,7 +1236,7 @@ export function registerPermissionsTests() {
     15000,
   );
   nativeTest(
-    'host Shell uses the final accepted persistent permission snapshot for Full and approved Workspace scopes',
+    'host Shell uses the final accepted persistent permission snapshot for Full and automatic Workspace scopes',
     async () => {
       const f = await fixture({
         hostBoundary: true,
@@ -1132,10 +1294,10 @@ export function registerPermissionsTests() {
         const job = await finishedJob();
         expect(job).toMatchObject({
           status: 'succeeded',
-          authorization: { policy: { reason: 'parent_review' } },
+          authorization: { dispatched: true },
           result: { details: { processTreeStopped: true } },
         });
-        expect(f.a.reviews).toHaveLength(1);
+        expect(f.a.reviews).toHaveLength(0);
         expect(readFileSync(outside, 'utf8')).toBe('full');
         expect(readFileSync(join(f.workspace, 'effect'), 'utf8')).toBe('workspace');
         expect(snapshots.map(permissionSnapshot)).toEqual([
@@ -1174,10 +1336,11 @@ export function registerPermissionsTests() {
     20000,
   );
   nativeTest(
-    'macOS Shell reports the actual offline scope with a failed localhost listener and runs when separately approved for network',
+    'macOS Auto Shell blocks localhost listeners both offline and under the approved public proxy',
     async () => {
       const script = `const server=Bun.serve({hostname:'127.0.0.1',port:0,fetch:()=>new Response('ready')});try{console.log(await (await fetch(server.url)).text());}finally{server.stop(true);}`;
       const f = await fixture({
+        historicalScope: true,
         command: `"${process.execPath}" -e "${script}"`,
         hostBoundary: true,
         persistentPermissions: true,
@@ -1222,16 +1385,16 @@ export function registerPermissionsTests() {
         const [original, approved] = await jobs();
         expect(original).toEqual(offline);
         expect(approved).toMatchObject({
-          status: 'succeeded',
+          status: 'failed',
           reference: { confinement: { filesystem: 'workspace_write', network: 'internet' } },
-          result: { details: { processTreeStopped: true, exitCode: 0 } },
+          result: { details: { processTreeStopped: true } },
         });
         const approvedOutput = await f.store.listExecutionOutput({
           executionId: approved!.id,
           afterSeq: '0',
           limit: 50,
         });
-        expect(approvedOutput.items.map((item) => item.content).join('')).toBe('ready\n');
+        expect(approvedOutput.items.map((item) => item.content).join('')).toContain('listen');
       } finally {
         await f.close();
       }
@@ -1239,7 +1402,7 @@ export function registerPermissionsTests() {
     20_000,
   );
   nativeTest(
-    'macOS GUI Shell requires human session consent before dispatch',
+    'retired Shell gui arguments never start a Job or request consent in any mode',
     async () => {
       const f = await fixture({
         hostBoundary: true,
@@ -1267,29 +1430,11 @@ export function registerPermissionsTests() {
               makeDefault: false,
             });
           await f.submit(commandId);
-          const card = await f.card('shell.command');
-          expect(card.request).toMatchObject({
-            input: { gui, command: 'printf unexpected > gui-effect' },
-            policy: { macosGuiShell: true, mode },
-            options: [{ kind: 'once' }, { kind: 'scope', scope: { tool: 'shell.command', gui } }],
-          });
-          const before = await f.store.getExecution(card.executionId);
-          expect(before).toMatchObject({ status: 'planned', reference: null });
-          expect(existsSync(join(f.workspace, 'gui-effect'))).toBe(false);
-          await f.runtime.answerInteraction({
-            ...f.base,
-            presentationSessionId: 's',
-            commandId: `deny-${mode}`,
-            interactionId: card.id,
-            expectedRevision: card.revision,
-            answer: { kind: 'approval', decision: 'deny' },
-          });
           await f.done(commandId);
-          expect(await f.store.getExecution(card.executionId)).toMatchObject({
-            status: 'failed',
-            reference: null,
-            authorization: { dispatched: false },
-          });
+          expect((await f.store.listInteractions(f.base)).interactions).toHaveLength(0);
+          expect(
+            (await f.store.listExecutions('s')).filter((e) => e.definitionId === 'shell.command'),
+          ).toHaveLength(0);
         }
         expect(f.a.reviews).toHaveLength(0);
         expect(existsSync(join(f.workspace, 'gui-effect'))).toBe(false);
@@ -1298,40 +1443,5 @@ export function registerPermissionsTests() {
       }
     },
     25_000,
-  );
-  nativeTest(
-    'GUI Shell reuses the same approved command only',
-    async () => {
-      const f = await fixture({
-        mode: 'auto',
-        hostBoundary: true,
-        macosGui: true,
-        persistentPermissions: true,
-        command: 'printf ready',
-        review: 'reject',
-      });
-      try {
-        f.a.permissions({ filesystem: 'full_access', network: 'internet', gui: 'Electron' });
-        await f.submit('work');
-        await f.approve('shell.command', 'approve-gui', 'same_command');
-        await f.done('work');
-        await f.submit('next');
-        await f.done('next');
-        expect((await f.store.listInteractions(f.base)).interactions).toHaveLength(1);
-        f.a.command('printf changed');
-        await f.submit('grant-changed');
-        await f.approve('shell.command', 'approve-changed', 'same_command');
-        await f.done('grant-changed');
-        expect(f.a.reviews).toHaveLength(0);
-        expect(
-          (await f.store.listExecutions('s')).filter(
-            (e) => e.definitionId === 'shell.command' && e.status === 'succeeded',
-          ),
-        ).toHaveLength(3);
-      } finally {
-        await f.close();
-      }
-    },
-    25000,
   );
 }

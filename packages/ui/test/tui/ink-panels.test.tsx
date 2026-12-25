@@ -203,7 +203,7 @@ test('ordinary preferences and three permission choices retain useful descriptio
     await tick();
     for (const text of [
       '请求批准',
-      '自动审核',
+      '自动执行',
       '完全访问',
       'Workspace files are allowed.',
       'Verified workspace file operations run directly.',

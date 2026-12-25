@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { AuthorizationRequest } from '@kite-ai/agent/extensions';
 import { type CapabilityDescription, createPermissionPolicy } from '@kite-ai/agent/permissions';
-import { parseShellCommandInput, shellGuiSchema } from '../../../src/shell-input';
+import { parseShellCommandInput } from '../../../src/shell-input';
 import { windowsComputerCapability } from '../../../src/tools/windows-computer';
 
 const browser: CapabilityDescription = {
@@ -162,53 +162,22 @@ for (const mode of ['auto', 'full', 'accept_edits'] as const)
     );
   });
 
-test('GUI requests require a named application and preserve ordinary shell defaults', () => {
-  expect(shellGuiSchema).toEqual({ type: 'string', minLength: 1, maxLength: 128 });
-  const base = {
-    command: 'printf hello',
-    permissions: { filesystem: 'full_access', network: 'internet' },
-  };
-  for (const kind of ['execute', 'job'] as const) {
-    for (const gui of [true, false, '', '   ', 'a\nb', null, 123])
-      expect(parseShellCommandInput({ ...base, gui }, kind, true)).toBeUndefined();
-    expect(
-      parseShellCommandInput({ ...base, gui: ' Electron ' }, kind, true)?.guiApplicationName,
-    ).toBe('Electron');
-    expect(parseShellCommandInput(base, kind, true)?.gui).toBe(false);
+test('Shell rejects retired GUI inputs even with full access, reserving desktop jobs for computer actions', () => {
+  const permissions = { filesystem: 'full_access', network: 'internet' };
+  for (const kind of ['execute', 'launch', 'job'] as const) {
+    for (const gui of ['Terminal', 'Electron', true, '']) {
+      expect(parseShellCommandInput({ command: 'pwd', gui }, kind, true)).toBeUndefined();
+      expect(
+        parseShellCommandInput({ command: 'pwd', permissions, gui }, kind, true),
+      ).toBeUndefined();
+    }
+    expect(parseShellCommandInput({ command: 'pwd' }, kind, true)?.gui).toBe(false);
   }
-});
-test('named GUI Shell command grants cannot be borrowed by different commands or applications', async () => {
-  const ask = async (gui: string, digest: string) => {
-    const d: CapabilityDescription = {
-      ...job,
-      desktopApplication: undefined,
-      guiTarget: undefined,
-      guiSession: 'shell.command',
-      commandDigest: digest,
-    };
-    const policy = createPermissionPolicy({
-      readPolicy: () => ({ mode: 'auto', revision: 'r', workspaceTrust: true, allowed: [job] }),
-      describeCapability: () => d,
-    });
-    const decision = await policy.authorize({
-      kind: 'job',
-      definitionId: 'shell.command',
-      definitionVersion: '1',
-      runId: 'r',
-      sessionId: 's',
-      executionId: 'e',
-      input: { command: 'printf hi', gui },
-      signal: new AbortController().signal,
-    });
-    expect(decision.check).toBeUndefined();
-    expect(decision.approval?.options?.[1]).toMatchObject({
-      kind: 'scope',
-      scope: { tool: 'shell.command', gui, commandDigest: digest },
-    });
-    return decision.grantOffers![0]!.scopeDigest;
+  const action = {
+    command: "computer_execute status --app 'Calculator'",
+    permissions,
+    gui: 'Calculator',
   };
-  const first = await ask('Electron', 'a'.repeat(64));
-  expect(await ask('Electron', 'a'.repeat(64))).toBe(first);
-  expect(await ask('Chrome', 'a'.repeat(64))).not.toBe(first);
-  expect(await ask('Electron', 'b'.repeat(64))).not.toBe(first);
+  expect(parseShellCommandInput(action, 'execute', true)).toBeUndefined();
+  expect(parseShellCommandInput(action, 'job', true)?.guiApplicationName).toBe('Calculator');
 });

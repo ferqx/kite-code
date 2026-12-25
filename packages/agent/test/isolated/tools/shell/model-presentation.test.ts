@@ -118,6 +118,51 @@ function lifecycle(
   return f;
 }
 
+test('live background diagnostics stay provisional during recovery', () => {
+  const f = fixture();
+  f.starter.input = { ...(f.starter.input as Record<string, Json>), background: true };
+  f.operation.status = 'running';
+  f.operation.result = null;
+  f.observed.status = 'running';
+  f.observed.result = null;
+  const receipt = {
+    session_id: 3,
+    execution_id: f.starter.id,
+    status: 'running',
+    terminal: false,
+    has_more: false,
+    output: 'diagnostic',
+  };
+  f.result.content = canonicalJson(receipt);
+  f.result.details = { ...receipt, stderr: receipt.output, ref: f.ref, execution: f.observed };
+  expect(JSON.parse(formatShellResult(f)!)).toMatchObject({
+    ...receipt,
+    guidance: expect.stringContaining('provisional'),
+  });
+});
+
+test('repeated complete lines compact only in the verified model copy', () => {
+  const f = fixture('succeeded');
+  f.starter.result = { ...f.result, details: { session_id: 3, ref: f.ref } };
+  const line = 'building 🪁\r\n';
+  const output = 'start\n' + line.repeat(300) + 'done\n' + line.trimEnd();
+  const receipt = { session_id: 3, status: 'succeeded', terminal: true, has_more: false, output };
+  f.result = {
+    outcome: 'succeeded',
+    content: canonicalJson(receipt),
+    details: { ...receipt, ref: f.ref, execution: f.observed },
+  };
+  f.execution = record('numeric-poll', {
+    definitionId: 'shell.read',
+    input: { shellId: 3 },
+    result: f.result,
+  });
+  const model = JSON.parse(formatShellResult(f)!);
+  expect(model.output).toBe('start\n' + line + 'done\n' + line.trimEnd());
+  expect(model.repeated_output_lines).toEqual([{ line: 2, total: 300 }]);
+  expect(JSON.parse(String(f.result.content))).toEqual(receipt);
+});
+
 test('the numeric poll presents actual Windows scope only for the verified original Job', () => {
   const f = fixture('failed');
   f.operation.reference = {
@@ -154,7 +199,8 @@ test('the numeric poll presents actual Windows scope only for the verified origi
   });
   const presented = JSON.parse(formatShellResult(f)!);
   expect(presented).toMatchObject(receipt);
-  expect(presented.guidance).toContain('only if the diagnostics confirm');
+  expect(presented.guidance).toContain('if the diagnostics confirm');
+  expect(presented.guidance).toContain('kite get');
   expect(presented.guidance).toContain('including localhost');
   expect(JSON.parse(String(f.result.content))).toEqual(receipt);
 
@@ -295,6 +341,39 @@ test('original command refusal wins over approval of the surrounding tool', () =
   expect(body).toContain('Do not resubmit');
   expect(body).not.toContain('user approved');
   expect(body).not.toContain('approval_denied');
+});
+
+test('numeric refusal feedback only attributes a denial to a verified answer on the original Job', () => {
+  const f = fixture('failed');
+  const receipt = {
+    session_id: 1,
+    execution_id: f.starter.id,
+    status: 'failed',
+    terminal: true,
+    has_more: false,
+    output: '',
+    error_code: 'approval_denied',
+  };
+  f.operation.result = {
+    outcome: 'failed',
+    content: 'approval_denied',
+    details: { adapterAttempted: false },
+  };
+  f.observed.result = f.operation.result;
+  f.result = {
+    outcome: 'failed',
+    content: canonicalJson(receipt),
+    details: { ...receipt, ref: f.ref, execution: f.observed },
+  };
+  f.starter.result = f.result;
+  expect(formatShellResult(f)).toBeUndefined();
+  f.operation.authorization = { dispatched: false };
+  const generic = JSON.parse(formatShellResult(f)!);
+  expect(generic).toMatchObject(receipt);
+  expect(generic.guidance).toContain('Approval was denied');
+  expect(generic.guidance).not.toContain('user denied');
+  f.observed.result = { outcome: 'failed', content: 'unverified' };
+  expect(formatShellResult(f)).toBeUndefined();
 });
 
 test('approval timeout continuation does not manufacture a review decision', () => {

@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
+import { nativeCases } from './platform-native-evidence';
+import { matchesRunner } from './platform-runner';
 
 function object(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
@@ -18,9 +20,6 @@ const text = (value: unknown) =>
 export function verifyUnifiedPlatformReport(value: unknown, mode: 'diagnostic' | 'formal') {
   const errors: string[] = [];
   if (!object(value)) return ['platform_report_structure_invalid'];
-  if (value.effectfulQualified !== false || value.productionQualified !== false)
-    errors.push('unsupported_production_claim');
-  if (mode === 'formal') errors.push('default_effectful_platform_not_qualified');
   if (
     value.version !== 1 ||
     !['darwin', 'win32'].includes(String(value.platform)) ||
@@ -35,17 +34,16 @@ export function verifyUnifiedPlatformReport(value: unknown, mode: 'diagnostic' |
     errors.push('platform_report_digest_mismatch');
   if (value.status !== 'passed' || value.cleanup !== 'confirmed')
     return [...errors, 'platform_diagnostic_not_passed'];
+  const legacy = !Object.hasOwn(value, 'native');
   if (
     !closed(value, [
       'version',
-      'effectfulQualified',
-      'productionQualified',
+      ...(legacy ? ['effectfulQualified', 'productionQualified', 'missing'] : ['native']),
       'platform',
       'arch',
       'sourceScriptSha256',
       'helperSourceSha256',
       'github',
-      'missing',
       'status',
       'candidate',
       'helperSha256',
@@ -56,20 +54,52 @@ export function verifyUnifiedPlatformReport(value: unknown, mode: 'diagnostic' |
     ])
   )
     errors.push('platform_report_fields_invalid');
+  // Older packets contain diagnostic metadata only. Self-declarations
+  // never supply evidence for a native case.
   if (
-    !Array.isArray(value.missing) ||
-    JSON.stringify(value.missing) !==
-      JSON.stringify(
-        value.platform === 'darwin'
-          ? ['cross_platform_confinement_not_qualified', 'native_resource_limits_not_qualified']
-          : [
-              'default_shell_not_delivered',
-              'cross_platform_confinement_not_qualified',
-              'native_fork_network_resource_limits_not_qualified',
-            ],
-      )
+    legacy &&
+    (typeof value.effectfulQualified !== 'boolean' ||
+      typeof value.productionQualified !== 'boolean' ||
+      !Array.isArray(value.missing) ||
+      !value.missing.every(text))
   )
-    errors.push('platform_missing_boundary_invalid');
+    errors.push('platform_report_structure_invalid');
+  const native = value.native;
+  if (
+    !legacy &&
+    (!closed(native, ['commit', 'dirty', 'exitCode', 'passed']) ||
+      typeof native.dirty !== 'boolean' ||
+      !Array.isArray(native.passed) ||
+      !native.passed.every(text) ||
+      !(native.exitCode === null || Number.isInteger(native.exitCode)))
+  )
+    errors.push('platform_native_evidence_invalid');
+  if (mode === 'formal') {
+    const source = object(value.candidate) ? value.candidate.source : undefined;
+    if (
+      !object(source) ||
+      source.dirty !== false ||
+      !object(native) ||
+      native.dirty !== false ||
+      native.commit !== source.commit ||
+      !object(value.github) ||
+      (value.github.commit !== null && value.github.commit !== source.commit) ||
+      (process.env.GITHUB_SHA && process.env.GITHUB_SHA !== source.commit)
+    )
+      errors.push('platform_source_mismatch');
+    if (
+      !object(native) ||
+      native.exitCode !== 0 ||
+      !Array.isArray(native.passed) ||
+      native.passed.length !== nativeCases.length ||
+      !nativeCases.every((name) => (native.passed as unknown[]).includes(name))
+    )
+      errors.push('platform_native_cases_incomplete');
+  }
+  const expectedRunner = process.env.QUALIFICATION_RUNNER_CLASS;
+  const hosted =
+    expectedRunner !== undefined ||
+    (object(value.github) && Object.hasOwn(value.github, 'runnerClass'));
   if (
     !closed(value.github, [
       'repository',
@@ -80,7 +110,17 @@ export function verifyUnifiedPlatformReport(value: unknown, mode: 'diagnostic' |
       'workflowSha',
       'runId',
       'runAttempt',
+      ...(hosted ? ['runnerClass', 'osRelease', 'windowsProduct'] : []),
     ]) ||
+    (hosted &&
+      (!matchesRunner(
+        value.github.runnerClass,
+        value.platform,
+        value.arch,
+        value.github.osRelease,
+        value.github.windowsProduct,
+      ) ||
+        (expectedRunner !== undefined && expectedRunner !== value.github.runnerClass))) ||
     Object.values(value.github).some((item) => item !== null && !text(item))
   )
     errors.push('platform_github_binding_invalid');
@@ -134,7 +174,7 @@ export function verifyUnifiedPlatformReport(value: unknown, mode: 'diagnostic' |
     !text(evidence.runtimeVersion) ||
     !text(evidence.storeId) ||
     evidence.sessionId !== 's' ||
-    evidence.providerCalls !== (value.platform === 'darwin' ? 7 : 5) ||
+    evidence.providerCalls !== 7 ||
     typeof evidence.cursor !== 'string' ||
     !/^(0|[1-9][0-9]*)$/.test(evidence.cursor)
   )
@@ -160,41 +200,36 @@ export function verifyUnifiedPlatformReport(value: unknown, mode: 'diagnostic' |
     !hash(assets.unchangedSha256)
   )
     errors.push('platform_assets_case_invalid');
-  if (value.platform === 'darwin') {
-    if (
-      !closed(shell, [
-        'status',
-        'commandId',
-        'runId',
-        'executionId',
-        'providerCalls',
-        'jobs',
-        'processTreeStopped',
-        'stdoutSha256',
-        'stderrSha256',
-        'coldRead',
-        'noReplay',
-      ]) ||
-      shell.status !== 'passed' ||
-      shell.commandId !== 'default-shell' ||
-      !text(shell.runId) ||
-      !text(shell.executionId) ||
-      shell.providerCalls !== 2 ||
-      shell.jobs !== 1 ||
-      shell.processTreeStopped !== true ||
-      shell.stdoutSha256 !== createHash('sha256').update('default-shell').digest('hex') ||
-      shell.stderrSha256 !== createHash('sha256').update('default-stderr').digest('hex') ||
-      shell.coldRead !== true ||
-      shell.noReplay !== true
-    )
-      errors.push('platform_shell_case_invalid');
-  } else if (
-    !closed(shell, ['status', 'commandId', 'reason', 'providerCalls', 'jobs']) ||
-    shell.status !== 'unavailable' ||
-    shell.commandId !== 'no-default-shell' ||
-    shell.reason !== 'shell_unavailable' ||
-    shell.providerCalls !== 0 ||
-    shell.jobs !== 0
+  if (
+    !closed(shell, [
+      'status',
+      'commandId',
+      'runId',
+      'executionId',
+      'providerCalls',
+      'jobs',
+      'processTreeStopped',
+      ...(value.platform === 'win32' ? ['readOnly'] : []),
+      'stdoutSha256',
+      'stderrSha256',
+      'coldRead',
+      'noReplay',
+    ]) ||
+    shell.status !== 'passed' ||
+    shell.commandId !== 'default-shell' ||
+    !text(shell.runId) ||
+    !text(shell.executionId) ||
+    shell.providerCalls !== 2 ||
+    shell.jobs !== 1 ||
+    shell.processTreeStopped !== true ||
+    (value.platform === 'win32' && shell.readOnly !== true) ||
+    shell.stdoutSha256 !== createHash('sha256').update('default-shell').digest('hex') ||
+    shell.stderrSha256 !==
+      createHash('sha256')
+        .update(value.platform === 'win32' ? '' : 'default-stderr')
+        .digest('hex') ||
+    shell.coldRead !== true ||
+    shell.noReplay !== true
   )
     errors.push('platform_shell_case_invalid');
   if (
@@ -216,8 +251,8 @@ export function verifyUnifiedPlatformReport(value: unknown, mode: 'diagnostic' |
       files.readExecutionId,
       assets.readExecutionId,
       assets.writeExecutionId,
-      ...(value.platform === 'darwin' && object(shell) ? [shell.executionId] : []),
-    ]).size !== (value.platform === 'darwin' ? 5 : 4)
+      ...(object(shell) ? [shell.executionId] : []),
+    ]).size !== 5
   )
     errors.push('platform_execution_identity_invalid');
   if (

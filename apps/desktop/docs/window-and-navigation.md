@@ -6,7 +6,7 @@
 
 `desktop:dev` 和新 Native 候选的窗口、配套 Service 和 POSIX 权限助手复用所选 Electron 的内置 Node。Main 用 Node 子进程启动 Service，经私有 stdin 交付配对配置，再核对本机连接和启动回执。成品自带 JavaScript 运行时。仓库依赖安装、构建、开发重载的编译和测试继续使用 Bun。 [子进程适配](../electron/node-process.ts) · [开发步骤](../../../docs/development/local-development.md) · [制品与 SQLite 边界](planning-and-settings.md#完整-native-发行边界)
 
-Main 为窗口保留 Chromium 沙箱和上下文隔离，关闭 renderer 的 Node 集成。页面通过封闭的 preload IPC 请求操作，执行权限继续由 Service 核对。受管 Shell 按该次授权和实际平台的隔离能力执行，监督器核对原任务及进程树。模型的 `exec_command`／`poll_command` 以 `wait_ms` 控制单次等待，后续使用原 `session_id` 观察或停止。内部前台执行期限从观察到原 Job 已派发或运行时起算，审批和资源排队计在期限之外。到期请求取消原 Job，再以实际终态和清理证明结算。 [窗口配置](../electron/main.ts) · [前台 Shell](../../../packages/agent/src/tools/shell-foreground.ts) · [公共工具与授权](../../../docs/handbook/features/tools-and-approvals.md)
+Main 为窗口保留 Chromium 沙箱和上下文隔离，关闭 renderer 的 Node 集成。页面通过封闭的 preload IPC 请求操作，执行权限继续由 Service 核对。受管 Shell 按该次授权和实际平台的隔离能力执行，监督器核对原任务及进程树。模型的 `exec_command` 按前后台用途等待，`poll_command` 可用 `wait_ms` 调整单次等待，后续使用原 `session_id` 观察或停止。内部前台执行期限从观察到原 Job 已派发或运行时起算，审批和资源排队计在期限之外。到期请求取消原 Job，再以实际终态和清理证明结算。 [窗口配置](../electron/main.ts) · [前台 Shell](../../../packages/agent/src/tools/shell-foreground.ts) · [公共工具与授权](../../../docs/handbook/features/tools-and-approvals.md)
 
 ## 图片交付失败反馈
 

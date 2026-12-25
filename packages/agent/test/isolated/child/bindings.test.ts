@@ -654,7 +654,7 @@ test('a child grant cannot authorize another Agent level and still applies to it
 
 for (const reviewSide of ['parent', 'child'] as const) {
   for (const mandatory of [false, true]) {
-    test(`child session approval respects ${reviewSide} review, mandatory=${mandatory}`, async () => {
+    test(`child session approval respects ${reviewSide} policy, mandatory=${mandatory}`, async () => {
       let effects = 0;
       const extra = module([
         tool('extra.effect', async () => {
@@ -712,20 +712,7 @@ for (const reviewSide of ['parent', 'child'] as const) {
           if (request.definitionId !== 'extra.effect')
             return { allowed: true, revision: 'allowed' };
           if (side === reviewSide && !mandatory) return automatic.authorize(request);
-          return {
-            ...commandApproval(),
-            ...(side === reviewSide
-              ? {
-                  check: {
-                    request: {
-                      requires: 'exact independent review',
-                      invocation: { executionId: request.executionId, input: request.input },
-                    },
-                    requireApproval: mandatory,
-                  },
-                }
-              : {}),
-          };
+          return commandApproval();
         },
       });
       const f = await fixture(
@@ -774,7 +761,7 @@ for (const reviewSide of ['parent', 'child'] as const) {
         await f.submit();
         const first = await pending();
         expect(effects).toBe(0);
-        expect(review.requests).toHaveLength(1);
+        expect(review.requests).toHaveLength(0);
         expect(first.request).not.toHaveProperty('approvalPresentation');
         expect(
           (first.request as { options: { kind: string }[] }).options.map((option) => option.kind),
@@ -784,7 +771,7 @@ for (const reviewSide of ['parent', 'child'] as const) {
           const second = await pending();
           expect(effects).toBe(1);
           expect(second.id).not.toBe(first.id);
-          expect(review.requests).toHaveLength(2);
+          expect(review.requests).toHaveLength(0);
           expect(second.request).not.toHaveProperty('approvalPresentation');
 
           expect((second.request as { options: { kind: string }[] }).options[0]!.kind).toBe('once');
@@ -792,11 +779,11 @@ for (const reviewSide of ['parent', 'child'] as const) {
         }
         await f.done();
         expect(effects).toBe(2);
-        expect(review.requests).toHaveLength(2);
+        expect(review.requests).toHaveLength(0);
         const reviewers = (await f.store.listExecutions(f.refs[0]!.childSessionId!)).filter(
           (execution) => execution.kind === 'model' && execution.runId === null,
         );
-        expect(reviewers.map((execution) => execution.status)).toEqual(['succeeded', 'succeeded']);
+        expect(reviewers).toHaveLength(0);
       } finally {
         await f.close();
       }
@@ -1002,45 +989,9 @@ for (const mode of [
         },
       },
     );
-    let proofChecks = 0;
-
-    if (mode === 'ask_review') {
-      const dispatch = f.store.markDispatching.bind(f.store);
-      f.store.markDispatching = async (input) => {
-        if (input.authorization.checkExecutionId && input.authorization.interactionId) {
-          const before = (await f.store.getMetadata()).lastChangeCursor;
-          const { checkExecutionId: _review, ...onlyHuman } = input.authorization;
-          await dispatch({ ...input, authorization: onlyHuman }).then(
-            () => {
-              throw new Error('missing review grant admitted');
-            },
-            (error) => {
-              expect(error).toBeInstanceOf(AgentError);
-            },
-          );
-          expect((await f.store.getMetadata()).lastChangeCursor).toBe(before);
-          const {
-            interactionId: _interaction,
-            decisionRevision: _revision,
-            ...onlyReview
-          } = input.authorization;
-          await dispatch({ ...input, authorization: onlyReview }).then(
-            () => {
-              throw new Error('missing human grant admitted');
-            },
-            (error) => {
-              expect(error).toBeInstanceOf(AgentError);
-            },
-          );
-          expect((await f.store.getMetadata()).lastChangeCursor).toBe(before);
-          proofChecks++;
-        }
-        return dispatch(input);
-      };
-    }
     try {
       await f.submit();
-      if (mode === 'ask' || mode === 'dual_ask' || mode === 'ask_review') {
+      if (mode === 'ask' || mode === 'dual_ask') {
         const card = await fact(
           async () =>
             (
@@ -1059,12 +1010,7 @@ for (const mode of [
           expect(JSON.stringify(card.request)).toContain('parent human');
           expect(JSON.stringify(card.request)).toContain('child human');
         }
-        if (mode === 'ask_review')
-          expect(
-            (card.request as { options: { kind: string }[] }).options.map((option) => option.kind),
-          ).toEqual(['once']);
-
-        expect(review.requests).toHaveLength(mode === 'ask_review' ? 1 : 0);
+        expect(review.requests).toHaveLength(0);
         await f.runtime.answerInteraction({
           expectedStoreId: f.expectedStoreId,
           commandId: 'answer',
@@ -1076,38 +1022,21 @@ for (const mode of [
         });
       }
       await f.done();
-      expect(effects).toBe(mode === 'deny' || mode === 'ask_review_fallback' ? 0 : 1);
+      const denied = mode === 'deny' || mode.includes('review');
+      expect(effects).toBe(denied ? 0 : 1);
       expect(held).toBe(0);
-      expect(review.requests).toHaveLength(
-        mode === 'dual_review' || mode === 'ask_review' || mode === 'ask_review_fallback' ? 1 : 0,
-      );
+      expect(review.requests).toEqual([]);
       const childSession = f.refs[0]!.childSessionId!;
       const effect = (await f.store.listExecutions(childSession)).find(
         (e) => e.definitionId === 'extra.effect',
       )!;
-      expect(effect.status).toBe(
-        mode === 'deny' || mode === 'ask_review_fallback' ? 'failed' : 'succeeded',
-      );
-      if (mode === 'ask_review_fallback') {
+      expect(effect.status).toBe(denied ? 'failed' : 'succeeded');
+      if (mode.includes('review')) {
         expect(effect.interactionBinding).toBeNull();
-        expect(effect.authorization).toMatchObject({
-          dispatched: false,
-          check: { decision: 'reject' },
+        expect(effect.authorization?.check).toBeUndefined();
+        expect((await f.store.getExecution(effect.id))?.result).toMatchObject({
+          details: { reason: 'authorization_check_unavailable' },
         });
-      }
-      if (mode === 'dual_review') {
-        const body = JSON.stringify(review.requests[0]!.messages);
-        expect(body).toContain('parent reviewer');
-        expect(body).toContain('child reviewer');
-      }
-      if (mode === 'ask_review') {
-        expect(proofChecks).toBe(1);
-        expect(effect.interactionBinding).not.toBeNull();
-        const reviewers = (await f.store.listExecutions(childSession)).filter(
-          (e) => e.kind === 'model' && e.runId === null,
-        );
-        expect(reviewers).toHaveLength(1);
-        expect(reviewers[0]!.status).toBe('succeeded');
       }
     } finally {
       await f.close();

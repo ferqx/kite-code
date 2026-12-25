@@ -154,18 +154,14 @@ export function TuiModelPanel({ controller }: { controller: TuiController }) {
   if (fast) {
     fastIds.add(fast.model);
     if (fast.purposes?.sessionTitle) fastIds.add(fast.purposes.sessionTitle.model);
-    if (fast.purposes?.autoApproval) fastIds.add(fast.purposes.autoApproval.model);
   }
   const roleSummary = !facts
     ? undefined
     : !fast
       ? originalLabel('model.roleSummary')
-      : !fast.purposes?.sessionTitle && !fast.purposes?.autoApproval
-        ? originalLabel('model.roleSummaryConfigured', { model: displayModel(fast.model) })
-        : originalLabel('model.roleSummaryPurposes', {
-            title: displayModel((fast.purposes?.sessionTitle ?? fast).model),
-            approval: displayModel((fast.purposes?.autoApproval ?? fast).model),
-          });
+      : originalLabel('model.roleSummaryConfigured', {
+          model: displayModel((fast.purposes?.sessionTitle ?? fast).model),
+        });
   return (
     <TuiOverlayFrame
       compact={compact}

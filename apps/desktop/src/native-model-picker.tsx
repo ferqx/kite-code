@@ -48,11 +48,9 @@ function modelRoleModelIds(facts: NativeModelSettingsFacts | undefined) {
   const fast = facts?.modelRoles?.fast;
   if (!fast) return new Set<string>();
   return new Set(
-    [
-      fast.model,
-      ...(fast.purposes?.sessionTitle ? [fast.purposes.sessionTitle.model] : []),
-      ...(fast.purposes?.autoApproval ? [fast.purposes.autoApproval.model] : []),
-    ].filter((id): id is string => typeof id === 'string'),
+    [fast.model, ...(fast.purposes?.sessionTitle ? [fast.purposes.sessionTitle.model] : [])].filter(
+      (id): id is string => typeof id === 'string',
+    ),
   );
 }
 

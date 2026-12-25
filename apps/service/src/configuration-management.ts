@@ -465,16 +465,11 @@ function normalizeModelRoleValue(value: unknown): ModelRoleConfiguration {
       throw new ConfigurationError('invalid_user_model_role');
     const sessionTitle =
       raw.sessionTitle === undefined ? undefined : modelRoleTargetValue(raw.sessionTitle);
-    const autoApproval =
-      raw.autoApproval === undefined ? undefined : modelRoleTargetValue(raw.autoApproval);
-    if (
-      (raw.sessionTitle !== undefined && !sessionTitle) ||
-      (raw.autoApproval !== undefined && !autoApproval)
-    )
+    // Accept old clients' retired field, but never resolve or persist that route.
+    if (raw.sessionTitle !== undefined && !sessionTitle)
       throw new ConfigurationError('invalid_user_model_role');
     purposes = {
       ...(sessionTitle ? { sessionTitle } : {}),
-      ...(autoApproval ? { autoApproval } : {}),
     };
   }
   return { ...base, ...(purposes && Object.keys(purposes).length ? { purposes } : {}) };
@@ -1654,8 +1649,6 @@ export function createConfigurationManagement(options: {
               validateTarget(normalized);
               if (normalized.purposes?.sessionTitle)
                 validateTarget(normalized.purposes.sessionTitle);
-              if (normalized.purposes?.autoApproval)
-                validateTarget(normalized.purposes.autoApproval);
               roleValue = normalized;
               operations = [
                 {

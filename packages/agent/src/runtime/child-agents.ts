@@ -37,8 +37,8 @@ import {
   type RunBinding,
   type RunConfiguration,
   type RunExecutionCheckpoint,
-  sealAuthorizationCheck,
   sealSources,
+  validateLegacyChecker,
 } from './contracts';
 import type { AgentRuntime } from './core';
 
@@ -61,6 +61,7 @@ export function childPermissions(
     ...(policies.every((policy) => policy.immediateShellReads)
       ? { immediateShellReads: true as const }
       : {}),
+    shellReviewer: child?.shellReviewer ?? parent.shellReviewer,
     toolDispatchOrder: parent.toolDispatchOrder ?? child?.toolDispatchOrder,
     async reuseRevision(_request, capability, candidate, decision) {
       const binding = decision.grantOffers
@@ -232,6 +233,11 @@ export function childPermissions(
         revision,
         grantOffers,
         ...proof,
+        ...(challenges.every(
+          (d) => d.shellRisk && d.shellRisk.fingerprint === challenges[0]?.shellRisk?.fingerprint,
+        )
+          ? { shellRisk: challenges[0]?.shellRisk }
+          : {}),
         ...(approval ? { approval } : {}),
         ...(check ? { check } : {}),
       });
@@ -408,6 +414,7 @@ export async function resolveChildDefinition(
   };
   try {
     await checkRecordFreshness();
+    validateLegacyChecker(configuration.authorizationCheck);
     const captured = this.runDefinitions(
       configuration.extensions,
       configuration.toolIds,
@@ -436,7 +443,6 @@ export async function resolveChildDefinition(
             captured.extensions,
             configuration.permissions,
             captured.toolBehaviors,
-            configuration.authorizationCheck ?? this.defaultChecker,
           ),
         },
         binding: {
@@ -455,9 +461,6 @@ export async function resolveChildDefinition(
           jobs: captured.jobs,
           toolBehaviors: captured.toolBehaviors,
           extensions: captured.extensions,
-          authorizationCheck: sealAuthorizationCheck(
-            configuration.authorizationCheck ?? this.defaultChecker,
-          ),
         },
       },
       continuation,

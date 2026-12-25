@@ -2,10 +2,25 @@ import { expect } from 'bun:test';
 import { mkdirSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { verifyTerminalRuntimeBundle } from '@kite-ai/service/runtime-assets';
+import {
+  buildNodeSqliteEngine,
+  nodeSqliteEngineDirectory,
+} from '../../../packages/agent/scripts/build-node-sqlite';
 import { buildTerminalBundle } from '../../../scripts/release/terminal-bundle';
 
+export async function testTerminalBundle(root: string, destination: string) {
+  // Pin the same reviewed SQLite source as the platform diagnostic; the host
+  // package manager can advance independently of the candidate.
+  if (process.platform === 'darwin') await buildNodeSqliteEngine(root);
+  return buildTerminalBundle({
+    destination,
+    ...(process.platform === 'darwin'
+      ? { sqliteLibrary: join(root, nodeSqliteEngineDirectory, 'libsqlite3.dylib') }
+      : {}),
+  });
+}
 export async function candidate(root: string) {
-  const built = await buildTerminalBundle({ destination: join(root, 'original') });
+  const built = await testTerminalBundle(root, join(root, 'original'));
   const moved = join(root, 'moved');
   renameSync(built.root, moved);
   const bundle = verifyTerminalRuntimeBundle(moved);

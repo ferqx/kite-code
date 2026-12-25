@@ -9,6 +9,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { createServer } from 'node:net';
@@ -17,6 +18,8 @@ import {
   privateDirectory,
   temporaryDirectory,
 } from '../../../../../tests/fixtures/test-filesystem';
+import { ExecutionRuntime } from '../../../src/execution-runtime';
+import { detectCapabilities } from '../../../src/execution-runtime/capabilities';
 import type { JobDefinition, JobEvent, JobHandle } from '../../../src/extensions';
 import { launchIdentity } from '../../../src/jobs/launch-identity';
 import {
@@ -191,6 +194,111 @@ function options(full = false) {
     filesystemScope: full ? ('full_access' as const) : ('workspace_write' as const),
   };
 }
+macTest(
+  'public network Job reaches only its own authenticated proxy and cannot contact local services',
+  async () => {
+    const secret = join(root, 'outside-network-job.txt');
+    writeFileSync(secret, 'private');
+    let reached = 0;
+    const local = createServer((client) => {
+      reached++;
+      client.destroy();
+    });
+    await new Promise<void>((resolve) => local.listen(0, '127.0.0.1', resolve));
+    try {
+      const { port } = local.address() as { port: number };
+      const job = createMacosHostShellJob({
+        ...options(),
+        publicNetworkOnly: true,
+        executionScope: { filesystem: 'workspace_write', network: 'internet' },
+      });
+      const events = await run(
+        job,
+        `set -e
+test -n "$https_proxy"
+if /bin/cat ${quote(secret)}; then exit 3; fi
+if /usr/bin/curl -q --noproxy '*' -s --max-time 2 http://127.0.0.1:${port}/; then exit 2; fi
+code=$(/usr/bin/curl -q --proxy "$https_proxy" --noproxy '' --max-time 3 -s -o /dev/null -w '%{http_connect}' https://127.0.0.1/ || true)
+printf 'proxy=%s' "$code"
+test "$code" = 403`,
+      );
+      expect(terminal(events).result.outcome, JSON.stringify(events).slice(0, 480)).toBe(
+        'succeeded',
+      );
+      expect(reached).toBe(0);
+    } finally {
+      local.close();
+    }
+  },
+  20000,
+);
+
+macTest(
+  'verified workspace reads confine descendants and allow private temp writes only',
+  async () => {
+    const job = createMacosHostShellJob({
+      ...options(),
+      workspaceReadOnly: true,
+      executionScope: { filesystem: 'workspace_write', network: 'none' },
+    });
+    const outside = join(root, 'outside');
+    const target = join(workspace, 'readonly-unexpected');
+    const events = await run(
+      job,
+      [
+        '/bin/cat tree.c >/dev/null || exit 1',
+        'printf temp > "$TMPDIR/probe" || exit 2',
+        `if /bin/cat ${quote(outside)}; then exit 3; fi`,
+        `if /bin/sh -c ${quote('printf unexpected > ' + quote(target))}; then exit 4; fi`,
+        'printf isolated',
+      ].join('\n'),
+    );
+    expect(terminal(events).result.outcome, JSON.stringify(events).slice(0, 900)).toBe('succeeded');
+    expect(existsSync(target)).toBe(false);
+    expect(JSON.stringify(events)).not.toContain('broad host read');
+  },
+  20000,
+);
+
+macTest(
+  'scratch-only launch isolates file reads, writes and descendants',
+  async () => {
+    const scratch = new ShellScratch();
+    const directory = scratch.directory('owned', workspace, tempBase).root.canonical;
+    const job = createMacosHostShellJob({
+      ...options(),
+      scratch,
+      cwd: directory,
+      workspaceRoot: workspace,
+      scratchOnly: true,
+      executionScope: { filesystem: 'workspace_write', network: 'none' },
+    });
+    try {
+      const outside = join(root, 'outside');
+      const target = join(workspace, 'unexpected-write');
+      const events = await run(
+        job,
+        [
+          'printf saved > draft || exit 1',
+          'test "$(cat draft)" = saved || exit 2',
+          `if /bin/cat ${quote(outside)}; then exit 3; fi`,
+          `if /bin/sh -c ${quote('printf unexpected > ' + quote(target))}; then exit 4; fi`,
+          'printf isolated',
+        ].join('\n'),
+      );
+      expect(terminal(events).result.outcome, JSON.stringify(events).slice(0, 600)).toBe(
+        'succeeded',
+      );
+      expect(existsSync(target)).toBe(false);
+      expect(JSON.stringify(events)).not.toContain('broad host read');
+      expect(readFileSync(join(directory, 'draft'), 'utf8')).toBe('saved');
+    } finally {
+      await scratch.dispose();
+    }
+  },
+  20000,
+);
+
 macTest(
   'scratch survives a failed Job and only the verified result reaches the workspace',
   async () => {
@@ -963,4 +1071,109 @@ const office = join(import.meta.dir, '../../../dist/platform/process/tools/offic
     }
   },
   45000,
+);
+
+macTest(
+  'native Shell consumes a late-selected resource by its original path and keeps writes private',
+  async () => {
+    const outside = join(root, 'input "batch"');
+    privateDirectory(outside);
+    const configuration = options();
+    const job = createMacosHostShellJob({
+      ...configuration,
+      runtimeReadOnlyRoots: [...configuration.runtimeReadOnlyRoots, outside],
+      workspaceReadOnly: true,
+      executionScope: { filesystem: 'workspace_write', network: 'none' },
+    });
+    for (let n = 0; n < 1024; n++) writeFileSync(join(outside, String(n)), String(n));
+    writeFileSync(join(outside, 'route'), '651');
+    symlinkSync(join(root, 'private', 'secret'), join(outside, 'alias'));
+    const command = [
+      'set -eu',
+      'pwd',
+      'src=' + quote(outside),
+      'choice=$(/bin/cat "$src/route")',
+      '/usr/bin/cksum "$src/$choice"',
+      '/usr/bin/tar -cf "$TMPDIR/check.tar" -C "$src" "$choice"',
+      '/usr/bin/tar -xOf "$TMPDIR/check.tar" "$choice"',
+      'if printf bad > "$src/$choice"; then exit 11; fi',
+      'if /bin/cat "$src/alias"; then exit 13; fi',
+      'if test -e "$src/missing"; then exit 14; fi',
+      'if /bin/cat ' + quote(join(root, 'private', 'secret')) + '; then exit 12; fi',
+    ].join('\n');
+    const start = performance.now();
+    const events = await run(job, command);
+    const stdout = events
+      .filter((e) => e.type === 'output' && e.stream === 'stdout')
+      .map((e) => ('content' in e ? e.content : ''))
+      .join('');
+    expect(terminal(events).result.outcome, JSON.stringify(events).slice(-1400)).toBe('succeeded');
+    expect(stdout).toContain(workspace);
+    expect(stdout).toContain(join(outside, '651'));
+    expect(stdout.trim().endsWith('651')).toBeTrue();
+    expect(readFileSync(join(outside, '651'), 'utf8')).toBe('651');
+    console.info(
+      'Shell original paths',
+      JSON.stringify({
+        elapsedMs: Math.round(performance.now() - start),
+        resources: 1025,
+        selected: 2,
+      }),
+    );
+  },
+  30000,
+);
+
+macTest(
+  'runtime discovers the actual listening socket of its own background group',
+  async () => {
+    const paths = options();
+    const runtime = new ExecutionRuntime(
+      detectCapabilities({ platform: 'darwin', host: { ...paths, readonlyAssets: [] } }),
+    );
+    expect(runtime.capabilities.seatbelt).toBe('available');
+    const context = {
+      sessionId: 'listener-session',
+      executionId: 'listener-execution',
+      signal: new AbortController().signal,
+    };
+    const backend = createMacosHostShellJob(paths);
+    const command = `exec /usr/bin/python3 -u -c 'import socket,time; s=socket.socket(); s.bind(("127.0.0.1",0)); s.listen(1); print("http://127.0.0.1:1",s.getsockname()[1]); time.sleep(15)'`;
+    const handle = await runtime.start({
+      cwd: workspace,
+      context,
+      launch: {
+        kind: 'shell',
+        command,
+        backend,
+        scope: { filesystem: 'workspace_write', network: 'internet' },
+      },
+    });
+    try {
+      let output = '';
+      let found = false;
+      for await (const event of runtime.observe(handle)) {
+        if (event.type !== 'output' || event.stream !== 'stdout') continue;
+        output += event.content;
+        const port = /127[.]0[.]0[.]1:1 (\d+)\n/.exec(output);
+        if (!port || found) continue;
+        const sockets = await runtime.listeners(handle);
+        expect(sockets).toEqual([
+          { address: '127.0.0.1', port: Number(port[1]), pid: expect.any(Number) },
+        ]);
+        expect(await runtime.listening('other', context.executionId)).toBeUndefined();
+        expect(await runtime.listening(context.sessionId, context.executionId)).toEqual([
+          { address: '127.0.0.1', port: Number(port[1]) },
+        ]);
+        found = true;
+        await runtime.cancel(handle);
+      }
+      expect(found).toBeTrue();
+    } finally {
+      await runtime.dispose(handle);
+    }
+    await expect(runtime.listeners(handle)).rejects.toThrow('invalid_execution_handle');
+    expect(await runtime.listening(context.sessionId, context.executionId)).toBeUndefined();
+  },
+  25000,
 );

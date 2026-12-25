@@ -17,6 +17,7 @@ import { selectProfile } from '@kite-ai/agent/profile';
 import { launchPairedService } from '@kite-ai/service/paired';
 import { loopbackModelEnvironment } from '../../../../tests/fixtures/loopback-model-environment';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { routeId } from '../../../service/src/user-configuration';
 import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
 import type { CLIServiceArtifact } from '../../host';
 import { buildOwnedDaemon } from './daemon-host-build';
@@ -134,14 +135,14 @@ export async function recoveryReportProfile() {
     writeFileSync(
       join(profile.profilePath, 'config.jsonc'),
       JSON.stringify({
-        modelId: 'parent',
-        tools: [{ id: 'task.spawn', definitionVersion: '1' }],
-        models: ['parent', 'child'].map((id) => ({
-          id,
-          provider: 'compatible',
-          model: id,
-          baseURL: provider.url.href + 'v1',
-        })),
+        providers: {
+          local: {
+            type: 'openai-compatible',
+            baseURL: provider.url.href + 'v1',
+            models: { parent: {}, child: {} },
+          },
+        },
+        agent: { model: 'local:parent', tools: { mode: 'selected', include: ['task.spawn'] } },
       }),
       { mode: 0o600 },
     );
@@ -158,7 +159,7 @@ await runServiceProcess({configure(startup){
   const host=createDefaultProcessConfiguration({
     userConfigurationPath:selectProfile(startup.profile).profilePath+'/config.jsonc',
     profile:selectProfile(startup.profile),hostConfiguration:startup.hostConfiguration,
-    child:[{id:'reader',version:'1',modelId:'child',toolIds:[]}],
+    child:[{id:'reader',version:'1',modelId:${JSON.stringify(routeId('local', 'child'))},toolIds:[]}],
     afterTurn:{async authorize(input){
       const allowed=input.session.id==='s'&&input.command.id==='work'&&input.execution.definitionId==='task.spawn'&&input.execution.originCommandId==='work';
       if(allowed&&input.phase==='apply'&&!existsSync(${JSON.stringify(ready)})){

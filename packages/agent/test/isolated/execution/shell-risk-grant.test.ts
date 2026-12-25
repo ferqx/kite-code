@@ -343,47 +343,6 @@ async function fixture(
   };
 }
 
-test('A custom exact-command Tool grant carries to its exact next Job without a second review', async () => {
-  const f = await fixture({ customGrant: true });
-  try {
-    const work = f.run();
-    void work.catch(() => {});
-    const card = await f.pending();
-    expect(card.definitionId).toBe('shell.execute');
-    expect(f.counts()).toEqual({ effects: 0, reviews: 1 });
-    await f.approve(card, 'same_command');
-    expect((await work).status).toBe('completed');
-    expect(f.counts()).toEqual({ effects: 2, reviews: 1 });
-    expect(readFileSync(join(f.root, 'effects'), 'utf8')).toBe('printf same\nprintf same\n');
-    expect(f.starts).toEqual([
-      { command: 'printf same', reviewed: false },
-      { command: 'printf same', reviewed: false },
-    ]);
-    const jobs = (await f.store.listExecutions('s')).filter(
-      (row) => row.definitionId === 'shell.command',
-    );
-    expect(jobs).toHaveLength(2);
-    for (const current of jobs)
-      expect(current).toMatchObject({
-        status: 'succeeded',
-        authorization: { policy: { reason: 'parent_review' } },
-      });
-    expect(
-      (
-        await f.runtime.listInteractions({
-          expectedStoreId: (await f.store.getMetadata()).storeId,
-          sessionId: 's',
-        })
-      ).interactions,
-    ).toHaveLength(1);
-    expect(
-      f.model.requests.at(-1)!.messages.filter((message) => message.role === 'tool'),
-    ).toHaveLength(2);
-  } finally {
-    await f.close();
-  }
-});
-
 for (const [label, options] of [
   ['identical command', {}],
   ['changed command', { changedCommand: true }],
@@ -403,97 +362,37 @@ for (const [label, options] of [
     },
   ],
 ] as const)
-  test('Auto denies uncertain Shell without creating a grant or card for ' + label, async () => {
+  test('Auto resolves each uncertain Shell call through a real card for ' + label, async () => {
     const f = await fixture(options);
     try {
-      expect((await f.run()).status).toBe('completed');
-      const sessions = ['s'];
-      if ('separateTasks' in options) {
-        expect((await f.run('second', 'other')).status).toBe('completed');
-        sessions.push('other');
+      for (let i = 0; i < ('separateTasks' in options && options.separateTasks ? 2 : 1); i++) {
+        const session = i ? 'other' : 's';
+        const work = f.run('work' + i, session);
+        void work.catch(() => {});
+        for (let j = 0; j < ('separateTasks' in options && options.separateTasks ? 1 : 2); j++) {
+          for (const id of ['shell.execute', 'shell.command']) {
+            const card = await f.pending(session);
+            expect(card.definitionId).toBe(id);
+            expect(f.counts()).toEqual({ effects: i + j, reviews: 0 });
+            await f.approve(card, 'approve_once');
+          }
+        }
+        expect((await work).status).toBe('completed');
       }
-      expect(f.counts()).toEqual({ effects: 0, reviews: 2 });
-      for (const sessionId of sessions) {
-        expect(
-          (
-            await f.runtime.listInteractions({
-              expectedStoreId: (await f.store.getMetadata()).storeId,
-              sessionId,
-            })
-          ).interactions,
-        ).toHaveLength(0);
-        const executions = (await f.store.listExecutions(sessionId)).filter(
-          (row) => row.definitionId === 'shell.execute',
-        );
-        expect(executions).toHaveLength(2 / sessions.length);
-        for (const row of executions)
-          expect(row.authorization).toMatchObject({
-            dispatched: false,
-            check: { decision: 'reject' },
-          });
-      }
+      expect(f.counts()).toEqual({ effects: 2, reviews: 0 });
+      expect(f.starts.every((item) => !item.reviewed)).toBe(true);
+      expect(readFileSync(join(f.root, 'effects'), 'utf8')).toEqual(
+        f.starts.map((item) => item.command + '\n').join(''),
+      );
     } finally {
       await f.close();
     }
   });
-test('A custom grant cannot authorize another command', async () => {
-  const f = await fixture({ changedCommand: true, customGrant: true });
-
-  try {
-    const work = f.run();
-    void work.catch(() => {});
-    const original = await f.pending();
-    expect(original.definitionId).toBe('shell.execute');
-    expect(f.counts()).toEqual({ effects: 0, reviews: 1 });
-    await f.approve(original, 'same_command');
-    const changed = await f.pending();
-    expect(changed.id).not.toBe(original.id);
-    expect(changed.definitionId).toBe('shell.execute');
-    const next = 'printf different';
-    expect(changed.request).toMatchObject({ input: { command: next } });
-    expect(f.counts()).toEqual({ effects: 1, reviews: 2 });
-    await f.approve(changed, 'approve_once');
-    expect((await work).status).toBe('completed');
-    expect(f.counts()).toEqual({ effects: 2, reviews: 3 });
-    expect(readFileSync(join(f.root, 'effects'), 'utf8')).toBe(`printf same\n${next}\n`);
-  } finally {
-    await f.close();
-  }
-});
-
-test('Approved Auto operations still require independent Job approval', async () => {
-  const f = await fixture({ independentJobApproval: true });
-  try {
-    const work = f.run();
-    void work.catch(() => {});
-
-    const firstJob = await f.pending();
-    expect(firstJob.definitionId).toBe('shell.command');
-    expect(f.counts()).toEqual({ effects: 0, reviews: 2 });
-    await f.approve(firstJob, 'approve_once');
-
-    const nextJob = await f.pending();
-    expect(nextJob.id).not.toBe(firstJob.id);
-    expect(nextJob.definitionId).toBe('shell.command');
-    expect(f.counts()).toEqual({ effects: 1, reviews: 4 });
-    await f.approve(nextJob, 'approve_once');
-    expect((await work).status).toBe('completed');
-    expect(f.counts()).toEqual({ effects: 2, reviews: 4 });
-    expect(readFileSync(join(f.root, 'effects'), 'utf8')).toBe('printf same\nprintf same\n');
-  } finally {
-    await f.close();
-  }
-});
-
-test('generic checker fallback cannot turn domain nonreusable Shell material into cross-call reuse', async () => {
+test('legacy generic checks cannot satisfy an independent Shell permission', async () => {
   const f = await fixture({ genericCheck: true });
   try {
-    expect((await f.run()).status).toBe('completed');
-    expect(f.counts()).toEqual({ effects: 2, reviews: 2 });
-    const checks = (await f.store.listExecutions('s')).filter(
-      (row) => row.kind === 'model' && row.definitionId === 'reviewer',
-    );
-    expect(checks).toHaveLength(2);
+    await f.run();
+    expect(f.counts()).toEqual({ effects: 0, reviews: 0 });
   } finally {
     await f.close();
   }

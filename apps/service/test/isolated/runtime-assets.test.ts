@@ -2,20 +2,23 @@ import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import {
   chmodSync,
-  copyFileSync,
   linkSync,
-  mkdirSync,
   readFileSync,
   realpathSync,
   rmdirSync,
   rmSync,
-  symlinkSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { createPrivateText, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
+import {
+  directoryAlias,
+  fileAlias,
+  releaseDirectory as mkdirSync,
+  unsafeReleasePermissions,
+} from '../../../../tests/fixtures/unified-agent/release-filesystem';
 import { fixtureTerminalSqlite } from '../../../../tests/fixtures/unified-agent/sqlite-engine-fixture';
 import {
   type DesktopRuntimeManifest,
@@ -168,16 +171,21 @@ test('Electron desktop runtime binds the SQLite selection and borrows only the o
   );
 });
 
+const windows = process.platform === 'win32';
 function fixture() {
-  const root = realpathSync(temporaryDirectory('kite-runtime-closure-'));
+  const parent = temporaryDirectory('kite-runtime-closure-');
+  const root = join(parent, 'candidate');
+  mkdirSync(root);
   const entries = terminalBundleEntries(process.platform);
   const files: TerminalBundleManifest['files'][number][] = [];
   for (const path of [...Object.values(entries), 'node_modules/dependency/index.js']) {
     const target = join(root, path);
     mkdirSync(dirname(target), { recursive: true });
-    if (path === entries.runtime) copyFileSync(realpathSync(process.execPath), target);
+    // An elevated Windows runner otherwise gives new files to Administrators.
+    if (path === entries.runtime)
+      createPrivateText(target, readFileSync(realpathSync(process.execPath)));
     else
-      writeFileSync(
+      createPrivateText(
         target,
         path === entries.webManifest ? '{}\n' : 'export const ownedFixture = true;\n',
       );
@@ -186,7 +194,7 @@ function fixture() {
     const bytes = readFileSync(target);
     files.push({ path, mode, size: bytes.length, sha256: hash(bytes) });
   }
-  symlinkSync('dependency', join(root, 'node_modules/alias'));
+  if (!windows) directoryAlias('dependency', join(root, 'node_modules/alias'));
   const manifest: TerminalBundleManifest = {
     version: 1,
     apiMajor: 1,
@@ -197,10 +205,10 @@ function fixture() {
     source: { commit: 'a'.repeat(40), dirty: true },
     entries,
     files,
-    links: [{ path: 'node_modules/alias', target: 'dependency' }],
+    links: windows ? [] : [{ path: 'node_modules/alias', target: 'dependency' }],
   };
   const manifestPath = join(root, 'terminal-manifest.json');
-  writeFileSync(manifestPath, JSON.stringify(manifest), { mode: 0o600 });
+  createPrivateText(manifestPath, JSON.stringify(manifest));
   const digest = hash(readFileSync(manifestPath));
   const proof = { kind: 'terminal.candidate' as const, root, manifestSha256: digest };
   const actual = {
@@ -215,7 +223,7 @@ function fixture() {
     manifestPath,
     proof,
     actual,
-    close: () => rmSync(root, { recursive: true, force: true }),
+    close: () => rmSync(parent, { recursive: true, force: true }),
   };
 }
 
@@ -250,7 +258,8 @@ test('v1 worker closure requires only its fixed empty hooks directory and refuse
       const path = `${directory}/${name}`,
         target = join(f.root, path);
       mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(target, 'SEALED_WORKTREE_ASSET', { mode: 0o644 });
+      createPrivateText(target, 'SEALED_WORKTREE_ASSET');
+      chmodSync(target, 0o644);
       const bytes = readFileSync(target);
       files.push({ path, mode: 420, size: bytes.length, sha256: hash(bytes) });
     }
@@ -277,7 +286,7 @@ test('v1 worker closure requires only its fixed empty hooks directory and refuse
   }
 });
 
-test('real complete closure with actual Bun and declared internal link binds service and daemon to frozen original proof', () => {
+test('real complete closure with actual Bun and platform-specific link policy binds service and daemon to frozen original proof', () => {
   const f = fixture();
   try {
     const verified = verifyTerminalRuntimeBundle(f.root);
@@ -314,11 +323,11 @@ test('wrong manifest proof, build, entrypoint, Bun or leaf alias cannot confer a
         'terminal_runtime_protection_mismatch',
       );
     const alias = `${f.root}-entry-alias`;
-    symlinkSync(f.actual.entrypoint, alias);
+    fileAlias(f.actual.entrypoint, alias);
     try {
       expect(() =>
         verifyTerminalRuntimeProtection(f.proof, { ...f.actual, entrypoint: alias }),
-      ).toThrow('terminal_runtime_protection_mismatch');
+      ).toThrow(windows ? 'terminal_bundle_unavailable' : 'terminal_runtime_protection_mismatch');
     } finally {
       unlinkSync(alias);
     }
@@ -335,9 +344,6 @@ test('drift, changed file mode, extra file, undeclared directory and hardlink fa
     writeFileSync(entry, 'changed');
     expect(() => verifyTerminalRuntimeBundle(f.root)).toThrow('terminal_bundle_identity_mismatch');
     writeFileSync(entry, original);
-    chmodSync(entry, 0o755);
-    expect(() => verifyTerminalRuntimeBundle(f.root)).toThrow('terminal_bundle_identity_mismatch');
-    chmodSync(entry, 0o644);
     const extra = join(f.root, 'extra.js');
     writeFileSync(extra, 'extra');
     expect(() => verifyTerminalRuntimeBundle(f.root)).toThrow('terminal_bundle_identity_mismatch');
@@ -349,12 +355,17 @@ test('drift, changed file mode, extra file, undeclared directory and hardlink fa
     linkSync(entry, linked);
     try {
       expect(() => verifyTerminalRuntimeBundle(f.root)).toThrow(
-        'terminal_bundle_identity_mismatch',
+        windows ? 'terminal_bundle_unavailable' : 'terminal_bundle_identity_mismatch',
       );
     } finally {
       unlinkSync(linked);
     }
     expect(verifyTerminalRuntimeBundle(f.root).digest).toBe(f.proof.manifestSha256);
+    // Apply the real platform mutation only to this private, inert fixture leaf.
+    unsafeReleasePermissions(entry, 0o755);
+    expect(() => verifyTerminalRuntimeBundle(f.root)).toThrow(
+      windows ? 'terminal_bundle_unavailable' : 'terminal_bundle_identity_mismatch',
+    );
   } finally {
     f.close();
   }
@@ -364,11 +375,11 @@ test('changed or escaping node_modules link and incompatible platform are reject
   const f = fixture();
   try {
     const link = join(f.root, 'node_modules/alias');
-    unlinkSync(link);
-    symlinkSync('../web', link);
+    if (!windows) unlinkSync(link);
+    directoryAlias('../web', link);
     expect(() => verifyTerminalRuntimeBundle(f.root)).toThrow('terminal_bundle_identity_mismatch');
     unlinkSync(link);
-    symlinkSync('dependency', link);
+    if (!windows) directoryAlias('dependency', link);
     expect(() =>
       parseTerminalBundleManifest({
         ...f.manifest,
@@ -376,7 +387,7 @@ test('changed or escaping node_modules link and incompatible platform are reject
       }),
     ).toThrow('terminal_manifest_invalid');
     const alias = `${f.root}-root-alias`;
-    symlinkSync(f.root, alias);
+    directoryAlias(f.root, alias);
     try {
       expect(verifyTerminalRuntimeBundle(alias).root).toBe(f.root);
       expect(verifyTerminalRuntimeProtection({ ...f.proof, root: alias }, f.actual)).toBe(f.root);
@@ -387,10 +398,18 @@ test('changed or escaping node_modules link and incompatible platform are reject
       f.manifestPath,
       JSON.stringify({
         ...f.manifest,
+        // Use an admissible foreign target. Win32/arm64, Unix links on Windows
+        // and a mismatched executable name are rejected earlier as invalid manifests.
         target: {
-          platform: process.platform === 'darwin' ? 'win32' : 'darwin',
-          arch: process.arch,
+          platform: 'darwin',
+          arch: !windows && process.arch === 'arm64' ? 'x64' : 'arm64',
         },
+        entries: terminalBundleEntries('darwin'),
+        files: f.manifest.files.map((file) =>
+          file.path === f.entries.runtime
+            ? { ...file, path: terminalBundleEntries('darwin').runtime }
+            : file,
+        ),
       }),
     );
     expect(() => verifyTerminalRuntimeBundle(f.root)).toThrow('terminal_target_mismatch');

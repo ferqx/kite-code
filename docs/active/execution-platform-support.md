@@ -21,9 +21,9 @@ CLI/TUI/Service 与平台/execution/release workflow 已选择新完整 Terminal
 
 当前仅支持 Windows 和 macOS。Linux 的 Shell、MCP stdio、独立浏览器、原生构建及安装目标已移除。旧记录仅保留解码和终态判断，不能用于启动新进程。
 
-Windows Job 使用无账户受限令牌与原生 Job。桌面 Service 自动优先完整 Git Bash，明确未发现时选择系统 Windows PowerShell 5.1。核验可用的本机 PowerShell 7 可在桌面设置中选择。安装及发布验证的实际范围见 [Windows active](windows-shell-sandbox.md)。上述 Workflow verifier／补偿保留历史证据。
+Windows 按任务选择只读或工作区受限令牌、离线 AppContainer，或按当前模式授权的非提升用户进程，沿用原生 Job 监督。桌面 Service 自动优先完整 Git Bash，明确未发现时选择系统 Windows PowerShell 5.1。核验可用的本机 PowerShell 7 可在桌面设置中选择。安装及发布验证的实际范围见 [Windows active](windows-shell-sandbox.md)。上述 Workflow verifier／补偿保留历史证据。
 
-新[平台 probe](../../scripts/release/unified-platform-probe.ts)实际运行 Source 外的完整 candidate，核 Files、准确 SQLite、实际 PID、两个独立 SH、原 Run 及 cleanup；macOS 另核真实默认 Shell 的原 execution/output hash、全树停止和 cold 同结果/零重放。diagnostic 通过只证明列明范围；资源与跨平台仍缺资格，formal verifier 继续拒 `default_effectful_platform_not_qualified`，productionQualified/effectfulQualified 保持 false。新三 OS workflow 保 actual producer、原 head/clean-source、固定 Bun/actions 与失败上传；用户已确认 Windows 验证留到重构完成后的 GitHub Actions，本机不再等待或安装这两个环境，也未 dispatch workflow。未在对应 OS 执行不取得其资格。
+[平台探针](../../scripts/release/unified-platform-probe.ts)在源码目录外运行完整候选包，核对文件与运行资源、SQLite、独立进程与共享租约、Shell 输出、进程树停止、冷启动读取和零重放。diagnostic 只验证这些诊断结果及清理。formal 还要求候选包和[原生进程测试](../../scripts/release/platform-native-evidence.ts)来自同一干净提交，在 CI 中与运行提交一致，并且本机五项 Rust 用例全部通过。覆盖运行权限、授权隔离、回环通信、失败与取消后的清理及双向流量限制。旧报告缺少原生测试记录，只能用于诊断。结论仅适用于报告中的目标环境，不外推至其他系统或安装包。
 
 Windows private Profile/Store/config native实现与普通Workspace scope的边界见[路径owner](../../packages/agent/src/platform/windows-path-security.README.md)；本机POSIX邻接不证明Windows。Windows ArtifactStore 已接入原生 x64 HANDLE 流读写、私有 temporary、protected FR 发布与完整 hash 校验，实际原生执行仍待资格，见[Artifact owner](../../packages/agent/src/artifacts/README.md)。Windows candidate public scope 的 root/parent 多ACE政策与祖先原HANDLE已实现，3个原生场景仍未本机执行。
 
@@ -96,7 +96,7 @@ lefthook 安装失败继续是非关键开发工具故障，不能阻断应用�
 | --- | --- | --- | --- |
 | macOS 15 | Seatbelt | excluded | fresh candidate artifact 证明 filesystem 与 network-off，但没有硬 process-tree 上限、cleanup、Skill/MCP 继承与入口组合证据 |
 | Ubuntu 24.04 | none（bubblewrap namespace probe 不可用） | excluded | runner 不能启动所需 namespace；没有 filesystem、process-tree、继承与入口组合证据 |
-| Windows 10 22H2+（Win11 为主要原生证据） | windows_restricted_token（默认开发 backend） | excluded | direct token 缺少结构性网络与 strict production 资格；V3 ledger migration 尚待新 runner artifact |
+| Windows 10 22H2+（桌面版本需分别验证） | windows_restricted_token（默认开发 backend） | excluded | direct token 缺少结构性网络与 strict production 资格；V3 ledger migration 尚待新 runner artifact |
 
 [Agent Note 0081](../../.agents/notes/implemented/simplification/2026-08-08-windows-unelevated-direct-workspace-backend.md) 的 windows_restricted_token 是 Windows 默认开发路径：固定 runner 可用时，普通
 `networkMode=off` 调用以 restricted current-user token、capability-SID ACL 和 Job Object 直接运行
@@ -121,7 +121,9 @@ production verdict。受限 backend=none 时只显示该 backend 的 unsupported
 verdict 或 D-04 空支持集。prepared consumer 因此只把 `off`/受限 filesystem 当成需要 enforcement evidence
 的限制，不把已批准的 development `allow_all` 伪装成 allowlist/full-access qualification；静态
 `backendCapabilities.network.allowlist` 与 `filesystem.full_access` 仍保持 `unsupported`。[Agent Note 0088](../../.agents/notes/implemented/simplification/2026-08-08-remove-windows-appcontainer-backend.md) 已删除
-AppContainer、private staging 与 repository reconciliation。
+旧 Shell 的 AppContainer、private staging 与 repository reconciliation。
+
+[离线 Node 入口](../../native/windows-sandbox-runner/src/isolated_node.rs)为受管脚本和 HTTP 开发服务单独创建零网络能力的 AppContainer，不恢复旧 Shell 后端。macOS 在 Seatbelt 中运行同一单文件任务。单次 GET、外部文本文件和本机监听均由宿主执行，不改变一般进程的能力声明或生产准入结论。
 
 ### Unified startup downgrade
 
@@ -157,8 +159,9 @@ fail-closed result。host fallback 不是 isolation evidence，也不能改变 e
 ### Windows 10 API 兼容性基线
 
 [Agent Note 0074](../../.agents/notes/implemented/process/2026-08-08-windows-10-api-compatibility-baseline.md) 保留 Windows 10 22H2 (10.0.19045) 作为 API/build baseline。native startup gate 与 release
-manifest 会在低于该 baseline 时 fail closed。Win11 是 priority native-E2E environment；不得声称未经测试的
-physical Win10 behavior。该 baseline 不会让任一 Windows development backend 成为 production-qualified profile。
+manifest 会在低于该 baseline 时 fail closed。Windows 10 19045 与 Windows 11 客户端需独立验证。托管 windows-2022（20348）与 windows-2025（26100）为 Windows Server，只能作为服务器回归证据。该 baseline 不会让任一 Windows development backend 成为 production-qualified profile。
+
+[桌面验证](../../.github/workflows/windows-desktop-auto.yml)仅在默认分支手动选择 win10 或 win11。Runner 需为受信任工作流专用、单任务销毁的 x64 Windows 客户端，标签含 kite-ephemeral 与对应系统。预装 Rust、MSVC、Node、Git Bash、Python 和 Chrome，使用独立工作区与普通用户。不要将个人机器或允许不受信任 PR 的共享 Runner 接入。入口交叉核对系统报告的产品类型、构建号与运行时版本，客户端 19045 和 22000 以上分开记录。缺少对应机器、未运行或作业跳过均为未验证。该任务不产生正式资格。
 
 ### native protocol 兼容性
 
@@ -399,9 +402,9 @@ canonical digest。静态 support matrix 当前为 `accepted_empty_support_set`�
 profile、composition root、runner image 或边界实现变化都需要新 evidence；只有记录已实施决定的 Agent Note
 与独立 release gate 才能加入非空生产支持项。
 
-GitHub-hosted evidence 还绑定 repository/head/ref/workflow ref/workflow SHA/run ID/attempt 与封闭
-runner class：`macos-15-arm64-github-hosted`、`ubuntu-24.04-x64-github-hosted`、
-`windows-2025-x64-github-hosted`。缺任一来源字段或未知 runner class 时 probe 直接失败；WSL2、
+托管诊断报告记录 repository/head/ref/workflow ref/workflow SHA/run ID/attempt。
+Platform Capability Probe 的 runner class 为 `macos-15-arm64-github-hosted`、`windows-2022-x64-github-hosted`、
+`windows-2025-x64-github-hosted`。探针核对 github-hosted 环境、真实架构、系统内核版本和 Windows 产品类型。独立验证器核对矩阵指定的类别与报告，构建号混用或未知类别时失败；WSL2、
 Docker 或 self-hosted 结果不能伪装成上述 class。
 
 workflow 还绑定 numeric repository ID，并在上传 artifact 前调用独立 verifier；expected source 来自
@@ -453,3 +456,15 @@ Git replacement objects 在最小环境中固定禁用；common-dir replacement 
 Review handoff 对 tracked 内容使用 binary diff，对 untracked owned regular file 生成有界、SHA-256
 绑定、base64 binary-safe 的 `KITE_UNTRACKED_FILE_` 内容记录。symlink、特殊文件、硬链接、超限、
 owner/path/前后快照变化全部 fail closed；changed-files 只有文件名而没有内容的 handoff 不再成立。
+
+macOS 搬迁诊断夹具使用仓库已固定校验和的 SQLite 源码构建动态库，仍由候选构建器和加载器独立测量身份。实际发布候选和手动正式资格检查保留原有选择与验证。
+
+Windows 诊断进程沿用构建用户的默认所有者约束，工作流参数只统一目录分隔符，不展开别名。搬迁前先创建私有工作区和候选根目录，确保新文件继承受限 ACL。两端搬迁测试都从重新校验的候选解析模块，拒绝候选外的实现，不需要目录链接。原文件清单、两个共享使用锁和独占冲突检查不变。
+
+搬迁诊断要求 macOS 和 Windows 的默认 Shell 各完成一个真实 Job，校验标准输出、标准错误、进程树停止和重开后的原始记录。Windows 不再接受 Shell 不可用的旧结果。macOS 原 Full 场景继续核对两个非空输出流。Windows 托管机不能把提升后的令牌交给原生 Git Bash，改用 Auto 的只读 printf，要求精确输出、空错误流、原记录 read_only 及进程树已停止。首次受限派发需准备 Git 运行库，在候选总时限内最多等原 Shell Run 90 秒，不重复启动。Files 对受保护资产的拒绝仍在 Full 模式验证。该诊断不能代替完整授权测试或正式发布资格。
+
+开发服务验证使用独立的 npm 与 pnpm 项目。pnpm 固定包管理器版本、禁用安装脚本并使用 copy 导入，在新的私有夹具内重建原依赖链接关系，拒绝外部链接。除框架启动、更新和取消，还检查 App Router 的真实浏览器开发包、客户端增量编译哈希与新的服务端输出。独立的 Chrome 步骤在 pnpm 夹具上点击 Vite 和 Next.js App Router 的 React 按钮，修改源码，检查更新帧、页面未重载、点击状态保持、Next.js 增量脚本加载及取消后端口关闭。不能从这些用例推导所有框架插件或正式发布资格。
+
+三平台使用独立临时 Node 26.15.1 验证磁盘 ZipFile、只读虚拟模块加载和 Pages 渲染。下载包和解释器均固定摘要，不更改系统 Node。两代 Server 均不构成 MXC 桌面实测。测试版本与资源访问边界见[实施计划](../plans/2026-12-22-deterministic-authorization.md)第 22 节。
+
+平台探针额外编译独立 Rust 测试程序并调用[通用进程库](../../native/process-sandbox/README.md)，覆盖运行时文件选择、隔离、子进程与取消。该测试是后台执行能力证据，不改变默认平台资格、Windows 10 最低构建或客户端审批策略。

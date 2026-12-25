@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   lstatSync,
@@ -15,17 +16,19 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AuthorizationRequest } from '../../../src/extensions';
 import { launchIdentity } from '../../../src/jobs/launch-identity';
+import { ShellScratch } from '../../../src/jobs/shell-scratch';
 import { createPermissionPolicy, type PermissionPolicySnapshot } from '../../../src/permissions';
 import {
   createShellConfiguration,
   inspectShellAssets,
   type ShellConfigurationOptions,
 } from '../../../src/permissions/shell';
+import { parseShellCommandInput } from '../../../src/shell-input';
 import type { Json } from '../../../src/storage/types';
 import { createShellToolBehaviors } from '../../../src/tools/shell-approval';
 
-async function fixture() {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-shell-flat-policy-')));
+async function fixture(parent = tmpdir()) {
+  const root = realpathSync(mkdtempSync(join(parent, 'kite-shell-flat-policy-')));
   const workspace = join(root, 'workspace');
   mkdirSync(workspace);
   mkdirSync(join(root, 'control'));
@@ -155,7 +158,10 @@ test.skipIf(process.platform !== 'darwin')(
           expect(decision.allowed).toBe(true);
           expect(decision.check).toBeUndefined();
           expect(reviewContexts).toBe(before);
-        } else expect(decision.check).toBeDefined();
+        } else {
+          expect(decision.check).toBeUndefined();
+          expect(decision.approval).toBeDefined();
+        }
       }
     } finally {
       f.close();
@@ -207,8 +213,10 @@ test.skipIf(process.platform !== 'darwin')(
           expect(capability.executionScope).toEqual(
             mode === 'full' ? { filesystem: 'full_access', network: 'internet' } : scope,
           );
-          if (mode === 'auto') expect(decision.check).toBeDefined();
-          else if (mode === 'full') expect(decision.allowed).toBe(true);
+          if (mode === 'auto') {
+            expect(decision.check).toBeUndefined();
+            expect(decision.approval).toBeDefined();
+          } else if (mode === 'full') expect(decision.allowed).toBe(true);
           else if (scope.filesystem === 'workspace_write' && scope.network === 'none')
             expect(decision.allowed).toBe(true);
           else {
@@ -569,6 +577,218 @@ test.skipIf(process.platform !== 'win32')(
             hardAllowed: false,
             denialReason: 'computer_tool_required',
           });
+        }
+      }
+    } finally {
+      f.close();
+    }
+  },
+);
+
+test.skipIf(process.platform !== 'darwin')(
+  'access binds separate ceilings, exact paths and parent identities to the Shell digest',
+  async () => {
+    // Kite can put TMPDIR below a hidden control directory. An explicit
+    // write grant requires a visible path, including its ancestors.
+    const temp = realpathSync(tmpdir());
+    const f = await fixture(temp.includes('/.') ? process.cwd() : temp);
+    try {
+      const folder = join(f.workspace, 'export');
+      mkdirSync(folder);
+      const digest = (access: Json) =>
+        f.configuration.commandDigest(f.request({ command: 'pwd', access }));
+      const target = { write_paths: [join(folder, 'output.md')] };
+      const original = await digest(target);
+      expect(original).toBeDefined();
+      const other = await digest({ write_paths: [join(folder, 'other.md')] });
+      expect(other).toBeDefined();
+      expect(other).not.toBe(original);
+      renameSync(folder, folder + '-moved');
+      mkdirSync(folder);
+      const replaced = await digest(target);
+      expect(replaced).toBeDefined();
+      expect(replaced).not.toBe(original);
+      const hidden = join(f.workspace, '.private');
+      mkdirSync(hidden);
+      expect(await digest({ write_paths: [join(hidden, 'output.md')] })).toBeUndefined();
+      const scopes = await Promise.all(
+        ['localhost', 'public', 'internet'].map((network) => digest({ network })),
+      );
+      expect(scopes.every(Boolean)).toBeTrue();
+      expect(new Set(scopes).size).toBe(3);
+      for (const access of [
+        {},
+        { network: 'all' },
+        { write_paths: ['../out'] },
+        { write_paths: ['/tmp/.env'] },
+        { write_paths: ['/x', '/x'] },
+        { unknown: true },
+      ])
+        expect(await digest(access as Json)).toBeUndefined();
+      for (const extra of [
+        { network: 'none' },
+        { filesystem: 'full_access' },
+        { gui: 'Terminal' },
+        { permissions: { filesystem: 'workspace_write', network: 'none' } },
+      ])
+        expect(
+          await f.configuration.commandDigest(
+            f.request({ command: 'pwd', access: target, ...extra }),
+          ),
+        ).toBeUndefined();
+    } finally {
+      f.close();
+    }
+  },
+);
+
+test.skipIf(process.platform !== 'darwin')(
+  'Auto Shell policy routes the twenty reference commands by actual effect before acquiring a process',
+  async () => {
+    const f = await fixture(),
+      scratch = new ShellScratch();
+    try {
+      execFileSync('git', ['init', '-q'], {
+        cwd: f.workspace,
+        env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+      });
+      writeFileSync(join(f.workspace, 'input.txt'), 'input');
+      writeFileSync(join(f.workspace, '.env'), 'synthetic');
+      const shell = await createShellConfiguration({
+        workspaceRoot: f.workspace,
+        toolIds: ['shell.execute'],
+        options: { ...f.options, scratch },
+      });
+      const identity = {
+        kind: 'job',
+        definitionId: 'shell.command',
+        definitionVersion: '1',
+      } as const;
+      const control = {
+        mode: 'auto',
+        workspaceTrust: true,
+        revision: 'reference',
+        allowed: [identity],
+      } as const;
+      const permissions = createPermissionPolicy({
+        readPolicy: () => control,
+        describeCapability: async (request) => {
+          const described = await shell.describeRequest(request, control);
+          return {
+            ...shell.describe('shell.command'),
+            ...described,
+            ...identity,
+            revision: 'reference',
+            hardAllowed: described?.hardAllowed === true,
+          };
+        },
+      });
+      const groups = {
+        direct: [
+          'pwd && ls',
+          'cat input.txt',
+          'git diff --stat',
+          'git status --short',
+          'bun test',
+          'python3 -m pytest',
+          'python3 report.py',
+          'python3 -c "print(1)"',
+          'cp input.txt result.txt && cmp -s input.txt result.txt',
+          'npm test',
+          'bun run build',
+          'git clean -nd',
+        ],
+        human: ['cat input.txt && printf changed > effect', 'printf approved >> effect'],
+        review: [
+          'cat .env',
+          'git clean -fd',
+          'git reset --hard',
+          'git push origin HEAD',
+          'rm -rf dist',
+        ],
+        denied: ['rm -rf /'],
+      };
+      for (const [expected, commands] of Object.entries(groups))
+        for (const command of commands) {
+          // Classify only. The fixture never passes the commands to a shell.
+          const decision = await permissions.authorize({ ...f.request({ command }), ...identity });
+          const actual = decision.allowed
+            ? 'direct'
+            : decision.shellRisk
+              ? 'review'
+              : decision.approval
+                ? 'human'
+                : 'denied';
+          expect(actual, command).toBe(expected);
+          if (actual === 'review') expect(decision.grantOffers?.length ?? 0).toBe(0);
+        }
+    } finally {
+      await scratch.dispose();
+      f.close();
+    }
+  },
+);
+
+test('infer managed network from exact operands while preserving saved job scope', () => {
+  for (const [command, network] of [
+    ['kite get https://example.org/', 'public'],
+    ['kite get http://localhost:8080/', 'localhost'],
+    ['kite run report.cjs --get http://127.0.0.1:3333/path', 'localhost'],
+    ['node read.mjs https://example.org/a https://example.org/b', 'public'],
+    ['kite run read.py --fetch https://example.org/a', 'public'],
+  ] as const) {
+    const parsed = parseShellCommandInput({ command }, 'execute', true);
+    expect(parsed?.access).toEqual({ network });
+    expect(
+      parseShellCommandInput({ command, access: parsed!.access! }, 'job', true)?.executionScope,
+    ).toEqual(parsed!.executionScope);
+  }
+  for (const command of [
+    'kite get http://example.org/',
+    'kite get http://localhost:8080@remote.org/',
+    'kite run report.cjs --get http://localhost:80/',
+    'node read.mjs https://example.org/a http://localhost:8000/',
+    'node read.mjs http://localhost:8000/ http://localhost:8001/',
+    'kite run read.py --fetch https://example.org:444/a',
+  ])
+    expect(parseShellCommandInput({ command }, 'execute', true), command).toBeUndefined();
+});
+
+test.skipIf(process.platform !== 'darwin')(
+  'network follows parsed programs, not descriptions or filenames, and agrees with the job digest',
+  async () => {
+    const f = await fixture();
+    try {
+      for (const [command, network] of [
+        ['echo https://example.org', 'none'],
+        ['printf "git fetch"', 'none'],
+        ['git status --short', 'none'],
+        ['curl --version', 'none'],
+        ['curl -fsS https://example.org/ > out', 'internet'],
+        ['gh workflow run build.yml', 'internet'],
+        ['bun test', 'none'],
+        ['npm install --offline', 'none'],
+        ['git fetch origin', 'internet'],
+        ['git clone ./repo clone', 'none'],
+        ['npm install', 'internet'],
+        ['curl -s https://example.org/', 'internet'],
+        ['curl http://127.0.0.1:8000/', 'internet'],
+      ] as const) {
+        const request = f.request({ command, description: 'Download from https://example.org/' });
+        const job = {
+          ...request,
+          kind: 'job' as const,
+          definitionId: 'shell.command',
+          input: { command },
+        };
+        for (const call of [request, job]) {
+          const facts = await f.configuration.describeRequest(call);
+          expect(facts?.executionScope, command).toEqual({
+            filesystem: 'workspace_write',
+            network,
+          });
+          expect(facts?.hardAllowed, command).toBe(true);
+          expect(await f.configuration.commandDigest(call), command).toBe(facts?.commandDigest);
         }
       }
     } finally {

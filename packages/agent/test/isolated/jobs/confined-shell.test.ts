@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -14,10 +15,18 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { JobDefinition, JobEvent } from '@kite-ai/agent/extensions';
+import { confinedProfile } from '../../../src/execution-runtime/seatbelt';
+import { spawnAsset } from '../../../src/files-native-binding';
 import { launchIdentity } from '../../../src/jobs/launch-identity';
-import { confinedProfile } from '../../../src/jobs/seatbelt';
 import { createMacosConfinedShellJob } from '../../../src/jobs/shell';
 
+// Relocated Shell chunks load the same digest-verified native policy
+// companion as the packaged application.
+function copyPolicyCompanion(destination: string) {
+  cpSync(join(import.meta.dir, '../../../src/native/files'), join(destination, 'native/files'), {
+    recursive: true,
+  });
+}
 const roots: string[] = [];
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
@@ -72,7 +81,7 @@ macTest(
     let escaped: number | undefined;
     try {
       guardian.stdin.write(
-        `${JSON.stringify({ type: 'start', nonce: 'escape-counterexample', executable: '/usr/bin/sandbox-exec', argv: ['-p', profile, binary], cwd: f.workspace, env: { PATH: '/usr/bin:/bin' }, graceMs: 200 })}\n`,
+        `${JSON.stringify({ type: 'start', spawnAsset: spawnAsset(), nonce: 'escape-counterexample', executable: '/usr/bin/sandbox-exec', argv: ['-p', profile, binary], cwd: f.workspace, env: { PATH: '/usr/bin:/bin' }, graceMs: 200 })}\n`,
       );
       await guardian.exited;
       const frames = (await new Response(guardian.stdout).text())
@@ -140,7 +149,7 @@ macTest(
         stderr: 'pipe',
       });
       guardian.stdin.write(
-        `${JSON.stringify({ type: 'start', nonce: 'private-test', executable: drift === 'profile' ? '/usr/bin/sandbox-exec' : '/bin/sh', argv: drift === 'profile' ? ['-p', 'invalid profile', '/bin/sh', '-c', 'printf x > result'] : ['-c', 'printf x > result'], identities: [fact], profileDigest: drift === 'profile' ? '0'.repeat(64) : undefined, cwd: f.workspace, env: { PATH: '/usr/bin:/bin' }, graceMs: 200 })}\n`,
+        `${JSON.stringify({ type: 'start', spawnAsset: spawnAsset(), nonce: 'private-test', executable: drift === 'profile' ? '/usr/bin/sandbox-exec' : '/bin/sh', argv: drift === 'profile' ? ['-p', 'invalid profile', '/bin/sh', '-c', 'printf x > result'] : ['-c', 'printf x > result'], identities: [fact], profileDigest: drift === 'profile' ? '0'.repeat(64) : undefined, cwd: f.workspace, env: { PATH: '/usr/bin:/bin' }, graceMs: 200 })}\n`,
       );
       expect(await guardian.exited).toBe(125);
       expect(await new Response(guardian.stdout).text()).toContain('"outcome":"failed"');
@@ -426,6 +435,7 @@ for (const exit of ['eof', 'sigkill'] as const)
       naming: 'shell.js',
     });
     expect(leaf.success).toBe(true);
+    copyPolicyCompanion(join(f.root, 'jobs'));
     const parentPath = join(f.root, 'parent.js');
     writeFileSync(
       parentPath,
@@ -497,9 +507,11 @@ macTest(
       outdir: join(f.root, 'artifact'),
       target: 'bun',
       splitting: true,
-      packages: 'external',
+      packages: 'bundle',
+      external: ['@kite-ai/agent'],
     });
     expect(built.success).toBe(true);
+    copyPolicyCompanion(join(f.root, 'artifact'));
     const asset = await Bun.build({
       entrypoints: [join(packageRoot, 'src/platform/process/shell-supervisor.ts')],
       outdir: join(f.root, 'artifact/platform/process'),
@@ -509,7 +521,9 @@ macTest(
     expect(asset.success).toBe(true);
     const leaf = (await import(join(f.root, 'artifact/jobs/shell.js'))) as {
       createMacosConfinedShellJob: typeof createMacosConfinedShellJob;
+      shellSupervisorAsset(): string;
     };
+    expect(leaf.shellSupervisorAsset()).toBe(asset.outputs[0]!.path);
     const job = leaf.createMacosConfinedShellJob({ ...f.options, supervisorPath: undefined });
     expect((await run(job, 'printf complete-built')).output).toBe('complete-built');
     rmSync(join(f.root, 'artifact/platform/process/shell-supervisor.js'));

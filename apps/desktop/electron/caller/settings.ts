@@ -588,6 +588,9 @@ export async function invokeSettings(
         request.expectedStoreId,
         request.method === 'settings.general.mcpTls.save' ? request.enabled : undefined,
       );
+    case 'settings.general.sandbox.read':
+    case 'settings.general.sandbox.dismiss':
+    case 'settings.general.sandbox.enable':
     case 'settings.general.shell.read':
     case 'settings.general.shell.save':
       throw new ClientError('desktop_shell_settings_unavailable');

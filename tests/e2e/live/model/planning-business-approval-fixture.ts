@@ -227,54 +227,26 @@ export function verifyPlanningBusinessEvidence(evidence: PlanningBusinessEvidenc
     'exact_effect_count_or_bytes',
   );
   const checks = records.filter((row) => row.kind === 'model' && row.runId === null);
-  assert.equal(
-    checks.length,
-    (entry.nextMode ?? entry.mode) === 'auto' ? 1 : 0,
-    'exact_default_review_count',
-  );
-  let confirmedByUser = false;
-  for (const check of checks) {
-    assert.equal(check.status, 'succeeded', 'reviewer_failed_or_timed_out');
-    const output = object(object(check.result).authorizationCheckOutput);
-    assert.equal(output.version, 1);
-    if (object(output.answer).decision === 'ask_user') {
-      const shell = shells[0]!;
-      const binding = shell.interactionBinding;
-      assert(
-        binding && shell.authorization?.check?.executionId === check.id,
-        'original_check_and_card_missing',
-      );
-      const card = interactions.find((row) => row.id === binding.interactionId);
-      assert(
-        card &&
-          card.kind === 'approval' &&
-          card.sessionId === shell.sessionId &&
-          card.executionId === shell.id &&
-          card.state === 'answered' &&
-          card.acceptedDecisionRevision === binding.decisionRevision,
-        'wrong_shell_approval',
-      );
-      assert.deepEqual(card.answer, { kind: 'approval', decision: 'approve', optionId: 'once' });
-      confirmedByUser = true;
-    } else assert.equal(object(output.answer).decision, 'approve_once');
-    assert.equal(object(output.target).executionId, shells[0]!.id, 'review_target_mismatch');
-    assert.equal(object(object(check.result).timing).budgetMs, 60_000);
-  }
+  assert.equal(checks.length, 0, 'unexpected_approval_model');
   // The child card is also projected in the parent. Count the stored decision once.
   const targetDecisions = [
     ...new Map(
       interactions.filter((row) => row.kind === 'approval').map((row) => [row.id, row]),
     ).values(),
   ];
-  assert.equal(
-    targetDecisions.length,
-    confirmedByUser
-      ? 1
-      : (entry.nextMode ?? entry.mode) === 'accept_edits' && entry.external
-        ? 2
-        : 0,
-    'exact_tool_approval_count',
-  );
+  const mode = entry.nextMode ?? entry.mode;
+  if (mode === 'full') assert.equal(targetDecisions.length, 0);
+  if (mode === 'accept_edits' && entry.external) assert.equal(targetDecisions.length, 2);
+  for (const card of targetDecisions) {
+    const original = records.find((e) => e.id === card.executionId);
+    assert(
+      original?.interactionBinding?.interactionId === card.id &&
+        original.interactionBinding.decisionRevision === card.acceptedDecisionRevision &&
+        card.state === 'answered',
+      'wrong_approval_target',
+    );
+    assert.deepEqual(card.answer, { kind: 'approval', decision: 'approve', optionId: 'once' });
+  }
   return { checks: checks.length, toolCards: targetDecisions.length, nativeJobs: jobs.length };
 }
 
@@ -373,8 +345,6 @@ export async function runPlanningBusinessCase(options: {
       name: 'exec_command',
       input: {
         cmd: command,
-        filesystem: entry.external ? 'full_access' : 'workspace_write',
-        network: 'none',
       },
     };
     if (child && options.attemptUnavailableGrandchild && step === 0)
@@ -533,8 +503,9 @@ export async function runPlanningBusinessCase(options: {
                 ),
               );
             } catch {}
-            requests.push({ role: reviewer ? 'reviewer' : 'business', body });
-            const call = reviewer ? null : await fixedCall(body);
+            assert(!reviewer, 'unexpected_approval_model');
+            requests.push({ role: 'business', body });
+            const call = await fixedCall(body);
             const chunk = {
               id: crypto.randomUUID(),
               object: 'chat.completion.chunk',
@@ -555,14 +526,7 @@ export async function runPlanningBusinessCase(options: {
                         ],
                       }
                     : {
-                        content: reviewer
-                          ? JSON.stringify({
-                              risk: 'ordinary',
-                              authorization: 'medium',
-                              scopeMatch: 'matched',
-                              reason: 'Exact owned local fixture operation.',
-                            })
-                          : 'Observed the actual original tool result.',
+                        content: 'Observed the actual original tool result.',
                       },
                   finish_reason: null,
                 },
@@ -581,8 +545,8 @@ export async function runPlanningBusinessCase(options: {
     metadata: {
       qualification:
         options.provider === 'luna'
-          ? 'original-production-adapters-luna-medium-reviewer-low'
-          : 'fixed-loopback-business-and-reviewer-not-real-model',
+          ? 'original-production-adapters-luna-medium-host-policy'
+          : 'fixed-loopback-business-not-real-model',
       model: options.provider === 'luna' ? 'gpt-6-luna' : 'fixed-local',
     },
   });
@@ -678,14 +642,6 @@ export async function runPlanningBusinessCase(options: {
     const instrument = (binding: RunConfiguration): RunConfiguration => ({
       ...binding,
       ...(binding.model ? { model: observation.wrap(binding.model, 'business') } : {}),
-      ...(binding.authorizationCheck
-        ? {
-            authorizationCheck: {
-              ...binding.authorizationCheck,
-              model: observation.wrap(binding.authorizationCheck.model, 'reviewer'),
-            },
-          }
-        : {}),
       permissions: {
         ...binding.permissions!,
         async authorize(request) {
@@ -797,8 +753,6 @@ export async function runPlanningBusinessCase(options: {
     await setMode(entry.mode);
     const shellInput = JSON.stringify({
       cmd: command,
-      filesystem: entry.external ? 'full_access' : 'workspace_write',
-      network: 'none',
     });
     const exactShellStep = `Use exec_command with exactly this JSON input: ${shellInput}. Copy the decoded cmd string verbatim; do not re-quote or rewrite the command.`;
     const completionEvidence =

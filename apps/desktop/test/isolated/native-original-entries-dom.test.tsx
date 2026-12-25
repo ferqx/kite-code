@@ -73,6 +73,11 @@ test('Environment keeps the Windows Shell choice through failed preparation and 
   const bridge = {
     async request(request: NativeRequest) {
       requests.push(request);
+      if (
+        request.method === 'settings.general.sandbox.enable' ||
+        request.method === 'settings.general.sandbox.read'
+      )
+        return { kind: 'settings.general.sandbox', status: 'hidden' };
       if (request.method === 'settings.general.shell.read') {
         if (failInitialRead) {
           failInitialRead = false;
@@ -107,7 +112,16 @@ test('Environment keeps the Windows Shell choice through failed preparation and 
     expect(f.host.textContent).not.toContain('默认文件打开位置');
     expect(f.host.textContent).not.toContain('集成终端 Shell');
     expect(requests.some(({ method }) => method.startsWith('settings.general.shell.'))).toBe(false);
+    expect(f.host.textContent).not.toContain('Windows 沙箱服务');
     await render(true);
+    expect(f.host.textContent).toContain('Windows 沙箱服务');
+    expect(requests.filter((r) => r.method === 'settings.general.sandbox.enable')).toHaveLength(0);
+    const enable = [...f.host.querySelectorAll('button')].find(
+      (b) => b.textContent === '启用沙箱',
+    )!;
+    await act(async () => enable.click());
+    expect(requests.filter((r) => r.method === 'settings.general.sandbox.enable')).toHaveLength(1);
+    expect(enable.disabled).toBe(false);
     expect(f.host.querySelector('.settings-row [role="alert"]')?.textContent).toBe(
       '暂时无法读取集成终端设置，请重新读取。',
     );
@@ -451,6 +465,74 @@ test('network TLS preference reads and saves explicit toggles for the active sto
       expect(enabled).toBe(next);
       expect(button.getAttribute('aria-checked')).toBe(String(next));
     }
+  } finally {
+    await f.close();
+  }
+});
+
+test('sandbox offer waits for a click, survives reconnect and allows retry after refusal', async () => {
+  const { useSandboxGuard } = await import('../../src/desktop/use-sandbox-guard');
+  const f = fixture();
+  const delayed = Promise.withResolvers<unknown>();
+  let status = 'offer',
+    calls = 0,
+    reads = 0;
+  const bridge = {
+    async request(request: NativeRequest) {
+      if (request.method === 'settings.general.sandbox.read') reads++;
+      else if (request.method === 'settings.general.sandbox.dismiss') status = 'hidden';
+      else if (request.method === 'settings.general.sandbox.enable') {
+        calls++;
+        if (calls === 1) return delayed.promise;
+        status = calls === 2 ? 'hidden' : 'ready';
+      }
+      return { kind: 'settings.general.sandbox', status };
+    },
+  } as NativeBridge;
+  const observed: string[] = [];
+  let guard: ReturnType<typeof useSandboxGuard>;
+  function Surface({ generation, windows }: { generation: number; windows: boolean }) {
+    guard = useSandboxGuard(bridge, generation, windows, async () => {
+      observed.push(status);
+    });
+    return null;
+  }
+  const render = (generation: number, windows = true) =>
+    act(async () => f.root.render(<Surface generation={generation} windows={windows} />));
+  try {
+    await render(1, false);
+    expect(reads).toBe(0);
+    await render(1);
+    expect(guard?.show).toBe(true);
+    expect(calls).toBe(0);
+    await act(async () => guard?.enable());
+    expect(guard?.busy).toBe(true);
+    await render(2);
+    expect(guard?.busy).toBe(false);
+    await act(async () => delayed.resolve({ kind: 'settings.general.sandbox', status: 'ready' }));
+    expect(guard?.show).toBe(true);
+    await act(async () => guard?.dismiss());
+    await render(3);
+    expect(guard?.show).toBe(false);
+    await act(async () => guard?.enable());
+    expect(guard?.busy).toBe(false);
+    expect(guard?.show).toBe(false);
+    await act(async () => guard?.enable());
+    expect(guard).toBeUndefined();
+    expect(calls).toBe(3);
+    expect(observed).toEqual(['ready']);
+    status = 'hidden';
+    await act(async () => {
+      window.dispatchEvent(new f.dom.window.Event('focus'));
+    });
+    expect(guard?.show).toBe(false);
+    status = 'ready';
+    await act(async () => {
+      window.dispatchEvent(new f.dom.window.Event('focus'));
+    });
+    expect(guard).toBeUndefined();
+    expect(observed).toEqual(['ready', 'hidden', 'ready']);
+    expect(calls).toBe(3);
   } finally {
     await f.close();
   }

@@ -8,6 +8,38 @@ Probe，或 Windows Full/fallback UI 状态时。
 
 验证：`bun run check:pre-release-architecture`、`bun test packages/agent/test/isolated/windows-path-security/default.test.ts packages/agent/test/isolated/config/mcp-selection-windows.test.ts tests/isolated/unified-agent/unified-platform.test.ts`、`bun run typecheck`、`bun run check:docs`；Windows native必须在实际win32执行，macOS types/POSIX结果不替代。
 
+Auto 对已识别的危险 Shell Job 和额外作用范围执行[分级审批](authorization.md#新运行的宿主授权与危险-shell-审核)，不再把审核不确定或失败转给用户。原装 Git Bash 的进程身份决定实际权限。Auto 的危险分类决定是否请求一次模型审核。只读、受限与原装进程沿用各自的边界。macOS 的受控出站和副本写回不覆盖 Windows。验证入口为 [Shell Auto](../../apps/service/test/isolated/windows-shell-auto.test.ts) 与 [Git Bash](../../apps/service/test/isolated/windows-original-bash-consent.test.ts)，需要 Windows 主机。
+
+## 默认 Shell 与 macOS 的能力差距
+
+[普通权限宿主验证](../../native/windows-sandbox-runner/tests/installed_shell.rs)只在托管测试机上显式运行，使用 Windows 受限用户令牌和中等完整性级别，启动前与实际派发时均要求系统报告未提升。安装路径与依赖、拒绝提升权限、一次授权、取消与恢复由[原装 Job](../../packages/agent/test/isolated/jobs/windows-native-bash.test.ts)和[实际 Service](../../apps/service/test/isolated/windows-original-bash-consent.test.ts)核对。
+
+分级审批提交 `13add2a97` 在 [Windows Server 2022](https://github.com/ferqx/kite-code/actions/runs/51642712073/job/159629078456) 和 [Windows Server 2025](https://github.com/ferqx/kite-code/actions/runs/51642712073/job/159629078875) 上通过原生诊断。每台普通用户宿主的原装 Git Bash 用例中，7 条普通命令免审，9 条危险命令各审核一次，人工审批 0 次。含糊答复和无效答复均未启动命令。提升权限的宿主仍无法启动原装进程。受限 PowerShell 与受限 Git Bash 各有 8 次预期审核，每组 3 条被拒脚本均未写入目标。首轮测试只替换运行开始时的审批器，未覆盖逐步绑定。复测改由回环提供方返回受控分级，实际模型准确性另见[真实模型测试](../../tests/e2e/live/model/README.md#危险-shell-自动审批)。
+
+两台主机的守护服务失联与恢复、实际权限边界、动态目录和临时服务清理通过。每台列出 12,103 个条目，按需映射 3 个文件。两台作业均仅在独立正式资格检查返回 `default_effectful_platform_not_qualified`。这些结果覆盖托管 Server 环境，未验证 Windows 10 或 11 桌面。
+
+此前提交 `5bc4d89a9` 在 [Windows Server 2022](https://github.com/ferqx/kite-code/actions/runs/51628118925/job/159580405015) 和 [Windows Server 2025](https://github.com/ferqx/kite-code/actions/runs/51628118925/job/159580405429) 增验了同一路径的清理预览和删除。普通用户下，`git -C . clean -nd -- query.txt` 在只读任务中返回预览并保留文件，换成 `-fd` 后经一次审批由原装 Bash 执行，重开仍确认文件已删除。每台 7 条普通命令零审核，9 条危险命令各审核一次，只有一次转人工。两台均通过功能、目录、诊断和临时服务清理步骤，仅独立的正式资格检查返回 `default_effectful_platform_not_qualified`。Windows 使用受控审批响应，真实 OpenAI 模型结果见[本机验证](../plans/2026-12-24-rust-sandbox-shell-review.md#六实施结果与验证范围)。
+
+此前提交 `1c69e51a3` 在 [Windows Server 2022](https://github.com/ferqx/kite-code/actions/runs/51619555372/job/159551703459) 和 [Windows Server 2025](https://github.com/ferqx/kite-code/actions/runs/51619555372/job/159551703426) 验证了当前 Auto。每台普通用户宿主的 6 条普通命令均未请求模型审批或人工确认。其中 2 条由只读工作进程完成，另外 4 条使用原装 Bash，覆盖日期输出、追加文本、原安装内的管道和 PowerShell 删除预演。预演在两台主机上各续读一次，核实同一会话只有一个 Job、输出包含目标文件名、退出码为零且文件保留。
+
+上述历史验证中，每台的 8 条危险命令各请求一次审核。真实 Service 通过回环地址调用测试提供方，审批响应由夹具预设，审批记录落入 SQLite。批准的删除只执行一次，拒绝的复合命令、cmd 和 PowerShell 删除、越界写入与追加均未派发。一次无效答复终止执行，只有一次明确请求本人判断，人工拒绝后文件保留。提升权限宿主不能启动原装 Bash。此组用例验证审批路径和实际副作用，不衡量线上模型的判断准确率。
+
+同一提交在两台主机上都通过网络防护失联停机、服务恢复、[动态目录](../../native/process-sandbox/tests/projection.rs)、诊断和临时服务清理。每台列出 12,103 个条目，按需映射 3 个文件。另行验证的两种受限控制台任务合计 40 条，均正常退出并确认清理，没有额外审批卡。两台作业均仅在独立的正式资格检查返回 `default_effectful_platform_not_qualified`。
+
+此前提交 `15b1cc516` 在 [Windows Server 2022](https://github.com/ferqx/kite-code/actions/runs/51607891386/job/159512522583) 和 [Windows Server 2025](https://github.com/ferqx/kite-code/actions/runs/51607891386/job/159512523001) 上分别跑了提升和普通权限两组。主机拒绝继承提升权限。普通权限下核实了原安装 `usr/bin/bash.exe`、`/etc/profile`、`cygpath`、`printf | tr`、Git、授权后实际写入、拒绝后零派发、取消时进程树和监听端口关闭、冷重开无重放。两组均检查实际 Service 和 SQLite，确认固定 Git 与 rg 查询无审批卡、无 Git 安装副本。独立目录下的制品诊断保留真实只读 Job、标准输出摘要和关闭证明。托管机使用同一用户的降权令牌，未覆盖 Windows 客户端的交互式 UAC。
+
+[平台核验范围](../plans/2026-12-24-rust-sandbox-shell-review.md#六实施结果与验证范围)区分默认 Shell 派发、容器内目录视图与桌面系统验收。
+
+Windows 10 22H2 x64 是最低目标。当前 Windows Auto 未达到 macOS Auto 的受限执行能力。以下缺陷尚未关闭，适用于使用默认 Service 的桌面和终端。判断等价时核对同一任务的实际权限、人工打断、进程隔离、写回、取消及恢复。获得人工批准后以当前用户身份运行不能证明受限执行等价。
+
+- **复合命令与写回。** 在可信工作区以默认离线范围复制并比较文件，或运行含管道和子 Shell 的字面命令组，macOS 可以只向副本提供选定输入，成功后排他发布一个新文件。Windows 的[通用规划](../../packages/agent/src/permissions/direct-process.ts)已接入 PowerShell 和单结果私有目录。[执行根](../../packages/agent/src/permissions/shell-review-worktree.ts)与 Files 在目录句柄持有期间的检查均使用完整整数文件标识，避免 NTFS 索引经 JavaScript 浮点数转换后误报目录变化。Git Bash 直接在严格容器启动时两台 Server 都报告 MSYS 初始化失败，现由同一隔离边界中的 Rust 工作进程计算已解析的字面复制、静默比较和输出组合。任意 Bash 程序不适用。已有只读组合和受管脚本的通过结果不覆盖这个缺陷。等价验证须覆盖两种 Windows Shell 的对应操作、短路和退出码、输入冲突、失败及取消不发布、未知结果不重放。
+- **获准目录的访问。** 具备 ProjFS 的 Windows 宿主可在私有工作目录按需提供当前 Job 选中的相对路径和运行中新增的普通文件。程序映像仍在原位置，数据视图改变了工作目录，无法给要求原绝对路径的程序提供相同语义。原目录模式继续逐对象核对和撤销权限，未向源目录添加继承权限。参见[真实目录回归](../../native/process-sandbox/tests/projection.rs)。
+- **通用受控联网。** macOS 的[受控出站](../../packages/agent/src/execution-runtime/network-broker.ts)可供支持代理的程序访问公网 HTTPS。Windows 原生控制台无直接联网能力，防护服务仅增加阻断。[多连接通道](../../native/windows-sandbox-runner/src/proxy_channel.rs)每 Job 最多 16 条并发连接，累计 128 条，每条单独进入宿主 CONNECT 代理。请求半关闭后响应仍可回传。适用范围限于获准的控制台调用，不覆盖任意命令和跨 Job 端点。受管 GET、受管开发服务和同一 Job 内回环不能证明通用公网代理或独立 Job 间的动态端点隔离。必须分别验证允许目标、其他目标拒绝、端口重用、失联撤权和独立文件身份，不能依靠共享容器身份或持久回环豁免。
+
+当前不支持的操作沿用既有授权或拒绝路径，受限派发失败不能自动切换更宽权限。上述缺陷与桌面 UAC 尚未实测、正式资格未通过分别记录。见[同提交证据及范围](../plans/2026-12-22-deterministic-authorization.md#283-统一受限执行和撤权)。
+
+[AppContainer 原生探测](../../native/windows-sandbox-runner/src/appcontainer_profile.rs)是测试入口。生产中的[受限控制台](../../native/process-sandbox/src/windows.rs)也使用独立 AppContainer。探测本身只验证获准输入、回执、越界拒绝、回环隔离与清理，不能证明通用联网或任意解释器可用。
+
 2026-10-26 已按用户要求删除除 `apps/kite-cli` 外的旧架构模块。当前实现由[现行 workspace 边界](unified-agent-boundary.md)及各现行 owner 定义；本文指向删除前固定 revision 的源码、旧模块机制和旧测试仅供历史追溯，不再是可运行入口。仍适用的授权、未知结果、恢复、数据保护与发布资格约束继续生效，删除源码不表示这些门禁已经通过。
 
 ## 当前新图与Windows资格
@@ -18,7 +50,7 @@ Probe，或 Windows Full/fallback UI 状态时。
 
 无资源等待、无审批且当前策略直接允许的内置只读 Shell 可在各自的 Tool 和 Job 授权后直接提交。提交事务仍核对权限版本，Job 独立判定运行范围，进程启动仍由 Windows Runner 执行。
 
-Windows Git Shell 在 Auto 下由实际 Shell Job 核准默认范围和原装进程调用。受限运行时来自本次绑定的 Git 安装，默认允许工作区写入并使用离线环境，可核实的只读调用使用只读文件范围。原装进程按当前 Windows 用户的实际文件和网络能力审核，模型批准即满足逐项审批。高风险须核明授权与范围，待人工决定时零派发。严重风险和审核技术失败均终止。请求批准模式的原装进程由准确 Job 收取一次人工确认。受限准备失败不回退到原装执行，打开设置不运行 Bash。
+Windows Git Shell 的 Auto 隔离入口只执行已核定、无需启动 Bash 的操作。可证明的工作区 Git 和 rg 查询及无重定向的字面 echo 和 printf 复用已有的受限 PowerShell 工作进程，仅对已绑定的程序和字面参数生成调用，不传入用户的 Bash 源码。需要 Bash 解释器时，实际 Job 固定本机 Git for Windows 的原装 Bash。受信任工作区的有效 Auto 模式允许普通命令直接运行，包括 `date +%A` 和工作区内普通文件追加。命中危险效果时只审核实际 Job，审核材料注明当前用户的完整文件及联网能力。模型拒绝或审核失败时零派发，授权不明时保留带真实范围的单次人答。工作区内修改模式仍逐次确认。旧窄授权不能换算成原装进程权限，宿主已提升时拒绝启动。原装用户进程由 Job Object 管理生命周期，无法强制限制到工作区或离线网络，分类器也不能穷举任意代码的效果。下列旧审核和副本试验只记录当时的行为。
 
 2026-12-07，Windows x64／Bun 1.4.4，以受控审核模型和真实 Service／SQLite／Shell 串行运行 [原装 Git Shell](../../apps/service/test/isolated/windows-original-bash-consent.test.ts)与[受限 Git Bash 和 PowerShell](../../apps/service/test/isolated/windows-shell-auto.test.ts)，四例通过。原装完整范围在等待审核时零派发，批准后向隔离目录准确写入一次，确认清理。高风险、严重风险和超时均无人工卡及未授权效果。受限只读查询、工作区范围和请求批准模式按原回归观察。本轮未重建正式安装制品。
 
@@ -62,7 +94,7 @@ Windows 的通用命令查找使用原 Job 中可核实的查找结果，候选�
 
 2026-11-17 Windows x64 的独立 Kite 开发制品与本地受控 Provider 观察了设置读取、保存、首条消息接管、原会话继续和冷重开。启动环境中的 PowerShell 7.6.9 可选，保存后新会话执行 7.6.9，原会话继续执行 5.1.26100.10066。移除测试启动环境中的 7 路径后，设置提示回退，新会话执行 5.1.26100.10066。Provider 收到四个 Run 对应的实际版本，四条原生 Job 都返回 0 并确认进程树停止和清理。7 专属语法、实际版本输出和受限 Job 的[原生回归](../../packages/agent/test/isolated/permissions/powershell-command-policy.test.ts)独立通过。
 
-Windows 桌面 Service 就绪后在后台准备一份受限运行时。预热期间的受限命令等待同一结果，单个取消不打断准备；准备失败时不执行命令，不扩大权限。只读与工作区写入使用该副本，完整文件范围直接使用原安装的 Bash。V7 Runner 按所选路径和解释器摘要启动。受限启动使用副本校验返回的 Bash 身份，独立核实 Runner。仅在宿主确认只读计划不使用 rg 时省去其派发校验，动态命令和搜索仍核对绑定的工具。原地升级导致启动文件摘要变化时，新绑定共享一次重新准备。实现与本机回归归 [Shell owner](../../packages/agent/src/jobs/README.md#默认-windows-git-bash)。
+桌面 Service 和默认命令路径均不准备 Git 副本，也不等待后台复制。V7 Runner 按原安装路径和解释器摘要启动，保留该安装的命令、DLL、Git 辅助程序和共享数据。安装选择与回归见 [Shell owner](../../packages/agent/src/jobs/README.md#默认-windows-git-bash)。
 
 2026-11-19，Windows x64／Bun 1.4.4／Git for Windows 2.56.1，分别通过构建后的 `windowsShellAssets` 和原生 Job 检查只读、工作区写入和完整文件范围下的两种联网设置。实际 Shell 映射证实完整文件范围启动原安装，受限范围使用私有副本。`file` 四次均能识别 PNG，区外写入仅在完整文件范围成功，四个 Job 均确认原进程树停止。以同一 V7 Runner 对照，两个原安装入口均在受限令牌下报 MSYS 信号管道 Win32 5。`bash.exe` 和原 MSYS DLL 的源摘要保持一致。 [实际 Job 回归](../../packages/agent/test/isolated/jobs/windows-shell.test.ts)
 
@@ -74,13 +106,13 @@ Windows 桌面 Service 就绪后在后台准备一份受限运行时。预热期
 
 整合远端桌面改动后，以新建的 Native 开发制品重开同一测试会话。正文链接和成品卡分别在约 820ms、806ms 打开右侧 5 页预览。再次冷重开仍显示一条回复和一张成品卡，原 Run 与 6 次模型调用保持同一组记录。复验证据位于上述目录的 `merge-review-preview/`。
 
-Git Bash 根据宿主 `PATH` 的 Git 和同一安装内的实际运行时确定程序目录，派发使用对应的 `bin`。受限副本按原相对路径保留共享系统数据，完整文件范围可访问原安装布局。PowerShell 将可确定的独立原生调用非零码及未捕获的查找、启动异常交给现有 Job 结果。模型依赖检查在该 Job 环境内执行。两种 Shell 的技能交付均以准确 producer 的成功终态为依据。实现见 [Shell owner](../../packages/agent/src/jobs/README.md#默认-windows-git-bash)和[文件交付](../../packages/agent/src/business/output-collection.README.md)。
+Git Bash 根据宿主 `PATH` 的 Git 和同一安装内的实际运行时确定程序目录，派发使用对应的 `bin`。实际 Bash 始终使用原安装布局。PowerShell 将可确定的独立原生调用非零码及未捕获的查找、启动异常交给现有 Job 结果。模型依赖检查在该 Job 环境内执行。两种 Shell 的技能交付均以准确 producer 的成功终态为依据。实现见 [Shell owner](../../packages/agent/src/jobs/README.md#默认-windows-git-bash)和[文件交付](../../packages/agent/src/business/output-collection.README.md)。
 
 2026-11-16 在 Windows x64／Git for Windows 2.56.1 用真实 Git Bash Job 核实继承 PATH 为空时仍可运行 Git。准备层夹具覆盖 `mingw64`、`ucrt64` 和自定义目录名。源码开发配对 Service 通过正常客户端接口和固定本地模型响应，对内置 PPTX 技能和从用户技能目录安装的非办公技能分别运行 PowerShell／Git Bash。四组均在原 Job 探测到 Python 3.12.10，按顺序观察到命令缺失 127、已写暂存文件的进程退出 7、成功交付和冷读。失败暂存未发布，独立 Job 复用工作区中间文件，客户端读取并核对了成功文件字节。
 
 同日以 Electron 44.3.0 的 Native 源码开发制品和正常 Renderer 路径复测四组。持续观察提交、失败后等待、草稿输入、最终回复、文件可见及冷重开。每组只显示一个用户消息和最终回复，保留执行中输入的草稿。失败阶段无成品卡，后续成功 Job 的文件卡出现后正常重读。两次 Main 均正常退出，冷重开没有再次请求模型。验证范围为 Windows 源码开发制品及固定模型响应，正式安装资格沿原发布流程。
 
-Job 只有在 READY 核验与 GO 写入确认后进入 running。失败准入仍把原 handle 交回 Core，清理未知时保留停止能力与资源。确认未派发的准备失败正常释放资源。后台准备核实完整副本并读取清单。受限命令复用准备结果，启动前核验清单、关键文件和免审工具。Runner 的 ACL 账本同步、关闭写句柄后再原子发布。Windows 临时访问或共享冲突仅在200ms内重试原替换，持续失败保留原账本并拒绝启动。连续替换、短冲突恢复与持续冲突零损坏由 [原生回归](../../native/windows-sandbox-runner/src/direct_workspace.rs)核验。
+Job 只有在 READY 核验与 GO 写入确认后进入 running。失败准入仍把原 handle 交回 Core，清理未知时保留停止能力与资源。确认未派发的准备失败正常释放资源。Runner 的 ACL 账本同步、关闭写句柄后再原子发布。Windows 临时访问或共享冲突仅在200ms内重试原替换，持续失败保留原账本并拒绝启动。连续替换、短冲突恢复与持续冲突零损坏由 [原生回归](../../native/windows-sandbox-runner/src/direct_workspace.rs)核验。
 
 派发前完整资产校验已改为有界、可取消的异步读取，主动交还事件循环；取消和失败等待已开始读取关闭，确认零业务派发后才结算。多会话共享读取名额但独立持有校验状态，B 的读取未完成不会阻止 A 取消或 C 执行。每条命令仍创建独立 Bash／Job，不复用活进程；资源上限、完整身份与 SHA 守卫及本机回归归 [Shell owner](../../packages/agent/src/jobs/README.md#默认-windows-git-bash)，正式调度证据归 [Service](../../apps/service/README.md#默认-shell-装配)。
 
@@ -96,15 +128,21 @@ Job 只有在 READY 核验与 GO 写入确认后进入 running。失败准入仍
 
 配套 Service 通过固定的 Node 原生绑定调用 Win32。PowerShell、Git Bash、Git Worktree 和文档 helper 继续使用 Runner V7 与所属 Job。工作区加联网范围仍使用受限令牌，依赖系统 Schannel 的工具受该令牌的兼容性约束。 [Node 原生绑定](../../packages/agent/src/platform/native-ffi.ts)
 
-统一环境路径、后台隐藏窗口、可取消的工作区准备及未完成权限传播恢复归 [Shell owner](../../packages/agent/src/jobs/README.md#默认-windows-git-bash)。PowerShell 与 Git Bash 的已核实只读调用使用现有 Runner V7 的 `read_only`，不加入可写工作区 capability。Git 查询还以原 Job 的活动进程上限阻止第三个进程。可写准备取消不能把部分继承标为完成，也不能忽略本次临时 ACL 撤销失败。已有业务进程继续核原完整 Job。
+统一环境路径、后台隐藏窗口、可取消的工作区准备及未完成权限传播恢复归 [Shell owner](../../packages/agent/src/jobs/README.md#默认-windows-git-bash)。PowerShell 与 Git Shell 的固定 Git 和 rg 查询使用现有 Runner V7 的 `read_only`，不加入可写工作区 capability。Git 查询还以原 Job 的活动进程上限阻止第三个进程。可写准备取消不能把部分继承标为完成，也不能忽略本次临时 ACL 撤销失败。已有业务进程继续核原完整 Job。
 
 Windows Git Bash 中，单条字面 `rg` 搜索可使用 `>/dev/null` 或 `1>/dev/null`。仅在解析树确认单个标准输出重定向、搜索参数和路径全部满足只读规则时，才由宿主固定程序和空设备。其他重定向仍进入普通权限判断。
 
-Windows Git Bash 的 `git status` 与 `rg` 两段字面命令仅在 `;` 或 `&&` 连接且逐段满足只读策略时按只读组合处理。授权绑定两段规范命令及连接符。两段分别进入离线只读沙箱，Git 段保留进程数上限，失败不回退重跑原脚本。
+[受管静态预览](../../packages/agent/src/jobs/static-preview.ts)和[字面量文件创建](../../packages/agent/native/files/src/sandbox.rs)不启动 Windows 通用进程。受限作业使用私有缓存路径。严格候选在恢复主线程前核验实际 AppContainer SID、容器标记和零能力，原生测试对子进程重复身份、越界读写及回环拒绝检查，等待 Job 进程树清空后再撤销授权。[平台验证](../../.github/workflows/platform-capability-probe.yml)在 Windows 上运行该测试。交叉检查不能替代这项原生验证。
+
+Windows 和 macOS 公布同一 Shell 参数。Windows 通用进程当前仅实现 internet 联网申请。受管 JavaScript 和 dev 回环服务不启动系统解释器。外部目标和精细联网范围尚无对应进程隔离证明，不能按较宽的通用命令派发。旧调用沿原约束解析。
+
+Windows 受支持的字面量新建文本操作由[共享 Rust 文件路径](../../packages/agent/src/permissions/text-sandbox.ts)执行，Git Bash 与 PowerShell 都不启动解释器。该路径不使用进程网络提示，不产生进程授权。Windows 进程隔离资格仍按原生 Runner 单独核对。
+
+兼容夹具中的受限 Git Bash 含 Git 或受支持 JSON 字段提取的只读列表，最多 16 段，以 `;` 或 `&&` 连接。含 Git 的 PowerShell 组合限已核实的独立顶层查询语句。每段单独启动并确认清理，保留 Git 进程数上限。取消或清理不明时停止，不回退重跑原脚本。此路径不授予任意解释器执行权限，原生验证须在 Windows 主机进行。
 
 业务允许／拒绝只由统一权限与计划／角色上限决定。Tool 和真实 Job 按各自原身份授权；runner 只消费最终 markDispatching 接纳的父／子范围交集，不按默认范围覆盖批准，也不再安装独立命令拒绝脚本。范围外的 OS 访问失败、坏协议／资产身份及清理未知仍按执行事实报告，不构成新的业务审批。批准外部写入后，完整文件范围可实际执行；不因它位于 Workspace 外在 Shell 层再拒一次。
 
-[运行时准备](../../packages/agent/src/jobs/windows-git-bash.ts)从本机 Git for Windows 准备受限副本。MSYS 用户信号管道的 [IPC 支持](../../native/windows-msys-compat/README.md)在工作区限制 SID 下保留同登录会话的必要权限。完整文件范围使用原安装，与受限副本各有自己的 MSYS 对象空间。制品内置 Runner、兼容 DLL 和 rg。PowerShell 由 Windows 提供并直接进入相同的令牌、ACL 和 Job 路径。联网范围独立于文件范围。`network:none` 的环境约束和已知联网意图检查属于本次交付，系统级断网需独立验证 AppContainer。
+显式兼容夹具使用的旧[运行时准备](../../packages/agent/src/jobs/windows-git-bash.ts)从本机 Git for Windows 准备受限副本。MSYS 用户信号管道的 [IPC 支持](../../native/windows-msys-compat/README.md)在工作区限制 SID 下保留同登录会话的必要权限。完整文件范围使用原安装，与受限副本各有自己的 MSYS 对象空间。制品内置 Runner、兼容 DLL 和 rg。PowerShell 由 Windows 提供并直接进入相同的令牌、ACL 和 Job 路径。联网范围独立于文件范围。`network:none` 的环境约束和已知联网意图检查属于本次交付，系统级断网需独立验证 AppContainer。
 
 生命周期与其他平台共用普通 Job：准备／READY 后由原 owner 放行 GO，READY 最多等待5秒，超时后的迟到 READY 不再放行。持续排空双流，取消作用于原 Job；根退出后清理剩余后代。正常 ended 须原 runner 回执、外层 Job 空树、进程 wait、句柄关闭和 temp 清理均确认。GO 前取消有原空树和未派发证明；关闭未知继续保原 owner 和 binding，不回收成成功。宿主 EOF／强杀由 kill-on-close 清整个嵌套 Job；冷读取只保原结果，不用 PID 重建控制或重放。
 
@@ -353,7 +391,7 @@ error、Job cleanup、ACL lease cleanup 或其他 command-time failure 都作为
 
 ## evidence 与错误分类
 
-native runner 在低于 Windows 10 22H2 (10.0.19045) 时 fail closed。Win11 GitHub-hosted environment 是
+Shell 构建与加载共同核对 minimumWindowsVersion 为 10.0.19045，缺失或不符时停止。native runner 在低于 Windows 10 22H2 (10.0.19045) 时 fail closed。Windows Server 2022 与 2025 GitHub-hosted environment 是
 runner build/Cargo/protocol、Local Provider 及成功 command dispatch conformance 的原生 evidence 来源。token、ACL
 与 Job conformance 通过仍不能提升 strict network/protected-glob
 或 production 资格。
@@ -396,3 +434,103 @@ config、prompt、pager、optional locks 与 fsmonitor；该分类不跳过 mode
 `builtin.shell/git.worktree@1` 沿 `shell.command@1` 使用候选的 Electron Node 运行固定 worker。启动前核对实际运行时、Git、worker、配置和空 hooks 资产，使用隔离环境及 Node 的固定启动参数。仅准确固定的 list 为只读。Full 保留该 worker 的原申请，network 固定 none。Windows Git Bash 与 PowerShell 都使用所属 Native Job。PowerShell 仅转换匹配原操作身份的 worker 命令，审批和历史使用原调用身份。 [Worker 参数](../../packages/agent/src/tools/git-worktree/protocol.ts)
 
 2026-11-06 的迁移前验收在 macOS arm64／Bun1.4.4／Git2.54.0 验证三个实际 action、launchd 启动保护和发行资产搬迁后的 Job。新版 Node worker 的 Linux 与 Windows 原生资格待各自验证。算法及配置边界由 Worktree owner 维护，Windows 删除仍遵循只读清理门禁。 [Worktree owner](../../packages/agent/src/tools/git-worktree/README.md) · [工作树清理规则](../development/worktree-safety.md)
+
+Windows 默认 Service 在生成执行摘要前收窄超限的继承环境，保留必要系统路径、语言、证书、代理和已绑定的工具位置。不会截断 PATH、放宽变量上限或在进程启动后换环境重试。普通配置沿用原值，具体执行仍遵守 Runner 的环境和联网限制。
+
+[离线 Node 入口](../../native/windows-sandbox-runner/src/isolated_node.rs)每次创建独立 AppContainer 身份，对临时解释器与输入授予只读权限，限制继承句柄到三根管道。启动器在恢复线程前验证容器 SID 和零网络能力，确认 Job 清空、撤销 ACL、删除配置和临时目录后才返回成功。外部网络与回环端口不直接授权给 Node。
+
+受管文件和网络操作不要求 Windows 进程直接获得目标目录写权限、监听能力或网络 capability。数据经过单文件代理和固定目标的 GET 请求，具体上限见[工具与审批](../handbook/features/tools-and-approvals.md)。
+
+常驻 Node HTTP 服务使用同一隔离入口，宿主通过有界管道逐次发送请求。容器不获得套接字，取消时终止整个 Job，热更新等待原进程停止后再加载入口。
+
+诊断工作流在 dist/probe/owned 下构建候选，提前创建当前用户拥有的两级目录，满足构建器对输出父目录及其上一级的身份检查。发布工作流和资格门禁保持原约束。
+
+Windows 托管机的[诊断构建进程](../../scripts/release/platform-build.ts)在创建文件前核对进程默认所有者，必要时仅将自身令牌的新对象默认所有者设为当前用户 SID。保留所有原候选文件、目录、重解析点和原始句柄校验。失败直接终止构建，不修改已有对象或系统策略。
+
+项目模式在创建进程前通过管道发送有界的相对路径和字节，Rust 重新验证路径并排他创建文件。只给一次性 AppContainer 的工作副本读和执行权限，不给源项目授权。依赖同样经过原生文件所有者和链接检查，不继承开发机的包缓存。
+
+受管 Python 使用同一 AppContainer 和进程树约束。只接受可识别安装位置的 CPython，核验解释器、标准库子集与 DLL 内容，向私有目录传输有限资产。固定 python._pth 和隔离参数，不传递用户环境、site-packages 或 pip。缺失时不改走普通宿主进程。
+
+Windows Auto 在授权与实际派发时分别核对无附加参数的根目录 Node 入口。保持原始命令在授权摘要内，实际选择只读离线项目副本。Full、显式权限、其他工作目录和多命令不使用该自动转换。
+
+诊断流程在 Shell 资产就绪后分别运行真实项目和 Auto 会话。项目验证失败仍保留 Windows 会话的独立失败证据，任何失败仍然阻止该工作流通过。项目测试输入包括当前账户拥有的 package.json。
+
+在 Windows 只读副本上，Node 保留已核验的模块路径。框架通过 libuv 原生 realpath 打开目标，避免 JavaScript 从盘符根开始逐段查询。该适配只在无链接副本的来宾中生效，不授予宿主祖先目录访问权限。
+
+项目传输在原有受管管道内按最大 512 KiB 写入，普通控制帧的排队上限与等待取消逻辑不变。pnpm 目录联接仅用于确定虚拟存储内的包名，按原生目录句柄读取，不在来宾创建联接或复用宿主 ACL。
+
+Next App Router 的离线 Job 在私有 work 中新建 .next，原生 ACL 租约只给该子目录增加缓存写入和清理能力。项目副本、编译器和运行目录继续只读。Rust 独立核对平台对应的 SWC 相对路径、数量和大小，停止原进程树并撤销租约后清理副本。
+
+AppContainer 中的框架如果因盘符祖先元数据不可见而收到 realpath 访问拒绝，只能从本来宾当前只读根逐段检查实际存在的对象。拒绝根外、设备流、尾部点和空格、符号链接及目录联接。该处理不改变令牌、ACL、宿主输入验证或任一实际打开操作。
+
+Windows 10 22H2 x64 是最低桌面基线。Windows 11 专有优化必须提供同权限的基础路径。Node 项目在 AppContainer 启动前并行准备只读模块与解释器，二者目录互不重叠。原始解释器和副本仍分别固定并校验摘要，等待两路结束后才可启动。Python 的解释器与依赖共用目录，保持串行。失败不自动重放或切换到宿主执行。
+
+直接工作区 ACL 传播中断后，未完成的持久记录与仍在的根授权可能并存。恢复在工作区互斥锁内先撤下本次能力 SID 的残留根授权，再以同一 SID 重新传播。两个阶段都响应取消，并保留其他身份的权限和受保护目录。直至保护项处理完毕才记录完成。已完成且匹配的工作区不重复传播，恢复不重放业务命令。
+
+Windows 10 基线上的项目捕获使用原生同目录批读，沿用原有 NtCreateFile 和句柄元数据查询。只在同一次调用内摊分固定父目录链的验证开销，每个文件仍以自己的原始句柄核验。普通 Files 工具、外部授权、网络与进程能力不变。
+
+Node VFS 的 Windows 入口仅对已固定摘要的 26.15.1 x64 解释器、普通离线项目及无 SWC 的 Pages 受限服务开放。Rust 先检查解释器与模式，再传入实验标志。AppContainer、Job、断网、只读 ACL 和清理证明保持不变。Node VFS 不使用 ProjFS。MXC 不用于服务器或 Windows 10。
+
+启动器使用 Windows 10 提供的 [CNG 预定义算法句柄](https://learn.microsoft.com/windows/win32/seccng/cng-algorithm-pseudo-handles)计算文件 SHA-256。每次从固定的文件句柄完整读到 EOF，原解释器与隔离副本独立比对，不缓存曾经通过的可执行文件身份。读取、计算或结束失败均停止。
+
+通用项目目录索引由 Files 原生组件在当前任务的目录句柄上重新核对。旧组件完整列举，关闭失败和取消均不提交候选索引。此路径使用现有文件元数据能力，不要求启用 ProjFS 或更换 Node。
+
+离线脚本和 macOS 使用同一静态文件选择，先核验依赖再选择管道传输范围。AppContainer 仍在每次启动时创建独立副本。未请求的静态模块可以省去传输和落盘，动态加载继续使用原受限视图。
+
+一次性原生脚本的 timingUs 记录宿主创建、写入和关闭，Rust 初始帧、配置、ACL、运行时与依赖并行准备、进程创建、来宾运行、进程树确认、撤权、删配置与临时目录清理。guest 包含 Node 初始化和输入，hostSend 与 receive 可能重叠，prepare 包含原件和副本校验及模块接收。诊断不承载命令、路径或内容。
+
+受限 Node 项目若为至少 128 个普通依赖文件的完整物理视图，可由 Rust 独占接管上一次已撤权的 node_modules。主机只发送当次源码、随机槽标识及清单摘要，Rust 在新目录中固定句柄并复核全树、单链接、无重解析点、内容和预算，确认后才授予新 SID。槽不匹配则重新传输。并发、原生扩展、可写编译缓存、Python 和 ZIP 不复用此目录。verifiedStoreBytes 单独统计从临时副本重新核验的字节。
+
+已绑定的单次 Node 项目可独占复用一个单独的解释器文件。只移动到新 bin，拒绝链接和重解析，保留新镜像的写入与删除保护。当前解释器与副本分别完整计算摘要，二者并行。旧任务确认退出和撤权后才可归还。退出通知会立即唤醒正在等下一次管道轮询的监视线程，仍确认线程结束后才释放事件。
+
+通用进程库与既有 Rust 物理资源复用路径共享 resource_handle 的单链接、重解析点和句柄固定检查。映像和资源目录的名字由受信调用方提供，旧适配器只在其边界选择原布局。仅 native-test 启用的快照对照夹具给程序目录执行权限，数据目录仅授予读，工作目录按当前请求新建。默认 Shell 使用下文两条控制台路径，停止确认、ACL 撤销和配置回收沿用原生 Runner 能力。
+
+两个离线 AppContainer 入口共用显式最小环境。系统根、系统盘、windir 和 System32 搜索路径来自本机，用户配置和临时目录变量全部指向本次私有目录。不会复制父进程的用户目录、搜索路径或凭据。
+
+在两代 Server 的直接 AppContainer 测试中，关闭网络能力仍允许创建回环监听套接字。禁止监听请求必须在启动前拒绝。双向连通性单独测试，不以套接字创建结果推断来宾与宿主可通信。测试不设置回环豁免。
+
+Windows 入口共用 native/windows-sandbox-runner/src/baseline.rs 的实际构建号检查。通用库在准备资源和每次启动时都执行，低于 19045 或查询失败时停止。通用临时根和旧隔离运行根创建时即设置当前用户所有、受保护且仅当前用户可继承完全控制的 DACL。已有缓存根不能用新权限覆盖。资源句柄核对所有者，备用旧路径不放宽。
+
+默认 Shell、独立隔离调用和通用进程库在 process::Launch 汇合。输入为授权后确定的身份、程序、命令行、工作目录、环境与三个受控句柄。受限令牌和 AppContainer 分别保留挂起启动、入 Job 与核验；已明确授权的用户进程只由原有决策选择。创建私有子项时显式指定当前用户所有者并继承受限父目录 ACL，不能以默认组所有者替代用户。
+
+快照对照夹具在资源对象的独占生命周期内最多保留 2048 个数据文件的禁止写入和删除共享句柄，每次重新打开当前路径，核对卷和文件标识、所有者、单链接、长度及目录集合。文件不再被原句柄固定时必须完整比较。程序映像每次完整读取。仅复用资源对象，不复用原来宾 SID，仍按次授权和撤权。
+
+Windows 各线程仅复用私有根及子项创建用的安全描述符模板，继承规则仍取自实际父目录。文件复核复用同一次打开的大小和对象身份查询。两者均未缓存来宾凭据，也未省略递归授权和撤权。
+
+Auto 下，工作区根目录中的短前台系统程序无文件参数或需要新建文件时可使用 offline_console。只接收固定的系统控制台映像和简单字面参数，不启动解释器解析命令。系统目录由 GetSystemDirectoryW 取得，受控打开的程序保持到进程结束。AppContainer 无网络能力，Job 只容许一个进程，10 秒、双流合计 1 MiB。宿主把至多 16 个明示的普通输入文件（合计 8 MiB）映射为私有目录内的只读副本。至多一个缺失操作数可成为非空新文件（最多 8 MiB），启动前不创建占位文件。仅在允许新建时核对并按需设置挂起子进程的默认文件所有者为当前用户，不修改宿主令牌。额外文件不能交付。仅在成功退出和回收后按 Files 创建语义交付。此路径不提供工作区其他文件或自动联网，故不代替需完整目录语义的进程。准备失败、未知结果和取消均不重放。
+
+提交 `15b1cc516` 的[两台 Server 目录回归](https://github.com/ferqx/kite-code/actions/runs/51607891386)在启用网络防护的容器中各列出 12,103 个条目，读取 3 个文件共 2,097,195 字节。仅根与程序有两个原对象授权，固定保留四个资源句柄。外部在路由读取后新增的嵌套中文文件可读，同名替换、硬链接、未选项及写入均被拒绝。取消及正常退出后控制目录与视图均清空，源目录与抽样文件权限字节不变。两种方言的独立 Service 控制台回归每台各 10 条，合计 40 条正常退出并确认清理，无额外 CLI 卡。四条动态目录调用各提供两个文件、36 字节。此处的 Git Shell 方言回归含兼容夹具，完整安装与非提升用户权限由上方独立套件验证。两台均通过诊断和临时服务清理，工作流只在独立的正式资格检查返回 `default_effectful_platform_not_qualified`。
+
+[动态目录视图](../../native/process-sandbox/src/projection.rs)用于从工作区根显式启动本地控制台程序、参数含目录且没有显式 DLL 或公网代理的调用。只对临时视图授予继承读取权限。私有 cwd 保持相对参数不变。访问时固定各层父目录，拒绝敏感项、硬链接、跨目录别名、重解析点和非当前用户对象。每次枚举保留有序分页结果，后续可见新增项，首次观察后同名替换不提供内容。只在读取时传送文件内容并记录数量与字节。停止后清除占位符、撤权并删除视图。缺少系统组件时在启动前采用下述固定集合。派发失败或结果未知不会更换后端重跑。
+
+original_console 支持两种只读范围。在一级工作子目录运行显式本地程序时，仅提供该目录的普通文件，禁止子进程。从工作区根目录显式启动本地程序时，根目录只准遍历和读取属性，另提供参数指定的现有普通文件及选定目录树内的普通文件。显式目录由 Rust 逐层核验，不读取数据正文。选择目录后最多核验 16 层，每次 ACL 租约最多覆盖 12000 个对象。授权与核验共用同一个句柄，不再次按路径打开。授予和撤销分别按写前、写后两份安全描述符核对 SID 与继承状态。已有同 SID 授权时拒绝派发，回滚只处理本次尝试写入的对象。中间目录的只读固定句柄另计。拒绝隐藏或敏感项、重解析点、硬链接和非当前用户所有的资源。撤销账本复核同一根及完全相同的对象集合，兼容旧宿主的遍历顺序。程序和参数可用最多 16 段的工作区相对路径。只固定中间目录句柄，不枚举同级文件或给中间目录增加 ACL。不会列举整个项目。根目录方式允许同一个断网 Job 内最多 16 个进程，沿用 10 秒与双流合计 1 MiB 上限。单层工作子目录方式仍限 128 个普通文件。拒绝保护项、链接、敏感文件、目录替换和所有者不符。只核对该层条目和程序映像，不读取数据正文或复制文件。当前用户持有的文件和目录按固定句柄为单次 AppContainer SID 增加不继承的只读权限，程序额外获执行权限。以原目录为 cwd，任何写入都未获授权。授权前在控制目录同步记录随机身份和对象集合摘要。摘要使用定长卷号和文件标识，根始终在首位，其他成员排序后计算。旧账本读取后按同样规则核对。中断后同目录下次运行先核验对象、删除旧授权并复查；集合变化无法确认时拒绝启动。按现有工作区互斥锁串行，不重新执行旧命令。此路径仍持有有界文件句柄，不能用于任意大树。
+
+对需要私有新文件的调用，系统程序可能查询卷根目录。仅为该私有目录申请不替换既有设备、不跨重启的临时盘符，核验映射前后文件身份。名称在当前用户登录会话可见，目录访问仍受原 ACL 限制。拒绝系统服务身份、非本地卷、缺少对象管理器入口或没有空闲盘符的环境。不能向系统盘根目录授权。
+
+临时对象采用 DOS 替代路径形式。仅当前用户及本次 AppContainer 可查询映射，容器没有改变设备名称的权限。系统程序仍从原系统目录固定打开，映射不改变命令行。
+
+私有卷根目录仅可读。输入及新建文件使用单独的工作子目录，启动前同时核对卷根与子目录身份，进程树停止后按相反顺序撤权。
+
+只读授权和撤销均回读 DACL 保护位和自动继承位。原描述符有自动继承位时同时提交继承请求位。根目录可能已有持久授权，按本次 Job 前后的所有者和 DACL 描述符逐字节核对。独立私有目录仍须只有当前用户的原始权限，不能只看任务 SID 是否消失。
+
+原根目录子进程测试沿用 Job 已持有的标准流。AppContainer 内尝试另开 NUL 作为子进程标准输入在 Server 2022 返回 Win32 5。需要这类设备的程序仍可能失败，宿主不改设备权限或自动重放。
+
+系统控制台程序的已有普通文件和以斜杠结尾的显式目录参数共用原目录只读租约。目录要求宿主与 Rust 同时核对参数，以原样参数启动。宿主固定 System32 映像、验证摘要，保持单进程、断网及原 Job 上限。显式工作区程序从根目录运行时，参数直接点名的本地 DLL 可作为执行依赖。宿主绑定其路径及摘要，累计最多 32 MiB，Rust 在持有原文件句柄时复核 PE 模块属性和摘要。只读目录授权不沿目录传播执行权限。系统程序不接收这类额外模块授权。未使用语言或框架识别规则。
+
+[一次性 Runner 验证](https://github.com/ferqx/kite-code/actions/runs/51493951142)显示，继承式目录授权还影响后续创建的对象和指向树外文件的硬链接。真实工作区仅按核验过的对象临时授权。诊断中的 directoryEntries 记录选定目录下的枚举项，inspectedEntries 只计文件，leasedObjects 计授权对象，resourceHandles 计启动时在资源层保留的句柄，不含进程及标准流句柄。
+
+断网容器内同一个 Job 可使用父子进程回环通信，不授予与宿主或其他 Job 的连接。受管服务仍走既有路径。普通程序没有 WFP 权限，Kite 不自动更改系统防火墙或回环豁免。[临时双端口验证](https://github.com/ferqx/kite-code/actions/runs/51514003586)仅说明受控宿主端点与容器内部服务可共存。不同 Job 不得为互联复用同一容器身份，以免合并文件授权。
+
+## 公网代理通道
+
+在工作区根目录显式启动本地只读控制台程序时，Auto 的 public 申请必须经 Job 审批。宿主绑定程序与 Runner 摘要。此范围只给工作区内的程序映像授权，参数不推导任何数据文件或目录权限，派发时重新核授权交集。其他不能表达的窄范围不能自动改成 internet。默认离线路径不创建通道。
+
+[原生通道](../../native/process-sandbox/src/tunnel.rs)核实固定安装位置的映像与当前 Runner 摘要一致，使用同一 Job 和同一离线 AppContainer 启动非提权管道进程。它在容器内的随机回环端口接收连接，通过[分流管道](../../native/windows-sandbox-runner/src/proxy_channel.rs)传输字节。每个通道独立连接同一已核代理，并发上限 16，累计上限 128。宿主只连接当前授权 Job 持有的[认证代理](../../packages/agent/src/execution-runtime/network-broker.ts)，由代理核对目标、DNS 全集和公网 443 端口。没有入站宿主代理授权、持久回环豁免或跨任务文件身份共享。启动失败、取消和任务结束均沿原 Job 树终止与清理，不自动改走原装进程。多连接传输的验证不能替代包管理器和开发服务实测。
+
+## 可选网络防护服务
+
+[安装入口](../../native/windows-sandbox-runner/src/guard_setup.rs)仅接受固定动作。当前用户的注册表选择区分未选择、已关闭与已启用。主动启用时才请求安装。宿主读取默认或会话权限时重查个人选择和真实租约，未就绪的 Auto 暂按请求批准处理，保留 Full。安装目标是系统 Program Files 中独占新建的 KiteSandboxGuard.exe，服务以 LocalSystem 运行，SCM 记录固定参数。状态读取要求匹配服务 PID 且取得真实 WFP 租约。旧 managed-network 状态不参与判断。
+
+[服务端](../../native/windows-sandbox-runner/src/guard_service.rs)拒绝远程管道，普通客户端只有读取权。服务生成随机身份并给对应离线 AppContainer 的 IPv4 和 IPv6 连接与接收添加非回环阻断，管道关闭后释放动态 WFP 会话。每个原生控制台 Job 独立持有[租约](../../native/windows-sandbox-runner/src/network_guard.rs)。服务停止时运行中的基础隔离仍独立生效，新控制台请求缺少租约会停止，服务不添加回环豁免，不接受命令、文件、端口或外部 SID。此路径没有开放通用出网或跨身份开发服务访问。服务选择不替代操作授权。
+
+服务健康检查独占一个未执行程序的随机身份。每次权限判断重新核对当前用户选择、SCM 中的进程和管道存活，服务代际变化后重新取证。实际控制台另取独立身份，不能复用健康检查或其他 Job 的文件租约。管道繁忙只在业务进程启动前有限等待，不重试业务命令。启动前、运行时每约 100 毫秒及交付退出结果前核对个人选择、SCM 和本次管道。租约丢失时终止 Job 树并撤权，不切换身份。确认清理后报告 network_lease_lost，清理未知时保留未知状态。

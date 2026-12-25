@@ -19,13 +19,14 @@ const finish: ModelEvent = {
   reason: 'stop',
   usage: { inputTokens: 1, outputTokens: 1 },
 };
-for (const scenario of ['reused_approval', 'timeout'] as const)
+for (const scenario of ['approved', 'denied'] as const)
   test(`actual ${scenario} policy observation survives Store, HTTP, Native and Cookie Browser`, async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-policy-http-')));
     const profile = { dataRoot: root, profile: 'owned' };
     const store = await openSqliteStore(profile);
     const expectedStoreId = (await store.getMetadata()).storeId;
-    let effects = 0;
+    let effects = 0,
+      reviewCalls = 0;
     const model = createFixedModel([
       ...['first', 'second'].map((id) => [
         { type: 'tool_call', id, name: 'fixture.effect', arguments: '{}' } as ModelEvent,
@@ -35,7 +36,8 @@ for (const scenario of ['reused_approval', 'timeout'] as const)
     ]);
     const reviewer: ModelAdapter = {
       async *stream() {
-        if (scenario === 'timeout') await Bun.sleep(150);
+        reviewCalls++;
+        await Bun.sleep(150);
         yield {
           type: 'text_delta',
           text: JSON.stringify({
@@ -56,7 +58,7 @@ for (const scenario of ['reused_approval', 'timeout'] as const)
         version: '1',
         modelId: 'reviewer',
         model: reviewer,
-        timeoutMs: scenario === 'timeout' ? 40 : 1000,
+        timeoutMs: scenario === 'denied' ? 40 : 1000,
       },
       permissions: createPermissionPolicy({
         readPolicy: () => ({
@@ -157,73 +159,56 @@ for (const scenario of ['reused_approval', 'timeout'] as const)
         subjectId: 'owner',
         request: { kind: 'run.start', content: 'Perform the governed local operation twice.' },
       });
-      await runtime.waitForCommand('work');
-      if (scenario === 'timeout') {
-        expect(effects).toBe(0);
-        const tools = (await store.listExecutions('s')).filter((row) => row.kind === 'tool');
-        expect(tools).toHaveLength(2);
-        for (const tool of tools) {
-          for (const observed of [
-            tool,
-            await client.getExecution(tool.id),
-            (await client.getView('s')).executions.find((row) => row.id === tool.id),
-            (await browser.getView('s')).executions.find((row) => row.id === tool.id),
-          ]) {
-            expect(observed).toMatchObject({
-              status: 'failed',
-              authorization: { dispatched: false },
-            });
-            expect(observed?.authorization?.policy).toBeUndefined();
-          }
+      for (let i = 0; i < 2; i++) {
+        const read = async () =>
+          (await runtime.listInteractions({ expectedStoreId, sessionId: 's', state: 'pending' }))
+            .interactions[0];
+        const end = Date.now() + 3000;
+        let card = await read();
+        while (!card && Date.now() < end) {
+          await Bun.sleep(10);
+          card = await read();
         }
-        const logs = await client.listSessionLogs('s', { afterCursor: '0' });
-        expect(
-          await browser.listSessionLogs('s', { afterCursor: '0', upperCursor: logs.upperCursor }),
-        ).toEqual(logs);
-        expect(logs.entries.some((row) => row.type === 'authorization.policy')).toBe(false);
-        return;
+        expect(card).toBeDefined();
+        expect(effects).toBe(scenario === 'approved' ? i : 0);
+        await runtime.answerInteraction({
+          expectedStoreId,
+          subjectId: 'owner',
+          commandId: 'answer-' + i,
+          presentationSessionId: 's',
+          interactionId: card!.id,
+          expectedRevision: card!.revision,
+          answer:
+            scenario === 'approved'
+              ? { kind: 'approval', decision: 'approve', optionId: 'once' }
+              : { kind: 'approval', decision: 'deny' },
+        });
       }
-      expect(effects).toBe(2);
-      const actual = (await store.listExecutions('s')).find(
-        (e) => e.authorization?.policy?.reason === scenario,
-      )!;
-      expect(actual).toBeDefined();
-      const metadata = await store.getMetadata();
-      const native = await client.getExecution(actual.id);
-      expect(native?.authorization?.policy).toEqual(actual.authorization!.policy);
-      expect(
-        (await client.getView('s')).executions.find((e) => e.id === actual.id)!.authorization
-          ?.policy,
-      ).toEqual(actual.authorization!.policy);
-      expect(
-        (await browser.getView('s')).executions.find((e) => e.id === actual.id)!.authorization
-          ?.policy,
-      ).toEqual(actual.authorization!.policy);
+      await runtime.waitForCommand('work');
+      expect(reviewCalls).toBe(0);
+      expect(effects).toBe(scenario === 'approved' ? 2 : 0);
+      const tools = (await store.listExecutions('s')).filter((row) => row.kind === 'tool');
+      expect(tools).toHaveLength(2);
+      const before = await store.getMetadata();
+      for (const tool of tools)
+        for (const observed of [
+          tool,
+          await client.getExecution(tool.id),
+          (await client.getView('s')).executions.find((row) => row.id === tool.id),
+          (await browser.getView('s')).executions.find((row) => row.id === tool.id),
+        ]) {
+          expect(observed?.status).toBe(scenario === 'approved' ? 'succeeded' : 'failed');
+          expect(observed?.authorization?.dispatched).toBe(scenario === 'approved');
+          expect(observed?.authorization?.human).toBeDefined();
+          expect(observed?.authorization?.check).toBeUndefined();
+          expect(observed?.authorization?.policy).toBeUndefined();
+        }
       const logs = await client.listSessionLogs('s', { afterCursor: '0' });
       expect(
         await browser.listSessionLogs('s', { afterCursor: '0', upperCursor: logs.upperCursor }),
       ).toEqual(logs);
-      const event = logs.entries.find(
-        (e) => e.type === 'authorization.policy' && e.objectId === actual.id,
-      )!;
-      expect(event).toMatchObject({
-        category: 'execution',
-        recordedStatus: 'planned',
-        modelExecutionId: null,
-        details: {
-          executionId: actual.id,
-          policy: {
-            targetExecutionId: actual.id,
-            reason: scenario,
-            policyEvidenceId: actual.authorization!.policy!.evidenceId,
-            source: { kind: 'check', id: actual.authorization!.policy!.checkExecutionId },
-            requestedScope: null,
-            effectiveScope: null,
-          },
-        },
-      });
-      expect(await store.getMetadata()).toEqual(metadata);
-      expect(JSON.stringify(event)).not.toContain('Exact harmless fixture operation.');
+      expect(logs.entries.some((row) => row.type === 'authorization.policy')).toBe(false);
+      expect(await store.getMetadata()).toEqual(before);
     } finally {
       browser.disposeNetwork();
       gateway.close();

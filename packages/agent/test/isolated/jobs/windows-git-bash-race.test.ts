@@ -210,9 +210,17 @@ for (const target of ['/usr/bin/bash.exe', '/usr/bin/msys-2.0.dll', '/manifest.j
       expect(readFileSync(join(runtime, 'usr/bin/bash.exe'), 'utf8')).toBe('bash');
       expect(existsSync(join(runtime, 'full'))).toBe(false);
       expect(readFileSync(join(root, 'git/usr/bin/bash.exe'), 'utf8')).toBe('bash');
-      expect(JSON.parse(readFileSync(join(runtime, 'manifest.json'), 'utf8')).files).toHaveLength(
-        6,
-      );
+      const manifest = JSON.parse(readFileSync(join(runtime, 'manifest.json'), 'utf8'));
+      expect(manifest.files.map((file: { name: string }) => file.name).sort()).toEqual([
+        'mingw64/bin/git.exe',
+        'mingw64/bin/unused.dll',
+        'mingw64/libexec/git-core/git-remote-http.exe',
+        'usr/bin/bash.exe',
+        'usr/bin/ktipc.dll',
+        'usr/bin/ls.exe',
+        'usr/bin/msys-2.0.dll',
+        'usr/bin/unused.dll',
+      ]);
     } finally {
       owner.child.kill();
       waiter?.child.kill();

@@ -440,7 +440,7 @@ async function seedJob({
         results === 0
           ? {
               name: 'exec_command',
-              input: { cmd: `/bin/sh '${script}'`, wait_ms: 0 },
+              input: { cmd: `/bin/sh '${script}'`, background: true },
             }
           : !succeeded
             ? { name: 'poll_command', input: { session_id: sessionId, wait_ms: 10000 } }

@@ -132,13 +132,14 @@ export interface JobHandle {
  * recording running. An absent handle certifies no external dispatch occurred. */
 export class JobStartError extends Error {
   readonly handle: JobHandle | undefined;
-  constructor(handle: JobHandle | undefined, code = 'job_start_failed') {
-    super(/^[a-z][a-z0-9_]{1,80}$/.test(code) ? code : 'job_start_failed');
+  constructor(handle: JobHandle | undefined, code = 'job_start_failed', options?: ErrorOptions) {
+    super(/^[a-z][a-z0-9_]{1,80}$/.test(code) ? code : 'job_start_failed', options);
     this.name = 'JobStartError';
     this.handle = handle;
   }
 }
 export interface JobContext {
+  readonly rootWorkCommandId?: string;
   /** Scoped write-only result publication for opted-in adapters. */
   readonly resultArtifacts?: Pick<ArtifactWriter, 'publish'>;
   readonly sessionId: string;
@@ -151,7 +152,7 @@ export interface JobContext {
     /** Accepted evidence reviewed the prepared risk material; never set for timeout continuation. */
     readonly materialReviewed?: true;
     /** The Store accepted this Job's own human interaction or material review for dispatch. */
-    readonly directApproval?: 'human' | 'model';
+    readonly directApproval?: 'human';
     readonly acceptedGrant?: { readonly contractId: string; readonly scope: Json } | null;
     readonly snapshot?: { namespace: string; version: string; data: Json };
   };
@@ -463,10 +464,15 @@ export interface Operations {
       limit?: number;
     },
   ): Promise<ExecutionOutputPage>;
-  /** Observe persisted output from an exact operation without taking ownership of the Job. */
+  /** Observe persisted output without taking ownership. Only builtin Shell reads may omit the timeout. */
   waitForOutput?(
     ref: OperationRef,
-    options: { afterSeq: string; limit: number; timeoutMs: number },
+    options: {
+      afterSeq: string;
+      limit: number;
+      timeoutMs?: number;
+      listening?: () => Promise<boolean>;
+    },
   ): Promise<{ execution: PublicExecution; page: ExecutionOutputPage }>;
   waitAny(
     refs: readonly OperationRef[],
@@ -578,6 +584,7 @@ export function defineExtension<T extends Extension>(extension: T): T {
   return extension;
 }
 export interface AuthorizationRequest {
+  readonly rootWorkCommandId?: string;
   kind: 'model' | 'tool' | 'job';
   sessionId: string;
   runId: string | null;
@@ -588,6 +595,7 @@ export interface AuthorizationRequest {
   signal: AbortSignal;
 }
 export interface PermissionDecision {
+  shellRisk?: import('../permissions/shell-risk-types').ShellRisk;
   /** Worktree-only integrity of trusted policy composition; never itself an authorization. */
   worktreeDecisionSeal?: import('../permissions/worktree-authorization').WorktreeDecisionSeal;
   /** Optional trusted non-secret explanation. Not an authority or permission mode in Core. */
@@ -624,6 +632,11 @@ export interface PermissionDecision {
   };
 }
 export interface Permissions {
+  readonly shellReviewer?: {
+    model: import('@kite-ai/ai').ModelAdapter;
+    modelId: string;
+    binding: string;
+  };
   /** Host opt-in: unchallenged Shell reads can commit immediately against the Store's control revisions. */
   readonly immediateShellReads?: true;
   /** Trusted owner policy; model/configuration data cannot select this scheduling contract. */

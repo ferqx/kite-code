@@ -1,3 +1,31 @@
+#[cfg(windows)]
+mod console;
+#[cfg(target_os = "macos")]
+mod build_output;
+mod preview;
+mod sandbox;
+
+#[napi]
+pub fn process_profile(groups:Vec<Vec<String>>,fork:bool,full:bool,network:String,port:u32,source:Option<String>)->napi::Result<String>{
+    kite_process_policy::seatbelt::compile(&groups,fork,full,&network,port,source.as_deref()).map_err(fail)
+}
+#[napi]
+pub fn process_directory_filters(roots:Vec<String>)->napi::Result<String>{
+    kite_process_policy::directory_filters(&roots).map_err(fail)
+}
+#[napi]
+pub fn process_loopback(address:String,port:u32)->napi::Result<u32>{
+    kite_process_policy::loopback_endpoint(&address,port).map(u32::from).map_err(fail)
+}
+#[napi]
+pub fn process_tunnel_host(authority:String)->napi::Result<String>{
+    kite_process_policy::tunnel_host(&authority).map_err(fail)
+}
+#[napi]
+pub fn process_proxy_rule(port:u32)->napi::Result<String>{
+    kite_process_policy::proxy_rule(port).map_err(fail)
+}
+
 use napi::{
     Error, Result, Status,
     bindgen_prelude::{Buffer, Uint8Array},
@@ -65,6 +93,22 @@ pub struct DirectoryEntry {
     pub kind: String,
 }
 
+#[napi(object)]
+pub struct ProjectDirectory {
+    pub stamp: String,
+    pub entries: Option<Vec<DirectoryEntry>>,
+}
+
+#[napi(object)]
+pub struct ProjectLeaf {
+    pub stamp: String,
+    pub length: u32,
+    pub reused: bool,
+    pub bytes: Buffer,
+    pub device: String,
+    pub inode: String,
+}
+
 /// Live resources belong to this object; no native handle or fd crosses Node-API.
 #[napi]
 pub struct NativeFiles {
@@ -104,6 +148,49 @@ impl NativeFiles {
         strict: bool,
     ) -> Result<u32> {
         self.owner.open_at(parent, name, kind, strict)
+    }
+    // A hit only skips enumeration. Every leaf must still be opened and
+    // checked against the current owner, policy, identity and content stamp.
+    #[napi]
+    pub fn project_directory(&mut self, parent: u32, expected: String) -> Result<ProjectDirectory> {
+        let stamp = |owner: &mut Owner| -> Result<String> {
+            owner.verify_root()?;
+            owner.verify_owner(parent)?;
+            let s = owner.stat(parent)?;
+            if s.kind != "directory" {
+                return Err(fail("file_changed"));
+            }
+            Ok(format!("{}:{}:{}:{}:{}:{}", s.dev, s.ino, s.size, s.nlink, s.mtime_ns, s.ctime_ns))
+        };
+        let before = stamp(&mut self.owner)?;
+        let entries = if before == expected {
+            None
+        } else {
+            Some(self.owner.list_at(parent, Some(30000))?)
+        };
+        if before != stamp(&mut self.owner)? {
+            return Err(fail("file_changed"));
+        }
+        Ok(ProjectDirectory { stamp: before, entries })
+    }
+    #[napi]
+    pub fn read_project_siblings(
+        &mut self,
+        directories: Vec<u32>,
+        names: Vec<String>,
+        remaining: u32,
+        stamps: Option<Vec<String>>,
+    ) -> Result<Vec<ProjectLeaf>> {
+        #[cfg(windows)]
+        {
+            self.owner
+                .read_project_siblings(&directories, &names, remaining as usize, stamps.as_deref())
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (directories, names, remaining, stamps);
+            Err(fail("file_platform_unsupported"))
+        }
     }
     #[napi]
     pub fn read(&mut self, id: u32, length: u32) -> Result<Buffer> {
@@ -279,4 +366,11 @@ mod directory_tests {
         files.close().unwrap();
         fs::remove_dir_all(root).unwrap();
     }
+}
+
+#[cfg(target_os = "macos")]
+#[napi]
+pub fn spawn_owned(executable: String, args: Vec<String>, cwd: String, env: Vec<String>, stdout: i32, stderr: i32) -> Result<i32> {
+    kite_process_sandbox::spawn_owned(&executable, &args, &cwd, &env, stdout, stderr)
+        .map_err(|reason| fail(&reason))
 }

@@ -46,7 +46,7 @@ def key(value):
  global buffer
  buffer=b'';os.write(master,value);pump()
 try:
- wait('New Run');key(b'New task: Follow after explicit recovery');wait('New task: Follow after explicit recovery');key(b'\\r');wait('approval [');wait('❯ 仅此次');key(b'\\r');wait('RECOVERED_ORIGINAL_DONE');key(b'\\x11');deadline=time.monotonic()+6
+ wait('新 Run');key(b'New task: Follow after explicit recovery');wait('New task: Follow after explicit recovery');key(b'\\r');wait('工具授权');wait('❯ 仅此次');key(b'\\r');wait('RECOVERED_ORIGINAL_DONE');key(b'\\x11');deadline=time.monotonic()+6
  while p.poll() is None and time.monotonic()<deadline:pump()
  p.wait(timeout=3);assert p.returncode==0;print('ORIGINAL_SESSION_HISTORY_PTY_OK')
 finally:
@@ -90,45 +90,26 @@ finally:
     ]);
     expect(f.rows('SELECT count(*) AS n FROM run')).toEqual([{ n: 2 }]);
     expect(f.rows("SELECT count(*) AS n FROM command WHERE kind='authorization.check'")).toEqual([
-      { n: 2 },
+      { n: 0 },
     ]);
     expect(f.rows('SELECT count(*) AS n FROM session WHERE parent_id IS NOT NULL')).toEqual([
       { n: 0 },
     ]);
-    expect(f.reviews).toHaveLength(2);
-    expect(f.reviews.map((review) => review.body.tools ?? [])).toEqual([[], []]);
-    expect(f.reviewProof().sort((a, b) => a.target.localeCompare(b.target))).toEqual(
-      f.reviews
-        .map((review) => ({
-          state: 'succeeded',
-          outcome: null,
-          decision: 'ask_user',
-          target: (review.input.target as { executionId: string }).executionId,
-        }))
-        .sort((a, b) => a.target.localeCompare(b.target)),
-    );
+    expect(f.reviews).toHaveLength(0);
+    expect(f.reviewProof()).toEqual([]);
     const originalTargets = f.rows(
       "SELECT e.id,e.session_id,e.run_id,e.origin_command_id,e.origin_store_id,e.intent_json,r.origin_command_id AS run_origin_command_id FROM execution e JOIN run r ON r.id=e.run_id WHERE e.kind='tool' AND e.adapter_id='files.write'",
     ) as { id: string; intent_json: string }[];
-    for (const [index, review] of f.reviews.entries()) {
-      const target = review.input.target as {
-        executionId: string;
-        sessionId: string;
-        runId: string;
-        input: unknown;
-      };
-      expect(target.sessionId).toBe('s');
-      const originals = originalTargets.filter((row) => row.id === target.executionId);
-      expect(originals).toHaveLength(1);
-      expect(originals[0]).toMatchObject({
-        session_id: target.sessionId,
-        run_id: target.runId,
-        origin_store_id: f.storeId,
-        origin_command_id: businessRuns[index]!.origin_command_id,
-        run_origin_command_id: businessRuns[index]!.origin_command_id,
-      });
-      expect(JSON.parse(String(originals[0]!.intent_json))).toEqual(target.input);
-    }
+    expect(originalTargets).toHaveLength(2);
+    for (const run of businessRuns)
+      expect(originalTargets).toContainEqual(
+        expect.objectContaining({
+          session_id: 's',
+          origin_store_id: f.storeId,
+          origin_command_id: run.origin_command_id,
+          run_origin_command_id: run.origin_command_id,
+        }),
+      );
     const rows = readFileSync(network, 'utf8')
       .trim()
       .split('\n')

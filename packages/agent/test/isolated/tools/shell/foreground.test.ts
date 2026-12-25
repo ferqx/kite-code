@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 import type { OperationRef, PublicExecution, ToolContext } from '@kite-ai/agent/extensions';
 import { createFixedModel, type ModelEvent } from '@kite-ai/ai';
 import { createRuntime } from '../../../../src';
+import { observeShell } from '../../../../src/execution-runtime/observation';
 import { createShellJob } from '../../../../src/jobs/shell';
 import { openSqliteStore } from '../../../../src/sqlite';
 import { AgentError } from '../../../../src/storage/types';
@@ -40,6 +41,34 @@ function execution(status: PublicExecution['status'] = 'cancelled'): PublicExecu
     },
   };
 }
+test('one observation spans an hour of timeouts and stops at the owning Run deadline', async () => {
+  let now = 0;
+  const clock = spyOn(Date, 'now').mockImplementation(() => now);
+  const waits: number[] = [];
+  const running = execution('running');
+  const signal = new AbortController().signal;
+  try {
+    const result = await observeShell(
+      async (refs, options) => {
+        expect(refs).toEqual([ref]);
+        const ms = options!.timeoutMs!;
+        waits.push(ms);
+        if (waits.length > 121) throw Error('wait exceeded deadline');
+        now += ms;
+        return { reason: 'timeout', executions: [running] };
+      },
+      ref,
+      signal,
+      undefined,
+      3_600_017,
+    );
+    expect(waits).toEqual([...Array(120).fill(30_000), 17]);
+    expect(result).toBe(running);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 function context(controller: AbortController, get: () => Promise<PublicExecution | null>) {
   let waits = 0,
     dispatches = 0;
@@ -300,16 +329,23 @@ for (const slow of [false, true])
             {
               type: 'tool_call',
               id: 'deadline-call',
-              name: 'shell_execute',
-              arguments: JSON.stringify({
-                command,
-                execution_timeout_ms: deadlineMs,
-              }),
+              name: 'exec_command',
+              arguments: JSON.stringify({ cmd: command }),
             },
             { ...finish, reason: 'tool_calls' },
           ],
           [finish],
         ]);
+        // Supply the deadline inside the trusted fixture. Models can only set an observation wait.
+        const shell = createShellExtension({
+          job: {
+            ...job,
+            async start(input, context) {
+              starts++;
+              return job.start(input, context);
+            },
+          },
+        });
         runtime = createRuntime({
           store,
           model,
@@ -326,15 +362,22 @@ for (const slow of [false, true])
             },
           },
           extensions: [
-            createShellExtension({
-              job: {
-                ...job,
-                async start(input, context) {
-                  starts++;
-                  return job.start(input, context);
-                },
-              },
-            }),
+            {
+              ...shell,
+              tools: shell.tools!.map((tool) =>
+                tool.id !== 'shell.execute'
+                  ? tool
+                  : {
+                      ...tool,
+                      execute(input, context) {
+                        return tool.execute(
+                          { ...(input as object), execution_timeout_ms: deadlineMs },
+                          context,
+                        );
+                      },
+                    },
+              ),
+            },
           ],
         });
         const expectedStoreId = (await store.getMetadata()).storeId;

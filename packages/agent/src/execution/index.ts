@@ -7,7 +7,6 @@ export type UnifiedExecution = Pick<
   | 'requirements'
   | 'requirementEvaluation'
   | 'requirementsChanged'
-  | 'authorizationCheck'
   | 'internalModel'
   | 'model'
   | 'tool'

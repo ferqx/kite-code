@@ -16,7 +16,10 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { measureNativeContracts } from './platform-native-evidence';
+import { runnerEvidence } from './platform-runner';
 
 type AcquireArtifactAccess = typeof import('@kite-ai/agent/artifact-access').acquireArtifactAccess;
 type VerifyTerminalRuntimeBundle =
@@ -76,24 +79,15 @@ export async function runUnifiedPlatformProbe(
     workflowSha: process.env.GITHUB_WORKFLOW_SHA ?? null,
     runId: process.env.GITHUB_RUN_ID ?? null,
     runAttempt: process.env.GITHUB_RUN_ATTEMPT ?? null,
+    ...runnerEvidence(),
   };
   const base = {
     version: 1,
-    effectfulQualified: false,
-    productionQualified: false,
     platform: process.platform,
     arch: process.arch,
     sourceScriptSha256,
     helperSourceSha256: sha(readFileSync(helperPath)),
     github,
-    missing:
-      process.platform === 'darwin'
-        ? ['cross_platform_confinement_not_qualified', 'native_resource_limits_not_qualified']
-        : [
-            'default_shell_not_delivered',
-            'cross_platform_confinement_not_qualified',
-            'native_fork_network_resource_limits_not_qualified',
-          ],
   };
   let root: string | undefined,
     inputLease: ReturnType<AcquireArtifactAccess> | undefined,
@@ -104,6 +98,9 @@ export async function runUnifiedPlatformProbe(
   let result: Record<string, unknown>;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
+    // Workflow expressions append POSIX separators to a native drive root.
+    // Preserve all components so noncanonical paths still fail admission.
+    if (process.platform === 'win32') candidatePath = candidatePath.replaceAll('/', '\\');
     inputLease = acquireArtifactAccess({ root: candidatePath, mode: 'shared' });
     candidate = verifyTerminalRuntimeBundle(candidatePath);
     if (
@@ -117,8 +114,9 @@ export async function runUnifiedPlatformProbe(
       relocated = join(workspace, 'candidate'),
       app = join(root, 'probe'),
       barrier = join(root, 'barrier');
-    for (const path of [workspace, relocated, app, barrier])
-      mkdirSync(path, { recursive: true, mode: 0o700 });
+    // chmod does not create a private Windows DACL. Set it before copying
+    // so the entire relocated tree inherits the same protection as staging.
+    for (const path of [workspace, relocated, app, barrier]) privateDirectory(path);
     for (const file of candidate.manifest.files) {
       const destination = join(relocated, file.path);
       mkdirSync(dirname(destination), { recursive: true, mode: 0o700 });
@@ -139,13 +137,26 @@ export async function runUnifiedPlatformProbe(
     const moved = verifyTerminalRuntimeBundle(relocated);
     if (moved.digest !== candidate.digest) throw Error('relocated_candidate_digest_mismatch');
     parentLease = acquireArtifactAccess({ root: relocated, mode: 'shared' });
-    symlinkSync(join(relocated, 'node_modules'), join(app, 'node_modules'));
+    const windows = process.platform === 'win32';
     const electron = moved.manifest.electronRuntime;
     const compiled = await Bun.build({
       entrypoints: [helperPath],
       target: electron ? 'node' : 'bun',
       packages: 'bundle',
-      external: ['@kite-ai/agent', '@kite-ai/service'],
+      plugins: [
+        {
+          name: 'relocated-candidate-packages',
+          setup(builder: import('bun').PluginBuilder) {
+            builder.onResolve({ filter: /^@kite-ai\/(?:agent|service)(?:\/|$)/u }, ({ path }) => {
+              const file = realpathSync(Bun.resolveSync(path, relocated));
+              const rel = relative(join(relocated, 'node_modules', '@kite-ai'), file);
+              if (isAbsolute(rel) || rel === '..' || rel.startsWith('..' + sep))
+                throw Error('platform_probe_package_outside_candidate');
+              return { path: pathToFileURL(file).href, external: true };
+            });
+          },
+        },
+      ],
       outdir: app,
       naming: 'probe.mjs',
     });
@@ -164,7 +175,19 @@ export async function runUnifiedPlatformProbe(
       {
         cwd: workspace,
         env: {
-          HOME: join(workspace, 'home'),
+          HOME: join(windows ? barrier : workspace, 'home'),
+          ...(windows
+            ? {
+                SystemRoot: process.env.SystemRoot,
+                SystemDrive: process.env.SystemDrive,
+                USERPROFILE: join(barrier, 'home'),
+                windir: process.env.SystemRoot,
+                PATHEXT: process.env.PATHEXT,
+                ComSpec: process.env.ComSpec,
+                TEMP: root,
+                TMP: root,
+              }
+            : {}),
           PATH: process.env.PATH ?? '',
           ...(electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
         },
@@ -176,11 +199,14 @@ export async function runUnifiedPlatformProbe(
     cleanup = 'unconfirmed';
     const output = new Response(spawned.stdout).text(),
       error = new Response(spawned.stderr).text();
-    timer = setTimeout(() => {
-      cleanup = 'unconfirmed';
-      child?.kill('SIGKILL');
-    }, 60000);
-    const deadline = Date.now() + 20000;
+    timer = setTimeout(
+      () => {
+        cleanup = 'unconfirmed';
+        child?.kill('SIGKILL');
+      },
+      windows ? 180000 : 60000,
+    );
+    const deadline = Date.now() + (windows ? 90000 : 20000);
     while (!existsSync(join(barrier, 'ready'))) {
       if (child.exitCode !== null || Date.now() > deadline)
         throw Error(`platform_probe_ready_failed:${await error}`);
@@ -263,6 +289,9 @@ export async function runUnifiedPlatformProbe(
   }
   return sealUnifiedPlatform({
     ...result,
+    ...(result.status === 'passed' && cleanup === 'confirmed'
+      ? { native: measureNativeContracts() }
+      : {}),
     cleanup,
     ...(cleanup === 'unconfirmed' ? { status: 'failed' } : {}),
   });
@@ -284,6 +313,8 @@ function writeReport(path: string, report: unknown) {
 }
 if (import.meta.main) {
   const args = parseUnifiedPlatformArgs(process.argv.slice(2));
+  if (process.platform === 'win32' && process.arch === 'x64')
+    (await import('./platform-build')).selectBuildOwner();
   const report = await runUnifiedPlatformProbe(args.candidate);
   writeReport(args.output, report);
   console.log(JSON.stringify(report));

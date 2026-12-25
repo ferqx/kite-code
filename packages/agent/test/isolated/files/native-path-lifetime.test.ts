@@ -1,15 +1,12 @@
 import { expect, mock, test } from 'bun:test';
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import {
+  createPrivateText,
+  privateDirectory,
+  removeTemporaryDirectory,
+  temporaryDirectory,
+} from '../../../../../tests/fixtures/test-filesystem';
 import { createNativeWorkspaceFileIo } from '../../../src/files-native-binding';
 
 const collectedCalls = new Set<string>();
@@ -43,12 +40,12 @@ mock.module('../../../src/files-native-binding', () => ({
 const { createWorkspaceFiles } = await import('../../../src/files');
 
 test('Node-API Files paths and owned buffers survive collection across actual read, publication and deletion', async () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-files-native-path-')));
+  const root = temporaryDirectory('kite-files-native-path-');
   const directory = '目录';
-  mkdirSync(join(root, directory));
+  privateDirectory(join(root, directory));
   const path = `${directory}/原像-${'a'.repeat(160)}`;
   const original = Buffer.from('\uFEFF完整原字节\r\n');
-  writeFileSync(join(root, path), original);
+  createPrivateText(join(root, path), original);
   const files = createWorkspaceFiles({ root });
   const maxBytes = 1024 * 1024;
   try {
@@ -85,7 +82,7 @@ test('Node-API Files paths and owned buffers survive collection across actual re
     ]);
   } finally {
     await files.close();
-    rmSync(root, { recursive: true, force: true });
+    removeTemporaryDirectory(root);
     mock.restore();
   }
 });

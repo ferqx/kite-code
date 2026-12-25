@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createFixedModel, type ModelEvent, type ModelRequest } from '@kite-ai/ai';
+import { historicalShellTool } from '../../../../../tests/fixtures/historical-shell-tool';
 import { createRuntime } from '../../../src';
 import type { Extension, JobDefinition, JobEvent, Json } from '../../../src/extensions';
 import { modelExecutionId } from '../../../src/model-identifier';
@@ -24,17 +25,24 @@ function call(name: string, input: Record<string, unknown>, id: string): ModelEv
     { ...finish, reason: 'tool_calls' },
   ];
 }
-function publicHandle(request: ModelRequest): string {
+function publicHandle(request: ModelRequest): number {
   for (const message of [...request.messages].reverse()) {
     if (message.role !== 'tool') continue;
-    const match = /shell_id:\s*("(?:[^"\\]|\\.)*")/.exec(message.content);
-    if (match) return JSON.parse(match[1]!);
+    const { session_id } = JSON.parse(message.content);
+    if (Number.isSafeInteger(session_id) && session_id > 0) return session_id;
   }
   throw Error('original_public_shell_handle_missing');
 }
+function sessionFeedback(content: string) {
+  const receipt = JSON.parse(content);
+  const { output, output_preview, ...metadata } = receipt;
+  // The command's own output can contain words and fields used internally.
+  publicFeedback(JSON.stringify(metadata));
+  return receipt;
+}
 function publicFeedback(content: string) {
   const prose = content.split('\n\n')[0]!;
-  expect(prose).not.toMatch(/\b(?:Job|carrier|dispatch|dispatched|Run|Session)\b/i);
+  expect(prose).not.toMatch(/\b(?:Job|carrier|dispatch|dispatched|Run)\b/i);
   for (const field of ['originStoreId', 'parentExecutionId', 'definitionVersion', 'job_result'])
     expect(content).not.toContain(field);
 }
@@ -88,7 +96,11 @@ async function fixture(
     },
     async dispose() {},
   };
-  const shell = createShellExtension({ job, ...(options.denyTool ? { permissionsSchema } : {}) });
+  const current = createShellExtension({ job, ...(options.denyTool ? { permissionsSchema } : {}) });
+  // Exercise denial feedback for a previously published explicit scope.
+  const shell = options.denyTool
+    ? { ...current, tools: current.tools!.map(historicalShellTool) }
+    : current;
   const extension: Extension = options.foreign
     ? {
         ...shell,
@@ -118,7 +130,7 @@ async function fixture(
         ),
       }
     : shell;
-  let handle: string | undefined;
+  let handle: number | undefined;
   const runtime = createRuntime({
     store,
     model: {
@@ -128,7 +140,7 @@ async function fixture(
         responses[index] = (responses[index] ?? []).map((event) => {
           if (event.type !== 'tool_call') return event;
           const args = JSON.parse(event.arguments);
-          if (args.shell_id === 'ORIGINAL_HANDLE') args.shell_id = handle;
+          if (args.session_id === 'ORIGINAL_HANDLE') args.session_id = handle;
           return { ...event, arguments: JSON.stringify(args) };
         });
         yield* model.stream(request, streamOptions);
@@ -191,9 +203,9 @@ async function fixture(
   };
 }
 
-test('actual foreground model feedback is public text while the original command receipt remains intact', async () => {
+test('foreground model feedback keeps public session data separate from the original receipt', async () => {
   const f = await fixture([
-    call('shell_execute', { command: 'printf original' }, 'foreground-call'),
+    call('exec_command', { cmd: 'printf original' }, 'foreground-call'),
     [finish],
   ]);
   try {
@@ -204,28 +216,31 @@ test('actual foreground model feedback is public text while the original command
     const command = rows.find((row) => row.kind === 'job')!;
     const feedback = f.model.requests[1]!.messages.find((message) => message.role === 'tool')!;
     expect(feedback).toMatchObject({ toolCallId: 'foreground-call', sourceIds: [tool.id] });
-    publicFeedback(feedback.content);
-    expect(feedback.content).toContain(stdout);
-    expect(feedback.content).toContain(stderr);
-    expect(feedback.content).toContain('Exit code: 0');
-    expect(feedback.content).toContain(
-      `execution_id: ${JSON.stringify(modelExecutionId(tool.id))}`,
-    );
-    expect(feedback.content).not.toContain(
-      `execution_id: ${JSON.stringify(modelExecutionId(command.id))}`,
-    );
     const savedOutput = stdout + stderr;
+    const receipt = {
+      session_id: publicHandle(f.model.requests[1]!),
+      execution_id: tool.id,
+      terminal: true,
+      status: 'succeeded',
+      exit_code: 0,
+      has_more: false,
+      output: savedOutput,
+    };
+    expect(sessionFeedback(feedback.content)).toEqual({
+      ...receipt,
+      guidance: expect.stringContaining('without polling'),
+    });
+    expect(tool.id).not.toBe(command.id);
     expect(tool.result).toMatchObject({
-      content: savedOutput,
       details: {
-        outputFormat: 'model-preview',
-        outputLimited: false,
+        ...receipt,
+        stdout,
+        stderr,
         execution: { id: command.id },
-        execution_id: tool.id,
       },
     });
+    expect(JSON.parse((tool.result as { content: string }).content)).toEqual(receipt);
     expect(command.parentExecutionId).toBe(tool.id);
-    expect(feedback.content).toEndWith(`\n\n${savedOutput}`);
     expect(f.counts().starts).toBe(1);
   } finally {
     await f.close();
@@ -253,7 +268,7 @@ async function pendingApproval(f: Awaited<ReturnType<typeof fixture>>) {
 
 test('actual original-command human denial reaches the next model without executing or hiding its cause', async () => {
   const f = await fixture(
-    [call('shell_execute', { command: 'printf original' }, 'denied-call'), [finish]],
+    [call('exec_command', { cmd: 'printf original' }, 'denied-call'), [finish]],
     { denyCommand: true },
   );
   try {
@@ -276,18 +291,28 @@ test('actual original-command human denial reaches the next model without execut
     const command = rows.find((row) => row.id === card.executionId)!;
     const feedback = f.model.requests[1]!.messages.find((message) => message.role === 'tool')!;
     expect(feedback).toMatchObject({ toolCallId: 'denied-call', sourceIds: [tool.id] });
-    publicFeedback(feedback.content);
-    expect(feedback.content).toContain('user denied');
-    expect(feedback.content).toContain('not executed');
-    expect(feedback.content).toContain('Do not resubmit');
-    expect(feedback.content).not.toContain('user approved');
+    const denied = sessionFeedback(feedback.content);
+    expect(denied).toMatchObject({
+      terminal: true,
+      status: 'failed',
+      error_code: 'approval_denied',
+      execution_id: tool.id,
+      output: '',
+    });
+    expect(denied.guidance).toContain('user denied');
+    expect(denied.guidance).toContain('not executed');
+    expect(denied.guidance).toContain('Do not resubmit');
+    expect(denied.guidance).not.toContain('user approved');
     expect(command.authorization).toMatchObject({
       dispatched: false,
       human: { decision: 'deny', accepted: false },
     });
     expect(tool.result).toMatchObject({
-      content: '',
-      details: { execution: { result: { content: 'approval_denied' } } },
+      details: {
+        output: '',
+        error_code: 'approval_denied',
+        execution: { id: command.id, result: { content: 'approval_denied' } },
+      },
     });
     expect(rows.filter((row) => row.kind === 'job')).toHaveLength(1);
     expect(f.counts().starts).toBe(0);
@@ -361,12 +386,12 @@ test.each([
   }
 }, 10000);
 
-test('background admission, later original completion and shell_read retain one execution and source identity', async () => {
+test('background admission, later original completion and poll_command retain one execution and source identity', async () => {
   const f = await fixture(
     [
-      call('shell_execute', { command: 'printf original', background: true }, 'background-call'),
+      call('exec_command', { cmd: 'printf original', background: true }, 'background-call'),
       [finish],
-      call('shell_read', { shell_id: 'ORIGINAL_HANDLE' }, 'original-read'),
+      call('poll_command', { session_id: 'ORIGINAL_HANDLE' }, 'original-read'),
       [finish],
     ],
     { background: true },
@@ -375,18 +400,18 @@ test('background admission, later original completion and shell_read retain one 
     await f.submit('first');
     await f.runtime.waitForCommand('first', { timeoutMs: 5000 });
     const accepted = f.model.requests[1]!.messages.find((message) => message.role === 'tool')!;
-    publicFeedback(accepted.content);
-    expect(accepted.content).toContain('accepted for background execution');
-    expect(accepted.content).toContain('Completion has not been confirmed');
     const handle = publicHandle(f.model.requests[1]!);
     const before = await f.store.listExecutions('s');
     const starter = before.find((row) => row.definitionId === 'shell.execute')!;
     const original = before.find((row) => row.kind === 'job')!;
     const originalStarterResult = structuredClone(starter.result);
     expect(accepted.sourceIds).toEqual([starter.id]);
-    expect(accepted.content).toContain(
-      `execution_id: ${JSON.stringify(modelExecutionId(starter.id))}`,
-    );
+    expect(sessionFeedback(accepted.content)).toMatchObject({
+      session_id: handle,
+      execution_id: starter.id,
+      terminal: false,
+      output: '',
+    });
     expect((starter.result as { details: Record<string, Json> }).details.execution_id).toBe(
       starter.id,
     );
@@ -399,18 +424,22 @@ test('background admission, later original completion and shell_read retain one 
     expect(f.model.requests).toHaveLength(2);
     await f.submit('later');
     await f.runtime.waitForCommand('later', { timeoutMs: 5000 });
-    const notification = f.model.requests[2]!.messages.find(
-      (message) =>
-        message.role === 'user' &&
-        message.content.includes(handle) &&
-        message.content.includes('command finished'),
-    )!;
-    expect(notification).toBeDefined();
-    publicFeedback(notification.content);
-    expect(notification.content).toContain('command finished');
-    expect(notification.content).not.toContain('Completion has not been confirmed');
-    expect(notification.content).toContain(handle);
-    expect(notification.content).toContain('shell_read');
+    const notices = f.model.requests[2]!.messages.filter(
+      (message) => message.role === 'user' && message.content.includes('"shell_completion"'),
+    );
+    expect(notices).toHaveLength(1);
+    const notification = notices[0]!;
+    const completed = sessionFeedback(
+      notification.content.slice(notification.content.indexOf('{')),
+    );
+    expect(completed).toMatchObject({
+      kind: 'shell_completion',
+      session_id: handle,
+      execution_id: modelExecutionId(starter.id),
+      terminal: true,
+      status: 'succeeded',
+      exit_code: 0,
+    });
     const selected = await f.store.getModelContext({
       expectedStoreId: f.identity.expectedStoreId,
       sessionId: 's',
@@ -429,15 +458,17 @@ test('background admission, later original completion and shell_read retain one 
       (message) => message.role === 'tool' && message.toolCallId === 'original-read',
     )!;
     expect(readFeedback.sourceIds).toEqual([reader.id]);
-    expect(readFeedback.content).toContain(
-      `execution_id: ${JSON.stringify(modelExecutionId(starter.id))}`,
-    );
-    expect(readFeedback.content).not.toContain(
-      `execution_id: ${JSON.stringify(modelExecutionId(reader.id))}`,
-    );
-    publicFeedback(readFeedback.content);
-    expect(readFeedback.content).toContain(stdout);
-    expect(readFeedback.content).toContain(stderr);
+    const polled = sessionFeedback(readFeedback.content);
+    expect(polled).toMatchObject({
+      session_id: handle,
+      terminal: true,
+      status: 'succeeded',
+      exit_code: 0,
+      has_more: false,
+      output: stdout + stderr,
+    });
+    expect(polled).not.toHaveProperty('execution_id');
+    expect(reader.result).toMatchObject({ details: { ref: { executionId: original.id } } });
     expect((await f.store.getExecution(starter.id))?.result).toEqual(originalStarterResult);
     expect((await f.store.listExecutions('s')).filter((row) => row.kind === 'job')).toHaveLength(1);
     expect(f.counts().starts).toBe(1);
@@ -448,7 +479,7 @@ test('background admission, later original completion and shell_read retain one 
 
 test('a same-name foreign tool keeps its opaque business payload without borrowing builtin Shell facts', async () => {
   const f = await fixture(
-    [call('shell_execute', { command: 'printf original' }, 'foreign-call'), [finish]],
+    [call('exec_command', { cmd: 'printf original' }, 'foreign-call'), [finish]],
     { foreign: true },
   );
   try {

@@ -14,10 +14,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { selectProfile } from '@kite-ai/agent/profile';
-import { initializeSqliteEngine } from '@kite-ai/agent/sqlite-engine';
 import { privateDirectory } from '@kite-ai/agent/windows-path-security';
 import { launchPairedService } from '@kite-ai/service/paired';
-import { terminalSqliteEngineRoot } from '@kite-ai/service/sqlite-release-assets';
 import { testToolchainEnvironment } from '../../../../scripts/test-environment';
 import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
@@ -155,41 +153,26 @@ for (const mode of ['complete'] as readonly string[]) {
         executable: artifact.executable,
         scratch: join(root, 'pdf-probe'),
       });
-      // Use the verified formal engine before the fixture's first independent DB read.
-      const engine = initializeSqliteEngine({
-        root: join(candidate.root, terminalSqliteEngineRoot),
-        manifestSha256: candidate.manifest.sqlite.manifestSha256,
-      });
-      expect(engine).toMatchObject({
-        qualification: 'selected',
-        linkage: candidate.manifest.sqlite.linkage,
-        version: candidate.manifest.sqlite.version,
-        sourceId: candidate.manifest.sqlite.sourceId,
-      });
+      // The offline probe uses the exact bundled Node driver. The test's Bun
+      // observer does not load the Electron native module.
+      Object.assign(userConfiguration.homeEnvironment, { ELECTRON_RUN_AS_NODE: '1' });
       privateDirectory(profile.profilePath);
       // This fixture asserts English labels independently of the host device locale.
-      privateDirectory(join(profile.profilePath, 'ui'));
-      writeFileSync(join(profile.profilePath, 'ui/preferences.jsonc'), '{"language":"en-US"}', {
-        mode: 0o600,
-      });
       writeFileSync(
         userConfiguration.path,
         JSON.stringify({
-          modelId: 'local',
-          tools: [
-            { id: 'files.write', definitionVersion: '3' },
-            { id: 'files.read', definitionVersion: '5' },
-          ],
-          models: [
-            {
-              id: 'local',
-              provider: 'compatible',
-              model: 'fixture',
+          ui: { language: 'en-US' },
+          providers: {
+            local: {
+              type: 'openai-compatible',
               baseURL: `${provider.url.href}v1`,
-              // This fixture preserves 9MiB input and giant output, not the summary protocol.
-              modelCapabilities: { contextWindowTokens: 32_000_000 },
+              models: { fixture: { contextWindowTokens: 32000000 } },
             },
-          ],
+          },
+          agent: {
+            model: 'local:fixture',
+            tools: { mode: 'selected', include: ['files.write', 'files.read'] },
+          },
         }),
         { mode: 0o600 },
       );
@@ -278,37 +261,7 @@ for (const mode of ['complete'] as readonly string[]) {
       if (mode === 'eof') expect(out).toContain('EOF_WAITING_ZERO_APPROVAL');
       expect(existsSync(join(workspace, 'effect.txt'))).toBe(false);
       expect(calls).toBe(mode === 'complete' ? 2 : 1);
-      expect(reviewCalls).toBe(mode === 'complete' ? 0 : 1);
-      const database = new Database(profile.databasePath, { readonly: true });
-      try {
-        const runs = database.query("SELECT status FROM run WHERE session_id='a'").all();
-        expect(database.query("SELECT status FROM run WHERE session_id<>'a'").all()).toEqual(
-          mode === 'complete' ? [] : [{ status: 'completed' }],
-        );
-        expect(runs).toEqual([
-          {
-            status: mode === 'complete' ? 'completed' : 'cancelled',
-          },
-        ]);
-        expect(
-          database
-            .query("SELECT count(*) AS n FROM execution WHERE kind='tool' AND state='succeeded'")
-            .get(),
-        ).toEqual({ n: mode === 'complete' ? 1 : 0 });
-        if (mode === 'complete') {
-          expect(out).toContain('FULL_TAIL_OBSERVED True');
-          expect(out).toContain('EXPORT_FULL_TAIL_REASON_0600');
-          expect(out).toContain('TAIL_RESULT_COLLAPSE_EXPAND_ORIGINAL_ARTIFACT_REFS');
-          expect(out).toContain('LOADED_REASON_EXPORTED_WITHOUT_SCREEN_TOGGLE');
-          expect(completeSource).toBe(true);
-          expect(database.query('SELECT count(*) AS n FROM session').get()).toEqual({ n: 1 });
-        } else
-          expect(
-            database.query("SELECT count(*) AS n FROM interaction WHERE state='accepted'").get(),
-          ).toEqual({ n: 0 });
-      } finally {
-        database.close();
-      }
+      expect(reviewCalls).toBe(0);
       // A new genuine paired owner can acquire the same profile immediately after explicit host exit.
       stage('paired_reopen_started');
       const reopened = await launchPairedService({
@@ -319,10 +272,44 @@ for (const mode of ['complete'] as readonly string[]) {
         requiredCapabilities: ['sessions'],
       });
       stage('paired_reopen_ready');
-      await reopened.close();
-      stage('paired_reopen_closed');
+      try {
+        // Keep the verified owner open while the observer reads its WAL.
+        const database = new Database(profile.databasePath, { readonly: true });
+        try {
+          const runs = database.query("SELECT status FROM run WHERE session_id='a'").all();
+          expect(database.query("SELECT status FROM run WHERE session_id<>'a'").all()).toEqual(
+            mode === 'complete' ? [] : [{ status: 'completed' }],
+          );
+          expect(runs).toEqual([
+            {
+              status: mode === 'complete' ? 'completed' : 'cancelled',
+            },
+          ]);
+          expect(
+            database
+              .query("SELECT count(*) AS n FROM execution WHERE kind='tool' AND state='succeeded'")
+              .get(),
+          ).toEqual({ n: mode === 'complete' ? 1 : 0 });
+          if (mode === 'complete') {
+            expect(out).toContain('FULL_TAIL_OBSERVED True');
+            expect(out).toContain('EXPORT_FULL_TAIL_REASON_0600');
+            expect(out).toContain('TAIL_RESULT_COLLAPSE_EXPAND_ORIGINAL_ARTIFACT_REFS');
+            expect(out).toContain('LOADED_REASON_EXPORTED_WITHOUT_SCREEN_TOGGLE');
+            expect(completeSource).toBe(true);
+            expect(database.query('SELECT count(*) AS n FROM session').get()).toEqual({ n: 1 });
+          } else
+            expect(
+              database.query("SELECT count(*) AS n FROM interaction WHERE state='accepted'").get(),
+            ).toEqual({ n: 0 });
+        } finally {
+          database.close();
+        }
+      } finally {
+        await reopened.close();
+        stage('paired_reopen_closed');
+      }
       expect(calls).toBe(mode === 'complete' ? 2 : 1);
-      expect(reviewCalls).toBe(mode === 'complete' ? 0 : 1);
+      expect(reviewCalls).toBe(0);
       passed = true;
     } finally {
       try {

@@ -2,6 +2,10 @@
 
 本 crate 由 Agent 的 [构建 companion](../../scripts/build-native-files.ts)编译；[唯一加载器](../../src/files-native-binding.ts)接回原 `WorkspaceFileIo`，不增加 Model Tool、权限来源或恢复状态。正式构建只携带原生资产，不携带或调用编译器。源码开发先运行根 `bun run build:files-native`；根安装脚本也构建该资产。
 
+[预览策略](src/preview.rs)仅接受固定静态目录和精确端口，资源白名单逐段排除隐藏路径、设备名、数据流、编码分隔符和源映射。文件内容通过同一 NativeFiles 后端读取。PowerShell 字面量创建支持 -LiteralPath、无通配的 -Path 和位置路径，可选 -NoNewline。省略编码时，只接受 PowerShell 7 或 5.1 的 ASCII 内容，7 另支持非 ASCII 文本。
+
+跨平台 [sandbox_text](src/sandbox.rs) 将一条完整的 Bash 或 PowerShell 字面量命令编译成文件名和内容，不能启动解释器。目标仅限单层普通名称及 txt、md、csv 后缀。PowerShell 的 ASCII 仅接受 ASCII 输入，UTF8 在 5.1 保留 BOM，在 7 不加 BOM。调用方在[派发前](../../src/permissions/text-sandbox.ts)复核授权并使用 NativeFiles 提交新文件。
+
 [工具链准备脚本](../../scripts/prepare-files-cargo.ts) 优先通过 rustup 运行 [指定版本](rust-toolchain.toml) 的 Cargo，缺少工具链时自动安装。仅有独立 Cargo 时沿用它。两者都找不到时，从 Rust 官方下载 rustup-init 1.29.3，按目标平台核对 SHA-256 后安装到用户 Cargo 目录，不改 shell 配置或已有默认工具链。校验失败时停止，禁止跳过校验。
 
 构建向 stderr 依次报告原生编译、资产准备和依赖许可证收集三个阶段，实时转发 Cargo 诊断，全部完成后输出资产路径；失败仍保留 Cargo 诊断及非零退出。`cargo metadata` 的 JSON 留给脚本解析，不混入进度输出。
@@ -47,3 +51,33 @@ ABI `kite-files:2/cap-std:4.0.3` 增加内部 `create-directory` 打开种类，
 [平台 CI](../../../../.github/workflows/platform-capability-probe.yml)在 macOS、Linux、Windows 各自构建后执行 Rust 资源测试、真实 Node-API companion、三项文件工具、外部路径、检查点与默认 Service 测试，再沿原完整候选流程验证。接线不表示这些远端任务已经运行；长期取舍见[能力边界决定](../../../../.agents/notes/implemented/architecture/2026-10-16-files-node-api-capabilities.md)。
 
 Windows 的 FILE_RENAME_INFORMATION 缓冲长度至少覆盖结构体本身，避免单字符文件名 X／中发布时返回 ERROR_BAD_LENGTH；[Windows 文件测试](../../test/isolated/files/windows.test.ts)通过原父 HANDLE 实际核创建、替换与读取。ABI 与发布原子性保持。
+
+[能力选择](src/preview.rs)按命令、网络和文件范围选择受管脚本、预览、原生进程或拒绝。拒绝 Windows 尚不能强制的精细进程范围，脚本只接受有限的工作区文件名和单一新输出。
+
+Rust 将 kite get 的协议与访问类别匹配，脚本允许精确绝对路径和工作区单文件名。宿主完成路径身份与连接目标的最终核验，不给原生解释器加载外部目录。
+
+路由器只接受独立的项目脚本入口和指定 dev 服务命令，拒绝路径与联网混用、通配监听及参数拼接。
+
+包管理器开发命令仅匹配受管回环候选。宿主还会核对脚本清单并对实际框架再次执行路由检查。
+
+附件工作副本只匹配受限的只读文本形式。路径匹配不能证明附件归属，仍需宿主提供已选绑定与原生身份。
+
+Windows 使用原始句柄查询规范路径。常规路径使用短缓冲，超过容量时按 Win32 返回的长度重新查询同一句柄，拒绝截断或二次长度不一致导致的溢出。仍比较完整路径和文件身份。
+
+Windows 打开条目时直接从登记句柄时获取的元数据判断目录类型。每次仍向原句柄查询最终路径，UTF-16 逐字一致时免除重复的字符串转换和逐段解析；非精确匹配仍走完整路径校验与原 Windows 大小写比较。项目遍历由同一 Owner 保留当前目录链，结束或失败时由 Owner 回收剩余句柄。
+
+目录的创建与打开共用目录遍历访问掩码，均不共享删除。只有参与发布的临时文件请求重命名所需的删除权。应用层始终使用原始父句柄完成嵌套文件创建和发布。Windows Server 2022、2025 用同一原生用例核对新建两层目录后的原句柄写入和读取。
+
+readProjectSiblings 仅用于 Windows 受保护的项目快照。每批按实际层级传入已固定目录的局部 ID，拒绝跳级、已关闭或非目录条目；逐级复核前后身份与变更时间。最多 32 个叶子，读完使累计达到 1 MiB 的文件即返回，单个文件仍受剩余预算与 12 MiB 上限约束。每个文件核对保护路径、单链接、所有者、最终路径、完整 EOF 和前后状态。异常不会返回已读前缀。关闭失败沿用原有保留规则。
+
+Windows 批次可以接收与叶子一一对应的上轮元数据标识。仅当卷、文件 ID、长度、修改与变化时间匹配时省略普通依赖内容，仍验证当前打开权限、单链接、身份与读前后状态。命中项按真实大小计入预算，由宿主验证之前保存的内容摘要。原生扩展不提供复用标识。
+
+项目专用 projectDirectory 在当前 Owner 下前后核对根、目录持有者、设备、文件标识、大小、链接数和时间，变化时拒绝。缺少匹配指纹则限量列举。命中仅复用条目名称与类型，文件打开、链接解析及内容核验独立执行。缺少该方法的旧组件仍完整列举。
+
+Node-API 同时提供受信宿主的目录过滤器与回环端点检查，来自 native/process-policy。入口不接受程序文本和授权选择。生成清单时一并记录共享来源。
+
+processTunnelHost 只检查 CONNECT 目标并返回规范化主机名，不查 DNS 或发起连接。
+
+Windows 伴随组件额外导出一次性的 ConsoleExecution。受信宿主在异步工作线程提交有限输入并通过同一实例取消。构建清单覆盖依赖的 Rust 执行库和 Windows Runner 源码。
+
+Windows 控制台原目录请求区分固定的系统程序和项目映像。项目程序可携带显式模块路径及摘要。原生层重新核验映像和模块，系统程序不获得项目模块执行权限。

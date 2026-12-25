@@ -350,3 +350,14 @@ test('development session/context commands accept only finite generated JSON and
   ])
     expect(() => parseCLIArguments(argv)).toThrow();
 });
+
+test('installed terminal accepts only fixed sandbox operations without task or server arguments', () => {
+  for (const action of ['enable', 'status', 'remove'] as const) {
+    expect(parseCLIArguments(['sandbox', action])).toEqual({ kind: 'sandbox', action });
+    rejected(['sandbox', action, '--server', 'remote']);
+    rejected(['sandbox', action, '--full']);
+    rejected(['sandbox', action, 'extra']);
+  }
+  rejected(['sandbox', 'setup'], 'retired_command');
+  rejected(['sandbox', '--guard-create']);
+});

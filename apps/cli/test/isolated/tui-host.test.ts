@@ -126,28 +126,21 @@ for (const mode of ['complete', 'direct', 'cancel', 'eof'] as const) {
     try {
       privateDirectory(profile.profilePath);
       // This fixture asserts English labels independently of the host device locale.
-      privateDirectory(join(profile.profilePath, 'ui'));
-      writeFileSync(join(profile.profilePath, 'ui/preferences.jsonc'), '{"language":"en-US"}', {
-        mode: 0o600,
-      });
       writeFileSync(
         userConfiguration.path,
         JSON.stringify({
-          modelId: 'local',
-          tools: [
-            { id: 'files.write', definitionVersion: '3' },
-            { id: 'files.read', definitionVersion: '5' },
-          ],
-          models: [
-            {
-              id: 'local',
-              provider: 'compatible',
-              model: 'fixture',
+          ui: { language: 'en-US' },
+          providers: {
+            local: {
+              type: 'openai-compatible',
               baseURL: `${provider.url.href}v1`,
-              // This transport fixture consumes the complete nine-MiB source without a summary round.
-              modelCapabilities: { contextWindowTokens: 16000000 },
+              models: { fixture: { contextWindowTokens: 16000000 } },
             },
-          ],
+          },
+          agent: {
+            model: 'local:fixture',
+            tools: { mode: 'selected', include: ['files.write', 'files.read'] },
+          },
         }),
         { mode: 0o600 },
       );
@@ -234,38 +227,14 @@ for (const mode of ['complete', 'direct', 'cancel', 'eof'] as const) {
       expect(existsSync(effectPath)).toBe(mode === 'direct');
       if (mode === 'direct') expect(readFileSync(effectPath, 'utf8')).toBe('owned effect');
       expect(calls).toBe(shouldComplete ? 2 : 1);
-      expect(reviewCalls).toBe(shouldComplete ? 0 : 1);
+      expect(reviewCalls).toBe(0);
       const database = new Database(profile.databasePath, { readonly: true });
       try {
         const runs = database.query("SELECT status FROM run WHERE session_id='a'").all();
         expect(database.query("SELECT status FROM run WHERE session_id<>'a'").all()).toEqual([]);
-        // Auto checks now persist one runless Model in the original Session,
-        // bound to the actual write target; they create no synthetic child Run.
         expect(
-          database
-            .query(
-              "SELECT c.status AS commandStatus,e.state,e.session_id AS sessionId,e.run_id AS runId,e.child_session_id AS childSessionId,t.session_id AS targetSessionId,t.adapter_id AS targetDefinition,json_extract(e.result_json,'$.content') AS content FROM command c JOIN execution e ON e.origin_command_id=c.id JOIN execution t ON t.id=e.parent_execution_id WHERE c.kind='authorization.check'",
-            )
-            .all(),
-        ).toEqual(
-          shouldComplete
-            ? []
-            : [
-                {
-                  commandStatus: 'applied',
-                  state: 'succeeded',
-                  sessionId: 'a',
-                  runId: null,
-                  childSessionId: null,
-                  targetSessionId: 'a',
-                  targetDefinition: 'files.write',
-                  content: JSON.stringify({
-                    decision: 'ask_user',
-                    reason: 'the external file write requires explicit fixture review',
-                  }),
-                },
-              ],
-        );
+          database.query("SELECT id FROM command WHERE kind='authorization.check'").all(),
+        ).toEqual([]);
         expect(runs).toEqual([
           {
             status: shouldComplete ? 'completed' : 'cancelled',
@@ -297,7 +266,7 @@ for (const mode of ['complete', 'direct', 'cancel', 'eof'] as const) {
       });
       await reopened.close();
       expect(calls).toBe(shouldComplete ? 2 : 1);
-      expect(reviewCalls).toBe(shouldComplete ? 0 : 1);
+      expect(reviewCalls).toBe(0);
       verified = true;
     } finally {
       if (driver && driver.exitCode === null) {

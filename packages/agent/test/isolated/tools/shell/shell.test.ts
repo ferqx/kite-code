@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { JobDefinition, Json, ToolContext } from '@kite-ai/agent/extensions';
+import type { JobDefinition, Json, OperationRef, ToolContext } from '@kite-ai/agent/extensions';
 import { createShellExtension } from '@kite-ai/agent/shell';
 import { AgentError } from '../../../../src/storage/types';
 
@@ -73,6 +73,11 @@ test('numeric Shell launch and poll use their own default waits and honor zero',
       async ensure() {
         return ref;
       },
+      async waitAny(refs: unknown[], options: { timeoutMs: number }) {
+        expect(refs).toEqual([ref]);
+        waits.push(options.timeoutMs);
+        return { reason: 'input', executions: [execution] };
+      },
       async wait(original: unknown, options: { timeoutMs: number }) {
         expect(original).toEqual(ref);
         waits.push(options.timeoutMs);
@@ -92,12 +97,14 @@ test('numeric Shell launch and poll use their own default waits and honor zero',
     details: { session_id: 1, terminal: false },
   });
   await poll.execute({ shellId: 1 }, context);
-  expect(waits).toEqual([10000, 1000]);
+  expect(waits).toEqual([30000, 30000]);
   expect(
     await execute.execute({ ...command, background: true, yield_time_ms: 0 }, context),
   ).toMatchObject({ details: { session_id: 2, terminal: false } });
   await poll.execute({ shellId: 2, yield_time_ms: 0 }, context);
-  expect(waits).toEqual([10000, 1000]);
+  expect(waits).toEqual([30000, 30000]);
+  await execute.execute({ ...command, background: true }, context);
+  expect(waits).toEqual([30000, 30000, 1000]);
 });
 
 for (const entry of [
@@ -516,4 +523,71 @@ test('trusted execute rejects conflicting legacy and new arguments before ensure
     });
     expect(result.content).toContain('No command was started');
   }
+});
+
+test('the unified execute wrapper preserves an unconfirmed cancellation reason and its actual Shell handle', async () => {
+  const job = definition();
+  let started = 0;
+  const extension = createShellExtension({
+    job: {
+      ...job,
+      async start(...args) {
+        started++;
+        return job.start(...args);
+      },
+    },
+  });
+  const controller = new AbortController();
+  let ensured = 0;
+  let original: OperationRef | undefined;
+  const context = {
+    executionId: 'original-persisted-tool',
+    signal: controller.signal,
+    records: {
+      async get() {
+        return null;
+      },
+      async write() {},
+    },
+    operations: {
+      async ensure(input: { key: string }) {
+        ensured++;
+        original = {
+          originStoreId: 'store',
+          sessionId: 's',
+          extensionId: 'builtin.shell',
+          commandId: 'original-operation',
+          executionId: 'original-job',
+          key: input.key,
+        };
+        return original;
+      },
+      async wait(ref: OperationRef) {
+        expect(ref).toEqual(original!);
+        controller.abort(Error('cancel_requested'));
+        throw controller.signal.reason;
+      },
+      async get(ref: OperationRef) {
+        expect(ref).toEqual(original!);
+        throw Error('stop_receipt_unavailable');
+      },
+      async cancel() {
+        throw Error('must_not_request_a_second_cancellation');
+      },
+    },
+  } as unknown as ToolContext;
+  const result = await extension
+    .tools!.find((tool) => tool.id === 'shell.execute')!
+    .execute({ command: 'original command' }, context);
+  expect(ensured).toBe(1);
+  expect(result.outcome).toBe('outcome_unknown');
+  expect(result.content).toContain('Stopping the command could not be confirmed');
+  expect(result.content).toContain(original!.key);
+  expect(result.details).toMatchObject({
+    code: 'shell_cancellation_unconfirmed',
+    ref: original!,
+    shell_id: original!.key,
+    cancellationObserved: false,
+  });
+  expect(started).toBe(0);
 });

@@ -95,6 +95,7 @@ test('GUI Shell authority requires direct approval of the right kind and graphic
         definitionVersion: '1',
         hardAllowed: true,
         macosGuiShell: true,
+        desktopApplication: 'd'.repeat(64),
         executionScope: { filesystem: 'full_access', network },
       },
     },
@@ -102,10 +103,16 @@ test('GUI Shell authority requires direct approval of the right kind and graphic
   const approve = (snapshot: Snapshot, directApproval: 'human' | 'model' = 'model') =>
     hostExecutionScope({
       ...context(snapshot),
-      dispatchAuthorization: { revision: 'accepted', snapshot, directApproval },
+      // Feed the retired discriminator through the untyped wire boundary.
+      dispatchAuthorization: {
+        revision: 'accepted',
+        snapshot,
+        directApproval: directApproval as 'human',
+      },
     });
   expect(() => verifyShell(graphical())).toThrow('macos_gui_shell_approval_required');
-  expect(() => approve(graphical(), 'human')).toThrow('macos_gui_shell_approval_required');
+  expect(() => approve(graphical(), 'model')).toThrow('macos_gui_shell_approval_required');
+  expect(approve(graphical(), 'human')).toMatchObject({ gui: true });
   const snapshot = graphical();
   expect(
     hostExecutionScope({
@@ -134,7 +141,7 @@ test('GUI Shell authority requires direct approval of the right kind and graphic
   expect(() => approve(malformed, 'human')).toThrow('shell_dispatch_scope_unavailable');
   capability.executionScope = { filesystem: ['workspace_write'], network: ['none'] };
   expect(() => approve(malformed, 'human')).toThrow('shell_dispatch_scope_unavailable');
-  expect(approve(intersection(graphical(), graphical()))).toEqual({
+  expect(approve(intersection(graphical(), graphical()), 'human')).toEqual({
     filesystem: 'full_access',
     network: 'internet',
     gui: true,
@@ -205,7 +212,7 @@ test('full-user Windows Bash cannot inherit historical or narrower Store authori
   }
 });
 
-test('GUI command approval must match the exact dispatch digest on every leaf', () => {
+test('retired Shell GUI grants cannot authorize a new process even with the original digest', () => {
   const snapshot: Snapshot = {
     namespace: 'builtin.permissions',
     version: '1',
@@ -236,7 +243,7 @@ test('GUI command approval must match the exact dispatch digest on every leaf', 
         },
       },
     });
-  expect(run('a'.repeat(64))).toMatchObject({ gui: true });
+  expect(() => run('a'.repeat(64))).toThrow('macos_gui_shell_approval_required');
   expect(() => run('b'.repeat(64))).toThrow('macos_gui_shell_approval_required');
   expect(() => run('a'.repeat(64), 'computer.execute')).toThrow(
     'macos_gui_shell_approval_required',

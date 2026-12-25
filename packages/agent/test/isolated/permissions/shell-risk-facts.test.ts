@@ -344,7 +344,7 @@ test('literal upload and deletion evidence is bounded, metadata only, and bound 
 });
 
 test.skipIf(process.platform !== 'darwin')(
-  'Shell API shares Tool/Job fingerprint and checks only genuinely reviewed Job entries before any launch',
+  'Shell rejects legacy reviewed jobs before launch and still validates unreviewed assets',
   async () => {
     const f = fixture();
     try {
@@ -399,11 +399,9 @@ test.skipIf(process.platform !== 'darwin')(
             },
           },
         );
-      await expect(start('job', true)).rejects.toThrow('shell_review_entry_changed');
-      // Start consumed the saved snapshot; neither a timeout nor a job without
-      // prepare gains this additional check. Original fixed-asset checks still run.
+      await expect(start('job', true)).rejects.toThrow('authorization_check_unavailable');
       await expect(start('timeout-job', false)).rejects.toThrow('shell_asset_changed');
-      await expect(start('unprepared', true)).rejects.toThrow('shell_asset_changed');
+      await expect(start('unprepared', true)).rejects.toThrow('authorization_check_unavailable');
     } finally {
       f.close();
     }

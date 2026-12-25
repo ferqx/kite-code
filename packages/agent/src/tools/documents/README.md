@@ -1,5 +1,9 @@
 # 内置办公资源和 PDF
 
+macOS 的 Auto 允许在受管 `$KITE_SCRATCH_DIR` 工作目录中离线生成。隔离启动限制工作区访问，保留运行时资源和必要临时目录。草稿不会自动成为交付物。
+
+发布时省略 workdir，单独运行 `"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" publish --input 'draft.pptx' --out '年度报告.pptx'`。仅[固定格式](../../permissions/document-delivery.ts)可使用此授权。源和目标都必须是单个可移植文件名，扩展名相同且属于 docx、xlsx、pptx、pdf。重新核对绑定后，宿主重新构造调用，只允许在工作区根创建指定目标。目标已存在时失败，仍需检查实际发布结果。
+
 ## 内置 Office Skills
 
 Kite 从 OfficeCLI 上游提交 `5fbf766` 改编三个办公技能。随包的 `docx`、`xlsx` 和 `pptx` 与 `pdf` 位于同一级，分别对应配置 ID `office.docx`、`office.xlsx`、`office.pptx` 和 `office.pdf`。OfficeCLI 技能标注修改，办公资源根目录收录上游 `LICENSE`、`NOTICE` 和 `THIRD-PARTY-NOTICES.txt`。 [OfficeCLI 上游技能](https://github.com/iOfficeAI/OfficeCLI/tree/5fbf766408a9d55f02dc94874e48634999c854c2/skills) · [PDF 上游](https://github.com/anthropics/skills/tree/1780c5e5a552fd4d1c9d6a7b0cab26b0c2bef064/skills/pdf)

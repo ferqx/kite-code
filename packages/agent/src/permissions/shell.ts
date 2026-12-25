@@ -1,24 +1,20 @@
-import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { lstat, realpath } from 'node:fs/promises';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { createShellExtension } from '@kite-ai/agent/shell';
+import { ExecutionRuntime } from '../execution-runtime';
 import {
-  createMacosHostShellJob,
-  createShellJob,
-  createWindowsShellJob,
-  type ShellOutputCollection,
-  type TrustedWorkerLaunch,
-} from '@kite-ai/agent/jobs/shell';
-import { createShellExtension, gitWorktreeAssetDirectory } from '@kite-ai/agent/shell';
-import type {
-  AuthorizationRequest,
-  Extension,
-  JobContext,
-  JobDefinition,
-  JobHandle,
-} from '../extensions';
+  acceptedScopeLeaves,
+  hostExecutionScope,
+  verifyShellDigest,
+  verifyShellRisk,
+  workerExecutionScopes,
+} from '../execution-runtime/authority';
+import { createBackendFactory } from '../execution-runtime/backends';
+import { detectCapabilities } from '../execution-runtime/capabilities';
+import { captureRecoveryInputs } from '../execution-runtime/grants';
+import { processNetwork } from '../execution-runtime/network-scope';
+import type { AuthorizationRequest, Extension } from '../extensions';
 import { JobStartError } from '../extensions';
 import {
   desktopProof,
@@ -27,61 +23,35 @@ import {
   graphicalJob,
 } from '../jobs/desktop-application';
 import { type DesktopPreview, DesktopPreviewJobs } from '../jobs/desktop-preview';
-import {
-  launchIdentityAsync,
-  mapAssetVerification,
-  verifyLaunchIdentitiesAsync,
-} from '../jobs/launch-identity';
 import { bundledOfficeCliBinding } from '../jobs/officecli-runtime';
 import { bundledRipgrepPath, verifyRipgrepDigest } from '../jobs/ripgrep';
+import { creationParents } from '../jobs/shell-access';
+import { startCode } from '../jobs/shell-start';
+import { previewPlanner, type ScriptEngine, startPreview } from '../jobs/static-preview';
 import { captureWindowsGitBashRuntime, windowsGitProgram } from '../jobs/windows-git-bash';
-import { windowsGitBashPreparation } from '../jobs/windows-git-bash-preparation';
 import {
   isDiscoveredWindowsPowerShell,
   powerShellLaunchIdentities,
-  type WindowsPowerShell,
 } from '../jobs/windows-powershell';
-import { runnerStamp, type WindowsShellBackend, windowsUserLocale } from '../jobs/windows-shell';
+import { runnerStamp, windowsUserLocale } from '../jobs/windows-shell';
 import { windowsShellDiagnostic } from '../jobs/windows-shell-diagnostics';
-import {
-  runWindowsStartupWorktreeGuardian,
-  windowsStartupWorktreeGuardianPath,
-} from '../jobs/windows-startup-worktree';
 import type { WorkingEnvironment } from '../model-context';
-import { nodeFfiAsset } from '../platform/native-ffi';
-import { runtimeEnvironment } from '../platform/runtime';
-import { parseShellCommandInput, permissionsSchema, shellGuiSchema } from '../shell-input';
+import { compatibleAccessSchema } from '../shell-access';
+import { computerJobAppSchema, parseShellCommandInput, permissionsSchema } from '../shell-input';
 import { AgentError } from '../storage/types';
 import { createComputerTool } from '../tools/computer';
 import type { GitWorktreeHost } from '../tools/git-worktree';
-import { parseWorktreeAssetManifest } from '../tools/git-worktree/asset-manifest';
 import { parseWorktreeRootRequest } from '../tools/git-worktree/execution-root';
 import { removalScope } from '../tools/git-worktree/paths';
 import {
   buildPowerShellWorkerCommand,
-  buildWorkerCommand,
   digest,
-  type GitWorktreeConfiguration,
   parseGitWorktreeRequest,
   parseWorkerCommand,
-  validateFrame,
-  type WorktreePhase,
-  type WorktreeRequest,
-  workerArguments,
-  worktreeContainerRoot,
-  limits as worktreeLimits,
-  worktreeRuntimeArguments,
 } from '../tools/git-worktree/protocol';
-import {
-  desktopStartupWorktreeCleanupEnvironment,
-  desktopStartupWorktreeGateEnvironment,
-  isDesktopStartupWorktreeRoot,
-  type StartupWorktreeCleanup,
-  type StartupWorktreeGate,
-} from '../tools/git-worktree/startup-gate';
 import * as winComputer from '../tools/windows-computer';
 import { shellToolCapability as describe } from './capabilities';
-import { dispatchScopeLeaves } from './dispatch-scope';
+import { consoleScope, directPlanner, publicConsole, startDirectJob } from './direct-process';
 import { createDocumentDelivery } from './document-delivery';
 import type { CapabilityDescription, PermissionPolicySnapshot } from './index';
 import { macosGitCandidates } from './macos-git';
@@ -95,535 +65,55 @@ import {
   prepareNativeGitBash,
   type ShellAsset,
   shellDispatchAssets,
-  shellWorkerExecutableAsset,
   verifyShellDispatchAssets,
 } from './shell-assets';
-
 import { createShellCommandPolicy } from './shell-command-policy';
-import {
-  acceptedScopeLeaves,
-  hostExecutionScope,
-  hostFilesystemScope,
-} from './shell-dispatch-scope';
 import { literalPrefixArgv, prefixProgramIdentity } from './shell-file-evidence';
+import { shellRiskFacts } from './shell-hazards';
+import {
+  automaticProject,
+  commandRequest,
+  desktopChecks,
+  isolatedProject,
+  managedEffects,
+  managedShell,
+  projectTest,
+  shellCommandKind,
+  shellToolIds,
+  unsupportedAccess,
+  worktreeCommandDigest,
+} from './shell-invocation';
+import type { ShellConfigurationOptions } from './shell-options';
 import { shellExplorationPresentation } from './shell-presentation';
 import {
   shellReviewDirectory,
   shellReviewWithDirectory,
   verifyShellReviewDirectory,
 } from './shell-review-worktree';
-import { createShellRiskPreparer, type ShellRiskSnapshot } from './shell-risk-facts';
+import { createShellRiskPreparer } from './shell-risk-facts';
 import { readOnlySearchCommand } from './shell-search';
-import { windowsReadPair } from './windows-read-pair';
+import { windowsReadSequence } from './windows-read-pair';
 import { createReadPlanner, defaultShellScope, type ReadLaunch } from './workspace-shell-read';
-import { workerEnvironment } from './worktree-worker-environment';
-export interface ShellConfigurationOptions {
-  /** Trusted platform assembly; command input cannot choose an OS boundary. */
-  readonly platform: 'darwin' | 'win32';
-  readonly configurationId: string;
-  readonly env: Readonly<Record<string, string>>;
-  readonly supervisorPath: string;
-  readonly bunExecutable: string;
-  readonly shellExecutable: string;
-  readonly graceMs?: number;
-  readonly maxQueuedBytes?: number;
-  readonly scratch?: import('../jobs/shell-scratch').ShellScratch;
-  readonly outputCollection?: ShellOutputCollection;
-  readonly windows?: WindowsShellBackend & { readonly stateRoot: string };
-  /** Default host boundary; explicit macOS legacy assembly may omit it. */
-  readonly host?: {
-    readonly controlBase: string;
-    /** Selected by the trusted desktop host. Custom protection roots take precedence. */
-    readonly macosGui?: true;
-    readonly desktopCli?: string;
-    readonly desktopCliDigest?: string;
-    readonly desktopDisclosureDigest?: string;
-    readonly temporaryRoot?: string;
-    /** Exact executable files, never a directory-wide executable or write grant. */
-    readonly trustedExecutables?: readonly string[];
-    readonly protectedRoots: readonly string[];
-    /** Trusted private names may be absent or rotate. These are never read as executable assets. */
-    readonly protectedFiles?: readonly string[];
-    readonly readonlyAssets: readonly string[];
-    readonly runtimeReadOnlyRoots: readonly string[];
-  };
-}
-export const shellToolIds = [
-  'computer.execute',
-  'shell.execute',
-  'shell.launch',
-  'shell.read',
-  'shell.wait',
-  'shell.stop',
-  'git.worktree',
-] as const;
+import { hashShellObject, worktreeAssets } from './worktree-shell-assets';
+
+export { hostExecutionScope, hostFilesystemScope } from '../execution-runtime/authority';
 export { inspectShellAssets } from './shell-assets';
-export { hostExecutionScope, hostFilesystemScope } from './shell-dispatch-scope';
+export { shellToolIds } from './shell-invocation';
+export type { ShellConfigurationOptions } from './shell-options';
 
-function shellCommandKind(request: AuthorizationRequest): 'tool' | 'job' | undefined {
-  if (request.definitionVersion !== '1') return undefined;
-  if (request.kind === 'tool' && ['shell.execute', 'shell.launch'].includes(request.definitionId))
-    return 'tool';
-  if (request.kind === 'job' && request.definitionId === 'shell.command') return 'job';
-  return undefined;
-}
-function commandRequest(request: AuthorizationRequest, scoped: boolean) {
-  const kind = shellCommandKind(request);
-  if (!kind) return undefined;
-  return parseShellCommandInput(
-    request.input,
-    kind === 'job' ? 'job' : request.definitionId === 'shell.execute' ? 'execute' : 'launch',
-    scoped,
-  );
-}
-/** Allowlist is applied before the guardian, shell, or worker interpreter can execute. */
-async function worktreeAssets(
-  options: ShellConfigurationOptions,
-  cwd: string,
-  bun: ShellAsset,
-  windowsGit: string | ShellAsset | undefined,
-  signal?: AbortSignal,
-  launcher?: { kind: 'powershell'; powerShell: WindowsPowerShell } | { kind: 'desktop-startup' },
-) {
-  const root = gitWorktreeAssetDirectory();
-  const nativeWorker = launcher?.kind === 'powershell' ? launcher.powerShell : undefined;
-  const startupWindows = options.platform === 'win32' && launcher?.kind === 'desktop-startup';
-  const defaultRoot = join(homedir(), '.kite-code', 'worktrees');
-  const unavailable = (code: string) => ({
-    configuration: {
-      configurationId: options.configurationId,
-      sourceCwd: cwd,
-      defaultRoot,
-      bunPath: bun.path,
-      workerPath: join(root, 'worker.js'),
-      configPath: join(root, 'empty-bunfig.toml'),
-      git: { path: '', sha256: '' },
-      hooksPath: join(root, 'empty-hooks'),
-      unavailable: code,
-    } satisfies GitWorktreeConfiguration,
-    assets: [] as ShellAsset[],
-    profile: undefined as TrustedWorkerLaunch | undefined,
-    async verify(_signal?: AbortSignal) {
-      throw new AgentError(code);
-    },
-  });
-  try {
-    if (
-      options.platform !== 'win32' &&
-      !['sh', 'bash', 'dash'].includes(basename(await realpath(options.shellExecutable)))
-    )
-      return unavailable('unsupported_shell_configuration');
-    if (options.windows?.kind === 'native-git-bash' && !nativeWorker && !startupWindows)
-      return unavailable('worktree_worker_unavailable');
-    const manifestPath = join(root, 'manifest.json');
-    const manifestAsset = await asset(manifestPath, false, signal);
-    const bytes = await readFile(manifestAsset.path);
-    if (
-      bytes.length > 8192 ||
-      createHash('sha256').update(bytes).digest('hex') !== manifestAsset.digest
-    )
-      throw new AgentError('worktree_asset_changed');
-    const manifest = parseWorktreeAssetManifest(JSON.parse(bytes.toString('utf8')));
-    if (!manifest) throw new AgentError('worktree_asset_changed');
-    if (launcher?.kind === 'desktop-startup' && !manifest.desktopStartupGate)
-      return unavailable('worktree_worker_unavailable');
-    const worker = await asset(join(root, 'worker.js'), false, signal);
-    const config = await asset(join(root, 'empty-bunfig.toml'), false, signal);
-    if (
-      manifest.files['worker.js'] !== worker.digest ||
-      manifest.files['empty-bunfig.toml'] !== config.digest
-    )
-      throw new AgentError('worktree_asset_changed');
-    const hooks = join(root, 'empty-hooks');
-    const hookIdentity = await launchIdentityAsync(hooks, false, signal);
-    if (
-      !(await lstat(hooks)).isDirectory() ||
-      (await lstat(hooks)).isSymbolicLink() ||
-      (await readdir(hooks)).length !== 0
-    )
-      throw new AgentError('worktree_asset_changed');
-    const candidates =
-      options.platform === 'win32'
-        ? typeof windowsGit === 'string'
-          ? [windowsGit]
-          : []
-        : await macosGitCandidates();
-    let git = typeof windowsGit === 'object' ? windowsGit : undefined;
-    for (const candidate of candidates) {
-      try {
-        git = await asset(candidate, true, signal);
-        break;
-      } catch {
-        signal?.throwIfAborted();
-      }
-    }
-    if (!git) return unavailable('git_not_found');
-    const env = runtimeEnvironment(bun.path, workerEnvironment(options, git.path, bun.path));
-    const configuration: GitWorktreeConfiguration = {
-      configurationId: options.configurationId,
-      defaultRoot,
-      sourceCwd: cwd,
-      bunPath: bun.path,
-      workerPath: worker.path,
-      configPath: config.path,
-      ...(env.ELECTRON_RUN_AS_NODE ? { electronNode: true } : {}),
-      git: { path: git.path, sha256: git.digest },
-      hooksPath: hookIdentity.canonical,
-    };
-    const profileBase = {
-      version: 1 as const,
-      env: Object.freeze(env),
-      bunFlags: Object.freeze(worktreeRuntimeArguments(configuration)),
-    };
-    const profile: TrustedWorkerLaunch = Object.freeze({
-      ...profileBase,
-      digest: createHash('sha256')
-        .update(
-          JSON.stringify({
-            ...profileBase,
-            config,
-            bun,
-            ...(nativeWorker ? { workerPowerShell: powerShellLaunchIdentities(nativeWorker) } : {}),
-          }),
-        )
-        .digest('hex'),
-    });
-    const captured = [worker, config, git, manifestAsset];
-    configuration.identity = createHash('sha256')
-      .update(
-        JSON.stringify({
-          configuration,
-          assets: [...captured, bun],
-          hooks: hookIdentity,
-          profile,
-        }),
-      )
-      .digest('hex');
-    Object.freeze(configuration.git);
-    Object.freeze(configuration);
-    for (const item of captured) Object.freeze(item);
-    Object.freeze(captured);
-    return {
-      configuration,
-      assets: captured,
-      profile,
-      async verify(verificationSignal?: AbortSignal) {
-        if (nativeWorker)
-          await verifyLaunchIdentitiesAsync(
-            powerShellLaunchIdentities(nativeWorker),
-            verificationSignal,
-          );
-        const actual = await mapAssetVerification(
-          captured,
-          (item, readSignal, index) => asset(item.path, index === 2, readSignal),
-          verificationSignal,
-        );
-        if (actual.some((item, index) => item.digest !== captured[index]!.digest))
-          throw new AgentError('worktree_asset_changed');
-        const current = await launchIdentityAsync(hooks, false, verificationSignal);
-        if (
-          JSON.stringify(current) !== JSON.stringify(hookIdentity) ||
-          !(await lstat(hooks)).isDirectory() ||
-          (await lstat(hooks)).isSymbolicLink() ||
-          (await readdir(hooks)).length !== 0
-        )
-          throw new AgentError('worktree_asset_changed');
-      },
-    };
-  } catch (error) {
-    signal?.throwIfAborted();
-    return unavailable(error instanceof AgentError ? error.code : 'worktree_asset_changed');
-  }
-}
+export * from './worktree-exports';
+export {
+  createDesktopStartupWorktreeWorker,
+  type DesktopStartupWorktreeWorker,
+  desktopStartupWorktreeHostAvailable,
+} from './worktree-shell-assets';
 
-export {
-  inspectWorktreeSource,
-  linkedGitWrites,
-  parseWorktreeRootRequest,
-  sameWorktreeRepositoryAnchor,
-} from '../tools/git-worktree/execution-root';
-export { worktreeCreateGitArguments } from '../tools/git-worktree/git';
-export {
-  identity as worktreePathIdentity,
-  releaseRecordedWorktreeLock,
-  removeOwnedEmptyWorktreeDirectory,
-  sameIdentity as sameWorktreePathIdentity,
-} from '../tools/git-worktree/paths';
-export {
-  digest as worktreeDigest,
-  type GitWorktreeInput,
-  parseGitWorktreeInput,
-  resolveDefaultWorktreeTarget,
-  resolveToolWorktreeTarget,
-  validateFrame as validateWorktreeFrame,
-  validatePlan as validateWorktreePlan,
-  type WorktreeFrame,
-  type WorktreePlan,
-  worktreeContainerRoot,
-} from '../tools/git-worktree/protocol';
-export {
-  disposeStartupWorktreeGate,
-  fenceStartupWorktreeGate,
-  initializeStartupWorktreeGate,
-  isDesktopStartupWorktreeRoot,
-  readStartupWorktreeGitProgress,
-  requestStartupWorktreeStop,
-  type StartupWorktreeCleanup,
-  type StartupWorktreeGate,
-  type StartupWorktreeGitResults,
-  startupWorktreeGitOutputLimit,
-  tryAcquireStartupWorktreeLease,
-  verifyStartupWorktreePrivateDirectory,
-} from '../tools/git-worktree/startup-gate';
-export {
-  captureTemporaryWorktreeRoots,
-  inspectTemporaryWorktreeTarget,
-} from './worktree-path-policy';
-/** Private Service adapter for a fixed Git worker, independent of model tool authorization. */
-export function desktopStartupWorktreeHostAvailable(options?: ShellConfigurationOptions) {
-  return (
-    !!options?.host &&
-    options.platform === process.platform &&
-    (options.platform === 'darwin' ||
-      (options.platform === 'win32' &&
-        process.arch === 'x64' &&
-        !!options.windows &&
-        existsSync(windowsStartupWorktreeGuardianPath(gitWorktreeAssetDirectory()))))
-  );
-}
-export async function createDesktopStartupWorktreeWorker(input: {
-  options: ShellConfigurationOptions;
-  source: string;
-  sessionId: string;
-  signal: AbortSignal;
-  customRoot?: string;
-}) {
-  const { options, source, sessionId, signal, customRoot } = input;
-  if (!desktopStartupWorktreeHostAvailable(options))
-    throw new AgentError('worktree_worker_unavailable');
-  assertShellConfiguration(options);
-  const windows = options.windows;
-  const [supervisor, bun, shell] = windows
-    ? [undefined, await shellWorkerExecutableAsset(options.bunExecutable, signal)]
-    : await inspectShellAssets(options, signal);
-  if (!bun || (!windows && (!supervisor || !shell)))
-    throw new AgentError('worktree_worker_unavailable');
-  const installedGit =
-    windows?.kind === 'powershell' ? windows.gitExecutable : windows?.fullShellExecutable;
-  const git = installedGit && windowsGitProgram(installedGit);
-  const worktree = await worktreeAssets(
-    options,
-    source,
-    bun,
-    git && /^git\.exe$/iu.test(basename(git)) ? git : undefined,
-    signal,
-    { kind: 'desktop-startup' },
-  );
-  const { configuration: defaultConfiguration, profile } = worktree;
-  if (!profile || !defaultConfiguration.defaultRoot)
-    throw new AgentError(defaultConfiguration.unavailable ?? 'worktree_worker_unavailable');
-  const defaultRoot = customRoot ?? defaultConfiguration.defaultRoot;
-  const configuration = { ...defaultConfiguration, defaultRoot };
-  const permitsRoot = (root: string) =>
-    customRoot
-      ? isAbsolute(root) && relative(customRoot, root) === ''
-      : isDesktopStartupWorktreeRoot(root, defaultRoot);
-  const host = options.host!;
-  const windowsLaunch =
-    windows &&
-    (await (async () => {
-      const guardian = windowsStartupWorktreeGuardianPath(dirname(configuration.workerPath));
-      const [entry, executable, worker] = await Promise.all([
-        launchIdentityAsync(guardian, true, signal),
-        launchIdentityAsync(bun.path, true, signal),
-        launchIdentityAsync(configuration.workerPath, true, signal),
-      ]);
-      if (executable.digest !== bun.digest || worker.digest !== worktree.assets[0]?.digest)
-        throw new AgentError('worktree_asset_changed');
-      return { stateRoot: windows.stateRoot, guardian: entry, executable, worker };
-    })());
-  return {
-    defaultRoot,
-    async execute(
-      command: Omit<
-        WorktreeRequest,
-        'schemaVersion' | 'configurationId' | 'sourceCwd' | 'git' | 'hooksPath'
-      >,
-      context: {
-        signal: AbortSignal;
-        gate?: StartupWorktreeGate;
-        cleanup?: StartupWorktreeCleanup;
-        writableRoot?: string;
-        repositoryWriteRoot?: string;
-      },
-    ) {
-      const { cleanup, gate, writableRoot, repositoryWriteRoot } = context;
-      const mutation = (['create', 'remove'] satisfies WorktreePhase[]).some(
-        (phase) => phase === command.phase,
-      );
-      if (
-        mutation !== !!gate ||
-        (gate &&
-          (gate.token !== command.operationToken || !writableRoot || !repositoryWriteRoot)) ||
-        (cleanup && command.phase !== 'prepare_remove' && command.phase !== 'remove')
-      )
-        throw new AgentError('worktree_protocol_error');
-      const operationSignal = AbortSignal.any([
-        context.signal,
-        AbortSignal.timeout(mutation ? 120_000 : 30_000),
-      ]);
-      await worktree.verify(operationSignal);
-      const request: WorktreeRequest = {
-        ...command,
-        schemaVersion: 1,
-        configurationId: configuration.configurationId,
-        sourceCwd: configuration.sourceCwd,
-        git: configuration.git,
-        hooksPath: configuration.hooksPath,
-      };
-      const prepareRoot =
-        command.phase === 'prepare_create' ? command.resolvedTarget?.defaultRoot : undefined;
-      if (command.phase === 'prepare_create' && (!prepareRoot || !permitsRoot(prepareRoot)))
-        throw new AgentError('worktree_target_changed');
-      if (
-        gate &&
-        (!command.plan ||
-          relative(command.plan.commonDir, repositoryWriteRoot!) !== '' ||
-          relative(dirname(command.plan.targetPath), writableRoot!) !== '' ||
-          !permitsRoot(worktreeContainerRoot(command.plan.targetPath)))
-      )
-        throw new AgentError('worktree_target_changed');
-      let output: string;
-      if (windowsLaunch) {
-        if (gate) {
-          const plan = command.plan;
-          const inside = (root: string, path: string) => {
-            const remainder = relative(root, path);
-            return (
-              !isAbsolute(remainder) && remainder !== '..' && !remainder.startsWith(`..${sep}`)
-            );
-          };
-          if (
-            !plan ||
-            host.protectedRoots.some((root) =>
-              [source, plan.commonDir, plan.targetPath].some(
-                (path) => inside(root, path) || inside(path, root),
-              ),
-            )
-          )
-            throw new AgentError('worktree_target_changed');
-        }
-        const { guardian, stateRoot, executable, worker } = windowsLaunch;
-        await verifyLaunchIdentitiesAsync([guardian, executable, worker], operationSignal);
-        output = await runWindowsStartupWorktreeGuardian(
-          guardian.canonical,
-          worktreeRuntimeArguments(configuration),
-          {
-            executable,
-            worker,
-            // Bind preparation to the verified root, including the root of a frozen old target.
-            argv: workerArguments(
-              prepareRoot ? { ...configuration, defaultRoot: prepareRoot } : configuration,
-              request,
-              mutation,
-            ).slice(1),
-            stateRoot,
-            gate,
-            env: {
-              ...Object.fromEntries(
-                Object.entries(profile.env).map(([key, value]) => [key.toUpperCase(), value]),
-              ),
-              ...(gate ? { [desktopStartupWorktreeGateEnvironment]: gate.directory } : {}),
-              ...(cleanup
-                ? { [desktopStartupWorktreeCleanupEnvironment]: JSON.stringify(cleanup) }
-                : {}),
-            },
-          },
-          operationSignal,
-        );
-      } else {
-        const workerCommand = buildWorkerCommand(configuration, request, mutation);
-        const readonlyAssets = [
-          ...new Set([
-            ...host.readonlyAssets,
-            ...worktree.assets.map(({ path }) => path),
-            ...(!process.versions.bun && gate ? [nodeFfiAsset()] : []),
-          ]),
-        ];
-        const jobOptions = {
-          ...host,
-          readonlyAssets,
-          cwd: source,
-          env: profile.env,
-          supervisorPath: supervisor!.path,
-          bunExecutable: bun.path,
-          shellExecutable: shell!.path,
-          maxQueuedBytes: worktreeLimits.frameBytes * 2,
-          ...(options.graceMs === undefined ? {} : { graceMs: options.graceMs }),
-          filesystemScope: 'workspace_write' as const,
-          additionalWritableRoots: repositoryWriteRoot ? [repositoryWriteRoot] : [],
-          trustedWorkerLaunch: (actual: string) =>
-            actual === workerCommand
-              ? {
-                  ...profile,
-                  env: {
-                    ...profile.env,
-                    ...(gate ? { [desktopStartupWorktreeGateEnvironment]: gate.directory } : {}),
-                    ...(cleanup
-                      ? { [desktopStartupWorktreeCleanupEnvironment]: JSON.stringify(cleanup) }
-                      : {}),
-                  },
-                }
-              : undefined,
-        };
-        const job = createMacosHostShellJob({
-          ...jobOptions,
-          workspaceRoot: writableRoot ?? source,
-        });
-        let handle: JobHandle;
-        try {
-          handle = await job.start(
-            { command: workerCommand },
-            { sessionId, executionId: command.operationToken, signal: operationSignal },
-          );
-        } catch (error) {
-          if (!(error instanceof JobStartError) || !error.handle) throw error;
-          await job.dispose(error.handle);
-          throw error;
-        }
-        output = '';
-        let complete = false;
-        try {
-          for await (const event of job.observe(handle)) {
-            if (event.type === 'output' && event.stream === 'stdout') {
-              output += event.content;
-              if (Buffer.byteLength(output) > worktreeLimits.frameBytes + 1) break;
-            }
-            if (event.type === 'terminal') complete = event.supervision === 'ended';
-            if (event.type === 'output_dropped' && event.stream === 'stdout') break;
-          }
-        } finally {
-          await job.dispose(handle);
-        }
-        if (!complete) throw new AgentError('worktree_supervision_unavailable');
-      }
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(output);
-      } catch {
-        throw new AgentError('worktree_worker_unavailable');
-      }
-      if (!validateFrame(parsed, request)) throw new AgentError('worktree_protocol_error');
-      return parsed;
-    },
-  };
-}
-export type DesktopStartupWorktreeWorker = Awaited<
-  ReturnType<typeof createDesktopStartupWorktreeWorker>
->;
 export async function createShellConfiguration(input: {
+  automaticShellReview?: boolean;
   bundledScript?: Parameters<typeof createShellRiskPreparer>[0]['bundledScript'];
   desktopPreview?: DesktopPreview;
+  scriptEngine?: ScriptEngine;
+  resolveInput?: import('../jobs/static-preview').WorkingInputResolver;
   desktopVisual?: import('../tools/computer-vision').DesktopVisual;
   computerExecutor?: Parameters<typeof createComputerTool>[0];
   desktopEnabled?: () => boolean;
@@ -673,7 +163,9 @@ export async function createShellConfiguration(input: {
         ? await prepareNativeGitBash(
             serializableOptions.windows!,
             options.shellExecutable,
-            needsWorktree,
+            needsWorktree ||
+              selected.includes('shell.execute') ||
+              selected.includes('shell.launch'),
             input.signal,
           )
         : undefined;
@@ -693,21 +185,6 @@ export async function createShellConfiguration(input: {
     if (!supervisor || !bun || !shell) throw new AgentError('shell_asset_unavailable');
     const nativeWorker = installed?.worker;
     const nativeScope = { filesystem: 'full_access', network: 'internet' } as const;
-    const confinedBashCompatibility =
-      windows?.kind === 'native-git-bash' ? windows.confinedBashCompatibility : undefined;
-    const waitForBash =
-      native && windows && confinedBashCompatibility
-        ? windowsGitBashPreparation.start(
-            windows.stateRoot,
-            confinedBashCompatibility,
-            shell.path,
-            {
-              native,
-              compatibilityDigest: assets.find(({ path }) => path === confinedBashCompatibility)!
-                .digest,
-            },
-          )
-        : undefined;
     const configuredStagedRuntime =
       windows && windows.kind !== 'native-git-bash' && windows.kind !== 'powershell'
         ? await captureWindowsGitBashRuntime(shell.path, windows.fullShellExecutable, input.signal)
@@ -734,6 +211,7 @@ export async function createShellConfiguration(input: {
       shellExecutable: shell.path,
       powerShell,
       ...(options.windows ? { windowsRead: { gitAvailable: !!git } } : {}),
+      ...(native ? { installedBash: { powerShell: nativeWorker } } : {}),
       signal: input.signal,
     });
     const searchAsset = await asset(bundledRipgrepPath(), true, input.signal);
@@ -773,7 +251,8 @@ export async function createShellConfiguration(input: {
         : undefined;
     };
     const host = options.host;
-    const guiAllowed = host && !host.protectedRoots.length && !host.protectedFiles?.length;
+    const capabilities = detectCapabilities(options);
+    const guiAllowed = capabilities.desktop;
     const macosGui = options.platform === 'darwin' && host?.macosGui === true && guiAllowed;
     const riskOptions = {
       bundledScript: input.bundledScript,
@@ -812,11 +291,13 @@ export async function createShellConfiguration(input: {
         root: cwd,
         shell: shell.path,
         git: queryGit,
+        runtime: bun.path,
         rgPath: searchAsset.path,
         common: gitWrites?.[0]?.path,
         protectedPaths: riskOptions.protectedPaths,
       },
       git,
+      nativeWorker ? hashShellObject(powerShellLaunchIdentities(nativeWorker)) : undefined,
     );
     const documents = await createDocumentDelivery(riskOptions, { ...options, outputCollection });
     type BoundReadLaunch = ReadLaunch & Partial<OfficeCliReadLaunch>;
@@ -851,90 +332,275 @@ export async function createShellConfiguration(input: {
       );
       return resolveDirectory(scratch.directory(session, cwd, parent).root.canonical);
     };
-    function worktreeCommandDigest(request: AuthorizationRequest) {
-      if (!worktree?.profile) return undefined;
-      return createHash('sha256')
-        .update(
-          JSON.stringify({
-            namespace: 'builtin.shell.git-worktree-permission',
-            version: 1,
-            kind: request.kind,
-            definitionId: request.definitionId,
-            definitionVersion: request.definitionVersion,
-            input: request.input,
-            configuration: worktree.configuration,
-            assets: worktree.assets,
-            launchProfile: worktree.profile,
-            host: options.host ?? null,
-          }),
-        )
-        .digest('hex');
+    const directPlan = directPlanner(
+      windows ? supervisor.digest : undefined,
+      host?.controlBase,
+      cwd,
+      !!powerShell,
+      riskOptions.protectedPaths,
+      !!host,
+      Number.parseInt(powerShell?.version ?? '0', 10),
+    );
+    const interpreter = shell;
+    // Each caller owns a fresh parsed request. Resolve its effective scope before
+    // planning, hashing, independent review and dispatch. Never mutate saved input.
+    async function classifyScope(
+      value: NonNullable<ReturnType<typeof commandRequest>>,
+      signal: AbortSignal,
+      path: string,
+    ) {
+      const classified = await commandPolicy.classify(value.command, signal, path);
+      const inferred =
+        host && !value.permissions && !value.access && !value.gui && !classified.hardDenied
+          ? processNetwork(classified)
+          : undefined;
+      if (inferred) {
+        value.executionScope = { ...value.executionScope, network: 'internet' };
+        if (inferred === 'localhost' && !windows) value.access = { network: 'localhost' };
+      }
+      return { classified, inferred };
     }
+    async function planCommand(
+      value: NonNullable<ReturnType<typeof commandRequest>>,
+      directory: Awaited<ReturnType<typeof executionDirectory>>,
+      mode: boolean | import('../extensions').JobContext,
+      signal: AbortSignal,
+      checkRisk: boolean,
+      owner: Parameters<typeof previewFor>[2],
+    ) {
+      const { classified, inferred } = await classifyScope(value, signal, directory.path);
+      const read =
+        host && !value.gui
+          ? readPlan(value.command, classified, directory.path, value.executionScope)
+          : undefined;
+      const candidate = directPlan(
+        value,
+        directory,
+        mode,
+        read
+          ? null
+          : (classified.plainCommands ??
+              classified.groupedCommands ??
+              classified.powerShell?.operandCommands),
+        windows && interpreter.digest
+          ? {
+              path: interpreter.path,
+              digest: interpreter.digest,
+              powerShell: !!powerShell,
+              expression: classified.readExpression,
+            }
+          : undefined,
+      );
+      const confinedScratch = !!scratch && !windows && usesManagedScratch(value);
+      const automatic =
+        typeof mode === 'boolean'
+          ? mode
+          : !!host &&
+            acceptedScopeLeaves(mode, 'shell.command').some((leaf) => leaf.mode === 'auto');
+      // Selecting filenames cannot establish the effects of a command. In
+      // particular, a Git verb followed by a pathname also looks like a copy.
+      const unattended =
+        input.automaticShellReview &&
+        automatic &&
+        host &&
+        value.cancellation === null &&
+        !value.gui;
+      let actions = classified.hazards;
+      const managed = managedShell(value);
+      const proxy = publicConsole(candidate);
+      const outside = (path: string) => {
+        const rel = relative(cwd, path);
+        return rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel);
+      };
+      let scopeChange = false;
+      if (unattended && !confinedScratch) {
+        if (managed) {
+          const sameTask =
+            value.access?.network === 'localhost' &&
+            !!previewFor(value.command, value.access, owner).preview.serviceExecution;
+          scopeChange = 'requiresApproval' in managedEffects(value, true, false, sameTask);
+        } else if (proxy) scopeChange = true;
+        else if (!candidate && !read) {
+          const parsed = classified.plainCommands ?? classified.powerShell?.operandCommands;
+          // The confined Windows launcher may receive a workspace script
+          // instead of a literal program. Bind its file to the scope check.
+          const scripts =
+            windows && !native
+              ? (parsed ?? []).flatMap(([name]) =>
+                  name && /[.](?:ps1|bash|sh|bat|cmd)$/iu.test(name) ? [name] : [],
+                )
+              : [];
+          if (scripts.length)
+            actions = [
+              ...(actions ?? []),
+              { reason: 'scope_change', program: 'script', targets: scripts },
+            ];
+          const externalOperand = parsed?.some(
+            ([program, ...args]) =>
+              program !== 'test' &&
+              program !== 'printf' &&
+              program !== 'echo' &&
+              args.some(
+                (arg) =>
+                  arg !== '/dev/null' &&
+                  !(
+                    native &&
+                    /^cmd(?:\.exe)?$/iu.test(program ?? '') &&
+                    /^\/\/[cks]$/iu.test(arg)
+                  ) &&
+                  (isAbsolute(arg) || arg.startsWith('../') || arg.startsWith('..\\')) &&
+                  outside(resolve(directory.path, arg)),
+              ),
+          );
+          scopeChange =
+            outside(directory.path) ||
+            !!externalOperand ||
+            (!native && !defaultShellScope(value.executionScope));
+        }
+        if (scopeChange)
+          actions = [...(actions ?? []), { reason: 'scope_change', program: 'scope', targets: [] }];
+      }
+      const risk =
+        host &&
+        checkRisk &&
+        !classified.hardDenied &&
+        !value.gui &&
+        !confinedScratch &&
+        (!candidate || 'operands' in candidate || scopeChange) &&
+        actions?.length
+          ? await shellRiskFacts(
+              actions,
+              directory.path,
+              cwd,
+              queryGit ?? git?.path,
+              signal,
+              native && !candidate && !read?.queryWorker && !managed ? nativeScope : undefined,
+              !!unattended && value.executionScope.filesystem === 'full_access',
+              inferred && !native
+                ? {
+                    filesystem: 'workspace_write',
+                    network:
+                      value.access?.network === 'localhost'
+                        ? 'localhost'
+                        : automatic && !windows
+                          ? 'public'
+                          : 'internet',
+                  }
+                : undefined,
+            )
+          : undefined;
+      if (risk) risk.shell = powerShell ? 'powershell' : windows ? 'git-bash' : 'sh';
+      const direct = risk && candidate && 'operands' in candidate ? undefined : candidate;
+      // A project copy has no Git metadata and cannot publish deletions.
+      // Only an independently approved native validation can leave a test copy.
+      const projectCopy =
+        automatic &&
+        !!scratch &&
+        !windows &&
+        !read &&
+        isolatedProject(value) &&
+        !usesDesktop(value.command) &&
+        !jobOptions.trustedWorkerLaunch(value.command) &&
+        !(
+          risk &&
+          actions?.some(
+            (a) => a.program === 'git' || (a.reason === 'data_loss' && a.program !== 'redirect'),
+          )
+        );
+      return { classified, read, direct, risk, projectCopy, unattended };
+    }
+    const previews = new DesktopPreviewJobs(input.desktopPreview);
+    const runtime = new ExecutionRuntime(capabilities, (handle) => previews.stop(handle));
+    const { previewFor, endpoints } = previewPlanner(
+      cwd,
+      supervisor,
+      [...riskOptions.protectedPaths, ...(host ? [host.controlBase] : [])],
+      input.scriptEngine,
+      runtime.ports,
+    );
     function digestShellCommand(
       request: Pick<AuthorizationRequest, 'kind' | 'definitionId' | 'definitionVersion'>,
       value: NonNullable<ReturnType<typeof commandRequest>>,
       directory: Awaited<ReturnType<typeof executionDirectory>>,
       classified: Awaited<ReturnType<typeof commandPolicy.classify>> | undefined,
       verifiedRead: BoundReadLaunch | undefined,
-      delivery = { proof: documents.inspect(value, directory.path) },
+      bound?: {
+        delivery?: { proof: ReturnType<typeof documents.inspect> };
+        direct?: ReturnType<typeof directPlan>;
+        parents?: ReturnType<typeof creationParents>;
+        preview?: ReturnType<typeof previewFor>['preview'];
+      },
     ) {
+      const preview =
+        bound?.preview ??
+        (managedShell(value) ? previewFor(value.command, value.access).preview : undefined);
+      const direct = preview
+        ? null
+        : bound && 'direct' in bound
+          ? bound.direct
+          : directPlan(value, directory);
+      const parents = preview ? [] : (bound?.parents ?? creationParents(value.access));
+      const delivery = bound?.delivery ?? { proof: documents.inspect(value, directory.path) };
       // A logical ensure key selects a new operation; it does not change this command's
       // authority. All execution semantics and private environment values remain hashed.
-      return createHash('sha256')
-        .update(
-          JSON.stringify({
-            namespace: 'builtin.shell.command-permission',
-            version: 1,
-            kind: request.kind,
-            definitionId: request.definitionId,
-            definitionVersion: request.definitionVersion,
-            configurationId: options.configurationId,
-            command: value.command,
-            ...documents.fingerprint(delivery.proof),
-            ...(verifiedRead && (!windows || verifiedRead.pair)
-              ? { verifiedRead: verifiedRead.command }
-              : {}),
-            ...(verifiedRead?.officeCliDigest
-              ? {
-                  officeCliDigest: verifiedRead.officeCliDigest,
-                  ...(verifiedRead.officeCli ? { officeCli: verifiedRead.officeCli } : {}),
-                  officeCliInputIdentity: verifiedRead.officeCliInputIdentity ?? null,
-                }
-              : {}),
-            workdir: value.workdir ?? null,
-            cancellation: value.cancellation,
-            timeoutMs: value.timeoutMs,
-            ...(request.definitionId === 'shell.execute' && value.background
-              ? { background: true }
-              : {}),
-            executionScope: host ? value.executionScope : null,
-            ...(value.gui ? { gui: value.guiApplicationName } : {}),
-            ...(native
-              ? {
-                  windowsNativeUserProcess: true,
-                  authority: nativeScope,
-                  installation: native.identity,
-                }
-              : {}),
-            cwd: directory,
-            env: Object.entries(options.env).sort(([left], [right]) => left.localeCompare(right)),
-            assets,
-            parserAssets: commandPolicy.assets,
-            ...(classified?.powerShell
-              ? { powerShellFacts: classified.powerShell, searchAsset }
-              : {}),
-            ...(options.windows
-              ? {
-                  read: verifiedRead ?? null,
-                  git: git ?? null,
-                }
-              : {}),
-            ...(options.host ? { host: options.host } : {}),
-            graceMs: options.graceMs ?? 200,
-            maxQueuedBytes: options.maxQueuedBytes ?? 256 * 1024,
-          }),
-        )
-        .digest('hex');
+      return hashShellObject({
+        namespace: 'builtin.shell.command-permission',
+        version: 1,
+        kind: request.kind,
+        definitionId: request.definitionId,
+        definitionVersion: request.definitionVersion,
+        configurationId: options.configurationId,
+        command: value.command,
+        ...(value.access ? { access: value.access, parents } : {}),
+        ...documents.fingerprint(delivery.proof),
+        ...(direct
+          ? 'operands' in direct
+            ? direct
+            : 'digest' in direct
+              ? { console: direct }
+              : { text: direct }
+          : {}),
+        ...(preview ? { preview } : {}),
+        ...(verifiedRead && (!windows || verifiedRead.steps)
+          ? { verifiedRead: verifiedRead.command }
+          : {}),
+        ...(verifiedRead?.officeCliDigest
+          ? {
+              officeCliDigest: verifiedRead.officeCliDigest,
+              ...(verifiedRead.officeCli ? { officeCli: verifiedRead.officeCli } : {}),
+              officeCliInputIdentity: verifiedRead.officeCliInputIdentity ?? null,
+            }
+          : {}),
+        workdir: value.workdir ?? null,
+        cancellation: value.cancellation,
+        timeoutMs: value.timeoutMs,
+        ...(request.definitionId === 'shell.execute' && value.background
+          ? { background: true }
+          : {}),
+        executionScope: host ? value.executionScope : null,
+        ...(value.gui ? { gui: value.guiApplicationName } : {}),
+        ...(native
+          ? {
+              windowsNativeUserProcess: true,
+              authority: nativeScope,
+              installation: native.identity,
+            }
+          : {}),
+        cwd: directory,
+        env: Object.entries(options.env).sort(([left], [right]) => left.localeCompare(right)),
+        assets,
+        parserAssets: commandPolicy.assets,
+        ...(classified?.powerShell ? { powerShellFacts: classified.powerShell, searchAsset } : {}),
+        ...(options.windows
+          ? {
+              read: verifiedRead ?? null,
+              git: git ?? null,
+            }
+          : {}),
+        ...(options.host ? { host: options.host } : {}),
+        graceMs: options.graceMs ?? 200,
+        maxQueuedBytes: options.maxQueuedBytes ?? 256 * 1024,
+      });
     }
     async function rootAuthorization(request: AuthorizationRequest) {
       if (
@@ -958,7 +624,8 @@ export async function createShellConfiguration(input: {
     async function commandDigest(request: AuthorizationRequest): Promise<string | undefined> {
       const change = await rootAuthorization(request);
       if (change !== undefined) return change?.commandDigest;
-      if (worktreeRequest(request) && worktree?.profile) return worktreeCommandDigest(request);
+      if (worktreeRequest(request) && worktree?.profile)
+        return worktreeCommandDigest(request, worktree, options);
       const value = commandRequest(request, !!host);
       if (!value) return undefined;
       let directory: Awaited<ReturnType<typeof executionDirectory>>;
@@ -968,45 +635,16 @@ export async function createShellConfiguration(input: {
         request.signal.throwIfAborted();
         return undefined;
       }
-      const classified = await commandPolicy.classify(
-        value.command,
-        request.signal,
-        directory.path,
-      );
+      const { classified } = await classifyScope(value, request.signal, directory.path);
       const plan =
         host && !value.gui
           ? readPlan(value.command, classified, directory.path, value.executionScope)
           : undefined;
       return digestShellCommand(request, value, directory, classified, plan);
     }
-    const riskSnapshots = new Map<
-      string,
-      { preparer: typeof riskPreparer; snapshots: readonly ShellRiskSnapshot[] }
-    >();
     const readOnlyWindowsJobs = new Map<string, BoundReadLaunch>();
     const managedWrites = new Map<string, Awaited<ReturnType<typeof managedWorktreeWrites>>>();
-    const workerScopes = new Map<
-      string,
-      { filesystem: 'workspace_write' | 'full_access'; network: 'none' }
-    >();
-    const executionScope = (context: JobContext, confinedNative = false) => {
-      const requested = workerScopes.get(context.executionId);
-      const accepted = hostExecutionScope(
-        context,
-        'shell.command',
-        !!native && !requested && !confinedNative,
-      );
-      return requested
-        ? {
-            filesystem:
-              accepted.filesystem === 'workspace_write' ||
-              requested.filesystem === 'workspace_write'
-                ? ('workspace_write' as const)
-                : ('full_access' as const),
-            network: 'none' as const,
-          }
-        : accepted;
-    };
+    const { workerScopes, executionScope } = workerExecutionScopes(!!native);
     const jobOptions = {
       cwd,
       env: options.env,
@@ -1029,101 +667,28 @@ export async function createShellConfiguration(input: {
       ...(options.graceMs !== undefined ? { graceMs: options.graceMs } : {}),
       ...(options.maxQueuedBytes !== undefined ? { maxQueuedBytes: options.maxQueuedBytes } : {}),
     };
-    type StagedBash = Awaited<ReturnType<NonNullable<typeof waitForBash>>>;
-    const desktopCli = options.env.KITE_AGENT_DESKTOP ?? host?.desktopCli;
-    const usesDesktop = (command: string) =>
-      command.startsWith('computer_execute ') ||
-      /\$(?:\{)?(?:env:)?KITE_AGENT_DESKTOP\b|%KITE_AGENT_DESKTOP%/i.test(command) ||
-      (!!desktopCli && command.includes(desktopCli));
-    const legacyDesktop = (command: string) =>
-      !!windows && (usesDesktop(command) || winComputer.invokesWindowsDesktop(command));
-    const desktopDisabled = () => !!input.desktopEnabled && !input.desktopEnabled();
-    const makeJob = async (
-      directory = cwd,
-      jobSignal?: AbortSignal,
-      staged?: StagedBash,
-      omitDesktop = false,
-      worktreeRoots?: readonly { path: string; dev: string; ino: string }[],
-      slotProof?: string,
-    ) => {
-      const env = { ...options.env };
-      if (scratch) env.KITE_WORKSPACE_DIR = cwd;
-      if (windows && env.KITE_DOCUMENTS_NODE === options.bunExecutable)
-        env.KITE_DOCUMENTS_NODE_SHA256 = bun.digest;
-      if (windows || omitDesktop)
-        for (const key of Object.keys(env))
-          if (key.toUpperCase() === 'KITE_AGENT_DESKTOP') delete env[key];
-      const launchOptions = {
-        ...jobOptions,
-        env,
-        trustedWorkerLaunch: (command: string) => {
-          const worker = jobOptions.trustedWorkerLaunch(command);
-          return worker && slotProof
-            ? { ...worker, env: { ...worker.env, KITE_WORKTREE_SLOT: slotProof } }
-            : worker;
-        },
-      };
-      return options.platform === 'win32' && options.windows && host
-        ? await createWindowsShellJob(
-            {
-              ...launchOptions,
-              ...options.windows,
-              ...(staged
-                ? {
-                    kind: 'bash' as const,
-                    confinedOnly: true,
-                    shellExecutable: staged.shell,
-                    fullShellExecutable: staged.fullShell,
-                    expectedStagedManifestDigest: staged.manifestDigest,
-                  }
-                : native
-                  ? {
-                      expectedNativeRuntimeIdentity: native.identity,
-                      nativeWorktreePowerShell: nativeWorker,
-                    }
-                  : {}),
-              cwd: directory,
-              workspaceRoot: cwd,
-              worktreeRoots,
-              controlBase: host.controlBase,
-              expectedSupervisorDigest: supervisor.digest,
-              expectedSupervisorStamp: supervisorStamp,
-              expectedRipgrep: searchAsset,
-              expectedGit: git,
-              readOnlyLaunch: (context) => readOnlyWindowsJobs.get(context.executionId),
-              executionScope: (context) => {
-                const scope = executionScope(context, !!staged);
-                if (staged && !defaultShellScope(scope))
-                  throw new AgentError('shell_dispatch_scope_unavailable');
-                return defaultShellScope(scope) && readOnlyWindowsJobs.has(context.executionId)
-                  ? { filesystem: 'read_only', network: 'none' }
-                  : scope;
-              },
-            },
-            jobSignal && input.signal
-              ? AbortSignal.any([input.signal, jobSignal])
-              : (jobSignal ?? input.signal),
-            staged ? undefined : native,
-            staged?.runtime ?? configuredStagedRuntime,
-          )
-        : host
-          ? createMacosHostShellJob({
-              ...launchOptions,
-              cwd: directory,
-              ...host,
-              ...(omitDesktop ? { desktopCli: undefined } : {}),
-              workspaceRoot: cwd,
-              worktreeRoots,
-              managedWrites: (context) => managedWrites.get(context.executionId),
-              filesystemScope: hostFilesystemScope,
-              executionScope,
-            })
-          : createShellJob({ ...launchOptions, cwd: directory });
-    };
+    const { desktopCli, usesDesktop, legacyDesktop, desktopDisabled, usesManagedScratch } =
+      desktopChecks(options, !!scratch, jobOptions.trustedWorkerLaunch, input.desktopEnabled);
+    const makeJob = createBackendFactory({
+      options,
+      jobOptions,
+      supervisor,
+      bun,
+      searchAsset,
+      git,
+      supervisorStamp,
+      nativeWorker,
+      native,
+      configuredStagedRuntime,
+      executionScope,
+      readOnlyWindowsJobs,
+      managedWrites,
+      signal: input.signal,
+    });
     const job = await makeJob();
-    const previews = new DesktopPreviewJobs(input.desktopPreview);
-    const handleOwners = new WeakMap<JobHandle, JobDefinition>();
+    const services = { endpoints, resolveInput: input.resolveInput };
     const extension = createShellExtension({
+      listening: (sessionId, executionId) => runtime.listening(sessionId, executionId),
       ...(selected.includes('computer.execute') && host?.desktopCli && input.computerExecutor
         ? windows && host.desktopCliDigest && guiAllowed
           ? {
@@ -1140,7 +705,6 @@ export async function createShellConfiguration(input: {
             : {}
         : {}),
       ...(host ? { permissionsSchema } : {}),
-      ...(macosGui ? { macosGui: true as const } : {}),
       ...(native ? { windowsNativeGitBash: true as const } : {}),
       ...(outputCollection ? { outputCollection: true } : {}),
       ...(windows ? { windows: true } : {}),
@@ -1177,7 +741,8 @@ export async function createShellConfiguration(input: {
                   command: { type: 'string', minLength: 1, maxLength: 262144 },
                   workdir: { type: 'string', minLength: 1, maxLength: 4096 },
                   permissions: permissionsSchema,
-                  ...(macosGui ? { gui: shellGuiSchema } : {}),
+                  access: compatibleAccessSchema(),
+                  ...(macosGui ? { gui: computerJobAppSchema } : {}),
                 },
                 required: ['command'],
                 additionalProperties: false,
@@ -1186,12 +751,10 @@ export async function createShellConfiguration(input: {
           : {}),
         async start(value, context) {
           let dispatched = false;
-          const reviewedScripts = riskSnapshots.get(context.executionId);
-          riskSnapshots.delete(context.executionId);
           try {
+            if (context.dispatchAuthorization?.materialReviewed)
+              throw new AgentError('authorization_check_unavailable');
             context.signal.throwIfAborted();
-            if (context.dispatchAuthorization?.materialReviewed && reviewedScripts)
-              await reviewedScripts.preparer.verify(reviewedScripts.snapshots, context.signal);
             const command =
               value && typeof value === 'object' && !Array.isArray(value)
                 ? value.command
@@ -1204,7 +767,6 @@ export async function createShellConfiguration(input: {
               powerShell ? commandPolicy.assets.length : 0,
               !!worker,
               windows?.kind,
-              confinedBashCompatibility,
             );
             await verifyShellDispatchAssets(
               launchAssets,
@@ -1243,7 +805,8 @@ export async function createShellConfiguration(input: {
               });
               let selectedJob = job;
               try {
-                if (executionScope(context).filesystem === 'workspace_write') {
+                const workerScope = executionScope(context);
+                if (workerScope.filesystem === 'workspace_write') {
                   const removal =
                     worker.phase === 'remove'
                       ? await removalScope(
@@ -1269,24 +832,20 @@ export async function createShellConfiguration(input: {
                     throw new JobStartError(undefined, 'worktree_permission_denied');
                   if (extra?.roots) {
                     const { roots, slotProof } = extra;
-                    selectedJob = await makeJob(
-                      cwd,
-                      context.signal,
-                      undefined,
-                      false,
-                      roots,
+                    selectedJob = await makeJob({
+                      directory: cwd,
+                      jobSignal: context.signal,
+                      worktreeRoots: roots,
                       slotProof,
-                    );
+                    });
                   } else if (extra) managedWrites.set(context.executionId, extra);
                 }
                 dispatched = true;
-                const handle = await selectedJob.start({ command }, context);
-                handleOwners.set(handle, selectedJob);
-                return handle;
-              } catch (error) {
-                if (error instanceof JobStartError && error.handle)
-                  handleOwners.set(error.handle, selectedJob);
-                throw error;
+                return await runtime.start({
+                  context,
+                  cwd,
+                  launch: { kind: 'worktree', command, backend: selectedJob, scope: workerScope },
+                });
               } finally {
                 managedWrites.delete(context.executionId);
                 workerScopes.delete(context.executionId);
@@ -1307,34 +866,69 @@ export async function createShellConfiguration(input: {
             const diagnostic = windowsShellDiagnostic(context);
             diagnostic?.mark('adapterEnter');
             const directory = await executionDirectory(parsed.workdir, context.sessionId);
-            const classified = await commandPolicy.classify(
-              command,
+            const {
+              classified,
+              read: verifiedRead,
+              projectCopy,
+              direct,
+              risk,
+            } = await planCommand(
+              parsed,
+              directory,
+              context,
               context.signal,
-              directory.path,
+              !!host &&
+                acceptedScopeLeaves(context, 'shell.command').some((leaf) => leaf.mode !== 'full'),
+              context,
             );
+            if (classified.hardDenied) throw new AgentError('shell_command_hard_denied');
+            if (host) verifyShellRisk(context, risk?.fingerprint);
             diagnostic?.mark('classificationDone');
+            const project = automaticProject(parsed, !!windows && !!host, context);
+            if (project || managedShell(parsed)) {
+              if (!host || classified.hardDenied || directory.path !== cwd)
+                throw new AgentError('preview_unavailable');
+              const { preview, engine } = previewFor(project ?? command, parsed.access, context);
+              verifyShellDigest(
+                context,
+                digestShellCommand(
+                  { kind: 'job', definitionId: 'shell.command', definitionVersion: '1' },
+                  parsed,
+                  directory,
+                  classified,
+                  undefined,
+                  { preview },
+                ),
+              );
+              return await runtime.start({
+                context,
+                cwd,
+                launch: {
+                  kind: 'preview',
+                  start: (owners) => startPreview(job, context, preview, owners, engine, services),
+                },
+              });
+            }
             if (classified.powerShell) {
               const denial = powerShellScopeDenial(classified.powerShell, executionScope(context));
               if (denial) throw new AgentError(denial);
             }
-            const scope = executionScope(context, !!native && !!confinedBashCompatibility);
+            const proxy = publicConsole(direct);
+            const confined = !!direct || !!verifiedRead?.queryWorker;
+            const scope = executionScope(context, !!native && confined);
             if (parsed.gui !== (scope.gui === true))
               throw new AgentError('macos_gui_shell_approval_required');
             const confinedNative =
               native &&
-              confinedBashCompatibility &&
-              defaultShellScope(scope) &&
+              confined &&
+              consoleScope(scope, proxy) &&
               acceptedScopeLeaves(context, 'shell.command').some(
                 (leaf) =>
                   leaf.mode === 'auto' &&
                   !leaf.nativeUserProcess &&
-                  defaultShellScope(leaf.executionScope),
+                  consoleScope(leaf.executionScope, proxy),
               );
             if (native && !confinedNative) hostExecutionScope(context, 'shell.command', true);
-            const verifiedRead =
-              parsed.gui || !host
-                ? undefined
-                : readPlan(command, classified, directory.path, parsed.executionScope);
             const read = windows && defaultShellScope(scope) ? verifiedRead : undefined;
             const fullShell = options.windows?.fullShellExecutable;
             const searchShell =
@@ -1344,13 +938,14 @@ export async function createShellConfiguration(input: {
             const confinedRead =
               verifiedRead?.officeCliDigest && !defaultShellScope(scope) ? undefined : verifiedRead;
             const search =
-              parsed.gui || read || confinedNative
+              parsed.gui || read || native
                 ? undefined
                 : ((windows ? undefined : confinedRead?.command) ??
                   readOnlySearchCommand(classified, searchShell, searchAsset.path));
             const delivery = {
               proof: documents.inspectForDispatch(parsed, directory.path, context.executionId),
             };
+            const parents = creationParents(parsed.access);
             // Compare with the final Store-accepted authorization, not a later policy read.
             // This detects observed directory changes; it does not pin an OS directory handle.
             if (host || context.dispatchAuthorization) {
@@ -1360,73 +955,36 @@ export async function createShellConfiguration(input: {
                 !isDeepStrictEqual(readWrites(), gitWrites)
               )
                 throw new AgentError('shell_workdir_changed');
+              if (!proxy && unsupportedAccess(parsed))
+                throw new AgentError('shell_access_unavailable');
               const digest = digestShellCommand(
                 { kind: 'job', definitionId: 'shell.command', definitionVersion: '1' },
                 parsed,
                 directory,
                 classified,
                 verifiedRead,
-                delivery,
+                { delivery, direct, parents },
               );
-              const leaves = [
-                ...dispatchScopeLeaves(
-                  context.dispatchAuthorization?.snapshot,
-                  'shell_dispatch_scope_unavailable',
-                ),
-              ];
-              if (
-                !context.dispatchAuthorization?.revision ||
-                !leaves.length ||
-                leaves.some(({ namespace, data }) => {
-                  const capability = data.capability;
-                  return (
-                    namespace !== 'builtin.permissions' ||
-                    !capability ||
-                    typeof capability !== 'object' ||
-                    Array.isArray(capability) ||
-                    capability.kind !== 'job' ||
-                    capability.definitionId !== 'shell.command' ||
-                    capability.definitionVersion !== '1' ||
-                    capability.commandDigest !== digest
-                  );
-                })
-              )
-                throw new AgentError('shell_workdir_changed');
+              verifyShellDigest(context, digest);
             }
 
             context.signal.throwIfAborted();
-            let staged: StagedBash | undefined;
-            let launch = read;
-            if (native && confinedNative) {
-              if (!waitForBash) throw new AgentError('windows_shell_asset_unavailable');
-              staged = await waitForBash(context.signal);
-              native.verifyStagedSources(staged.sourceDigests);
-              const compatibility = assets.find(({ path }) => path === confinedBashCompatibility);
-              if (
-                !compatibility ||
-                staged.sourceDigests.get(compatibility.path) !== compatibility.digest
-              )
-                throw new AgentError('shell_asset_changed');
-              diagnostic?.mark('stageReady');
-              const stagedRuntime = staged.runtime;
-              const pinnedGit = read?.git && {
-                path: stagedRuntime.git,
-                digest: stagedRuntime.gitDigest,
-              };
-              if (pinnedGit && pinnedGit.digest !== read?.git?.digest)
-                throw new AgentError('shell_asset_changed');
-              if (read) {
-                launch = readPlan(
-                  command,
-                  classified,
-                  directory.path,
-                  parsed.executionScope,
-                  staged.shell,
-                  pinnedGit,
-                );
-                if (!launch) throw new AgentError('shell_asset_changed');
-              }
-            }
+            if (
+              direct &&
+              !('operands' in direct) &&
+              consoleScope(scope, proxy) &&
+              acceptedScopeLeaves(context, 'shell.command').some((leaf) => leaf.mode === 'auto')
+            )
+              return runtime.start({
+                context,
+                cwd,
+                launch: {
+                  kind: 'direct',
+                  start: (owners) => startDirectJob(job, context, cwd, direct, owners),
+                },
+              });
+            if (proxy) throw new AgentError('shell_dispatch_scope_unavailable');
+            const launch = read;
             if (command.startsWith('computer_execute ') && (!parsed.gui || !desktopProof(context)))
               throw new AgentError('computer_target_unavailable');
             const desktopCommand = usesDesktop(command);
@@ -1440,39 +998,162 @@ export async function createShellConfiguration(input: {
               throw new AgentError('computer_access_required');
             const omitDesktop = (!!desktopCli || desktopCommand) && desktopDisabled();
             if (omitDesktop && desktopCommand) throw new AgentError('computer_control_disabled');
+            const auto =
+              host &&
+              !windows &&
+              scratch &&
+              acceptedScopeLeaves(context, 'shell.command').some((leaf) => leaf.mode === 'auto');
+            const broker =
+              parsed.access?.network === 'public' ||
+              (parsed.access?.network !== 'localhost' &&
+                !!host &&
+                !windows &&
+                !parsed.gui &&
+                scope.network === 'internet' &&
+                (scope.filesystem === 'workspace_write' || !!parsed.access) &&
+                acceptedScopeLeaves(context, 'shell.command').some((leaf) => leaf.mode === 'auto'));
+            const testView = direct && 'operands' in direct ? direct.operands : projectCopy;
+            const scratchOnly = !!auto && usesManagedScratch(parsed);
+            const publication = auto ? documents.publication(parsed) : undefined;
+            const readOnly =
+              !!host &&
+              !windows &&
+              !testView &&
+              !!verifiedRead &&
+              defaultShellScope(scope) &&
+              !parsed.gui &&
+              !scratchOnly &&
+              !publication &&
+              parsed.workdir !== '$KITE_SCRATCH_DIR';
             const roots =
+              !testView &&
+              !readOnly &&
+              !scratchOnly &&
+              !publication &&
               host &&
               !parsed.gui &&
               !launch &&
-              executionScope(context, !!staged).filesystem === 'workspace_write'
+              executionScope(context).filesystem === 'workspace_write'
                 ? directory.gitWrites
                 : undefined;
             let selectedJob =
-              roots || staged || parsed.workdir !== undefined || omitDesktop
-                ? await makeJob(directory.path, context.signal, staged, omitDesktop, roots)
+              parsed.access ||
+              broker ||
+              testView ||
+              readOnly ||
+              publication ||
+              roots ||
+              parsed.workdir !== undefined ||
+              omitDesktop
+                ? await makeJob({
+                    directory: directory.path,
+                    jobSignal: context.signal,
+                    omitDesktop: omitDesktop || scratchOnly || !!publication || readOnly,
+                    worktreeRoots: roots,
+                    scratchOnly,
+                    publicationTarget: publication?.target,
+                    workspaceReadOnly: readOnly,
+                    testView,
+                    publicNetworkOnly: broker,
+                    access: parsed.access,
+                    accessParents: parents,
+                  })
                 : job;
-            if (launch?.pair)
-              selectedJob = windowsReadPair(selectedJob, launch, readOnlyWindowsJobs);
+            if (launch?.steps)
+              selectedJob = windowsReadSequence(selectedJob, launch, readOnlyWindowsJobs);
             diagnostic?.mark('jobCreated');
-            const fixedDelivery = await documents.launch(delivery.proof);
+            const fixedDelivery = publication
+              ? await documents.publish(publication)
+              : await documents.launch(delivery.proof);
             context.signal.throwIfAborted();
+            const verifyRecoveryInputs =
+              host &&
+              !windows &&
+              input.automaticShellReview &&
+              !parsed.permissions &&
+              !parsed.access &&
+              !parsed.gui &&
+              !desktopCommand &&
+              !worker &&
+              !direct &&
+              !verifiedRead &&
+              !scratchOnly &&
+              !publication &&
+              !fixedDelivery &&
+              !broker &&
+              (!testView || (testView === true && projectTest(command))) &&
+              defaultShellScope(scope) &&
+              acceptedScopeLeaves(context, 'shell.command').every((l) => l.mode === 'auto') &&
+              !search &&
+              !parsed.cancellation
+                ? captureRecoveryInputs(
+                    directory.path,
+                    cwd,
+                    classified.plainCommands ?? classified.groupedCommands,
+                  )
+                : undefined;
             dispatched = true;
             if (launch) readOnlyWindowsJobs.set(context.executionId, launch);
             try {
-              const handle = await selectedJob.start(
-                {
-                  command:
-                    fixedDelivery ?? launch?.command ?? (staged ? command : (search ?? command)),
-                },
+              const handle = await runtime.start({
                 context,
-              );
-              handleOwners.set(handle, selectedJob);
+                cwd: directory.path,
+                launch: {
+                  kind: verifiedRead?.officeCliDigest ? 'office' : 'shell',
+                  command: fixedDelivery ?? launch?.command ?? search ?? command,
+                  backend: selectedJob,
+                  scope,
+                },
+              });
+              if (host && verifyRecoveryInputs) {
+                runtime.offerRecovery(handle, {
+                  cwd: directory.path,
+                  nativeAvailable: !roots?.length,
+                  projectCopy: !!testView,
+                  risk,
+                  verify: () => verifyRecoveryInputs(handle),
+                  async prepare(grant) {
+                    const current = await executionDirectory(parsed.workdir, context.sessionId);
+                    if (
+                      !isDeepStrictEqual(current, directory) ||
+                      !isDeepStrictEqual(readWrites(), gitWrites)
+                    )
+                      throw new AgentError('shell_workdir_changed');
+                    await verifyShellDispatchAssets(launchAssets, false, context.signal);
+                    const retry = await makeJob({
+                      directory: directory.path,
+                      jobSignal: context.signal,
+                      omitDesktop: true,
+                      worktreeRoots: roots,
+                      testView: grant.kind !== 'native' && !!testView,
+                      publicNetworkOnly: grant.network === 'public_https',
+                    });
+                    return async () => {
+                      context.signal.throwIfAborted();
+                      try {
+                        verifyRecoveryInputs(handle);
+                      } catch (cause) {
+                        throw new JobStartError(undefined, 'shell_review_target_changed', {
+                          cause,
+                        });
+                      }
+                      return runtime.start({
+                        context,
+                        cwd: directory.path,
+                        launch: {
+                          kind: 'recovery',
+                          command,
+                          backend: retry,
+                          grant,
+                          original: handle,
+                        },
+                      });
+                    };
+                  },
+                });
+              }
               previews.start(handle, context, command, desktopCli, cwd);
               return handle;
-            } catch (error) {
-              if (error instanceof JobStartError && error.handle)
-                handleOwners.set(error.handle, selectedJob);
-              throw error;
             } finally {
               readOnlyWindowsJobs.delete(context.executionId);
             }
@@ -1481,24 +1162,25 @@ export async function createShellConfiguration(input: {
               throw new JobStartError(
                 undefined,
                 error instanceof Error ? error.message : 'shell_preparation_failed',
+                { cause: error },
               );
             if (!options.host || error instanceof AgentError || error instanceof JobStartError)
               throw error;
             // Only a fixed non-secret adapter code crosses the ordinary Job
             // failure contract; private paths and native error text stay private.
             const message = error instanceof Error ? error.message : '';
+            const fallback = startCode('dispatch', error);
             throw new AgentError(
-              /^[a-z][a-z0-9_]{1,80}$/.test(message) ? message : 'shell_start_failed',
+              /^[a-z][a-z0-9_]{1,80}$/.test(message) ? message : fallback,
+              undefined,
+              false,
+              { cause: error },
             );
           }
         },
-        observe: (handle) => (handleOwners.get(handle) ?? job).observe(handle),
-        cancel: (handle) => (handleOwners.get(handle) ?? job).cancel(handle),
-        async dispose(handle) {
-          previews.stop(handle);
-          await (handleOwners.get(handle) ?? job).dispose(handle);
-          handleOwners.delete(handle);
-        },
+        observe: (handle) => runtime.observe(handle),
+        cancel: (handle) => runtime.cancel(handle),
+        dispose: (handle) => runtime.dispose(handle),
       },
     });
     let workingEnvironment: WorkingEnvironment | undefined;
@@ -1579,7 +1261,6 @@ export async function createShellConfiguration(input: {
         if (!value || (value.gui && (!macosGui || kind !== 'job'))) return null;
         if (worktree?.profile && parseWorkerCommand(value.command, worktree.configuration))
           return null;
-        if (kind === 'job') riskSnapshots.delete(request.executionId);
         const directory = await executionDirectory(value.workdir, request.sessionId);
         const desktop =
           kind === 'job' && value.gui && !value.workdir
@@ -1589,6 +1270,7 @@ export async function createShellConfiguration(input: {
           const material = desktopRiskMaterial(desktop, value.command, directory.path);
           return { material, fingerprint: digest(material), reusable: false };
         }
+        if (value.gui) return null;
         const preparer =
           value.workdir === undefined
             ? riskPreparer
@@ -1597,25 +1279,9 @@ export async function createShellConfiguration(input: {
                 cwd: directory.path,
                 binding: { ...riskOptions.binding, cwd: directory },
               });
-        const confinedNative =
-          native &&
-          confinedBashCompatibility &&
-          host &&
-          kind === 'job' &&
-          defaultShellScope(value.executionScope);
-        const reviewScope = value.gui
-          ? ({
-              ...value.executionScope,
-              macosGui: {
-                session: 'Aqua',
-                runsAs: 'current_user',
-                kiteSeatbelt: false,
-                systemLaunchedApplicationsMayOutliveJob: true,
-              },
-            } as const)
-          : native && !confinedNative
-            ? nativeScope
-            : value.executionScope;
+        if (host && !native && !value.permissions && !value.access)
+          await classifyScope(value, request.signal, directory.path);
+        const reviewScope = native ? nativeScope : value.executionScope;
         const delivery = documents.review(
           value,
           directory.path,
@@ -1628,12 +1294,10 @@ export async function createShellConfiguration(input: {
         const current = await verifyShellReviewDirectory(
           directory,
           () => executionDirectory(value.workdir, request.sessionId),
-          host && !value.gui && reviewScope.filesystem === 'workspace_write' ? cwd : undefined,
+          host && reviewScope.filesystem === 'workspace_write' ? cwd : undefined,
           readWrites,
-          !value.gui,
+          true,
         );
-        if (kind === 'job' && prepared.snapshots.length)
-          riskSnapshots.set(request.executionId, { preparer, snapshots: prepared.snapshots });
         return shellReviewWithDirectory(prepared, current);
       },
       async describeRequest(
@@ -1691,7 +1355,7 @@ export async function createShellConfiguration(input: {
         )
           return { hardAllowed: false, denialReason: 'invalid_worktree_arguments' };
         if (worktreeCall) {
-          const commandDigest = worktreeCommandDigest(request);
+          const commandDigest = worktreeCommandDigest(request, worktree, options);
           if (!host && worktreeCall.action !== 'list')
             return {
               commandDigest,
@@ -1746,16 +1410,12 @@ export async function createShellConfiguration(input: {
                     configurationIdentity: digest(worktree.configuration),
                   },
                 }),
-            autoReviewKey: createHash('sha256')
-              .update(
-                JSON.stringify({
-                  request: request.input,
-                  configuration: worktree.configuration,
-                  assets: worktree.assets,
-                  profile: worktree.profile.digest,
-                }),
-              )
-              .digest('hex'),
+            autoReviewKey: hashShellObject({
+              request: request.input,
+              configuration: worktree.configuration,
+              assets: worktree.assets,
+              profile: worktree.profile.digest,
+            }),
           };
         }
         if (!shellCommandKind(request)) return undefined;
@@ -1796,16 +1456,51 @@ export async function createShellConfiguration(input: {
           request.signal.throwIfAborted();
           return { hardAllowed: false, denialReason: 'shell_workdir_unavailable' };
         }
-        const classified = await commandPolicy.classify(
-          value.command,
+        const {
+          classified,
+          read: plan,
+          unattended,
+          projectCopy,
+          direct,
+          risk,
+        } = await planCommand(
+          value,
+          directory,
+          policy?.mode === 'auto',
           request.signal,
-          directory.path,
+          !!policy?.workspaceTrust && policy.mode !== 'full',
+          request,
         );
         if (
           policy?.mode !== 'full' &&
           documents.inspect(value, directory.path) === 'invalid-source'
         )
           return { hardAllowed: false, denialReason: 'document_delivery_source_invalid' };
+        const project = automaticProject(value, !!windows && !!host && policy?.mode === 'auto');
+        if (project || managedShell(value)) {
+          if (!host || classified.hardDenied || directory.path !== cwd)
+            return { hardAllowed: false, denialReason: 'preview_unavailable' };
+          try {
+            const { preview } = previewFor(project ?? value.command, value.access, request);
+            return {
+              hardAllowed: true,
+              safeRead: false,
+              ...(risk ? { shellRisk: risk } : {}),
+              ...managedEffects(
+                project ? { ...value, command: project } : value,
+                request.kind === 'job',
+                policy?.mode === 'full' || !!unattended,
+                policy?.mode === 'auto' && !!preview.serviceExecution,
+              ),
+              executionScope: value.executionScope,
+              commandDigest: digestShellCommand(request, value, directory, classified, undefined, {
+                preview,
+              }),
+            };
+          } catch {
+            return { hardAllowed: false, denialReason: 'preview_root_unavailable' };
+          }
+        }
         const ps = classified.powerShell;
         const scope =
           policy?.mode === 'full'
@@ -1825,22 +1520,25 @@ export async function createShellConfiguration(input: {
             effects: ['process', 'external', 'network'],
             executionScope: value.executionScope,
           };
-        const plan = host
-          ? readPlan(value.command, classified, directory.path, value.executionScope)
-          : undefined;
         const verifiedRead = host
           ? plan
           : defaultShellScope(value.executionScope) &&
             readOnlySearchCommand(classified, shell.path, searchAsset.path);
+        const proxy = publicConsole(direct);
+        if (!proxy && unsupportedAccess(value))
+          return { hardAllowed: false, denialReason: 'shell_access_unavailable' };
         const nativeAutoConfined =
           native &&
-          confinedBashCompatibility &&
+          (direct || plan?.queryWorker) &&
           host &&
-          request.kind === 'job' &&
+          (proxy || request.kind === 'job' || !!plan?.queryWorker) &&
           policy?.mode === 'auto' &&
-          defaultShellScope(value.executionScope);
+          consoleScope(value.executionScope, proxy);
         return {
-          commandDigest: digestShellCommand(request, value, directory, classified, plan),
+          commandDigest: digestShellCommand(request, value, directory, classified, plan, {
+            direct,
+          }),
+          ...(risk ? { shellRisk: risk } : {}),
           ...(host &&
           windows &&
           !native &&
@@ -1852,6 +1550,23 @@ export async function createShellConfiguration(input: {
                   windows.kind === 'powershell' ? ('powershell' as const) : ('git-bash' as const),
               }
             : {}),
+          ...(proxy
+            ? {
+                effects: ['process', 'network'] as const,
+                ...(request.kind === 'job' && !unattended
+                  ? { requiresApproval: true as const }
+                  : { autoReview: 'none' as const }),
+              }
+            : policy?.mode === 'auto' &&
+                request.kind === 'job' &&
+                ((unattended && !risk) ||
+                  direct ||
+                  (host &&
+                    !windows &&
+                    scratch &&
+                    (usesManagedScratch(value) || documents.publication(value) || projectCopy)))
+              ? { autoReview: 'none' as const }
+              : {}),
           ...(verifiedRead ? { safeRead: true, effects: ['read'] as const } : {}),
           ...(ps && !ps.readOnly && !plan?.officeCli
             ? {
@@ -1872,32 +1587,26 @@ export async function createShellConfiguration(input: {
                 autoTimeoutScope: value.executionScope,
               }
             : {}),
-          autoReviewKey: createHash('sha256')
-            .update(
-              JSON.stringify({
-                command: value.command,
-                cwd: directory,
-                env: Object.entries(options.env).sort(([a], [b]) => a.localeCompare(b)),
-                assets,
-                parserAssets: commandPolicy.assets,
-                ...(options.windows ? { git: git ?? null } : {}),
-                executionScope: host ? value.executionScope : null,
-                configurationId: options.configurationId,
-              }),
-            )
-            .digest('hex'),
-          // Only the confined dispatching Job can carry a native Bash read proof.
+          autoReviewKey: hashShellObject({
+            command: value.command,
+            cwd: directory,
+            env: Object.entries(options.env).sort(([a], [b]) => a.localeCompare(b)),
+            assets,
+            parserAssets: commandPolicy.assets,
+            ...(options.windows ? { git: git ?? null } : {}),
+            executionScope: host ? value.executionScope : null,
+            configurationId: options.configurationId,
+          }),
+          // Direct operations and pinned native queries do not start the installed user shell.
           ...(nativeAutoConfined
             ? { safeRead: !!verifiedRead, autoTimeoutScope: 'stop' as const }
             : native
               ? {
                   windowsNativeUserProcess: true as const,
-                  ...(verifiedRead &&
-                  request.kind === 'tool' &&
-                  policy?.mode === 'auto' &&
-                  confinedBashCompatibility &&
-                  value.cancellation !== 'detached'
-                    ? { readOnlyShellHandoff: true as const }
+                  // The native scope describes what the installed process can access.
+                  // Auto decides once on the classified Job, never on its parent Tool.
+                  ...(policy?.mode === 'auto' && request.kind === 'job' && !risk
+                    ? { autoReview: 'none' as const }
                     : {}),
                   safeRead: false,
                   effects: ['process', 'external', 'network'] as const,
@@ -1912,13 +1621,9 @@ export async function createShellConfiguration(input: {
       commandDigest,
       async commandPrefix(request: AuthorizationRequest) {
         const value = commandRequest(request, !!host);
-        if (!value || value.gui || value.command.length > 8192) return;
+        if (!value || value.gui || managedShell(value) || value.command.length > 8192) return;
         const directory = await executionDirectory(value.workdir, request.sessionId);
-        const classified = await commandPolicy.classify(
-          value.command,
-          request.signal,
-          directory.path,
-        );
+        const { classified } = await classifyScope(value, request.signal, directory.path);
         if (classified.hardDenied) return;
         const argv = literalPrefixArgv(
           value.command,

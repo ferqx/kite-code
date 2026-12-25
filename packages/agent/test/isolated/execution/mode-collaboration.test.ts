@@ -51,6 +51,7 @@ async function fixture(holdActivation = false, holdDispatch = false, reviewer?: 
     followSent = false,
     parentCalls = 0,
     childId = '',
+    childTarget = '',
     mutations = 0;
   const dispatches: Parameters<Store['markDispatching']>[0][] = [];
   const store = new Proxy(actual, {
@@ -175,8 +176,8 @@ async function fixture(holdActivation = false, holdDispatch = false, reviewer?: 
           name: spawn ? 'spawn_agent' : 'follow_up_agent',
           arguments: JSON.stringify(
             spawn
-              ? { prompt: 'One exact child effect' }
-              : { agent_id: childId, content: 'Second exact child effect' },
+              ? { task_name: 'Effect', message: 'One exact child effect' }
+              : { target: childTarget, message: 'Second exact child effect' },
           ),
         };
         yield { ...finish, reason: 'tool_calls' };
@@ -301,6 +302,10 @@ async function fixture(holdActivation = false, holdDispatch = false, reviewer?: 
           null,
       )
     ).childSessionId!;
+    const spawn = (await actual.listExecutions('s')).find(
+      (row) => row.definitionId === 'task.spawn',
+    )!;
+    childTarget = (spawn.result as { details: { target: string } }).details.target;
     return childId;
   };
   return {
@@ -440,7 +445,7 @@ test('a child old full proof cannot dispatch when the durable root revision chan
   }
 });
 
-test('an ended parent child replaces pending human approval with a real automatic review and tightens back before a late automatic permit', async () => {
+test('an ended parent child replaces stale pending cards across Auto transitions without invoking a reviewer', async () => {
   const review = gate();
   let calls = 0;
   const f = await fixture(false, false, {
@@ -464,7 +469,19 @@ test('an ended parent child replaces pending human approval with a real automati
     f.turns[0]!.release();
     const original = await f.pending();
     await f.setMode('auto');
-    await until(async () => (calls === 1 ? true : null));
+    await until(async () =>
+      (
+        await f.actual.getInteraction({
+          expectedStoreId: f.base.expectedStoreId,
+          sessionId: 's',
+          interactionId: original.id,
+        })
+      )?.state === 'cancelled'
+        ? true
+        : null,
+    );
+    const automatic = await f.pending();
+    expect(calls).toBe(0);
     expect(
       (
         await f.actual.getInteraction({
@@ -475,6 +492,17 @@ test('an ended parent child replaces pending human approval with a real automati
       )?.state,
     ).toBe('cancelled');
     const strict = await f.setMode('accept_edits');
+    await until(async () =>
+      (
+        await f.actual.getInteraction({
+          expectedStoreId: f.base.expectedStoreId,
+          sessionId: 's',
+          interactionId: automatic.id,
+        })
+      )?.state === 'cancelled'
+        ? true
+        : null,
+    );
     const current = await f.pending();
     expect(current.id).not.toBe(original.id);
     review.release();
@@ -495,7 +523,7 @@ test('an ended parent child replaces pending human approval with a real automati
     expect(f.dispatches[0]?.authorization).toMatchObject({
       controlReads: [{ kind: 'permission.mode', scope: 'session:s', revision: strict.revision }],
     });
-    expect(calls).toBe(1);
+    expect(calls).toBe(0);
     expect(f.effects()).toBe(1);
   } finally {
     review.release();

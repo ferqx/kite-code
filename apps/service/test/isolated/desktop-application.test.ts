@@ -1,19 +1,15 @@
 import { expect, test } from 'bun:test';
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import {
   desktopCapability,
   desktopLaunch,
   desktopTarget,
   parseDesktopCommand,
 } from '../../../../packages/agent/src/jobs/desktop-application';
-import { buildDesktopAssets } from '../../scripts/build-desktop-assets';
-import { fixture, nativeTest } from './shell-configuration.fixture';
+import { nativeTest } from './shell-configuration.fixture';
 
 const status = '"$KITE_AGENT_DESKTOP" status --app Calculator';
 const click = '"$KITE_AGENT_DESKTOP" click --app Calculator --name \'乘\'';
-const scope = { filesystem: 'full_access', network: 'internet', gui: 'Calculator' } as const;
 test('only fixed desktop invocations with one exact target qualify', () => {
   expect(parseDesktopCommand(click)).toStrictEqual({
     action: 'click',
@@ -73,97 +69,6 @@ nativeTest(
     ).toThrow('desktop_application_changed');
   },
 );
-for (const mode of ['full', 'auto', 'accept_edits'] as const)
-  nativeTest(
-    `desktop scope dispatch and revocation in ${mode}`,
-    async () => {
-      const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-desktop-scope-')));
-      try {
-        buildDesktopAssets(root);
-        const f = await fixture({
-          mode,
-          hostBoundary: true,
-          macosGui: true,
-          desktopCli: join(root, 'desktop-assets', 'agent-desktop'),
-          persistentPermissions: true,
-          command: status,
-          review: 'approve_once',
-        });
-        try {
-          f.a.permissions(scope);
-          await f.submit('grant-first');
-          {
-            const card = await f.approve('shell.command', 'allow-app', 'same_command');
-            expect(JSON.stringify(card.request)).toContain('builtin.gui.session');
-          }
-          await f.done('grant-first');
-          const jobs = async () =>
-            (await f.store.listExecutions('s')).filter((e) => e.definitionId === 'shell.command');
-          expect((await jobs())[0]).toMatchObject({
-            status: 'succeeded',
-            authorization: { dispatched: true },
-          });
-          await f.submit('grant-second');
-          await f.done('grant-second');
-          expect((await jobs())[1]).toMatchObject({
-            status: 'succeeded',
-            authorization: { dispatched: true },
-          });
-          expect(f.a.reviews).toHaveLength(0);
-          expect((await f.store.listInteractions(f.base)).interactions).toHaveLength(1);
-          const grants = await f.permissionManagement.readGrants(f.base);
-          await f.permissionManagement.clearGrants({
-            ...f.base,
-            commandId: 'clear',
-            ifRevision: grants.revision,
-          });
-          await f.submit('grant-third');
-          await f.approve('shell.command', 'after-clear', 'same_command');
-          await f.done('grant-third');
-          expect((await jobs())[2]?.status).toBe('succeeded');
-          expect(f.a.reviews).toHaveLength(0);
-          if (mode === 'auto') {
-            f.a.command(status.replace('Calculator', 'Clock'));
-            f.a.permissions({ ...scope, gui: 'Clock' });
-            await f.submit('grant-other');
-            await f.approve('shell.command', 'allow-clock', 'same_command');
-            await f.done('grant-other');
-            expect((await jobs()).at(-1)?.status).toBe('succeeded');
-            expect(f.a.reviews).toHaveLength(0);
-            f.a.command(status);
-            f.a.permissions(scope);
-            await f.submit('grant-return');
-            await f.done('grant-return');
-            expect((await jobs()).at(-1)?.status).toBe('succeeded');
-            expect(f.a.reviews).toHaveLength(0);
-          }
-          if (mode === 'full') {
-            f.a.command('printf unchanged');
-            await f.submit('grant-ordinary');
-            const card = await f.card('shell.command');
-            expect(card.request).toMatchObject({
-              options: [{ kind: 'once' }, { kind: 'scope', scope: { tool: 'shell.command' } }],
-            });
-            expect((await f.store.getExecution(card.executionId))?.status).toBe('planned');
-            await f.runtime.answerInteraction({
-              ...f.base,
-              presentationSessionId: 's',
-              commandId: 'deny-ordinary',
-              interactionId: card.id,
-              expectedRevision: card.revision,
-              answer: { kind: 'approval', decision: 'deny' },
-            });
-            await f.done('grant-ordinary');
-          }
-        } finally {
-          await f.close();
-        }
-      } finally {
-        rmSync(root, { recursive: true, force: true });
-      }
-    },
-    40000,
-  );
 
 test('desktop field values are data and document actions require scoped targets', () => {
   const cli = '"$KITE_AGENT_DESKTOP"';

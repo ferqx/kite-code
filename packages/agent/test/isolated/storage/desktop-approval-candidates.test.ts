@@ -1,32 +1,36 @@
-import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
-import { desktopApprovalCandidatesSql } from '../../../src/storage/sqlite/permission-grants';
+import { verifyAuthorizationCheckDispatch } from '../../../src/storage/sqlite/authorization-check';
+import { call } from '../../../src/storage/sqlite/operations/dispatch';
 
-test('desktop lookup keeps the original approved scope behind 100 unrelated reviews and respects clear', () => {
-  const db = new Database(':memory:');
-  try {
-    db.exec(`CREATE TABLE command(id TEXT,subject_id TEXT);
- INSERT INTO command VALUES('cmd','owner');
- CREATE TABLE execution(id TEXT,origin_command_id TEXT,origin_store_id TEXT,session_id TEXT,kind TEXT,adapter_id TEXT,definition_version TEXT,state TEXT,dispatched INTEGER,cancel_requested INTEGER,dispatch_authorization_json TEXT)`);
-    const insert = db.query(
-      "INSERT INTO execution VALUES(?,'cmd','store','session','job','shell.command','1','succeeded',1,0,?)",
+test('retired desktop and MCP check evidence cannot authorize a fresh dispatch', () => {
+  for (const authorization of [
+    { checkExecutionId: 'legacy' },
+    { reviewExecutionId: 'legacy' },
+    { materialReviewed: true },
+    { interactionId: 'stale-card', checkExecutionId: 'legacy' },
+    { policyEvidenceId: 'policy', checkExecutionId: 'legacy' },
+  ]) {
+    expect(() => verifyAuthorizationCheckDispatch({} as never, { authorization } as never)).toThrow(
+      'permission_denied',
     );
-    for (let i = 0; i <= 100; i++)
-      insert.run(
-        String(i),
-        JSON.stringify({
-          desktopGrantEpoch: '0',
-          snapshot: {
-            data: { current: { data: { desktopReview: { scopeDigest: 'scope-' + i } } } },
-          },
-        }),
-      );
-    const query = db.query(desktopApprovalCandidatesSql);
-    expect(query.all('store', 'session', 'owner', '0', 'scope-0')).toMatchObject([{ id: '0' }]);
-    expect(query.all('store', 'session', 'owner', '1', 'scope-0')).toEqual([]);
-    expect(query.all('store', 'session', 'other', '0', 'scope-0')).toEqual([]);
-    expect(query.all('store', 'other', 'owner', '0', 'scope-0')).toEqual([]);
-  } finally {
-    db.close();
+  }
+  expect(() =>
+    verifyAuthorizationCheckDispatch(
+      { row: () => ({ id: 'prior-check' }) } as never,
+      { executionId: 'old-target', authorization: { interactionId: 'stale-card' } } as never,
+    ),
+  ).toThrow('authorization_check_unavailable');
+});
+
+test('old worker operations cannot create, resume or finish an approval or issue reusable evidence', () => {
+  for (const method of [
+    'ensureAuthorizationCheck',
+    'prepareAuthorizationCheck',
+    'dispatchAuthorizationCheck',
+    'persistAuthorizationCheckPartial',
+    'finishAuthorizationCheck',
+    'resolveAutoAuthorization',
+  ] as const) {
+    expect(() => call.call({} as never, method, [{}])).toThrow('authorization_check_unavailable');
   }
 });

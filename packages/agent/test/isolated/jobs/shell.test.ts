@@ -1,8 +1,9 @@
 import { afterEach, expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { JobDefinition, JobEvent, JobHandle } from '@kite-ai/agent/extensions';
+import { spawnAsset } from '../../../src/files-native-binding';
 import { createShellJob } from '../../../src/jobs/shell';
 
 const roots: string[] = [];
@@ -10,7 +11,7 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 async function fixture(maxQueuedBytes?: number) {
-  const root = mkdtempSync(join(tmpdir(), 'kite-shell-job-'));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'kite-shell-job-')));
   roots.push(root);
   const result = await Bun.build({
     entrypoints: [join(import.meta.dir, '../../../src/platform/process/shell-supervisor.ts')],
@@ -158,10 +159,12 @@ posixTest(
       entrypoints: [join(import.meta.dir, '../../../src/jobs/shell.ts')],
       outdir: join(f.root, 'jobs'),
       target: 'bun',
-      packages: 'external',
       naming: 'shell.js',
     });
     expect(built.success).toBe(true);
+    cpSync(join(import.meta.dir, '../../../src/native/files'), join(f.root, 'jobs/native/files'), {
+      recursive: true,
+    });
     const leaf = (await import(built.outputs[0]!.path)) as {
       createShellJob: typeof createShellJob;
       shellSupervisorAsset(): string;
@@ -205,6 +208,11 @@ process.stdin.resume(); process.stdin.on('end',()=>process.exit(0));`,
         naming: 'host.js',
       });
       expect(built.success).toBe(true);
+      cpSync(
+        join(import.meta.dir, '../../../src/native/files'),
+        join(f.root, 'host/native/files'),
+        { recursive: true },
+      );
       const parent = Bun.spawn([process.execPath, built.outputs[0]!.path, f.path, f.root], {
         stdin: 'pipe',
         stdout: 'pipe',
@@ -348,6 +356,7 @@ posixTest(
     guardian.stdin.write(
       `${JSON.stringify({
         type: 'start',
+        spawnAsset: spawnAsset(),
         nonce,
         executable: '/bin/sh',
         argv: [

@@ -5,6 +5,7 @@ import { setImmediate } from 'node:timers/promises';
 import ignore, { type Ignore } from 'ignore';
 import { Minimatch } from 'minimatch';
 import { AgentError, type SessionExecutionRoot } from '../storage/types';
+import type { ProjectSnapshot } from './files/project-snapshot';
 import { hasPdfHeader, unsupportedFileRead } from './files/read-scope';
 import { exactFileLineCounts, fileChangePreview } from './files-diff';
 import { createWorkspaceFileIo } from './files-io';
@@ -138,7 +139,7 @@ export interface WorkspaceFiles {
   /** Trusted host metadata only: strict parent/file identity from the actual native IO. */
   inspectIdentity(path: string): Promise<{ parent: FileIdentity; file: FileIdentity | null }>;
   /** Stable identity of the actual held workspace directory, without reading a file. */
-  inspectRootIdentity?(): Promise<FileIdentity>;
+  inspectRootIdentity?(directory?: string): Promise<FileIdentity>;
   /** Trusted host byte primitives; not additional Model tools or authority. */
   readBytes(
     path: string,
@@ -255,6 +256,29 @@ export function createWorkspaceFiles(options: {
   /** Trusted host may apply the same deny scope to ordinary Tools as well as byte recovery. */
   protectReads?: boolean;
 }): WorkspaceFiles & NativeFileEditBatch {
+  const {
+    readSiblings: _internal,
+    projectEntries: _entries,
+    ...files
+  } = createProjectFiles(options);
+  return files;
+}
+
+// Internal project snapshot reader. No grouped reads are published to tools.
+export function createProjectFiles(
+  options: Parameters<typeof createWorkspaceFiles>[0],
+  projectCapture = false,
+  snapshot?: ProjectSnapshot,
+): WorkspaceFiles &
+  NativeFileEditBatch & {
+    projectEntries(path: string): FileEntry[];
+    readSiblings(
+      directory: string,
+      names: readonly string[],
+      signal: AbortSignal,
+      remaining: number,
+    ): Promise<FileByteSnapshot[]>;
+  } {
   const max = options.maxFileBytes;
   if (max !== undefined && (!Number.isSafeInteger(max) || max < 1)) fail('file_limit_invalid');
   if (options.protectedPaths !== undefined && !Array.isArray(options.protectedPaths))
@@ -413,9 +437,29 @@ export function createWorkspaceFiles(options: {
     activeReads.add(pending);
     return pending;
   }
+  // Only one serial project capture owns this cursor. Windows directory
+  // handles deny delete sharing. Keep the common prefix pinned, never reopen
+  // a path by string and never cache a permission decision.
+  const pinned: { name: string; fd: number }[] = [];
+  const cursor = projectCapture && process.platform === 'win32' && protectReads;
+  function projectParent(parts: string[], strict: boolean) {
+    if (activeReads.size || parts.length > 33) fail('file_input_invalid');
+    let shared = 0;
+    while (shared < pinned.length && pinned[shared]!.name === parts[shared]) shared++;
+    while (pinned.length > shared) io.closeHandle(pinned.pop()!.fd);
+    let parent = rootFd;
+    for (const [i, name] of parts.entries()) {
+      if (i === pinned.length)
+        pinned.push({ name, fd: io.openAt(parent, name, 'directory', strict) });
+      parent = pinned[i]!.fd;
+      if (strict) io.verifyOwner(parent);
+      else if (i < shared) io.stat(parent);
+    }
+    return parent;
+  }
   async function withReadParent<T>(
     path: string,
-    work: (parent: number, name: string) => Promise<T>,
+    work: (parent: number, name: string, verifyParents: () => void) => Promise<T>,
     strict = false,
   ): Promise<T> {
     check();
@@ -423,6 +467,13 @@ export function createWorkspaceFiles(options: {
     if (!parts.length) fail('file_path_invalid');
     if ((strict || protectReads) && isProtected(parts.join('/'))) fail('file_path_protected');
     if (strict) io.verifyOwner(rootFd);
+    if (cursor && strict) {
+      const fd = projectParent(parts.slice(0, -1), true);
+      return work(fd, parts.at(-1)!, () => {
+        io.verifyOwner(rootFd);
+        for (const entry of pinned) io.verifyOwner(entry.fd);
+      });
+    }
     const opened: number[] = [];
     let fd = rootFd;
     let failed = false;
@@ -434,7 +485,10 @@ export function createWorkspaceFiles(options: {
         opened.push(fd);
         if (strict) io.verifyOwner(fd);
       }
-      result = await work(fd, parts.at(-1)!);
+      result = await work(fd, parts.at(-1)!, () => {
+        io.verifyOwner(rootFd);
+        for (const id of opened) io.verifyOwner(id);
+      });
     } catch (error) {
       failed = true;
       failure = error;
@@ -735,18 +789,29 @@ export function createWorkspaceFiles(options: {
         if (before.nlink !== 1n) fail('file_owner_invalid');
       }
       if (before.size > BigInt(limit)) fail('file_too_large');
+      // A project file is already bounded by its strict pre-read stat.
+      // Read directly into its final storage, including large SWC images.
+      const dependency = strict && path.startsWith('node_modules/') ? snapshot : undefined;
+      const image = path.endsWith('.node') ? undefined : dependency;
+      const stamp = [before.dev, before.ino, before.size, before.mtimeNs, before.ctimeNs].join(':');
+      const cached = image?.reuse(path, stamp, Number(before.size));
+      const target =
+        cached?.bytes ?? (projectCapture ? Buffer.alloc(Number(before.size)) : undefined);
       const chunks: Buffer[] = [];
       const digest = createHash('sha256');
-      let count = 0;
-      const block = Buffer.alloc(64 * 1024);
-      for (;;) {
-        const size = io.read(fd, block);
+      let count = cached?.bytes.length ?? 0;
+      const block = Buffer.alloc(target ? 1 : Math.min(65536, Math.max(4096, Number(before.size))));
+      while (!cached) {
+        const output =
+          target && count < target.length ? target.subarray(count, count + 65536) : block;
+        const size = io.read(fd, output);
         if (!size) break;
         count += size;
         if (!Number.isSafeInteger(count) || count > limit) fail('file_too_large');
-        const chunk = Buffer.from(block.subarray(0, size));
+        if (target && count > target.length) fail('file_changed');
+        const chunk = output.subarray(0, size);
         digest.update(chunk);
-        chunks.push(chunk);
+        if (!target) chunks.push(Buffer.from(chunk));
         yield;
       }
       const after = io.stat(fd);
@@ -761,11 +826,14 @@ export function createWorkspaceFiles(options: {
         BigInt(count) !== after.size
       )
         fail('file_changed');
+      const bytes = target ?? Buffer.concat(chunks, count);
+      const hash = cached?.hash ?? digest.digest('hex');
+      if (!cached) dependency?.record(path, image ? stamp : '', hash, bytes);
       return {
         path,
-        bytes: Buffer.concat(chunks, count),
+        bytes,
         baseline: {
-          hash: digest.digest('hex'),
+          hash,
           size: count,
           device: String(after.dev),
           inode: String(after.ino),
@@ -899,12 +967,20 @@ export function createWorkspaceFiles(options: {
   function entries(path: string): FileEntry[] {
     const parts = segments(path);
     const sentinel = [...parts, '.kite-list-sentinel'].join('/');
-    return withParent(sentinel, (parent) => {
-      const result = io
-        .listAt(parent)
-        .filter((entry) => !protectReads || !isProtected([...parts, entry.name].join('/')));
+    const list = (parent: number) => {
+      const listing =
+        snapshot && (path === 'node_modules' || path.startsWith('node_modules/'))
+          ? snapshot.directory(path, io, parent)
+          : io.listAt(parent);
+      const result = listing.filter(
+        (entry) => !protectReads || !isProtected([...parts, entry.name].join('/')),
+      );
       return result.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-    });
+    };
+    if (!cursor) return withParent(sentinel, list);
+    check();
+    if (isProtected(sentinel)) fail('file_path_protected');
+    return list(projectParent(parts, false));
   }
   /** Cooperative budget; each caller retains ownership of its live handles until finally. */
   function queryCheckpoint(signal?: AbortSignal) {
@@ -1054,7 +1130,113 @@ export function createWorkspaceFiles(options: {
   async function editBatch(input: FileEditBatchInput) {
     return write({ path: input.path, base: input.base, content: composeEditBatch(input).after });
   }
+  async function readPinnedBytes(
+    parent: number,
+    name: string,
+    path: string,
+    limit: number,
+    strict: boolean,
+    signal: AbortSignal,
+    checkpoint: ReturnType<typeof queryCheckpoint>,
+  ) {
+    const steps = readByteSteps(parent, name, path, limit, strict);
+    try {
+      for (;;) {
+        signal.throwIfAborted();
+        const step = steps.next();
+        if (step.done) {
+          signal.throwIfAborted();
+          check();
+          return step.value;
+        }
+        const pause = checkpoint();
+        if (pause) await pause;
+      }
+    } finally {
+      steps.return(undefined as never);
+    }
+  }
   return {
+    projectEntries: entries,
+    async readSiblings(directory, names, signal, remaining) {
+      signal.throwIfAborted();
+      if (!Number.isSafeInteger(remaining) || remaining < 0 || names.length > 200)
+        fail('file_limit_invalid');
+      const leaves = [...names];
+      if (!leaves.length) return [];
+      const paths = leaves.map((name) => {
+        const path = directory + '/' + name;
+        if (segments(name).length !== 1 || segments(path).join('/') !== path)
+          fail('file_path_invalid');
+        if (isProtected(path)) fail('file_path_protected');
+        return path;
+      });
+      return trackRead(() =>
+        withReadParent(
+          paths[0]!,
+          async (parent, _name, verifyParents) => {
+            const snapshots: FileByteSnapshot[] = [];
+            const checkpoint = queryCheckpoint(signal);
+            if (cursor && io.readProjectSiblings) {
+              const chain = pinned.map((entry) => entry.fd);
+              while (snapshots.length < leaves.length) {
+                signal.throwIfAborted();
+                const start = snapshots.length;
+                const names = leaves.slice(start, start + 32);
+                const batch = io.readProjectSiblings(
+                  chain,
+                  names,
+                  Math.min(remaining, 128 * 1024 * 1024),
+                  snapshot &&
+                    names.map((name, i) =>
+                      name.endsWith('.node') ? '' : snapshot.stamp(paths[start + i]!),
+                    ),
+                );
+                if (!batch.length || batch.length > names.length) fail('file_io_failed');
+                for (const leaf of batch) {
+                  const path = paths[snapshots.length]!;
+                  const { device, inode, stamp = '' } = leaf;
+                  const length = leaf.length ?? leaf.bytes.length;
+                  if (length > Math.min(remaining, 12 * 1024 * 1024)) fail('file_too_large');
+                  const cached = leaf.reused ? snapshot?.reuse(path, stamp, length) : undefined;
+                  if (leaf.reused && !cached) fail('file_changed');
+                  const bytes = cached?.bytes ?? leaf.bytes;
+                  if (bytes.length !== length) fail('file_changed');
+                  const hash = cached?.hash ?? createHash('sha256').update(bytes).digest('hex');
+                  if (!cached)
+                    snapshot?.record(path, path.endsWith('.node') ? '' : stamp, hash, bytes);
+                  remaining -= length;
+                  snapshots.push({ path, bytes, baseline: { hash, size: length, device, inode } });
+                }
+                const pause = checkpoint();
+                if (pause) await pause;
+              }
+              signal.throwIfAborted();
+              verifyParents();
+              return snapshots;
+            }
+            for (const [i, path] of paths.entries()) {
+              signal.throwIfAborted();
+              if (i) verifyParents();
+              const file = await readPinnedBytes(
+                parent,
+                leaves[i]!,
+                path,
+                Math.min(remaining, 12 * 1024 * 1024),
+                true,
+                signal,
+                checkpoint,
+              );
+              remaining -= file.bytes.length;
+              snapshots.push(file);
+            }
+            verifyParents();
+            return snapshots;
+          },
+          true,
+        ),
+      );
+    },
     relativePath(path) {
       if (
         typeof path !== 'string' ||
@@ -1078,7 +1260,17 @@ export function createWorkspaceFiles(options: {
       if (windows && /^[a-z]:/i.test(path)) fail('file_path_invalid');
       return segments(logical).join('/');
     },
-    async inspectRootIdentity() {
+    async inspectRootIdentity(directory) {
+      if (directory)
+        return withParent(
+          [...segments(directory), '.kite-list-sentinel'].join('/'),
+          (parent) => {
+            io.verifyOwner(parent);
+            const info = io.stat(parent);
+            return { device: String(info.dev), inode: String(info.ino) };
+          },
+          true,
+        );
       check();
       io.verifyOwner(rootFd);
       const stat = io.stat(rootFd);
@@ -1124,25 +1316,8 @@ export function createWorkspaceFiles(options: {
         return trackRead(() =>
           withReadParent(
             path,
-            async (parent, name) => {
-              const steps = readByteSteps(parent, name, path, limit, strict),
-                checkpoint = queryCheckpoint(signal);
-              try {
-                for (;;) {
-                  signal.throwIfAborted();
-                  const step = steps.next();
-                  if (step.done) {
-                    signal.throwIfAborted();
-                    check();
-                    return step.value;
-                  }
-                  const pause = checkpoint();
-                  if (pause) await pause;
-                }
-              } finally {
-                steps.return(undefined as never);
-              }
-            },
+            (parent, name) =>
+              readPinnedBytes(parent, name, path, limit, strict, signal, queryCheckpoint(signal)),
             strict,
           ),
         );

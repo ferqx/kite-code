@@ -7,10 +7,9 @@ export default {
   'accept_editsMenuLabel': 'ワークスペース内の編集',
   'accept_editsDetail':
     'ワークスペース内の通常ファイルは読み書きできます。外部ファイルへのアクセスとネット接続には承認が必要です。',
-  'autoLabel': '自動審査',
-  'autoMenuLabel': '自動審査',
-  'autoDetail':
-    'ワークスペース内の確認済みの通常ファイルは読み書きできます。外部の変更はモデルが審査します。',
+  'autoLabel': '自動実行',
+  'autoMenuLabel': '自動実行',
+  'autoDetail': '確認済みの操作を直接実行し、追加の権限が必要な場合は確認します。',
   'fullLabel': 'フルアクセス',
   'fullMenuLabel': 'フルアクセス',
   'fullDetail':

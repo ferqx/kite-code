@@ -155,7 +155,7 @@ test('file edit and write share an exact parent slot across atomic replacement a
     rmSync(root, { recursive: true, force: true });
   }
 });
-test('Shell owner prepares complete untrusted operation, maps risk output and binds the original command digest', async () => {
+test('Shell binds exact human grants without registering risk model callbacks', async () => {
   const definition = { ...tool, id: 'shell.execute' };
   const behaviors = createShellToolBehaviors({
     extensions: [{ id: 'builtin.shell', version: '1', apiMajor: 1, tools: [definition] }],
@@ -170,42 +170,15 @@ test('Shell owner prepares complete untrusted operation, maps risk output and bi
     },
   });
   const behavior = behaviors[0]!;
-  const prepared = await behavior.prepareReview!(
-    request('shell.execute', { command: 'node app.js', description: 'model claim' }),
-  );
-  expect(prepared!.material).toEqual({
-    purpose: 'shell_risk',
-    operation: {
-      kind: 'tool',
-      definitionId: 'shell.execute',
-      definitionVersion: '1',
-      input: { command: 'node app.js' },
-    },
-    material: { cwd: '/workspace', scripts: [] },
-  });
-  const classify = (risk: string, scopeMatch: string, reason: string) =>
-    behavior.interpretReview!(JSON.stringify({ risk, authorization: 'high', scopeMatch, reason }));
-  expect(classify('critical', 'matched', 'credential exfiltration')?.answer.decision).toBe(
-    'reject',
-  );
-  expect(classify('high', 'uncertain', 'unknown upload selection')?.answer.decision).toBe(
-    'ask_user',
-  );
-  expect(classify('ordinary', 'matched', 'reads local files')?.answer.decision).toBe(
-    'approve_once',
-  );
+  expect(behavior.prepareReview).toBeUndefined();
+  expect(behavior.interpretReview).toBeUndefined();
   expect(
-    classify('high', 'matched', 'sends the specified asset to the named service'),
-  ).toMatchObject({
-    answer: { decision: 'approve_once' },
-    evidence: { risk: 'high', authorization: 'high', scopeMatch: 'matched' },
-  });
-  expect(behavior.interpretReview!('{"risk":"ordinary","reason":"legacy"}')).toBeNull();
-  expect(behavior.interpretReview!('{"decision":"approve_once","reason":"fake"}')).toBeNull();
+    await behavior.grantOffers!(request('shell.execute', { command: 'node app.js' }), 'auto'),
+  ).toEqual([]);
   expect(
     (await behavior.grantOffers!(request('shell.execute', { command: 'node app.js' })))[0]!.scope,
   ).toEqual({ commandDigest: 'c'.repeat(64) });
-  expect(behavior.grantSatisfiesDefaultCheck).toBe(true);
+  expect(behavior.grantSatisfiesDefaultCheck).toBeUndefined();
   expect(behavior.prepareParentProof).toBeFunction();
   const custom = createShellToolBehaviors({
     extensions: [{ id: 'builtin.shell', version: '1', apiMajor: 1, tools: [definition] }],
@@ -282,9 +255,7 @@ test('Shell parent proof names only the verified exact parent operation and pres
     parentInputDigest: 'c'.repeat(64),
     cancelWithParent: false,
   });
-  const prepared = await behavior.prepareReview!(target, context);
-  expect(prepared).not.toBeNull();
-  expect(prepared!.parentProof).toBeUndefined();
+  expect(behavior.prepareReview).toBeUndefined();
   expect(parentReads).toBe(1);
   expect(
     await behavior.prepareParentProof!(target, {

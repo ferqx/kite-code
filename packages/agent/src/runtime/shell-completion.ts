@@ -4,7 +4,7 @@ import { readExecutionToolOwner } from '../execution/definition-owner';
 import { canonicalJson } from '../json';
 import { modelExecutionId } from '../model-identifier';
 import { parseShellCommandInput } from '../shell-input';
-import { verifiedNumericShellResult } from '../shell-result-presentation';
+import { shellRecoveryGuidance, verifiedNumericShellResult } from '../shell-result-presentation';
 import type { Store } from '../storage/port';
 import type { ExecutionRecord, Json } from '../storage/types';
 
@@ -129,6 +129,14 @@ export async function presentBackgroundShellCompletion(input: {
         clipped || BigInt(page.items.at(-1)?.throughSeq ?? afterSeq) < BigInt(page.highWaterSeq);
     }
   }
+  const guidance = [
+    shellRecoveryGuidance(operation),
+    hasMore === true
+      ? 'Use poll_command on this session_id only if you need the rest of the output.'
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
   const jobResult = object(operation.result);
   const jobDetails = object(jobResult?.details);
   const exitCode = jobDetails?.exitCode;
@@ -151,12 +159,7 @@ export async function presentBackgroundShellCompletion(input: {
           : {}),
         ...(outputPreview === undefined ? {} : { output_preview: outputPreview }),
         ...(hasMore === undefined ? {} : { has_more: hasMore }),
-        ...(hasMore === true
-          ? {
-              guidance:
-                'Use poll_command on this session_id only if you need the rest of the output.',
-            }
-          : {}),
+        ...(guidance ? { guidance } : {}),
       }),
   };
 }

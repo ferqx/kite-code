@@ -3,21 +3,24 @@ import {
   existsSync,
   linkSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
-  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import {
+  createPrivateText,
+  privateDirectory,
+  removeTemporaryDirectory,
+  temporaryDirectory,
+} from '../../../../../tests/fixtures/test-filesystem';
 import { createNativeWorkspaceFileIo } from '../../../src/files-native-binding';
 import { defaultWindowsPathSecurity } from '../../../src/platform/windows-path-security';
 
 test('Node-API capability preserves native publication, complete bytes and protected/no-follow boundaries', () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-native-addon-')));
+  const root = temporaryDirectory('kite-native-addon-');
   mkdirSync(join(root, 'protected'));
   writeFileSync(join(root, 'protected', 'secret'), 'private');
   const io = createNativeWorkspaceFileIo(root, ['protected'], true);
@@ -77,12 +80,12 @@ test('Node-API capability preserves native publication, complete bytes and prote
     expect(() => io.verifyRoot()).toThrow('file_closed');
   } finally {
     io.close();
-    rmSync(root, { recursive: true, force: true });
+    removeTemporaryDirectory(root);
   }
 });
 
 test('Node-API directory budgets count protected entries and keep unlimited callers unchanged', () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-native-list-')));
+  const root = temporaryDirectory('kite-native-list-');
   const io = createNativeWorkspaceFileIo(root, ['protected'], true);
   try {
     expect(io.listAt(io.root, 0)).toEqual([]);
@@ -111,12 +114,12 @@ test('Node-API directory budgets count protected entries and keep unlimited call
       expect(() => io.listAt(io.root, invalid)).toThrow('file_io_invalid');
   } finally {
     io.close();
-    rmSync(root, { recursive: true, force: true });
+    removeTemporaryDirectory(root);
   }
 });
 
 test('native directory creation is create-only, private and anchored without following existing links', () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-native-parent-')));
+  const root = temporaryDirectory('kite-native-parent-');
   const io = createNativeWorkspaceFileIo(root, ['protected'], false);
   try {
     const parent = io.openAt(io.root, 'created', 'create-directory', true);
@@ -144,6 +147,46 @@ test('native directory creation is create-only, private and anchored without fol
     expect(() => io.openAt(io.root, 'link', 'directory', true)).toThrow();
   } finally {
     io.close();
-    rmSync(root, { recursive: true, force: true });
+    removeTemporaryDirectory(root);
   }
 });
+
+test.skipIf(process.platform !== 'win32')(
+  'native dependency batches require the complete pinned chain, strict leaves and exact budgets',
+  () => {
+    const root = temporaryDirectory('kite-native-deps-');
+    const io = createNativeWorkspaceFileIo(root, ['lib/pkg/blocked.js'], true);
+    try {
+      privateDirectory(join(root, 'lib'));
+      privateDirectory(join(root, 'lib', 'pkg'));
+      const dir = join(root, 'lib', 'pkg');
+      createPrivateText(join(dir, 'main.js'), 'abc');
+      createPrivateText(join(dir, 'blocked.js'), 'private');
+      createPrivateText(join(dir, 'empty.js'), '');
+      createPrivateText(join(dir, 'big.js'), Buffer.alloc(1024 * 1024, 0x5a));
+      const lib = io.openAt(io.root, 'lib', 'directory', true);
+      const pkg = io.openAt(lib, 'pkg', 'directory', true);
+      const read = io.readProjectSiblings!;
+      expect(typeof read).toBe('function');
+      const chain = [lib, pkg];
+      const names = ['empty.js', 'main.js'];
+      expect(read(chain, names, 3).map((x) => Buffer.from(x.bytes).toString())).toEqual([
+        '',
+        'abc',
+      ]);
+      expect(read(chain, ['big.js', 'main.js'], 1024 * 1024 + 3)).toHaveLength(1);
+      expect(() => read(chain, names, 2)).toThrow('file_too_large');
+      expect(() => read([pkg], names, 3)).toThrow('file_path_invalid');
+      expect(() => read(chain, ['main.js', 'blocked.js'], 100)).toThrow('file_path_protected');
+      expect(() => read(chain, Array(33).fill('main.js'), 100)).toThrow('file_limit_invalid');
+      expect(() => read(chain, ['../main.js'], 3)).toThrow('file_path_invalid');
+      linkSync(join(dir, 'main.js'), join(dir, 'alias.js'));
+      expect(() => read(chain, names, 3)).toThrow('file_owner_invalid');
+      io.closeHandle(pkg);
+      expect(() => read(chain, names, 3)).toThrow('file_closed');
+    } finally {
+      io.close();
+      removeTemporaryDirectory(root);
+    }
+  },
+);

@@ -646,7 +646,7 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
           signal: request.signal,
           dispatchAuthorization: { revision: 'fixture', materialReviewed: true },
         }),
-      ).rejects.toThrow('shell_review_entry_changed');
+      ).rejects.toThrow('authorization_check_unavailable');
       rmSync(script);
 
       rmdirSync(path);

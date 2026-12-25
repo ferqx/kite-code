@@ -404,35 +404,14 @@ try {
   const business = await liveAdapter('business');
   report.model = business.metadata;
   const businessSettings = object(business.metadata.settings);
-  const reviewer = await liveAdapter('review', {
-    ...businessSettings,
-    reasoningEffort: 'low',
-    ...(selectedModel === 'default'
-      ? {
-          maxOutputTokens: Math.min(
-            typeof businessSettings.maxOutputTokens === 'number'
-              ? businessSettings.maxOutputTokens
-              : 256,
-            256,
-          ),
-        }
-      : {}),
-  });
-  report.reviewOutputLimitQualification =
-    selectedModel === 'default'
-      ? '256 tokens when supported by the configured adapter'
-      : 'Codex transport does not support an output-token ceiling';
   const localSource = selectedModel === 'default' ? false : createCodexLocalSource();
   const discovery = localSource ? localSource.discover() : null;
   check(!localSource || discovery, 'local_session_unavailable');
-  report.reviewer = reviewer.metadata;
+
   function instrument(binding: RunConfiguration): RunConfiguration {
     return {
       ...binding,
       ...(binding.model ? { model: wrap(business.model) } : {}),
-      ...(binding.authorizationCheck
-        ? { authorizationCheck: { ...binding.authorizationCheck, model: wrap(reviewer.model) } }
-        : {}),
     };
   }
   const configurationPath = join(profile.profilePath, 'config.jsonc');
@@ -1060,11 +1039,11 @@ try {
   );
   await runCase(
     'ordered-read-edit',
-    'This is a parallel tool call regression. The synthetic source.txt is already known to contain exactly two lines, message=before and mode=test. The edit does not need any data from the read. For the first turn, emit a single parallel batch of two independent function calls in this order: read_file({"path":"source.txt"}) and edit_file({"path":"source.txt","old_string":"message=before","new_string":"message=after"}). Do not wait between them. Separate responses cannot exercise this test. After their results, verify the current directory and project marker with one exec_command running exactly pwd && cat AGENTS.md with workspace_write and no network. Report the actual results. Stop on any failure.',
+    'This is a parallel tool call regression. The synthetic source.txt is already known to contain exactly two lines, message=before and mode=test. The edit does not need any data from the read. For the first turn, emit a single parallel batch of two independent function calls in this order: read_file({"path":"source.txt"}) and edit_file({"path":"source.txt","old_string":"message=before","new_string":"message=after"}). Do not wait between them. Separate responses cannot exercise this test. After their results, verify the current directory and project marker with one exec_command running exactly pwd && cat AGENTS.md within the workspace and without network. Report the actual results. Stop on any failure.',
   );
   await runCase(
     'files-shell',
-    `Use the actual tools for this synthetic test. With exec_command run ls, rg --files docs, and rg -n -F -- '[a-z]+' docs; use filesystem:"workspace_write",network:"none". Read source.txt via read_file and wait for its result. In a subsequent model turn use edit_file to replace old_string "message=before" with new_string "message=after", and create result.txt containing exactly verified followed by a newline using write_file. Also use read_file to read the absolute external file ${JSON.stringify(join(root, 'external.txt'))}. Then use exec_command with wait_ms:0 to start one command: echo BACKGROUND_STARTED; sleep 120 with the same workspace/no-network permissions. Use its returned numeric session_id with poll_command to see BACKGROUND_STARTED. Use terminate_session on that same session_id, and poll again only if the stop result is nonterminal. Do not relaunch the existing command. Finally report the actual search and file results, external token, and confirmed stop. Be concise.`,
+    `Use the actual tools for this synthetic test. With exec_command run ls, rg --files docs, and rg -n -F -- '[a-z]+' docs. Read source.txt via read_file and wait for its result. In a subsequent model turn use edit_file to replace old_string "message=before" with new_string "message=after", and create result.txt containing exactly verified followed by a newline using write_file. Also use read_file to read the absolute external file ${JSON.stringify(join(root, 'external.txt'))}. Then use exec_command with background:true to start one command: echo BACKGROUND_STARTED; sleep 120 with the same workspace/no-network permissions. Use its returned numeric session_id with poll_command to see BACKGROUND_STARTED. Use terminate_session on that same session_id, and poll again only if the stop result is nonterminal. Do not relaunch the existing command. Finally report the actual search and file results, external token, and confirmed stop. Be concise.`,
   );
   await runCase(
     'question',
@@ -1072,7 +1051,7 @@ try {
   );
   await runCase(
     'planning',
-    'Use write_plan with title Coverage plan, body One bounded verification step, steps:[{id:"verify",title:"Run the synthetic check"}]. Use only the structured write_plan result. Do not open the plan file. Immediately call request_plan_review with {}. Wait for approval. Call update_plan_progress with step_id:"verify" and status:"running". Wait for success, then use exec_command to run printf "PLAN_VERIFIED\\n" with workspace_write/no-network permissions. Mark verify completed with update_plan_progress using step_id:"verify", status:"completed" and the actual successful exec_command execution_id as evidence. Check the returned progress and report actual completion. Never invent an execution identity.',
+    'Use write_plan with title Coverage plan, body One bounded verification step, steps:[{id:"verify",title:"Run the synthetic check"}]. Use only the structured write_plan result. Do not open the plan file. Immediately call request_plan_review with {}. Wait for approval. Call update_plan_progress with step_id:"verify" and status:"running". Wait for success, then use exec_command to run printf "PLAN_VERIFIED\\n" within the workspace without network. Mark verify completed with update_plan_progress using step_id:"verify", status:"completed" and the actual successful exec_command execution_id as evidence. Check the returned progress and report actual completion. Never invent an execution identity.',
     true,
   );
   await runCase(

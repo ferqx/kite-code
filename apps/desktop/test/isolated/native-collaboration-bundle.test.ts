@@ -655,8 +655,6 @@ test.skipIf(process.platform !== 'darwin' || !historicalCandidate)(
                     'exec_command',
                     {
                       cmd: `printf 'A original approved\\n' > child-a.txt; printf 'approved\\n' >> session-command.txt`,
-                      filesystem: 'full_access',
-                      network: 'none',
                     },
                     `shell-${task}-${tools}`,
                   ),

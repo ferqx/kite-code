@@ -20,7 +20,8 @@ import { openSqliteStore } from '../../../src/sqlite';
 const finish: ModelEvent = {
   type: 'finish',
   reason: 'stop',
-  usage: { inputTokens: 1, outputTokens: 1 },
+  // Leave enough reported tokens for a nonzero tool share after proportional rounding.
+  usage: { inputTokens: 1024, outputTokens: 1 },
 };
 function request(tools: readonly ToolDefinition[]): ModelRequest {
   return {
@@ -460,10 +461,10 @@ test('real Runtime keeps internal dispatch authority and cold public snapshots w
         { modelId: budget.modelId!, messages: budget.messages, tools: budget.tools! },
         budget.tokenBaseline,
       ),
-    ).toMatchObject({ source: 'reported_baseline', measuredInputTokens: 1 });
+    ).toMatchObject({ source: 'reported_baseline', measuredInputTokens: 1024 });
     expect(
       await runtime.readContextEstimate({ ...scope, executionId: model.requests[1]!.requestId }),
-    ).toMatchObject({ source: 'reported_baseline', measuredInputTokens: 1 });
+    ).toMatchObject({ source: 'reported_baseline', measuredInputTokens: 1024 });
     const detailedEstimate = await runtime.readContextEstimate({
       ...scope,
       executionId: model.requests[1]!.requestId,

@@ -61,11 +61,7 @@ import {
   pendingOutputCollectionCommand,
 } from '../owner-dispatch';
 import { getPendingInputQueue, mutatePendingInputQueue } from '../pending-input-queue';
-import {
-  callPermissionGrant,
-  desktopApprovalStamp,
-  verifyPermissionGrantDispatch,
-} from '../permission-grants';
+import { callPermissionGrant, verifyPermissionGrantDispatch } from '../permission-grants';
 import { assertContextRefreshPlan } from '../recovery-audit-validation';
 import { intentText } from '../request-bodies';
 import { readFirstSessionRun } from '../session-first-run';
@@ -78,6 +74,7 @@ import {
   publishAutomaticSessionTitle,
   readAutomaticSessionTitlePublication,
 } from '../session-title-publication';
+import { verifyShellReview } from '../shell-review';
 import { adoptStartupWorktreeMessage } from '../startup-worktree';
 import { compressionResetRunSql, hash, type Input, limit, parse } from './contracts';
 import type { SqliteOperations } from './core';
@@ -797,13 +794,15 @@ export function callCommands(this: SqliteOperations, method: string, args: unkno
         verifyInteractionDispatch(this, execution, input);
         verifyHostControlDispatch(this, execution, input);
         verifyAuthorizationCheckDispatch(this, input);
+        const shellPolicy = verifyShellReview(this, execution, input);
         assertDispatchReadSet(this, execution, input);
         this.fileEditBatchRows(execution, 'dispatch');
         this.run(
           "UPDATE execution SET state='dispatching',dispatched=1,dispatch_authorization_json=? WHERE id=?",
           canonicalJson({
             ...input.authorization,
-            ...desktopApprovalStamp(this, input, execution),
+            ...(shellPolicy ? { shellPolicy } : {}),
+            ...(execution.kind === 'tool' || execution.kind === 'job' ? { authority: 'host' } : {}),
             ...(execution.kind === 'tool' &&
             execution.adapter_id === 'git.worktree' &&
             input.authorization.worktreeDecisionSeal

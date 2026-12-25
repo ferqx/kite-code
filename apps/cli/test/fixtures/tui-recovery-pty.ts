@@ -78,11 +78,11 @@ async function drive(config: Configuration) {
     await key('/recovery');
     await wait('/recovery');
     await key('\r');
-    await wait('Explicit recovery');
+    await wait('显式恢复');
   };
   const automaticRecovery = async () => {
     await key('\x1b');
-    await wait('Session s');
+    await wait('会话 s');
     const end = Date.now() + 10000;
     const phase = config.mode === 'interrupt' ? 'interrupted' : 'resumed';
     for (;;) {
@@ -112,7 +112,7 @@ async function drive(config: Configuration) {
   let failure: unknown;
   try {
     launch();
-    await wait('Session s');
+    await wait('会话 s');
     if (config.mode !== 'report' && !config.cold) {
       // The real seed owner was killed. Initial activation must settle its
       // undispatched work before any explicit recovery may restore the frontier.
@@ -185,7 +185,7 @@ async function drive(config: Configuration) {
       launch();
       const cold = active.host.pid;
       assert.notEqual(cold, warm);
-      await wait('Session s');
+      await wait('会话 s');
       await key('/recovery');
       await wait('/recovery');
       await key('\r');
@@ -271,10 +271,10 @@ async function drive(config: Configuration) {
       );
       if (config.mode === 'run') {
         await key('\x1b');
-        await wait('Tool approval');
+        await wait('工具授权');
         await wait(config.cardId!.slice(0, 24));
         await key('\x1b[B');
-        await wait('❯ Deny');
+        await wait('❯ 拒绝');
         await key('\x1b[B');
         await wait('❯ 仅此次');
         await wait('仅此次');

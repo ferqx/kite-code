@@ -42,6 +42,11 @@ export async function buildStorageAssets(outdir: string, desktop = false): Promi
     '0019-indexed-facts.sql',
     '0020-event-lookup-indexes.sql',
     '0021-context-calibration.sql',
+    '0022-retire-model-authorization.sql',
+    '0023-shell-review.sql',
+    '0024-shell-review-stop.sql',
+    '0025-shell-assessment.sql',
+    '0026-shell-recovery.sql',
   ])
     copyFileSync(new URL(`../migrations/${name}`, import.meta.url), join(migrations, name));
 }

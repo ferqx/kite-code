@@ -26,7 +26,33 @@ export async function runCLIProcess(
   } = {},
 ): Promise<number> {
   const args = parseCLIArguments(input.argv ?? process.argv.slice(2));
+  if (args.kind === 'sandbox') {
+    const { action } = args;
+    if (
+      process.platform !== 'win32' ||
+      (action !== 'status' && (!process.stdin.isTTY || !process.stderr.isTTY))
+    ) {
+      process.stderr.write(
+        'kite sandbox status | enable | remove (interactive Windows terminal)\n',
+      );
+      return 1;
+    }
+    const { windowsSandboxGuard } = await import('@kite-ai/agent/jobs/shell');
+    const code = await windowsSandboxGuard(action);
+    process.stderr.write(
+      code === 3
+        ? 'Cancelled.\n'
+        : code !== 0
+          ? 'Sandbox guard unavailable.\n'
+          : action === 'remove'
+            ? 'Removed.\n'
+            : 'Ready.\n',
+    );
+    return code;
+  }
   if (args.kind === 'help') {
+    if (process.platform === 'win32')
+      process.stdout.write('kite sandbox status | enable | remove\n');
     if (args.command === 'maintenance') {
       process.stdout.write(`${maintenanceHelp}\n`);
       return 0;

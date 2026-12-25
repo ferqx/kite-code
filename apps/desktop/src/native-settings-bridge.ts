@@ -108,6 +108,9 @@ const methodNames = [
   'settings.general.fileApplications.read',
   'settings.general.mcpTls.read',
   'settings.general.mcpTls.save',
+  'settings.general.sandbox.read',
+  'settings.general.sandbox.dismiss',
+  'settings.general.sandbox.enable',
   'settings.general.shell.read',
   'settings.general.shell.save',
   'settings.general.worktree.read',
@@ -191,6 +194,7 @@ const releaseMethods: ReadonlySet<string> = new Set([
 const resultKinds: ReadonlySet<string> = new Set([
   'settings.general.fileApplications',
   'settings.general.mcpTls',
+  'settings.general.sandbox',
   'settings.general.shell',
   'settings.general.worktree',
   'settings.general.worktree.picked',
@@ -405,6 +409,7 @@ export function isNativeSettingsRequest(value: unknown): value is NativeSettings
     methods.has(value.method) &&
     count(value.generation) &&
     ((value.method !== 'state' &&
+      !value.method.startsWith('settings.general.sandbox.') &&
       value.method !== 'settings.general.worktree.pick' &&
       value.method !== 'settings.general.fileApplications.read') ||
       keys(value, ['method', 'generation'])) &&
@@ -505,6 +510,11 @@ export function isNativeSettingsReply(v: unknown): v is NativeReply {
   if (!record(v.value)) return false;
   return typeof v.value.kind === 'string'
     ? resultKinds.has(v.value.kind) &&
+        (v.value.kind !== 'settings.general.sandbox' ||
+          (keys(v.value, ['kind', 'status']) &&
+            (v.value.status === 'ready' ||
+              v.value.status === 'offer' ||
+              v.value.status === 'hidden'))) &&
         (v.value.kind !== 'settings.general.fileApplications' || fileApplicationsReply(v.value)) &&
         (v.value.kind !== 'settings.general.worktree.picked' ||
           (keys(v.value, ['kind', 'directoryPath']) && text(v.value.directoryPath))) &&

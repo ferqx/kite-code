@@ -65,11 +65,14 @@ if(cleanupFixture){
  // original Shell body is copied verbatim except its import locations.
  globalThis.fixtureSpawns=0;globalThis.fixtureEscaped=undefined;
  writeFileSync(root+'/zero-spawn.js',"import {EventEmitter} from 'node:events';import {PassThrough} from 'node:stream';export function spawn(){globalThis.fixtureSpawns++;const child=new EventEmitter();Object.assign(child,{stdin:new PassThrough(),stdout:new PassThrough(),stderr:new PassThrough(),pid:undefined,exitCode:null,signalCode:null});queueMicrotask(()=>{try{child.emit('error',Error('fixture_spawn_failed'));}catch(error){globalThis.fixtureEscaped=error.message;}child.exitCode=-1;child.emit('close');});return child;}");
+ if(scenario==='spawn-cleanup-sync'){
+  writeFileSync(root+'/zero-spawn.js',"export function spawn(){globalThis.fixtureSpawns++;throw Object.assign(Error('spawn /private/example EAGAIN'),{syscall:'spawn',code:'EAGAIN'});}");
+ }
  const original=readFileSync(shellModule,'utf8');
  const relocated=original.replace(/from '([^']+)'/g,(whole,spec)=>spec==='node:child_process'?"from '"+root+"/zero-spawn.js'":spec.startsWith('.')?"from '"+resolve(source+'/jobs',spec)+"'":whole);
  shellModule=root+'/shell-probe.ts';writeFileSync(shellModule,relocated);
  writeFileSync(root+'/owned-temp','original private temp');
- mock.module(source+'/jobs/host-preparation.ts',()=>({captureMacosHostLaunch:()=>()=>({executable:'/bin/sh',argv:['-c','unused'],cwd:root,cleanup(){cleanupCalls++;if(scenario==='spawn-cleanup-unknown'&&!existsSync(root+'/release'))throw Error('fixture_cleanup_refused');unlinkSync(root+'/owned-temp');}})}));
+ mock.module(source+'/jobs/host-preparation.ts',()=>({captureMacosHostLaunch:()=>()=>({executable:'/bin/sh',argv:['-c','unused'],cwd:root,temp:root,cleanup(){cleanupCalls++;if(scenario==='spawn-cleanup-unknown'&&!existsSync(root+'/release'))throw Error('fixture_cleanup_refused');unlinkSync(root+'/owned-temp');}})}));
 }
 const {createShellJob,createMacosHostShellJob}=await import(shellModule);
 const {JobStartError}=await import(source+'/extensions/index.ts');
@@ -205,6 +208,11 @@ try{
  }else{
   const failure=await job.start({command:'unused'},{sessionId:'s',executionId:'startup',signal:new AbortController().signal}).then(()=>{throw Error('startup unexpectedly returned')},error=>error);
   assert.ok(failure instanceof JobStartError, failure?.message);handle=failure.handle;
+  if(scenario==='spawn-cleanup-sync'){
+   assert.equal(failure.message,'shell_spawn_eagain');assert.equal(failure.cause.message,'spawn /private/example EAGAIN');
+   assert.equal(handle,undefined);assert.equal(globalThis.fixtureSpawns,2);assert.equal(cleanupCalls,1);assert.equal(existsSync(root+'/owned-temp'),false);
+   process.exit(0);
+  }
   if(scenario==='spawn-failure'||scenario==='spawn-cleanup-success'){assert.equal(handle,undefined);if(cleanupFixture){assert.equal(globalThis.fixtureSpawns,1);assert.equal(cleanupCalls,1);assert.equal(existsSync(root+'/owned-temp'),false);}console.log('zero-spawn');process.exit(0);}
   if(scenario==='spawn-cleanup-unknown'){
    assert.equal(globalThis.fixtureSpawns,1);assert.ok(handle);assert.equal(handle.reference.supervisorPid,null);assert.equal(cleanupCalls,2);assert.equal(existsSync(root+'/owned-temp'),true);
@@ -247,6 +255,7 @@ posixTest.each([
   'spawn-failure',
   ...(process.platform === 'darwin'
     ? [
+        'spawn-cleanup-sync',
         'spawn-cleanup-success',
         'spawn-cleanup-unknown',
         'macos-start-cancelled',

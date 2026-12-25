@@ -1,4 +1,3 @@
-import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -7,9 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { createFixedModel, type ModelEvent } from '@kite-ai/ai';
 import { createRuntime, type ModelInputSnapshot } from '../../../src';
 import { createArtifactStore } from '../../../src/artifacts';
-import { canonicalJson, semanticDigest } from '../../../src/json';
 import { openSqliteStore } from '../../../src/sqlite';
-import type { Json } from '../../../src/storage/types';
 
 const finish = {
   type: 'finish',
@@ -22,7 +19,7 @@ const checkerIdentity = { id: 'checker', version: '1', modelId: 'other-review-bi
 const semanticData = '{"continuation":"ordinary tool data must remain visible"}';
 
 for (const shape of ['inline', 'artifact-private', 'artifact-semantic'] as const)
-  test(`Auto authorization check projects private continuation from ${shape} input without losing its original proof`, async () => {
+  test(`retired checker never receives private continuation from ${shape} input without losing its original proof`, async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-review-continuation-')));
     const profile = { dataRoot: join(root, 'data'), profile: 'owned' };
     const store = await openSqliteStore(profile);
@@ -128,78 +125,21 @@ for (const shape of ['inline', 'artifact-private', 'artifact-semantic'] as const
         },
       });
       await runtime.waitForCommand('work', { timeoutMs: 10000 });
-      expect(effects).toBe(2);
+      expect(effects).toBe(0);
       expect(ordinary.requests).toHaveLength(4);
-      expect(checker.requests).toHaveLength(2);
+      expect(checker.requests).toHaveLength(0);
       expect(JSON.stringify(ordinary.requests[1])).toContain(marker);
       expect(JSON.stringify(ordinary.requests[2])).toContain(marker);
       expect(JSON.stringify(checker.requests)).not.toContain(marker);
       const executions = await store.listExecutions('s');
       const checks = executions.filter((item) => item.kind === 'model' && item.runId === null);
-      expect(checks).toHaveLength(2);
+      expect(checks).toHaveLength(0);
       expect(executions.every((item) => item.childSessionId === null)).toBe(true);
       expect((await store.getView('s')).runs).toHaveLength(1);
-      for (const [index, actualCheck] of checker.requests.entries()) {
-        const execution = checks.find((item) => item.id === actualCheck.requestId)!;
-        expect(execution).toMatchObject({
-          kind: 'model',
-          runId: null,
-          childSessionId: null,
-          status: 'succeeded',
-        });
-        expect(actualCheck.tools).toEqual([]);
-        const payload = JSON.parse(
-          actualCheck.messages.find((item) => item.role === 'user')!.content,
-        );
-        const original = ordinary.requests[index + 1]!;
-        expect(payload.purpose).toBe('authorization_check');
-        expect(payload.decisionContext).toEqual({
-          modelExecutionId: original.requestId,
-          messages: original.messages.map(({ continuation: _private, ...message }) => message),
-        });
-        expect(JSON.stringify(payload)).not.toContain(marker);
-        expect(JSON.stringify(payload)).toContain('ordinary tool data');
-        const checkScope = { ...scope, executionId: execution.id };
-        const snapshot = await runtime.readModelInput(checkScope);
+      for (const request of ordinary.requests) {
+        const snapshot = await runtime.readModelInput({ ...scope, executionId: request.requestId });
         inspected.push(snapshot);
-        expect(snapshot.runId).toBeNull();
-        expect(snapshot.request).toEqual(actualCheck);
-        expect(snapshot.bodyHash).toBe(await semanticDigest(actualCheck as unknown as Json));
-        expect(JSON.stringify(snapshot)).not.toContain(marker);
-        const stored = await store.getModelInputSnapshot(checkScope);
-        expect(stored).not.toHaveProperty('authorizationReview');
-        const proof = {
-          expectedStoreId,
-          targetExecutionId: execution.parentExecutionId!,
-          checkExecutionId: execution.id,
-          policyRevision: 'p1',
-          request: reviewRequest,
-          checker: checkerIdentity,
-        };
-        expect((await store.getAuthorizationCheck(proof)).decision).toBe('approve_once');
-        const db = new Database(join(root, 'data/owned/core.db'));
-        try {
-          const changed = structuredClone(stored.input) as Record<string, Json>;
-          changed.authorizationCheckBindingDigest = '0'.repeat(64);
-          db.run('UPDATE execution SET intent_json=? WHERE id=?', [
-            canonicalJson(changed),
-            execution.id,
-          ]);
-          let rejected = false;
-          try {
-            rejected = (await store.getAuthorizationCheck(proof)).decision !== 'approve_once';
-          } catch {
-            rejected = true;
-          }
-          expect(rejected).toBe(true);
-          db.run('UPDATE execution SET intent_json=? WHERE id=?', [
-            canonicalJson(stored.input),
-            execution.id,
-          ]);
-          expect((await store.getAuthorizationCheck(proof)).decision).toBe('approve_once');
-        } finally {
-          db.close();
-        }
+        expect(JSON.stringify(snapshot.request)).not.toContain(marker);
       }
       expect(JSON.stringify(await runtime.listMessages('s'))).not.toContain(marker);
       const before = (await store.getMetadata()).lastChangeCursor;
@@ -220,12 +160,12 @@ for (const shape of ['inline', 'artifact-private', 'artifact-semantic'] as const
         const read = await cold.readModelInput({ ...scope, executionId: snapshot.executionId });
         expect(read.request).toEqual(snapshot.request);
         expect(read.bodyHash).toBe(snapshot.bodyHash);
-        expect(read.runId).toBeNull();
+        expect(read.runId).not.toBeNull();
         expect(JSON.stringify(read)).not.toContain(marker);
       }
       expect((await readonly.getMetadata()).lastChangeCursor).toBe(before);
       expect(noModel.requests).toHaveLength(0);
-      expect(checker.requests).toHaveLength(2);
+      expect(checker.requests).toHaveLength(0);
     } finally {
       await cold?.close();
       await runtime.close();

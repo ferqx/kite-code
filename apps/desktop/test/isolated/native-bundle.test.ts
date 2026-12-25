@@ -268,16 +268,12 @@ test.skipIf(process.platform !== 'darwin')(
             ? [
                 tool(0, 'bundled-permission-probe', 'exec_command', {
                   cmd: "printf '%s' 'bundle approval probe'",
-                  filesystem: 'full_access',
-                  network: 'none',
                 }),
               ]
             : review
               ? [
                   tool(0, 'bundled-auto-denial', 'exec_command', {
                     cmd: "printf '%s' 'auto denial probe'",
-                    filesystem: 'workspace_write',
-                    network: 'none',
                   }),
                   tool(1, 'bundled-source', 'read_file', { path: sourceFile }),
                 ]

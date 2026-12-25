@@ -234,6 +234,7 @@ export function startWindowsOwnedChild(input: {
   cwd: string;
   env: Readonly<Record<string, string>>;
   stdin: 'pipe' | 'ignore';
+  projectTransfer?: true;
   /** Optional limits for a trusted, fixed one-shot helper. Ordinary consumers keep their limits. */
   maxMemoryBytes?: number;
   maxProcesses?: number;
@@ -631,10 +632,11 @@ export function startWindowsOwnedChild(input: {
       },
     };
   };
+  const pipeBytes = input.projectTransfer === true ? 524288 : 32768;
   const write = async (bytes: Buffer) => {
     for (let offset = 0; offset < bytes.length; ) {
       if (stopping || !handles.has(stdinHandle)) throw failure('stdin_closed');
-      const chunk = bytes.subarray(offset, offset + 32768);
+      const chunk = bytes.subarray(offset, offset + pipeBytes);
       const event = take('io_event', api.CreateEventW(null, true, false, null));
       const overlap = Buffer.alloc(32);
       overlap.writeBigUInt64LE(event, 24);
@@ -799,7 +801,7 @@ export function startWindowsOwnedChild(input: {
       owner.memory.push(privateSA, childSA, name);
       stdinHandle = take(
         'stdin_create',
-        api.CreateNamedPipeW(ptr(name), 0x40080002, 8, 1, 32768, 32768, 0, ptr(privateSA)),
+        api.CreateNamedPipeW(ptr(name), 0x40080002, 8, 1, pipeBytes, pipeBytes, 0, ptr(privateSA)),
       );
       childStdin = take(
         'stdin_connect',

@@ -2,6 +2,10 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import {
+  buildNodeSqliteEngine,
+  nodeSqliteEngineDirectory,
+} from '../../../packages/agent/scripts/build-node-sqlite';
 import { buildTerminalBundle } from '../../../scripts/release/terminal-bundle';
 import {
   parseUnifiedPlatformArgs,
@@ -35,14 +39,15 @@ test('malformed/future report and unsupported production declarations are reject
   const forged = sealUnifiedPlatform({
     version: 1,
     status: 'passed',
+    cleanup: 'confirmed',
     effectfulQualified: true,
     productionQualified: true,
   });
   expect(verifyUnifiedPlatformReport(forged, 'diagnostic')).toContain(
-    'unsupported_production_claim',
+    'platform_report_fields_invalid',
   );
   expect(verifyUnifiedPlatformReport(forged, 'formal')).toContain(
-    'default_effectful_platform_not_qualified',
+    'platform_native_cases_incomplete',
   );
 });
 test('actual invalid argv performs no profile, candidate or report I/O', async () => {
@@ -79,22 +84,66 @@ test.skipIf(!['darwin'].includes(process.platform))(
   async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-platform-test-')));
     try {
-      const candidate = await buildTerminalBundle({ destination: join(root, 'candidate') });
+      // Keep the candidate's measured identity checks independent of the
+      // hosted image's rolling Homebrew SQLite version.
+      await buildNodeSqliteEngine(root);
+      const candidate = await buildTerminalBundle({
+        destination: join(root, 'candidate'),
+        sqliteLibrary: join(root, nodeSqliteEngineDirectory, 'libsqlite3.dylib'),
+      });
       const report = await runUnifiedPlatformProbe(candidate.root);
       if (report.status !== 'passed') throw Error(JSON.stringify(report));
       expect(report.status).toBe('passed');
       expect(verifyUnifiedPlatformReport(report, 'diagnostic')).toEqual([]);
-      expect(verifyUnifiedPlatformReport(report, 'formal')).toEqual([
-        'default_effectful_platform_not_qualified',
-      ]);
-      expect(report.effectfulQualified).toBe(false);
-      expect(report.productionQualified).toBe(false);
-      const { digest: _digest, ...body } = report;
-      const widened = sealUnifiedPlatform({ ...body, effectfulQualified: true });
-      expect(verifyUnifiedPlatformReport(widened, 'diagnostic')).toContain(
-        'unsupported_production_claim',
+      const { digest: _digest, native, ...body } = report;
+      const measured = native as { commit: string; dirty: boolean; passed: string[] };
+      expect(measured.passed).toHaveLength(5);
+      expect(verifyUnifiedPlatformReport(report, 'formal')).toEqual(
+        measured.dirty ? ['platform_source_mismatch'] : [],
       );
-      const future = sealUnifiedPlatform({ ...body, future: { raw: 'not qualification' } });
+      const reported = body.candidate as Record<string, unknown>;
+      const clean = {
+        ...body,
+        candidate: { ...reported, source: { commit: measured.commit, dirty: false } },
+        native: { ...measured, dirty: false },
+      };
+      expect(verifyUnifiedPlatformReport(sealUnifiedPlatform(clean), 'formal')).toEqual([]);
+      const legacy = sealUnifiedPlatform({
+        ...body,
+        effectfulQualified: false,
+        productionQualified: false,
+        missing: ['native_resource_limits_not_qualified'],
+      });
+      expect(verifyUnifiedPlatformReport(legacy, 'diagnostic')).toEqual([]);
+      expect(verifyUnifiedPlatformReport(legacy, 'formal')).toContain(
+        'platform_native_cases_incomplete',
+      );
+      for (const change of [
+        { exitCode: 1 },
+        { passed: measured.passed.slice(1) },
+        { passed: measured.passed.map(() => measured.passed[0]) },
+      ]) {
+        const incomplete = sealUnifiedPlatform({
+          ...clean,
+          native: { ...clean.native, ...change },
+        });
+        expect(verifyUnifiedPlatformReport(incomplete, 'formal')).toContain(
+          'platform_native_cases_incomplete',
+        );
+      }
+      for (const change of [{ dirty: true }, { commit: '0'.repeat(40) }]) {
+        expect(
+          verifyUnifiedPlatformReport(
+            sealUnifiedPlatform({ ...clean, native: { ...clean.native, ...change } }),
+            'formal',
+          ),
+        ).toContain('platform_source_mismatch');
+      }
+      const widened = sealUnifiedPlatform({ ...clean, productionQualified: true });
+      expect(verifyUnifiedPlatformReport(widened, 'formal')).toContain(
+        'platform_report_fields_invalid',
+      );
+      const future = sealUnifiedPlatform({ ...clean, future: { raw: 'not qualification' } });
       expect(verifyUnifiedPlatformReport(future, 'diagnostic')).toContain(
         'platform_report_fields_invalid',
       );
@@ -112,12 +161,30 @@ test.skipIf(!['darwin'].includes(process.platform))(
           coldRead: true,
           noReplay: true,
         });
+        const unavailable = sealUnifiedPlatform({
+          ...clean,
+          platform: 'win32',
+          arch: 'x64',
+          evidence: {
+            ...evidence,
+            shell: {
+              status: 'unavailable',
+              commandId: 'no-default-shell',
+              reason: 'shell_unavailable',
+              providerCalls: 0,
+              jobs: 0,
+            },
+          },
+        });
+        expect(verifyUnifiedPlatformReport(unavailable, 'diagnostic')).toContain(
+          'platform_shell_case_invalid',
+        );
         for (const field of ['processTreeStopped', 'coldRead', 'noReplay']) {
           const forged = sealUnifiedPlatform({
-            ...body,
+            ...clean,
             evidence: { ...evidence, shell: { ...shell, [field]: false } },
           });
-          expect(verifyUnifiedPlatformReport(forged, 'diagnostic')).toContain(
+          expect(verifyUnifiedPlatformReport(forged, 'formal')).toContain(
             'platform_shell_case_invalid',
           );
         }

@@ -1,6 +1,7 @@
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { shellOutputGapMessage, shellOutputPreview } from '@kite-ai/trajectory';
+import { observationSliceMs, observeShell } from '../execution-runtime/observation';
 import type {
   Extension,
   JobDefinition,
@@ -13,12 +14,8 @@ import type {
 } from '../extensions';
 import { canonicalJson } from '../json';
 import { modelCursor, readModelCursor } from '../model-cursor';
-import {
-  parseShellCommandInput,
-  shellGuiSchema,
-  shellOperationKey,
-  validShellOutputTokens,
-} from '../shell-input';
+import { compatibleAccessSchema } from '../shell-access';
+import { parseShellCommandInput, shellOperationKey, validShellOutputTokens } from '../shell-input';
 import { AgentError } from '../storage/types';
 import { bindObservationOnlyExecutor } from '../tool-behavior';
 import {
@@ -31,9 +28,12 @@ import { retainShellOutput } from './shell-output';
 
 export interface ShellToolsOptions {
   readonly job: JobDefinition;
+  readonly listening?: (
+    sessionId: string,
+    executionId: string,
+  ) => Promise<{ address: string; port: number }[] | undefined>;
   /** Only trusted scope-aware host assembly registers this optional request. */
   readonly permissionsSchema?: Json;
-  readonly macosGui?: true;
   readonly computer?: ToolDefinition;
   readonly windows?: true;
   readonly windowsNativeGitBash?: true;
@@ -51,7 +51,7 @@ export function gitWorktreeAssetDirectory(): string {
   return join(basename(module) === 'tools' ? module : join(module, 'tools'), 'git-worktree');
 }
 const idSchema = { type: 'string', minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9_.-]+$' };
-const object = (properties: Record<string, Json>, required: string[]) => ({
+const object = <T extends Record<string, Json>>(properties: T, required: string[]) => ({
   type: 'object',
   properties,
   required,
@@ -60,9 +60,10 @@ const object = (properties: Record<string, Json>, required: string[]) => ({
 const contentType = 'application/vnd.kite.shell-reference+json';
 const counterType = 'application/vnd.kite.shell-session-counter+json';
 const sessionIdSchema = { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER };
-const yieldSchema = { type: 'integer', minimum: 0, maximum: 30000 };
-const defaultExecWaitMs = 10000;
-const defaultPollWaitMs = 1000;
+const yieldSchema = { type: 'integer', minimum: 0, maximum: observationSliceMs };
+const foregroundWaitMs = 120_000;
+const backgroundWaitMs = 1_000;
+const outputPreviewTokens = 10_000;
 function args(input: Json): Record<string, Json> {
   if (!input || typeof input !== 'object' || Array.isArray(input))
     throw new AgentError('invalid_shell_arguments');
@@ -153,7 +154,8 @@ async function registerSession(context: ToolContext, ref: OperationRef): Promise
 const isTerminal = (execution: PublicExecution) =>
   ['succeeded', 'failed', 'cancelled', 'outcome_unknown'].includes(execution.status);
 
-async function waitSession(context: ToolContext, ref: OperationRef, duration: number) {
+async function waitSession(context: ToolContext, ref: OperationRef, duration: number | undefined) {
+  if (duration === undefined) return observeShell(context.operations.waitAny, ref, context.signal);
   if (duration > 0) {
     try {
       return await context.operations.wait(ref, { timeoutMs: duration, signal: context.signal });
@@ -172,11 +174,15 @@ async function sessionOutput(
     ref: OperationRef;
     sessionId: number;
     args: Record<string, Json>;
-  } & ({ starter: PublicExecution } | { waitMs: number }),
+  } & (
+    | { starter: PublicExecution }
+    | { waitMs: number | undefined; listening?: ShellToolsOptions['listening'] }
+  ),
 ): Promise<ToolResult> {
   const { context, ref, sessionId, args: parameters } = input;
   let afterSeq = '0';
   let offset = 0;
+  let backlog = false;
   if ('waitMs' in input) {
     const priorDetails = (previous?: PublicExecution) =>
       (previous?.result as { details?: Record<string, Json> } | null)?.details;
@@ -188,22 +194,39 @@ async function sessionOutput(
     const position = priorDetails(prior)?.outputPosition as
       | { afterSeq: string; offset: number }
       | undefined;
-    if (position) ({ afterSeq, offset } = position);
+    if (position) {
+      ({ afterSeq, offset } = position);
+      backlog = priorDetails(prior)?.has_more === true;
+    }
   }
+  let listeners: { address: string; port: number }[] | undefined;
   const outputStart = { afterSeq, offset };
   const pageOptions = { afterSeq, limit: 200 };
   const { execution, page } =
     'waitMs' in input && context.operations.waitForOutput
-      ? await context.operations.waitForOutput(ref, { ...pageOptions, timeoutMs: input.waitMs })
+      ? await context.operations.waitForOutput(ref, {
+          ...pageOptions,
+          timeoutMs: backlog ? 0 : input.waitMs,
+          listening:
+            input.listening &&
+            (async () => {
+              listeners = await input.listening!(ref.sessionId, ref.executionId!);
+              return !!listeners?.length;
+            }),
+        })
       : {
           execution:
-            'starter' in input ? input.starter : await waitSession(context, ref, input.waitMs),
+            'starter' in input
+              ? input.starter
+              : await waitSession(context, ref, backlog ? 0 : input.waitMs),
           page: await context.operations.readOutput(ref, pageOptions),
         };
   let remaining = Math.max(
     4,
-    Math.min(Number(parameters.max_output_tokens ?? 10000), context.modelInputTokenLimit ?? 10000) *
-      4,
+    Math.min(
+      Number(parameters.max_output_tokens ?? outputPreviewTokens),
+      context.modelInputTokenLimit ?? outputPreviewTokens,
+    ) * 4,
   );
   const output: string[] = [];
   const streams = { stdout: [] as string[], stderr: [] as string[] };
@@ -215,31 +238,44 @@ async function sessionOutput(
     const data = text.slice(gapLength);
     if (data) streams[stream].push(data);
   };
-  for (const part of page.items) {
-    if (part.executionId !== ref.executionId) throw new AgentError('shell_output_conflict');
-    const gap =
-      part.droppedBytes !== '0' && (part.stream === 'stdout' || part.stream === 'stderr')
-        ? `${shellOutputGapMessage({ stream: part.stream, droppedBytes: part.droppedBytes })}\n`
-        : '';
-    const content = gap + part.content;
-    const text = content.slice(offset);
-    const gapLength = Math.max(0, gap.length - offset);
-    if (Buffer.byteLength(text) > remaining) {
-      const characters: string[] = [];
-      for (const character of text) {
-        const size = Buffer.byteLength(character);
-        if (size > remaining) break;
-        characters.push(character);
-        remaining -= size;
-        offset += character.length;
+  // A storage page is not a model-output budget. Stay within the first
+  // snapshot, even if new output arrives while reading its remaining pages.
+  let items = page.items;
+  pages: for (;;) {
+    const before = afterSeq;
+    for (const part of items) {
+      if (part.executionId !== ref.executionId) throw new AgentError('shell_output_conflict');
+      const gap =
+        part.droppedBytes !== '0' && (part.stream === 'stdout' || part.stream === 'stderr')
+          ? `${shellOutputGapMessage({ stream: part.stream, droppedBytes: part.droppedBytes })}\n`
+          : '';
+      const content = gap + part.content;
+      const text = content.slice(offset);
+      const gapLength = Math.max(0, gap.length - offset);
+      if (Buffer.byteLength(text) > remaining) {
+        const characters: string[] = [];
+        for (const character of text) {
+          const size = Buffer.byteLength(character);
+          if (size > remaining) break;
+          characters.push(character);
+          remaining -= size;
+          offset += character.length;
+        }
+        saveOutput(characters.join(''), part.stream, gapLength);
+        break pages;
       }
-      saveOutput(characters.join(''), part.stream, gapLength);
-      break;
+      remaining -= Buffer.byteLength(text);
+      saveOutput(text, part.stream, gapLength);
+      afterSeq = part.throughSeq;
+      offset = 0;
     }
-    remaining -= Buffer.byteLength(text);
-    saveOutput(text, part.stream, gapLength);
-    afterSeq = part.throughSeq;
-    offset = 0;
+    if (!remaining || before === afterSeq || BigInt(afterSeq) >= BigInt(page.highWaterSeq)) break;
+    context.signal.throwIfAborted();
+    ({ items } = await context.operations.readOutput(ref, {
+      ...pageOptions,
+      afterSeq,
+      upperSeq: page.highWaterSeq,
+    }));
   }
   const terminal = isTerminal(execution);
   const hasMore = offset > 0 || BigInt(afterSeq) < BigInt(page.highWaterSeq);
@@ -253,6 +289,7 @@ async function sessionOutput(
     terminal,
     has_more: hasMore,
     output: output.join(''),
+    ...(!terminal && listeners?.length ? { listeners } : {}),
     ...(terminal && typeof exitCode === 'number' ? { exit_code: exitCode } : {}),
     ...(terminal && typeof failure === 'string' && /^[a-z][a-z0-9_]{1,127}$/.test(failure)
       ? { error_code: failure }
@@ -304,7 +341,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
   const scopeGuidance = options.windowsNativeGitBash
     ? ' Eligible Auto calls use restricted workspace execution. Calls that require the installed Git Bash with ordinary Windows user file and network access follow the authorization policy for that scope.'
     : options.permissionsSchema
-      ? ' Choose the filesystem request before composing the command. Authorization and host limits determine the effective scope. Before requesting wider access, verify the cause and any prior effects.'
+      ? ' The host manages file and network access. Check prior effects before retrying.'
       : '';
   const windowsGuidance = options.windows
     ? [
@@ -320,10 +357,6 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
         .filter(Boolean)
         .join(' ')
     : '';
-  const windowsFilesystemGuidance =
-    options.windows && !options.windowsNativeGitBash
-      ? ' On Windows, request full_access for a required native helper when its startup or bidirectional local named pipe needs that scope, even for a workspace file.'
-      : '';
   const outputGuidance = options.outputCollection
     ? 'KITE_OUTPUT_DIR belongs to the current Job. Use KITE_SCRATCH_DIR when available for intermediate files across calls. Never stage a scratch path. Keep the verified final file in the workspace or user-requested destination. If KITE_DOCUMENTS_BUN and KITE_DOCUMENTS_HELPER are available, the helper can publish a saved file using stage --input <saved-file> in a separate command after validation. Keep document creation, validation, and other shell commands out of that delivery invocation. It copies the saved file into KITE_OUTPUT_DIR and returns its actual absolutePath and a Markdown-ready absolute path in markdownTarget. Report the saved location with [filename](<markdownTarget>), using that value exactly. Otherwise resolve the actual absolute path in Shell before reporting it and copy the saved file to KITE_OUTPUT_DIR. Files from a failed Job are not delivered.'
     : '';
@@ -372,7 +405,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
                 type: 'boolean',
                 default: false,
                 description:
-                  'Set true only for a long-running task (e.g. a large build or full test suite) or persistent process (e.g. a dev server). Run it directly as the supervised command. Default false. The initial wait is independent (wait_ms).',
+                  'Use for a persistent service or to do independent work while this command runs. Run the supervised command directly.',
               },
               execution_timeout_ms: {
                 type: 'integer',
@@ -393,33 +426,17 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
         ...(options.permissionsSchema
           ? {
               permissions: options.permissionsSchema,
-              filesystem: {
-                enum: ['workspace_write', 'full_access'],
-                description: options.windowsNativeGitBash
-                  ? 'Use "workspace_write" for local workspace commands. Eligible Auto calls with network "none" enforce this write scope. The installed Git Bash uses ordinary user file access when that scope is authorized.'
-                  : `Local commands, including skill discovery, validation, and delivery, normally use "workspace_write". Request "full_access" only when an authorized operation needs access outside that scope. Loading a skill does not grant broader access.${windowsFilesystemGuidance}`,
-              },
-              network: {
-                enum: ['none', 'internet'],
-                description: options.windowsNativeGitBash
-                  ? 'Use "none" for local workspace work. Restricted execution uses offline environment hints. Installed Git Bash uses normal user network access when that scope is authorized.'
-                  : 'Set "none" for local file work and local named-pipe IPC, including when requesting full_access. Set "internet" for required, authorized network access, including localhost, 127.0.0.1, ::1, LAN and the Internet.',
-              },
-              ...(foreground && options.macosGui
-                ? {
-                    gui: {
-                      ...shellGuiSchema,
-                      description:
-                        'For a user-requested macOS graphical program or test, give the application name shown during approval, such as "Electron". Also request filesystem:"full_access" and network:"internet". The command specifies what runs. Request session consent for the named application. Unverified graphical commands require separate consent for each distinct command. Omit gui for non-graphical commands. Approved commands run with the logged-in user’s native access.',
-                    },
-                  }
-                : {}),
+              access: compatibleAccessSchema(),
+              filesystem: { enum: ['workspace_write', 'full_access'] },
+              network: { enum: ['none', 'internet', 'local', 'public'] },
             }
           : {}),
       },
       foreground ? ['command'] : ['key', 'command'],
     ),
   });
+  const executeSchema = schema(true);
+  const { command, workdir, description, background } = executeSchema.properties;
   async function launch(
     input: Json,
     context: ToolContext,
@@ -439,11 +456,11 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
       key = shellOperationKey(inputArgs.key, context.executionId),
       command = text(inputArgs, 'command');
     const parsed = parseShellCommandInput(input, kind, !!options.permissionsSchema);
-    if (!parsed || (parsed.gui && !options.macosGui))
+    if (!parsed)
       return {
         outcome: 'failed',
         content:
-          'invalid_shell_arguments: No command was started. Use valid independent filesystem/network requests, do not mix them with legacy permissions, and do not combine background:true with a foreground execution deadline.',
+          'invalid_shell_arguments: No command was started. Do not combine background:true with a foreground execution deadline.',
         details: { code: 'invalid_shell_arguments' },
       };
     const presentation = (await options.classifyPresentation?.(command)) ?? 'standalone';
@@ -458,8 +475,8 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
           input: {
             command,
             ...(parsed.workdir ? { workdir: parsed.workdir } : {}),
+            ...(parsed.access ? { access: parsed.access } : {}),
             ...(parsed.permissions !== undefined ? { permissions: parsed.permissions } : {}),
-            ...(parsed.guiApplicationName ? { gui: parsed.guiApplicationName } : {}),
           },
         },
         cancellation: parsed.cancellation === 'detached' ? 'detached' : 'attached',
@@ -513,23 +530,19 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
         model: {
           name: 'exec_command',
           snakeCase: true,
-          parameterNames: { command: 'cmd', yield_time_ms: 'wait_ms' },
-          inputSchema: schema(true),
-          omitParameters: [
-            'key',
-            'permissions',
-            'cancellation',
-            'timeoutMs',
-            'execution_timeout_ms',
-          ],
+          parameterNames: { command: 'cmd' },
+          inputSchema: object({ command, workdir, description, background: background! }, [
+            'command',
+          ]),
         },
         version: '1',
         description: [
           'Run one supervised shell command. Always pass the complete command in `cmd`, e.g. {"cmd":"git status --short"}. All other arguments are optional.',
-          `Wait up to wait_ms milliseconds (default ${defaultExecWaitMs}). Zero skips waiting, not execution. The command can keep running after the wait.${scopeGuidance}`,
-          'Use background:true only for a long-running task or a persistent process. For short commands, omit it. Wait is independent of background.',
-          'Use poll_command with the numeric session_id to check a command with terminal:false, verify service readiness, or read remaining output when has_more:true. On success with terminal:true and has_more:false, continue the task without polling.',
+          `By default wait for completion for up to ${foregroundWaitMs / 1000} seconds. A running command keeps its session.${scopeGuidance}`,
+          'Use background:true for a service or independent parallel work, e.g. {"cmd":"npm run dev","background":true}. Continue other work without polling. Use a returned service URL when ready.',
+          'Use poll_command with the same numeric session_id only when you need the result to proceed, need to verify readiness, or need to read remaining output when has_more:true. On success with terminal:true and has_more:false, continue the task without polling.',
           'Use terminate_session with the same session_id to stop an active command. A poll continues the original command; a new exec_command starts separate work. Use execution_id as planning evidence. Commands follow parent cancellation.',
+          'For portable offline JavaScript use kite run task.js. Use kite run task.js input.txt > output.txt for named files and a new output. No Node, modules or network. Use kite get URL for a single public HTTPS or loopback HTTP text request. For project scripts pass exact GET URLs as arguments, e.g. node read.mjs https://example.org/data. Use kite run task.cjs for a standalone Node program with built-in modules, files[name] and stdout. For offline Python use kite run task.py with files[name] and stdout. For scoped text GET requests use kite run task.py --fetch URL, then fetch(sys.argv[1]) inside the script. Use kite run main.mjs --project for an offline read-only copy of project JS and installed dependencies with stdout only. Use kite dev dist --node for a server.cjs HTTP JSON service under api/.',
           worktreeGuidance,
           windowsGuidance,
           outputGuidance,
@@ -537,7 +550,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
           .filter(Boolean)
           .join('\n\n'),
         inputSchema: {
-          ...schema(true),
+          ...executeSchema,
           not: {
             properties: { background: { const: true } },
             required: ['background', 'execution_timeout_ms'],
@@ -549,24 +562,33 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
             return {
               outcome: 'failed',
               content:
-                'invalid_shell_arguments: No command was started. Check the current tool schema and supply valid independent filesystem and network values.',
+                'invalid_shell_arguments: No command was started. Check the command and its arguments.',
               details: { code: 'invalid_shell_arguments' },
             };
           const launched = await launch(input, context, 'execute');
           if ('outcome' in launched) return launched;
           const yieldMs = args(input).yield_time_ms;
-          if (typeof yieldMs === 'number' || context.readDecisionToolResults) {
+          // An internal execution deadline must stop the original Job. A
+          // model's observation wait only yields its current session state.
+          if (
+            parsed.timeoutMs === null &&
+            (typeof yieldMs === 'number' || context.readDecisionToolResults)
+          ) {
             const ref = launched.ref as unknown as OperationRef;
             const sessionId = await registerSession(context, ref);
             return sessionOutput({
               context,
               ref,
               sessionId,
-              starter: await waitSession(
-                context,
-                ref,
-                typeof yieldMs === 'number' ? yieldMs : defaultExecWaitMs,
-              ),
+              starter:
+                typeof yieldMs === 'number'
+                  ? await waitSession(context, ref, yieldMs)
+                  : await observeShell(
+                      context.operations.waitAny,
+                      ref,
+                      context.signal,
+                      parsed.background ? backgroundWaitMs : foregroundWaitMs,
+                    ),
               args: args(input),
             });
           }
@@ -614,14 +636,19 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
           inputSchema: object(
             {
               shellId: sessionIdSchema,
-              yield_time_ms: yieldSchema,
+              yield_time_ms: {
+                ...yieldSchema,
+                description:
+                  'Omit to wait until completion or readiness. Only specify a limit for a timed check.',
+              },
               max_output_tokens: outputTokens,
             },
             ['shellId'],
           ),
         },
         version: '1',
-        description: `Read retained output from the last delivered position. Return when output is available, the command settles, or wait_ms milliseconds elapse (default ${defaultPollWaitMs}). Use zero for an immediate poll. has_more:false means this poll reached the current output watermark; terminal is the command's lifecycle state. Use already returned readiness information to continue, and poll again when you need more output or the exit status.`,
+        description:
+          'Wait for the original command to finish or a managed service to publish its address. Pass only session_id when waiting for a result, even for very long tasks. The runtime waits through progress without repeated calls. Set wait_ms only for a deliberate time limit (0 for an immediate snapshot). Unread pages return immediately. Use has_more to drain output and terminal to check completion. Reuse a service address already returned. Background commands can also return listeners when a TCP socket is bound. Verify application readiness separately.',
         inputSchema: object(
           {
             shellId: { anyOf: [idSchema, sessionIdSchema] },
@@ -649,7 +676,9 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
               context,
               ref,
               sessionId: shellId,
-              waitMs: Number(inputArgs.yield_time_ms ?? defaultPollWaitMs),
+              listening: options.listening,
+              waitMs:
+                typeof inputArgs.yield_time_ms === 'number' ? inputArgs.yield_time_ms : undefined,
               args: inputArgs,
             });
           const execution = await context.operations.get(ref);

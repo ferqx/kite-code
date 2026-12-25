@@ -1,4 +1,3 @@
-import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { realpathSync, rmSync, unlinkSync } from 'node:fs';
@@ -8,7 +7,6 @@ import { createFixedModel, type ModelEvent, type ModelRequest } from '@kite-ai/a
 import { directoryLink, temporaryDirectory } from '../../../../../tests/fixtures/test-filesystem';
 import { createArtifactStore } from '../../../src/artifacts';
 import type { Extension, ToolResult } from '../../../src/extensions';
-import { canonicalJson, semanticDigest } from '../../../src/json';
 import { createPermissionPolicy } from '../../../src/permissions';
 import { createPermissionCheckContextReader } from '../../../src/permissions/check-context';
 import { createRuntime } from '../../../src/runtime';
@@ -25,13 +23,7 @@ const call = (id: string, name: string, input: Json): ModelEvent[] => [
   { ...finish, reason: 'tool_calls' },
 ];
 async function fixture(
-  options: {
-    large?: boolean;
-    trusted?: boolean;
-    legacyCompact?: boolean;
-    human?: boolean;
-    aliasWorkspace?: boolean;
-  } = {},
+  options: { large?: boolean; trusted?: boolean; aliasWorkspace?: boolean } = {},
 ) {
   const root = temporaryDirectory('kite-review-file-evidence-');
   const canonicalRoot = realpathSync(root);
@@ -44,31 +36,6 @@ async function fixture(
     reviews = 0,
     effects = 0;
   const reviewInputs: ModelRequest[] = [];
-  let originalEnsure: Parameters<typeof store.ensureAuthorizationCheck>[0] | undefined;
-  const ensure = store.ensureAuthorizationCheck.bind(store);
-  store.ensureAuthorizationCheck = async (input) => {
-    originalEnsure = structuredClone(input);
-    const fact = await ensure(input);
-    if (!options.legacyCompact || !fact.created) return fact;
-    // Simulate the exact previous compact producer before sealing its Model input.
-    // The old shape differs only by absence of this new presentation evidence field.
-    const payload = structuredClone(fact.input) as Record<string, Json>;
-    const context = payload.authorizationContext as Record<string, Json>;
-    delete context.recordedReads;
-    const command = (await store.getCommand(fact.commandId))!;
-    const request = { ...(command.request as Record<string, Json>), input: payload };
-    const hash = (value: Json) => createHash('sha256').update(canonicalJson(value)).digest('hex');
-    const physical = new Database(join(profile.dataRoot, profile.profile, 'core.db'));
-    try {
-      physical.run(
-        'UPDATE command SET request_json=?,request_digest=?,operation_key=? WHERE id=?',
-        [canonicalJson(request), hash(request), `check/${hash(payload)}`, command.id],
-      );
-    } finally {
-      physical.close();
-    }
-    return { ...fact, input: payload };
-  };
   const artifactBody = options.large
     ? `${'Z'.repeat(1024 * 1024 + 3)}\n`
     : 'tiny exact artifact page\n';
@@ -180,14 +147,7 @@ async function fixture(
     artifacts: createArtifactStore({ profile, store }),
     model: ordinary,
     modelId: 'fixed',
-    permissions: {
-      async authorize(request) {
-        const decision = await policy.authorize(request);
-        return (options.legacyCompact || options.human) && decision.check
-          ? { ...decision, check: { ...decision.check, requireApproval: true } }
-          : decision;
-      },
-    },
+    permissions: policy,
     authorizationCheck: {
       id: 'checker',
       version: '1',
@@ -265,62 +225,6 @@ async function fixture(
     workspaceRoot,
     canonicalRoot,
     counts: () => ({ reviews, effects }),
-    ensureInput: () => originalEnsure!,
-    async completeLaterRead() {
-      const input = originalEnsure!;
-      const target = (await store.getExecution(input.targetExecutionId))!;
-      const owned = { expectedStoreId, owner: input.owner };
-      const source = { kind: 'host_intent', commandId: target.originCommandId };
-      const readInput = { path: 'job.json' };
-      const execution = await store.planExecution({
-        ...owned,
-        executionId: 'later-read',
-        sessionId: 's',
-        runId: target.runId,
-        originCommandId: target.originCommandId,
-        stepId: 'later-read',
-        callId: 'later-read',
-        kind: 'tool',
-        definitionId: 'files.read',
-        definitionVersion: '4',
-        input: readInput,
-        decisionSource: source,
-      });
-      await store.markDispatching({
-        ...owned,
-        executionId: execution.id,
-        authorization: {
-          allowed: true,
-          revision: 'allowed-read',
-          definitionVersion: '4',
-          inputDigest: await semanticDigest(readInput),
-        },
-        requirements: [],
-        freshness: { checked: true, source },
-      });
-      const text = '{"validator":"./validate.sh","fallback":"result.json","new_fact":true}\n';
-      await store.finishExecution({
-        ...owned,
-        executionId: execution.id,
-        status: 'succeeded',
-        result: {
-          outcome: 'succeeded',
-          content: JSON.stringify({
-            path: 'job.json',
-            content: text,
-            baseline: {
-              hash: createHash('sha256').update(text).digest('hex'),
-              size: Buffer.byteLength(text),
-              device: '1',
-              inode: 'later-read',
-            },
-            selection: { fromLine: 1, toLine: 1, totalLines: 1, nextOffset: null },
-            executionId: execution.id,
-            runId: target.runId,
-          }),
-        },
-      });
-    },
     async start() {
       await runtime.submitCommand({
         ...scope,
@@ -344,96 +248,14 @@ async function fixture(
   };
 }
 
-for (const large of [false, true])
-  test(
-    `compact reviewer receives exact named file evidence and ${large ? 'large' : 'tiny'} Artifact page with public Inspector matching the actual request`,
-    async () => {
-      const f = await fixture({ large });
-      try {
-        await f.start();
-        await f.finish();
-        expect(f.counts()).toEqual({ reviews: 1, effects: 1 });
-        const actual = f.reviewInputs[0]!;
-        const payload = JSON.parse(
-          actual.messages.find((message) => message.role === 'user')!.content,
-        );
-        expect(
-          payload.authorizationContext.recordedReads.map((read: { path: string }) => read.path),
-        ).toEqual(['job.json', 'validate.sh', 'large.txt']);
-        expect(JSON.stringify(payload)).not.toContain('UNRELATED_FILE_MUST_NOT_ENTER_REVIEW');
-        const page = payload.authorizationContext.recordedReads.find(
-          (read: { path: string }) => read.path === 'large.txt',
-        );
-        expect(page.body).toBe(f.artifactBody);
-        expect(page.bodyScope).toBe('recorded_selected_window');
-        expect(page.selection.nextOffset).toBeNull();
-        const execution = (await f.store.getExecution(actual.requestId))!;
-        expect(execution.input).toHaveProperty('body');
-        expect(execution.input).not.toHaveProperty('messages');
-        const first = await f.runtime.readModelInput({ ...f.scope, executionId: actual.requestId });
-        const second = await f.runtime.readModelInput({
-          ...f.scope,
-          executionId: actual.requestId,
-        });
-        expect(first.request).toEqual(actual);
-        expect(second.request).toEqual(actual);
-        expect(first.bodyHash).toBe(second.bodyHash);
-        expect(
-          JSON.parse(first.request.messages.find((message) => message.role === 'user')!.content),
-        ).toEqual(payload);
-      } finally {
-        await f.close();
-      }
-    },
-    large ? 15_000 : undefined,
-  );
-
-test('a selected same-name external extension does not contribute builtin recorded file evidence', async () => {
-  const f = await fixture({ trusted: false });
-  try {
-    await f.start();
-    await f.finish();
-    const payload = JSON.parse(
-      f.reviewInputs[0]!.messages.find((message) => message.role === 'user')!.content,
-    );
-    expect(payload.authorizationContext.recordedReads).toBeUndefined();
-    expect(JSON.stringify(payload)).not.toContain('registered validator and fallback targets"');
-    expect(f.counts()).toEqual({ reviews: 1, effects: 1 });
-  } finally {
-    await f.close();
-  }
-});
-
-test('a workspace directory alias and its frozen builtin Shell canonical root select the same explicitly named script', async () => {
-  const f = await fixture({ aliasWorkspace: true });
-  try {
-    expect(f.workspaceRoot).not.toBe(f.canonicalRoot);
-    expect(realpathSync(f.workspaceRoot)).toBe(f.canonicalRoot);
-    await f.start();
-    await f.finish();
-    const payload = JSON.parse(
-      f.reviewInputs[0]!.messages.find((message) => message.role === 'user')!.content,
-    );
-    expect(payload.authorizationContext.workspaceRoot).toBe(f.workspaceRoot);
-    expect(payload.authorizationContext.executionBase.cwd).toBe(f.canonicalRoot);
-    expect(
-      payload.authorizationContext.recordedReads.find(
-        (read: { path: string }) => read.path === 'validate.sh',
-      ),
-    ).toMatchObject({
-      matchedBy: 'current_operation',
-      absolutePath: join(f.workspaceRoot, 'validate.sh'),
-      canonicalPath: join(f.canonicalRoot, 'validate.sh'),
-    });
-    expect(f.counts()).toEqual({ reviews: 1, effects: 1 });
-  } finally {
-    await f.close();
-  }
-});
-
-for (const legacyCompact of [true, false])
-  test(`a sealed ${legacyCompact ? 'older compact check without recordedReads' : 'current compact check after another relevant read completes'} is reused exactly while human approval is pending`, async () => {
-    const f = await fixture({ legacyCompact, human: true });
+for (const options of [
+  { large: true },
+  { large: false },
+  { trusted: false },
+  { aliasWorkspace: true },
+])
+  test(`file reads do not disclose inputs to a reviewer or substitute for a user decision ${JSON.stringify(options)}`, async () => {
+    const f = await fixture(options);
     try {
       await f.start();
       let card:
@@ -445,25 +267,10 @@ for (const legacyCompact of [true, false])
         if (Date.now() > deadline) throw Error('pending_fixture_approval_timeout');
         if (!card) await Bun.sleep(5);
       }
-      const actual = f.reviewInputs[0]!;
-      const reads = JSON.parse(actual.messages.find((message) => message.role === 'user')!.content)
-        .authorizationContext.recordedReads;
-      if (legacyCompact) expect(reads).toBeUndefined();
-      else {
-        expect(reads).toHaveLength(3);
-        await f.completeLaterRead();
-      }
-      const before = (await f.store.getExecution(actual.requestId))!;
-      const again = await f.store.ensureAuthorizationCheck({
-        ...f.ensureInput(),
-        timeout: { startedAt: Date.now(), deadlineAt: Date.now() + 10000 },
-      });
-      expect(again.created).toBe(false);
-      expect(again.execution.id).toBe(actual.requestId);
-      expect((await f.store.getExecution(actual.requestId))!.input).toEqual(before.input);
-      expect(
-        (await f.runtime.readModelInput({ ...f.scope, executionId: actual.requestId })).request,
-      ).toEqual(actual);
+
+      expect(f.counts()).toEqual({ reviews: 0, effects: 0 });
+      expect(f.reviewInputs).toEqual([]);
+      expect(JSON.stringify(card)).not.toContain(f.artifactBody);
       await f.runtime.answerInteraction({
         ...f.scope,
         commandId: 'approve',
@@ -473,7 +280,7 @@ for (const legacyCompact of [true, false])
         answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
       });
       await f.finish();
-      expect(f.counts()).toEqual({ reviews: 1, effects: 1 });
+      expect(f.counts()).toEqual({ reviews: 0, effects: 1 });
     } finally {
       await f.close();
     }

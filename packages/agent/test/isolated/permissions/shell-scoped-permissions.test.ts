@@ -83,7 +83,7 @@ function capability(decision: PermissionDecision) {
   return (decision.snapshot!.data as { capability: { executionScope?: Scope } }).capability;
 }
 
-test('Request Approval allows unknown Shell only within workspace/nonetwork execution scope; Auto requests real review', async () => {
+test('Request Approval allows unknown Shell only within workspace/nonetwork execution scope; Auto requests human approval', async () => {
   for (const mode of ['accept_edits', 'auto'] as const) {
     const f = fixture(mode);
     const result = await f.permissions.authorize(f.request);
@@ -91,13 +91,10 @@ test('Request Approval allows unknown Shell only within workspace/nonetwork exec
     expect(result.controlReads).toEqual(f.policy.controlReads);
     expect(result.allowed).toBe(mode === 'accept_edits');
     if (mode === 'auto') {
-      expect(result.reason).toBe('auto_check_required');
-      expect(result.check!.request).toMatchObject({
-        mode: 'auto',
-        invocation: { input: f.request.input },
-        context: { task: 'actual task' },
-      });
-      expect(f.checks).toBe(1);
+      expect(result.reason).toBe('approval_required');
+      expect(result.check).toBeUndefined();
+      expect(result.approval!.request).toMatchObject({ mode, executionScope: baseline });
+      expect(f.checks).toBe(0);
     }
     if (mode === 'accept_edits') {
       expect(result.approval).toBeUndefined();
@@ -196,7 +193,7 @@ test('untrusted Shell input scope cannot manufacture a grant or widen host scope
   expect(forged.approval).toBeUndefined();
 });
 
-test('web_fetch known network capability follows Request Approval, Auto review and Full without a Shell scope', async () => {
+test('web_fetch known network capability follows Request Approval, Auto confirmation and Full without a Shell scope', async () => {
   for (const mode of ['accept_edits', 'auto', 'full'] as const) {
     const f = fixture(mode);
     const request = {
@@ -226,9 +223,9 @@ test('web_fetch known network capability follows Request Approval, Auto review a
       expect(result.check).toBeUndefined();
     }
     if (mode === 'auto') {
-      expect(result.reason).toBe('auto_check_required');
-      expect(result.check!.request).toMatchObject({ mode, effects: ['network', 'unknown'] });
-      expect(f.checks).toBe(1);
+      expect(result.reason).toBe('approval_required');
+      expect(result.approval!.request).toMatchObject({ mode, effects: ['network', 'unknown'] });
+      expect(f.checks).toBe(0);
     }
     if (mode === 'full') expect(result.approval).toBeUndefined();
   }

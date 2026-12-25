@@ -20,8 +20,8 @@ import {
   privateDirectory,
   syncDirectory,
 } from '../maintenance/files';
+import { defaultWindowsPathSecurity } from '../platform/windows-path-security';
 import { type LaunchIdentity, removeRuntimeTempAsync } from './launch-identity';
-
 import { measureScratch, scratchDiskLow, scratchLimits } from './scratch-capacity';
 export interface ScratchOwner {
   readJob?: (id: string) => Promise<Producer | null>;
@@ -77,10 +77,21 @@ export function trackScratch(
   };
   function save() {
     const tmp = join(parent, `${randomUUID()}.pending`);
+    data.updated = Date.now();
+    const windows = defaultWindowsPathSecurity();
+    if (windows) {
+      const pending = windows.writePrivateRecordFile(tmp, Buffer.from(JSON.stringify(data)));
+      try {
+        windows.movePrivateEntry(tmp, path, true);
+      } catch (error) {
+        pending.remove();
+        throw error;
+      }
+      return;
+    }
     const fd = openSync(tmp, 'wx', 0o600);
     try {
       try {
-        data.updated = Date.now();
         writeFileSync(fd, JSON.stringify(data));
         fsyncSync(fd);
       } finally {

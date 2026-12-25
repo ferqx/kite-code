@@ -49,6 +49,8 @@ jobs:
         include:
           - os: macos-15
             runner_class: macos-15-arm64-github-hosted
+          - os: windows-2022
+            runner_class: windows-2022-x64-github-hosted
           - os: windows-2025
             runner_class: windows-2025-x64-github-hosted
     runs-on: ${{ matrix.os }}
@@ -57,16 +59,35 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version: 1.4.4
+      - if: runner.os == 'Windows'
+        name: Record the native Windows product and build
+        run: bun scripts/release/verify-windows-product.ts ${{ matrix.os }}
+      - if: runner.os == 'Windows'
+        name: Observe optional projection support without installing features
+        run: |
+          Write-Host "ProjectedFSLib present: $(Test-Path $env:SystemRoot\System32\ProjectedFSLib.dll)"
+          Write-Host "PrjFlt state: $((Get-Service PrjFlt -ErrorAction SilentlyContinue).Status)"
+      - if: runner.os == 'Windows'
+        name: Verify Windows version floor, AppContainer identity, descendants and cleanup
+        working-directory: native/windows-sandbox-runner
+        run: cargo test --locked
+      - name: Check the language-independent native process contract
+        working-directory: native/process-sandbox
+        run: cargo test --locked --features native-test --test process -- --nocapture
       - run: bun install --frozen-lockfile
       - if: runner.os == 'Windows'
         name: Prepare installed Windows x64 Native compiler
         run: bun run scripts/release/prepare-windows-native-ci.ts
       - name: Build MCP runtime assets
         run: bun packages/agent/src/mcp/build-assets.ts packages/agent/dist
-      - name: Native Files resource ownership and failure semantics
-        working-directory: packages/agent/native/files
-        run: cargo test --locked --lib
+      - name: Prepare isolated JavaScript runtime
+        run: bun apps/service/src/trace-extensions/engine/build-assets.ts apps/service/dist
       - name: Actual Files tools and relocated Node-API companion
+        env:
+          # Win32 file handles resolve 8.3 aliases to long paths. Use the runner's
+          # canonical scratch directory for the fixture subprocesses too.
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: >-
           bun test --parallel=1 --max-concurrency=1 --timeout=30000
           packages/agent/test/isolated/files/native-addon.test.ts
@@ -79,7 +100,113 @@ jobs:
           packages/agent/test/isolated/file-checkpoints/capture.test.ts
           packages/agent/test/isolated/storage/build.test.ts
           apps/service/test/isolated/files-native-boundary.test.ts
+      - name: Build Shell runtime and platform tools
+        id: shell_assets
+        working-directory: packages/agent
+        run: bun src/jobs/build-assets.ts dist
+      - if: runner.os == 'macOS'
+        name: Verify the selected Node interpreter and its runtime linkage
+        run: otool -L "$(node -p process.execPath)"
+      - name: Install and recover the network guard on disposable Windows hosts
+        id: guard
+        if: runner.os == 'Windows' && runner.environment == 'github-hosted' && github.event_name == 'workflow_dispatch' && !cancelled() && steps.shell_assets.outcome == 'success'
+        shell: pwsh
+        run: |
+          if ((Get-Service KiteSandboxGuard -ErrorAction SilentlyContinue) -or (Test-Path "$env:ProgramFiles/KiteSandboxGuard.exe") -or (Test-Path 'HKCU:/Software/Kite/SandboxGuard')) { throw 'unexpected guard state' }
+          'owned=true' >> $env:GITHUB_OUTPUT
+          ./packages/agent/dist/platform/process/windows-shell/kite-windows-runner.exe --guard-create
+          if ($LASTEXITCODE -ne 0) { throw 'guard installation failed' }
+          ./packages/agent/dist/platform/process/windows-shell/kite-windows-runner.exe --guard-dismiss
+          if ($LASTEXITCODE -ne 0) { throw 'dismiss failed' }
+          ./packages/agent/dist/platform/process/windows-shell/kite-windows-runner.exe --guard-status
+          if ($LASTEXITCODE -eq 0) { throw 'installation must not imply user opt-in' }
+          ./packages/agent/dist/platform/process/windows-shell/kite-windows-runner.exe --guard-enable
+          if ($LASTEXITCODE -ne 0) { throw 'opt-in failed' }
+          ./packages/agent/dist/platform/process/windows-shell/kite-windows-runner.exe --guard-status
+          if ($LASTEXITCODE -ne 0) { throw 'no WFP lease' }
+          try {
+            $stopped = $false
+            cargo test --manifest-path native/process-sandbox/Cargo.toml --locked --features native-test --test process guard_disconnect_stops_tree -- --ignored --nocapture | ForEach-Object {
+              Write-Host $_
+              if ($_ -match 'KITE_TREE_RUNNING$' -and !$stopped) {
+                Stop-Service KiteSandboxGuard
+                $stopped = $true
+              }
+            }
+            if ($LASTEXITCODE -ne 0 -or !$stopped) { throw 'running tree did not stop on lease loss' }
+            ./packages/agent/dist/platform/process/windows-shell/kite-windows-runner.exe --guard-status
+            if ($LASTEXITCODE -eq 0) { throw 'stopped service reported ready' }
+            $env:KITE_EXPECT_GUARD = '0'
+            bun test apps/service/test/isolated/permission-management.test.ts -t 'Windows unavailable sandbox'
+            if ($LASTEXITCODE -ne 0) { throw 'host did not pause Auto' }
+            bun test apps/service/test/isolated/windows-shell-auto.test.ts -t 'Request Approval owns one Job'
+            if ($LASTEXITCODE -ne 0) { throw 'manual fallback approval failed' }
+          } finally {
+            ./packages/agent/dist/platform/process/windows-shell/kite-windows-runner.exe --guard-create
+            if ($LASTEXITCODE -ne 0) { throw 'guard restart failed' }
+            ./packages/agent/dist/platform/process/windows-shell/kite-windows-runner.exe --guard-status
+            if ($LASTEXITCODE -ne 0) { throw 'service did not recover' }
+            'ready=true' >> $env:GITHUB_OUTPUT
+          }
+          $pipe = [System.IO.Pipes.NamedPipeClientStream]::new('.', 'KiteSandboxGuard', 'In')
+          try {
+            $pipe.Connect(2000)
+            $reader = [System.IO.BinaryReader]::new($pipe)
+            if ($reader.ReadBytes(16).Length -ne 16) { throw 'no lease identity' }
+            ./packages/agent/dist/platform/process/windows-shell/kite-windows-runner.exe --guard-status
+            if ($LASTEXITCODE -ne 0) { throw 'parallel lease unavailable' }
+          } finally { $pipe.Dispose() }
+          bun test apps/service/test/isolated/permission-management.test.ts -t 'actual SQLite mode CAS'
+          if ($LASTEXITCODE -ne 0) { throw 'Auto was not available after service recovery' }
+      - name: Execution Runtime ownership, cancellation and local service lifecycle
+        if: ${{ !cancelled() && steps.shell_assets.outcome == 'success' }}
+        run: >-
+          bun test --parallel=1 --max-concurrency=1 --timeout=90000
+          packages/agent/test/isolated/jobs/execution-runtime.test.ts
+          packages/agent/test/isolated/permissions/shell-recovery.test.ts
+          packages/agent/test/isolated/tools/git-worktree/windows-process.test.ts
+          packages/agent/test/isolated/mcp/windows-stdio-port.test.ts
+          apps/service/test/isolated/shell-recovery.test.ts
+      - name: Native Auto sandbox and loopback lifecycle
+        run: >-
+          bun test --parallel=1 --max-concurrency=1 --timeout=90000
+          packages/agent/test/isolated/jobs/public-egress.test.ts
+          packages/agent/test/isolated/jobs/native-script.test.ts
+          packages/agent/test/isolated/jobs/static-preview.test.ts
+          packages/agent/test/isolated/permissions/text-sandbox.test.ts
+          apps/service/test/isolated/sandbox-javascript.test.ts
+      - name: Verify installed Git Bash, user authority and original dependencies
+        if: runner.os == 'Windows' && !cancelled() && steps.shell_assets.outcome == 'success'
+        run: >-
+          bun test --parallel=1 --max-concurrency=1 --timeout=120000
+          packages/agent/test/isolated/jobs/windows-native-bash.test.ts
+          apps/service/test/isolated/windows-original-bash-consent.test.ts
+      - name: Run installed Git Bash as a standard Windows user
+        if: runner.os == 'Windows' && runner.environment == 'github-hosted' && !cancelled() && steps.shell_assets.outcome == 'success'
+        env:
+          KITE_TEST_STANDARD_USER: '1'
+        run: cargo test --manifest-path native/windows-sandbox-runner/Cargo.toml --locked --test installed_shell -- --ignored --nocapture
+      - name: Windows Auto Shell dispatch
+        env:
+          KITE_EXPECT_GUARD: ${{ steps.guard.outputs.ready == 'true' && '1' || '0' }}
+        if: runner.os == 'Windows' && !cancelled() && steps.shell_assets.outcome == 'success'
+        run: >-
+          bun test --parallel=1 --max-concurrency=1 --timeout=90000
+          apps/service/test/isolated/windows-shell-auto.test.ts
+      - name: Native Files resource ownership and failure semantics
+        if: ${{ !cancelled() }}
+        working-directory: packages/agent/native/files
+        run: cargo test --locked --lib
+      - name: Build the Web parser before network policy tests
+        run: bun packages/agent/src/tools/web-fetch/build-assets.ts packages/agent/dist
+      - name: Build the document helper used by the Auto PPTX scenario
+        if: runner.os == 'macOS'
+        working-directory: packages/agent
+        run: bun src/tools/documents/build-assets.ts dist
       - name: Current public boundary and fail-closed contracts
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: >-
           bun test --parallel=1 --max-concurrency=1
           packages/agent/test/isolated/jobs/confined-shell.test.ts
@@ -87,6 +214,8 @@ jobs:
           packages/agent/test/isolated/files/files.test.ts
           packages/agent/test/isolated/execution/owner-handoff.test.ts
           apps/service/test/isolated/shell-configuration.test.ts
+          apps/service/test/isolated/shell-review.test.ts
+          packages/agent/test/isolated/permissions/shell-hazards.test.ts
           packages/agent/test/isolated/permissions/policy.test.ts
           apps/service/test/isolated/permission-schema.test.ts
           packages/agent/test/isolated/storage/host-controls.test.ts
@@ -96,17 +225,86 @@ jobs:
           apps/service/test/isolated/web-permissions.test.ts
           tests/isolated/unified-agent/unified-platform.test.ts
       - run: bun -e "require('node:fs').mkdirSync('dist/unified-evidence',{recursive:true})"
-      - run: bun run release:build --directory dist/unified-terminal
+      - name: Create owned candidate parent and grandparent
+        run: >-
+          bun -e "import { privateDirectory } from './packages/agent/src/platform/windows-path-security'; privateDirectory('dist/probe/owned')"
+      - run: bun scripts/release/platform-build.ts --directory dist/probe/owned/unified-terminal
       - name: Actual relocated candidate Files, assets, default capability and lifetime probe
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: >-
           bun run scripts/release/unified-platform-probe.ts
-          "--candidate=${{ github.workspace }}/dist/unified-terminal"
+          "--candidate=${{ github.workspace }}/dist/probe/owned/unified-terminal"
           "--output=${{ github.workspace }}/dist/unified-evidence/platform.json"
       - name: Check diagnostic evidence
         run: >-
           bun run scripts/release/unified-platform-verify.ts
           "--report=${{ github.workspace }}/dist/unified-evidence/platform.json"
           --mode=diagnostic
+      - name: Install isolated framework test inputs without lifecycle scripts
+        id: framework_inputs
+        if: ${{ !cancelled() && steps.shell_assets.outcome == 'success' }}
+        run: >-
+          npm install --prefix "${{ runner.temp }}/kite-node-project" --ignore-scripts
+          --no-package-lock --no-audit --no-fund vite@7.3.6 typescript@5.9.3 next@15.5.12 react@19.2.4 react-dom@19.2.4
+      - name: Install pinned pnpm project with private file copies
+        id: pnpm_inputs
+        if: ${{ !cancelled() && steps.framework_inputs.outcome == 'success' }}
+        run: |
+          bun -e "require('node:fs').mkdirSync(process.argv[1],{recursive:true})" "${{ runner.temp }}/kite-pnpm-install"
+          npm exec --yes --package=pnpm@10.28.2 -- pnpm --dir "${{ runner.temp }}/kite-pnpm-install" add --ignore-scripts --package-import-method=copy vite@7.3.6 typescript@5.9.3 next@15.5.12 react@19.2.4 react-dom@19.2.4 "@types/react@19.2.17" "@types/node@24.13.4"
+          bun tests/fixtures/unified-agent/stage-pnpm-project.ts "${{ runner.temp }}"
+      - name: Real project and framework isolation
+        if: ${{ !cancelled() && steps.framework_inputs.outcome == 'success' }}
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+          KITE_TEST_PNPM_PROJECT: ${{ runner.temp }}/kite-pnpm-project
+          KITE_TEST_NODE_PROJECT: ${{ runner.temp }}/kite-node-project
+        run: bun test packages/agent/test/isolated/jobs/node-project.test.ts
+      - name: Check browser state through real framework updates
+        if: ${{ !cancelled() && steps.pnpm_inputs.outcome == 'success' }}
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+          KITE_TEST_BROWSER_ROOT: ${{ runner.temp }}/kite-pnpm-project
+        run: bun test packages/agent/test/isolated/jobs/node-project.test.ts -t 'browser keeps'
+      - name: Prepare pinned optional Node VFS probe
+        id: vfs_runtime
+        if: ${{ !cancelled() && steps.shell_assets.outcome == 'success' }}
+        run: bun tests/fixtures/unified-agent/prepare-node-vfs.ts "${{ runner.temp }}"
+      - name: Verify disk ZIP and dynamic imports inside native isolation
+        if: ${{ !cancelled() && steps.vfs_runtime.outcome == 'success' }}
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+          KITE_TEST_PNPM_PROJECT: ${{ runner.temp }}/kite-pnpm-project
+        run: bun test packages/agent/test/isolated/jobs/dependency-archive.test.ts
+      - name: Verify live directory access inside the guarded offline container
+        if: runner.os == 'Windows' && !cancelled() && steps.guard.outputs.ready == 'true'
+        working-directory: native/process-sandbox
+        run: |
+          if ((Test-Path "$env:SystemRoot\System32\ProjectedFSLib.dll") -and (Get-Service PrjFlt -ErrorAction SilentlyContinue).Status -eq 'Running') {
+            cargo test --locked --features native-test --test projection -- --nocapture
+          } else {
+            Write-Host 'Projected directories unavailable on this host.'
+          }
+      - name: Remove the temporary Windows service
+        if: always() && runner.os == 'Windows' && runner.environment == 'github-hosted' && steps.guard.outputs.owned == 'true'
+        shell: pwsh
+        run: |
+          if (Get-Service KiteSandboxGuard -ErrorAction SilentlyContinue) {
+            ./packages/agent/dist/platform/process/windows-shell/kite-windows-runner.exe --guard-delete
+            if ($LASTEXITCODE -ne 0) { throw 'guard uninstall failed' }
+          }
+          if (Get-Service KiteSandboxGuard -ErrorAction SilentlyContinue) { throw 'guard still registered' }
+          if (Test-Path "$env:ProgramFiles/KiteSandboxGuard.exe") {
+            if ((Get-FileHash "$env:ProgramFiles/KiteSandboxGuard.exe").Hash -ne (Get-FileHash packages/agent/dist/platform/process/windows-shell/kite-windows-runner.exe).Hash) { throw 'unknown service image' }
+            Remove-Item -LiteralPath "$env:ProgramFiles/KiteSandboxGuard.exe"
+            throw 'guard image required manual cleanup'
+          }
+          if (Test-Path 'HKCU:/Software/Kite/SandboxGuard') { Remove-Item -LiteralPath 'HKCU:/Software/Kite/SandboxGuard' }
       - name: Manual formal qualification against the original diagnostic packet
         if: always() && github.event_name == 'workflow_dispatch'
         run: >-

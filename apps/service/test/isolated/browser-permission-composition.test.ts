@@ -77,15 +77,14 @@ async function scenario(kind: string) {
   writeFileSync(
     configurationPath,
     JSON.stringify({
-      modelId: 'fixture',
-      models: [
-        {
-          id: 'fixture',
-          provider: 'compatible',
-          model: 'fixture',
+      providers: {
+        local: {
+          type: 'openai-compatible',
           baseURL: 'https://never-network.invalid/v1',
+          models: { fixture: {} },
         },
-      ],
+      },
+      agent: { model: 'local:fixture' },
     }),
   );
   const finish = {

@@ -1,0 +1,331 @@
+//! Comparison-only full snapshot. No production Shell routes use this type.
+use super::*;
+fn relative(name: &str) -> bool {
+    name.len() <= 2048 && name.split('/').count() <= 32 && name.split('/').all(component)
+}
+
+fn directories(root: &Path, path: &Path) -> Result<()> {
+    #[cfg(windows)]
+    {
+        kite_windows_runner::private_dir::directories(root, path)
+    }
+    #[cfg(unix)]
+    {
+        let _ = root;
+        fs::create_dir_all(path).map_err(ioerr)
+    }
+}
+/// Snapshot of a complete, preauthorized set. A single mutable borrow
+/// excludes simultaneous ACL changes and reuse across live guests.
+pub struct Resources {
+    #[cfg(windows)]
+    seals: BTreeMap<PathBuf, File>,
+    #[cfg(unix)]
+    stamps: BTreeMap<PathBuf, [i64; 4]>,
+    identities: BTreeMap<PathBuf, (u64, u64)>,
+    root: PrivateDir,
+    scope: String,
+    exe: PathBuf,
+    entries: BTreeMap<PathBuf, Vec<u8>>,
+    poisoned: bool,
+    pub prepared: Counts,
+}
+impl Resources {
+    pub fn prepare(
+        scope: &str,
+        program: &str,
+        image: Vec<u8>,
+        data: impl IntoIterator<Item = (String, Vec<u8>)>,
+    ) -> Result<Self> {
+        Self::prepare_cancellable(scope, program, image, data, &AtomicBool::new(false))
+    }
+    pub fn prepare_cancellable(
+        scope: &str,
+        program: &str,
+        image: Vec<u8>,
+        data: impl IntoIterator<Item = (String, Vec<u8>)>,
+        cancel: &AtomicBool,
+    ) -> Result<Self> {
+        #[cfg(windows)]
+        kite_windows_runner::baseline::require_windows_10_22h2_or_later()?;
+        if cancel.load(Ordering::Acquire) {
+            return Err("cancelled_before_prepare".into());
+        }
+        if scope.is_empty()
+            || !component(program)
+            || image.is_empty()
+            || image.len() > 256 * 1024 * 1024
+        {
+            return Err("invalid_grant".into());
+        }
+        let root = PrivateDir::new()?;
+        let exe = root.0.join("bin").join(program);
+        let mut entries = BTreeMap::new();
+        let mut identities = BTreeMap::new();
+        let mut prepared = Counts::default();
+        directories(&root.0, &root.0.join("resources"))?;
+        let mut created = std::collections::HashSet::new();
+        let mut insert = |path: PathBuf, bytes: Vec<u8>| -> Result<()> {
+            if cancel.load(Ordering::Acquire) {
+                return Err("cancelled_during_prepare".into());
+            }
+            prepared.bytes += bytes.len() as u64;
+            prepared.files += 1;
+            if prepared.files > 12001 || prepared.bytes > 384 * 1024 * 1024 {
+                return Err("resource_limit".into());
+            }
+            let parent = path.parent().unwrap();
+            if created.insert(parent.to_path_buf()) {
+                directories(&root.0, parent)?;
+            }
+            #[cfg(windows)]
+            let mut file = kite_windows_runner::private_dir::new_file(&path)?;
+            #[cfg(unix)]
+            let mut file = File::create_new(&path).map_err(ioerr)?;
+            for chunk in bytes.chunks(65536) {
+                if cancel.load(Ordering::Acquire) {
+                    return Err("cancelled_during_prepare".into());
+                }
+                file.write_all(chunk).map_err(ioerr)?;
+            }
+            identities.insert(path.clone(), backend::identity(&file)?);
+            drop(file);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(
+                    &path,
+                    fs::Permissions::from_mode(if path == exe { 0o500 } else { 0o400 }),
+                )
+                .map_err(ioerr)?;
+            }
+            entries.insert(path, bytes);
+            Ok(())
+        };
+        insert(exe.clone(), image)?;
+        for (name, bytes) in data {
+            if !relative(&name) {
+                return Err("invalid_resource_path".into());
+            }
+            insert(root.0.join("resources").join(name), bytes)?;
+        }
+        if cancel.load(Ordering::Acquire) {
+            return Err("cancelled_during_prepare".into());
+        }
+        Ok(Self {
+            #[cfg(windows)]
+            seals: BTreeMap::new(),
+            #[cfg(unix)]
+            stamps: BTreeMap::new(),
+            identities,
+            root,
+            scope: scope.to_owned(),
+            exe,
+            entries,
+            poisoned: false,
+            prepared,
+        })
+    }
+    pub fn close(self) -> Result<()> {
+        #[cfg(windows)]
+        drop(self.seals);
+        self.root.close()
+    }
+    fn check(&mut self, request: &Invocation, stats: &mut Stages) -> Result<(Counts, Vec<File>)> {
+        let mut totals = Counts::default();
+        #[allow(unused_mut)]
+        let mut pins = Vec::new();
+        let mut pending = vec![self.root.0.clone()];
+        let mut chunk = [0u8; 65536];
+        while let Some(dir) = pending.pop() {
+            let pin = backend::pin(&dir, true)?;
+            #[cfg(windows)]
+            if dir == self.root.0 {
+                kite_windows_runner::private_dir::verify(&pin, true)?;
+            }
+            stats.pinned_peak = stats.pinned_peak.max(pins.len() + 1);
+            #[cfg(windows)]
+            pins.push(pin);
+            #[cfg(unix)]
+            drop(pin);
+            for child in fs::read_dir(dir).map_err(ioerr)? {
+                if request.cancel.load(Ordering::Acquire) {
+                    return Err("cancelled_before_spawn".into());
+                }
+                let child = child.map_err(ioerr)?;
+                let path = child.path();
+                if child.file_type().map_err(ioerr)?.is_dir() {
+                    if !self
+                        .entries
+                        .range(path.clone()..)
+                        .next()
+                        .is_some_and(|(p, _)| p.starts_with(&path))
+                        && path != self.root.0.join("resources")
+                    {
+                        return Err("unexpected_directory".into());
+                    }
+                    pending.push(path);
+                } else {
+                    let bytes = self.entries.get(&path).ok_or("unexpected_file")?;
+                    #[cfg(windows)]
+                    let (mut file, length, identity) = {
+                        let record = kite_windows_runner::resource_handle::inspect(
+                            &path,
+                            false,
+                            384 * 1024 * 1024,
+                        )?;
+                        (record.file, record.length, record.identity)
+                    };
+                    #[cfg(unix)]
+                    let (mut file, length, identity) = {
+                        let file = backend::pin(&path, false)?;
+                        let length = file.metadata().map_err(ioerr)?.len();
+                        let id = backend::identity(&file)?;
+                        (file, length, id)
+                    };
+                    if length != bytes.len() as u64 {
+                        return Err("size_changed".into());
+                    }
+                    if self.identities.get(&path) != Some(&identity) {
+                        return Err("resource_replaced".into());
+                    }
+                    stats.same_identity += 1;
+                    totals.files += 1;
+                    totals.bytes += bytes.len() as u64;
+                    #[cfg(windows)]
+                    {
+                        stats.pinned_peak =
+                            stats.pinned_peak.max(pins.len() + self.seals.len() + 1);
+                        if self.seals.contains_key(&path) {
+                            continue;
+                        }
+                    }
+                    #[cfg(unix)]
+                    let before = backend::stamp(&file)?;
+                    #[cfg(unix)]
+                    if path != self.exe && self.stamps.get(&path) == Some(&before) {
+                        continue;
+                    }
+                    stats.resources_read.files += 1;
+                    for part in bytes.chunks(chunk.len()) {
+                        if request.cancel.load(Ordering::Acquire) {
+                            return Err("cancelled_before_spawn".into());
+                        }
+                        file.read_exact(&mut chunk[..part.len()]).map_err(ioerr)?;
+                        stats.resources_read.bytes += part.len() as u64;
+                        if part != &chunk[..part.len()] {
+                            return Err("content_changed".into());
+                        }
+                    }
+                    #[cfg(unix)]
+                    {
+                        if before != backend::stamp(&file)? {
+                            return Err("resource_changed".into());
+                        }
+                        self.stamps.insert(path, before);
+                    }
+                    #[cfg(windows)]
+                    {
+                        if path != self.exe && self.seals.len() < 2048 {
+                            self.seals.insert(path, file);
+                        } else {
+                            pins.push(file);
+                        }
+                    }
+                }
+            }
+        }
+        if totals.files != self.entries.len() {
+            return Err("missing_resource".into());
+        }
+        Ok((totals, pins))
+    }
+    pub fn execute(&mut self, req: Invocation) -> Result<Receipt> {
+        self.execute_stream(
+            req,
+            Streams {
+                input: &[],
+                output_limit: 1024 * 1024,
+                output: None,
+            },
+        )
+    }
+    pub fn execute_stream(&mut self, req: Invocation, streams: Streams) -> Result<Receipt> {
+        let data = self.root.0.join("resources");
+        #[cfg(windows)]
+        kite_windows_runner::baseline::require_windows_10_22h2_or_later()?;
+        let start = Instant::now();
+        if self.poisoned || req.scope != self.scope {
+            return Err("scope_denied".into());
+        }
+        if req.network == Network::ManagedLoopback
+            || (cfg!(windows) && req.network == Network::DenyListen)
+        {
+            return Err("network_unavailable".into());
+        }
+        if req.timeout.is_zero()
+            || req.timeout > Duration::from_secs(300)
+            || req.args.iter().any(|a| a.contains('\0'))
+            || req.env.iter().any(|(k, v)| {
+                !k.starts_with("KITE_INPUT_")
+                    || !k
+                        .bytes()
+                        .all(|b| b.is_ascii_uppercase() || b == b'_' || b.is_ascii_digit())
+                    || v.contains('\0')
+            })
+        {
+            return Err("invalid_process".into());
+        }
+        if req.cancel.load(Ordering::Acquire) {
+            return Err("cancelled_before_spawn".into());
+        }
+        streams.validate()?;
+        let wd = req.cwd.to_str().ok_or("invalid_cwd")?;
+        if wd != "." && !relative(wd) {
+            return Err("invalid_cwd".into());
+        }
+        let work = PrivateDir::new()?;
+        let cwd = if wd == "." {
+            work.0.clone()
+        } else {
+            work.0.join(wd)
+        };
+        directories(&work.0, &cwd)?;
+        self.poisoned = true;
+        let mut stats = Stages::default();
+        let check = Instant::now();
+        let (verified, _pins) = match self.check(&req, &mut stats) {
+            Ok(checked) => checked,
+            Err(error) => {
+                work.close()?;
+                if error == "cancelled_before_spawn" {
+                    self.poisoned = false;
+                }
+                return Err(error);
+            }
+        };
+        stats.verify = check.elapsed();
+        let mut env = req.env.clone();
+        env.insert(
+            "KITE_RESOURCE_ROOT".into(),
+            data.to_str().ok_or("path_encoding")?.into(),
+        );
+        let mut reusable = true;
+        let result = streams.run(
+            |pipes, stop| backend::run(&self.exe, &data, &cwd, &env, &req, pipes, stop, &mut stats),
+            &mut reusable,
+        );
+        let before = Instant::now();
+        work.close()?;
+        self.poisoned = !reusable;
+        let (outcome, spawn, cleanup) = result?;
+        Ok(Receipt {
+            outcome,
+            verified,
+            stages: stats,
+            elapsed: start.elapsed(),
+            spawn,
+            cleanup: cleanup + before.elapsed(),
+        })
+    }
+}

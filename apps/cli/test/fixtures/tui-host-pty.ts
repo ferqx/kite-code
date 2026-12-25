@@ -78,7 +78,7 @@ try {
   await Bun.sleep(100);
   await key('\r');
   if (input.mode === 'complete') {
-    await wait('360025 bytes, complete');
+    await wait('Loading reply');
     await key('\x0f');
     const original = `${'正文'.repeat(60000)}${input.tail}`;
     const deadline = Date.now() + 10000;
@@ -90,6 +90,7 @@ try {
         throw Error('complete original Model body not painted');
       await Bun.sleep(50);
     }
+    assert.equal(Buffer.byteLength(original), 360025);
     await key('\x0e');
     await wait('New Workspace Session selected');
     await key('\x12');
@@ -103,14 +104,14 @@ try {
     assert.equal((await pty.projection()).text.includes('approval ['), false);
     await key('\x11');
   } else if (input.mode === 'cancel') {
-    await wait('approval [');
+    await wait('Tool approval');
     // One native batch is repeated cancellation, while two independent presses
     // within a second are the documented normal Host quit gesture.
     await key('\x03\x03');
     await wait('Idle');
     await key('\x11');
   } else {
-    await wait('approval [');
+    await wait('Tool approval');
     // Real PTY/ConPTY closure sends input-loss SIGHUP to the original Host.
     // It is not an answer and is not the later explicit Host stop.
     pty.host.terminal!.close();

@@ -115,6 +115,7 @@ for (const name of [
   'spinner.css',
   'selection-popup.css',
   'native-select.css',
+  'office-controls.css',
   'fonts.css',
 ])
   await copyFile(join(source, name), join(outdir, name));

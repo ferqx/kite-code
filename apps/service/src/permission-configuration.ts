@@ -19,7 +19,6 @@ import {
   type CapabilityIdentity,
   createBusinessPermissionPolicy,
   createDefaultAfterTurnPolicy,
-  createPermissionCheckContextReader,
   createPermissionPolicy,
   intersectPermissionPolicies,
   type PermissionPolicyOptions,
@@ -45,11 +44,7 @@ import { mcpToolPermissionDescription } from './mcp-tool-permissions';
 import { isSupportedModelProvider } from './model-providers';
 import { createPermissionManagement, type PermissionManagementPort } from './permission-management';
 import { decisionSession, withDecisionRoot } from './permission-observation';
-import {
-  readBoundPlanningSuccessor,
-  readLatestApprovedPlan,
-  readPlanningPermissionState,
-} from './planning-configuration';
+import { readBoundPlanningSuccessor, readPlanningPermissionState } from './planning-configuration';
 import { resolveDecisionRoot, resolveSessionExecutionRoot } from './session-execution-root';
 import type { createTaskConfiguration } from './task-configuration';
 import type { createWebFetchConfiguration } from './web-fetch-configuration';
@@ -157,7 +152,9 @@ export async function readNativeSearchPermission(
 export function defaultAutoReviewContract(
   value: Json | undefined,
   digest: Json | undefined,
-): 'shell_risk' | undefined {
+): 'shell_risk' | 'deterministic' | 'dangerous_shell' | undefined {
+  if ((value === 'dangerous_shell' || value === 'deterministic') && digest === undefined)
+    return value;
   if (value === null && digest === undefined) return undefined;
 
   if (value !== 'shell_risk' || typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest))
@@ -166,7 +163,9 @@ export function defaultAutoReviewContract(
   return value;
 }
 /** Only the original Runtime parent binding selects the child's review contract. */
-export function parentAutoReviewContract(configuration: Json | undefined): 'shell_risk' | null {
+export function parentAutoReviewContract(
+  configuration: Json | undefined,
+): 'shell_risk' | 'deterministic' | 'dangerous_shell' | null {
   if (!configuration || typeof configuration !== 'object' || Array.isArray(configuration))
     throw new AgentError('child_configuration_unavailable');
   let snapshot = configuration.snapshot;
@@ -194,7 +193,7 @@ export function createDefaultPermissionConfiguration(options: {
   webSearchTestExtension?: Extension;
   childRoles: readonly ChildRole[];
   defaultTaskRoles: boolean;
-  /** Only the default host reviewer selects the new builtin risk contract. */
+  /** Only the default host selects trusted direct operations. */
   defaultAutoReview?: boolean;
   readRuntime(): AgentRuntime | undefined;
   bindRuntime(runtime: AgentRuntime | undefined): void;
@@ -264,8 +263,11 @@ export function createDefaultPermissionConfiguration(options: {
     const physical = unavailableWorkspace === undefined;
     // Independent reads within this decision only. Drain every reader before
     // releasing the binding and keep the previous error precedence.
+    let manualApproval = false;
     const [modeRead, bindingRead, projectRead] = await Promise.allSettled([
-      managed.readMode(original),
+      managed.readMode(original, (available) => {
+        manualApproval = !available;
+      }),
       physical
         ? inlineScope
           ? resolveSessionExecutionRoot(policyRuntime, { sessionId: request.sessionId })
@@ -317,6 +319,7 @@ export function createDefaultPermissionConfiguration(options: {
     ] as const;
     return {
       mode: mode.mode,
+      ...(manualApproval && mode.mode === 'accept_edits' ? { manualApproval: true as const } : {}),
       workspaceTrust: trusted,
       controlReads,
       allowed,
@@ -357,6 +360,7 @@ export function createDefaultPermissionConfiguration(options: {
           ),
       ),
       mode: current.mode,
+      manualApproval: current.manualApproval,
       workspaceTrust: current.workspaceTrust && injected.workspaceTrust,
       revision: createHash('sha256')
         .update(JSON.stringify([current.revision, injected.revision]))
@@ -439,6 +443,13 @@ export function createDefaultPermissionConfiguration(options: {
         definitionVersion: action.version,
         revision: `${extension.id}:${extension.version}:${action.version}`,
         ...capability,
+        // This action only registers a host collector after verifying the pending
+        // collection and original command. Its child still needs the Store proof.
+        ...(extension === files.extension &&
+        action.id === 'collect-outputs' &&
+        action.version === '1'
+          ? { effects: ['record_write'] as const, internalRecordOnly: true as const }
+          : {}),
         hardAllowed: true,
       });
     }
@@ -580,8 +591,9 @@ export function createDefaultPermissionConfiguration(options: {
     mcpConnectionReviewHandoff?: boolean;
     mcpHumanConnectionReviewHandoff?: boolean;
     shellReviewEquivalence?: boolean;
-    /** Frozen per-Run default; absence preserves legacy/custom review semantics. */
-    defaultAutoReview?: 'shell_risk';
+    shellReviewer?: Permissions['shellReviewer'];
+    /** Frozen policy marker. Old shell_risk snapshots never reactivate a reviewer. */
+    defaultAutoReview?: 'shell_risk' | 'deterministic' | 'dangerous_shell';
     defaultAutoReviewDigest?: string;
     /** Actual host-owned objects, never extension names or model-provided metadata. */
     trustedExtensions?: readonly Extension[];
@@ -744,15 +756,8 @@ export function createDefaultPermissionConfiguration(options: {
         ...mcpHumanBehavior,
         ...createShellToolBehaviors({
           ...shell,
-          enableReview: defaultAutoReview !== undefined,
-          savedReviewIdentity: input.defaultAutoReviewDigest,
-          reviewEquivalence: input.shellReviewEquivalence,
-          commandPrefix: async (request) =>
-            ((await input.shellForRequest?.(request)) ?? shell).commandPrefix(request),
           commandDigest: async (request) =>
             ((await input.shellForRequest?.(request)) ?? shell).commandDigest(request),
-          prepareRiskReview: async (request) =>
-            ((await input.shellForRequest?.(request)) ?? shell).prepareRiskReview(request),
         }),
         ...runExtensions
           .filter((extension) => extension.id === web.extension.id)
@@ -786,9 +791,6 @@ export function createDefaultPermissionConfiguration(options: {
           extensions: selected.extensions,
           behaviors: createShellToolBehaviors({
             ...selected,
-            enableReview: defaultAutoReview !== undefined,
-            savedReviewIdentity: input.defaultAutoReviewDigest,
-            reviewEquivalence: input.shellReviewEquivalence,
           }),
         });
         shellRegistries.set(selected, registry);
@@ -993,15 +995,14 @@ export function createDefaultPermissionConfiguration(options: {
         definitionVersion: string,
       ): Pick<CapabilityDescription, 'autoReview' | 'autoTimeoutScope'> => {
         if (!trusted) return {};
-        // The Files descriptor can exempt a verified workspace mutation. Calls
-        // still requiring the default reviewer stop on technical failure.
+        // Only the Files descriptor can exempt a verified workspace mutation.
         if (
           extension === files.extension &&
           kind === 'tool' &&
           ['files.read', 'files.write', 'files.edit'].includes(definitionId)
         )
           return { autoTimeoutScope: 'stop' };
-        // Searches that still need review use the original fail-closed timeout policy.
+        // Searches without a direct proof require human approval.
         if (
           ((extension.id === webSearchExtensionId && definitionId === webSearchToolId) ||
             (extension.id === imageGenerationExtensionId &&
@@ -1013,6 +1014,15 @@ export function createDefaultPermissionConfiguration(options: {
           return { autoTimeoutScope: 'stop' };
         if (!defaultAutoReview) return {};
         const behavior = toolBehaviorRegistry.get({ kind, definitionId, definitionVersion });
+        // Shell Tools only submit the typed Job. The Job performs the
+        // effective permission check before any user process starts.
+        if (
+          shellOwned &&
+          kind === 'tool' &&
+          definitionVersion === '1' &&
+          (definitionId === 'shell.execute' || definitionId === 'shell.launch')
+        )
+          return { autoReview: 'none' };
         if (behavior?.autoReview) return { autoReview: behavior.autoReview };
         return !shellOwned ? { autoReview: 'none' } : {};
       };
@@ -1130,25 +1140,6 @@ export function createDefaultPermissionConfiguration(options: {
     }
     const classifiedPermissions = withInjectedCeiling(
       createPermissionPolicy({
-        readCheckContext: createPermissionCheckContextReader({
-          readRuntime: () => options.readRuntime() ?? null,
-          subjectId: command.subjectId,
-          originStoreId: command.originStoreId,
-          inspectFileTarget: files.inspectReviewTarget,
-          markdown: !!defaultAutoReview,
-          async readApprovedPlan(sessionId, signal) {
-            const runtime = options.readRuntime();
-            if (!runtime) throw new AgentError('planning_run_scope_unavailable');
-            return readLatestApprovedPlan(
-              runtime,
-              planning,
-              sessionId,
-              command.originStoreId,
-              command.subjectId,
-              signal,
-            );
-          },
-        }),
         readPolicy: async (request) => {
           const unavailable = input.workspaceUnavailable?.();
           const webTool = ownsWebTool(request);
@@ -1236,6 +1227,9 @@ export function createDefaultPermissionConfiguration(options: {
       !input.revisionOnly
         ? { immediateShellReads: true as const }
         : {}),
+      ...(input.shellReviewer && defaultAutoReview === 'dangerous_shell'
+        ? { shellReviewer: input.shellReviewer }
+        : {}),
       toolDispatchOrder: planningPermissions.toolDispatchOrder,
       consumesExecutionConfirmation:
         planningPermissions.consumesExecutionConfirmation?.bind(planningPermissions),
@@ -1278,12 +1272,8 @@ export function createDefaultPermissionConfiguration(options: {
           }
         }
         let admissionInput = request.input;
-        let catalogueReference: Json | undefined;
         try {
           admissionInput = await mcpModelInputHint(request, {
-            onCatalogueReference(evidence) {
-              catalogueReference = evidence;
-            },
             readExecution: async (id) => {
               const runtime = options.readRuntime();
               if (!runtime) throw new AgentError('execution_scope_unavailable');
@@ -1320,60 +1310,12 @@ export function createDefaultPermissionConfiguration(options: {
         const authorized = await withDecisionRoot(options.readRuntime(), request, () =>
           planningPermissions.authorize(request),
         );
-        const checkRequest = authorized.check?.request;
+        const decision = authorized;
         const serverIdentity = selectedMcp.connectionIdentity(request);
-        const reviewContext =
-          (authorized.check || authorized.approval) && serverIdentity
-            ? await mcpSources.connectionReviewContext(request)
+        const sourceFacts =
+          decision.approval && serverIdentity
+            ? (await mcpSources.connectionReviewContext(request))?.facts
             : undefined;
-        const sourceFacts = reviewContext?.facts;
-        // The operation key is usable only when the exact owner facts placed
-        // in this review request match the facts used by policy. If a second
-        // observation is unavailable or changed, retain ordinary review.
-        let check = authorized.check;
-        if (
-          mcpConnectionJob &&
-          serverIdentity &&
-          check?.operationKey &&
-          (reviewContext?.operationDigest !== check.operationKey ||
-            (request.kind === 'job' &&
-              !mcp.verifyConnectionReviewJob?.(
-                request.input,
-                request.executionId,
-                request.sessionId,
-                request.signal,
-              )))
-        ) {
-          const { operationKey: _unverified, ...independent } = check;
-          check = independent;
-        }
-        const decision =
-          (serverIdentity || catalogueReference) &&
-          authorized.check &&
-          checkRequest &&
-          typeof checkRequest === 'object' &&
-          !Array.isArray(checkRequest)
-            ? {
-                ...authorized,
-                check: {
-                  ...check!,
-                  request: {
-                    ...checkRequest,
-                    ...(catalogueReference
-                      ? { untrustedMcpCatalogueEntry: catalogueReference }
-                      : {}),
-                    ...(serverIdentity
-                      ? {
-                          selectedMcpServer: {
-                            ...serverIdentity,
-                            ...(sourceFacts ? { sourceFacts } : {}),
-                          },
-                        }
-                      : {}),
-                  },
-                },
-              }
-            : authorized;
         const sourceKind = (sourceFacts ?? serverIdentity?.sourceFacts)?.selectionOrigin;
         const connection =
           serverIdentity &&

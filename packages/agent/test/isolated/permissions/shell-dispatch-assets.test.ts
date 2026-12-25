@@ -160,14 +160,11 @@ test('only a worktree worker rechecks the desktop interpreter and extra assets r
   expect(shellDispatchAssets(assets, 'electron.exe', 0, false, 'native-git-bash')).toEqual([
     assets[4]!,
   ]);
-  expect(
-    shellDispatchAssets(assets, 'electron.exe', 0, false, 'native-git-bash', assets[4]!.path),
-  ).toEqual([]);
   expect(shellDispatchAssets(assets, 'electron.exe', 0, true, 'native-git-bash')).toEqual(assets);
 });
 
 test('non-search Windows reads do not synchronously read the bundled rg executable', () => {
-  const read = spyOn(fs, 'readFileSync');
+  const read = spyOn(fs, 'openSync');
   try {
     for (const argv of [['pwd'], ['ls', '-la'], ['cat', 'file.txt']])
       expect(windowsBashRead({ argv }, 'C:/fixture/bash.exe', undefined)).toBeDefined();

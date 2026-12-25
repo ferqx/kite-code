@@ -99,8 +99,7 @@ test('parent cancellation of a child inside poll_command settles the exact origi
         model: {
           async *stream(request) {
             const launch = request.messages.find(({ role }) => role === 'tool');
-            if (!launch)
-              yield* call('exec_command', { cmd: 'owned wait', background: true, wait_ms: 0 });
+            if (!launch) yield* call('exec_command', { cmd: 'owned wait', background: true });
             else {
               polling = true;
               const { session_id } = JSON.parse(launch.content);

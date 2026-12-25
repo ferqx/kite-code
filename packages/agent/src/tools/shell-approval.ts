@@ -1,13 +1,7 @@
 import type { AuthorizationRequest, Extension, Json, ToolDefinition } from '../extensions';
 import { type GrantCandidate, grantDigest, grantScopeDigest } from '../permission-grants';
 import { parseShellCommandInput } from '../shell-input';
-import {
-  type ShellRiskPreparation,
-  shellRiskAnswer,
-  shellRiskDecision,
-  shellRiskInstructions,
-  shellRiskReviewContractDigest,
-} from '../shell-risk-review';
+import type { ShellRiskPreparation } from '../shell-risk-review';
 import type { ToolBehaviorContext, TrustedToolBehavior } from '../tool-behavior';
 import { createWorktreeToolBehavior } from './git-worktree/approval';
 import type { GitWorktreeConfiguration } from './git-worktree/protocol';
@@ -26,21 +20,15 @@ export function createShellToolBehaviors(options: {
   readonly commandDigest: (
     request: AuthorizationRequest,
   ) => string | undefined | Promise<string | undefined>;
-  readonly prepareRiskReview: (
+  readonly prepareRiskReview?: (
     request: AuthorizationRequest,
   ) => Promise<ShellRiskPreparation | null>;
 }): TrustedToolBehavior[] {
-  const enableReview = options.enableReview !== false;
-  const reviewIdentity = options.savedReviewIdentity ?? shellRiskReviewContractDigest;
   const configurationDigest = grantDigest({
     snapshot: options.snapshot as Json,
-    reviewContract: enableReview ? reviewIdentity : null,
+    reviewContract: null,
   });
   const result: TrustedToolBehavior[] = [];
-  // The full snapshot is still the grant, execution and recovery identity.
-  // Only the host-owned review projection omits unrelated exposed definitions.
-  const reviewSnapshot = options.snapshot as Record<string, Json>;
-  const { tools: _unrelatedRoster, ...riskSnapshot } = reviewSnapshot;
   const parentBindings = options.extensions.flatMap((extension) =>
     (extension.tools ?? [])
       .filter((tool) => tool.version === '1' && ['shell.execute', 'shell.launch'].includes(tool.id))
@@ -88,6 +76,7 @@ export function createShellToolBehaviors(options: {
       !parent ||
       parsed.gui ||
       parentParsed.gui ||
+      JSON.stringify(parsed.access) !== JSON.stringify(parentParsed.access) ||
       parsed.command !== parentParsed.command ||
       parsed.workdir !== parentParsed.workdir ||
       parsed.executionScope.filesystem !== parentParsed.executionScope.filesystem ||
@@ -98,6 +87,7 @@ export function createShellToolBehaviors(options: {
       operationDigest: grantDigest({
         configurationDigest,
         command: parsed.command,
+        ...(parsed.access ? { access: parsed.access } : {}),
         workdir: parsed.workdir ?? null,
         executionScope: scoped ? parsed.executionScope : null,
       }),
@@ -128,20 +118,6 @@ export function createShellToolBehaviors(options: {
             capability,
             contractRef: 'builtin.shell.risk-and-command',
             configurationDigest,
-            ...(options.reviewEquivalence && enableReview
-              ? {
-                  reviewEquivalenceBinding: {
-                    capability,
-                    contractRef: 'builtin.shell.risk-and-command',
-                    configurationDigest: grantDigest({
-                      version: 1,
-                      capability,
-                      riskSnapshot,
-                      reviewContract: reviewIdentity,
-                    }),
-                  },
-                }
-              : {}),
             prepareParentProof,
             ...(kind === 'tool' && attachedMac
               ? {
@@ -169,86 +145,11 @@ export function createShellToolBehaviors(options: {
                   },
                 }
               : {}),
-            ...(enableReview
-              ? {
-                  autoReview: 'check' as const,
-                  grantSatisfiesDefaultCheck: true as const,
-                  async prepareReview(request) {
-                    const prepared = await options.prepareRiskReview(request);
-                    if (!prepared) return null;
-                    const commandDigest = await options.commandDigest(request);
-                    const prefix = await options.commandPrefix?.(request);
-                    const input =
-                      request.input &&
-                      typeof request.input === 'object' &&
-                      !Array.isArray(request.input)
-                        ? (Object.fromEntries(
-                            Object.entries(request.input)
-                              .filter(
-                                ([name]) => !['description', 'max_output_tokens'].includes(name),
-                              )
-                              // The application name belongs to the user-facing approval only.
-                              .map(([name, value]) => [
-                                name,
-                                name === 'gui' && typeof value === 'string' ? true : value,
-                              ]),
-                          ) as Json)
-                        : request.input;
-                    return {
-                      ...prepared,
-                      // A prior policy decision cannot authorize an undispatched
-                      // effect when this restored Run now uses a new reviewer.
-                      ...(reviewIdentity === shellRiskReviewContractDigest
-                        ? {}
-                        : {
-                            fingerprint: grantDigest({
-                              material: prepared.fingerprint,
-                              reviewer: shellRiskReviewContractDigest,
-                            }),
-                          }),
-                      material: {
-                        purpose: 'shell_risk',
-                        operation: {
-                          kind: request.kind,
-                          definitionId: request.definitionId,
-                          definitionVersion: request.definitionVersion,
-                          input,
-                        },
-                        material: prepared.material,
-                      },
-                      instructions: shellRiskInstructions,
-                      evidence: {
-                        ...prepared,
-                        ...(commandDigest ? { commandDigest } : {}),
-                        ...(prefix ? { environmentDigest: prefix.environmentDigest } : {}),
-                      } as unknown as Json,
-                    };
-                  },
-                  interpretReview(content) {
-                    try {
-                      const risk = shellRiskAnswer(JSON.parse(content));
-                      return risk
-                        ? {
-                            answer: shellRiskDecision(risk),
-                            evidence: {
-                              risk: risk.risk,
-                              authorization: risk.authorization,
-                              scopeMatch: risk.scopeMatch,
-                              ...(risk.uncertainty ? { uncertainty: risk.uncertainty } : {}),
-                              contractDigest: shellRiskReviewContractDigest,
-                            },
-                          }
-                        : null;
-                    } catch {
-                      return null;
-                    }
-                  },
-                }
-              : {}),
             async grantOffers(request, mode, describedCommandDigest): Promise<GrantCandidate[]> {
+              if (mode === 'auto') return [];
               // The attached Mac Tool alone knows the full exact command identity.
               // Do not offer a less specific Job range or a detached range that cannot
-              // cover both stages in Request Approval. Auto is unchanged.
+              // cover both stages in Request Approval.
               if (
                 attachedMac &&
                 mode === 'accept_edits' &&
@@ -270,54 +171,21 @@ export function createShellToolBehaviors(options: {
                   : {};
               const candidate = {
                 ruleId: 'builtin.shell.command',
-                contractId:
-                  mode === 'auto' ? 'builtin.shell.session-command' : 'builtin.shell.exact-command',
+                contractId: 'builtin.shell.exact-command',
                 scope: { commandDigest },
                 bindings: [capability],
-                presentation:
-                  mode === 'auto'
-                    ? {
-                        label: '本会话内允许此命令',
-                        details: [
-                          '仅限本会话中相同的命令、执行环境和权限范围。',
-                          ...(typeof input.command === 'string'
-                            ? [
-                                input.command.length > 8000
-                                  ? input.command.slice(0, 8000) + '…'
-                                  : input.command,
-                              ]
-                            : []),
-                        ],
-                      }
-                    : {
-                        label: '本会话内相同命令',
-                        details: [
-                          `Session: ${request.sessionId}`,
-                          // Presentation is bounded; commandDigest and the review request retain full input.
-                          `Command: ${typeof input.command === 'string' ? (input.command.length > 8000 ? `${input.command.slice(0, 8000)}… [truncated]` : input.command) : '(exact frozen invocation)'}`,
-                          `Tool: ${definition.id}@${definition.version}`,
-                          'Only the exact command, execution directory, environment, runner/assets, timeout and filesystem/network scope. Current hard limits remain.',
-                        ],
-                      },
+                presentation: {
+                  label: '本会话内相同命令',
+                  details: [
+                    `Session: ${request.sessionId}`,
+                    // Presentation is bounded; commandDigest retains full input.
+                    `Command: ${typeof input.command === 'string' ? (input.command.length > 8000 ? `${input.command.slice(0, 8000)}… [truncated]` : input.command) : '(exact frozen invocation)'}`,
+                    `Tool: ${definition.id}@${definition.version}`,
+                    'Only the exact command, execution directory, environment, runner/assets, timeout and filesystem/network scope. Current hard limits remain.',
+                  ],
+                },
               };
-              const offers: GrantCandidate[] = [
-                { ...candidate, scopeDigest: grantScopeDigest(candidate) },
-              ];
-              const scope = mode === 'auto' ? await options.commandPrefix?.(request) : undefined;
-              if (scope) {
-                const persistent = {
-                  ruleId: candidate.ruleId,
-                  contractId: 'builtin.shell.persistent-prefix',
-                  bindings: [capability],
-                  scope,
-                  presentation: {
-                    label: '始终允许以「' + scope.prefix.join(' ') + '」开头的命令',
-                    details: ['当前工作区所有会话均可使用，后续参数可能不同。可在权限设置中清除。'],
-                  },
-                };
-                offers.push({ ...persistent, scopeDigest: grantScopeDigest(persistent) });
-              }
-              return offers;
+              return [{ ...candidate, scopeDigest: grantScopeDigest(candidate) }];
             },
           });
         } else if (kind === 'tool' && definition.id === 'git.worktree') {

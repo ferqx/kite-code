@@ -155,7 +155,7 @@ Native 权限管理使用可选 `permission_controls`：`getPermissionMode(sessi
 
 权限写入只发送一次。未收到有效回执时报告 `network_outcome_unknown`，使用 `getPermissionMutation(commandId,{storeId})` 查询原选择；SDK 不以新身份重发。CAS 冲突保留原选择，由调用者重新读取当前事实后让用户决定。未来响应字段保留，伪造 authority 字段在发送前拒绝。[真实 Client 反例](test/isolated/permission-controls.test.ts)覆盖物理断线、身份变化、错误范围、终态和超过 Number 精度的 revision；[默认宿主 SQL/HTTP 测试](../../apps/service/test/isolated/permission-http.test.ts)另验证重启后原事实、事务回执、目录替换与零执行效果。正式 CLI/TUI 与 Native 入口使用同一三策略合同，只读 BrowserClient 保持既有 GET 范围。
 
-桌面与 TUI 共用 `approvalPolicy` 从宿主审批请求和父子策略交集读取权限范围，不从工具参数推断授权。
+桌面与 TUI 共用 `approvalPolicy` 从宿主审批请求和父子策略交集读取权限范围，不从工具参数推断授权。仅显示与原执行范围一致的宿主 shellAccess 目标和网络类型，交集冲突时显示范围未确认。
 
 可选 Native `permission_grants` 提供 `listPermissionGrants(sessionId,{storeId,afterSeq?,upperSeq?,limit?})` 和 `listAllPermissionGrants(sessionId,{storeId},{signal?})`。常规授权属于实际来源 Session，只有验证过的同用户同工作区 Shell 持久前缀可跨会话显示；每页最多 200 项，完整读取固定 upper 与原 epoch，只在全部成功后返回。目录投影保存 ruleId/contractId、scope/scopeDigest、真实消费 bindings 和原 presentation，连同原 Interaction、decision revision、来源 definition/version、inputDigest 与执行身份只读返回；私有主体与完整策略绑定不进入目录。`clearPermissionGrants(sessionId,{expectedStoreId,commandId,ifRevision})` 按原 epoch 清除该 Session 的局部授权及当前工作区共享前缀；未知仍只调用 `getPermissionMutation`，不重发。成功回执明确原 Session 与新 epoch，授权新增也推进 epoch，不以目录条数推导版本。[SDK 反例](test/isolated/permission-grants.test.ts)验证 202 项两页、晚新增隔离、epoch 漂移不返回前缀、坏范围与游标、提交后坏回执及原查询唯一 POST；[真实默认 Shell](../../apps/service/test/isolated/shell-configuration.test.ts)核对独立 Tool/Job 授权、两次新 key 的真实效果和物理丢失 clear 响应。BrowserClient 不提供授权目录或写入。
 
@@ -385,3 +385,7 @@ Cookie Browser 也提供 `listBackgroundExecutions` / `listAllBackgroundExecutio
 Native 本地 PDF 只读预览使用 `renderLocalPdfSnapshot`，仅允许明确回环 IP endpoint，沿现有认证、禁止重定向、连接代际与 OutputPdfPage 响应检查。快照请求不包含磁盘路径、写回授权或产物身份；服务端仍验证有界 bytes/hash、会话与 Store。它是 UI 读取适配，不是新增 Agent 工具或协议版本。
 
 `getWebSearchSettings` 的可选 `bindingChoices` 只含从符合搜索条件的模型连接派生的标识和显示名。客户端不按模型、预设或网址自行补全候选。空列表表示没有可绑定连接，缺少字段时不推断手动绑定能力。保存时用 `webSearch: {mode: "provider", providerId}` 引用当前选项的 `id`，`searchProviders` 传空数组，不传密钥。自动和停用模式、原 readSet、命令幂等约束继续生效。可选 `derivedDeepSeek` 仅描述自动选择的备用状态，不能授权派发。[设置与 HTTP 验证](../../apps/service/test/isolated/web-search-http.test.ts)
+
+Shell 审批只从冻结策略中的 shellAccess 读取读写目标。TUI 和桌面端分别标注输入和输出，识别 Windows 盘符，模型参数不能替换可信目标。
+
+Shell 审批范围从已封存策略解码，工作副本路径只作为读取目标展示。命令输入不能自行填充授权说明。

@@ -11,11 +11,11 @@ import { authorizationRecordedReads } from './authorization-check-reads';
 import {
   authorizationConversation,
   authorizationUserEvidence,
-  taskClarifications,
 } from './authorization-check-user-evidence';
 import { executionAuthorizationObservation } from './authorization-review';
 import { continuationReportProof } from './job-report-continuation';
 import type { SqliteOperations } from './operations';
+import { shellAuthority } from './shell-authority';
 
 type Row = Record<string, string | number | bigint | null>;
 const object = (value: unknown): Record<string, Json> | undefined =>
@@ -109,96 +109,6 @@ export function usesTaskAuthorizationInput(request: Json): boolean {
         object(context.task)?.availability === 'available',
     )
   );
-}
-
-/** A new instruction or accepted clarification revokes checks, including a pending handoff. */
-export function shellAuthority(db: SqliteOperations, target: Row) {
-  const commands = db.rows(
-    `WITH RECURSIVE lineage(id,parent_id) AS (
-       SELECT id,parent_id FROM session WHERE id=?
-       UNION SELECT s.id,s.parent_id FROM session s JOIN lineage l ON s.id=l.parent_id
-     )
-     SELECT c.id,c.request_digest,c.cancelled,i.id AS question_id,i.session_id AS question_session,
-            c.subject_id FROM command c
-     LEFT JOIN interaction i ON c.kind='interaction.answer'
-       AND i.id=json_extract(c.request_json,'$.interactionId') AND i.kind='question'
-       AND i.state='answered' AND i.origin_store_id=c.origin_store_id
-       AND i.session_id IN (SELECT id FROM lineage)
-       AND i.definition_id='ask_user' AND i.definition_version='1'
-       AND json_extract(i.answer_json,'$.kind')='question'
-       AND json_type(i.answer_json,'$.answers')='object'
-       AND EXISTS (
-         SELECT 1 FROM execution e JOIN run r ON r.id=e.run_id AND r.session_id=e.session_id
-           AND r.origin_store_id=e.origin_store_id JOIN json_each(r.config_json,'$.tools') binding
-         WHERE e.id=i.execution_id AND e.session_id=i.session_id AND e.run_id=i.run_id
-           AND e.origin_store_id=i.origin_store_id AND e.root_work_command_id=c.root_work_command_id
-           AND e.root_work_seq=c.root_work_seq AND e.kind='tool' AND e.adapter_id=i.definition_id
-           AND e.definition_version=i.definition_version AND e.attempt=i.attempt
-           AND e.state NOT IN ('failed','cancelled','outcome_unknown')
-           AND json_extract(binding.value,'$.extensionId')='builtin.ask-user'
-           AND json_extract(binding.value,'$.id')=e.adapter_id
-           AND json_extract(binding.value,'$.version')=e.definition_version
-       )
-     WHERE c.origin_store_id=? AND c.root_work_command_id=? AND c.root_work_seq=?
-       AND c.status='applied' AND (
-         (c.kind IN ('run.start','child.start','input.follow_up','input.steer','agent.queued_input')
-          AND c.session_id IN (SELECT id FROM lineage))
-         OR i.id IS NOT NULL)
-     ORDER BY c.session_id,c.seq`,
-    target.session_id!,
-    target.origin_store_id!,
-    target.root_work_command_id!,
-    target.root_work_seq!,
-  );
-  const asked = commands.filter((row) => row.question_id !== null && !row.cancelled);
-  const origin = commands.find((row) => row.id === target.root_work_command_id);
-  const questionAnswers = taskClarifications(
-    db,
-    target,
-    [...new Set(asked.map((row) => String(row.question_session)))],
-    String(origin?.subject_id),
-  );
-  const pending = asked.some(
-    (row) => !questionAnswers.some((entry) => object(entry)?.interactionId === row.question_id),
-  );
-  const planFeedback = db
-    .rows(
-      `WITH RECURSIVE lineage(id,parent_id) AS (
-      SELECT id,parent_id FROM session WHERE id=?
-      UNION SELECT s.id,s.parent_id FROM session s JOIN lineage l ON s.id=l.parent_id
-    )
-    SELECT c.id AS commandId, i.session_id AS sessionId, i.run_id AS runId,
-       CAST(c.seq AS TEXT) AS sequence, json_extract(i.answer_json,'$.feedback') AS content
-    FROM command c JOIN interaction i ON i.id=json_extract(c.request_json,'$.interactionId')
-    JOIN execution e ON e.id=i.execution_id AND e.session_id=i.session_id AND e.run_id=i.run_id
-      AND e.origin_store_id=i.origin_store_id AND e.attempt=i.attempt AND e.root_work_command_id=c.root_work_command_id AND e.root_work_seq=c.root_work_seq
-    WHERE c.origin_store_id=? AND c.root_work_command_id=? AND c.root_work_seq=? AND c.subject_id=?
-      AND c.kind='interaction.answer' AND c.status='applied' AND c.cancelled=0
-      AND i.origin_store_id=c.origin_store_id AND i.subject_id=c.subject_id AND i.presentation_session_id=c.session_id
-      AND i.session_id IN (SELECT id FROM lineage) AND i.kind='plan_review' AND i.state='answered'
-      AND json_extract(c.request_json,'$.answer')=i.answer_json
-      AND json_extract(c.receipt_json,'$.interactionId')=i.id AND json_extract(c.receipt_json,'$.outcome')='answer_saved'
-      AND json_extract(c.receipt_json,'$.decisionRevision')=CAST(i.revision AS TEXT)
-      AND json_extract(i.answer_json,'$.kind')='plan_review' AND json_type(i.answer_json,'$.feedback')='text'
-      AND json_extract(i.answer_json,'$.decision') IN ('approve','revise')
-    ORDER BY c.seq`,
-      target.session_id!,
-      target.origin_store_id!,
-      target.root_work_command_id!,
-      target.root_work_seq!,
-      origin?.subject_id ?? null,
-    )
-    .map((row) => ({ ...row, kind: 'plan_review', source: 'user' }));
-  const authorityDigest = createHash('sha256')
-    .update(
-      JSON.stringify([
-        commands.map((c) => [c.id, c.request_digest, Boolean(c.cancelled)]),
-        questionAnswers,
-        planFeedback,
-      ]),
-    )
-    .digest('hex');
-  return { authorityDigest, questionAnswers, pending, planFeedback };
 }
 
 /** Omit whole optional records. A partial user message must never look like a complete grant. */

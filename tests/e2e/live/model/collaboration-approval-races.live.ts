@@ -123,12 +123,6 @@ export async function runLiveApprovalRaces(options: Options): Promise<{ cases: R
       const host = createDefaultProcessConfiguration({
         profile,
         userConfigurationPath: config,
-        authorizationCheck: {
-          id: 'live.review',
-          version: '1',
-          modelId: options.modelId,
-          model: options.model,
-        },
       });
       store = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
       const inject = (binding: RunConfiguration, child: boolean): RunConfiguration => ({

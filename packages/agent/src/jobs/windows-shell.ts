@@ -1,8 +1,12 @@
+import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { lstatSync, mkdtempSync, readFileSync, realpathSync } from 'node:fs';
+import { release } from 'node:os';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath } from 'node:url';
+import type { HostShellExecutionScopeResolver } from '../execution-runtime/sandbox';
+import { bindWindowsListeners } from '../execution-runtime/windows-listeners';
 import type {
   JobContext,
   JobDefinition,
@@ -31,9 +35,10 @@ import {
 } from './launch-identity';
 import { type BundledOfficeCliInvocation, windowsBundledOfficeLaunch } from './officecli-runtime';
 import { prepareShellOutputCollection, type ShellOutputCollection } from './output-collection';
+import { usePrivateCaches } from './private-caches';
 import { bundledRipgrepPath, verifyRipgrepDigest } from './ripgrep';
 import type { TrustedWorkerLaunch } from './shell';
-import type { HostShellExecutionScopeResolver } from './shell-scope';
+import { verifyWindowsBaseline } from './windows-baseline';
 import { windowsCommandLookup } from './windows-command-lookup';
 import {
   captureInstalledWindowsGitBashRuntime,
@@ -163,7 +168,6 @@ export type WindowsShellBackend =
       kind: 'native-git-bash';
       fullShellExecutable: string;
       bashVersion?: string;
-      confinedBashCompatibility?: string;
     }
   | {
       kind: 'powershell';
@@ -181,23 +185,7 @@ export async function windowsShellAssets(
   shell: string;
   windows: WindowsShellBackend & { stateRoot: string };
 }> {
-  if (process.platform !== 'win32' || !import.meta.url.endsWith('.js'))
-    throw Error('windows_shell_asset_unavailable');
-  const module = dirname(fileURLToPath(import.meta.url));
-  const root = join(
-    basename(module) === 'jobs' ? dirname(module) : module,
-    'platform/process/windows-shell',
-  );
-  const manifest = JSON.parse(readFileSync(join(root, 'manifest.json'), 'utf8'));
-  if (
-    manifest.protocol !== protocol ||
-    manifest.runtime !== 'windows-restricted-token' ||
-    Object.keys(manifest.files).sort().join(',') !== 'kite-windows-runner.exe,ktipc.dll'
-  )
-    throw Error('windows_shell_asset_invalid');
-  const runner = join(root, 'kite-windows-runner.exe');
-  for (const [file, hash] of Object.entries(manifest.files))
-    if (digest(join(root, file)) !== hash) throw Error('windows_shell_asset_changed');
+  const { runner } = runnerAsset();
   const powerShellAssets = async (gitExecutable?: string) => {
     const powerShell = await discoverPreferredWindowsPowerShell();
     if (gitExecutable) {
@@ -231,7 +219,6 @@ export async function windowsShellAssets(
         kind: 'native-git-bash',
         stateRoot,
         fullShellExecutable: bash.fullShell,
-        confinedBashCompatibility: join(root, 'ktipc.dll'),
         // No process may run merely because Settings inspected this installation.
       },
     };
@@ -350,6 +337,8 @@ export type WindowsShellOptions = WindowsShellBackend & {
   readOnlyLaunch?: (context: JobContext) =>
     | {
         continuation?: boolean;
+        queryWorker?: string;
+        command?: string;
         pinRipgrep?: 'command' | 'script';
         usesRipgrep?: boolean;
         officeCli?: BundledOfficeCliInvocation;
@@ -379,8 +368,8 @@ export async function createWindowsShellJob(
   );
   if (input.kind !== 'native-git-bash' || !input.trustedWorkerLaunch) return regular;
   const owners = new WeakMap<JobHandle, JobDefinition>();
-  // Only the typed, host-owned git.worktree phase uses the existing confined PowerShell
-  // worker. Never route a regular Shell command (including a failed one) to PowerShell.
+  // Only the typed worktree phase and host-built read-only operations use this
+  // worker. A user script or failed Bash invocation is never sent to PowerShell.
   return {
     ...regular,
     async start(value, context) {
@@ -388,8 +377,16 @@ export async function createWindowsShellJob(
         value && typeof value === 'object' && !Array.isArray(value) ? value.command : undefined;
       const worker =
         typeof command === 'string' ? input.trustedWorkerLaunch?.(command, context) : undefined;
-      if (!worker) return regular.start(value, context);
-      if (!worker.powerShellCommand)
+      const read = input.readOnlyLaunch?.(context);
+      if (!worker && !read?.queryWorker) return regular.start(value, context);
+      if (
+        read?.queryWorker &&
+        (worker ||
+          read.command !== command ||
+          input.executionScope(context).filesystem !== 'read_only')
+      )
+        throw new JobStartError(undefined, 'shell_dispatch_scope_unavailable');
+      if (worker && !worker.powerShellCommand)
         throw new JobStartError(undefined, 'worktree_worker_unavailable');
       const selected = input.nativeWorktreePowerShell;
       if (!selected) throw new JobStartError(undefined, 'worktree_worker_unavailable');
@@ -657,14 +654,26 @@ async function createWindowsShellJobBackend(
         }
       })();
       const invocation = `kitecode.${randomBytes(16).toString('hex')}`;
-      const scratch =
-        scope.filesystem !== 'read_only' && !trusted
-          ? options.scratch?.directory(
-              context.sessionId,
-              workspaceRoot,
-              realpathSync.native(options.controlBase),
-            )
-          : undefined;
+      // Scratch admission precedes runner creation. A refusal here cannot
+      // leave an unobserved command running or require a process stop proof.
+      let scratch: ReturnType<NonNullable<typeof options.scratch>['directory']> | undefined;
+      try {
+        scratch =
+          scope.filesystem !== 'read_only' && !trusted
+            ? options.scratch?.directory(
+                context.sessionId,
+                workspaceRoot,
+                realpathSync.native(options.controlBase),
+              )
+            : undefined;
+      } catch (error) {
+        throw new JobStartError(
+          undefined,
+          error instanceof Error && /^shell_scratch_[a-z_]+$/u.test(error.message)
+            ? error.message
+            : 'windows_shell_preparation_failed',
+        );
+      }
       const temp = realpathSync.native(mkdtempSync(join(options.controlBase, 'shell-')));
       const tempIdentity = launchIdentity(temp);
       const collection =
@@ -738,6 +747,7 @@ async function createWindowsShellJobBackend(
           TMPDIR: temp,
         });
       else env.TMPDIR = temp.replaceAll('\\', '/');
+      if (!trusted && scope.filesystem !== 'full_access') usePrivateCaches(env, temp);
       const git = readOnly?.git;
       if (git) {
         for (const key of Object.keys(env)) {
@@ -1193,6 +1203,7 @@ async function createWindowsShellJobBackend(
         },
       };
       states.set(handle, state);
+      bindWindowsListeners(handle, owner);
       if (!(await admission)) throw new JobStartError(handle);
       return handle;
     },
@@ -1245,4 +1256,41 @@ export function enableWindowsShellDiagnostics(stateRoot: string) {
       throw error;
     }
   });
+}
+
+function runnerAsset() {
+  if (process.platform !== 'win32' || !import.meta.url.endsWith('.js'))
+    throw Error('windows_shell_asset_unavailable');
+  const module = dirname(fileURLToPath(import.meta.url));
+  const root = join(
+    basename(module) === 'jobs' ? dirname(module) : module,
+    'platform/process/windows-shell',
+  );
+  const manifest = JSON.parse(readFileSync(join(root, 'manifest.json'), 'utf8'));
+  if (
+    manifest.protocol !== protocol ||
+    manifest.runtime !== 'windows-restricted-token' ||
+    Object.keys(manifest.files).sort().join(',') !== 'kite-windows-runner.exe,ktipc.dll'
+  )
+    throw Error('windows_shell_asset_invalid');
+  verifyWindowsBaseline(manifest.minimumWindowsVersion, release());
+  const runner = join(root, 'kite-windows-runner.exe');
+  for (const [file, hash] of Object.entries(manifest.files))
+    if (digest(join(root, file)) !== hash) throw Error('windows_shell_asset_changed');
+  return { runner, root };
+}
+
+export function windowsSandboxGuard(action: 'dismiss' | 'enable' | 'status' | 'remove') {
+  if (process.platform !== 'win32' || process.arch !== 'x64') return Promise.resolve(1);
+  const result = new Promise<number>((resolve) => {
+    const { runner } = runnerAsset();
+    const child = spawn(runner, [`--guard-${action}`], {
+      cwd: dirname(runner),
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    child.once('error', () => resolve(1));
+    child.once('exit', (code) => resolve(code ?? 1));
+  }).catch(() => 1);
+  return result;
 }

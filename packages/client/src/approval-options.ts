@@ -66,6 +66,13 @@ const object = (value: unknown) => (record(value) ? value : undefined);
 export function approvalPolicy(policy: unknown, followIntersections: boolean) {
   const pending = [policy];
   let scope: { outside: boolean; online: boolean } | undefined;
+  let access:
+    | {
+        network?: 'public' | 'localhost' | 'internet' | 'preview';
+        paths: string[];
+        reads?: string[];
+      }
+    | undefined;
   let ambiguous = false;
   let nativeWindows = false;
   let macosGui = false;
@@ -112,7 +119,60 @@ export function approvalPolicy(policy: unknown, followIntersections: boolean) {
     }
     const next = { outside: filesystem === 'full_access', online: networkScope === 'internet' };
     if (scope && (scope.outside !== next.outside || scope.online !== next.online)) ambiguous = true;
+    const declared = object(entry.shellAccess);
+    if (declared) {
+      const net =
+        declared.service === 'preview' || declared.service === 'dev' ? 'preview' : declared.network;
+      if (declared.service !== undefined && (declared.network !== undefined || net !== 'preview'))
+        ambiguous = true;
+      const paths = declared.write_paths ?? [];
+      const reads = declared.read_paths ?? [];
+      const absolute = (p: string) => /^(?:\/|[A-Za-z]:[\\/])/u.test(p);
+      const valid = (p: unknown): p is string =>
+        typeof p === 'string' &&
+        !!p &&
+        p.length <= 4096 &&
+        !/[\p{Cc}\p{Cf}]/u.test(p) &&
+        (absolute(p) || /^[\p{L}\p{N}_-]+\.(?:txt|md|csv|json)$/u.test(p));
+      if (
+        (net !== undefined &&
+          net !== 'preview' &&
+          net !== 'localhost' &&
+          net !== 'public' &&
+          net !== 'internet') ||
+        !!net !== next.online ||
+        !Array.isArray(paths) ||
+        !Array.isArray(reads) ||
+        reads.length > 8 ||
+        !reads.every(
+          (p) =>
+            valid(p) ||
+            (typeof p === 'string' &&
+              p.length <= 4096 &&
+              /^\.kite-inputs\/[a-f0-9]{64}\/input-[\p{L}\p{N}_ .-]+\.(?:txt|md|csv|json)$/u.test(
+                p,
+              )),
+        ) ||
+        !paths.every(valid) ||
+        paths.some(absolute) !== next.outside ||
+        paths.length > 8
+      )
+        ambiguous = true;
+      else {
+        const current = { network: net, paths, ...(reads.length ? { reads } : {}) } as const;
+        if (access && JSON.stringify(access) !== JSON.stringify(current)) ambiguous = true;
+        access = current;
+      }
+    }
     scope = next;
   }
-  return { scope, ambiguous, nativeWindows, macosGui, external, network };
+  return {
+    scope,
+    ambiguous,
+    nativeWindows,
+    macosGui,
+    external,
+    network,
+    ...(!ambiguous && !nativeWindows && access ? { access } : {}),
+  };
 }

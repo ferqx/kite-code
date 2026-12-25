@@ -11,7 +11,10 @@ import { privateDirectory } from '@kite-ai/agent/windows-path-security';
 import { launchPairedService } from '@kite-ai/service/paired';
 import * as runtimeAssets from '@kite-ai/service/runtime-assets';
 import { listenFetch } from '../../../apps/service/src/fetch-listener';
-import { ownedUserConfiguration } from '../../../apps/service/test/fixtures/user-configuration-fixture';
+import {
+  localModelConfiguration,
+  ownedUserConfiguration,
+} from '../../../apps/service/test/fixtures/user-configuration-fixture';
 import { loopbackModelEnvironment } from '../loopback-model-environment';
 
 const [workspace, candidateRoot, barrier] = process.argv.slice(2);
@@ -20,7 +23,8 @@ const lease = acquireArtifactAccess({ root: candidateRoot, mode: 'shared' });
 const candidate = runtimeAssets.verifyTerminalRuntimeBundle(candidateRoot);
 if (candidate.manifest.electronRuntime)
   runtimeAssets.assertRunningElectronRuntime(candidate.manifest.electronRuntime);
-const home = join(workspace, 'home');
+const windows = process.platform === 'win32';
+const home = join(windows ? barrier : workspace, 'home');
 privateDirectory(home);
 process.env.HOME = home;
 const userConfiguration = ownedUserConfiguration(home);
@@ -66,9 +70,9 @@ const provider = await listenFetch({
         ? {
             name: 'exec_command',
             input: {
-              cmd: 'printf default-shell; printf default-stderr >&2',
-              filesystem: 'workspace_write',
-              network: 'none',
+              cmd: windows
+                ? 'printf default-shell'
+                : 'printf default-shell; printf default-stderr >&2',
             },
           }
         : null
@@ -105,13 +109,22 @@ const provider = await listenFetch({
   },
 });
 const providerUrl = new URL(`http://127.0.0.1:${provider.port}/`);
-async function until<T>(read: () => Promise<T>, predicate: (value: T) => boolean) {
-  const end = Date.now() + 30000;
+async function until<T>(stage: string, read: () => Promise<T>, predicate: (value: T) => boolean) {
+  // The first Auto dispatch stages the verified Git for Windows tree. Keep
+  // polling that original run under the outer candidate lifetime deadline.
+  const end = Date.now() + (windows && stage === 'shell-run' ? 90000 : 30000);
   for (;;) {
     const value = await read();
     if (predicate(value)) return value;
-    if (Date.now() > end) throw Error('platform_probe_actual_deadline');
-    await sleep(10);
+    if (Date.now() > end) {
+      const view = await service?.client.getView('s');
+      const states = view?.executions.map((e) => [e.definitionId, e.status]);
+      throw Error(
+        'platform_probe_actual_deadline:' +
+          JSON.stringify({ stage, shellCalls, fileCalls, states }).slice(0, 360),
+      );
+    }
+    await sleep(windows ? 100 : 10);
   }
 }
 let result: Record<string, unknown> | undefined;
@@ -123,16 +136,10 @@ try {
     if (Date.now() > deadline) throw Error('platform_probe_lease_barrier_expired');
     await sleep(5);
   }
-  const configuration = (tools: { id: string; definitionVersion: string }[]) =>
-    JSON.stringify({
-      modelId: 'fixed',
-      models: [
-        { id: 'fixed', provider: 'compatible', model: 'fixed', baseURL: `${providerUrl.href}v1` },
-      ],
-      tools,
-    });
+  const configuration = (tools: string[]) =>
+    JSON.stringify(localModelConfiguration(providerUrl.href + 'v1', { id: 'fixed', tools }));
   const configPath = userConfiguration.path;
-  writeFileSync(configPath, configuration([{ id: 'shell.execute', definitionVersion: '1' }]), {
+  writeFileSync(configPath, configuration(['shell.execute', 'files.read', 'files.write']), {
     mode: 0o600,
   });
   service = await launchPairedService({
@@ -177,13 +184,13 @@ try {
   const mode = await client.getPermissionMode('s', { storeId });
   await client.setPermissionMode('s', {
     expectedStoreId: storeId,
-    commandId: 'full-platform',
-    mode: 'full',
+    commandId: 'mode-platform',
+    mode: windows ? 'auto' : 'full',
     makeDefault: false,
     ifRevision: mode.revision,
     ifDefaultRevision: mode.defaultRevision,
   });
-  const shellCommandId = process.platform === 'darwin' ? 'default-shell' : 'no-default-shell';
+  const shellCommandId = 'default-shell';
   await client.startRun('s', {
     kind: 'run.start',
     expectedStoreId: storeId,
@@ -191,18 +198,30 @@ try {
     content: 'Selected default Shell.',
   });
   const shell = await until(
+    'shell-command',
     () => client.getCommand(shellCommandId),
     (value) => value.status !== 'accepted',
   );
-  if (process.platform === 'darwin') {
+  {
     const shellRunId = (shell.receipt as { runId?: string } | null)?.runId;
     if (shell.status !== 'applied' || !shellRunId)
       throw Error(`default_shell_run_not_applied:${JSON.stringify(shell)}`);
     const shellRun = await until(
+      'shell-run',
       () => client.getRun(shellRunId),
       (value) => !value.isActive,
     );
+    if (shellRun.status !== 'completed')
+      throw Error(
+        'platform_shell_run_failed:' +
+          JSON.stringify({
+            status: shellRun.status,
+            shellCalls,
+            states: (await client.getView('s')).executions.map((e) => [e.definitionId, e.status]),
+          }),
+      );
     const jobs = await until(
+      'shell-job',
       async () =>
         (await client.getView('s')).executions.filter(
           (row) => row.definitionId === 'shell.command',
@@ -212,12 +231,19 @@ try {
     );
     const job = jobs[0]!;
     if (
-      shellRun.status !== 'completed' ||
       shellCalls !== 2 ||
       job.status !== 'succeeded' ||
       !JSON.stringify(job.result).includes('"processTreeStopped":true')
     )
-      throw Error('default_shell_stop_not_confirmed');
+      throw Error(
+        'default_shell_stop_not_confirmed:' +
+          JSON.stringify({
+            run: shellRun.status,
+            shellCalls,
+            job: job.status,
+            result: job.result,
+          }).slice(0, 400),
+      );
     shellExecutionId = job.id;
     const output = await client.listExecutionOutput(job.id, { afterSeq: '0', limit: 200 });
     const stdout = output.items
@@ -228,7 +254,7 @@ try {
       .filter((row) => row.stream === 'stderr')
       .map((row) => row.content)
       .join('');
-    if (stdout !== 'default-shell' || stderr !== 'default-stderr')
+    if (stdout !== 'default-shell' || stderr !== (windows ? '' : 'default-stderr'))
       throw Error('default_shell_actual_output_mismatch');
     shellOutput = output;
     shellEvidence = {
@@ -244,31 +270,20 @@ try {
       coldRead: false,
       noReplay: false,
     };
-  } else {
-    const shellView = await client.getView('s');
-    if (
-      shell.status !== 'rejected' ||
-      !JSON.stringify(shell).includes('shell_unavailable') ||
-      calls !== 0 ||
-      shellView.executions.length !== 0
-    )
-      throw Error('default_shell_gate_not_closed');
-    shellEvidence = {
-      status: 'unavailable',
-      commandId: shellCommandId,
-      reason: 'shell_unavailable',
-      providerCalls: 0,
-      jobs: 0,
-    };
   }
-  writeFileSync(
-    configPath,
-    configuration([
-      { id: 'files.read', definitionVersion: '5' },
-      { id: 'files.write', definitionVersion: '3' },
-    ]),
-    { mode: 0o600 },
-  );
+  // Keep the original Files negative test at the highest ordinary mode.
+  // Only the completed Shell job above is measured as an Auto execution.
+  if (windows) {
+    const current = await client.getPermissionMode('s', { storeId });
+    await client.setPermissionMode('s', {
+      expectedStoreId: storeId,
+      commandId: 'files-platform',
+      mode: 'full',
+      makeDefault: false,
+      ifRevision: current.revision,
+      ifDefaultRevision: current.defaultRevision,
+    });
+  }
   await client.startRun('s', {
     kind: 'run.start',
     expectedStoreId: storeId,
@@ -276,12 +291,14 @@ try {
     content: 'New task: Ordinary Files and protected runtime assets.',
   });
   const command = await until(
+    'files-command',
     () => client.getCommand('actual-files'),
     (value) => value.status !== 'accepted',
   );
   const id = (command.receipt as { runId?: string } | null)?.runId;
   if (command.status !== 'applied' || !id) throw Error('actual_files_run_not_applied');
   const run = await until(
+    'files-run',
     () => client.getRun(id),
     (value) => !value.isActive,
   );
@@ -335,8 +352,7 @@ try {
     throw Error('actual_selected_sqlite_mismatch');
   const cursor = (await reader.getMetadata()).lastChangeCursor;
   if (
-    (await reader.getCommand(shellCommandId))?.status !==
-      (process.platform === 'darwin' ? 'applied' : 'rejected') ||
+    (await reader.getCommand(shellCommandId))?.status !== 'applied' ||
     (await reader.getRun(id))?.status !== 'completed' ||
     (await reader.getMetadata()).lastChangeCursor !== cursor
   )
@@ -356,6 +372,12 @@ try {
       calls !== 7
     )
       throw Error('cold_default_shell_facts_changed');
+    if (windows) {
+      const ref = job.reference as { confinement?: { filesystem?: string } } | null;
+      if (ref?.confinement?.filesystem !== 'read_only')
+        throw Error('windows_shell_read_only_required');
+      shellEvidence.readOnly = true;
+    }
     shellEvidence.coldRead = true;
     shellEvidence.noReplay = true;
   }

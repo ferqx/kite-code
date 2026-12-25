@@ -578,3 +578,61 @@ test('uses the bound parser after asset removal and rejects changed sources on a
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('grouped literal arguments are solely eligible for isolated file selection', async () => {
+  const policy = await createShellCommandPolicy({ cwd: process.cwd(), shellExecutable: '/bin/sh' });
+  for (const command of ['(one a | two b)', '{ one a; two b; }', 'one a || (two b)']) {
+    const result = await policy.classify(command);
+    expect(result.groupedCommands).toEqual([
+      ['one', 'a'],
+      ['two', 'b'],
+    ]);
+    expect(result.plainCommands).toBeNull();
+    expect(result.readOnlyCommands).toBeNull();
+    expect(result.readExpression).toBeUndefined();
+  }
+  for (const command of [
+    '(one a > b)',
+    '(one "$HOME" b)',
+    '(one a $(two))',
+    '{ one a & two b; }',
+    '(one * b)',
+    '(one a b',
+  ]) {
+    expect((await policy.classify(command)).groupedCommands, command).toBeUndefined();
+  }
+  expect((await policy.classify('{ rm -rf /; }')).hardDenied).toBe('shell_critical_system_removal');
+});
+
+test('Git Bash retains POSIX system paths and Windows volume roots under a drive cwd', async () => {
+  const policy = await createShellCommandPolicy({
+    cwd: 'D:/a/project',
+    shellExecutable: 'bash.exe',
+  });
+  for (const command of [
+    'rm -rf /',
+    '{ rm -rf /; }',
+    '(rm -f /etc/hosts)',
+    'cd /etc && rm -f hosts',
+    'env -C /etc rm -f hosts',
+    'rm -rf D:/',
+    'rm -rf ../../',
+  ]) {
+    expect((await policy.classify(command)).hardDenied, command).toBe(
+      'shell_critical_system_removal',
+    );
+  }
+  expect((await policy.classify('git -C / clean -fdx')).hardDenied).toBe(
+    'shell_critical_system_git_destruction',
+  );
+  const systemDrive = await createShellCommandPolicy({
+    cwd: 'C:/project',
+    shellExecutable: 'bash.exe',
+  });
+  expect((await systemDrive.classify('cd / && rm -rf Windows')).hardDenied).toBe(
+    'shell_critical_system_removal',
+  );
+  for (const command of ['rm -rf ./build', 'rm -rf /tmp/project', 'rm -rf D:/a/project/out']) {
+    expect((await policy.classify(command)).hardDenied, command).toBeNull();
+  }
+});

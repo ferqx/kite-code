@@ -13,9 +13,9 @@ import {
   parseGrantCandidate,
   sameCapability,
 } from '../permission-grants';
+import { parseAccess } from '../shell-access';
 import type { Json } from '../storage';
 import type { ToolBehaviorBinding } from '../tool-behavior';
-import { bindReviewPolicy } from './auto-check';
 import { isBuiltinBrowserApprovalExempt } from './capabilities';
 import { mcpQueryOffer, mcpSessionOffer } from './mcp-session';
 import { type UntrustedMcpTool, validUntrustedMcpTool } from './mcp-tool-context';
@@ -39,6 +39,7 @@ export interface CapabilityIdentity {
   readonly definitionVersion: string;
 }
 export interface PermissionPolicySnapshot {
+  readonly manualApproval?: true;
   readonly mode: PermissionMode;
   readonly workspaceTrust: boolean;
   readonly revision: string;
@@ -51,6 +52,7 @@ export interface PermissionPolicySnapshot {
 }
 /** Supplied by actual trusted host registration, never by a Tool description or remote text. */
 export interface CapabilityDescription extends CapabilityIdentity {
+  readonly shellRisk?: import('./shell-risk-types').ShellRisk;
   /** Selected remote semantics only; untrusted text cannot change host authority. */
   readonly mcpRegistration?: string;
   readonly untrustedMcpTool?: UntrustedMcpTool;
@@ -69,7 +71,7 @@ export interface CapabilityDescription extends CapabilityIdentity {
   readonly guiRequestedApp?: string;
   readonly guiTarget?: { readonly app: string; readonly identity: string };
   readonly browserSiteConsent?: true;
-  readonly guiSession?: 'computer.execute' | 'browser.execute' | 'shell.command';
+  readonly guiSession?: 'computer.execute' | 'browser.execute';
   /** Digest of the app bundle, verified desktop program location and fixed adapter. */
   readonly desktopApplication?: string;
   readonly reviewBehavior?: ToolBehaviorBinding;
@@ -123,7 +125,7 @@ export interface PermissionPolicyOptions {
     /** Isolated copy of this authorization's validated policy; never a second host read. */
     policy?: Readonly<PermissionPolicySnapshot>,
   ): CapabilityDescription | null | Promise<CapabilityDescription | null>;
-  /** Read-only host context. Review execution and its authority stay in Core, never this callback. */
+  /** Legacy callback accepted for source compatibility. Deterministic policy never reads it. */
   readCheckContext?(
     request: AuthorizationRequest,
   ): AuthorizationCheckContext | Promise<AuthorizationCheckContext>;
@@ -236,16 +238,10 @@ function validDescription(description: CapabilityDescription) {
         /^[a-f0-9]{64}$/.test(description.guiTarget.identity))) &&
     (description.guiSession === undefined ||
       (description.definitionVersion === '1' &&
-        ((description.guiSession === 'shell.command' &&
-          description.kind === 'job' &&
-          description.definitionId === 'shell.command' &&
-          description.macosGuiShell === true &&
-          !description.desktopApplication &&
-          !!description.commandDigest) ||
-          (description.guiSession === 'browser.execute' &&
-            description.kind === 'tool' &&
-            description.definitionId === 'browser.execute' &&
-            description.approvalExempt === 'builtin.browser') ||
+        ((description.guiSession === 'browser.execute' &&
+          description.kind === 'tool' &&
+          description.definitionId === 'browser.execute' &&
+          description.approvalExempt === 'builtin.browser') ||
           (description.guiSession === 'computer.execute' &&
             ((description.kind === 'tool' &&
               description.definitionId === 'computer.execute' &&
@@ -261,10 +257,11 @@ function validDescription(description: CapabilityDescription) {
       (description.macosGuiShell === true &&
         description.definitionVersion === '1' &&
         ((description.kind === 'tool' &&
-          ['shell.execute', 'computer.execute'].includes(description.definitionId) &&
+          description.definitionId === 'computer.execute' &&
           !description.requiresApproval) ||
           (description.kind === 'job' &&
             description.definitionId === 'shell.command' &&
+            description.guiSession === 'computer.execute' &&
             description.requiresApproval === true)) &&
         description.executionScope?.filesystem === 'full_access' &&
         description.executionScope.network === 'internet' &&
@@ -336,6 +333,7 @@ function revision(policy: PermissionPolicySnapshot, description: CapabilityDescr
     .update(
       JSON.stringify({
         policy: [
+          ...(policy.manualApproval ? ['manual-approval'] : []),
           policy.revision,
           policy.mode,
           policy.workspaceTrust,
@@ -351,6 +349,9 @@ function revision(policy: PermissionPolicySnapshot, description: CapabilityDescr
           description.hardAllowed,
           description.safeRead,
           description.commandDigest ?? null,
+          ...(description.shellRisk
+            ? ['shell-assessment', description.shellRisk.fingerprint, description.shellRisk.reasons]
+            : []),
           ...(description.desktopApplication ? [description.desktopApplication] : []),
           ...(description.browserSiteConsent ? ['builtin.browser.session'] : []),
           ...(description.guiSession
@@ -369,6 +370,7 @@ function revision(policy: PermissionPolicySnapshot, description: CapabilityDescr
             : []),
           ...(description.approvalExempt ? [description.approvalExempt] : []),
           ...(description.autoReview ? [description.autoReview] : []),
+          ...(policy.mode === 'auto' ? ['deterministic-authorization'] : []),
           ...(description.autoReview === 'check' && description.reviewBehavior
             ? ['stop_on_timeout']
             : []),
@@ -376,10 +378,14 @@ function revision(policy: PermissionPolicySnapshot, description: CapabilityDescr
           ...(description.schedulesWindowsShellJob
             ? [`schedules-${description.schedulesWindowsShellJob}-job`]
             : []),
-          ...(description.windowsNativeUserProcess ? ['windows-native-user-process'] : []),
-          ...(description.macosGuiShell
-            ? [policy.mode === 'auto' ? 'macos-gui-shell-model-review' : 'macos-gui-shell']
+          ...(description.windowsNativeUserProcess
+            ? [
+                policy.mode === 'auto'
+                  ? 'windows-native-user-auto-classified'
+                  : 'windows-native-user-process',
+              ]
             : []),
+          ...(description.macosGuiShell ? ['macos-gui-shell'] : []),
           ...(autoShell(policy, description)
             ? ['shell-review-with-session-and-prefix-consent']
             : []),
@@ -453,6 +459,11 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
     return {
       reuseRevision: grantDigest({
         policy: {
+          ...(facts.policy.mode === 'auto' &&
+          (candidate.contractId === 'builtin.mcp.auto-query' ||
+            candidate.contractId === 'builtin.shell.desktop-application')
+            ? { authority: 'human' }
+            : {}),
           identity: persistent ? 'workspace-prefix' : facts.policy.revision,
           mode: facts.policy.mode,
           workspaceTrust: facts.policy.workspaceTrust,
@@ -557,16 +568,6 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
       if (description?.guiSession) {
         const tool = description.guiSession;
         const target = description.guiTarget;
-        const gui =
-          request.input && typeof request.input === 'object' && !Array.isArray(request.input)
-            ? request.input.gui
-            : undefined;
-        if (tool === 'shell.command' && (typeof gui !== 'string' || !gui.trim()))
-          return {
-            allowed: false,
-            revision: 'invalid-gui-target',
-            reason: 'invalid_shell_arguments',
-          };
         if (
           target &&
           (!request.input ||
@@ -584,28 +585,20 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
         const candidate: Omit<GrantCandidate, 'scopeDigest'> = {
           ruleId: 'builtin.gui.session',
           contractId: 'builtin.gui.session',
-          scope:
-            tool === 'shell.command'
-              ? { tool, gui: gui!, commandDigest: description.commandDigest! }
-              : { tool, ...target },
+          scope: { tool, ...target },
           bindings: [{ kind, definitionId, definitionVersion }],
           presentation:
-            tool === 'shell.command'
+            tool === 'browser.execute'
               ? {
-                  label: '会话内允许此图形命令',
-                  details: ['仅限相同命令与执行范围。可访问桌面、文件和网络。'],
+                  label: '本会话内允许操作内置浏览器',
+                  details: ['允许访问网页、读取页面和执行网页操作，不包括电脑上的其他应用。'],
                 }
-              : tool === 'browser.execute'
-                ? {
-                    label: '本会话内允许操作内置浏览器',
-                    details: ['允许访问网页、读取页面和执行网页操作，不包括电脑上的其他应用。'],
-                  }
-                : {
-                    label: '本会话内允许操作' + (target?.app ?? '电脑'),
-                    details: [
-                      '允许读取窗口和输入内容。视觉操作的截图可能包含敏感信息，会保存在会话中并发送给模型。',
-                    ],
-                  },
+              : {
+                  label: '本会话内允许操作' + (target?.app ?? '电脑'),
+                  details: [
+                    '允许读取窗口和输入内容。视觉操作的截图可能包含敏感信息，会保存在会话中并发送给模型。',
+                  ],
+                },
         };
         description = {
           ...description,
@@ -647,14 +640,14 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
                     ? { windowsNativeUserProcess: true }
                     : {}),
                   ...(description.macosGuiShell ? { macosGuiShell: true } : {}),
-                  ...(description.guiSession === 'shell.command'
-                    ? { guiSession: description.guiSession }
-                    : {}),
                   ...(description.guiTarget ? { guiTarget: { ...description.guiTarget } } : {}),
                   ...(description.desktopApplication
                     ? { desktopApplication: description.desktopApplication }
                     : {}),
                   safeRead: description.safeRead,
+                  ...(description.shellRisk
+                    ? { shellRiskFingerprint: description.shellRisk.fingerprint }
+                    : {}),
                   ...(description.readOnlyShellHandoff ? { readOnlyShellHandoff: true } : {}),
                   ...(description.autoReviewKey
                     ? { autoReviewKey: description.autoReviewKey }
@@ -783,24 +776,6 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
           ? { ...controlProof, allowed: true, revision: boundRevision }
           : deny('capability_not_allowed');
       }
-      if (description.desktopApplication && policy.mode === 'full')
-        return { ...controlProof, allowed: true, revision: boundRevision };
-      if (description.macosGuiShell && policy.mode !== 'auto') {
-        return {
-          ...deny('approval_required'),
-          ...offerProof,
-          approval: {
-            request: {
-              mode: policy.mode,
-              reason: 'approval_required',
-              macosGuiShell: true,
-              effects: [...description.effects],
-              executionScope: description.executionScope!,
-            },
-            options: approvalOptions(grantOffers),
-          },
-        };
-      }
       if (!description.requiresApproval && policy.mode === 'full')
         return { ...offerProof, allowed: true, revision: boundRevision };
       // This Tool can only submit the typed shell.command Job. The dispatching Job
@@ -809,7 +784,11 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
         return { ...controlProof, allowed: true, revision: boundRevision };
       if (
         policy.mode === 'accept_edits' &&
-        description.schedulesWindowsShellJob &&
+        (description.schedulesWindowsShellJob ||
+          (description.shellRisk &&
+            request.kind === 'tool' &&
+            request.definitionVersion === '1' &&
+            ['shell.execute', 'shell.launch'].includes(request.definitionId))) &&
         policy.allowed.some(
           ({ kind, definitionId, definitionVersion }) =>
             kind === 'job' && definitionId === 'shell.command' && definitionVersion === '1',
@@ -818,10 +797,40 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
         return { ...controlProof, allowed: true, revision: boundRevision };
       const nativeUserProcessJob =
         description.windowsNativeUserProcess === true && request.kind === 'job';
-      const reviewedShell = autoShell(policy, description);
-      const modelOnly =
-        reviewedShell &&
-        description.reviewBehavior?.contractRef !== 'builtin.shell.risk-and-command';
+      const hazardous =
+        description.shellRisk &&
+        request.definitionVersion === '1' &&
+        ((request.kind === 'job' && request.definitionId === 'shell.command') ||
+          (request.kind === 'tool' &&
+            ['shell.execute', 'shell.launch'].includes(request.definitionId)));
+      if (
+        hazardous &&
+        policy.mode !== 'full' &&
+        !(policy.mode === 'auto' && request.kind === 'tool')
+      ) {
+        const review = policy.mode === 'auto' && !description.requiresApproval;
+        return {
+          ...deny('approval_required'),
+          ...(review ? { shellRisk: description.shellRisk } : {}),
+          approval: {
+            request: {
+              mode: policy.mode,
+              reason: 'approval_required',
+              ...(nativeUserProcessJob ? { windowsNativeUserProcess: true } : {}),
+              effects: [...description.effects],
+              ...(description.executionScope ? { executionScope: description.executionScope } : {}),
+              ...(!nativeUserProcessJob &&
+              request.input &&
+              typeof request.input === 'object' &&
+              !Array.isArray(request.input) &&
+              request.input.access
+                ? { shellAccess: parseAccess(request.input.access) }
+                : {}),
+            },
+            options: approvalOptions(),
+          },
+        };
+      }
       const safeRead =
         description.safeRead && description.effects.every((effect) => effect === 'read');
       const workspaceEdit = description.effects.every(
@@ -838,86 +847,31 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
         !nativeUserProcessJob &&
         (safeRead ||
           description.internalRecordOnly === true ||
-          (policy.mode === 'accept_edits' && (workspaceEdit || scopedWorkspace)))
+          (policy.mode === 'accept_edits' &&
+            !policy.manualApproval &&
+            (workspaceEdit || scopedWorkspace)))
       )
         return { ...offerProof, allowed: true, revision: boundRevision };
-      if (policy.mode === 'auto' && (!description.requiresApproval || description.macosGuiShell)) {
-        if (
-          description.macosGuiShell &&
-          (description.autoReview !== 'check' ||
-            description.reviewBehavior?.contractRef !== 'builtin.shell.risk-and-command')
-        )
-          return deny('authorization_check_unavailable');
-        if (description.autoReview === 'none' && !nativeUserProcessJob)
-          return { ...offerProof, allowed: true, revision: boundRevision };
-        const dedicatedReview = description.autoReview === 'check';
-        const context =
-          !dedicatedReview && options.readCheckContext
-            ? structuredClone(await options.readCheckContext(request))
-            : undefined;
-        request.signal.throwIfAborted();
-        const { signal: _signal, ...invocation } = request;
-        const ownerBehavior = dedicatedReview ? description.reviewBehavior : undefined;
-        const equivalent = ownerBehavior && description.reviewEquivalenceBinding;
-        const behavior = equivalent
-          ? bindReviewPolicy(equivalent, {
-              mode: policy.mode,
-              effects: [...description.effects],
-              executionScope: description.executionScope ?? null,
-            })
-          : ownerBehavior;
-        return {
-          ...offerProof,
-          allowed: false,
-          revision: boundRevision,
-          reason: 'auto_check_required',
-          check: {
-            ...(modelOnly ? { modelOnly: true as const } : {}),
-            ...(description.autoReviewKey ? { operationKey: description.autoReviewKey } : {}),
-            ...(behavior
-              ? {
-                  behavior,
-                  ...(equivalent && ownerBehavior ? { reviewOwnerBindings: [ownerBehavior] } : {}),
-                  stopOnTimeout: true,
-                }
-              : modelOnly || description.autoTimeoutScope === 'stop'
-                ? { stopOnTimeout: true }
-                : { timeoutScope: description.autoTimeoutScope ?? 'governed' }),
-            request: {
-              mode: policy.mode,
-              effects: [...description.effects],
-              ...(description.executionScope ? { executionScope: description.executionScope } : {}),
-              invocation: structuredClone(invocation),
-              ...(description.untrustedMcpTool
-                ? {
-                    untrustedMcpTool: structuredClone(
-                      description.untrustedMcpTool,
-                    ) as unknown as Json,
-                  }
-                : {}),
-              ...(context ? { context: context as unknown as Json } : {}),
-            },
-          },
-          ...(modelOnly
-            ? {}
-            : {
-                approval: {
-                  options: approvalOptions(grantOffers),
-                  request: {
-                    mode: policy.mode,
-                    reason: 'auto_check_unavailable',
-                    ...(nativeUserProcessJob ? { windowsNativeUserProcess: true } : {}),
-                    ...(description.macosGuiShell ? { macosGuiShell: true } : {}),
-                    effects: [...description.effects],
-                    ...(description.executionScope
-                      ? { executionScope: description.executionScope }
-                      : {}),
-                  },
-                },
-              }),
-        };
-      }
-      if (modelOnly) return deny('approval_required');
+      // Only the registered adapter can mark an ordinary operation for Auto.
+      // The hazard, trust and independent approval checks take precedence.
+      if (
+        policy.mode === 'auto' &&
+        !description.requiresApproval &&
+        description.autoReview === 'none'
+      )
+        return { ...offerProof, allowed: true, revision: boundRevision };
+      const shellAccess =
+        description.commandDigest &&
+        description.executionScope &&
+        !description.windowsNativeUserProcess &&
+        description.definitionVersion === '1' &&
+        ['shell.execute', 'shell.launch', 'shell.command'].includes(description.definitionId) &&
+        request.input &&
+        typeof request.input === 'object' &&
+        !Array.isArray(request.input) &&
+        request.input.access
+          ? parseAccess(request.input.access)
+          : undefined;
       const reason = 'approval_required';
       return {
         ...offerProof,
@@ -929,6 +883,7 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
             mode: policy.mode,
             reason,
             ...(nativeUserProcessJob ? { windowsNativeUserProcess: true } : {}),
+            ...(shellAccess ? { shellAccess } : {}),
             effects: [...description.effects],
             ...(description.executionScope ? { executionScope: description.executionScope } : {}),
           },

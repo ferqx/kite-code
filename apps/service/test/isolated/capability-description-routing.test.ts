@@ -60,13 +60,14 @@ async function scenario(kind: string) {
     ...planningConfiguration,
     // Metadata probes deliberately use one actual Model ID for differently shaped requests.
     // Bypass only this causal read, never dispatch; observe the actual gate's owner descriptor.
-    readPlanningPermissionState: async () => ({ status: 'disabled' as const }),
+    readPlanningPermissionState: async () => ({ status: 'pending' as const }),
   }));
   mock.module('@kite-ai/agent/permissions', () => ({
     ...permissions,
     ...(upgrade ? { shellRiskReviewContractDigest: legacyReviewDigest } : {}),
     createPermissionPolicy(input: Parameters<typeof createPolicy>[0]) {
-      if (input.readCheckContext) ordinary = input.describeCapability;
+      expect(input.readCheckContext).toBeUndefined();
+      ordinary = input.describeCapability;
       return createPolicy(input);
     },
     createBusinessPermissionPolicy(input: Parameters<typeof createBusiness>[0]) {
@@ -242,29 +243,32 @@ async function scenario(kind: string) {
     writeFileSync(
       user,
       JSON.stringify({
-        modelId: 'shell.execute',
-        models: [
-          {
-            id: 'shell.execute',
-            provider: 'compatible',
-            model: 'unused',
+        agent: { model: 'local:unused' },
+        providers: {
+          local: {
+            type: 'openai-compatible',
             baseURL: 'http://127.0.0.1:9/v1',
+            models: { unused: {} },
           },
-        ],
-        tools: [
-          'files.read',
-          'shell.execute',
-          'task.spawn',
-          'task.message',
-          'task.follow_up',
-          'browser.snapshot',
-          'web_fetch',
-        ].map((id) => ({ id })),
+        },
       }),
     );
     const host = configuration.createDefaultProcessConfiguration({
       profile,
       userConfigurationPath: user,
+      hostConfiguration: {
+        configuration: {
+          tools: [
+            'files.read',
+            'shell.execute',
+            'task.spawn',
+            'task.message',
+            'task.follow_up',
+            'browser.snapshot',
+            'web_fetch',
+          ].map((id) => ({ id })),
+        },
+      },
       localCodex: false,
       credentialBackend: credentials.createTemporaryCredentialBackend(),
       browser: false,
@@ -357,29 +361,27 @@ async function scenario(kind: string) {
       signal: new AbortController().signal,
     });
     if (kind === 'review-contract' || kind === 'custom-checker' || upgrade) {
-      const enabled = kind !== 'custom-checker';
+      const enabled = true;
       const snapshot = resolvedBinding!.snapshot as Record<
         string,
         import('@kite-ai/agent/extensions').Json
       >;
-      expect(snapshot.defaultAutoReview).toBe(enabled ? 'shell_risk' : null);
-      expect(snapshot.defaultAutoReviewDigest).toBe(
-        enabled ? (upgrade ? legacyReviewDigest : installedReviewDigest) : undefined,
-      );
+      expect(snapshot.defaultAutoReview).toBe('dangerous_shell');
+      expect(snapshot.defaultAutoReviewDigest).toBe(undefined);
       const shellBehavior = resolvedBinding!.toolBehaviors!.find(
         (behavior) =>
           behavior.capability.kind === 'tool' &&
           behavior.capability.definitionId === 'shell.execute',
       )!;
-      expect(typeof shellBehavior.prepareReview).toBe(enabled ? 'function' : 'undefined');
-      expect(typeof shellBehavior.interpretReview).toBe(enabled ? 'function' : 'undefined');
-      expect(shellBehavior.grantSatisfiesDefaultCheck).toBe(enabled ? true : undefined);
+      expect(typeof shellBehavior.prepareReview).toBe('undefined');
+      expect(typeof shellBehavior.interpretReview).toBe('undefined');
+      expect(shellBehavior.grantSatisfiesDefaultCheck).toBe(undefined);
       expect(typeof shellBehavior.grantOffers).toBe('function');
       owner = 'shell';
       expect(
         (await ordinary!({ ...request('shell.execute'), input: { key: 'query', command: 'pwd' } }))
           ?.autoReview,
-      ).toBe(enabled ? 'check' : undefined);
+      ).toBe('none');
       owner = 'files';
       expect(
         (
@@ -410,20 +412,19 @@ async function scenario(kind: string) {
         const rebound = await host.resolveRecoveryRunConfiguration!(recovery);
         try {
           expect((rebound.snapshot as Record<string, unknown>).defaultAutoReview).toBe(
-            'shell_risk',
+            'dangerous_shell',
           );
           expect(rebound.snapshot).toEqual(resolvedBinding!.snapshot);
           expect(rebound.toolBehaviors?.map((behavior) => behavior.configurationDigest)).toEqual(
             resolvedBinding!.toolBehaviors?.map((behavior) => behavior.configurationDigest),
           );
-          expect(rebound.authorizationCheck?.version).toBe(
-            resolvedBinding!.authorizationCheck!.version,
-          );
+          expect(rebound.authorizationCheck).toBeUndefined();
+          expect(resolvedBinding!.authorizationCheck).toBeUndefined();
           expect(
             rebound.toolBehaviors!.find(
               (behavior) => behavior.capability.definitionId === 'shell.execute',
             )?.prepareReview,
-          ).toBeFunction();
+          ).toBeUndefined();
         } finally {
           await rebound.dispose?.();
         }
@@ -434,15 +435,26 @@ async function scenario(kind: string) {
             workspace: recovery.workspace,
           });
           try {
-            expect((fresh.snapshot as Record<string, unknown>).defaultAutoReviewDigest).toBe(
-              installedReviewDigest,
-            );
-            expect(fresh.authorizationCheck?.version).not.toBe(
-              resolvedBinding!.authorizationCheck!.version,
-            );
+            expect(
+              (fresh.snapshot as Record<string, unknown>).defaultAutoReviewDigest,
+            ).toBeUndefined();
+            expect(fresh.authorizationCheck).toBeUndefined();
           } finally {
             await fresh.dispose?.();
           }
+        }
+        const previous = structuredClone(run);
+        (
+          (previous.configuration as Record<string, unknown>).snapshot as Record<string, unknown>
+        ).defaultAutoReview = 'deterministic';
+        const historical = await host.resolveRecoveryRunConfiguration!({
+          ...recovery,
+          run: previous,
+        });
+        try {
+          expect(historical.permissions?.shellReviewer).toBeUndefined();
+        } finally {
+          await historical.dispose?.();
         }
         const oldRun = structuredClone(run);
         delete (
@@ -471,7 +483,7 @@ async function scenario(kind: string) {
         ).defaultAutoReviewDigest = '0'.repeat(64);
         await expect(
           host.resolveRecoveryRunConfiguration!({ ...recovery, run: mismatched }),
-        ).rejects.toMatchObject({ code: 'recovery_configuration_changed' });
+        ).rejects.toMatchObject({ code: 'recovery_configuration_unavailable' });
         const incomplete = structuredClone(run);
         delete (
           (incomplete.configuration as Record<string, import('@kite-ai/agent/extensions').Json>)
@@ -485,11 +497,14 @@ async function scenario(kind: string) {
       for (const describe of [ordinary!, planning!]) {
         owner = 'none';
         calls.length = 0;
-        expect(await describe(request('shell.execute', 'model'))).toMatchObject({
-          kind: 'model',
-          effects: ['network'],
-          revision: 'compatible-model-1',
-        });
+        const modelDescription = await describe(request(resolvedBinding!.modelId!, 'model'));
+        if (describe === planning) expect(modelDescription).toBeNull();
+        else
+          expect(modelDescription).toMatchObject({
+            kind: 'model',
+            effects: ['network'],
+            revision: 'compatible-model-1',
+          });
         expect(calls).toEqual([]);
         owner = 'shell';
         const shell = await describe({

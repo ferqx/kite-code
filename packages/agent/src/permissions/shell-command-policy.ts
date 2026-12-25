@@ -12,6 +12,7 @@ import {
   createPowerShellCommandPolicy,
   type PowerShellClassification,
 } from './powershell-command-policy';
+import { collectHazards, type ShellAction } from './shell-hazards';
 
 const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 let initialization: Promise<void> | undefined;
@@ -224,6 +225,7 @@ function pathAt(value: string, cwd: string): string {
 }
 function critical(value: string): boolean {
   const normalized = value.replace(/\\/gu, '/').toLowerCase().replace(/\/$/u, '') || '/';
+  if (/^[a-z]:$/u.test(normalized)) return true;
   return [
     '/',
     '/etc',
@@ -274,9 +276,102 @@ function dangerous(words: readonly string[], cwd: string): string | null {
   return critical(directory) ? 'shell_critical_system_git_destruction' : null;
 }
 
+type InstalledBashScan = { powerShell: Map<string, boolean> };
+
+// Recognize actual Windows interpreter entry points. A mention in a text
+// argument, a file name or an echo is never itself a command.
+function windowsInvocation(
+  argv: readonly string[],
+  hazards: ShellAction[],
+  scan: InstalledBashScan,
+  unbound: boolean,
+) {
+  const program = executable(argv[0] ?? '');
+  if (program === 'pwsh' || program === 'powershell') {
+    const index = argv.findIndex((word) => /^-(?:c|command|file|f)$/iu.test(word));
+    if (index < 0 || !/^-(?:c|command)$/iu.test(argv[index]!)) return;
+    const source = argv.slice(index + 1).join(' ');
+    if (source && source !== '-' && !source.includes(unknownArgument))
+      scan.powerShell.set(source, unbound || !!scan.powerShell.get(source));
+    return;
+  }
+  if (program !== 'cmd') return;
+  // MSYS callers also use //c to preserve the switch during path conversion.
+  const flag = argv.findIndex((word) => /^\/{1,2}[ck]$/iu.test(word));
+  if (flag < 0) return;
+  const args = argv.slice(flag + 1);
+  const tokens = args.length === 1 ? (args[0]!.match(/(?:"[^"]*"|[^\s"&|])+|[&|]+/gu) ?? []) : args;
+  let changedDirectory = false;
+  let words: string[] = [];
+  for (const token of [...tokens, '&']) {
+    if (!/^[&|]+$/u.test(token)) {
+      words.push(token.replace(/^"(.*)"$/u, '$1'));
+      continue;
+    }
+    if (!words.length) continue;
+    const verb = executable(words[0]!);
+    const deletes = ['del', 'erase', 'rd', 'rmdir'].includes(verb);
+    if (deletes)
+      words = [
+        verb === 'rd' ? 'rmdir' : verb,
+        ...words.slice(1).filter((w) => !/^\/{1,2}[fpqs]$/iu.test(w)),
+      ];
+    const start = hazards.length;
+    if (!(deletes && words.length === 2 && words[1] === '/?')) collectHazards(hazards, words);
+    if (changedDirectory) for (const action of hazards.slice(start)) action.unbound = true;
+    if (['cd', 'chdir', 'pushd', 'popd'].includes(verb)) changedDirectory = true;
+    words = [];
+  }
+}
+
+// Only pass here-document text to the matching interpreter. A command
+// receiving a script filename treats the same bytes as input data instead.
+function stdinProgram(node: Node, cwd: string) {
+  const statement = node.parent;
+  if (statement?.type !== 'redirected_statement') return;
+  const body = statement.childForFieldName('body');
+  const fd = node.childForFieldName('descriptor')?.text;
+  if (body?.type !== 'command' || (fd !== undefined && fd !== '0')) return;
+  const words = invocation(body, true);
+  if (!words) return;
+  const command = unwrap(words, cwd);
+  const [name, ...args] = command.words;
+  const program = executable(name ?? '');
+  const source = node.namedChildren.find((n) => n?.type === 'heredoc_body')?.text;
+  if (!source) return;
+  if (['sh', 'bash', 'zsh', 'dash'].includes(program) && (!args.length || args[0] === '-s'))
+    return { program, source, cwd: command.cwd, flag: '-c', shell: true };
+  if (args.length && args[0] !== '-') return;
+  if (/^python(?:\d+(?:\.\d+)?)?$/u.test(program)) {
+    // Skip comments and string literals, including multiline replacement
+    // text in scripts that edit other scripts.
+    const code = source.replace(
+      /#[^\n]*|'''[\s\S]*?'''|"""[\s\S]*?"""|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"/gu,
+      ' ',
+    );
+    return { program, source: code, cwd: command.cwd, flag: '-c', shell: false };
+  }
+  if (program === 'node' || program === 'bun')
+    return { program, source, cwd: command.cwd, flag: '-e', shell: false };
+  return;
+}
+
 /** Keep possible literal directories; a failed or conditional cd can retain its caller's cwd. */
-function scanTree(root: Node, cwd: string, parser: Parser, depth: number): string | null {
-  const stack = [{ node: root, directories: new Set([cwd]) }];
+function scanTree(
+  root: Node,
+  cwd: string,
+  parser: Parser,
+  depth: number,
+  hazards: ShellAction[],
+  installedBash?: InstalledBashScan,
+): string | null {
+  // Git Bash can interpret rooted paths in either namespace. Keep the
+  // Windows cwd alongside the POSIX spelling, including across cd and env.
+  const origins = new Set([cwd]);
+  if (windowsDirectory(cwd))
+    origins.add(cwd.startsWith('//') ? posix.resolve(cwd) : '/' + cwd.replace(':', ''));
+  const initialCount = origins.size;
+  const stack = [{ node: root, directories: origins }];
   const isolated = new Set([
     'subshell',
     'command_substitution',
@@ -287,11 +382,62 @@ function scanTree(root: Node, cwd: string, parser: Parser, depth: number): strin
     const item = stack.pop()!;
     const { node } = item;
     const directories = isolated.has(node.type) ? new Set(item.directories) : item.directories;
+    if (node.type === 'heredoc_redirect') {
+      const stdin = stdinProgram(node, cwd);
+      if (stdin) {
+        const inner = [stdin.program, stdin.flag, stdin.source];
+        const start = hazards.length;
+        if (stdin.shell) {
+          const denial = scanDanger(inner, stdin.cwd, parser, depth, hazards, installedBash);
+          if (denial) return denial;
+        } else collectHazards(hazards, inner);
+        if (stdin.cwd !== cwd || directories.size > initialCount)
+          for (const action of hazards.slice(start)) action.unbound = true;
+      }
+    }
+    if (node.type === 'file_redirect' && node.lastNamedChild) {
+      // With an explicit file descriptor the first child is the number.
+      const operator = node.children.find((part) => part && !part.isNamed)?.text;
+      const target = literal(node.lastNamedChild);
+      // Native Bash can write beyond the workspace. Bind actual append targets
+      // too, but never treat a normal in-workspace append as truncation.
+      if (
+        installedBash &&
+        operator &&
+        ['>', '>|', '&>', '>>', '&>>'].includes(operator) &&
+        target !== '/dev/null'
+      ) {
+        if (!target || directories.size > initialCount)
+          hazards.push({ program: 'redirect', reason: 'data_loss', targets: [], unbound: true });
+        else if (operator.endsWith('>>'))
+          hazards.push({ program: 'append', reason: 'data_loss', targets: [target] });
+      }
+      if (target && operator && ['>', '>|', '&>', '<', '>>', '&>>'].includes(operator))
+        collectHazards(hazards, [
+          operator === '<' ? 'input' : operator.endsWith('>>') ? 'append' : 'redirect',
+          target,
+        ]);
+    }
     if (node.type === 'command') {
       const words = invocation(node, true);
       if (words) {
+        const { words: inner, cwd: effective } = unwrap(words, cwd);
+        const start = hazards.length;
+        if (
+          ['env', 'sudo', 'runas'].includes(executable(words[0]!)) &&
+          (!inner.length || executable(words[0]!) !== 'env')
+        )
+          collectHazards(hazards, words);
+        collectHazards(hazards, inner);
+        const unbound =
+          effective !== cwd ||
+          directories.size > initialCount ||
+          !directories.has(cwd) ||
+          words.includes(unknownArgument);
+        if (installedBash) windowsInvocation(inner, hazards, installedBash, unbound);
+        if (unbound) for (const action of hazards.slice(start)) action.unbound = true;
         for (const directory of directories) {
-          const reason = scanDanger(words, directory, parser, depth);
+          const reason = scanDanger(words, directory, parser, depth, hazards, installedBash);
           if (reason !== null) return reason;
         }
         // env/exec and external cd programs cannot change the parent Shell.
@@ -333,7 +479,9 @@ function scanDanger(
   words: readonly string[],
   cwd: string,
   parser: Parser,
-  depth = 0,
+  depth: number,
+  hazards: ShellAction[],
+  installedBash?: InstalledBashScan,
 ): string | null {
   const direct = dangerous(words, cwd);
   if (direct !== null || depth >= 8) return direct;
@@ -350,7 +498,7 @@ function scanDanger(
   const nested = parser.parse(args[2]);
   if (!nested) throw new AgentError('shell_parser_failed');
   try {
-    return scanTree(nested.rootNode, cwd, parser, depth + 1);
+    return scanTree(nested.rootNode, cwd, parser, depth + 1, hazards, installedBash);
   } finally {
     nested.delete();
   }
@@ -362,6 +510,7 @@ export async function createShellCommandPolicy(input: {
   shellExecutable: string;
   powerShell?: WindowsPowerShell;
   windowsRead?: { gitAvailable: boolean };
+  installedBash?: { powerShell?: WindowsPowerShell };
   signal?: AbortSignal;
 }): Promise<{
   assets: readonly { path: string; digest: string }[];
@@ -370,13 +519,18 @@ export async function createShellCommandPolicy(input: {
     signal?: AbortSignal,
     cwd?: string,
   ): Promise<{
+    /** File selection only. Never use grouped commands for read or prefix grants. */
+    groupedCommands?: readonly (readonly string[])[];
+    /** Parsed commands with redirections. Never used for read proofs or prefix grants. */
+    networkOperands?: readonly (readonly string[])[];
     plainCommands: readonly (readonly string[])[] | null;
     readOnlyCommands: readonly (readonly string[])[] | null;
     hardDenied: string | null;
+    hazards?: ShellAction[];
     powerShell?: PowerShellClassification;
     /** Literal operands and operators alone do not confer permission. */
     readExpression?: LiteralRead;
-    discardedSearch?: readonly string[];
+    discardedRead?: readonly string[];
     officeCli?: { readonly argv: readonly string[]; readonly configuredAlias: boolean };
   }>;
 }> {
@@ -395,6 +549,7 @@ export async function createShellCommandPolicy(input: {
           plainCommands: null,
           readOnlyCommands: null,
           hardDenied: powerShell.denial,
+          ...(powerShell.hazards ? { hazards: powerShell.hazards } : {}),
           powerShell,
           ...(powerShell.officeCli ? { officeCli: powerShell.officeCli } : {}),
         };
@@ -456,14 +611,23 @@ export async function createShellCommandPolicy(input: {
   type Syntax = Awaited<
     ReturnType<Awaited<ReturnType<typeof createShellCommandPolicy>>['classify']>
   >;
-  let last: { command: string; syntax: Syntax } | undefined;
+  const inspector = input.installedBash?.powerShell
+    ? createPowerShellCommandPolicy(
+        input.installedBash.powerShell,
+        input.cwd,
+        bundledRipgrepPath(),
+        input.windowsRead?.gitAvailable,
+      )
+    : undefined;
+  let last: { command: string; directory: string; syntax: Syntax } | undefined;
   return {
-    assets,
-    async classify(command, signal) {
+    assets: inspector ? [...assets, ...inspector.assets] : assets,
+    async classify(command, signal, directory = input.cwd) {
       signal?.throwIfAborted();
       // The runtime and grammar use the bytes bound during policy assembly.
       if (!supported) return { plainCommands: null, readOnlyCommands: null, hardDenied: null };
-      if (last?.command === command) return structuredClone(last.syntax);
+      if (last?.command === command && last.directory === directory)
+        return structuredClone(last.syntax);
       const parser = new Parser();
       try {
         parser.setLanguage(language);
@@ -476,10 +640,17 @@ export async function createShellCommandPolicy(input: {
           // later syntax error. Error recovery never proves argv, but known
           // literal critical operations still participate in hard denial.
           let plain = !tree.rootNode.hasError;
+          let grouped = false;
           while (stack.length) {
             const node = stack.pop()!;
             if (node.type === 'command') commands.push(node);
-            if (node.isNamed) {
+            if (
+              node.type === 'compound_statement' ||
+              node.type === 'subshell' ||
+              (!node.isNamed && ['{', '}', '(', ')'].includes(node.type))
+            )
+              grouped = true;
+            else if (node.isNamed) {
               if (!containers.has(node.type) && !wordKinds.has(node.type)) plain = false;
               if ((node.type === 'word' || node.type === 'number') && literal(node) === null)
                 plain = false;
@@ -488,16 +659,29 @@ export async function createShellCommandPolicy(input: {
           }
           commands.sort((left, right) => left.startIndex - right.startIndex);
           const exact = commands.map((node) => invocation(node, false));
-          const hardDenied = scanTree(tree.rootNode, cwd, parser, 0);
-          const expression = plain ? literalRead(tree.rootNode) : null;
+          const hazards: ShellAction[] = [];
+          const installedBash = input.installedBash
+            ? { powerShell: new Map<string, boolean>() }
+            : undefined;
+          let hardDenied = scanTree(tree.rootNode, cwd, parser, 0, hazards, installedBash);
+          // Inspect literal -Command input with the pinned PowerShell parser.
+          // Its read plans and grants cannot apply to the surrounding Bash.
+          if (!hardDenied && installedBash?.powerShell.size) {
+            if (!inspector) throw new AgentError('shell_parser_asset_unavailable');
+            for (const [source, unbound] of installedBash.powerShell) {
+              const nested = await inspector.assess(source, directory, signal);
+              if (nested.denial === 'shell_command_hard_denied') hardDenied = nested.denial;
+              for (const action of nested.hazards ?? [])
+                hazards.push(unbound ? { ...action, unbound: true } : action);
+            }
+          }
+          const expression = plain && !grouped ? literalRead(tree.rootNode) : null;
           // This one host-owned variable is only a candidate for the packaged
           // OfficeCLI proof. It is never a general literal or process grant.
           const sole = tree.rootNode.childCount === 1 ? tree.rootNode.firstChild : null;
-          // Recognize only a standalone Bash search with a literal null sink.
-          // Keep redirections out of the generic read-only command path.
-          const discardedSearch =
-            process.platform === 'win32' &&
-            input.windowsRead &&
+          // Only a single verified read may discard its stdout. The Windows
+          // query worker supports this form solely for the pinned search tool.
+          const discardedRead =
             !tree.rootNode.hasError &&
             sole?.type === 'redirected_statement' &&
             sole.childCount === 2 &&
@@ -505,7 +689,8 @@ export async function createShellCommandPolicy(input: {
             sole.lastChild?.type === 'file_redirect' &&
             /^1?>[ \t]*\/dev\/null$/u.test(sole.lastChild.text) &&
             commands.length === 1 &&
-            /^(rg|rg\.exe)$/u.test(exact[0]?.[0] ?? '')
+            (process.platform !== 'win32' ||
+              (input.windowsRead && /^(rg|rg\.exe)$/u.test(exact[0]?.[0] ?? '')))
               ? exact[0]
               : undefined;
           const officeCliConfiguredAlias =
@@ -519,20 +704,26 @@ export async function createShellCommandPolicy(input: {
             officeCliArgv && /(?:^|[\\/])officecli(?:[.]exe)?$/iu.test(officeCliArgv[0]!)
               ? { argv: officeCliArgv, configuredAlias: officeCliConfiguredAlias }
               : undefined;
+          const literals = plain && exact.every((words) => words !== null) ? exact : null;
           const syntax = {
-            plainCommands:
-              plain && exact.every((words) => words !== null)
-                ? (exact as readonly (readonly string[])[])
-                : null,
+            plainCommands: grouped ? null : literals,
+            ...(!tree.rootNode.hasError &&
+            (grouped || !literals) &&
+            exact.every((words) => words !== null)
+              ? { networkOperands: exact }
+              : {}),
+            ...(grouped && literals ? { groupedCommands: literals } : {}),
             // The legacy search-only path accepts a single command or && chain.
             readOnlyCommands:
               tree.rootNode.lastChild?.type === ';' ? null : readOnlyCommands(expression),
             hardDenied,
+            ...(hazards.length ? { hazards } : {}),
             ...(expression ? { readExpression: expression } : {}),
-            ...(discardedSearch ? { discardedSearch } : {}),
+            ...(discardedRead ? { discardedRead } : {}),
             ...(officeCli ? { officeCli } : {}),
           };
-          if (command.length <= 8192) last = { command, syntax: structuredClone(syntax) };
+          if (command.length <= 8192)
+            last = { command, directory, syntax: structuredClone(syntax) };
           return syntax;
         } finally {
           tree.delete();

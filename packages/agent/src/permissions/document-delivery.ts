@@ -8,6 +8,7 @@ import {
   verifyDocumentHelper,
   verifyDocumentNodeLauncher,
 } from '../tools/documents/document-runtime';
+import { isSessionOutputName } from '../tools/session-output-path';
 import type { ShellConfigurationOptions } from './shell';
 import { asset } from './shell-assets';
 import type { ShellRiskScope } from './shell-risk-facts';
@@ -184,6 +185,22 @@ export function documentDeliveryCommand(
   return `exec ${argv.map(quote).join(' ')}`;
 }
 
+// Only the literal POSIX operation documented by the bundled Office skills.
+// Never execute the caller's shell syntax on the direct publication path.
+export function officePublication(command: string) {
+  const match =
+    /^"\$KITE_DOCUMENTS_BUN" --no-install "\$KITE_DOCUMENTS_HELPER" publish --input '([^']+)' --out '([^']+)'$/u.exec(
+      command,
+    );
+  if (!match || match[0] !== command) return;
+  const [, source, target] = match;
+  if (!isSessionOutputName(source) || !isSessionOutputName(target)) return;
+  const suffix = /\.(docx|xlsx|pptx|pdf)$/iu;
+  const format = suffix.exec(source)?.[1]?.toLowerCase();
+  if (!format || format !== suffix.exec(target)?.[1]?.toLowerCase()) return;
+  return { source, target };
+}
+
 type BoundDelivery = ReturnType<typeof describeDocumentDelivery>;
 
 export async function createDocumentDelivery(
@@ -209,6 +226,36 @@ export async function createDocumentDelivery(
   const reviewed = new Map<string, BoundDelivery>();
   return {
     inspect,
+    publication(value: Request & { workdir?: string }) {
+      if (
+        !binding ||
+        options.platform !== 'darwin' ||
+        value.workdir !== undefined ||
+        value.gui ||
+        !defaultShellScope(value.executionScope)
+      )
+        return;
+      return officePublication(value.command);
+    },
+    async publish(names: NonNullable<ReturnType<typeof officePublication>>) {
+      if (!binding || !isDeepStrictEqual(await binding.bind(), binding.assets))
+        throw new AgentError('shell_asset_changed');
+      return (
+        'exec ' +
+        [
+          binding.runner,
+          '--no-install',
+          binding.helper,
+          'publish',
+          '--input',
+          names.source,
+          '--out',
+          names.target,
+        ]
+          .map(quote)
+          .join(' ')
+      );
+    },
     inspectForDispatch(value: Request, cwd: string, executionId: string) {
       const actual = inspect(value, cwd);
       const expected = reviewed.get(executionId);

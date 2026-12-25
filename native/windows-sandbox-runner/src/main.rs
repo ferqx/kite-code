@@ -1,3 +1,8 @@
+mod file_expression;
+mod guard_service;
+mod guard_setup;
+mod isolated_node;
+mod project_store;
 use base64::Engine;
 use kite_windows_runner::direct_workspace;
 use kite_windows_runner::job;
@@ -22,18 +27,47 @@ use windows::Win32::Foundation::{CloseHandle, ERROR_BROKEN_PIPE, HANDLE};
 use windows::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
 };
-use windows::Win32::System::SystemInformation::{GetSystemDirectoryW, OSVERSIONINFOW};
+use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
 
-const WINDOWS_10_22H2_BUILD: u32 = 19_045;
+use kite_windows_runner::baseline::require_windows_10_22h2_or_later;
 
-#[link(name = "ntdll")]
-extern "system" {
-    fn RtlGetVersion(version: *mut OSVERSIONINFOW) -> i32;
+// An unprivileged peer in the calling Job's offline AppContainer. The guest
+// can only send bytes to the already selected host proxy, never choose a
+// host socket or ask the SCM service to connect on its behalf.
+fn proxy_channel() -> std::io::Result<()> {
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
+    use std::os::windows::io::AsHandle;
+    let mut out = File::from(std::io::stdout().as_handle().try_clone_to_owned()?);
+    out.write_all(&listener.local_addr()?.port().to_le_bytes())?;
+    out.flush()?;
+    let input=File::from(std::io::stdin().as_handle().try_clone_to_owned()?);
+    kite_windows_runner::proxy_channel::serve_guest(listener,input,out)
 }
 
 fn main() {
     let arguments = std::env::args().skip(1).collect::<Vec<_>>();
-    let exit = if arguments
+    if let [mode, tree] = &arguments[..] {
+        if mode == "--file-expression" {
+            std::process::exit(file_expression::run(tree).unwrap_or(2));
+        }
+    }
+    if arguments == ["--proxy-channel"] {
+        std::process::exit(if proxy_channel().is_ok() { 0 } else { 1 })
+    }
+    if arguments.len() == 1 && arguments[0].starts_with("--guard-") {
+        std::process::exit(guard_setup::run(&arguments[0]))
+    }
+    let exit = if arguments == ["--appcontainer-node"] || arguments == ["--appcontainer-python"] {
+        match require_windows_10_22h2_or_later()
+            .and_then(|_| isolated_node::run(arguments[0] == "--appcontainer-python"))
+        {
+            Ok(()) => 0,
+            Err(reason) => {
+                eprintln!("kite-windows-runner: {reason}");
+                1
+            }
+        }
+    } else if arguments
         .first()
         .is_some_and(|argument| argument == "--setup-managed-network")
     {
@@ -307,31 +341,6 @@ fn validate_runtime(request: &InvocationRequest) -> Result<PinnedExecutable, (i3
         }
         _ => Err((2, "shell runtime request invalid".to_string())),
     }
-}
-
-/// RtlGetVersion is used instead of the manifest-sensitive GetVersionEx API,
-/// so Windows 10 and Windows 11 report their actual build to the fail-closed
-/// compatibility check.
-fn require_windows_10_22h2_or_later() -> Result<(), String> {
-    let mut version = OSVERSIONINFOW {
-        dwOSVersionInfoSize: std::mem::size_of::<OSVERSIONINFOW>() as u32,
-        ..Default::default()
-    };
-    let status = unsafe { RtlGetVersion(&mut version) };
-    if status < 0 {
-        return Err("windows_version_query_failed".to_string());
-    }
-    if !version_meets_windows_10_22h2_floor(version.dwMajorVersion, version.dwBuildNumber) {
-        return Err(format!(
-            "unsupported_windows_version: requires Windows 10 22H2 (10.0.{WINDOWS_10_22H2_BUILD}) or later, got {}.{}.{}",
-            version.dwMajorVersion, version.dwMinorVersion, version.dwBuildNumber
-        ));
-    }
-    Ok(())
-}
-
-fn version_meets_windows_10_22h2_floor(major: u32, build: u32) -> bool {
-    major >= 10 && build >= WINDOWS_10_22H2_BUILD
 }
 
 fn run_cleanup() -> i32 {
@@ -672,7 +681,8 @@ fn execute_restricted_token_invocation(
         ShellRuntime::Bash => build_bash_command_line(shell_path, &request.command_line),
         ShellRuntime::PowerShell => (build_powershell_command_line(shell_path), false),
     };
-    let child = if let Some(token) = token.as_ref() {
+    use kite_windows_runner::process::{Identity, Launch};
+    let identity = if let Some(token) = token.as_ref() {
         let expected_capabilities = if approved_filesystem {
             std::slice::from_ref(cleanup.approved_filesystem_guard().ok_or_else(|| {
                 "restricted_token_protected_guard_invalid: approved guard missing".to_string()
@@ -680,31 +690,18 @@ fn execute_restricted_token_invocation(
         } else {
             cleanup.capabilities()
         };
-        restricted_token::spawn_restricted_in_job(
-            token,
-            expected_capabilities,
-            job,
-            shell_path,
-            &command_line,
-            &request.cwd,
-            &env_block,
-            stdin_read,
-            stdout_write,
-            stderr_write,
-        )
+        Identity::Restricted(token, expected_capabilities)
     } else {
-        restricted_token::spawn_current_user_in_job(
-            job,
-            shell_path,
-            &command_line,
-            &request.cwd,
-            &env_block,
-            stdin_read,
-            stdout_write,
-            stderr_write,
-        )
+        Identity::ApprovedUser
+    };
+    let child = Launch {
+        image: shell_path,
+        command_line: &command_line,
+        cwd: &request.cwd,
+        environment: &env_block,
+        streams: [stdin_read, stdout_write, stderr_write],
     }
-    .map_err(|error| error.to_string())?;
+    .start(job, identity)?;
     timing.child_started_ms = Some(timing.started.elapsed().as_millis());
     drop(shell);
     runner_debug("restricted-token process launched");
@@ -1075,6 +1072,13 @@ struct CancelWatcher {
 
 impl CancelWatcher {
     fn spawn(cancel_event: HANDLE, invocation_id: String) -> Result<Self, String> {
+        Self::watch(cancel_event, invocation_id, None)
+    }
+    fn watch(
+        cancel_event: HANDLE,
+        invocation_id: String,
+        service: Option<std::sync::mpsc::SyncSender<Vec<u8>>>,
+    ) -> Result<Self, String> {
         let stop = Arc::new(AtomicBool::new(false));
         let thread_stop = Arc::clone(&stop);
         // windows::HANDLE is not Send. Transfer only its stable numeric value;
@@ -1117,7 +1121,7 @@ impl CancelWatcher {
                         return;
                     }
                     if available < 4 || header_read < 4 {
-                        std::thread::sleep(std::time::Duration::from_millis(10));
+                        std::thread::park_timeout(std::time::Duration::from_millis(10));
                         continue;
                     }
                     let length = u32::from_le_bytes(header);
@@ -1126,12 +1130,23 @@ impl CancelWatcher {
                         return;
                     }
                     if available < 4u32.saturating_add(length) {
-                        std::thread::sleep(std::time::Duration::from_millis(10));
+                        std::thread::park_timeout(std::time::Duration::from_millis(10));
                         continue;
                     }
                     let mut stdin = std::io::stdin().lock();
                     match decode_frame(&mut stdin) {
                         Ok(payload) => {
+                            if let Some(send) = &service {
+                                if !payload.is_empty()
+                                    && payload.len() <= 3072
+                                    && !payload.contains(&10)
+                                    && send.try_send(payload).is_ok()
+                                {
+                                    continue;
+                                }
+                                job::signal_cancel(cancel_event);
+                                return;
+                            }
                             let _ = decode_control_frame::<CancelPayload>(
                                 &payload,
                                 "cancel",
@@ -1156,10 +1171,12 @@ impl CancelWatcher {
 
     fn stop_and_join(mut self) -> Result<(), String> {
         self.stop.store(true, Ordering::Release);
-        let result = self
+        let handle = self
             .handle
             .take()
-            .expect("cancel watcher handle must exist")
+            .expect("cancel watcher handle must exist");
+        handle.thread().unpark();
+        let result = handle
             .join()
             .map_err(|_| "cancel watcher panicked".to_string());
         // Drop is the sole HANDLE close owner and runs only after this join.
@@ -1171,6 +1188,7 @@ impl Drop for CancelWatcher {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
         if let Some(handle) = self.handle.take() {
+            handle.thread().unpark();
             let _ = handle.join();
         }
         if let Some(cancel_event) = self.cancel_event.take() {
@@ -1374,14 +1392,6 @@ mod tests {
             FilesystemScope::FullAccess,
         ));
     }
-    #[test]
-    fn windows_10_api_floor_accepts_22h2_and_windows_11_builds() {
-        assert!(version_meets_windows_10_22h2_floor(10, 19_045));
-        assert!(version_meets_windows_10_22h2_floor(10, 26_200));
-        assert!(!version_meets_windows_10_22h2_floor(10, 19_044));
-        assert!(!version_meets_windows_10_22h2_floor(6, 9_999));
-    }
-
     #[test]
     fn network_authorized_environment_preserves_profile_paths_and_overlays_request_values() {
         let mut profile = std::collections::BTreeMap::new();

@@ -268,8 +268,8 @@ async function composerPermissionFixture(language = 'zh-CN') {
   const choosePermission = async (mode: NonNullable<ComposerProps['permission']>) => {
     await openMenu();
     const labels = language.startsWith('zh')
-      ? { full: '完全访问', auto: '自动审核', accept_edits: '工作区内修改' }
-      : { full: 'Full access', auto: 'Auto-review', accept_edits: 'Workspace edits' };
+      ? { full: '完全访问', auto: '自动执行', accept_edits: '工作区内修改' }
+      : { full: 'Full access', auto: 'Auto-execute', accept_edits: 'Workspace edits' };
     const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(
       (item) => item.querySelector('.permission-menu-copy > span')?.textContent === labels[mode],
     );
@@ -617,9 +617,9 @@ test('Composer holds permission choices until the pending switch has settled', a
   }
 });
 for (const [locale, triggerName, fullLabel, warning] of [
-  ['zh-TW', '權限：自動審核', '完整存取', '啟用完整存取？'],
-  ['ja-JP', '権限：自動審査', 'フルアクセス', 'フルアクセスを許可しますか？'],
-  ['ko-KR', '권한: 자동 검토', '전체 액세스', '전체 액세스를 허용할까요?'],
+  ['zh-TW', '權限：自動執行', '完整存取', '啟用完整存取？'],
+  ['ja-JP', '権限：自動実行', 'フルアクセス', 'フルアクセスを許可しますか？'],
+  ['ko-KR', '권한: 자동 실행', '전체 액세스', '전체 액세스를 허용할까요?'],
 ] as const) {
   test(`Composer displays the ${locale} permission and both warning risks without sending a decision`, async () => {
     const f = await composerPermissionFixture(locale);
@@ -642,3 +642,50 @@ for (const [locale, triggerName, fullLabel, warning] of [
     }
   });
 }
+
+test('Windows composer shows a dismissible offer above the input and leaves a manual menu action', async () => {
+  const f = await composerPermissionFixture();
+  let installs = 0,
+    closes = 0;
+  const sandboxGuard = {
+    show: true,
+    busy: false,
+    failed: false,
+    enable() {
+      installs++;
+    },
+    dismiss() {
+      closes++;
+    },
+  };
+  try {
+    await f.show({ permission: 'accept_edits', sandboxGuard });
+    expect(f.trigger().textContent).toContain('请求批准');
+    const button = [...f.host.querySelectorAll('button')].find(
+      (b) => b.textContent === '启用沙箱',
+    )!;
+    expect(
+      button.compareDocumentPosition(f.host.querySelector('form')!) &
+        f.dom.window.Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    await act(async () =>
+      f.host.querySelector<HTMLButtonElement>('[aria-label="关闭沙箱提示"]')!.click(),
+    );
+    expect(closes).toBe(1);
+    expect(installs).toBe(0);
+    await f.show({ permission: 'accept_edits', sandboxGuard: { ...sandboxGuard, show: false } });
+    expect(f.host.textContent).not.toContain('启用沙箱');
+    await f.openMenu();
+    const items = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
+    expect(items.some((i) => i.textContent?.includes('自动执行'))).toBe(false);
+    await act(async () => items.find((i) => i.textContent?.includes('启用沙箱'))!.click());
+    expect(installs).toBe(1);
+    expect(f.changes).toEqual([]);
+    await f.show({ permission: 'full', sandboxGuard: { ...sandboxGuard, show: false } });
+    expect(f.trigger().textContent).toContain('完全访问');
+    await f.show({ permission: 'auto' });
+    expect(f.trigger().textContent).toContain('自动执行');
+  } finally {
+    await f.close();
+  }
+});

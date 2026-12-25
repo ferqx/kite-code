@@ -160,7 +160,7 @@ async function fixture(
 test('terminal Shell wait ignores output notifications and still returns the original result', async () => {
   const releaseJob = Promise.withResolvers<void>();
   const f = await fixture(
-    [calls(['exec_command', { cmd: 'controlled command', wait_ms: 30000 }]), [finish]],
+    [calls(['exec_command', { cmd: 'controlled command' }]), [finish]],
     false,
     { job: releaseJob.promise, async beforeModel() {} },
   );
@@ -290,12 +290,7 @@ test('wrong reference does not alter or restart an existing original Job', async
   }
 });
 
-for (const input of [
-  { wait_ms: 0 },
-  { background: false, wait_ms: 0 },
-  { background: true, wait_ms: 0 },
-  { background: true },
-])
+for (const input of [{ background: true }])
   test(`numeric Shell handoff preserves the exact background intent through exit: ${JSON.stringify(input)}`, async () => {
     const reachedHandoff = Promise.withResolvers<void>();
     const releaseModel = Promise.withResolvers<void>();
@@ -361,12 +356,12 @@ for (const input of [
     }
   }, 20000);
 
-for (const waitMs of [undefined, 0])
-  test(`exec_command wait ${waitMs ?? 'default'} assigns two distinct session IDs`, async () => {
+for (const background of [false, true])
+  test(`exec_command background=${background} assigns two distinct session IDs`, async () => {
     const f = await fixture([
       calls(
-        ['exec_command', { cmd: 'same read', wait_ms: waitMs, description: 'First operation' }],
-        ['exec_command', { cmd: 'same read', wait_ms: waitMs, description: 'Second operation' }],
+        ['exec_command', { cmd: 'same read', background, description: 'First operation' }],
+        ['exec_command', { cmd: 'same read', background, description: 'Second operation' }],
         ['fixture.read', {}],
       ),
       calls(['poll_command', { session_id: 'original-shell' }]),

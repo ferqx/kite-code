@@ -1,0 +1,120 @@
+name: Windows Desktop Auto
+
+on:
+  workflow_dispatch:
+    inputs:
+      desktop:
+        description: Dedicated ephemeral Windows desktop
+        type: choice
+        required: true
+        options:
+          - win10
+          - win11
+
+permissions:
+  contents: read
+
+jobs:
+  desktop-auto:
+    if: github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (inputs.desktop == 'win10' || inputs.desktop == 'win11')
+    runs-on: [self-hosted, Windows, X64, kite-ephemeral, "${{ inputs.desktop }}"]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.4
+      - name: Verify actual desktop before installing the project
+        run: bun scripts/release/verify-windows-product.ts ${{ inputs.desktop }}
+      - if: runner.os == 'Windows'
+        name: Verify Windows version floor, AppContainer identity, descendants and cleanup
+        working-directory: native/windows-sandbox-runner
+        run: cargo test --locked
+      - run: bun install --frozen-lockfile
+      - if: runner.os == 'Windows'
+        name: Prepare installed Windows x64 Native compiler
+        run: bun run scripts/release/prepare-windows-native-ci.ts
+      - name: Build MCP runtime assets
+        run: bun packages/agent/src/mcp/build-assets.ts packages/agent/dist
+      - name: Prepare isolated JavaScript runtime
+        run: bun apps/service/src/trace-extensions/engine/build-assets.ts apps/service/dist
+      - name: Actual Files tools and relocated Node-API companion
+        env:
+          # Win32 file handles resolve 8.3 aliases to long paths. Use the runner's
+          # canonical scratch directory for the fixture subprocesses too.
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: >-
+          bun test --parallel=1 --max-concurrency=1 --timeout=30000
+          packages/agent/test/isolated/files/native-addon.test.ts
+          packages/agent/test/isolated/files/native-packaged.test.ts
+          packages/agent/test/isolated/files/native-path-lifetime.test.ts
+          packages/agent/test/isolated/files/windows.test.ts
+          packages/agent/test/isolated/files/external-file-reads.test.ts
+          packages/agent/test/isolated/files/tool-paths.test.ts
+          packages/agent/test/isolated/files/recovery-primitives.test.ts
+          packages/agent/test/isolated/file-checkpoints/capture.test.ts
+          packages/agent/test/isolated/storage/build.test.ts
+          apps/service/test/isolated/files-native-boundary.test.ts
+      - name: Build Shell runtime and platform tools
+        id: shell_assets
+        working-directory: packages/agent
+        run: bun src/jobs/build-assets.ts dist
+      - name: Native Auto sandbox and loopback lifecycle
+        run: >-
+          bun test --parallel=1 --max-concurrency=1 --timeout=90000
+          packages/agent/test/isolated/jobs/public-egress.test.ts
+          packages/agent/test/isolated/jobs/native-script.test.ts
+          packages/agent/test/isolated/jobs/static-preview.test.ts
+          packages/agent/test/isolated/permissions/text-sandbox.test.ts
+          apps/service/test/isolated/sandbox-javascript.test.ts
+      - name: Windows Auto Shell dispatch
+        if: runner.os == 'Windows' && !cancelled() && steps.shell_assets.outcome == 'success'
+        run: >-
+          bun test --parallel=1 --max-concurrency=1 --timeout=90000
+          apps/service/test/isolated/windows-shell-auto.test.ts
+      - name: Native Files resource ownership and failure semantics
+        if: ${{ !cancelled() }}
+        working-directory: packages/agent/native/files
+        run: cargo test --locked --lib
+      - name: Install isolated framework test inputs without lifecycle scripts
+        id: framework_inputs
+        if: ${{ !cancelled() && steps.shell_assets.outcome == 'success' }}
+        run: >-
+          npm install --prefix "${{ runner.temp }}/kite-node-project" --ignore-scripts
+          --no-package-lock --no-audit --no-fund vite@7.3.6 typescript@5.9.3 next@15.5.12 react@19.2.4 react-dom@19.2.4
+      - name: Install pinned pnpm project with private file copies
+        id: pnpm_inputs
+        if: ${{ !cancelled() && steps.framework_inputs.outcome == 'success' }}
+        run: |
+          bun -e "require('node:fs').mkdirSync(process.argv[1],{recursive:true})" "${{ runner.temp }}/kite-pnpm-install"
+          npm exec --yes --package=pnpm@10.28.2 -- pnpm --dir "${{ runner.temp }}/kite-pnpm-install" add --ignore-scripts --package-import-method=copy vite@7.3.6 typescript@5.9.3 next@15.5.12 react@19.2.4 react-dom@19.2.4 "@types/react@19.2.17" "@types/node@24.13.4"
+          bun tests/fixtures/unified-agent/stage-pnpm-project.ts "${{ runner.temp }}"
+      - name: Real project and framework isolation
+        if: ${{ !cancelled() && steps.framework_inputs.outcome == 'success' }}
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+          KITE_TEST_PNPM_PROJECT: ${{ runner.temp }}/kite-pnpm-project
+          KITE_TEST_NODE_PROJECT: ${{ runner.temp }}/kite-node-project
+        run: bun test packages/agent/test/isolated/jobs/node-project.test.ts
+      - name: Check browser state through real framework updates
+        if: ${{ !cancelled() && steps.pnpm_inputs.outcome == 'success' }}
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+          KITE_TEST_BROWSER_ROOT: ${{ runner.temp }}/kite-pnpm-project
+        run: bun test packages/agent/test/isolated/jobs/node-project.test.ts -t 'browser keeps'
+      - name: Prepare pinned optional Node VFS probe
+        id: vfs_runtime
+        if: ${{ !cancelled() && steps.shell_assets.outcome == 'success' }}
+        run: bun tests/fixtures/unified-agent/prepare-node-vfs.ts "${{ runner.temp }}"
+      - name: Verify disk ZIP and dynamic imports inside native isolation
+        if: ${{ !cancelled() && steps.vfs_runtime.outcome == 'success' }}
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+          KITE_TEST_PNPM_PROJECT: ${{ runner.temp }}/kite-pnpm-project
+        run: bun test packages/agent/test/isolated/jobs/dependency-archive.test.ts

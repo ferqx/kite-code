@@ -1,4 +1,3 @@
-import { expect } from 'bun:test';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -19,15 +18,6 @@ export const finish: Extract<ModelEvent, { type: 'finish' }> = {
   reason: 'stop',
   usage: { inputTokens: 1, outputTokens: 1 },
 };
-export async function eventually<T>(read: () => Promise<T | null>): Promise<T> {
-  const end = Date.now() + 5000;
-  while (Date.now() < end) {
-    const value = await read();
-    if (value !== null) return value;
-    await Bun.sleep(10);
-  }
-  throw new Error('Timed out waiting for actual check state');
-}
 export async function fixture(
   check: ModelAdapter,
   permissions?: Permissions,
@@ -128,59 +118,4 @@ export async function fixture(
       rmSync(root, { recursive: true, force: true });
     },
   };
-}
-
-export async function verifyTechnicalCheckFailure(
-  f: Awaited<ReturnType<typeof fixture>>,
-  checkerCode: string,
-) {
-  await f.runtime.waitForCommand('work');
-  const rows = await f.store.listExecutions('s');
-  const target = rows.find((entry) => entry.kind === 'tool')!;
-  const carrier = rows.find((entry) => entry.kind === 'model' && entry.runId === null)!;
-  const feedbackContent = (target.result as { content: string }).content;
-  expect(carrier).toMatchObject({
-    status: 'failed',
-    parentExecutionId: target.id,
-    result: { code: checkerCode },
-  });
-  expect(target).toMatchObject({
-    status: 'failed',
-    result: {
-      outcome: 'failed',
-      content: expect.stringContaining('No approval or rejection decision was made'),
-      details: {
-        code: 'authorization_check_unavailable',
-        dispatchCommitted: false,
-        adapterAttempted: false,
-        authorizationCheck: {
-          decision: 'unavailable',
-          executionId: carrier.id,
-          failureCode: checkerCode,
-        },
-      },
-    },
-  });
-  expect(
-    (
-      await f.runtime.listInteractions({
-        expectedStoreId: f.expectedStoreId,
-        sessionId: 's',
-      })
-    ).interactions,
-  ).toEqual([]);
-  expect(f.effects()).toBe(0);
-  expect(f.model.requests).toHaveLength(2);
-  const feedback = f.model.requests[1]!.messages.find(
-    (entry) => entry.role === 'tool' && entry.toolCallId === 'call',
-  )!;
-  expect(feedback.content).toContain(feedbackContent);
-  expect(feedback.content).toContain('This request was not executed and produced no effects');
-  expect(feedback.sourceIds).toEqual([target.id]);
-  expect(feedbackContent).not.toContain('Diagnostic code:');
-  expect(feedbackContent).not.toContain(checkerCode);
-  expect(feedbackContent).toContain('This operation was not executed');
-  expect(feedbackContent).not.toContain('Do not bypass');
-  expect(await f.runtime.getRun(target.runId!)).toMatchObject({ status: 'completed' });
-  return { target, carrier, feedbackContent };
 }

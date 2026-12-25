@@ -1,6 +1,7 @@
 import { Button as DesktopButton, useErrorFeedback } from '@kite-ai/ui/desktop';
 import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useSandboxGuard } from './desktop/use-sandbox-guard';
 import type {
   NativeSettingsRequestPort,
   NativeShellPreference,
@@ -33,6 +34,7 @@ export function NativeShellSettings({
   const [facts, setFacts] = useState<NativeShellSettingsFacts>();
   const [needsRead, setNeedsRead] = useState(false);
   const reportError = useErrorFeedback();
+  const guard = useSandboxGuard(bridge, generation, true);
   const read = useCallback(
     async (preference?: NativeShellPreference) => {
       const result = await bridge.request(
@@ -126,34 +128,50 @@ export function NativeShellSettings({
   }
   const selectedUnavailable = options?.find(({ value }) => value === facts?.preference)?.disabled;
   return (
-    <div className="settings-row" aria-busy={pending || (!facts && !needsRead) || undefined}>
-      <span>
-        <label htmlFor={id}>
-          <strong>{copy('shell')}</strong>
-        </label>
-        <small id={`${id}-hint`}>
-          {copy('shellHint')}
-          {selectedUnavailable && settingsCopy('selectedShellUnavailableChooseAnother')}
-        </small>
-        {!facts && needsRead && (
-          <small role="alert">{settingsCopy('cannotLoadTerminalSettingsReload')}</small>
+    <>
+      <div className="settings-row" aria-busy={pending || (!facts && !needsRead) || undefined}>
+        <span>
+          <label htmlFor={id}>
+            <strong>{copy('shell')}</strong>
+          </label>
+          <small id={`${id}-hint`}>
+            {copy('shellHint')}
+            {selectedUnavailable && settingsCopy('selectedShellUnavailableChooseAnother')}
+          </small>
+          {!facts && needsRead && (
+            <small role="alert">{settingsCopy('cannotLoadTerminalSettingsReload')}</small>
+          )}
+        </span>
+        {!facts && needsRead ? (
+          <DesktopButton type="button" variant="outline" onClick={refresh}>
+            {copy('reload')}
+          </DesktopButton>
+        ) : (
+          <NativeSettingsSelect
+            id={id}
+            aria-label={copy('shell')}
+            aria-describedby={`${id}-hint`}
+            disabled={!facts}
+            value={facts?.preference ?? 'loading'}
+            options={options ?? [{ value: 'loading', label: copy('loading') }]}
+            onValueChange={(value) => void save(value)}
+          />
         )}
-      </span>
-      {!facts && needsRead ? (
-        <DesktopButton type="button" variant="outline" onClick={refresh}>
-          {copy('reload')}
+      </div>
+      <div className="settings-row">
+        <span>
+          <strong>{settingsCopy('sandboxGuard')}</strong>
+          {guard?.failed && <small role="alert">{settingsCopy('sandboxGuardFailed')}</small>}
+        </span>
+        <DesktopButton
+          type="button"
+          variant="outline"
+          disabled={!guard || guard.busy}
+          onClick={guard?.enable}
+        >
+          {settingsCopy(!guard ? 'sandboxGuardEnabled' : 'sandboxGuardEnable')}
         </DesktopButton>
-      ) : (
-        <NativeSettingsSelect
-          id={id}
-          aria-label={copy('shell')}
-          aria-describedby={`${id}-hint`}
-          disabled={!facts}
-          value={facts?.preference ?? 'loading'}
-          options={options ?? [{ value: 'loading', label: copy('loading') }]}
-          onValueChange={(value) => void save(value)}
-        />
-      )}
-    </div>
+      </div>
+    </>
   );
 }

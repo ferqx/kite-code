@@ -86,7 +86,6 @@ test.skipIf(process.platform !== 'win32')(
         arguments: {
           cmd: `set -e; printf ready > ${id}.ready; until test -f ${id}.release; do sleep 0.05; done; printf '${id}'`,
           background: true,
-          wait_ms: 0,
         },
       }));
     const parentMarkers = ['root-one', 'root-two', 'root-three', 'root-four', 'root-five'];

@@ -52,7 +52,7 @@ Shell 当前模型入口以整数 `session_id` 续读或停止，对应原受管
 
 `snakeCase:true` 只转换 JSON Schema 明确声明的 `properties`，并同步该节点的 `required`；组合分支按本次实际实参选择，仅保留激活且存在的字段规则。`parameterNames` 使用内部字段点路径指定公开 key，例如 `offset → start_line`、`limit → max_lines`，数组元素配置路径用 `*`，实际调用记录具体元素索引，避免改变 opaque 兄弟元素。记录的路径是输入字段位置，不是对象内容的搜索替换。
 
-`omitParameters` 按内部顶层字段名收窄公开入口，`requiredParameters` 将已声明且未移除的顶层字段设为公开必填，不能添加不存在的字段。它们只约束本次模型 schema，合法输入最终仍转回原定义校验；当前六个协作工具使用各自的闭合 schema。
+新调用按实际发布的参数结构解码。`omitParameters` 按内部顶层字段名收窄公开入口，`requiredParameters` 将已声明且未移除的顶层字段设为公开必填，不能添加不存在的字段。它们只约束本次模型 schema，合法输入最终仍转回原定义校验；当前六个协作工具使用各自的闭合 schema。
 
 没有声明属性的任意 JSON 保持原样，包括 Task 的 `input`、prompt 的 `arguments`、远端 MCP schema 和 schema/default 等数据。模型投影不递归猜测业务 key，也不修改 JSON Schema 关键字。需要字段改名的 schema 若包含无法支持的 `$ref`，明确拒绝，不能只改表面或偷偷放宽校验。
 
@@ -72,7 +72,7 @@ Shell 当前模型入口以整数 `session_id` 续读或停止，对应原受管
 | --- | --- | --- |
 | `files.read` | `read_file` | `path,offset?,limit?`。UTF-8 源码和工程文本按行读取，起始行从 1 开始。文档和表格走受管 Shell |
 | `files.write/edit` | `write_file`、`edit_file` | `path,content` 或 `path,old_string,new_string,replace_all?`。宿主从本次封存请求选用准确同路径基线 |
-| `shell.execute/read/stop` | `exec_command`、`poll_command`、`terminate_session` | 启动使用 `cmd,workdir?,background?,wait_ms?,max_output_tokens?,description?,filesystem?,network?`。启用图形能力的 macOS 桌面宿主用 `gui` 接收供审批展示的应用名称（如 `gui:Electron`），原 `cmd` 每次按当前权限模式单独审核或审批。续读和停止用整数 `session_id`，续读可指定 `wait_ms` 和输出上限 |
+| `shell.execute/read/stop` | `exec_command`、`poll_command`、`terminate_session` | 启动使用 `cmd,workdir?,background?,description?`。旧 `gui` 输入在派发前拒绝。续读和停止用整数 `session_id`，续读默认等到结束或受管服务就绪，可指定 `wait_ms` 限时查看及设置输出上限 |
 | 普通问题、网页 | `ask_user`、`web_fetch` | 问题保留闭合 `{questions}`；网页使用 `max_chars/timeout_ms` |
 | `task.spawn/follow_up/message/interrupt` | `spawn_agent`、`follow_up_agent`、`send_agent_message`、`interrupt_agent` | `spawn_agent(task_name,message,agent_type?)`。后续用 `target` 指定协作者，发消息和续派使用 `message`。子 Agent 发信省略 `target` 时由运行时核验并投递给直接父级，兼容显式 `parent` |
 | `task.events` | `wait_agent` | 仅在原目录开放的父轮使用。`{}` 等待该轮原派发，`{dispatch_ids}` 等待指定派发，`{timeout_ms}` 有限观察父邮箱 |
@@ -111,3 +111,5 @@ Files 的目录与检索 API 仍服务客户端文件候选等内部读取，不
 Skill Workflow 的六个工具和专用外部文件三个工具已移除定义及宿主装配；旧名称没有 alias。`read_file` 的外部读取由 [external-file-reads](tools/external-file-reads.ts) 在同一定义下核准确授权与原生身份，不做外部项目指令发现；普通外部修改由[外部文件适配器](tools/full-access-files.ts)复用 `write_file/edit_file`，在请求批准、Auto 和 Full 三种模式下分别取得准确人工批准、自动审核或有效直接授权；适配器的历史名称不代表 Full-only 限制。Files 不接受 Shell 的权限申请字段，读取基线也不授予后续修改权。
 
 模型元数据可用 `model.inputSchema` 声明内部字段到当前模型的闭合输入形态。表面先核公开输入，Core 仍核准确 Tool 的内部输入。文件写入和技能去重从本次封存 Model 请求中验证真实原回执，原权限、尝试与恢复归各执行 owner。
+
+Shell 新调用只接受公开参数。历史消息按原调用封存的字段映射还原，读取历史不经过新调用解码器。

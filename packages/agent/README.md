@@ -1,5 +1,11 @@
 # 通用 Agent
 
+[危险 Shell 的按需审核](src/permissions/README.md)由实际 Job 准入和 SQLite 派发复核。受信任 Auto 下，macOS 沙箱失败后的[单次恢复](src/execution-runtime/policy.ts)独立核对权限与重复执行的影响。旧通用审批模型保持退役。资源边界见 [Jobs](src/jobs/README.md)。
+
+[Execution Runtime](src/execution-runtime/README.md)统一装配执行计划与后端，协调启动、观察、取消、端口和单次恢复。原 Job 继续持有持久身份，内核不引入宿主 I/O。
+
+普通 Shell 和其他工具不发起模型审批。宿主按[权限策略](src/permissions/README.md)决定允许、询问或拒绝，实际进程由[Job](src/jobs/README.md)约束。[Store](src/storage/README.md)在派发事务中拒绝旧审批依据。
+
 ## 从一次请求定位实现
 
 | 关心的问题 | 从这里开始 |
@@ -192,7 +198,7 @@ Windows 桌面 [Shell 偏好和会话绑定](src/storage/sqlite/desktop-shell.ts
 
 MCP强制重连的建立失败收尾由[MCP leaf](src/mcp/README.md#强制重连持久发布与原事实)沿原operation有界等待真实Job终态，再核完整停止证明。运行中新holder的发布失败继续隔离；超时或迟到结算不追改原unknown，通用Execution与Query合同保持。
 
-所有实际审批模型调用统一使用[有界重试](src/execution/authorization-retry.ts)，包含 Shell、Files 与 MCP，不改变业务模型或标题模型的重试策略。专用审核模型不可用时由封存的会话模型接替，同一会话后续直接使用各轮会话主模型审核，同模型仅明确超时／断连可重试，总计至多两次；单次上限由 `autoApproval.timeoutMs` 配置，默认30秒，含准备、排队与 Provider 的检查总预算为其两倍。取消、明确拒绝、人工决定、非法输出及未分类异常不重试。各次独立缓冲，只解释完整成功输出，`reviewAttempts` 保留脱敏类别和可得 usage。耗尽或其他技术失败均未派发结束，不产生 `timeout_continue`，也不重放原工具或冷检查。任务、参数、材料、当前策略和原批准证明仍须复核；准确父 Tool→自身 Job 的复用和独立人工上限保持。完整身份、期限及事务边界归[权限 owner](src/permissions/README.md#有界审批模型重试)。
+新执行由[权限策略](src/permissions/README.md)和[派发前复核](src/execution/interactions.ts)决定。旧策略的 check 不能取得执行权，原审核记录只供追溯。模型重试不再参与授权。
 
 自动审批定位嵌套扩展 Action 时，原始调用和准备后的参数分别由独立摘要绑定。Runtime 只沿经校验的原父 Tool 查找行为清单，并核对 Store、Session、原命令与派发回执；父子关系或任一摘要不符时仍拒绝。这个关联不替代 Action 本身的审批，也不允许借用其他 Run 的授权。
 
@@ -513,3 +519,5 @@ Store 的锁与事务见[存储 owner](src/storage/README.md)。[Runtime 实测]
 输入继续使用原合法input import；[宿主工作副本](src/tools/input-working-files.ts)在命令提交前复制到工作区，Store登记映射并在原输入绑定事务标记bound。模型只看到该工作路径；同command/import重入复用原记录，不覆盖已绑定副本，历史Blob始终只读。此端口由宿主注入，Runtime不导入native文件实现。[安全回归](test/isolated/tools/input-working-files.test.ts)验证路径/链接、Unicode名称、partial/hash失败与绑定后保留编辑。
 
 分支继续执行时，Runtime 通过当前选择内的消息副本逐层核对来源，沿原绑定读取附件元数据。源会话删除后，已有分支仍可使用尚保留的所选来源。新读取经分支自己的权限和实际文件核验；原会话的工作副本准备记录及审批均由原会话持有。[分支继续与恢复回归](../../apps/service/test/isolated/file-checkpoint-fork.test.ts)
+
+Shell Job 授权与启动共用由 Core 从命令记录绑定的 rootWorkCommandId。它仅用于关联当前任务的受管地址，不从模型参数恢复。参见[权限实现](src/permissions/README.md)。

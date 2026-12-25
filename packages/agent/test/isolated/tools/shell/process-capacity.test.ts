@@ -40,7 +40,7 @@ function shellCalls(
 ): [string, Record<string, string | number | boolean>][] {
   return Array.from({ length: count }, (_, index) => [
     'exec_command',
-    { cmd: `${agent}-${index + 1}`, background: true, wait_ms: 0 },
+    { cmd: `${agent}-${index + 1}`, background: true },
   ]);
 }
 
@@ -319,7 +319,6 @@ test.skipIf(process.platform !== 'darwin')(
       {
         cmd: `printf ready > ${marker}; i=0; while [ ! -e release ]; do i=$((i+1)); [ "$i" -lt 400 ] || exit 9; /bin/sleep 0.1; done; printf done`,
         background: true,
-        wait_ms: 0,
       },
     ]);
     const runtime = createRuntime({

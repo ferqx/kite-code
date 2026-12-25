@@ -75,7 +75,7 @@ function schemaProjection(schema: JsonSchema, model: NonNullable<ToolDefinition[
     }
     if (Array.isArray(value.required))
       result.required = value.required
-        .filter((key) => path.length || !model.omitParameters?.includes(String(key)))
+        .filter((key) => predicate || path.length || !model.omitParameters?.includes(String(key)))
         .map((key) => (typeof key === 'string' ? publicName(path, key) : key));
     for (const key of ['allOf', 'anyOf', 'oneOf'] as const) {
       if (!Array.isArray(value[key])) continue;

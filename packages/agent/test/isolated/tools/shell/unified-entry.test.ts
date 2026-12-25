@@ -9,15 +9,10 @@ import {
   type ModelEvent,
   type ModelRequest,
 } from '@kite-ai/ai';
+import { historicalShellTool } from '../../../../../../tests/fixtures/historical-shell-tool';
 import { createRuntime } from '../../../../src';
 import { createArtifactStore } from '../../../../src/artifacts';
-import type {
-  JobDefinition,
-  JobEvent,
-  Json,
-  OperationRef,
-  ToolContext,
-} from '../../../../src/extensions';
+import type { JobDefinition, JobEvent, Json, ToolContext } from '../../../../src/extensions';
 import { createModelToolSurface } from '../../../../src/model-tools';
 import type { AgentRuntime } from '../../../../src/runtime/core';
 import {
@@ -58,8 +53,12 @@ function shellReceipt(request: ModelRequest) {
   const message = request.messages.filter((m) => m.role === 'tool').at(-1)!;
   return JSON.parse(message.content) as { session_id: number; output: string; has_more: boolean };
 }
-async function until<T>(read: () => Promise<T>, matches: (value: T) => boolean): Promise<T> {
-  const deadline = Date.now() + 5000;
+async function until<T>(
+  read: () => Promise<T>,
+  matches: (value: T) => boolean,
+  timeoutMs = 5000,
+): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
   for (;;) {
     const value = await read();
     if (matches(value)) return value;
@@ -77,6 +76,7 @@ async function fixture(
   contextWindowTokens?: number,
   terminal?: { details: Json; outcome: 'succeeded' | 'failed'; confinement?: Json },
   observePoll?: (executionReads: readonly string[]) => void,
+  historicalBudget = false,
 ) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-shell-unified-')));
   const store = await openSqliteStore({ dataRoot: join(root, 'data'), profile: 'test' });
@@ -161,6 +161,7 @@ async function fixture(
   const extension = {
     ...registered,
     tools: registered.tools!.map((tool) => {
+      if (historicalBudget && tool.id === 'shell.execute') return historicalShellTool(tool);
       if (reenter && tool.id === 'shell.execute')
         return {
           ...tool,
@@ -223,12 +224,15 @@ async function fixture(
         }),
     permissions: {
       async authorize(request) {
-        if (approveJob && request.kind === 'job')
+        if (approveJob && request.kind === 'job') {
+          // Exercise approval arriving after the launch observer subscribes.
+          await Bun.sleep(80);
           return {
             allowed: false,
             revision: 'fixture-job-approval',
             approval: { request: { reason: 'fixture' } },
           };
+        }
         return { allowed: true, revision: 'fixture-allow' };
       },
     },
@@ -346,55 +350,56 @@ async function pendingJobApproval(f: Awaited<ReturnType<typeof fixture>>) {
   };
 }
 
-for (const answer of ['approve', 'deny', 'cancel'] as const)
-  test(`a pending Shell Job approval does not consume exec_command wait_ms before ${answer}`, async () => {
-    const f = await fixture([
-      calls(['exec_command', { cmd: 'printf original', wait_ms: 350 }]),
-      [finish],
-    ]);
-    f.requireJobApproval();
-    try {
-      const work = f.run();
-      void work.catch(() => {});
-      const card = await pendingJobApproval(f);
-      await Bun.sleep(650);
-      const rows = await f.store.listExecutions('s');
-      const parent = rows.find((row) => row.definitionId === 'shell.execute')!;
-      expect(rows.find((row) => row.id === card.executionId)?.status).toBe('planned');
-      expect(f.started).toEqual([]);
-      expect(parent.result).toBeNull();
-      expect(f.model.requests).toHaveLength(1);
-      if (answer === 'cancel') {
-        await f.runtime.cancelRun({
-          expectedStoreId: f.expectedStoreId,
-          subjectId: 'owner',
-          sessionId: 's',
-          commandId: 'cancel',
-          runId: parent.runId!,
-        });
-      } else {
-        await card.answer(answer);
+for (const background of [false, true])
+  for (const answer of ['approve', 'deny', 'cancel'] as const)
+    test(`a pending Shell Job approval does not consume the ${background ? 'background' : 'foreground'} launch wait before ${answer}`, async () => {
+      const f = await fixture([
+        calls(['exec_command', { cmd: 'printf original', background }]),
+        [finish],
+      ]);
+      f.requireJobApproval();
+      try {
+        const work = f.run();
+        void work.catch(() => {});
+        const card = await pendingJobApproval(f);
+        await Bun.sleep(650);
+        const rows = await f.store.listExecutions('s');
+        const parent = rows.find((row) => row.definitionId === 'shell.execute')!;
+        expect(rows.find((row) => row.id === card.executionId)?.status).toBe('planned');
+        expect(f.started).toEqual([]);
+        expect(parent.result).toBeNull();
+        expect(f.model.requests).toHaveLength(1);
+        if (answer === 'cancel') {
+          await f.runtime.cancelRun({
+            expectedStoreId: f.expectedStoreId,
+            subjectId: 'owner',
+            sessionId: 's',
+            commandId: 'cancel',
+            runId: parent.runId!,
+          });
+        } else {
+          await card.answer(answer);
+        }
+        await work;
+        expect(f.started).toEqual(answer === 'approve' ? [card.executionId] : []);
+        if (answer !== 'cancel') {
+          expect((await f.store.getExecution(parent.id))?.result).toMatchObject({
+            details: { terminal: true, status: answer === 'approve' ? 'succeeded' : 'failed' },
+          });
+          expect(f.model.requests).toHaveLength(2);
+        }
+      } finally {
+        await f.close();
       }
-      await work;
-      expect(f.started).toEqual(answer === 'approve' ? [card.executionId] : []);
-      if (answer !== 'cancel') {
-        expect((await f.store.getExecution(parent.id))?.result).toMatchObject({
-          details: { terminal: true, status: answer === 'approve' ? 'succeeded' : 'failed' },
-        });
-        expect(f.model.requests).toHaveLength(2);
-      }
-    } finally {
-      await f.close();
-    }
-  }, 15000);
+    }, 15000);
 
-test('a short approval and a short command each fit wait_ms even when their sum exceeds it', async () => {
+test('a short approval and a short command each fit the background observation window even when their sum exceeds it', async () => {
   async function* output(): AsyncIterable<JobEvent> {
     await Bun.sleep(600);
     yield { type: 'output', stream: 'stdout', content: 'after approval' };
   }
   const f = await fixture(
-    [calls(['exec_command', { cmd: 'printf original', wait_ms: 1000 }]), [finish]],
+    [calls(['exec_command', { cmd: 'printf original', background: true }]), [finish]],
     false,
     false,
     output(),
@@ -424,7 +429,7 @@ test('an authorized fifth Shell Job starts while the four earlier background job
   const f = await fixture(
     [
       ...Array.from({ length: 5 }, (_, i) =>
-        calls(['exec_command', { cmd: `hold ${i}`, background: true, wait_ms: i === 4 ? 200 : 0 }]),
+        calls(['exec_command', { cmd: `hold ${i}`, background: true }]),
       ),
       [finish],
     ],
@@ -437,6 +442,7 @@ test('an authorized fifth Shell Job starts while the four earlier background job
       async () =>
         (await f.store.listExecutions('s')).filter((row) => row.definitionId === 'shell.execute'),
       (rows) => rows.length === 5 && rows.every((row) => row.status === 'succeeded'),
+      10000, // Five sequential background launches can each observe for one second.
     );
     expect(f.started).toHaveLength(5);
     expect(tools[4]?.result).toMatchObject({ details: { status: 'running', terminal: false } });
@@ -491,7 +497,7 @@ test('poll_command resumes the most recent sealed output cursor without reading 
   }
 }, 15000);
 
-test('poll_command wakes on persisted output before a live Job ends and advances only its delivered cursor', async () => {
+test('poll_command batches ordinary output until its deadline and drains reported backlog immediately', async () => {
   const firstOutput = Promise.withResolvers<void>();
   const laterOutput = Promise.withResolvers<void>();
   async function* output(): AsyncIterable<JobEvent> {
@@ -502,10 +508,10 @@ test('poll_command wakes on persisted output before a live Job ends and advances
   }
   const f = await fixture(
     [
-      calls(['exec_command', { cmd: 'serve workspace', background: true, wait_ms: 0 }]),
-      calls(['poll_command', { session_id: 1, wait_ms: 30000 }]),
+      calls(['exec_command', { cmd: 'serve workspace', background: true }]),
+      calls(['poll_command', { session_id: 1, wait_ms: 600 }]),
       calls(['poll_command', { session_id: 1, wait_ms: 100 }]),
-      calls(['poll_command', { session_id: 1, wait_ms: 30000, max_output_tokens: 1 }]),
+      calls(['poll_command', { session_id: 1, wait_ms: 400, max_output_tokens: 1 }]),
       calls(['poll_command', { session_id: 1, wait_ms: 30000 }]),
       calls(['terminate_session', { session_id: 1 }]),
       calls(['poll_command', { session_id: 1, wait_ms: 30000 }]),
@@ -529,6 +535,7 @@ test('poll_command wakes on persisted output before a live Job ends and advances
       async () => (await f.store.listExecutions('s')).find(({ kind }) => kind === 'job'),
       (job) => job?.status === 'running',
     );
+    const start = Date.now();
     firstOutput.resolve();
     await until(
       () => f.store.listExecutionOutput({ executionId: running!.id }),
@@ -544,6 +551,7 @@ test('poll_command wakes on persisted output before a live Job ends and advances
         outputPosition: { afterSeq: '1', offset: 0 },
       },
     });
+    expect(Date.now() - start).toBeGreaterThanOrEqual(350);
     const quiet = await feedback(1);
     expect(quiet.result).toMatchObject({
       details: {
@@ -634,7 +642,8 @@ test('confirmed Windows Shell cleanup presents the actual scope and recovery wit
         output: 'original durable output\n',
       });
       expect(presented.guidance).toContain('filesystem:"workspace_write" and network:"none"');
-      expect(presented.guidance.includes('filesystem:"full_access"')).toBe(cleanupConfirmed);
+      expect(presented.guidance.includes('kite get')).toBe(cleanupConfirmed);
+      expect(presented.guidance).not.toContain('Request filesystem:');
       if (cleanupConfirmed) {
         expect(presented.guidance).toContain('if the diagnostics confirm');
         expect(presented.guidance).toContain('including localhost');
@@ -714,17 +723,17 @@ test('the current Shell model surface has three tools and rejects hidden legacy 
       'terminate_session',
     ]);
     expect(surface.tools[0]!.description).toContain(
-      'Use background:true only for a long-running task or a persistent process.',
+      'Use background:true for a service or independent parallel work',
     );
-    expect(surface.tools[0]!.description).toContain('wait_ms milliseconds (default 10000)');
+    expect(surface.tools[0]!.description).toContain('wait for completion for up to 120 seconds');
     expect(surface.tools[1]!.description).toContain(
-      'Return when output is available, the command settles, or wait_ms milliseconds elapse (default 1000)',
+      'Pass only session_id when waiting for a result',
     );
     expect(surface.tools[0]!.inputSchema.properties).toMatchObject({
       background: {
         type: 'boolean',
         default: false,
-        description: expect.stringContaining('a large build or full test suite'),
+        description: expect.stringContaining('independent work'),
       },
     });
     const lifecycle = 'Kite stops remaining child processes when the command exits';
@@ -734,19 +743,34 @@ test('the current Shell model surface has three tools and rejects hidden legacy 
     expect(surface.tools[0]!.description).not.toContain(fileSafety);
     expect(surface.tools[0]!.description).not.toContain(hiddenHelper);
     const windows = createShellExtension({ job: f.job, permissionsSchema, windows: true });
+    for (const platform of [windows, createShellExtension({ job: f.job, permissionsSchema })]) {
+      const definitions = platform.tools!;
+      const exposed = createModelToolSurface(
+        {
+          modelId: 'fixed',
+          requestId: 'platform',
+          messages: [],
+          tools: definitions.map((tool) => ({
+            id: tool.id,
+            definitionVersion: tool.version,
+            description: tool.description,
+            inputSchema: tool.inputSchema,
+          })),
+        },
+        new Map(definitions.map((tool) => [tool.id, tool])),
+      );
+      expect(exposed.tools.map((t) => t.inputSchema)).toEqual(
+        surface.tools.map((t) => t.inputSchema),
+      );
+    }
     for (const tool of windows.tools!.filter(({ id }) => id === 'shell.execute')) {
       expect(tool.description).not.toMatch(/Shell:|user locale|rg --files|ripgrep.*version/i);
       expect(tool.inputSchema.properties).toMatchObject({
         command: { type: 'string', minLength: 1, maxLength: 262144 },
-        filesystem: {
-          description: expect.stringContaining(
-            'Loading a skill does not grant broader access. On Windows, request full_access for a required native helper when its startup or bidirectional local named pipe needs that scope, even for a workspace file.',
-          ),
-        },
-        network: {
-          description: expect.stringContaining(
-            'Set "none" for local file work and local named-pipe IPC, including when requesting full_access.',
-          ),
+        access: {
+          properties: {
+            network: { enum: ['local', 'public', 'internet', 'preview', 'localhost'] },
+          },
         },
       });
     }
@@ -774,13 +798,8 @@ test('the current Shell model surface has three tools and rejects hidden legacy 
     expect(nativeGitBash.description).toContain(lifecycle);
     expect(nativeGitBash.description).not.toContain('Bidirectional local named pipes');
     expect(nativeGitBash.inputSchema.properties).toMatchObject({
-      filesystem: {
-        description:
-          'Use "workspace_write" for local workspace commands. Eligible Auto calls with network "none" enforce this write scope. The installed Git Bash uses ordinary user file access when that scope is authorized.',
-      },
-      network: {
-        description:
-          'Use "none" for local workspace work. Restricted execution uses offline environment hints. Installed Git Bash uses normal user network access when that scope is authorized.',
+      access: {
+        properties: { network: { enum: ['local', 'public', 'internet', 'preview', 'localhost'] } },
       },
     });
     expect(surface.request.messages[0]!.toolCalls).toEqual([
@@ -806,16 +825,7 @@ test('the current Shell model surface has three tools and rejects hidden legacy 
       },
     ]);
     expect(Object.keys(surface.tools[0]!.inputSchema.properties!).sort()).toEqual(
-      [
-        'cmd',
-        'background',
-        'description',
-        'wait_ms',
-        'filesystem',
-        'network',
-        'workdir',
-        'max_output_tokens',
-      ].sort(),
+      ['cmd', 'background', 'description', 'workdir'].sort(),
     );
     const decode = (input: Record<string, unknown>) =>
       surface.decode({
@@ -823,21 +833,17 @@ test('the current Shell model surface has three tools and rejects hidden legacy 
         name: 'exec_command',
         arguments: JSON.stringify({ cmd: 'read', ...input }),
       });
-    const valid = decode({ wait_ms: 30000, network: 'internet' });
-    expect(valid.model?.error).toBeUndefined();
-    expect(JSON.parse(valid.arguments)).toEqual({
-      command: 'read',
-      yield_time_ms: 30000,
-      network: 'internet',
-    });
-    const service = decode({ background: true, wait_ms: 0 });
+    expect(decode({ gui: 'Terminal' }).model?.error).toBe('invalid_tool_arguments');
+    const service = decode({ background: true });
     expect(service.model?.error).toBeUndefined();
-    expect(JSON.parse(service.arguments)).toEqual({
-      command: 'read',
-      background: true,
-      yield_time_ms: 0,
-    });
+    expect(JSON.parse(service.arguments)).toEqual({ command: 'read', background: true });
     for (const input of [
+      { access: { network: 'public' } },
+      { access: { service: 'dev' } },
+      { filesystem: 'workspace_write' },
+      { network: 'internet' },
+      { wait_ms: 0 },
+      { max_output_tokens: 100 },
       { permissions: { filesystem: 'workspace_write', network: 'none' } },
       { key: 'not-a-model-parameter' },
       { cancellation: 'detached' },
@@ -956,19 +962,10 @@ test('default foreground execution waits for one original Job and preserves its 
     expect(shell.inputSchema.properties).toMatchObject({
       cmd: { description: 'Required shell command.', minLength: 1 },
       background: {
-        description: expect.stringContaining('a long-running task'),
-      },
-      wait_ms: { maximum: 30000 },
-      filesystem: {
-        description:
-          'Local commands, including skill discovery, validation, and delivery, normally use "workspace_write". Request "full_access" only when an authorized operation needs access outside that scope. Loading a skill does not grant broader access.',
-      },
-      network: {
-        description: expect.stringContaining(
-          'including localhost, 127.0.0.1, ::1, LAN and the Internet',
-        ),
+        description: expect.stringContaining('independent work'),
       },
     });
+    expect(shell.inputSchema.properties).not.toHaveProperty('network');
     const jobs = view.executions.filter((execution) => execution.kind === 'job');
     expect(jobs).toHaveLength(1);
     expect(jobs[0]!.status).toBe('succeeded');
@@ -1053,10 +1050,10 @@ test('foreground and original Shell read preserve interleaved output bytes acros
     expect(readFileSync(join(f.root, 'effects'), 'utf8')).toBe(`${job.id}\n`);
     const first = shellReceipt(f.model.requests[1]!);
     const next = shellReceipt(f.model.requests[2]!);
-    expect(first.output).toBe(expectedPage);
-    expect(first.output + next.output).toBe(expectedOutput);
+    expect(first.output).toBe(expectedOutput);
+    expect(next.output).toBe('');
     for (const [name, receipt, hasMore] of [
-      ['shell.execute', first, true],
+      ['shell.execute', first, false],
       ['shell.read', next, false],
     ] as const) {
       const stored = view.executions.find((entry) => entry.definitionId === name)!.result!;
@@ -1070,8 +1067,33 @@ test('foreground and original Shell read preserve interleaved output bytes acros
         outcome: 'succeeded',
         details: { ref: { executionId: job.id }, output: receipt.output, has_more: hasMore },
       });
-      expect(JSON.parse((stored as { content: string }).content)).toEqual(receipt);
+      const saved = JSON.parse((stored as { content: string }).content);
+      expect(receipt).toEqual(
+        name === 'shell.execute'
+          ? {
+              ...saved,
+              guidance: expect.stringContaining('Continue without polling this session'),
+            }
+          : saved,
+      );
     }
+  } finally {
+    await f.close();
+  }
+});
+
+test('insufficient model input capacity prevents a Shell dispatch before any effect', async () => {
+  const f = await fixture(
+    [calls(['exec_command', { cmd: 'emit output' }]), [finish]],
+    false,
+    false,
+    [],
+    2000,
+  );
+  try {
+    const view = await f.run();
+    expect(view.runs[0]?.reason).toBe('compression_insufficient_space');
+    expect(f.started).toEqual([]);
   } finally {
     await f.close();
   }
@@ -1092,6 +1114,9 @@ test('large Shell output keeps the supervised cursor and saves only the output s
     false,
     chunks.map((content) => ({ type: 'output', stream: 'stdout', content })),
     16384,
+    undefined,
+    undefined,
+    true,
   );
   try {
     const view = await f.run();
@@ -1145,10 +1170,7 @@ test('background output keeps its live cursor and publishes both stream gaps bef
   const middle = 'x'.repeat(32768);
   const last = 'last stderr\n';
   const f = await fixture(
-    [
-      calls(['exec_command', { cmd: 'emit background output', background: true, wait_ms: 0 }]),
-      [finish],
-    ],
+    [calls(['exec_command', { cmd: 'emit background output', background: true }]), [finish]],
     true,
     false,
     [
@@ -1223,7 +1245,7 @@ test('background output keeps its live cursor and publishes both stream gaps bef
 test('background execution accepts one original Job and read/wait/stop keep that exact execution', async () => {
   const f = await fixture(
     [
-      calls(['exec_command', { cmd: 'held read', background: true, wait_ms: 0 }]),
+      calls(['exec_command', { cmd: 'held read', background: true }]),
       calls(['poll_command', { session_id: 'original', wait_ms: 50 }]),
       calls(['poll_command', { session_id: 'original', wait_ms: 0 }]),
       calls(['terminate_session', { session_id: 'original' }]),
@@ -1276,33 +1298,6 @@ test('background execution accepts one original Job and read/wait/stop keep that
   }
 });
 
-test('flat permission dimensions normalize independently and description is excluded from original Job input', async () => {
-  const inputs = [
-    { cmd: 'read' },
-    { cmd: 'read', filesystem: 'full_access', description: 'First purpose' },
-    { cmd: 'read', network: 'internet', description: 'Second purpose' },
-    { cmd: 'read', filesystem: 'full_access', network: 'internet' },
-    { cmd: 'read', filesystem: 'workspace_write', network: 'none' },
-  ];
-  const f = await fixture([...inputs.map((input) => calls(['exec_command', input])), [finish]]);
-  try {
-    const view = await f.run();
-    expect(view.executions.filter((execution) => execution.kind === 'job')).toHaveLength(
-      inputs.length,
-    );
-    expect(f.inputs).toEqual([
-      { command: 'read' },
-      { command: 'read', permissions: { filesystem: 'full_access', network: 'none' } },
-      { command: 'read', permissions: { filesystem: 'workspace_write', network: 'internet' } },
-      { command: 'read', permissions: { filesystem: 'full_access', network: 'internet' } },
-      { command: 'read', permissions: { filesystem: 'workspace_write', network: 'none' } },
-    ]);
-    expect(f.started).toHaveLength(inputs.length);
-  } finally {
-    await f.close();
-  }
-});
-
 test('reentering one persisted Tool identity reuses its original Job even when display description changes', async () => {
   const f = await fixture(
     [
@@ -1343,6 +1338,11 @@ test('reentering one persisted Tool identity reuses its original Job even when d
 test('invalid new model arguments create no Job and preserve ordinary independent batch execution', async () => {
   const invalid = [
     { background: true, execution_timeout_ms: 1 },
+    { filesystem: 'full_access' },
+    { access: { network: 'public' } },
+    { wait_ms: 0 },
+    { max_output_tokens: 500 },
+    { network: 'internet' },
     { filesystem: 'unknown' },
     { network: 'unknown' },
     { cancellation: 'detached' },
@@ -1388,8 +1388,8 @@ for (const replaceExecutor of [false, true]) {
     const release = Promise.withResolvers<void>();
     const f = await fixture(
       [
-        calls(['exec_command', { cmd: 'held read', background: true, wait_ms: 0 }]),
-        calls(['poll_command', { session_id: 1, wait_ms: 30000 }]),
+        calls(['exec_command', { cmd: 'held read', background: true }]),
+        calls(['poll_command', { session_id: 1 }]),
         [finish],
       ],
       true,
@@ -1456,7 +1456,7 @@ for (const replaceExecutor of [false, true]) {
 test('background work remains attached when its active parent Run is cancelled', async () => {
   const f = await fixture(
     [
-      calls(['exec_command', { cmd: 'held read', background: true, wait_ms: 0 }]),
+      calls(['exec_command', { cmd: 'held read', background: true }]),
       calls(['fixture.block', {}]),
       [finish],
     ],
@@ -1504,10 +1504,7 @@ test.each([
   ['running without output', true, 'running'],
 ] as const)('the current Shell receipt for a command %s distinguishes completion from silence', async (_name, hold, status) => {
   const f = await fixture(
-    [
-      calls(['exec_command', { cmd: 'silent command', ...(hold ? { wait_ms: 1000 } : {}) }]),
-      [finish],
-    ],
+    [calls(['exec_command', { cmd: 'silent command', background: hold }]), [finish]],
     hold,
     false,
     [],
@@ -1525,7 +1522,7 @@ test.each([
     const description = f.model.requests[0]!.tools!.find(
       (tool) => tool.id === 'exec_command',
     )!.description;
-    expect(description).toContain('check a command with terminal:false');
+    expect(description).toContain('only when you need the result to proceed');
     expect(description).toContain('read remaining output when has_more:true');
     expect(description).toContain(
       'terminal:true and has_more:false, continue the task without polling',
@@ -1572,9 +1569,9 @@ test('a background Shell previews only on the next owning request without consum
   }
   const f = await fixture(
     [
-      calls(['exec_command', { cmd: 'printf test', background: true, wait_ms: 0 }]),
+      calls(['exec_command', { cmd: 'printf test', background: true }]),
       [finish],
-      calls(['poll_command', { session_id: 'original' }]),
+      calls(['poll_command', { session_id: 'original', wait_ms: 0 }]),
       [finish],
       [finish],
       calls(['poll_command', { session_id: 'original' }]),
@@ -1689,11 +1686,7 @@ for (const late of [false, true])
       yield { type: 'output', stream: 'stderr', content: 'fixture failed intentionally' };
     }
     const f = await fixture(
-      [
-        calls(['exec_command', { cmd: 'exit 7', background: true, wait_ms: late ? 0 : 2000 }]),
-        [finish],
-        [finish],
-      ],
+      [calls(['exec_command', { cmd: 'exit 7', background: true }]), [finish], [finish]],
       false,
       false,
       output(),
@@ -1756,10 +1749,16 @@ for (const late of [false, true])
   });
 
 test('the current Shell session resumes output after reopening the Store without replaying its Job', async () => {
-  const f = await fixture([
-    calls(['exec_command', { cmd: 'current persisted command', max_output_tokens: 1 }]),
-    [finish],
-  ]);
+  const f = await fixture(
+    [calls(['exec_command', { cmd: 'current persisted command', max_output_tokens: 1 }]), [finish]],
+    false,
+    false,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    true,
+  );
   let reopened: ReturnType<typeof createRuntime> | undefined;
   let coldStore: Awaited<ReturnType<typeof openSqliteStore>> | undefined;
   try {
@@ -1851,63 +1850,106 @@ test('the current Shell session resumes output after reopening the Store without
   }
 });
 
-test('the unified execute wrapper preserves an unconfirmed cancellation reason and its actual Shell handle', async () => {
-  const f = await fixture([[finish]]);
-  const controller = new AbortController();
-  let ensured = 0;
-  let original: OperationRef | undefined;
-  const context = {
-    executionId: 'original-persisted-tool',
-    signal: controller.signal,
-    records: {
-      async get() {
-        return null;
-      },
-      async write() {},
-    },
-    operations: {
-      async ensure(input: { key: string }) {
-        ensured++;
-        original = {
-          originStoreId: f.expectedStoreId,
-          sessionId: 's',
-          extensionId: 'builtin.shell',
-          commandId: 'original-operation',
-          executionId: 'original-job',
-          key: input.key,
-        };
-        return original;
-      },
-      async wait(ref: OperationRef) {
-        expect(ref).toEqual(original!);
-        controller.abort(Error('cancel_requested'));
-        throw controller.signal.reason;
-      },
-      async get(ref: OperationRef) {
-        expect(ref).toEqual(original!);
-        throw Error('stop_receipt_unavailable');
-      },
-      async cancel() {
-        throw Error('must_not_request_a_second_cancellation');
-      },
-    },
-  } as unknown as ToolContext;
-  try {
-    const result = await f.extension
-      .tools!.find((tool) => tool.id === 'shell.execute')!
-      .execute({ command: 'original command' }, context);
-    expect(ensured).toBe(1);
-    expect(result.outcome).toBe('outcome_unknown');
-    expect(result.content).toContain('Stopping the command could not be confirmed');
-    expect(result.content).toContain(original!.key);
-    expect(result.details).toMatchObject({
-      code: 'shell_cancellation_unconfirmed',
-      ref: original!,
-      shell_id: original!.key,
-      cancellationObserved: false,
-    });
-    expect(f.started).toEqual([]);
-  } finally {
-    await f.close();
+for (const background of [false, true])
+  test('steering interrupts ' +
+    (background ? 'a poll' : 'a foreground wait') +
+    ' without restarting or cancelling the original Job', async () => {
+    const f = await fixture(
+      [
+        calls(['exec_command', { cmd: 'held read', background }]),
+        ...(background ? [calls(['poll_command', { session_id: 1 }])] : []),
+        [finish],
+      ],
+      true,
+      false,
+      [],
+    );
+    const work = f.run();
+    void work.catch(() => undefined);
+    try {
+      await until(
+        () => f.store.listExecutions('s'),
+        (rows) =>
+          rows.some((r) => r.kind === 'job' && r.status === 'running') &&
+          (!background ||
+            rows.some(
+              (r) =>
+                r.definitionId === 'shell.read' && ['running', 'dispatching'].includes(r.status),
+            )),
+      );
+      const view = await f.store.getView('s');
+      await f.runtime.submitCommand({
+        expectedStoreId: f.expectedStoreId,
+        sessionId: 's',
+        subjectId: 'owner',
+        commandId: 'steer',
+        request: {
+          kind: 'input.steer',
+          targetRunId: view.runs[0]!.id,
+          contextSelectionId: view.session.contextSelectionId,
+          content: 'Please keep the original task running and report current status.',
+        },
+      });
+      await f.runtime.waitForCommand('work', { timeoutMs: 4000 });
+      await work;
+      expect((await f.store.getCommand('steer'))?.status).toBe('applied');
+      expect(f.started).toHaveLength(1);
+      expect(f.cancelled).toHaveLength(0);
+      expect((await f.store.getExecution(f.started[0]!))?.status).toBe('running');
+      expect(f.model.requests).toHaveLength(background ? 3 : 2);
+      expect(
+        f.model.requests
+          .at(-1)!
+          .messages.some((m) => m.content?.includes('Please keep the original task running')),
+      ).toBe(true);
+    } finally {
+      await f.close();
+      await work.catch(() => undefined);
+    }
+  }, 12000);
+
+test('default polling coalesces live rows and returns the terminal tail once', async () => {
+  const lines = Array.from({ length: 210 }, (_, i) => `row${i}\n`);
+  const gate = Promise.withResolvers<void>();
+  async function* output(): AsyncIterable<JobEvent> {
+    await gate.promise;
+    for (let i = 0; i < lines.length; i++) {
+      yield { type: 'output', stream: 'stdout', content: lines[i]! };
+      if (i < 5) await Bun.sleep(70);
+    }
   }
-});
+  const f = await fixture(
+    [
+      calls(['exec_command', { cmd: 'build', background: true }]),
+      calls(['poll_command', { session_id: 1 }]),
+      [finish],
+    ],
+    false,
+    false,
+    output(),
+  );
+  const work = f.run();
+  void work.catch(() => undefined);
+  try {
+    await until(
+      () => f.store.listExecutions('s'),
+      (rows) =>
+        rows.some(
+          (r) => r.definitionId === 'shell.read' && ['running', 'dispatching'].includes(r.status),
+        ),
+    );
+    gate.resolve();
+    await work;
+    expect(shellReceipt(f.model.requests[2]!)).toMatchObject({
+      terminal: true,
+      has_more: false,
+      output: lines.join(''),
+    });
+    expect(f.started).toHaveLength(1);
+    expect(f.model.requests).toHaveLength(3);
+  } finally {
+    gate.resolve();
+    await f.close();
+    await work.catch(() => undefined);
+  }
+}, 12000);

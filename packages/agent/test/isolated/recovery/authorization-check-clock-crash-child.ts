@@ -17,10 +17,6 @@ store.requestInteraction = async (input) => {
   const result = await request(input);
   if (result.kind === 'approval') {
     const target = (await store.getExecution(result.executionId))!;
-    const check = (await store.listExecutions('s')).find(
-      (item) => item.kind === 'model' && item.runId === null,
-    )!;
-    const checkCommand = (await store.getCommand(check.originCommandId))!;
     writeFileSync(
       join(directory, 'ready.tmp'),
       JSON.stringify({
@@ -28,8 +24,7 @@ store.requestInteraction = async (input) => {
         runId: target.runId,
         expectedOwnerGeneration: target.ownerGeneration,
         targetId: target.id,
-        checkId: check.id,
-        checkPayload: (checkCommand.request as { input: unknown }).input,
+        interactionId: result.id,
       }),
     );
     renameSync(join(directory, 'ready.tmp'), join(directory, 'ready.json'));

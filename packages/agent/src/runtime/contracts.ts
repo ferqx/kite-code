@@ -10,10 +10,7 @@ import {
 } from '../context';
 import type { readSkillReceipts, SkillReceiptCursor } from '../context-skill-receipts';
 import type { ScopedBindings } from '../execution';
-import {
-  defaultAuthorizationCheckTimeoutMs,
-  maximumAuthorizationCheckTimeoutMs,
-} from '../execution/authorization-timing';
+import { maximumAuthorizationCheckTimeoutMs } from '../execution/authorization-timing';
 import { inheritHostRevocation } from '../execution/host-control';
 import type { WorkspaceSerialLocks } from '../execution/resource-port';
 import type {
@@ -232,10 +229,8 @@ export interface AuthorizationCheckBinding extends AuthorizationCheckIdentity {
     readonly maxOutputTokens?: number;
   };
 }
-export function sealAuthorizationCheck(
-  binding: AuthorizationCheckBinding | undefined,
-): AuthorizationCheckBinding | undefined {
-  if (!binding) return undefined;
+export function validateLegacyChecker(binding: AuthorizationCheckBinding | undefined): void {
+  if (!binding) return;
   if (
     !/^[A-Za-z0-9_.-]{1,64}$/.test(binding.id) ||
     !binding.version ||
@@ -259,25 +254,8 @@ export function sealAuthorizationCheck(
       binding.timeoutMs > maximumAuthorizationCheckTimeoutMs)
   )
     throw new AgentError('invalid_authorization_check_timeout');
-  return Object.freeze({
-    id: binding.id,
-    version: binding.version,
-    modelId: binding.modelId,
-    model: binding.model,
-    ...(binding.sessionFallback
-      ? { sessionFallback: Object.freeze({ ...binding.sessionFallback }) }
-      : {}),
-    ...(!binding.sessionFallback &&
-    binding.visualEvidence &&
-    Number.isSafeInteger(binding.visualEvidence.contextWindowTokens) &&
-    binding.visualEvidence.contextWindowTokens > 0 &&
-    (binding.visualEvidence.maxOutputTokens === undefined ||
-      (Number.isSafeInteger(binding.visualEvidence.maxOutputTokens) &&
-        binding.visualEvidence.maxOutputTokens > 0))
-      ? { visualEvidence: Object.freeze({ ...binding.visualEvidence }) }
-      : {}),
-    timeoutMs: binding.timeoutMs ?? defaultAuthorizationCheckTimeoutMs,
-  });
+  // Preserve validation of legacy host options but never retain an executable
+  // reviewer. A policy requiring one is rejected at admission.
 }
 export interface AfterTurnPolicy {
   /** A grant checked at dispatch may also authorize delivery of its own report. */

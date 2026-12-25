@@ -21,6 +21,7 @@ import { persistentWorktreeDirectory } from '../../../../tests/fixtures/worktree
 import { startService } from '../../src';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
+import { localModelConfiguration } from '../fixtures/user-configuration-fixture';
 
 // The seed stops at the real Store dispatch edge after a Model has sealed the
 // workspace read in epoch one, before native Files has read any content.
@@ -293,18 +294,12 @@ native(
     });
     writeFileSync(
       join(profile.profilePath, 'config.jsonc'),
-      JSON.stringify({
-        modelId: 'fixed',
-        models: [
-          {
-            id: 'fixed',
-            provider: 'compatible',
-            model: 'fixed',
-            baseURL: `${provider.url.href}v1`,
-          },
-        ],
-        tools: [{ id: 'git.worktree' }, { id: 'files.read' }, { id: 'files.write' }],
-      }),
+      JSON.stringify(
+        localModelConfiguration(`${provider.url.href}v1`, {
+          id: 'fixed',
+          tools: ['git.worktree', 'files.read', 'files.write'],
+        }),
+      ),
     );
     const imports = [
       ['createRuntime', '../../../../packages/agent/src/index.ts'],
@@ -378,8 +373,38 @@ native(
       });
       const receipt = await response.json();
       expect(response.status, JSON.stringify(receipt)).toBe(202);
+      let approvalId: string | undefined;
       const deadline = Date.now() + 15000;
       while ((await f.runtime.getView('s')).runs.find((run) => run.id === ready.runId)?.isActive) {
+        const cards = (
+          await f.store.listInteractions({
+            expectedStoreId: ready.storeId,
+            sessionId: 's',
+            state: 'pending',
+          })
+        ).interactions;
+        if (cards.length) {
+          expect(cards).toHaveLength(1);
+          const card = cards[0]!;
+          expect(card).toMatchObject({
+            definitionId: 'files.read',
+            kind: 'approval',
+            request: { input: { path: join(target, 'native-write.txt') } },
+          });
+          if (approvalId) expect(card.id).toBe(approvalId);
+          else {
+            approvalId = card.id;
+            await f.runtime.answerInteraction({
+              expectedStoreId: ready.storeId,
+              subjectId: 'owner',
+              commandId: 'approve-external-read',
+              interactionId: card.id,
+              presentationSessionId: card.presentationSessionId,
+              expectedRevision: card.revision,
+              answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
+            });
+          }
+        }
         if (Date.now() > deadline) throw Error('worktree_read_recovery_completion_timeout');
         await Bun.sleep(5);
       }
@@ -462,9 +487,13 @@ native(
           index < 4 ? 'RECOVERY_SOURCE_PROJECT_MARKER' : 'RECOVERY_TARGET_PROJECT_MARKER',
         );
       }
-      expect(reviews).toBe(1);
-      expect(tools[5]?.authorization?.check?.decision).toBe('approve_once');
-      expect(tools[5]?.authorization?.human).toBeUndefined();
+      expect(reviews).toBe(0);
+      expect(approvalId).toBeTruthy();
+      expect(tools[5]?.authorization?.check).toBeUndefined();
+      expect(tools[5]?.authorization?.human).toMatchObject({
+        interactionId: approvalId,
+        accepted: true,
+      });
       expect(existsSync(target)).toBe(true);
       expect(readFileSync(join(target, 'where.txt'), 'utf8')).toBe('RECOVERY_TARGET_FILE\n');
     } finally {

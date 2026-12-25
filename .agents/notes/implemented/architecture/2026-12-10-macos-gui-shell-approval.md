@@ -2,6 +2,8 @@
 
 Status: implemented
 
+2026-12-25 update. Shell no longer accepts an application label. A label identified the proposed application but could not constrain the command to that application. Reusing the same command or approving it once still left that mismatch. Only verified computer actions retain the supervised Aqua launch described below. [Current authorization](../../../../docs/active/authorization.md#内置桌面应用操作) supersedes the historical approval rules.
+
 Auto mode approval was later delegated to the model under the [graphical Shell Auto policy](2026-12-10-macos-gui-shell-auto-review.md). The one-time user decision still applies in Request Approval and Full. The native authority and supervision design below still applies in all modes.
 
 The [application-scoped decision](2026-12-16-desktop-application-approval.md) supersedes the per-command requirement only for verified built-in desktop operations. All other GUI commands retain the existing boundary.

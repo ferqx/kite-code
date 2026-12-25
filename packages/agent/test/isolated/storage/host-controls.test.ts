@@ -2,7 +2,10 @@ import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { chmodSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { temporaryDirectory } from '../../../../../tests/fixtures/test-filesystem';
+import {
+  prepareWindowsSidecars,
+  temporaryDirectory,
+} from '../../../../../tests/fixtures/test-filesystem';
 import { semanticDigest } from '../../../src/json';
 import { openSqliteStore } from '../../../src/sqlite';
 import type { Store } from '../../../src/storage';
@@ -20,6 +23,11 @@ async function fixture() {
   const root = temporaryDirectory('kite-host-controls-');
   chmodSync(root, 0o700);
   const profile = { dataRoot: root, profile: 'new' };
+  if (process.platform === 'win32') {
+    const initial = await openSqliteStore(profile);
+    await initial.close();
+    prepareWindowsSidecars(profile);
+  }
   const store = await openSqliteStore(profile);
   const expectedStoreId = (await store.getMetadata()).storeId;
   const db = new Database(join(root, 'new/core.db'));
@@ -287,6 +295,7 @@ test('cold readonly control facts preserve exact revisions; restored Store never
     const original = await f.read('permission.mode', 'session:s');
     const cursor = (await f.store.getMetadata()).lastChangeCursor;
     await f.store.close();
+    prepareWindowsSidecars(f.profile);
     reader = await openSqliteStore({ ...f.profile, mode: 'readonly' });
     expect(await f.read('permission.mode', 'session:s', reader)).toEqual(original);
     expect((await reader.getMetadata()).lastChangeCursor).toBe(cursor);
@@ -348,6 +357,7 @@ test('removed strict Ask cannot create a mutation or become live authority from 
     );
     expect((await f.store.getMetadata()).lastChangeCursor).toBe(cursor);
     await f.store.close();
+    prepareWindowsSidecars(f.profile);
     reader = await openSqliteStore({ ...f.profile, mode: 'readonly' });
     await rejected(f.read('permission.mode', 'session:s', reader), 'invalid_host_control');
     expect((await reader.getMetadata()).lastChangeCursor).toBe(cursor);

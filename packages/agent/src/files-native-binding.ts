@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { assertNoSymlinkPath } from './platform/profile-identity';
 import { AgentError } from './storage/types';
 import type { WorkspaceFileIo } from './tools/files-io';
@@ -27,6 +27,8 @@ interface NativeOwner {
   stat(id: number): NativeStat;
   verifyOwner(id: number): void;
   openAt(parent: number, name: string, kind: string, strict: boolean): number;
+  projectDirectory?: WorkspaceFileIo['projectDirectory'];
+  readProjectSiblings?: WorkspaceFileIo['readProjectSiblings'];
   read(id: number, length: number): Uint8Array;
   write(id: number, bytes: Uint8Array): void;
   sync(id: number): void;
@@ -37,7 +39,142 @@ interface NativeOwner {
   closeHandle(id: number): void;
   close(): void;
 }
+export function sandboxText(command: string, powerShell: boolean, major: number) {
+  return load().sandboxText?.(command, powerShell, major);
+}
+export function previewPlan(command: string) {
+  return load().previewPlan?.(command);
+}
+export function previewMime(path: string) {
+  return load().previewMime?.(path);
+}
+export function sandboxRoute(command: string, network: string, reads: string[], writes: string[]) {
+  return load().sandboxRoute?.(command, network, reads, writes) ?? 'deny';
+}
+export function publishBuildDirectory(stage: string[], workspace: string[], name: string) {
+  return load().publishBuildDirectory(stage, workspace, name);
+}
+export function processProfile(...args: Parameters<Binding['processProfile']>) {
+  return load().processProfile(...args);
+}
+export function processDirectories(roots: string[]) {
+  return load().processDirectoryFilters(roots);
+}
+export function processTunnelHost(authority: string) {
+  return load().processTunnelHost(authority);
+}
+export function processProxyRule(port: number) {
+  if (!Number.isInteger(port) || port < 1024 || port > 65535)
+    throw Error('invalid_loopback_endpoint');
+  return load().processProxyRule(port);
+}
+export function processLoopback(address: { address: string; port: number }) {
+  if (!Number.isInteger(address.port) || address.port < 1024 || address.port > 65535)
+    throw Error('invalid_loopback_endpoint');
+  return load().processLoopback(address.address, address.port);
+}
+export async function windowsGuardStatus(): Promise<'ready' | 'hidden' | 'offer'> {
+  if (process.platform !== 'win32') return 'ready';
+  try {
+    const value = await load().guardStatus?.();
+    return value === 2 ? 'ready' : value === 0 ? 'offer' : 'hidden';
+  } catch {
+    return 'hidden';
+  }
+}
+export function consoleDigest(name: string) {
+  return load().consoleDigest?.(name);
+}
+export function consoleExecution() {
+  const Execution = load().ConsoleExecution;
+  if (!Execution) throw Error('console_unavailable');
+  return new Execution();
+}
+export interface SpawnAsset {
+  path: string;
+  sha256: string;
+}
+let verifiedAsset: SpawnAsset | undefined;
+export function spawnAsset(): SpawnAsset {
+  if (!load().spawnOwned || !verifiedAsset) throw Error('darwin_owned_child_unavailable');
+  return verifiedAsset;
+}
+export function spawnOwned(asset?: SpawnAsset) {
+  const spawn = load(asset).spawnOwned;
+  if (!spawn) throw Error('darwin_owned_child_unavailable');
+  return spawn;
+}
 interface Binding {
+  spawnOwned?(
+    executable: string,
+    argv: readonly string[],
+    cwd: string,
+    env: string[],
+    stdout: number,
+    stderr: number,
+  ): number;
+  guardStatus?(): Promise<number>;
+  consoleDigest?(name: string): string | null;
+  ConsoleExecution?: new () => {
+    stop(): void;
+    start(
+      name: string,
+      digest: string,
+      args: string[],
+      names: string[],
+      bytes: Buffer[],
+      output?: string,
+      original?: {
+        systemImage: boolean;
+        proxy?: string;
+        runnerDigest?: string;
+        modules: { path: string; digest: string }[];
+        control: string;
+        root: string;
+        cwd: string;
+        files: string[];
+        identities: string[];
+      },
+      interpreter?: boolean,
+    ): Promise<{
+      code: number;
+      stdout: Buffer;
+      stderr: Buffer;
+      output?: Buffer;
+      projected: boolean;
+      mappedFiles: number;
+      mappedBytes: number;
+      inspectedEntries: number;
+      directoryEntries: number;
+      leasedObjects: number;
+      networkGuard: boolean;
+      resourceHandles: number;
+      profileMs: number;
+      grantMs: number;
+      revokeMs: number;
+    }>;
+  };
+  publishBuildDirectory(stage: string[], workspace: string[], name: string): void;
+  processProfile(
+    groups: string[][],
+    fork: boolean,
+    full: boolean,
+    network: string,
+    port: number,
+    source?: string,
+  ): string;
+  processDirectoryFilters(roots: string[]): string;
+  processTunnelHost(authority: string): string;
+  processProxyRule(port: number): string;
+  processLoopback(address: string, port: number): number;
+  sandboxRoute?(command: string, network: string, reads: string[], writes: string[]): string;
+  previewPlan?(command: string): { directory: string; port?: number } | null;
+  previewMime?(path: string): string | null;
+  sandboxText?(
+    command: string,
+    powerShell: boolean,
+    major: number,
+  ): { path: string; content: string } | null;
   backendVersion(): string;
   NativeFiles: new (
     root: string,
@@ -46,8 +183,15 @@ interface Binding {
   ) => NativeOwner;
 }
 let binding: Binding | undefined;
-function load(): Binding {
-  if (binding) return binding;
+function load(expected?: SpawnAsset): Binding {
+  if (binding) {
+    if (
+      expected &&
+      (verifiedAsset?.path !== expected.path || verifiedAsset?.sha256 !== expected.sha256)
+    )
+      throw new AgentError('file_native_identity_mismatch');
+    return binding;
+  }
   if (
     !['darwin', 'win32'].includes(process.platform) ||
     !['x64', 'arm64'].includes(process.arch) ||
@@ -56,8 +200,15 @@ function load(): Binding {
     throw new AgentError('file_platform_unsupported');
   try {
     // Root-level source and split package chunks share this one fixed relative asset location.
-    const asset = new URL('./native/files/files.node', import.meta.url);
-    const metadata = new URL('./native/files/manifest.json', import.meta.url);
+    const asset = expected
+      ? pathToFileURL(expected.path)
+      : new URL('./native/files/files.node', import.meta.url);
+    if (
+      expected &&
+      (fileURLToPath(asset) !== expected.path || !expected.path.endsWith('/files.node'))
+    )
+      throw new AgentError('file_native_identity_mismatch');
+    const metadata = new URL('manifest.json', asset);
     for (const selected of [asset, metadata]) {
       assertNoSymlinkPath(fileURLToPath(selected));
       const stat = lstatSync(selected);
@@ -66,6 +217,7 @@ function load(): Binding {
     }
     const manifest = JSON.parse(readFileSync(metadata, 'utf8'));
     if (
+      (expected && manifest.sha256 !== expected.sha256) ||
       manifest.abi !== filesNativeAbi ||
       manifest.platform !== process.platform ||
       manifest.arch !== process.arch ||
@@ -76,6 +228,7 @@ function load(): Binding {
     const value: Binding = createRequire(import.meta.url)(fileURLToPath(asset));
     if (value.backendVersion?.() !== filesNativeAbi || typeof value.NativeFiles !== 'function')
       throw new AgentError('file_native_identity_mismatch');
+    verifiedAsset = Object.freeze({ path: fileURLToPath(asset), sha256: manifest.sha256 });
     binding = value;
     return value;
   } catch (error) {
@@ -129,6 +282,24 @@ export function createNativeWorkspaceFileIo(
       kind: 'directory' | 'create-directory' | 'read' | 'temporary',
       strict = false,
     ) => native(() => owner.openAt(parent, name, kind, strict)),
+    ...(typeof owner.projectDirectory === 'function'
+      ? {
+          projectDirectory: (parent: number, expected: string) =>
+            native(() => owner.projectDirectory!(parent, expected)),
+        }
+      : {}),
+    ...(process.platform === 'win32' && typeof owner.readProjectSiblings === 'function'
+      ? {
+          readProjectSiblings(
+            directories: number[],
+            names: string[],
+            remaining: number,
+            stamps?: string[],
+          ) {
+            return native(() => owner.readProjectSiblings!(directories, names, remaining, stamps));
+          },
+        }
+      : {}),
     read(id: number, bytes: Uint8Array) {
       if (!(bytes instanceof Uint8Array) || bytes.length < 1 || bytes.length > 65536)
         throw new AgentError('file_io_invalid');

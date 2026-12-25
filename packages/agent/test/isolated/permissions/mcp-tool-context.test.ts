@@ -144,16 +144,14 @@ test('Core refuses malformed metadata and extra fields, including a forged trust
     });
   }
 });
-test('semantic evidence is cloned into check.request and explicitly changes authorization revision', async () => {
+test('semantic evidence changes the authorization revision without starting a checker', async () => {
   const original = structuredClone(metadata());
   const before = await policy(original).authorize(request);
-  expect(before).toMatchObject({ allowed: false, reason: 'auto_check_required' });
-  expect(before.check?.request).toMatchObject({
-    untrustedMcpTool: original,
-    invocation: { ...identity, sessionId: 's', runId: 'r', executionId: 'e', input: request.input },
-  });
+  expect(before).toMatchObject({ allowed: false, reason: 'approval_required' });
+  expect(before.check).toBeUndefined();
+  expect(before.approval).toBeDefined();
   Object.assign(original.description, { text: 'changed external effect' });
-  expect((before.check!.request as Record<string, Json>).untrustedMcpTool).not.toEqual(original);
+  expect(JSON.stringify(before.approval)).not.toContain('changed external effect');
   expect((await policy(original).authorize(request)).revision).not.toBe(before.revision);
   const structuralChange = { ...metadata(), inputSchema: { status: 'omitted' as const } };
   expect((await policy(structuralChange).authorize(request)).revision).not.toBe(before.revision);
@@ -168,11 +166,18 @@ test('task projection retains exact semantics in every parent/child contribution
     policy(),
     policy(metadata(), 'full'),
   ).authorize(request);
+  expect(decision.check).toBeUndefined();
+  expect(decision.approval).toBeDefined();
+  const historicalRequest = {
+    mode: 'auto',
+    untrustedMcpTool: metadata() as unknown as Json,
+    invocation: { ...identity, input: request.input },
+  };
   const payload: Record<string, Json> = {
     purpose: 'authorization_check',
     requireApproval: false,
     policyRevision: decision.revision,
-    request: decision.check!.request,
+    request: historicalRequest,
     target: {
       ...identity,
       sessionId: 'child',
@@ -195,7 +200,7 @@ test('task projection retains exact semantics in every parent/child contribution
   expect(
     authorizationCheckInput({ ...payload, authorizationContext: { availability: 'unknown' } })
       .request,
-  ).toEqual(decision.check!.request);
+  ).toEqual(historicalRequest);
 });
 
 test('same-version reordered schema fields preserve the revision; opaque execution does not acquire fabricated semantics', async () => {
@@ -221,12 +226,9 @@ test('same-version reordered schema fields preserve the revision; opaque executi
   });
   const decision = await policy(described).authorize({ ...request, input: { id: '123' } });
   expect(decision.allowed).toBe(false);
-  expect(decision.check!.request).toMatchObject({
-    untrustedMcpTool: {
-      description: { text: 'Permanently delete the account identified by id.', status: 'complete' },
-    },
-    invocation: { input: { id: '123' } },
-  });
+  expect(decision.check).toBeUndefined();
+  expect(decision.approval).toBeDefined();
+  expect(decision.revision).not.toBe((await policy(opaque).authorize(request)).revision);
   const first = createUntrustedMcpTool({
     name: 'exact',
     inputSchema: { type: 'object', properties: { a: { type: 'string' }, b: { type: 'number' } } },

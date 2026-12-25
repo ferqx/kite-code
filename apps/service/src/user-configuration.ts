@@ -147,8 +147,7 @@ function assertRoleEfforts(
   if (!fast) return;
   if (
     !roleEffortAllowed(raw, models, fast) ||
-    !roleEffortAllowed(raw, models, fast.purposes?.sessionTitle) ||
-    !roleEffortAllowed(raw, models, fast.purposes?.autoApproval)
+    !roleEffortAllowed(raw, models, fast.purposes?.sessionTitle)
   )
     throw new ConfigurationError('invalid_user_model_role');
 }
@@ -188,9 +187,6 @@ function parseModelRoles(
       ...(rawPurposes.sessionTitle === undefined
         ? {}
         : { sessionTitle: parseModelRoleTarget(rawPurposes.sessionTitle, resolveModel) }),
-      ...(rawPurposes.autoApproval === undefined
-        ? {}
-        : { autoApproval: parseModelRoleTarget(rawPurposes.autoApproval, resolveModel) }),
     };
   }
   return {
@@ -682,18 +678,9 @@ export function createUserConfiguration(
                 ...(fast.reasoningEffort === undefined
                   ? {}
                   : { reasoningEffort: fast.reasoningEffort }),
-                ...(purposes && Object.keys(purposes).length
-                  ? {
-                      purposes: {
-                        ...(purposes.sessionTitle === undefined
-                          ? {}
-                          : { sessionTitle: rawTarget(purposes.sessionTitle) }),
-                        ...(purposes.autoApproval === undefined
-                          ? {}
-                          : { autoApproval: rawTarget(purposes.autoApproval) }),
-                      },
-                    }
-                  : {}),
+                ...(purposes?.sessionTitle === undefined
+                  ? {}
+                  : { purposes: { sessionTitle: rawTarget(purposes.sessionTitle) } }),
               },
             },
           });

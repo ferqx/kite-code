@@ -18,6 +18,8 @@ export async function verifyTerminalPdfAssets(input: {
     entry,
     `import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {Worker} from 'node:worker_threads';
+import {createHash} from 'node:crypto';
 import {createRequire} from 'node:module';
 import {isAbsolute,join,relative} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -29,10 +31,17 @@ for(const path of [assets.worker,assets.checksum,...assets.dependencies]){
   const part=relative(root,path);
   assert(part && !isAbsolute(part) && part!=='..' && !part.startsWith('..\\\\') && !part.startsWith('../'));
 }
-const worker=new Worker(pathToFileURL(assets.worker).href,{type:'module'});
+const {initializeDefaultSqliteEngine}=await import(pathToFileURL(join(root,'node_modules/@kite-ai/agent/sqlite-engine.js')).href);
+const {version,sourceId}=initializeDefaultSqliteEngine();
+const sqlite=JSON.parse(readFileSync(join(root,'terminal-manifest.json'),'utf8')).sqlite;
+assert.equal(sqlite.version,version);
+assert.equal(sqlite.sourceId,sourceId);
+assert.equal(sqlite.linkage,'dynamic');
+assert.equal(createHash('sha256').update(readFileSync(join(root,'node_modules/@kite-ai/agent/storage/node-engine/engine-manifest.json'))).digest('hex'),sqlite.manifestSha256);
+const worker=new Worker(pathToFileURL(assets.worker));
 const read=(name,start,count,mode)=>new Promise((resolve,reject)=>{
-  worker.onmessage=event=>resolve(event.data);
-  worker.onerror=reject;
+  worker.once('message',resolve);
+  worker.once('error',reject);
   worker.postMessage({bytes:new Uint8Array(readFileSync(new URL(name,import.meta.url))),start,count,mode});
 });
 const timeout=setTimeout(()=>{worker.terminate();throw Error('candidate_pdf_probe_timeout');},15000);
@@ -60,9 +69,16 @@ try{
 }
 `,
   );
-  const child = Bun.spawn([input.executable, '--no-install', entry, input.candidate], {
+  const child = Bun.spawn([input.executable, entry, input.candidate], {
     cwd: input.scratch,
-    env: { ...process.env, PATH: '', NODE_PATH: '', NODE_OPTIONS: '', BUN_OPTIONS: '' },
+    env: {
+      ...process.env,
+      ELECTRON_RUN_AS_NODE: '1',
+      PATH: '',
+      NODE_PATH: '',
+      NODE_OPTIONS: '',
+      BUN_OPTIONS: '',
+    },
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',

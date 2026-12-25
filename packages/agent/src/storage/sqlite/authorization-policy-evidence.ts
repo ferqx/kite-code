@@ -1,8 +1,4 @@
 import { createHash, randomUUID } from 'node:crypto';
-import {
-  authorizationCheckContexts,
-  usesMarkdownAuthorizationInput,
-} from '../../authorization-check-input';
 import type { PermissionDecision } from '../../extensions';
 import { canonicalJson } from '../../json';
 import { isShellHandoffContract, selectedApprovalOption } from '../../permission-grants';
@@ -11,13 +7,7 @@ import { isAutoWorktreeDecision } from '../../permissions/worktree-authorization
 import { shellOperationKey } from '../../shell-input';
 import type { AutoAuthorizationEvidence, DispatchInput, Store } from '../port';
 import { AgentError, type ExecutionAuthorizationObservation, type Json } from '../types';
-import {
-  authorizationCheckFact,
-  verifyAuthorizationBehaviorBinding,
-  verifyAuthorizationCheckDispatch,
-} from './authorization-check';
-import { authorizationTaskContext } from './authorization-check-context';
-import { authorizationQuestionAnswers } from './authorization-check-user-evidence';
+import { authorizationCheckFact, verifyAuthorizationCheckDispatch } from './authorization-check';
 import { assertCurrentChildPurpose } from './child-operations';
 import { assertNoExecutionGroupFence } from './execution-group-safety';
 import { verifyInteractionDispatch } from './interaction-operations';
@@ -164,12 +154,13 @@ export function autoAuthorizationContext(db: SqliteOperations, target: Row): str
   });
 }
 
-function currentTarget(
+export function currentTarget(
   db: SqliteOperations,
   input: Pick<
     Parameters<Store['resolveAutoAuthorization']>[0],
     'expectedStoreId' | 'owner' | 'targetExecutionId'
   >,
+  phase: 'planned' | 'shell_recovery' = 'planned',
 ) {
   db.identity(input.expectedStoreId);
   const target = db.row('SELECT * FROM execution WHERE id=?', input.targetExecutionId);
@@ -177,8 +168,12 @@ function currentTarget(
     !target ||
     target.origin_store_id !== input.expectedStoreId ||
     !['tool', 'job'].includes(String(target.kind)) ||
-    target.state !== 'planned' ||
-    target.dispatched ||
+    (phase === 'shell_recovery'
+      ? target.kind !== 'job' ||
+        target.adapter_id !== 'shell.command' ||
+        target.state !== 'running' ||
+        !target.dispatched
+      : target.state !== 'planned' || !!target.dispatched) ||
     target.cancel_requested ||
     String(target.owner_generation) !== input.owner.generation
   )
@@ -195,80 +190,6 @@ function currentTarget(
   return target;
 }
 
-function scopeSnapshot(
-  snapshot: Json,
-  filesystem: 'workspace_write' | 'full_access',
-  network: 'none' | 'internet',
-): Json {
-  const tree = obj(snapshot);
-  if (tree.namespace === 'builtin.business.permissions') {
-    const data = obj(tree.data);
-    return {
-      ...tree,
-      data: {
-        ...data,
-        current: scopeSnapshot(data.current!, filesystem, network),
-        gate: data.gate!,
-      },
-    };
-  }
-  if (tree.namespace === 'agent.permission-intersection') {
-    const data = obj(tree.data);
-    if (!Array.isArray(data.policies) || !data.policies.length)
-      throw new AgentError('authorization_policy_scope_unavailable');
-    return {
-      ...tree,
-      data: {
-        ...data,
-        policies: data.policies.map((p) => {
-          const leaf = obj(p);
-          return { ...leaf, snapshot: scopeSnapshot(leaf.snapshot!, filesystem, network) };
-        }),
-      },
-    };
-  }
-  if (tree.namespace !== 'builtin.permissions')
-    throw new AgentError('authorization_policy_scope_unavailable');
-  const data = obj(tree.data),
-    capability = obj(data.capability);
-  if (
-    !['auto', 'full', 'accept_edits'].includes(String(data.mode)) ||
-    data.workspaceTrust !== true ||
-    capability.hardAllowed !== true
-  )
-    throw new AgentError('authorization_policy_scope_unavailable');
-  // Timeout passes the semantic review gate; the original requested scope and
-  // every independent tool/parent ceiling still determine execution authority.
-  const ceiling = capability.executionScope
-    ? obj(capability.executionScope)
-    : {
-        filesystem: data.mode === 'full' ? 'full_access' : 'workspace_write',
-        network: data.mode === 'full' ? 'internet' : 'none',
-      };
-  if (
-    !['workspace_write', 'full_access'].includes(String(ceiling.filesystem)) ||
-    !['none', 'internet'].includes(String(ceiling.network))
-  )
-    throw new AgentError('authorization_policy_scope_unavailable');
-  return {
-    ...tree,
-    data: {
-      ...data,
-      capability: {
-        ...capability,
-        executionScope: {
-          filesystem:
-            filesystem === 'workspace_write' || ceiling.filesystem === 'workspace_write'
-              ? 'workspace_write'
-              : 'full_access',
-          network: network === 'none' || ceiling.network === 'none' ? 'none' : 'internet',
-        },
-      },
-    },
-  };
-}
-
-/** Tool/Job IDs differ, but this bridge may not change any policy or effect dimension. */
 function bridgePolicy(snapshot: Json): Json {
   const tree = obj(snapshot);
   if (tree.namespace === 'builtin.business.permissions') {
@@ -1230,379 +1151,11 @@ function persistParentAuthorization(
   };
 }
 
-export function resolveAutoAuthorization(
-  db: SqliteOperations,
-  input: Parameters<Store['resolveAutoAuthorization']>[0],
-): AutoAuthorizationEvidence | null {
-  return db.tx(() => {
-    const target = currentTarget(db, input),
-      decision = input.decision;
-    if (
-      !/^[a-f0-9]{64}$/.test(input.operationKey) ||
-      !decision.check ||
-      decision.allowed ||
-      decision.check.requireApproval ||
-      !decision.snapshot
-    )
-      return null;
-    const autoContext = autoAuthorizationContext(db, target);
-    verifyAuthorizationBehaviorBinding(
-      db,
-      target,
-      input.behavior,
-      input.checker as unknown as Json,
-    );
-    const usesBehavior = input.review !== undefined;
-    const preparation = input.review;
-    const fingerprint = preparation?.fingerprint ?? null;
-    let source: Json | undefined, reason: AutoAuthorizationEvidence['reason'] | undefined;
-    let inheritedTimeout: Record<string, Json> | undefined;
-    let snapshot = decision.snapshot;
-    const parent =
-      target.parent_execution_id &&
-      db.row('SELECT * FROM execution WHERE id=?', target.parent_execution_id);
-    if (
-      target.kind === 'job' &&
-      parent &&
-      parent.kind === 'tool' &&
-      sameScope(target, parent) &&
-      trustedParentBridge(db, target, parent, input.parentProof) &&
-      !parent.cancel_requested &&
-      parent.dispatch_authorization_json
-    ) {
-      try {
-        const accepted = parsed(parent.dispatch_authorization_json);
-        let candidateSnapshot = decision.snapshot;
-        if (typeof accepted.policyEvidenceId === 'string') {
-          const prior = evidence(db, accepted.policyEvidenceId);
-          if (prior.payload.reason === 'timeout_continue' && decision.check.stopOnTimeout === true)
-            throw new AgentError('authorization_policy_changed');
-          if (prior.payload.reason === 'timeout_continue') {
-            const fallback = obj(prior.payload.timeoutScope);
-            if (
-              !['workspace_write', 'full_access'].includes(String(fallback.filesystem)) ||
-              !['none', 'internet'].includes(String(fallback.network))
-            )
-              throw new AgentError('authorization_policy_scope_unavailable');
-            candidateSnapshot = scopeSnapshot(
-              decision.snapshot as unknown as Json,
-              fallback.filesystem as 'workspace_write' | 'full_access',
-              fallback.network as 'none' | 'internet',
-            ) as unknown as typeof snapshot;
-          }
-        }
-        if (
-          accepted.allowed === true &&
-          canonicalJson(accepted.controlReads ?? null) ===
-            canonicalJson((decision.controlReads as unknown as Json) ?? null) &&
-          canonicalJson(bridgePolicy(accepted.snapshot!)) ===
-            canonicalJson(bridgePolicy(candidateSnapshot as unknown as Json))
-        ) {
-          if (typeof accepted.checkExecutionId === 'string') {
-            const checked = checkSource(db, parent, accepted.checkExecutionId);
-            if (
-              (checked.result.decision === 'approve_once' ||
-                (checked.result.decision === 'ask_user' && shellHandoff(db, parent, accepted))) &&
-              !checked.payload.requireApproval &&
-              checked.payload.operationKey === input.operationKey &&
-              checked.payload.autoContext === autoContext &&
-              sameReviewFamily(checked.payload.behavior, input.behavior as unknown as Json) &&
-              reviewFingerprint(checked.payload) === fingerprint &&
-              canonicalJson(checked.payload.checker!) ===
-                canonicalJson(input.checker as unknown as Json)
-            )
-              source = {
-                kind: 'check',
-                id: accepted.checkExecutionId,
-                targetExecutionId: String(parent.id),
-              };
-          } else if (typeof accepted.policyEvidenceId === 'string') {
-            const prior = evidence(db, accepted.policyEvidenceId);
-            const timeoutParent =
-              prior.payload.reason === 'timeout_continue' &&
-              trustedParentBridge(db, target, parent, input.parentProof);
-            if (
-              (timeoutParent ||
-                (prior.payload.operationKey === input.operationKey &&
-                  reviewFingerprint(prior.payload) === fingerprint)) &&
-              sameReviewFamily(prior.payload.behavior, input.behavior as unknown as Json) &&
-              canonicalJson(prior.payload.checker!) ===
-                canonicalJson(input.checker as unknown as Json)
-            ) {
-              source = { kind: 'policy', id: accepted.policyEvidenceId };
-              if (timeoutParent) inheritedTimeout = prior.payload;
-            }
-          } else if (usesBehavior && typeof accepted.interactionId === 'string') {
-            const rows = db.rows(
-              "SELECT id FROM execution WHERE parent_execution_id=? AND kind='model'",
-              parent.id!,
-            );
-            for (const row of rows) {
-              const checked = checkSource(db, parent, String(row.id));
-              if (
-                checked.result.decision !== 'ask_user' ||
-                checked.result.materialReviewed !== true ||
-                checked.payload.requireApproval ||
-                checked.payload.operationKey !== input.operationKey ||
-                checked.payload.autoContext !== autoContext ||
-                reviewFingerprint(checked.payload) !== fingerprint ||
-                canonicalJson(checked.payload.checker!) !==
-                  canonicalJson(input.checker as unknown as Json)
-              )
-                continue;
-              verifyInteractionDispatch(db, parent, {
-                authorization: accepted,
-              } as unknown as DispatchInput);
-              source = {
-                kind: 'interaction',
-                id: accepted.interactionId,
-                decisionRevision: accepted.decisionRevision!,
-                targetExecutionId: String(parent.id),
-                checkExecutionId: String(row.id),
-              };
-              break;
-            }
-          }
-          if (
-            !source &&
-            usesBehavior &&
-            accepted.grant &&
-            autoScope(candidateSnapshot as unknown as Json)
-          ) {
-            const grant = parentGrant(db, parent, accepted);
-            source = {
-              kind: 'grant',
-              id: grant.grantId!,
-              revision: grant.revision!,
-              offer: grant.offer!,
-              targetExecutionId: String(parent.id),
-            };
-          }
-          if (source) {
-            reason = 'parent_review';
-            snapshot = candidateSnapshot;
-          }
-        }
-      } catch {
-        // An ineligible parent is not a denial: this Job still gets its own review.
-        source = undefined;
-        reason = undefined;
-        snapshot = decision.snapshot;
-      }
-    }
-    if (
-      !source &&
-      !input.timedOutCheckId &&
-      input.reuseApproval !== false &&
-      (!usesBehavior || preparation?.reusable === true)
-    ) {
-      const rows = db.rows(
-        "SELECT e.* FROM execution e JOIN command c ON c.id=e.origin_command_id WHERE c.kind='authorization.check' AND e.session_id=? AND e.root_work_command_id=? AND e.state='succeeded' AND json_extract(c.request_json,'$.input.operationKey')=? ORDER BY c.seq DESC LIMIT 64",
-        target.session_id!,
-        target.root_work_command_id!,
-        input.operationKey,
-      );
-      let currentAnswers: string | undefined;
-      let currentConversation: string | undefined;
-      let shellContext: string | undefined;
-      for (const row of rows) {
-        const original =
-          row.parent_execution_id &&
-          db.row('SELECT * FROM execution WHERE id=?', row.parent_execution_id);
-        if (
-          !original ||
-          !sameScope(target, original) ||
-          original.kind !== target.kind ||
-          original.adapter_id !== target.adapter_id ||
-          original.definition_version !== target.definition_version ||
-          original.cancel_requested
-        )
-          continue;
-        try {
-          const checked = checkSource(db, original, String(row.id));
-          if (
-            checked.result.decision === 'approve_once' &&
-            !checked.payload.requireApproval &&
-            checked.payload.policyRevision === decision.revision &&
-            checked.payload.autoContext === autoContext &&
-            sameReviewFamily(checked.payload.behavior, input.behavior as unknown as Json) &&
-            reviewFingerprint(checked.payload) === fingerprint &&
-            (!usesBehavior || obj(checked.payload.review).reusable === true) &&
-            canonicalJson(checked.payload.checker!) ===
-              canonicalJson(input.checker as unknown as Json) &&
-            !interveningEffect(db, original, checked.check, target)
-          ) {
-            const reviewed = checked.payload.authorizationContext;
-            const shell =
-              usesBehavior && input.behavior.contractRef === 'builtin.shell.risk-and-command';
-            const markdown =
-              !usesBehavior && usesMarkdownAuthorizationInput(decision.check.request);
-            if (
-              (markdown || shell) !==
-              (reviewed != null && Object.hasOwn(obj(reviewed), 'conversation'))
-            )
-              continue;
-            if (shell) {
-              if (obj(reviewed!).availability !== 'available') continue;
-              // The original operation's own effects are checked separately by interveningEffect.
-              const comparable = (context: Json) => {
-                const { priorEffects: _priorEffects, ...facts } = obj(context);
-                return canonicalJson(facts);
-              };
-              shellContext ??= comparable(
-                authorizationTaskContext(db, target, undefined, decision.check.request, true),
-              );
-              if (comparable(reviewed!) !== shellContext) continue;
-            }
-            if (markdown) {
-              const conversation = obj(reviewed!).conversation;
-              if (!Array.isArray(conversation)) continue;
-              currentConversation ??= canonicalJson(
-                obj(authorizationTaskContext(db, target, undefined, decision.check.request))
-                  .conversation ?? null,
-              );
-              if (canonicalJson(conversation) !== currentConversation) continue;
-              const approvedPlans = (request: Json) =>
-                authorizationCheckContexts(request).flatMap((context) =>
-                  context.approvedPlan ? [context.approvedPlan] : [],
-                );
-              if (
-                canonicalJson(approvedPlans(checked.payload.request!)) !==
-                canonicalJson(approvedPlans(decision.check.request))
-              )
-                continue;
-            }
-            if (reviewed && obj(reviewed).availability === 'available') {
-              if (!markdown && !shell) {
-                currentAnswers ??= canonicalJson(authorizationQuestionAnswers(db, target));
-                if (canonicalJson(obj(reviewed).questionAnswers ?? []) !== currentAnswers) continue;
-              }
-            }
-            source = { kind: 'check', id: String(row.id), targetExecutionId: String(original.id) };
-            reason = 'reused_approval';
-            break;
-          }
-        } catch {
-          /* Stale facts are history, never reusable authority. */
-        }
-      }
-    }
-    if (!source && input.timedOutCheckId && !decision.check.stopOnTimeout) {
-      const checked = checkSource(db, target, input.timedOutCheckId);
-      const result = parsed(checked.check.result_json),
-        timeout = obj(checked.payload.timeout);
-      const fallback = decision.check.timeoutScope;
-      if (
-        checked.check.state !== 'failed' ||
-        checked.payload.stopOnTimeout === true ||
-        result.code !== 'authorization_check_timeout' ||
-        result.deadlineAt !== timeout.deadlineAt ||
-        typeof timeout.deadlineAt !== 'number' ||
-        Date.now() < timeout.deadlineAt ||
-        checked.payload.operationKey !== input.operationKey ||
-        checked.payload.autoContext !== autoContext ||
-        checked.payload.policyRevision !== decision.revision ||
-        checked.payload.requireApproval ||
-        canonicalJson(checked.payload.checker!) !==
-          canonicalJson(input.checker as unknown as Json) ||
-        !fallback ||
-        (fallback !== 'governed' &&
-          (!['workspace_write', 'full_access'].includes(fallback.filesystem) ||
-            !['none', 'internet'].includes(fallback.network)))
-      )
-        return null;
-      snapshot =
-        fallback === 'governed'
-          ? decision.snapshot
-          : (scopeSnapshot(
-              decision.snapshot as unknown as Json,
-              fallback.filesystem,
-              fallback.network,
-            ) as unknown as typeof snapshot);
-      source = { kind: 'check', id: input.timedOutCheckId, targetExecutionId: String(target.id) };
-      reason = 'timeout_continue';
-    }
-    if (!source || !reason) return null;
-    const payload: Json = {
-      targetExecutionId: String(target.id),
-      inputDigest: hash(JSON.parse(String(target.intent_json))),
-      sourceDigest: hash(JSON.parse(String(target.decision_source_json))),
-      ownerGeneration: String(target.owner_generation),
-      policyRevision: decision.revision,
-      operationKey: inheritedTimeout?.operationKey ?? input.operationKey,
-      autoContext,
-      checker: input.checker as unknown as Json,
-      behavior: input.behavior as unknown as Json,
-      ...(input.parentProof ? { parentProof: input.parentProof } : {}),
-      ...(usesBehavior
-        ? {
-            review: (inheritedTimeout
-              ? (inheritedTimeout.review ?? null)
-              : (preparation ?? null)) as unknown as Json,
-          }
-        : {}),
-      controlReads: (decision.controlReads as unknown as Json) ?? null,
-      snapshot: snapshot as unknown as Json,
-      requestedSnapshot: decision.snapshot as unknown as Json,
-      timeoutScope: (decision.check.timeoutScope as unknown as Json) ?? null,
-      reason,
-      source,
-    };
-    const key = `policy/${hash(payload)}`;
-    let command = db.row(
-      "SELECT * FROM command WHERE kind='authorization.policy' AND session_id=? AND operation_key=?",
-      target.session_id!,
-      key,
-    );
-    if (!command) {
-      const id = randomUUID(),
-        request: Json = {
-          kind: 'authorization.policy',
-          parentExecutionId: String(target.id),
-          input: payload,
-        };
-      const origin = db.row('SELECT * FROM command WHERE id=?', target.origin_command_id!)!;
-      db.allocateSessionSequence(String(target.session_id));
-      const seq = db.row('SELECT next_seq FROM session WHERE id=?', target.session_id!)!.next_seq!;
-      db.run(
-        "INSERT INTO command(id,session_id,seq,kind,subject_id,request_digest,request_json,status,receipt_json,origin_store_id,root_work_command_id,root_work_seq,extension_id,scope_kind,scope_id,operation_key) VALUES(?,?,?,'authorization.policy',?,?,?,'applied',?,?,?,?,?,'execution',?,?)",
-        id,
-        target.session_id!,
-        seq,
-        origin.subject_id!,
-        hash(request),
-        canonicalJson(request),
-        canonicalJson({ policyEvidenceId: id }),
-        target.origin_store_id!,
-        target.root_work_command_id!,
-        target.root_work_seq!,
-        '__authorization_policy__',
-        target.id!,
-        key,
-      );
-      db.event(String(target.session_id), String(target.id), 'authorization.policy', {
-        targetExecutionId: String(target.id),
-        policyEvidenceId: id,
-        reason,
-        source,
-        requestedScope:
-          (publicScope(decision.snapshot as unknown as Json) as unknown as Json) ?? null,
-        effectiveScope: (publicScope(snapshot as unknown as Json) as unknown as Json) ?? null,
-      });
-      command = db.row('SELECT * FROM command WHERE id=?', id)!;
-    }
-    const verified = evidence(db, String(command.id));
-    return {
-      policyEvidenceId: String(command.id),
-      reason,
-      snapshot,
-      ...(verified.materialReviewed ? { materialReviewed: true as const } : {}),
-    };
-  });
-}
-
 export function verifyAutoAuthorizationDispatch(db: SqliteOperations, input: DispatchInput): void {
   const value = evidence(db, input.authorization.policyEvidenceId!);
+  const source = obj(value.payload.source);
+  if (source.kind !== 'shell' && source.kind !== 'worktree' && source.kind !== 'mcp_connection')
+    throw new AgentError('authorization_policy_changed');
   if (
     value.target.id !== input.executionId ||
     value.target.origin_store_id !== input.expectedStoreId ||

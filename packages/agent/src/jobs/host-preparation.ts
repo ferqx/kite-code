@@ -1,8 +1,20 @@
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, lstatSync, mkdtempSync, realpathSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdtempSync, readdirSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { acceptedScopeLeaves } from '../execution-runtime/authority';
+import { consumeGrant } from '../execution-runtime/grants';
+import {
+  type HostShellExecutionScope,
+  type HostShellExecutionScopeResolver,
+  resolveHostShellExecutionScope,
+} from '../execution-runtime/sandbox';
+import { compileProfile, confinedProfile } from '../execution-runtime/seatbelt';
 import { type JobContext, JobStartError } from '../extensions';
+import type { FileSelection } from '../permissions/direct-process';
+import { packageTask, projectScript, projectTest } from '../permissions/shell-invocation';
+import type { ShellAccess } from '../shell-access';
+import { isSessionOutputName } from '../tools/session-output-path';
 import type { PreparedMacosShellLaunch } from './confined-preparation';
 import {
   desktopLaunch,
@@ -11,16 +23,22 @@ import {
   hasDesktopGrant,
 } from './desktop-application';
 import { launchIdentity, removeRuntimeTemp, verifyLaunchIdentities } from './launch-identity';
+import { materialize, projectInputs } from './node-project';
+import { commitProject, projectTree } from './project-commit';
 import { captureProtectedFiles } from './protected-files';
 import { captureReadOnlySource } from './read-only-source';
-import { SEATBELT_BASE_POLICY } from './seatbelt';
-import {
-  type HostShellExecutionScope,
-  type HostShellExecutionScopeResolver,
-  resolveHostShellExecutionScope,
-} from './shell-scope';
+import { creationParents } from './shell-access';
 
 export interface MacosHostPaths {
+  /** Trusted host plan. Never inferred from shell command text. */
+  readonly scratchOnly?: boolean;
+  readonly workspaceReadOnly?: boolean;
+  readonly isolatedTest?: boolean;
+  readonly operands?: FileSelection;
+  readonly publicNetworkOnly?: boolean;
+  readonly access?: ShellAccess;
+  readonly accessParents?: ReturnType<typeof creationParents>;
+  readonly publicationTarget?: string;
   readonly cwd: string;
   readonly workspaceRoot?: string;
   readonly worktreeRoots?: readonly { path: string; dev: string; ino: string }[];
@@ -36,6 +54,9 @@ export interface MacosHostPaths {
   readonly desktopCli?: string;
   readonly protectedRoots: readonly string[];
   readonly protectedFiles?: readonly string[];
+  readonly bundledRuntime?: NonNullable<
+    import('../permissions/shell-options').ShellConfigurationOptions['host']
+  >['bundledRuntime'];
   readonly readonlyAssets?: readonly string[];
   readonly runtimeReadOnlyRoots?: readonly string[];
   readonly scratch?: import('./shell-scratch').ShellScratch;
@@ -48,9 +69,6 @@ export interface MacosHostPaths {
     | 'full_access'
     | ((context: JobContext) => 'workspace_write' | 'full_access');
 }
-const quote = (path: string) => `"${path.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`;
-const subpath = (path: string) => `(subpath ${quote(path)})`;
-const literal = (path: string) => `(literal ${quote(path)})`;
 const within = (root: string, path: string) => {
   const value = relative(root, path);
   return !isAbsolute(value) && value !== '..' && !value.startsWith(`..${sep}`);
@@ -65,13 +83,21 @@ function ancestors(path: string) {
 
 export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readonly string[]) {
   if (process.platform !== 'darwin') throw Error('host_shell_platform_unsupported');
+  const runtimeAssets = [
+    ...(options.readonlyAssets ?? []),
+    ...(options.bundledRuntime?.assets ?? []),
+  ];
+  const runtimeRoots = [
+    ...(options.runtimeReadOnlyRoots ?? []),
+    ...(options.bundledRuntime?.roots ?? []),
+  ];
   if (
     [
       options.protectedRoots,
       options.additionalWritableRoots ?? [],
       options.protectedFiles ?? [],
-      options.readonlyAssets ?? [],
-      options.runtimeReadOnlyRoots ?? [],
+      runtimeAssets,
+      runtimeRoots,
     ].some((paths) => paths.length > 128)
   )
     throw Error('host_shell_paths_invalid');
@@ -103,15 +129,13 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
     )
   )
     throw Error('host_shell_workspace_protected');
-  const readonly = (options.runtimeReadOnlyRoots ?? []).map((path) => launchIdentity(path));
-  const assets = [
-    ...new Set([...binaries, '/usr/bin/sandbox-exec', ...(options.readonlyAssets ?? [])]),
-  ].map((path) => launchIdentity(path, !lstatSync(realpathSync.native(path)).isDirectory()));
+  const readonly = runtimeRoots.map((path) => launchIdentity(path));
+  const assets = [...new Set([...binaries, '/usr/bin/sandbox-exec', ...runtimeAssets])].map(
+    (path) => launchIdentity(path, !lstatSync(realpathSync.native(path)).isDirectory()),
+  );
   // Trusted executables remain identity-bound. Only explicit host limits deny
   // writes to their paths; ordinary Full does not seal their parent directories.
-  const readonlyAssetPaths = new Set(
-    (options.readonlyAssets ?? []).map((path) => realpathSync.native(path)),
-  );
+  const readonlyAssetPaths = new Set(runtimeAssets.map((path) => realpathSync.native(path)));
   const readonlyAssets = assets.filter((asset) => readonlyAssetPaths.has(asset.canonical));
   const bindings = [
     cwd,
@@ -166,18 +190,127 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
   return (command: string, shell: string, context: JobContext): PreparedMacosShellLaunch => {
     verifyLaunchIdentities(bindings);
     privateFiles.verify();
-    const scope = resolveHostShellExecutionScope(
+    const accepted = resolveHostShellExecutionScope(
       options.executionScope,
       options.filesystemScope,
       context,
     );
+    const approved = consumeGrant(context);
+    const recovery = approved?.grant;
+    const output = approved?.output;
+    if (output) {
+      verifyLaunchIdentities([output]);
+      if (readdirSync(output.canonical).length) throw Error('shell_recovery_output_exists');
+    }
+    const recoveryOutput = output?.canonical;
+    const outputPaths = output ? [output.canonical] : [];
+    const launchBindings = output ? [...bindings, output] : bindings;
+    const native = recovery?.kind === 'native';
+    const local = recovery?.kind === 'seatbelt' ? recovery : undefined;
+    if (
+      recovery &&
+      (options.access ||
+        accepted.gui ||
+        accepted.filesystem !== 'workspace_write' ||
+        accepted.network !== 'none' ||
+        options.workspaceReadOnly ||
+        options.scratchOnly ||
+        options.publicationTarget ||
+        options.operands ||
+        !acceptedScopeLeaves(context, 'shell.command').every((l) => l.mode === 'auto'))
+    )
+      throw Error('invalid_shell_recovery');
+    if (
+      native &&
+      (protectedRoots.length ||
+        privateFiles.deniedPaths.length ||
+        sourceProjection ||
+        options.readonlyAssets?.length ||
+        options.runtimeReadOnlyRoots?.length ||
+        ((readonlyAssets.length || readonly.length) &&
+          recovery.bundledRuntimeAccess !== 'current_user') ||
+        writable.length ||
+        options.isolatedTest)
+    )
+      throw Error('native_shell_recovery_unavailable');
+    const access = options.access;
+    if (access?.service || access?.read_paths || access?.network === 'preview')
+      throw Error('preview_requires_host');
+    if (
+      access &&
+      (accepted.gui ||
+        (access.network && accepted.network !== 'internet') ||
+        (access.write_paths && accepted.filesystem !== 'full_access'))
+    )
+      throw Error('shell_access_unavailable');
+    const scope: HostShellExecutionScope = native
+      ? { filesystem: 'full_access', network: 'internet' }
+      : local?.network === 'public_https'
+        ? { filesystem: 'workspace_write', network: 'internet' }
+        : access
+          ? {
+              filesystem: 'workspace_write' as const,
+              network: access.network ? ('internet' as const) : ('none' as const),
+            }
+          : accepted;
+    const parents = creationParents(access);
+    if (options.accessParents) verifyLaunchIdentities(options.accessParents);
     const filesystem = scope.filesystem;
+    const publication = options.publicationTarget;
+    if (
+      publication !== undefined &&
+      (options.scratchOnly ||
+        !isSessionOutputName(publication) ||
+        !/\.(docx|xlsx|pptx|pdf)$/iu.test(publication))
+    )
+      throw Error('publication_target_invalid');
+    const readOnly = options.workspaceReadOnly;
+    if (
+      readOnly &&
+      (publication !== undefined ||
+        options.scratchOnly ||
+        !within(workspace.canonical, cwd.canonical))
+    )
+      throw Error('readonly_scope_unavailable');
+    const operands = options.operands;
+    if (
+      operands &&
+      (!acceptedScopeLeaves(context, 'shell.command').every((l) => l.mode === 'auto') ||
+        !options.scratch ||
+        options.isolatedTest)
+    )
+      throw Error('invalid_operand_scope');
+    const testView = options.isolatedTest || !!operands;
+    const writing =
+      !!testView &&
+      projectScript(command) &&
+      !!options.scratch &&
+      acceptedScopeLeaves(context, 'shell.command').some((leaf) => leaf.mode === 'auto');
+    if (
+      testView &&
+      ((!operands && !projectTest(command) && !writing) ||
+        readOnly ||
+        publication !== undefined ||
+        options.scratchOnly ||
+        cwd.canonical !== workspace.canonical)
+    )
+      throw Error('project_view_invalid');
+    const isolated = testView || readOnly || publication !== undefined || options.scratchOnly;
+    if (isolated && (scope.gui || scope.network !== 'none' || filesystem !== 'workspace_write'))
+      throw Error('scratch_scope_unavailable');
+    const broker = options.publicNetworkOnly || access?.network === 'public';
+    if (access && (isolated || (broker && access.network === 'localhost')))
+      throw Error('shell_access_unavailable');
+    if (broker && (scope.gui || scope.network !== 'internet' || filesystem !== 'workspace_write'))
+      throw Error('egress_scope_invalid');
     const desktop = scope.gui && options.desktopCli ? desktopProof(context) : undefined;
     if (
       scope.gui &&
       (options.macosGui !== true ||
-        (!context.dispatchAuthorization?.directApproval &&
-          !(desktop && (hasDesktopGrant(context, desktop) || fullDesktopDispatch(context)))) ||
+        !desktop ||
+        (context.dispatchAuthorization?.directApproval !== 'human' &&
+          !hasDesktopGrant(context, desktop) &&
+          !fullDesktopDispatch(context)) ||
         protectedRoots.length ||
         privateFiles.deniedPaths.length ||
         writable.length ||
@@ -209,115 +342,243 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
           cleanup,
         };
       }
-      if (scope.gui)
+      if (native)
         return {
+          recoveryGrant: recovery,
+          recoveryOutput,
           executable: realpathSync.native(shell),
           argv: ['-c', command],
           cwd: cwd.canonical,
           temp,
-          identities: [...bindings, runtimeTemp],
+          identities: [...launchBindings, runtimeTemp],
           runtimeTemp,
           preserveHostHome: true,
           hostScope: scope,
           cleanup,
         };
-      const scratch = options.scratch?.directory(
-        context.sessionId,
-        workspace.canonical,
-        tempBase.canonical,
-      );
+      const scratch =
+        testView || readOnly
+          ? undefined
+          : options.scratch?.directory(context.sessionId, workspace.canonical, tempBase.canonical);
       const scratchRoots = scratch ? [scratch.root.canonical] : [];
-      const assetFilters = assets.map((asset) =>
-        asset.digest === null ? subpath(asset.canonical) : literal(asset.canonical),
-      );
-      const readonlyFilters = [
-        ...readonlyAssets.map((asset) =>
-          asset.digest === null ? subpath(asset.canonical) : literal(asset.canonical),
-        ),
-        ...readonly.map((root) => subpath(root.canonical)),
-        ...(sourceProjection ? [subpath(sourceProjection.source.canonical)] : []),
-      ];
-      // Denies retain precedence. Only this original tree and exact ancestor
-      // metadata escape the private read deny; ancestors still cannot be listed.
       const sourceAncestors =
         sourceProjection?.ancestors
-          .filter((ancestor) =>
-            protectedRoots.some((root) => within(root.canonical, ancestor.canonical)),
-          )
-          .map((ancestor) => literal(ancestor.canonical)) ?? [];
-      const privateReadFilters = protectedRoots.map((root) =>
-        sourceProjection && within(root.canonical, sourceProjection.source.canonical)
-          ? `(require-all ${subpath(root.canonical)} (require-not (require-any ${subpath(sourceProjection.source.canonical)} ${sourceAncestors.join(' ')})))`
-          : subpath(root.canonical),
-      );
-      const privateFileFilters = privateFiles.deniedPaths.map(subpath);
+          .filter((a) => protectedRoots.some((r) => within(r.canonical, a.canonical)))
+          .map((a) => a.canonical) ?? [];
       const managed = filesystem === 'workspace_write' && options.managedWrites?.(context);
-      const profile = [
-        SEATBELT_BASE_POLICY.replace('(deny process-fork)', '(allow process-fork)'),
-        '(allow file-read* file-read-metadata)',
-        filesystem === 'full_access'
-          ? '(allow file-map-executable)'
-          : `(allow file-map-executable ${[workspace.canonical, ...system, ...readonly.map((root) => root.canonical)].map(subpath).join(' ')} ${assetFilters.join(' ')})`,
-        filesystem === 'full_access'
-          ? '(allow file-write* file-write-create file-write-unlink file-ioctl)'
-          : `(allow file-write* file-write-create file-write-unlink file-ioctl ${[workspace.canonical, ...writable.map((root) => root.canonical), temp, ...scratchRoots].map(subpath).join(' ')})`,
-        ...(managed
-          ? [
-              `(allow file-write* ${subpath(managed.target)} ${subpath(managed.commonDir)})`,
-              ...managed.parents.map((path) => `(allow file-write-create ${literal(path)})`),
-            ]
-          : []),
-        ...(readonlyFilters.length
-          ? [
-              `(deny file-write* file-write-create file-write-unlink file-ioctl ${readonlyFilters.join(' ')})`,
-            ]
-          : []),
-        ...(privateReadFilters.length
-          ? [`(deny file-read* file-read-metadata ${privateReadFilters.join(' ')})`]
-          : []),
-        ...(privateFileFilters.length
-          ? [
-              `(deny file-read* file-read-metadata process-exec file-map-executable file-write* file-write-create file-write-unlink file-ioctl ${privateFileFilters.join(' ')})`,
-            ]
-          : []),
-        // A child cannot redirect a missing private parent before credentials appear.
-        ...(privateFiles.missingParents.length
-          ? [`(deny file-write-create ${privateFiles.missingParents.map(literal).join(' ')})`]
-          : []),
-        ...(sourceAncestors.length
-          ? [`(deny file-read-data file-read-xattr ${sourceAncestors.join(' ')})`]
-          : []),
-        ...(protectedRoots.length
-          ? [
-              `(deny process-exec file-map-executable file-write* file-write-create file-write-unlink file-ioctl ${protectedRoots.map((root) => subpath(root.canonical)).join(' ')})`,
-            ]
-          : []),
-        ...(renameProtected.length
-          ? [`(deny file-write-unlink ${renameProtected.map(literal).join(' ')})`]
-          : []),
-        `(deny process-exec file-map-executable ${[temp, ...scratchRoots].map(subpath).join(' ')})`,
-        scope.network === 'internet' ? '(allow network*)' : '(deny network*)',
-        ...(filesystem === 'full_access'
-          ? []
-          : [
-              '(deny network-bind (local unix-socket))',
-              '(deny network-outbound (remote unix-socket))',
-            ]),
-      ].join('\n');
+      if (
+        isolated &&
+        ((!testView &&
+          !readOnly &&
+          (!scratch || (!publication && scratch.root.canonical !== cwd.canonical))) ||
+          managed ||
+          sourceProjection ||
+          writable.length)
+      )
+        throw Error('scratch_scope_unavailable');
+      const roots = readonly.map((r) => r.canonical);
+      const privateRoots = protectedRoots.map((r) => r.canonical);
+      const files = assets.filter((a) => a.digest !== null).map((a) => a.canonical);
+      const dirs = assets.filter((a) => a.digest === null).map((a) => a.canonical);
+      const publish = publication ? join(workspace.canonical, publication) : undefined;
+      const compile = (port = 0) =>
+        isolated
+          ? confinedProfile(
+              testView || readOnly ? temp : scratch!.root.canonical,
+              temp,
+              [...roots, ...system, ...(readOnly ? [workspace.canonical] : [])],
+              files,
+              privateRoots,
+              privateFiles.deniedPaths,
+              privateFiles.missingParents,
+              {
+                maps: [...system, ...roots],
+                loopback: local?.network === 'local_ip',
+                localConnect: local?.network === 'localhost',
+                executableTemp: local?.executableTemp,
+                ...(publish
+                  ? {
+                      publish,
+                      readFiles: [workspace.canonical],
+                      metadata: [...ancestors(workspace.canonical), publish],
+                    }
+                  : {}),
+              },
+            )
+          : compileProfile(
+              {
+                fork: true,
+                full: filesystem === 'full_access',
+                executableTemp: local?.executableTemp ? temp : undefined,
+                network:
+                  local?.network === 'local_ip'
+                    ? 'loopback'
+                    : local?.network === 'localhost'
+                      ? 'localhost'
+                      : broker
+                        ? 'proxy'
+                        : scope.network === 'none'
+                          ? 'none'
+                          : access?.network === 'localhost'
+                            ? 'localhost'
+                            : 'internet',
+                ...(broker
+                  ? {
+                      reads: [
+                        workspace.canonical,
+                        temp,
+                        ...outputPaths,
+                        ...scratchRoots,
+                        ...system,
+                        ...roots,
+                        ...dirs,
+                        '/private/etc/ssl',
+                      ],
+                      readFiles: [
+                        ...files,
+                        '/dev/null',
+                        '/dev/urandom',
+                        '/dev/random',
+                        '/private/var/select/sh',
+                        // Apple command-line shims resolve the selected developer tools here.
+                        '/private/var/db/xcode_select_link',
+                        '/private/var/select/developer_dir',
+                        '/Library/Preferences/com.apple.dt.Xcode.plist',
+                      ],
+                      metadata: [
+                        ...system,
+                        workspace.canonical,
+                        temp,
+                        ...outputPaths,
+                        ...scratchRoots,
+                        ...roots,
+                        ...assets.map((a) => a.canonical),
+                      ].flatMap(ancestors),
+                      hidden: ['.git', '.ssh', '.env', '.aws', '.npmrc', '.netrc'].map((name) =>
+                        join(workspace.canonical, name),
+                      ),
+                    }
+                  : {}),
+                maps: [workspace.canonical, ...system, ...roots, ...dirs],
+                executables: files,
+                writes: [
+                  workspace.canonical,
+                  ...writable.map((r) => r.canonical),
+                  ...outputPaths,
+                  temp,
+                  ...scratchRoots,
+                ],
+                create: access?.write_paths,
+                locked: [
+                  ...readonlyAssets.filter((a) => a.digest === null).map((a) => a.canonical),
+                  ...roots,
+                  ...(sourceProjection ? [sourceProjection.source.canonical] : []),
+                ],
+                lockedFiles: readonlyAssets
+                  .filter((a) => a.digest !== null)
+                  .map((a) => a.canonical),
+                privateRoots,
+                deniedFiles: [...privateFiles.deniedPaths],
+                missing: [...privateFiles.missingParents],
+                ancestors: renameProtected,
+                temp: [temp, ...scratchRoots, ...outputPaths],
+                source: sourceProjection?.source.canonical,
+                sourceAncestors,
+                ...(managed
+                  ? {
+                      managed: [managed.target, managed.commonDir],
+                      managedParents: managed.parents,
+                    }
+                  : {}),
+              },
+              port,
+            );
+      const profile = compile();
       if (Buffer.byteLength(profile) > 128 * 1024) throw Error('host_shell_profile_too_large');
-      return {
+      const launch: PreparedMacosShellLaunch = {
         executable: '/usr/bin/sandbox-exec',
         argv: ['-p', profile, realpathSync.native(shell), '-c', command],
-        cwd: cwd.canonical,
+        cwd: testView ? join(temp, 'project') : publication ? temp : cwd.canonical,
         temp,
         scratch,
-        identities: [...bindings, runtimeTemp, ...(scratch ? [scratch.root] : [])],
+        identities: [
+          ...launchBindings,
+          ...parents,
+          runtimeTemp,
+          ...(scratch ? [scratch.root] : []),
+        ],
         runtimeTemp,
         profileDigest: createHash('sha256').update(profile).digest('hex'),
-        preserveHostHome: true,
-        hostScope: scope,
+        preserveHostHome: !isolated && !broker,
+        hostScope: local && local.network !== 'none' ? { ...scope, network: 'internet' } : scope,
+        ...(local ? { recoveryGrant: local, recoveryOutput } : {}),
+        ...(local && local.network !== 'none'
+          ? {
+              networkAccess: local.network === 'public_https' ? ('public' as const) : local.network,
+            }
+          : {}),
+        ...(broker
+          ? { networkAccess: 'public' as const }
+          : access?.network
+            ? { networkAccess: access.network }
+            : {}),
         cleanup,
       };
+      if (testView)
+        launch.prepareView = async (signal) => {
+          const excluded = [
+            ...protectedRoots.map((root) => root.canonical),
+            ...privateFiles.deniedPaths,
+            control.canonical,
+            tempBase.canonical,
+            ...readonly.map((root) => root.canonical),
+          ];
+          const before = await projectTree(workspace, launch.cwd, excluded, signal, operands);
+          const task = packageTask(command);
+          // An adjacent private node_modules is visible through ordinary module
+          // resolution and never enters the set eligible for publication.
+          if (
+            !operands &&
+            (task || /^(?:node|bun) /u.test(command)) &&
+            existsSync(join(workspace.canonical, 'node_modules'))
+          ) {
+            const { files } = await projectInputs(workspace, excluded, signal);
+            await materialize(
+              temp,
+              new Map([...files].filter(([name]) => name.startsWith('node_modules/'))),
+              signal,
+            );
+          }
+          if (writing || operands) {
+            const view = launchIdentity(launch.cwd);
+            launch.identities.push(view);
+            const protectedPaths = excluded
+              .filter((path) => within(workspace.canonical, path))
+              .map((path) => relative(workspace.canonical, path));
+            launch.commitView = () =>
+              commitProject({
+                root: workspace,
+                control,
+                before,
+                selection: operands,
+                task,
+                view,
+                signal,
+                protectedPaths,
+                executionId: context.executionId,
+                consume: (count, size) => options.scratch!.consumeProjectChanges(count, size),
+              });
+          }
+        };
+      if (broker)
+        launch.bindEgress = (port) => {
+          if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error('egress_invalid');
+          const selected = compile(port);
+          if (selected === profile) throw Error('egress_unavailable');
+          launch.argv[1] = selected;
+          launch.profileDigest = createHash('sha256').update(selected).digest('hex');
+        };
+      return launch;
     } catch (error) {
       cleanup();
       // No supervisor exists yet. A failed integrity check is a confirmed non-start.

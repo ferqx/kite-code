@@ -206,29 +206,27 @@ export async function fixture(options: {
   writeFileSync(
     configurationPath,
     JSON.stringify({
-      // A targeted timeout still needs enough budget for its independently
-      // approved prerequisite read. Only the exact target's response is delayed.
-      autoApproval: {
-        timeoutMs: options.decision === 'timeout' ? 600 : 8000,
-      },
-      modelId: 'fixed',
-      models: [
-        {
-          id: 'fixed',
-          provider: 'compatible',
-          model: 'fixed',
-          baseURL: `${provider.url.href}v1`,
+      agent: { model: 'local:fixed', autoApproval: { timeoutMs: 8000 } },
+      providers: {
+        local: {
+          type: 'openai-compatible',
+          baseURL: provider.url.href + 'v1',
+          models: { fixed: {} },
         },
-      ],
-      tools: (options.editOnly
-        ? ['files.read', 'files.edit']
-        : ['files.read', 'files.write', 'files.edit', 'task.spawn', 'task.events', 'task.list']
-      ).map((id) => ({ id })),
+      },
     }),
   );
   const host = createDefaultProcessConfiguration({
     profile,
     userConfigurationPath: configurationPath,
+    hostConfiguration: {
+      configuration: {
+        tools: (options.editOnly
+          ? ['files.read', 'files.edit']
+          : ['files.read', 'files.write', 'files.edit', 'task.spawn', 'task.events', 'task.list']
+        ).map((id) => ({ id })),
+      },
+    },
     localCodex: false,
     credentialBackend: createTemporaryCredentialBackend(),
     ...(options.childFileCeiling
@@ -415,8 +413,15 @@ export async function fixture(options: {
         });
         if (options.forbidHumanApproval) expect(interactions).toEqual([]);
         for (const card of interactions) {
+          if (options.decision === 'cancel') {
+            reviewing = true;
+            continue;
+          }
           options.beforeAnswer?.(paths);
-          const decision = options.batchAnswer?.(card, paths);
+          const decision =
+            options.decisionTool && options.decisionTool !== card.definitionId
+              ? 'approve'
+              : options.batchAnswer?.(card, paths);
           if (decision === 'hold') continue;
           await runtime.answerInteraction({
             expectedStoreId: storeId,
