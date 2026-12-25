@@ -1516,7 +1516,7 @@ nativeTest(
 );
 
 nativeTest(
-  'formal Request Approval runs opaque Workspace Shell once and independently approves outside writes and Internet',
+  'formal Request Approval runs opaque Workspace Shell once and independently approves outside writes and inferred loopback access',
   async () => {
     const f = await fixture({ persistentPermissions: true, hostBoundary: true });
     let connections = 0;
@@ -1536,6 +1536,8 @@ nativeTest(
       await f.approve('shell.execute', `${prefix}-tool`);
     };
     try {
+      // This control deliberately remains offline even though the command includes curl.
+      f.a.permissions({ filesystem: 'workspace_write', network: 'none' });
       f.a.command(
         `printf begin >> effect; printf blocked > '${outside}'; ${curl}; printf end >> effect`,
       );
@@ -1571,10 +1573,13 @@ nativeTest(
       expect(connections).toBe(0);
       expect(readFileSync(join(f.workspace, 'effect'), 'utf8')).toBe('beginendoutside');
 
-      f.a.permissions({ filesystem: 'workspace_write', network: 'internet' });
+      f.a.permissions();
       f.a.command(`printf blocked > '${outside}'; ${curl}; printf network >> effect`);
       await f.submit('grant-network-denied');
       const deny = await f.card('shell.execute');
+      expect(deny.request).toMatchObject({
+        policy: { executionScope: { filesystem: 'workspace_write', network: 'internet' } },
+      });
       expect(connections).toBe(0);
       await f.runtime.answerInteraction({
         ...f.base,
@@ -1597,6 +1602,9 @@ nativeTest(
       });
       expect(networkWork.cards.map((row) => row.definitionId)).toEqual(['shell.execute']);
       expect(connections).toBe(1);
+      expect(await latestJob()).toMatchObject({
+        reference: { confinement: { networkAccess: 'localhost' } },
+      });
       expect(readFileSync(outside, 'utf8')).toBe('granted');
       expect(readFileSync(join(f.workspace, 'effect'), 'utf8')).toBe('beginendoutsidenetwork');
       expect(await latestJob()).toMatchObject({
