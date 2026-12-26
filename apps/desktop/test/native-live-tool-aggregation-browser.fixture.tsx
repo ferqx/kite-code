@@ -1302,6 +1302,26 @@ window.liveAggregationFixture = {
       .map((byte) => byte.toString(16).padStart(2, '0'))
       .join('');
     const executionId = `model-${id}`;
+    // A reasoning snapshot alone does not establish that the model is still working.
+    if (reasoningOnly) {
+      const model = executions.find((item) => item.id === executionId);
+      const status = complete ? 'succeeded' : 'running';
+      if (model) model.status = status;
+      else
+        executions.push({
+          id: executionId,
+          originStoreId: 'store',
+          sessionId: 'a',
+          runId: run.id,
+          kind: 'model',
+          definitionId: 'model',
+          definitionVersion: '1',
+          status,
+          result: null,
+          resultRevision: '0',
+          cancelRequestedAt: null,
+        });
+    }
     modelSnapshots.set(executionId, {
       storeId: 'store',
       sessionId: 'a',

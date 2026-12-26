@@ -308,7 +308,9 @@ Native 提供 `retainedPresentation` 时，输入区的模型或审核标签可�
 
 同一组件的 `.response-status` 与 `.message-meta` 沿[共享 CSS](src/desktop/style.css)共用28px信息行高度并垂直居中。独立流式消息直接在原 `.message-meta` 中显示提示，完成后替换为原时间与具备资格的复制控件；回复期间不叠加第二行时间或额外占位。准确轮次的提示继续位于处理过程折叠区外；上方为展开过程的最后一条Agent正文时，与完成后的工具栏同样距正文2px，轮次底部保留8px，避免原24px轮次留白造成完成时下一条消息上移16px。上方为展开工具时仍使用原混合间距，收起过程或尚无正文时保留原正文块间距。显示提示时过程区不叠加底部padding。底部跟随继续由阅读内容高度驱动，复制资格、过程内无信息栏与活动状态的来源规则保持。
 
-思考和准备阶段的提示使用 `--conversation-text-size`（默认14px）和 `--muted-foreground`，使用 [shadcn shimmer](https://ui.shadcn.com/docs/utils/shimmer) 的全局光带宽度和颜色，每 1.5 秒扫过一次。全局光带较宽，默认 1.6 秒扫过一次。深色主题在动画期间压低中性文字底色并提高亮峰，浅色主题加深峰值。峰值保留部分文字原色。强制颜色模式使用静态文本。思维链、工具和空回复提示将运行状态交给共享 `TraceLine`。[ConversationTrace](src/desktop/ConversationTrace.tsx) 在活动摘要或单条活动思考的 `TraceIcon` 槽显示 14px「思考火花」图标。每 2.5 秒完成一轮，主星先转半圈并停住，右上和左下的星点依次亮起后再继续转动。当前段在已核实运行的工具交接期维持图标，标题沿用原动作。静态摘要取第一条可见工具的图标，纯思考使用 AI 大脑图标。工具图标使用 `TraceIcon` 的统一尺寸。思维链中的图标和开合箭头按当前字体度量做视觉对齐，文字沿用原来的行高和间距。折叠箭头保持布局占位，只旋转内部 SVG，并遵循系统的减少动态效果设置。工具动作和描述共用一个 `TraceTitle`，由 shadcn 默认流光覆盖整段文字。启用减少动态效果时，进行中图标和标题静态显示。
+桌面会话的运行提示使用 `--conversation-text-size`（默认 14px）。[RunningTurnStatus](src/desktop/conversation/messages.tsx) 中的「进行中」和计时数字不参与扫光。思考和工具标题使用 [shadcn shimmer](https://ui.shadcn.com/docs/utils/shimmer)。[会话样式](src/desktop/styles/markdown-and-panels.css)将 Trace 行的扫光周期设为 1.35 秒，浅色主题用黑色峰值，深色主题用白色峰值。思考标题使用 1.6em 光带，工具动作与描述共用一个 `TraceTitle` 和 3.5em 光带。普通非 Trace 的 `.response-status` 仍使用 1.5 秒周期，附件等其他组件沿用全局参数。
+
+[ConversationTrace](src/desktop/ConversationTrace.tsx) 在活动摘要或单条活动思考的 `TraceIcon` 槽显示 14px「思考火花」。[图标动画](src/desktop/styles/tool-activity.css) 每 2 秒完成一轮，主星转半圈时短暂放大并填实，停住后右上和左下的星点依次放大、亮起。当前段在已核实运行的工具交接期维持图标，标题沿用原动作。静态摘要取第一条可见工具的图标，纯思考使用 AI 大脑图标。工具图标使用 `TraceIcon` 的统一尺寸。思维链中的图标和开合箭头按当前字体度量做视觉对齐，文字沿用原来的行高和间距。折叠箭头保持布局占位，只旋转内部 SVG，并遵循系统的减少动态效果设置。减少动态效果和强制颜色模式均停用思考火花动画和标题扫光。
 
 `17dcef51f` 加当前工作树在 Windows Chromium 158 运行[会话交互浏览器回归](../../apps/desktop/test/isolated/conversation-interactions-browser.test.ts)的工具过渡场景。深浅主题下逐帧检查工具回执交接、全部工具结算但轮次仍运行、轮次结束，以及 14px 图标槽与标题位置。浏览器还核对了半圈停止与小星点接力、结束时恢复原工具图标，以及减少动态效果下的静态星形。等待与执行权待核实由[思考轮次回归](test/desktop-reasoning-turns.test.tsx)覆盖。
 

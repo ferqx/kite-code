@@ -823,7 +823,9 @@ test('running trace reports progress before the first model body arrives', () =>
         />,
       ),
     );
-    expect(dom.window.document.querySelector('[role="status"]')?.textContent).toBe(label);
+    const indicator = dom.window.document.querySelector('[role="status"]')!;
+    expect(indicator.textContent).toBe(label);
+    expect(indicator.classList.contains('motion-safe:shimmer')).toBe(false);
     dom.window.close();
   }
   for (const unavailable of [true, false]) {
@@ -882,6 +884,9 @@ test('temporary read failure retains the permitted Run timer and an ownership lo
     expect(dom.window.document.querySelector('.agent-turn-running')?.textContent).toBe(
       executionUnconfirmed ? undefined : '进行中 1 秒',
     );
+    expect(
+      dom.window.document.querySelector('.agent-turn-running [class~="motion-safe:shimmer"]'),
+    ).toBeNull();
     dom.window.close();
   }
 });

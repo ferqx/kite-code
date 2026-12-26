@@ -1197,3 +1197,18 @@
     -webkit-text-fill-color: currentColor;
   }
 }
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .conversation-trace-turn [data-trace-line] {
+    --shimmer-duration: 1.35s;
+    --shimmer-spread: 3.5em;
+    --shimmer-color: black;
+
+    [data-theme="dark"] & {
+      --shimmer-color: white;
+    }
+  }
+  /* Keep the moving peak distinct on short labels, even at larger text sizes. */
+  .conversation-trace-turn [data-reasoning] {
+    --shimmer-spread: 1.6em;
+  }
+}
