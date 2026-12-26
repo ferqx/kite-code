@@ -53,6 +53,8 @@ export interface Message {
   readonly agentReportContinuation?: true;
   /** Host-confirmed input in an existing Turn. */
   readonly inputKind?: 'input.steer' | 'interaction.answer';
+  /** Presentation-only question and answer pairs from a saved ask_user reply. */
+  readonly askReply?: readonly { readonly question: string; readonly answer: string }[];
   readonly role: 'user' | 'assistant' | 'tool' | 'subagent' | 'system' | 'thinking';
   readonly text: string;
   readonly settled: boolean;

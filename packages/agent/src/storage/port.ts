@@ -1517,6 +1517,10 @@ export interface Store {
   getHostMutation(
     input: WriteContext & { commandId: string; subjectId: string },
   ): Promise<HostMutationRecord | null>;
+  /** Drain durable root question answers at a safe Model boundary, optionally parking for pending cards. */
+  receiveAsyncQuestions(
+    input: OwnedWrite & { runId: string; park?: true },
+  ): Promise<{ received: number; pending: boolean }>;
   requestInteraction(
     input: OwnedWrite & {
       interactionId: string;

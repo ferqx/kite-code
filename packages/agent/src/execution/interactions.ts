@@ -1207,7 +1207,18 @@ export class InteractionGate {
 
   informationRequester(
     scope: InteractionScope,
-  ): (input: { kind: 'question' | 'plan_review'; request: Json }) => Promise<AcceptedInformation> {
+  ): (input: { kind: 'question' | 'plan_review'; request: Json }) => Promise<AcceptedInformation>;
+  informationRequester(
+    scope: InteractionScope,
+    deferred: true,
+  ): (input: { kind: 'question' | 'plan_review'; request: Json }) => Promise<string>;
+  informationRequester(
+    scope: InteractionScope,
+    deferred = false,
+  ): (input: {
+    kind: 'question' | 'plan_review';
+    request: Json;
+  }) => Promise<AcceptedInformation | string> {
     let ordinal = 0;
     return async ({ kind, request }) => {
       scope.signal.throwIfAborted();
@@ -1218,6 +1229,15 @@ export class InteractionGate {
       if (++ordinal > 64) throw new AgentError('interaction_limit');
       const execution = await this.store.getExecution(scope.executionId);
       if (!execution) throw new AgentError('execution_not_found');
+      if (
+        deferred &&
+        (kind !== 'question' ||
+          !execution.runId ||
+          execution.sessionId !== scope.owner.sessionId ||
+          execution.definitionId !== 'ask_user' ||
+          execution.definitionVersion !== '1')
+      )
+        throw new AgentError('interaction_scope_denied');
       const observePermission = async (): Promise<InformationPermissionStamp> => {
         scope.signal.throwIfAborted();
         const decision = await this.permissions.authorize({
@@ -1261,11 +1281,12 @@ export class InteractionGate {
         definitionId: execution.definitionId,
         definitionVersion: execution.definitionVersion,
         inputDigest: await semanticDigest(execution.input),
-        policyRevision: 'information-1',
+        policyRevision: deferred ? 'information-async-question-2' : 'information-1',
         requiredRefs: [...requiredRefs],
         source: execution.decisionSource,
         request,
       });
+      if (deferred) return interaction.id;
       const answered = await this.wait(scope, interaction);
       let accepted: InteractionRecord | undefined;
       // A saved human answer survives mode changes. Re-observe only a stale

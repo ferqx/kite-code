@@ -56,6 +56,7 @@ export function spawnTuiPTY(input: {
   cwd: string;
   env?: NodeJS.ProcessEnv;
   onData?: (bytes: Uint8Array) => void;
+  onExit?: (code: number, signal: string | null) => void;
   /** Explicit raw-material consumer; provides no cursor or screen projection. */
   observation?: 'screen' | 'stream';
   /** Explicit observation of Windows console cells, qualified by the native Unicode probe. */
@@ -116,8 +117,9 @@ export function spawnTuiPTY(input: {
           });
         } else revision++;
       },
-      exit() {
+      exit(_terminal, code, signal) {
         resolveEOF();
+        input.onExit?.(code, signal);
       },
     },
   });

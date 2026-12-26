@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createAskUserExtension } from '@kite-ai/agent/ask-user';
-import type { Json, ToolContext, ToolResult } from '@kite-ai/agent/extensions';
+import type { Json, ToolContext } from '@kite-ai/agent/extensions';
 import { createFixedModel, type ModelEvent } from '@kite-ai/ai';
 import { createRuntime } from '../../../src';
 import { QuestionCancelledError } from '../../../src/execution/interactions';
@@ -35,7 +35,7 @@ async function eventually<T>(read: () => Promise<T | null>): Promise<T> {
     await Bun.sleep(10);
   }
 }
-async function fixture(arguments_: Json = input) {
+async function fixture(arguments_: Json = input, generic = false, holdSecondModel = false) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-ask-user-')));
   const store = await openSqliteStore({ dataRoot: join(root, 'data'), profile: 'new' });
   const model = createFixedModel([
@@ -43,13 +43,29 @@ async function fixture(arguments_: Json = input) {
       {
         type: 'tool_call',
         id: 'ask-call',
-        name: 'ask_user',
+        name: generic ? 'fixture_question' : 'ask_user',
         arguments: JSON.stringify(arguments_),
       },
       { ...finish, reason: 'tool_calls' },
     ],
     [finish],
+    [finish],
   ]);
+  const stream = model.stream.bind(model);
+  if (holdSecondModel) {
+    model.stream = async function* (request, options) {
+      for await (const event of stream(request, options)) {
+        if (model.requests.length === 2) {
+          await new Promise<void>((resolve) => {
+            if (options.signal.aborted) resolve();
+            else options.signal.addEventListener('abort', () => resolve(), { once: true });
+          });
+          options.signal.throwIfAborted();
+        }
+        yield event;
+      }
+    };
+  }
   const runtime = createRuntime({
     store,
     model,
@@ -61,7 +77,22 @@ async function fixture(arguments_: Json = input) {
         return { allowed: true, revision: '1' };
       },
     },
-    extensions: [createAskUserExtension()],
+    extensions: generic
+      ? [
+          {
+            id: 'fixture',
+            version: '1',
+            apiMajor: 1,
+            tools: [
+              {
+                ...tool,
+                id: 'fixture.question',
+                model: { name: 'fixture_question', snakeCase: true },
+              },
+            ],
+          },
+        ]
+      : [createAskUserExtension()],
   });
   const expectedStoreId = (await store.getMetadata()).storeId;
   await runtime.createWorkspace({
@@ -113,6 +144,37 @@ async function fixture(arguments_: Json = input) {
       rmSync(root, { recursive: true, force: true });
     },
   };
+}
+
+async function expectPosted(f: Awaited<ReturnType<typeof fixture>>, record: InteractionRecord) {
+  const execution = await f.store.getExecution(record.executionId);
+  const details = { status: 'pending', interactionId: record.id };
+  expect(execution).toMatchObject({
+    status: 'succeeded',
+    result: {
+      outcome: 'succeeded',
+      details,
+      content: JSON.stringify({ interactionId: record.id, status: 'pending' }),
+    },
+  });
+}
+async function expectReply(
+  f: Awaited<ReturnType<typeof fixture>>,
+  record: InteractionRecord,
+  expected: Record<string, Json>,
+) {
+  await expectPosted(f, record);
+  const replies = (await f.store.listMessages('s')).filter(
+    ({ inputKind }) => inputKind === 'interaction.answer',
+  );
+  expect(replies).toHaveLength(1);
+  expect(replies[0]).toMatchObject({ role: 'user', runId: record.runId });
+  const body = JSON.parse(replies[0]!.content);
+  expect(body).toMatchObject({ kind: 'ask_user.reply', interactionId: record.id, ...expected });
+  const accepted = f.model.requests.flatMap(({ messages }) =>
+    messages.filter(({ role, content }) => role === 'user' && content === replies[0]!.content),
+  );
+  expect(accepted).toHaveLength(1);
 }
 
 test('pure ordinary leaf publishes only builtin.ask-user@1 and ask_user@1', () => {
@@ -290,18 +352,15 @@ test('real Core/SQLite asks all questions in one original interaction and return
     const free = '  q1-o1\n雪\r\n  ';
     await f.answer(record, { q1: 'q1-o2', q2: 'q2-o4', q3: { text: free } });
     await f.runtime.waitForCommand('work');
-    const result = (await f.store.getExecution(record.executionId))
-      ?.result as unknown as ToolResult;
-    expect(result).toMatchObject({
-      outcome: 'succeeded',
-      details: {
-        answer: `Which approach?: Second\nOther decision?: Fourth\nThird?: ${free}`,
-        answers: { q1: 'Second', q2: 'Fourth', q3: free },
-      },
+    await expectReply(f, record, {
+      status: 'answered',
+      questions: [
+        { questionId: 'q1', question: 'Which approach?', answer: 'Second' },
+        { questionId: 'q2', question: 'Other decision?', answer: 'Fourth' },
+        { questionId: 'q3', question: 'Third?', answer: { text: free } },
+      ],
     });
-    expect(JSON.parse(result!.content)).toEqual(result!.details);
     expect((await f.interactions()).interactions).toHaveLength(1);
-    expect(f.model.requests).toHaveLength(2);
   } finally {
     await f.close();
   }
@@ -350,12 +409,13 @@ test('mixed selection modes save distinct IDs and deliver the selected labels to
     await f.answer(record, answers);
     await f.runtime.waitForCommand('work', { timeoutMs: 5000 });
     expect((await f.interactions()).interactions[0]?.answer).toEqual({ kind: 'question', answers });
-    expect((await f.store.getExecution(record.executionId))?.result).toMatchObject({
-      outcome: 'succeeded',
-      details: {
-        answer: `Which approach?: Second\nWhich approach?: Third, First, ${text}\nWhich approach?: Only custom`,
-        answers: { q1: 'Second', q2: ['Third', 'First', text], q3: 'Only custom' },
-      },
+    await expectReply(f, record, {
+      status: 'answered',
+      questions: [
+        { questionId: 'q1', answer: 'Second' },
+        { questionId: 'q2', answer: { choices: ['Third', 'First'], text } },
+        { questionId: 'q3', answer: { text: 'Only custom' } },
+      ],
     });
   } finally {
     await f.close();
@@ -426,9 +486,13 @@ test('string labels and descriptive choices share stable IDs without a 3–4 cho
     await f.answer(record, answers);
     await f.runtime.waitForCommand('work', { timeoutMs: 5000 });
     expect((await f.interactions()).interactions[0]?.answer).toEqual({ kind: 'question', answers });
-    expect((await f.store.getExecution(record.executionId))?.result).toMatchObject({
-      outcome: 'succeeded',
-      details: { answers: { q1: 'Only', q2: 'Bus', q3: ['Violet', 'Purple'] } },
+    await expectReply(f, record, {
+      status: 'answered',
+      questions: [
+        { questionId: 'q1', answer: 'Only' },
+        { questionId: 'q2', answer: 'Bus' },
+        { questionId: 'q3', answer: ['Violet', 'Purple'] },
+      ],
     });
   } finally {
     await f.close();
@@ -480,12 +544,12 @@ test('omitted and empty options create text-only fields that save complete origi
     await f.answer(record, answers);
     await f.runtime.waitForCommand('work', { timeoutMs: 5000 });
     expect((await f.interactions()).interactions[0]?.answer).toEqual({ kind: 'question', answers });
-    expect((await f.store.getExecution(record.executionId))?.result).toMatchObject({
-      outcome: 'succeeded',
-      details: {
-        answer: `What happened?: ${original}\nWhere?: q2-o1`,
-        answers: { q1: original, q2: 'q2-o1' },
-      },
+    await expectReply(f, record, {
+      status: 'answered',
+      questions: [
+        { questionId: 'q1', answer: { text: original } },
+        { questionId: 'q2', answer: { text: 'q2-o1' } },
+      ],
     });
     expect((await f.store.getRun(record.runId!))?.status).toBe('completed');
   } finally {
@@ -507,12 +571,7 @@ test('cancelling only the original questionnaire saves null and lets the same Ru
       cancelled: false,
     });
     await f.runtime.waitForCommand('work');
-    const result = (await f.store.getExecution(card.executionId))?.result as unknown as ToolResult;
-    expect(result).toEqual({
-      outcome: 'succeeded',
-      content: '{"cancelled":true}',
-      details: { cancelled: true },
-    });
+    await expectReply(f, card, { status: 'declined_to_answer' });
     const original = (await f.interactions()).interactions;
     expect(original).toHaveLength(1);
     expect(original[0]).toMatchObject({
@@ -523,12 +582,6 @@ test('cancelling only the original questionnaire saves null and lets the same Ru
       answer: { kind: 'question', answers: null },
     });
     expect((await f.store.getRun(card.runId!))?.status).toBe('completed');
-    expect(f.model.requests).toHaveLength(2);
-    expect(
-      f.model.requests[1]!.messages.filter((message) => message.role === 'tool').map(
-        (message) => message.content,
-      ),
-    ).toContain('{"cancelled":true}');
     expect(
       (await f.store.listExecutions('s'))
         .filter((execution) => execution.kind === 'model')
@@ -539,8 +592,8 @@ test('cancelling only the original questionnaire saves null and lets the same Ru
   }
 }, 10000);
 
-test('exact Question Execution cancellation preserves the root Run and continues with its cancelled Tool result', async () => {
-  const f = await fixture();
+test('cancelling an exact still-running generic Question Execution preserves the root Run and its cancelled Tool result', async () => {
+  const f = await fixture(input, true);
   try {
     const card = await f.pending();
     await f.runtime.cancelExecution({
@@ -569,10 +622,11 @@ test('exact Question Execution cancellation preserves the root Run and continues
   }
 }, 10000);
 
-test('real ordinary Tool cancellation produces no successful answer and does not ask again', async () => {
-  const f = await fixture();
+test('stopping the root Run cancels its unanswered card without rewriting the posted Tool receipt', async () => {
+  const f = await fixture(input, false, true);
   try {
     const record = await f.pending();
+    await eventually(async () => (f.model.requests.length === 2 ? true : null));
     await f.runtime.cancelCommand({
       expectedStoreId: f.expectedStoreId,
       commandId: 'cancel',
@@ -581,19 +635,25 @@ test('real ordinary Tool cancellation produces no successful answer and does not
       targetCommandId: 'work',
     });
     await f.runtime.waitForCommand('work');
-    const execution = await f.store.getExecution(record.executionId);
-    expect(execution?.status).toBe('cancelled');
-    expect((execution?.result as unknown as ToolResult)?.outcome).toBe('cancelled');
-    expect(execution?.result).toEqual({ outcome: 'cancelled', content: 'cancel_requested' });
+    await expectPosted(f, record);
     expect((await f.interactions()).interactions[0]?.state).toBe('cancelled');
+    const late = await f.answer(record, null);
+    expect(late.receipt).toMatchObject({ cancelled: true });
+    expect((late.receipt as Record<string, Json>).deliveryCommandId).toBeUndefined();
+    expect((await f.store.getView('s')).runs).toHaveLength(1);
     expect((await f.interactions()).interactions).toHaveLength(1);
-    expect(f.model.requests).toHaveLength(1);
+    expect(
+      (await f.store.listMessages('s')).filter(
+        ({ inputKind }) => inputKind === 'interaction.answer',
+      ),
+    ).toHaveLength(0);
+    expect(f.model.requests).toHaveLength(2);
     await f.runtime.close();
     const cold = await openSqliteStore({ dataRoot: join(f.root, 'data'), profile: 'new' });
     try {
-      expect((await cold.getExecution(record.executionId))?.result).toEqual({
-        outcome: 'cancelled',
-        content: 'cancel_requested',
+      expect((await cold.getExecution(record.executionId))?.result).toMatchObject({
+        outcome: 'succeeded',
+        details: { status: 'pending', interactionId: record.id },
       });
       expect(
         (
@@ -604,7 +664,7 @@ test('real ordinary Tool cancellation produces no successful answer and does not
           })
         )?.state,
       ).toBe('cancelled');
-      expect(f.model.requests).toHaveLength(1);
+      expect(f.model.requests).toHaveLength(2);
     } finally {
       await cold.close();
     }

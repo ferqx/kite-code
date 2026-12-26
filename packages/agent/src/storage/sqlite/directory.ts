@@ -467,7 +467,8 @@ export function readDirectory(
               EXISTS(SELECT 1 FROM command c WHERE c.session_id=s.id AND c.status='accepted' AND c.cancelled=0 AND c.root_work_seq>s.stop_boundary
                 AND c.kind IN ('run.start','input.follow_up')) AS activity_queued,
               (SELECT COUNT(*) FROM interaction i WHERE i.presentation_session_id=s.id
-                AND i.subject_id=? AND i.origin_store_id=? AND i.state='pending') AS activity_pending,
+                AND i.subject_id=? AND i.origin_store_id=? AND i.state='pending'
+                AND NOT (i.kind='question' AND i.policy_revision='information-async-question-2')) AS activity_pending,
               EXISTS(SELECT 1 FROM extension_record x
                 WHERE x.extension_id='builtin.shell' AND x.scope_kind='session' AND x.scope_id=s.id
                   AND x.content_type='application/vnd.kite.git-worktree-operation+json'

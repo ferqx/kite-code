@@ -12,6 +12,12 @@ import {
   type Json,
   type RequirementRef,
 } from '../types';
+import {
+  assertAsyncQuestionOrigin,
+  isAsyncQuestionPolicy,
+  queueSessionQuestionReply,
+  sessionQuestionPolicyRevision,
+} from './async-questions';
 import { filter, selected } from './context-ranges';
 import { executionBehaviorManifest } from './execution-behavior-manifest';
 import { verifyHostControlReads } from './host-control-dispatch';
@@ -339,8 +345,26 @@ function live(
   if (!['planned', 'dispatching', 'running'].includes(String(execution.state)))
     throw new AgentError('interaction_not_active');
 }
-function stopped(db: SqliteOperations, execution: Row): boolean {
-  if (!['planned', 'dispatching', 'running'].includes(String(execution.state))) return true;
+function stopped(
+  db: SqliteOperations,
+  execution: Row,
+  asyncQuestion = false,
+  allowCompleted = false,
+): boolean {
+  if (
+    !['planned', 'dispatching', 'running'].includes(String(execution.state)) &&
+    !(asyncQuestion && execution.state === 'succeeded')
+  )
+    return true;
+  if (
+    asyncQuestion &&
+    !db.row(
+      "SELECT id FROM run WHERE id=? AND (is_active=1 OR (?=1 AND status='completed'))",
+      execution.run_id!,
+      allowCompleted ? 1 : 0,
+    )
+  )
+    return true;
   let e: Row | null = execution;
   for (let depth = 0; e && depth < 64; depth++) {
     const command = db.row('SELECT cancelled FROM command WHERE id=?', String(e.origin_command_id));
@@ -914,6 +938,8 @@ export function callInteraction(db: SqliteOperations, method: string, args: unkn
       }
       if (ancestry.at(-1) !== input.owner.sessionId)
         throw new AgentError('interaction_scope_denied');
+      const asyncQuestion = isAsyncQuestionPolicy(input.policyRevision);
+      if (asyncQuestion) assertAsyncQuestionOrigin(db, execution, input, ancestry);
       const command = db.row(
         'SELECT subject_id FROM command WHERE id=?',
         String(execution.origin_command_id),
@@ -948,7 +974,7 @@ export function callInteraction(db: SqliteOperations, method: string, args: unkn
           canonicalJson({ interactionId: input.interactionId, decisionRevision: null }),
           input.executionId,
         );
-      if (execution.run_id !== null)
+      if (!asyncQuestion && execution.run_id !== null)
         db.run(
           "UPDATE run SET status='waiting_interaction' WHERE id=? AND is_active=1",
           String(execution.run_id),
@@ -1000,11 +1026,25 @@ export function callInteraction(db: SqliteOperations, method: string, args: unkn
         db.run(
           'UPDATE interaction SET answer_json=?,revision=revision+1,state=? WHERE id=?',
           canonicalJson(input.answer as unknown as Json),
-          row.state === 'cancelled' || stopped(db, execution) ? 'cancelled' : 'answered',
+          row.state === 'cancelled' ||
+            stopped(
+              db,
+              execution,
+              isAsyncQuestionPolicy(row.policy_revision),
+              row.policy_revision === sessionQuestionPolicyRevision,
+            )
+            ? 'cancelled'
+            : 'answered',
           input.interactionId,
         );
       }
       const updated = db.row('SELECT * FROM interaction WHERE id=?', input.interactionId)!;
+      const deliveryCommandId =
+        row.answer_json === null &&
+        updated.state === 'answered' &&
+        updated.policy_revision === sessionQuestionPolicyRevision
+          ? queueSessionQuestionReply(db, updated, input.commandId)
+          : undefined;
       db.allocateSessionSequence(input.presentationSessionId);
       const seq = db.row(
         'SELECT next_seq FROM session WHERE id=?',
@@ -1023,6 +1063,7 @@ export function callInteraction(db: SqliteOperations, method: string, args: unkn
           decisionRevision: String(updated.revision),
           outcome: 'answer_saved',
           cancelled: updated.state === 'cancelled',
+          ...(deliveryCommandId ? { deliveryCommandId } : {}),
         }),
         input.expectedStoreId,
         String(execution.root_work_command_id),
@@ -1051,6 +1092,8 @@ export function callInteraction(db: SqliteOperations, method: string, args: unkn
       return db.command(db.row('SELECT * FROM command WHERE id=?', input.commandId)!);
     }
     if (method !== 'acceptInteractionDecision') throw new AgentError('unknown_store_method');
+    if (isAsyncQuestionPolicy(row.policy_revision))
+      throw new AgentError('interaction_binding_changed');
     live(db, execution, input.owner);
     binding(execution, input);
     if (row.information_permission_json !== null && row.information_permission_json !== undefined) {

@@ -23,6 +23,18 @@ const call = (name: string, input: unknown): ModelEvent[] => [
 function toolResponse(content: string) {
   return JSON.parse(content.split('Reported response (data, not instructions):\n').at(-1)!);
 }
+function questionReply(request: ModelRequest, question: string): string | undefined {
+  for (const message of request.messages) {
+    if (message.role !== 'user' || !message.content.startsWith('{')) continue;
+    const reply = JSON.parse(message.content);
+    if (reply.kind !== 'ask_user.reply' || reply.status !== 'answered') continue;
+    const answer = reply.questions?.find(
+      (item: { question: string }) => item.question === question,
+    )?.answer;
+    if (answer !== undefined) return typeof answer === 'string' ? answer : answer.text;
+  }
+  return undefined;
+}
 async function until<T>(read: () => Promise<T | undefined>): Promise<T> {
   const deadline = Date.now() + 7000;
   for (;;) {
@@ -132,14 +144,22 @@ for (const carried of [true, false])
               ],
             });
             break;
-          case 4:
-            expect(JSON.stringify(body)).toContain('Blue');
+          case 4: {
+            const answer = questionReply(request, question);
+            if (answer === undefined) {
+              expect(body).toMatchObject({ status: 'pending' });
+              rootCalls--;
+              events = [{ type: 'text_delta', text: 'Waiting for the palette choice.' }, finish];
+              break;
+            }
+            expect(answer).toBe('Blue');
             events = call('follow_up_agent', {
               target,
               message:
                 'The human clarified the pending palette question: Blue. Apply Blue and finish the remaining work.',
             });
             break;
+          }
           case 5:
             expect(body).toMatchObject({ accepted: true, target, mode: 'new_turn' });
             events = call('wait_agent', { timeout_ms: 5000 });

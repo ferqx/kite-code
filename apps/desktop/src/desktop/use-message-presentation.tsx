@@ -731,6 +731,17 @@ export function useMessagePresentation(
         displayText('activity', 'openFile'),
       );
     };
+    if (model.askReply)
+      return (
+        <div className="grid gap-3">
+          {model.askReply.map(({ question, answer }, index) => (
+            <div key={`${index}:${question}`} className="min-w-0 whitespace-pre-wrap break-words">
+              <div className="text-muted-foreground">{question}</div>
+              <div>{answer}</div>
+            </div>
+          ))}
+        </div>
+      );
     if (
       model.role === 'user' &&
       (firstPending ||

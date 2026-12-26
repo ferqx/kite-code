@@ -24,6 +24,18 @@ function lastResult(request: ModelRequest) {
   const tool = request.messages.filter(({ role }) => role === 'tool').at(-1)!;
   return JSON.parse(tool.content);
 }
+function questionReply(request: ModelRequest, question: string): string | undefined {
+  for (const message of request.messages) {
+    if (message.role !== 'user' || !message.content.startsWith('{')) continue;
+    const reply = JSON.parse(message.content);
+    if (reply.kind !== 'ask_user.reply' || reply.status !== 'answered') continue;
+    const answer = reply.questions?.find(
+      (item: { question: string }) => item.question === question,
+    )?.answer;
+    if (answer !== undefined) return typeof answer === 'string' ? answer : answer.text;
+  }
+  return undefined;
+}
 async function until<T>(read: () => Promise<T | undefined>): Promise<T> {
   const deadline = Date.now() + 5500;
   for (;;) {
@@ -78,11 +90,18 @@ test('only the parent asks; it passes the accepted option on spawn and accepted 
           });
           break;
         case 1: {
-          const { answers } = lastResult(request);
-          expect(answers).toEqual({ q1: palette, q2: rootOnly });
+          const answer = questionReply(request, primaryQuestion);
+          if (answer === undefined) {
+            expect(lastResult(request)).toMatchObject({ status: 'pending' });
+            stages--;
+            yield finish;
+            break;
+          }
+          expect(answer).toBe(palette);
+          expect(questionReply(request, privateQuestion)).toBe(rootOnly);
           yield* call('spawn_agent', {
             task_name: 'Palette',
-            message: relevant + answers.q1,
+            message: relevant + answer,
           });
           break;
         }
@@ -97,11 +116,17 @@ test('only the parent asks; it passes the accepted option on spawn and accepted 
           yield* call('ask_user', { questions: [{ question: correctionQuestion }] });
           break;
         case 4: {
-          const { answers } = lastResult(request);
-          expect(answers).toEqual({ q1: custom });
+          const answer = questionReply(request, correctionQuestion);
+          if (answer === undefined) {
+            expect(lastResult(request)).toMatchObject({ status: 'pending' });
+            stages--;
+            yield finish;
+            break;
+          }
+          expect(answer).toBe(custom);
           yield* call('follow_up_agent', {
             target: selected.target,
-            message: clarify + answers.q1,
+            message: clarify + answer,
           });
           break;
         }

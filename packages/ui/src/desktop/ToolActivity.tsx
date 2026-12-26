@@ -426,6 +426,26 @@ function askAnswerTitle(title: string): string {
 }
 
 /** Some historical receipts have a saved summary and answers but no question metadata. */
+// This receipt confirms publication, not the current questionnaire state.
+function isAskPublicationReceipt(text: string | undefined): boolean {
+  if (!text) return false;
+  try {
+    const value: unknown = JSON.parse(text);
+    return (
+      value !== null &&
+      typeof value === 'object' &&
+      Object.keys(value).length === 2 &&
+      'status' in value &&
+      value.status === 'pending' &&
+      'interactionId' in value &&
+      typeof value.interactionId === 'string' &&
+      value.interactionId.length > 0
+    );
+  } catch {
+    return false;
+  }
+}
+
 function displaySavedAskSummary(summary: string, answers: unknown): string {
   if (!answers || typeof answers !== 'object' || Array.isArray(answers)) return summary;
   const count = Object.keys(answers).length;
@@ -562,6 +582,12 @@ export function ToolActivity({
       /* A tool failure is not an answered question. */
     }
   }
+  const askPublication =
+    message.toolName === 'ask_user' &&
+    message.settled &&
+    message.status === 'completed' &&
+    !message.toolResult?.stderr &&
+    (isAskPublicationReceipt(message.toolResult?.stdout) || isAskPublicationReceipt(message.text));
   const askMultiple = !!ask && ask.questions.length > 1;
   const grouped = aggregate || messages.length > 1;
   const resultAttachments =
@@ -629,6 +655,7 @@ export function ToolActivity({
   const summaryOnly =
     !grouped &&
     ((!unverified && message.toolName === 'visualize') ||
+      (askPublication && !ask && !itemIssue) ||
       (!itemIssue &&
         !webFetchBatch &&
         ((message.toolName === 'web_fetch' && message.status === 'completed') ||
@@ -658,7 +685,13 @@ export function ToolActivity({
           : message.webSearchReceipt && parentDisclosureOpen
             ? receipt(false)
             : null
-        : agent || grouped || summaryOnly || webFetchBatch || mcpSearch || missingFile
+        : agent ||
+            grouped ||
+            summaryOnly ||
+            askPublication ||
+            webFetchBatch ||
+            mcpSearch ||
+            missingFile
           ? null
           : (renderChildren(message.id.slice(5), !shell || open, message.id) ?? null);
     return projectedChildren;
@@ -1040,6 +1073,7 @@ export function ToolActivity({
                 !mcpSearch &&
                 !grouped &&
                 !waitFailure &&
+                !askPublication &&
                 (!ask || itemIssue) &&
                 !shell &&
                 (!edit || itemIssue) &&

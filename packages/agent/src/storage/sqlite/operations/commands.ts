@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { canonicalJson } from '../../../json';
+import { isOrdinaryContextRefreshRequest } from '../../../model-request-identity';
 import { fileEditBatchSeal } from '../../file-edit-batch';
 import type { ExecutionAdmission, Store } from '../../port';
 import { AgentError, type Json, type OwnerRef, type RequirementRef } from '../../types';
 import { readOriginalAgentReport } from '../agent-result-display';
+import { hasAnsweredAsyncQuestion, receiveAsyncQuestions } from '../async-questions';
 import { verifyAuthorizationCheckDispatch } from '../authorization-check';
 import { autoAuthorizationContext } from '../authorization-policy-evidence';
 import { assertCurrentChildPurpose, assertCurrentExecutionPurpose } from '../child-operations';
@@ -716,6 +718,8 @@ export function callCommands(this: SqliteOperations, method: string, args: unkno
       );
     case 'listPendingInputs':
       return listPendingInputs(this, args[0] as Parameters<Store['listPendingInputs']>[0]);
+    case 'receiveAsyncQuestions':
+      return receiveAsyncQuestions(this, args[0] as Parameters<Store['receiveAsyncQuestions']>[0]);
     case 'requestInteraction':
     case 'refreshApproval':
     case 'answerInteraction':
@@ -792,6 +796,16 @@ export function callCommands(this: SqliteOperations, method: string, args: unkno
                 decisionSource.kind === 'completion_decision'
               ),
           );
+        if (
+          execution.kind === 'model' &&
+          run &&
+          decisionSource &&
+          typeof decisionSource === 'object' &&
+          !Array.isArray(decisionSource) &&
+          isOrdinaryContextRefreshRequest(decisionSource, execution.id) &&
+          hasAnsweredAsyncQuestion(this, input.expectedStoreId, String(run.id))
+        )
+          throw new AgentError('input_pending');
         assertMutationIntent(this, execution);
         verifyPermissionGrantDispatch(this, input);
         verifyInteractionDispatch(this, execution, input);

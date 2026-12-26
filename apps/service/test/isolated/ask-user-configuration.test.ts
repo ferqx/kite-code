@@ -12,8 +12,10 @@ import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { createClient } from '@kite-ai/client';
 import { createDefaultProcessConfiguration } from '@kite-ai/service/configuration';
+import { askUserReply } from '../../../../tests/fixtures/ask-user-reply';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { startService } from '../../src';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 const questions = {
@@ -36,7 +38,13 @@ async function fixture(
   input: {
     mode?: 'accept_edits' | 'auto' | 'full';
     planning?: boolean;
-    tools?: unknown[];
+    toolOverride?: {
+      id: string;
+      enabled?: boolean;
+      remove?: boolean;
+      definitionVersion?: string;
+      options?: unknown;
+    };
     child?: boolean;
     explicitChild?: boolean;
   } = {},
@@ -74,6 +82,9 @@ async function fixture(
         }
       }
       const results = messages.filter((message) => message.role === 'tool');
+      const waitingForAnswer =
+        results.some((message) => String(message.content).includes('"status":"pending"')) &&
+        !messages.some((message) => message.role === 'user' && askUserReply(message.content));
       let call: { name: string; input: unknown } | undefined;
       if (!results.length)
         call =
@@ -101,7 +112,7 @@ async function fixture(
                   },
                 ],
               }
-            : { content: 'Finished' },
+            : { content: waitingForAnswer ? 'Waiting for the answers' : 'Finished' },
           null,
         ) +
           chunk({}, call ? 'tool_calls' : 'stop') +
@@ -110,42 +121,38 @@ async function fixture(
       );
     },
   });
+  const selectedModel = input.child ? 'parent' : 'fixed';
+  const { toolOverride } = input;
+  const excludeQuestion = toolOverride?.enabled === false || toolOverride?.remove === true;
   const config = {
-    modelId: 'fixed',
-    models: [
-      {
-        id: 'fixed',
-        provider: 'compatible',
-        model: input.child ? 'parent' : 'fixed',
+    agent: {
+      model: `local:${selectedModel}`,
+      ...(excludeQuestion ? { tools: { mode: 'all', exclude: ['ask_user'] } } : {}),
+    },
+    providers: {
+      local: {
+        type: 'openai-compatible',
         baseURL: `${provider.url.href}v1`,
+        models: { [selectedModel]: {}, ...(input.child ? { child: {} } : {}) },
       },
-      ...(input.child
-        ? [
-            {
-              id: 'child',
-              provider: 'compatible',
-              model: 'child',
-              baseURL: `${provider.url.href}v1`,
-            },
-          ]
-        : []),
-    ],
-    ...(input.tools ? { tools: input.tools } : {}),
-    ...(input.child ? { tools: [{ id: 'task.spawn' }] } : {}),
+    },
+    // Legacy/unsupported overrides must still fail independently of model setup.
+    ...(toolOverride && !excludeQuestion ? { tools: [toolOverride] } : {}),
   };
   writeFileSync(join(profile.profilePath, 'config.jsonc'), JSON.stringify(config));
   const host = createDefaultProcessConfiguration({
-    userConfigurationPath: profile.profilePath + '/config.jsonc',
+    userConfigurationPath: join(profile.profilePath, 'config.jsonc'),
     profile,
     credentialBackend: createTemporaryCredentialBackend(),
     planning: { requirePlan: input.planning ?? false },
     ...(input.child
       ? {
+          hostConfiguration: { configuration: { tools: [{ id: 'task.spawn' }] } },
           child: [
             {
               id: 'worker',
               version: '1',
-              modelId: 'child',
+              modelId: routeId('local', 'child'),
               ...(input.explicitChild ? { toolIds: ['ask_user'] } : {}),
             },
           ],
@@ -157,8 +164,8 @@ async function fixture(
         workspaceTrust: true,
         revision: 'owned',
         allowed: [
-          { kind: 'model', definitionId: 'fixed', definitionVersion: '1' },
-          { kind: 'model', definitionId: 'child', definitionVersion: '1' },
+          { kind: 'model', definitionId: routeId('local', selectedModel), definitionVersion: '1' },
+          { kind: 'model', definitionId: routeId('local', 'child'), definitionVersion: '1' },
           ...['ask_user', 'task.spawn'].map((id) => ({
             kind: 'tool' as const,
             definitionId: id,
@@ -234,7 +241,10 @@ async function fixture(
     disableQuestions() {
       writeFileSync(
         join(profile.profilePath, 'config.jsonc'),
-        JSON.stringify({ ...config, tools: [{ id: 'ask_user', enabled: false }] }),
+        JSON.stringify({
+          ...config,
+          agent: { ...config.agent, tools: { mode: 'all', exclude: ['ask_user'] } },
+        }),
       );
     },
     async waitForCompletionModel() {
@@ -396,8 +406,22 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
       expect(card.request).toMatchObject({ recommendedOptions: { q1: 'q1-o1' } });
       expect(card.definitionId).toBe('ask_user');
       expect(card.definitionVersion).toBe('1');
+      // Planning keeps the original Run active; other modes answer after completion.
+      while (
+        f.requests.length < 2 ||
+        (mode !== 'accept_edits' && (await f.client.getRun(card.runId!)).status !== 'completed')
+      ) {
+        if (Date.now() > deadline) throw Error('async_question_provider_or_run_not_ready');
+        await Bun.sleep(10);
+      }
+      expect(f.requests).toHaveLength(2);
+      const pending = { status: 'pending', interactionId: card.id };
+      const posted = f.requests[1]!.messages as { role: string; content: string }[];
+      expect(JSON.parse(posted.find((item) => item.role === 'tool')!.content)).toEqual(pending);
+      expect(posted.some((item) => askUserReply(item.content))).toBe(false);
+      expect((await f.client.getExecution(card.executionId!)).status).toBe('succeeded');
       f.disableQuestions();
-      await f.client.answerInteraction('s', card.id, {
+      const answerReceipt = await f.client.answerInteraction('s', card.id, {
         expectedStoreId: f.expectedStoreId,
         commandId: 'answer',
         expectedRevision: card.revision,
@@ -407,24 +431,51 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
         },
       });
       if (mode === 'accept_edits') await f.waitForCompletionModel();
-      else await f.runtime.waitForCommand('run', { timeoutMs: 5000 });
-      expect(f.requests).toHaveLength(mode === 'accept_edits' ? 3 : 2);
-      const messages = f.requests[1]!.messages as { role: string; content: string }[];
-      expect(JSON.parse(messages.find((item) => item.role === 'tool')!.content)).toMatchObject({
-        answer: 'First?: q1-o2, Fifth, Extra\nFree?: q1-o1',
-        answers: { q1: ['q1-o2', 'Fifth', 'Extra'], q2: 'q1-o1' },
+      else {
+        const delivery = (answerReceipt.receipt as { deliveryCommandId?: string })
+          .deliveryCommandId;
+        expect(delivery).toBeDefined();
+        await f.runtime.waitForCommand(delivery!, { timeoutMs: 5000 });
+      }
+      expect(f.requests).toHaveLength(mode === 'accept_edits' ? 4 : 3);
+      const messages = f.requests[2]!.messages as { role: string; content: string }[];
+      expect(JSON.parse(messages.find((item) => item.role === 'tool')!.content)).toEqual(pending);
+      const answers = messages.filter((item) => askUserReply(item.content));
+      expect(answers).toHaveLength(1);
+      expect(answers[0]!.role).toBe('user');
+      expect(askUserReply(answers[0]!.content)).toMatchObject({
+        interactionId: card.id,
+        status: 'answered',
+        questions: [
+          {
+            questionId: 'q1',
+            question: 'First?',
+            answer: { choices: ['q1-o2', 'Fifth'], text: 'Extra' },
+          },
+          { questionId: 'q2', question: 'Free?', answer: { text: 'q1-o1' } },
+        ],
+      });
+      const history = await f.client.listMessages('s');
+      const received = history.filter((item) => askUserReply(item.content));
+      expect(received).toHaveLength(1);
+      expect(received[0]!.content).toBe(answers[0]!.content);
+      expect(received[0]).toMatchObject({
+        role: 'user',
+        inputKind: 'interaction.answer',
       });
       expect((await f.client.getExecution(card.executionId!)).status).toBe('succeeded');
-      const run = (await f.client.getView('s')).runs[0]!;
+      const run = await f.client.getRun(card.runId!);
+      if (mode === 'accept_edits') expect(received[0]!.runId).toBe(run.id);
+      else expect(received[0]!.runId).not.toBe(run.id);
       if (mode === 'accept_edits') {
-        // The third request is actual required-plan completion governance, not a
+        // The fourth request is actual required-plan completion governance, not a
         // question retry. The already answered interaction remains the only question.
         const view = await f.runtime.getView('s');
         const models = view.executions.filter((execution) => execution.kind === 'model');
-        expect(models).toHaveLength(3);
+        expect(models).toHaveLength(4);
         expect(
           models
-            .slice(0, 2)
+            .slice(0, 3)
             .every((execution) => execution.status === 'succeeded' && execution.attempt === 1),
         ).toBe(true);
         const sources = (execution: (typeof models)[number]) =>
@@ -485,7 +536,7 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
         expect(cancelled.status).toBe('cancelled');
         expect(cancelled.requirements).toEqual(pending.requirements);
         expect((await f.client.getExecution(completion.id)).status).toBe('cancelled');
-        expect(f.requests).toHaveLength(3);
+        expect(f.requests).toHaveLength(4);
       }
       // The exact answer succeeded independently of the still-required plan.
       expect((await f.client.getRun(run.id)).status).toBe(
@@ -523,7 +574,20 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
           originCommandId: next.id,
           rootWorkCommandId: 'next',
         });
-        const nextTools = f.requests.at(-1)!.tools as { function: { name: string } }[] | undefined;
+        const nextRequest = f.requests
+          .slice(3)
+          .find((request) =>
+            (request.messages as { role: string; content?: string }[]).some(
+              (message) =>
+                message.role === 'user' && message.content === 'New task: New explicit work',
+            ),
+          );
+        expect(nextRequest).toBeDefined();
+        const nextBinding = (await f.client.getRun(nextReceipt.runId)).configuration as {
+          tools: { id: string }[];
+        };
+        expect(nextBinding.tools.some((tool) => tool.id === 'ask_user')).toBe(false);
+        const nextTools = nextRequest!.tools as { function: { name: string } }[] | undefined;
         expect(nextTools?.some((tool) => tool.function.name === 'ask_user') ?? false).toBe(false);
         expect((await f.client.getRun(run.id)).configuration).toEqual(saved.configuration);
       }
@@ -540,7 +604,7 @@ for (const entry of [
   { id: 'unknown-tool' },
 ])
   test(`configuration locally handles ${JSON.stringify(entry)}`, async () => {
-    const f = await fixture({ tools: [entry] });
+    const f = await fixture({ toolOverride: entry });
     try {
       await start(f);
       await f.runtime.waitForCommand('run', { timeoutMs: 5000 });

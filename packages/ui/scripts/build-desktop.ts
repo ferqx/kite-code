@@ -112,6 +112,7 @@ await cp(join(source, 'styles'), join(outdir, 'styles'), { recursive: true });
 for (const name of [
   'style.css',
   'file-diff.css',
+  'office-controls.css',
   'spinner.css',
   'selection-popup.css',
   'native-select.css',

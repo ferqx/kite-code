@@ -266,8 +266,19 @@ export class SessionPrefix {
     current: Map<string, string>,
     snapshot: Json | undefined,
   ) {
-    const baseline = this.baseline;
-    if (!baseline) return projected;
+    const retained = this.baseline;
+    if (!retained) return projected;
+    // A disabled ordinary question must not be advertised from the historical
+    // prefix. Keep the original anchor intact so this does not rewrite history.
+    const revokedQuestion =
+      this.owners.get('ask_user') === 'builtin.ask-user' &&
+      (current.get('ask_user') !== 'builtin.ask-user' || !projected.ids.includes('ask_user'));
+    const baseline = revokedQuestion
+      ? {
+          ids: retained.ids.filter((id) => id !== 'ask_user'),
+          tools: retained.tools.filter((_, index) => retained.ids[index] !== 'ask_user'),
+        }
+      : retained;
     const restricted = unavailable(snapshot);
     if (
       !restricted &&

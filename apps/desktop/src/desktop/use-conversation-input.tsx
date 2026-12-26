@@ -15,7 +15,12 @@ import { NativeAgentCreationHistory, nativeAgentCreationBatches } from '../nativ
 import { hasPendingToolApproval } from '../native-approval-priority';
 import type { NativeConversationResult, NativeResult } from '../native-bridge';
 import { manualCompressionFailure } from '../native-compression-status';
-import { nativeInputErrorText, nativeTextIntent } from '../native-input';
+import {
+  isNativeAskUserQuestion,
+  nativeAskUserInSelection,
+  nativeInputErrorText,
+  nativeTextIntent,
+} from '../native-input';
 import { nativeInputFileIntent } from '../native-input-file-intent';
 import { useNativeMessageEditor } from '../native-message-editor';
 import { desktopMessages } from '../native-presentation';
@@ -582,7 +587,9 @@ export function useConversationInput(
   const approvalReadIntent = viewIntent.current,
     approvalReadEpoch = readLifecycle.current.epoch;
   const visibleInteractions = selection?.interactions.filter(
-    (card) => !approvalPresentation.hidden(card),
+    (card) =>
+      (!isNativeAskUserQuestion(card) || nativeAskUserInSelection(card, selection)) &&
+      !approvalPresentation.hidden(card),
   );
   const pendingPlanReviews = new Set(
     preparing

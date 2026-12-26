@@ -106,7 +106,8 @@ export function createAskUserExtension(): Extension {
     model: { name: 'ask_user', snakeCase: true },
     version: '1',
     description:
-      'Ask when a material answer blocks progress or the user explicitly requests interactive questions. Submit 1–3 focused questions in one call. ' +
+      'Ask when a material answer is needed or the user explicitly requests interactive questions. Submit 1–3 focused questions in one call. ' +
+      'A pending result confirms the question was posted, not answered. Continue work that does not depend on the answer. Do not guess the answer, repeat a pending question, or take answer-dependent actions. If no independent work remains, end the current response without claiming completion. The answer will arrive as a user message. ' +
       'For free text, omit options or pass []. For choice questions, aim for 3 distinct choices when useful, but use the count the question needs. Options may be plain strings, such as ["Train","Bus"], or objects with non-empty label and description fields. ' +
       'The client provides custom text input for every question. Do not add "Other", "Custom", "None of the above" or similar fallback options. ' +
       'Choices are single-select by default. Set multiple: true to combine choices with each other and with free text. Set recommended: true on at most one option per question. ' +
@@ -152,7 +153,7 @@ export function createAskUserExtension(): Extension {
       }
       let accepted: Json;
       try {
-        accepted = await context.requestInput({
+        const request: Json = {
           recommendedOptions,
           schema: {
             oneOf: [
@@ -169,7 +170,12 @@ export function createAskUserExtension(): Extension {
               },
             ],
           },
-        });
+        };
+        if (context.postQuestion) {
+          const details = { status: 'pending', interactionId: await context.postQuestion(request) };
+          return { outcome: 'succeeded', content: canonicalJson(details), details };
+        }
+        accepted = await context.requestInput(request);
       } catch (error) {
         // This leaf only requests information. Preserve the exact original cancellation,
         // while leaving unrelated errors to Core's ordinary attempted-Tool classification.

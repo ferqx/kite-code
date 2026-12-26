@@ -16,7 +16,9 @@ import type { Interaction } from '@kite-ai/client';
 import { createClient } from '@kite-ai/client';
 import { startService } from '@kite-ai/service';
 import { createDefaultProcessConfiguration } from '@kite-ai/service/configuration';
+import { askUserReply } from '../../../../tests/fixtures/ask-user-reply';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { routeId } from '../../../service/src/user-configuration';
 import { initializeLivePermissionFixture } from '../../../service/test/fixtures/live-permission-fixture';
 
 const questions: Json = {
@@ -56,6 +58,9 @@ async function fixture() {
       requests.push(body);
       const messages = body.messages as { role: string; content?: string }[];
       const results = messages.filter((message) => message.role === 'tool');
+      const waitingForAnswer =
+        results.some((message) => String(message.content).includes('"status":"pending"')) &&
+        !messages.some((message) => message.role === 'user' && askUserReply(message.content));
       const call = !results.length ? { name: 'ask_user', input: questions } : undefined;
       const chunk = (delta: unknown, finishReason: string | null) =>
         `data: ${JSON.stringify({ id: 'local', object: 'chat.completion.chunk', created: 1, model: body.model, choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
@@ -72,7 +77,7 @@ async function fixture() {
                   },
                 ],
               }
-            : { content: 'Finished' },
+            : { content: waitingForAnswer ? 'Waiting for the answers' : 'Finished' },
           null,
         ) +
           chunk({}, call ? 'tool_calls' : 'stop') +
@@ -82,19 +87,18 @@ async function fixture() {
     },
   });
   const config = {
-    modelId: 'fixed',
-    models: [
-      {
-        id: 'fixed',
-        provider: 'compatible',
-        model: 'fixed',
+    agent: { model: 'local:fixed' },
+    providers: {
+      local: {
+        type: 'openai-compatible',
         baseURL: `${provider.url.href}v1`,
+        models: { fixed: {} },
       },
-    ],
+    },
   };
   writeFileSync(join(profile.profilePath, 'config.jsonc'), JSON.stringify(config));
   const host = createDefaultProcessConfiguration({
-    userConfigurationPath: profile.profilePath + '/config.jsonc',
+    userConfigurationPath: join(profile.profilePath, 'config.jsonc'),
     profile,
     credentialBackend: createTemporaryCredentialBackend(),
     planning: { requirePlan: false },
@@ -104,7 +108,7 @@ async function fixture() {
         workspaceTrust: true,
         revision: 'owned',
         allowed: [
-          { kind: 'model', definitionId: 'fixed', definitionVersion: '1' },
+          { kind: 'model', definitionId: routeId('local', 'fixed'), definitionVersion: '1' },
           { kind: 'model', definitionId: 'child', definitionVersion: '1' },
           ...['ask_user', 'task'].map((id) => ({
             kind: 'tool' as const,
@@ -262,9 +266,8 @@ test('real default Service and CLI stdio retain invalid pending then deliver exa
       timeoutMs: 5000,
       answerInteraction: invalid.answerInteraction,
     });
-    expect(waiting.status).toBe('waiting_interaction');
+    expect(['waiting_interaction', 'succeeded']).toContain(waiting.status);
     expect(posts).toBe(0);
-    expect(f.requests).toHaveLength(1);
     const cards = (await f.client.listInteractions('s', { storeId: f.expectedStoreId }))
       .interactions;
     expect(cards).toHaveLength(1);
@@ -273,6 +276,17 @@ test('real default Service and CLI stdio retain invalid pending then deliver exa
     expect(card.definitionId).toBe('ask_user');
     expect(card.answer).toBeNull();
     expect(card.state).toBe('pending');
+    const deadline = Date.now() + 5000;
+    while ((await f.client.getRun(card.runId!)).status !== 'completed') {
+      if (Date.now() > deadline) throw Error('async_question_original_not_completed');
+      await Bun.sleep(10);
+    }
+    expect(f.requests).toHaveLength(2);
+    const pending = { status: 'pending', interactionId: card.id };
+    const posted = f.requests[1]!.messages as { role: string; content: string }[];
+    expect(JSON.parse(posted.find((message) => message.role === 'tool')!.content)).toEqual(pending);
+    expect(posted.some((message) => askUserReply(message.content))).toBe(false);
+    expect((await f.client.getExecution(card.executionId!)).status).toBe('succeeded');
     expect(
       (card.request as { schema: { oneOf: { required: unknown }[] } }).schema.oneOf[0]!.required,
     ).toEqual(['q1', 'q2', 'q3']);
@@ -292,31 +306,52 @@ test('real default Service and CLI stdio retain invalid pending then deliver exa
       (await f.client.getInteraction('s', card.id, { storeId: f.expectedStoreId })).answer,
     ).toBeNull();
     expect(posts).toBe(0);
-    const terminal = await observeCommand('s', intent, {
-      client: f.client,
-      write: (line) => lines.push(line),
-      pollIntervalMs: 5,
-      timeoutMs: 5000,
-      answerInteraction: stdio.answerInteraction,
+    const answer = await stdio.answerInteraction(card, { signal: new AbortController().signal });
+    expect(answer).toEqual({ kind: 'question', answers });
+    const savedAnswer = await f.client.answerInteraction('s', card.id, {
+      expectedStoreId: f.expectedStoreId,
+      commandId: 'late-answer',
+      expectedRevision: card.revision,
+      answer: answer!,
     });
-    expect(terminal.status).toBe('succeeded');
+    const delivery = (savedAnswer.receipt as { deliveryCommandId?: string }).deliveryCommandId;
+    expect(delivery).toBeDefined();
+    const terminal = await f.runtime.waitForCommand(delivery!, { timeoutMs: 5000 });
+    expect(terminal.status).toBe('applied');
     expect(posts).toBe(1);
-    expect(f.requests).toHaveLength(2);
+    expect(f.requests).toHaveLength(3);
     const saved = await f.client.getInteraction('s', card.id, { storeId: f.expectedStoreId });
     expect(saved.answer).toEqual({ kind: 'question', answers });
     expect(saved.acceptedDecisionRevision).not.toBeNull();
-    const semantic = {
-      answer: `First?: q1-o2\nFree?: q2-o1\nUnicode?: No, ${answers.q3.text}`,
-      answers: { q1: 'q1-o2', q2: 'q2-o1', q3: ['No', answers.q3.text] },
-    };
-    const messages = f.requests[1]!.messages as { role: string; content: string }[];
+    const messages = f.requests[2]!.messages as { role: string; content: string }[];
     expect(JSON.parse(messages.find((message) => message.role === 'tool')!.content)).toEqual(
-      semantic,
+      pending,
     );
+    const delivered = messages.filter((message) => askUserReply(message.content));
+    expect(delivered).toHaveLength(1);
+    expect(delivered[0]!.role).toBe('user');
+    expect(askUserReply(delivered[0]!.content)).toMatchObject({
+      interactionId: card.id,
+      status: 'answered',
+      questions: [
+        { questionId: 'q1', question: 'First?', answer: 'q1-o2' },
+        { questionId: 'q2', question: 'Free?', answer: { text: 'q2-o1' } },
+        {
+          questionId: 'q3',
+          question: 'Unicode?',
+          answer: { choices: ['No'], text: answers.q3.text },
+        },
+      ],
+    });
     const history = await f.client.listMessages('s');
-    expect(JSON.parse(history.find((message) => message.role === 'tool')!.content)).toEqual(
-      semantic,
-    );
+    const received = history.filter((message) => askUserReply(message.content));
+    expect(received).toHaveLength(1);
+    expect(received[0]!.content).toBe(delivered[0]!.content);
+    expect(received[0]).toMatchObject({
+      role: 'user',
+      inputKind: 'interaction.answer',
+    });
+    expect(received[0]!.runId).not.toBe(card.runId);
     expect((await f.client.getExecution(card.executionId!)).status).toBe('succeeded');
     expect(
       (await f.client.listPermissionGrants('s', { storeId: f.expectedStoreId })).items,
@@ -333,8 +368,7 @@ test('real default Service and CLI stdio retain invalid pending then deliver exa
       ).status,
     ).toBe('succeeded');
     expect(posts).toBe(1);
-    expect(f.requests).toHaveLength(2);
-    expect(lines.filter((line) => line.startsWith('answer accepted'))).toHaveLength(1);
+    expect(f.requests).toHaveLength(3);
   } finally {
     invalid.dispose();
     stdio.dispose();

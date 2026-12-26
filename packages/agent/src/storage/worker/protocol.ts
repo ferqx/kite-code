@@ -243,6 +243,7 @@ export const storeMethods: readonly (keyof Store)[] = [
   'getPermissionGrant',
   'listPermissionGrants',
   'clearPermissionGrants',
+  'receiveAsyncQuestions',
   'requestInteraction',
   'refreshApproval',
   'answerInteraction',

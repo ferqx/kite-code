@@ -8,19 +8,22 @@ import {
   NativeDesktop,
 } from './native-new-conversation-dom/fixture';
 
-for (const mode of ['null', 'text', 'option'] as const) {
+for (const mode of ['null', 'text', 'option', 'completed'] as const) {
   const failedRead = mode === 'null';
-  test(`ask_user ${mode} uses one exact answer lifecycle when IPC reply is lost and refresh ${failedRead ? 'fails' : 'succeeds'}`, async () => {
+  const terminal = mode === 'completed';
+  const choice = terminal || mode === 'option';
+  const asyncAsk = choice;
+  test(`ask_user ${mode}${asyncAsk ? ' after the tool settles' : ''} uses one exact answer lifecycle when IPC reply is lost and refresh ${failedRead ? 'fails' : 'succeeds'}`, async () => {
     const run = {
       id: 'waiting-run',
       configuration: chatRunConfiguration(),
       sessionId: 'a',
       originStoreId: 'store',
       originCommandId: 'original-waiting-command',
-      status: 'waiting_interaction',
-      isActive: true,
+      status: terminal ? 'completed' : 'waiting_interaction',
+      isActive: !terminal,
       createdAt: 1,
-      finishedAt: null,
+      finishedAt: terminal ? 2 : null,
       reason: null,
     } as Run;
     const interaction = {
@@ -36,7 +39,7 @@ for (const mode of ['null', 'text', 'option'] as const) {
       definitionId: 'ask_user',
       definitionVersion: '1',
       inputDigest: 'digest',
-      policyRevision: 'policy',
+      policyRevision: terminal ? 'information-async-question-2' : 'policy',
       requiredRefs: [],
       request: {
         schema: {
@@ -46,20 +49,19 @@ for (const mode of ['null', 'text', 'option'] as const) {
               additionalProperties: false,
               required: ['q1'],
               properties: {
-                q1:
-                  mode === 'option'
-                    ? {
-                        title: '原问题等待回答',
-                        type: 'string',
-                        enum: ['选项甲', 'q1-o1'],
-                      }
-                    : {
-                        title: '原问题等待回答',
-                        type: 'object',
-                        properties: { text: { type: 'string', minLength: 1 } },
-                        required: ['text'],
-                        additionalProperties: false,
-                      },
+                q1: choice
+                  ? {
+                      title: '原问题等待回答',
+                      type: 'string',
+                      enum: ['选项甲', 'q1-o1'],
+                    }
+                  : {
+                      title: '原问题等待回答',
+                      type: 'object',
+                      properties: { text: { type: 'string', minLength: 1 } },
+                      required: ['text'],
+                      additionalProperties: false,
+                    },
               },
             },
             { const: null, title: '取消回答' },
@@ -72,7 +74,7 @@ for (const mode of ['null', 'text', 'option'] as const) {
       state: 'pending',
     } as Interaction;
     const f = fixture(true, false, 'auto', {
-      workspaceUnavailable: true,
+      workspaceUnavailable: !terminal,
       runs: [run],
       interactions: [interaction],
       executions: [
@@ -84,9 +86,9 @@ for (const mode of ['null', 'text', 'option'] as const) {
           kind: 'tool',
           definitionId: 'ask_user',
           definitionVersion: '1',
-          status: 'running',
-          result: null,
-          resultRevision: '0',
+          status: asyncAsk ? 'succeeded' : 'running',
+          result: asyncAsk ? { status: 'pending', interactionId: interaction.id } : null,
+          resultRevision: asyncAsk ? '1' : '0',
           cancelRequestedAt: null,
         },
       ],
@@ -107,11 +109,15 @@ for (const mode of ['null', 'text', 'option'] as const) {
     const bridge = f.dom.window.kiteNative! as NativeBridge,
       request = bridge.request;
     const attempts: Extract<NativeRequest, { method: 'interaction.answer' }>[] = [];
+    const stopTargets: string[] = [];
     const verifications: Extract<NativeRequest, { method: 'interaction.admission' }>[] = [];
     let stateReads = 0,
       fail = failedRead,
       accepted = false;
     bridge.request = async (input) => {
+      if (input.method === 'caller.prepare' && input.intent.kind === 'command.cancel') {
+        stopTargets.push(input.intent.targetCommandId);
+      }
       if (input.method === 'interaction.answer') {
         attempts.push(input);
         throw Error('lost IPC reply');
@@ -154,11 +160,7 @@ for (const mode of ['null', 'text', 'option'] as const) {
     const payload = {
       kind: 'question' as const,
       answers:
-        mode === 'null'
-          ? null
-          : mode === 'option'
-            ? { q1: 'q1-o1' }
-            : { q1: { text: '保留  原文 📝' } },
+        mode === 'null' ? null : choice ? { q1: 'q1-o1' } : { q1: { text: '保留  原文 📝' } },
     };
     const answer = () =>
       [...f.host.querySelectorAll<HTMLButtonElement>('button')].find(
@@ -171,7 +173,42 @@ for (const mode of ['null', 'text', 'option'] as const) {
     try {
       await act(async () => f.root.render(<NativeDesktop />));
       await f.click('Original A');
-      if (mode === 'option') {
+      if (terminal) {
+        await f.until(() => !!answer());
+        expect(f.host.querySelector('.composer-actions .stop-action')).toBeNull();
+        await f.click('Other B');
+        await f.until(() => f.selected() === 'b' && !answer());
+        await f.click('Original A');
+        await f.until(() => f.selected() === 'a' && !!answer());
+        await f.publishMessages(f.snapshot().messages, [
+          run,
+          {
+            ...run,
+            id: 'different-running-task',
+            originCommandId: 'different-command',
+            status: 'running',
+            createdAt: 3,
+            isActive: true,
+            finishedAt: null,
+          },
+        ]);
+        const send = '.composer-actions button[type="submit"]';
+        await f.until(
+          () => f.host.querySelector(send)?.getAttribute('aria-label') === '排队后续输入',
+        );
+        expect(f.host.querySelector<HTMLButtonElement>(send)?.disabled).toBe(false);
+        const session = f.host.querySelector('button[aria-label="Original A"]');
+        expect(
+          session?.querySelector('[role="status"]') || session?.getAttribute('aria-description'),
+        ).toBeTruthy();
+        expect(session?.getAttribute('aria-description')).not.toContain('待用户输入');
+        await f.edit('', '当前会话私有草稿');
+        await f.until(() => !!f.host.querySelector('.composer-actions .stop-action'));
+        expect(
+          f.host.querySelector('.composer-actions .stop-action')?.hasAttribute('disabled'),
+        ).toBe(false);
+      }
+      if (choice) {
         await f.until(() => !!f.host.querySelector('input[aria-label="q1-o1"]'));
         await act(async () =>
           f.host.querySelector<HTMLInputElement>('input[aria-label="q1-o1"]')!.click(),
@@ -225,11 +262,46 @@ for (const mode of ['null', 'text', 'option'] as const) {
       expect(attempts[1]!.commandId).not.toBe(commandId);
       expect(attempts[1]!.answer).toEqual(payload);
       expect(answer()?.disabled).toBe(true);
-      if (mode === 'option') {
+      if (choice) {
         accepted = true;
         await f.refreshFacts();
         await f.until(() => !answer());
         expect(attempts).toHaveLength(2);
+      }
+      if (terminal) {
+        const later = f.snapshot().runs.find((item) => item.id === 'different-running-task')!;
+        const answerCommand = attempts.at(-1)!.commandId!;
+        await f.publishMessages(
+          [
+            ...f.snapshot().messages,
+            {
+              id: 'accepted-later-reply',
+              role: 'user',
+              status: 'complete',
+              inputKind: 'interaction.answer',
+              sessionId: interaction.sessionId,
+              runId: later.id,
+              seq: '2',
+              sourceIds: [answerCommand, interaction.executionId],
+              originCommandId: answerCommand,
+              content: JSON.stringify({
+                kind: 'ask_user.reply',
+                status: 'answered',
+                interactionId: interaction.id,
+                originRunId: run.id,
+                questions: [{ questionId: 'q1', question: '原问题等待回答', answer: '原答案甲' }],
+              }),
+            },
+          ],
+          [run, later],
+        );
+        await f.until(() => !!f.host.body.textContent?.includes('原答案甲'));
+        expect(f.host.body.textContent).not.toContain('"interactionId"');
+        await act(async () =>
+          f.host.querySelector<HTMLButtonElement>('.composer-actions .stop-action')!.click(),
+        );
+        await f.until(() => stopTargets.length === 1);
+        expect(stopTargets).toEqual([later.originCommandId]);
       }
     } finally {
       await f.close();

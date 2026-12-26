@@ -648,6 +648,18 @@ export async function performTool(
             'run' in scope ? frozenModelInputLimit(scope.run.configuration) : undefined,
           reportProgress: progress.report,
           requestInput: (request) => requestInteraction({ kind: 'question', request }),
+          ...('run' in scope &&
+          scope.run.sessionId === scope.owner.sessionId &&
+          definition.id === 'ask_user' &&
+          definition.version === '1' &&
+          scope.bindings?.extensions.some(
+            (extension) =>
+              extension.id === 'builtin.ask-user' &&
+              extension.version === '1' &&
+              extension.tools?.some((tool) => tool === definition),
+          )
+            ? { postQuestion: this.postRootQuestion(scope, executionId, resources) }
+            : {}),
           requestInteraction,
           requestInteractionWithReceipt,
         };

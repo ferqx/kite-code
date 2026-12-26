@@ -28,6 +28,7 @@ import { NativeApproval, nativeApplicationApprovalPurpose } from '../native-appr
 import { NativeApprovalGroup } from '../native-approval-group';
 import { isNativeReceiptManagedInteraction } from '../native-approval-presentation';
 import { isOrdinaryNativeApproval, nativeApprovalPriority } from '../native-approval-priority';
+import { nativeAskReplyRows, nativeAskReplyText } from '../native-ask-reply-display';
 import { NativeBackgroundPanel } from '../native-background-panel';
 import type { NativeResult } from '../native-bridge';
 import { NativeCallerView } from '../native-caller';
@@ -299,6 +300,13 @@ export function useTranscript(
         message.sourceIds[1]!,
       );
       const answerIndex = models.findIndex((model) => model.id === message.id);
+      const answer = models[answerIndex];
+      const askReply =
+        answer && nativeAskReplyRows(message, selection.interactions, displayMessages);
+      if (answer && askReply) {
+        const text = nativeAskReplyText(askReply);
+        if (answer.text !== text) models[answerIndex] = { ...answer, askReply, text };
+      }
       const planIndex = models.findIndex(
         (model) => model.toolName === 'planning.review' && model.presentationKey === key,
       );

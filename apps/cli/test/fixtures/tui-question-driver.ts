@@ -23,6 +23,7 @@ if (process.platform === 'win32') process.on('message', stop);
 const output: Uint8Array[] = [];
 const decoder = new TextDecoder('utf-8', { fatal: true });
 let utf8Failure: unknown;
+let ptyExit: { at: number; code: number; signal: string | null } | undefined;
 const owned = spawnTuiPTY({
   cmd: [executable, '--no-install', host],
   cwd: root,
@@ -30,6 +31,9 @@ const owned = spawnTuiPTY({
     HOME: root,
     KITE_CODE_HOME: join(root, 'owned-home'),
     ...(process.platform === 'win32' ? { USERPROFILE: root } : {}),
+  },
+  onExit(code, signal) {
+    ptyExit = { at: Date.now(), code, signal };
   },
   onData(bytes) {
     output.push(bytes.slice());
@@ -47,6 +51,23 @@ let latestCompleteFrame = '';
 let normalComplete = false;
 let normalCtrlQ = false;
 let exitCode: number | null = null;
+let ctrlQAt: number | undefined;
+let hostExit: { at: number; code: number } | undefined;
+let ptyEOFAt: number | undefined;
+let fallbackAt: number | undefined;
+void owned.host.exited.then((code) => {
+  hostExit = { at: Date.now(), code };
+});
+void owned.eof.then(() => {
+  ptyEOFAt = Date.now();
+});
+const exitObservations = () => ({
+  ctrlQAt: ctrlQAt ?? null,
+  hostExit: hostExit ?? null,
+  ptyEOFAt: ptyEOFAt ?? null,
+  ptyExit: ptyExit ?? null,
+  fallbackAt: fallbackAt ?? null,
+});
 const ansi = new RegExp(`${String.fromCharCode(27)}\\[[0-?]*[ -/]*[@-~]`, 'g');
 const normalized = (value: string) => value.replace(ansi, '').replace(/\s+/g, ' ');
 const current = () => normalized(owned.viewport());
@@ -100,12 +121,17 @@ const check = async (stage: string) => {
 const waitExit = async () => {
   const end = Date.now() + 6000;
   while (!owned.ended && Date.now() < end) await Bun.sleep(50);
-  const [code] = await ptyDeadline(
-    Promise.all([owned.host.exited, owned.eof]),
-    3000,
-    'owned_question_exit_unconfirmed',
-  );
-  return code;
+  try {
+    const [code] = await ptyDeadline(
+      Promise.all([owned.host.exited, owned.eof]),
+      3000,
+      'owned_question_exit_unconfirmed',
+    );
+    return code;
+  } catch (error) {
+    note('exit-deadline', exitObservations());
+    throw error;
+  }
 };
 try {
   // A new physical Workspace must be admitted through the real first-run gate.
@@ -129,6 +155,18 @@ try {
   await key('Ask the production default question');
   await wait('New Run > Ask the production default question');
   await key('\r');
+  await wait('ask_user [', { material: true });
+  await check('initial');
+  for (let attempt = 0; ; attempt++) {
+    await key('\x02');
+    await wait('Pending cards ·');
+    if (current().includes('› question [') || attempt >= 19) break;
+    // The overlay captures a snapshot on open, so allow the next refresh.
+    await key('\x1b');
+    await Bun.sleep(150);
+  }
+  await wait('› question [');
+  await key('\r');
   await wait('Choose original route', { material: true });
   await wait('First original route', { material: true });
   await wait('Second original route', { material: true });
@@ -136,7 +174,6 @@ try {
   assert.equal(material().includes('q1-o1') || material().includes('q1-o2'), false);
   await wait('Question 1/3', { material: true, ready: true });
   await wait('1 / 3', { ready: true });
-  await check('initial');
   await key('\r', true);
   await wait('1 / 3', { ready: true });
   await wait('No selection (Enter has no answer)', { ready: true });
@@ -219,6 +256,7 @@ try {
   await wait('OWNED_QUESTION_COMPLETE', { material: true });
   await wait('New Run >');
   assert.equal(owned.text().includes('attachment_missing'), false);
+  ctrlQAt = Date.now();
   await key('\x11');
   exitCode = await waitExit();
   assert.equal(exitCode, 0);
@@ -232,6 +270,8 @@ try {
 } finally {
   try {
     if (!owned.ended) {
+      fallbackAt = Date.now();
+      note('exit-fallback', exitObservations());
       if (process.platform === 'win32') {
         await terminateTuiTree(owned, { exitTimeoutMs: 3000 });
       } else {
@@ -261,6 +301,7 @@ try {
           normalCtrlQ,
           pid: owned.host.pid,
           exitCode: exitCode ?? owned.host.exitCode,
+          ...exitObservations(),
         },
       ],
     ] as const) {
