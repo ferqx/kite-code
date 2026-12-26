@@ -1,4 +1,5 @@
-import { realpathSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { lstatSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 import type { ShellConfigurationOptions } from '../permissions/shell-options';
@@ -22,9 +23,12 @@ export function toolchainRoots(
   path: string | undefined,
   excluded: readonly string[],
   env: Readonly<Record<string, string>> = {},
+  installations?: Map<string, string>,
 ) {
   const roots = new Set<string>();
-  const selectors = new Set(Object.values(hostToolLocations(env)).map(directory));
+  const selectors = new Map(
+    Object.entries(hostToolLocations(env)).map(([name, value]) => [directory(value), name]),
+  );
   const blocked = (p: string) => excluded.some((root) => contains(root, p) || contains(p, root));
   for (const entry of new Set(path?.split(':'))) {
     const bin = directory(entry);
@@ -44,6 +48,8 @@ export function toolchainRoots(
     // signals. Never expose a whole parent, config directory or home.
     if (!conventional && !(selectors.has(prefix) && parts.length)) continue;
     if (!conventional && (basename(bin).startsWith('.') || bin === homedir())) continue;
+    const selector = selectors.get(prefix);
+    if (selector) installations?.set(prefix, selector);
     roots.add(bin);
     for (const part of parts) roots.add(part);
   }
@@ -120,4 +126,29 @@ export function bindShellEnvironment(
         if (key.toUpperCase() === 'KITE_AGENT_DESKTOP') delete env[key];
     return env;
   };
+}
+
+// Only a direct, non-linked file beside a verified installation's launcher.
+// Never read its contents to decide whether to request permission.
+export function installationFile(installations: ReadonlyMap<string, string>, target: string) {
+  const root = dirname(target);
+  const selector = installations.get(root);
+  const name = basename(target);
+  if (
+    !selector ||
+    name.startsWith('.') ||
+    Array.from(name).some((char) => char.charCodeAt(0) < 32) ||
+    join(root, name) !== target
+  )
+    return;
+  try {
+    const stat = lstatSync(target, { bigint: true });
+    if (!stat.isFile() || stat.nlink !== 1n || realpathSync.native(target) !== target) return;
+    const identity = createHash('sha256')
+      .update([target, stat.dev, stat.ino, stat.ctimeNs, stat.size].join('\0'))
+      .digest('hex');
+    return { selector, name, identity };
+  } catch {
+    return;
+  }
 }

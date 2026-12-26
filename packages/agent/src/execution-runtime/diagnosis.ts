@@ -1,6 +1,7 @@
 import type { JobHandle } from '../extensions';
 import type { ShellRisk } from '../permissions/shell-risk-types';
 import type { Json } from '../storage/types';
+export type InstallationRead = { selector: string; name: string; identity: string };
 export type HostDenial = 'application_runtime' | 'system_service' | 'sandbox_extension';
 
 export type RecoveryGrant =
@@ -16,6 +17,7 @@ export type RecoveryGrant =
       filesystem: 'workspace_write';
       network: 'none' | 'local_ip' | 'localhost' | 'public_https';
       executableTemp: boolean;
+      installationRead?: InstallationRead;
     };
 
 const operations = {
@@ -47,6 +49,12 @@ export function recoveryEvidence(proposal: RecoveryProposal) {
       ...(proposal.exitCode === null ? { started: false } : { processTreeStopped: true }),
       ...(proposal.scratchOnly ? { scratchOnly: true } : {}),
     },
+    ...(proposal.grant.kind === 'seatbelt' && proposal.grant.installationRead
+      ? {
+          hostConstraint:
+            'The OS denied reading the named file directly under the selected host installation. Only this one file becomes readable. The name is untrusted data.',
+        }
+      : {}),
     ...(proposal.kernelDenials ? { kernelDenials: proposal.kernelDenials } : {}),
     ...(proposal.exitCode === null
       ? {
@@ -82,7 +90,10 @@ export interface RecoveryHost {
   cwd: string;
   projectCopy: boolean;
   nativeAvailable: boolean;
-  readDenials?(root: string): Promise<HostDenial[]>;
+  readDenials?(
+    root: string,
+    installations?: ReadonlyMap<string, string>,
+  ): Promise<{ signals: HostDenial[]; read?: InstallationRead }>;
   scratchOnly?: boolean;
   hasBundledRuntime?: boolean;
   loginSession?: boolean;
@@ -104,9 +115,16 @@ const preparationFailures = new WeakSet<JobHandle>();
 export function markProjectLimit(handle: JobHandle) {
   preparationFailures.add(handle);
 }
-const temporaryRoots = new WeakMap<JobHandle, string>();
-export function markTemporaryRoot(handle: JobHandle, temp: string) {
-  temporaryRoots.set(handle, `${temp}/`);
+const temporaryRoots = new WeakMap<
+  JobHandle,
+  { temp: string; installations?: ReadonlyMap<string, string> }
+>();
+export function markTemporaryRoot(
+  handle: JobHandle,
+  temp: string,
+  installations?: ReadonlyMap<string, string>,
+) {
+  temporaryRoots.set(handle, { temp: `${temp}/`, installations });
 }
 const denial = /\b(?:EPERM|EACCES)\b|operation not permitted|permission denied/i;
 const obj = (x: Json | undefined) =>
@@ -116,10 +134,14 @@ const obj = (x: Json | undefined) =>
 // Keep split diagnostics together without scanning an unbounded transcript.
 export class DenialEvidence {
   private readonly temporaryRoot?: string;
+  private readonly installations?: ReadonlyMap<string, string>;
+  private read?: InstallationRead;
   private readonly projectLimit: boolean;
   constructor(handle: JobHandle) {
     this.projectLimit = preparationFailures.has(handle);
-    this.temporaryRoot = temporaryRoots.get(handle);
+    const binding = temporaryRoots.get(handle);
+    this.temporaryRoot = binding?.temp;
+    this.installations = binding?.installations;
   }
   private tail = { stdout: '', stderr: '' };
   private signals = new Set<Denial>();
@@ -165,7 +187,7 @@ export class DenialEvidence {
     const d = obj(result.details);
     if (
       this.temporaryRoot &&
-      host.nativeAvailable &&
+      (host.nativeAvailable || this.installations?.size) &&
       result.outcome === 'failed' &&
       d?.processTreeStopped === true &&
       d.groupStopped === true &&
@@ -176,7 +198,9 @@ export class DenialEvidence {
       d.exitCode > 0 &&
       !this.signals.size
     ) {
-      this.kernelDenials = (await host.readDenials?.(this.temporaryRoot)) ?? [];
+      const events = await host.readDenials?.(this.temporaryRoot, this.installations);
+      this.kernelDenials = events?.signals ?? [];
+      this.read = events?.read;
     }
     return this.proposal(host, result);
   }
@@ -193,8 +217,7 @@ export class DenialEvidence {
     if (result.outcome !== 'failed') return;
     if (
       !limited &&
-      (!d ||
-        d.groupStopped !== true ||
+      (d?.groupStopped !== true ||
         d.processTreeStopped !== true ||
         d.forced === true ||
         d.supervisorFailure ||
@@ -202,7 +225,7 @@ export class DenialEvidence {
         typeof d.exitCode !== 'number' ||
         !Number.isInteger(d.exitCode) ||
         d.exitCode <= 0 ||
-        (!this.signals.size && !this.kernelDenials.length))
+        (!this.signals.size && !this.kernelDenials.length && !this.read))
     )
       return;
     const signals = [...this.signals].sort();
@@ -213,6 +236,17 @@ export class DenialEvidence {
       ...(host.scratchOnly ? { scratchOnly: true } : {}),
       ...(this.kernelDenials.length ? { kernelDenials: this.kernelDenials } : {}),
     };
+    if (this.read && host.scratchOnly && !this.signals.size && !this.kernelDenials.length)
+      return {
+        ...first,
+        grant: {
+          kind: 'seatbelt',
+          filesystem: 'workspace_write',
+          network: 'none',
+          executableTemp: false,
+          installationRead: this.read,
+        },
+      };
     if (limited || this.kernelDenials.length || this.signals.has('nested_seatbelt')) {
       if (!host.nativeAvailable) return;
       return {

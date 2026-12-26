@@ -125,6 +125,7 @@ export function shellRecoveryGuidance(operation: ExecutionRecord, observed?: Rec
               : grant.network === 'public_https'
                 ? 'filtered public HTTPS access'
                 : '',
+          grant.installationRead ? 'read-only access to one installation file' : '',
           grant.executableTemp === true ? 'execution in a fresh private temporary directory' : '',
         ]
           .filter(Boolean)

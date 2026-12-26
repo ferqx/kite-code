@@ -20,8 +20,13 @@ export function consumeGrant(context: JobContext) {
   liveGrants.delete(context);
   return grant;
 }
-export function bindRecoveryTemp(handle: JobHandle, temp: string, output?: LaunchIdentity) {
-  markTemporaryRoot(handle, temp);
+export function bindRecoveryTemp(
+  handle: JobHandle,
+  temp: string,
+  output?: LaunchIdentity,
+  installations?: ReadonlyMap<string, string>,
+) {
+  markTemporaryRoot(handle, temp, installations);
   if (output) outputs.set(handle, output);
 }
 // Snapshot only literal program and workspace file operands. This is a
@@ -81,7 +86,7 @@ export function captureRecoveryInputs(
       if (output && readdirSync(output.canonical).length)
         throw new AgentError('shell_recovery_output_exists');
       if (
-        grant.kind === 'native' &&
+        (grant.kind === 'native' || grant.installationRead) &&
         before !== undefined &&
         (before !== changedAt() || redirects.some((item) => stamp(item.path) !== item.stamp))
       )

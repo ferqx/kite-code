@@ -69,3 +69,96 @@ for (const scratch of [true, false])
     },
     20000,
   );
+
+for (const scenario of ['approved', 'changed', 'rejected', 'ambiguous'] as const)
+  nativeTest(
+    'only the reviewed installation file becomes readable: ' + scenario,
+    async () => {
+      const root = temporaryDirectory('kite-manifest-');
+      try {
+        const bin = join(root, 'bin');
+        mkdirSync(bin);
+        const file = join(root, 'runtime.info');
+        writeFileSync(file, 'manifest-ok');
+        writeFileSync(join(root, 'other'), 'private');
+        writeFileSync(
+          join(bin, 'fixture-reader'),
+          `#!/bin/sh
+${scenario === 'ambiguous' ? 'cat "$SAMPLE_ROOT/other" 2>/dev/null' : ''}
+cat "$SAMPLE_ROOT/runtime.info" || exit 1
+if cat "$SAMPLE_ROOT/other" 2>/dev/null; then exit 2; fi
+exit 0
+`,
+          { mode: 0o755 },
+        );
+        const f = await fixture({
+          mode: 'auto',
+          persistentPermissions: true,
+          hostBoundary: true,
+          packageEnv: { PATH: bin + ':/usr/bin:/bin', SAMPLE_ROOT: root },
+          command: 'fixture-reader',
+          review: async () => {
+            if (scenario === 'changed') writeFileSync(file, 'unexpected');
+            return JSON.stringify({
+              risk: 'low',
+              authorization: 'high',
+              scopeMatch: 'matched',
+              prohibited: false,
+              recovery: scenario === 'rejected' ? 'scope_unnecessary' : 'safe_to_repeat',
+              reason: 'Review synthetic runtime metadata.',
+              recommendation: 'Check output.',
+            });
+          },
+        });
+        try {
+          f.a.workdir('$KITE_SCRATCH_DIR');
+          await f.submit();
+          await f.done();
+          const job = (await f.store.listExecutions('s')).find(
+            (j) => j.definitionId === 'shell.command',
+          )!;
+          if (scenario === 'ambiguous') {
+            expect(f.a.reviews).toHaveLength(0);
+            expect(job.status).toBe('failed');
+            return;
+          }
+          expect(f.a.reviews).toHaveLength(1);
+          expect(f.a.reviews[0]).toMatchObject({
+            recovery: {
+              proposedLaunch: {
+                kind: 'seatbelt',
+                network: 'none',
+                scratchOnly: true,
+                installationRead: { selector: 'SAMPLE_ROOT', name: 'runtime.info' },
+              },
+            },
+          });
+          const output = (
+            await f.store.listExecutionOutput({ executionId: job.id, afterSeq: '0', limit: 32 })
+          ).items
+            .map((i) => i.content)
+            .join('');
+          expect(output).not.toContain('unexpected');
+          expect(output).not.toContain('private\n');
+          if (scenario === 'approved') {
+            expect(job.status).toBe('succeeded');
+            expect(output).toContain('manifest-ok');
+          } else {
+            expect(job.status).toBe('failed');
+            if (scenario === 'changed')
+              expect(job.result).toMatchObject({
+                details: {
+                  sandboxRecovery: { state: 'not_repeated', reason: 'shell_review_target_changed' },
+                },
+              });
+            expect(output).not.toContain('manifest-ok');
+          }
+        } finally {
+          await f.close();
+        }
+      } finally {
+        removeTemporaryDirectory(root);
+      }
+    },
+    20000,
+  );

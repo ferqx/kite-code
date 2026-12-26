@@ -10,7 +10,7 @@ import {
   resolveHostShellExecutionScope,
 } from '../execution-runtime/sandbox';
 import { compileProfile, confinedProfile } from '../execution-runtime/seatbelt';
-import { toolchainRoots } from '../execution-runtime/toolchain';
+import { installationFile, toolchainRoots } from '../execution-runtime/toolchain';
 import { type JobContext, JobStartError } from '../extensions';
 import type { FileSelection } from '../permissions/direct-process';
 import { packageTask, projectScript, projectTest } from '../permissions/shell-invocation';
@@ -141,6 +141,7 @@ export function captureMacosHostLaunch(
   // writes to their paths; ordinary Full does not seal their parent directories.
   const readonlyAssetPaths = new Set(runtimeAssets.map((path) => realpathSync.native(path)));
   const readonlyAssets = assets.filter((asset) => readonlyAssetPaths.has(asset.canonical));
+  const installations = new Map<string, string>();
   const toolchains = toolchainRoots(
     options.env?.PATH,
     [
@@ -151,6 +152,7 @@ export function captureMacosHostLaunch(
       ...privateFiles.deniedPaths,
     ],
     options.env,
+    installations,
   ).map((path) => launchIdentity(path));
   const bindings = [
     ...toolchains,
@@ -412,6 +414,22 @@ export function captureMacosHostLaunch(
       const privateRoots = protectedRoots.map((r) => r.canonical);
       const files = assets.filter((a) => a.digest !== null).map((a) => a.canonical);
       const dirs = assets.filter((a) => a.digest === null).map((a) => a.canonical);
+      const read = local?.installationRead;
+      let extra: ReturnType<typeof launchIdentity> | undefined;
+      if (read) {
+        const root = [...installations].find(([, selector]) => selector === read.selector)?.[0];
+        if (!root || !options.scratchOnly || local.network !== 'none' || local.executableTemp)
+          throw Error('installation_scope_changed');
+        const target = join(root, read.name);
+        if (installationFile(installations, target)?.identity !== read.identity)
+          throw Error('installation_scope_changed');
+        extra = launchIdentity(target, true);
+        if (
+          extra.canonical !== target ||
+          installationFile(installations, target)?.identity !== read.identity
+        )
+          throw Error('installation_scope_changed');
+      }
       const publish = publication ? join(workspace.canonical, publication) : undefined;
       const compile = (port = 0) =>
         isolated
@@ -425,6 +443,7 @@ export function captureMacosHostLaunch(
               privateFiles.missingParents,
               {
                 maps: [...system, ...roots],
+                ...(extra ? { readFiles: [extra.canonical] } : {}),
                 loopback: local?.network === 'local_ip',
                 localConnect: local?.network === 'localhost',
                 executableTemp: local?.executableTemp,
@@ -528,6 +547,7 @@ export function captureMacosHostLaunch(
       const profile = compile();
       if (Buffer.byteLength(profile) > 128 * 1024) throw Error('host_shell_profile_too_large');
       const launch: PreparedMacosShellLaunch = {
+        installations: options.scratchOnly ? installations : undefined,
         executable: '/usr/bin/sandbox-exec',
         argv: ['-p', profile, realpathSync.native(shell), '-c', command],
         cwd: testView ? join(temp, 'project') : publication ? temp : cwd.canonical,
@@ -535,6 +555,7 @@ export function captureMacosHostLaunch(
         scratch,
         identities: [
           ...launchBindings,
+          ...(extra ? [extra] : []),
           ...parents,
           runtimeTemp,
           ...(scratch ? [scratch.root] : []),
@@ -614,6 +635,8 @@ export function captureMacosHostLaunch(
     } catch (error) {
       cleanup();
       // No supervisor exists yet. A failed integrity check is a confirmed non-start.
+      if (local?.installationRead)
+        throw new JobStartError(undefined, 'shell_review_target_changed', { cause: error });
       if (desktop) throw new JobStartError(undefined, 'desktop_launch_verification_failed');
       throw error;
     }

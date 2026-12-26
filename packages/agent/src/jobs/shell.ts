@@ -579,7 +579,7 @@ function shellJob(
             !collection.documentOrigin &&
             collection.outputIdentity.canonical === resolve(confined.temp, 'out')))
       )
-        bindRecoveryTemp(handle, confined.temp, collection?.outputIdentity);
+        bindRecoveryTemp(handle, confined.temp, collection?.outputIdentity, confined.installations);
       states.set(handle, state);
       void state.ready.catch(() => {});
       context.signal.addEventListener('abort', state.aborted, { once: true });
