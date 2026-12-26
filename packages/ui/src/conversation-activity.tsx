@@ -12,6 +12,8 @@ export type ConversationResourceRetention = {
 };
 type ConversationActivity = {
   readActive: boolean;
+  /** Local clock only. Never enables reading resources or interacting with retained rows. */
+  timerActive?: boolean;
   retainGallery?: boolean;
   /** Interact with the verified text already displayed by the admitted tree. */
   localActive?: boolean;

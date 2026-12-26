@@ -208,9 +208,23 @@ export function useConversationRows(
       return submission ? `turn:submission:${JSON.stringify(submission)}` : `turn:${turnId}`;
     };
     const detailedFailureTurns = new Set<string>();
+    const turnsWithOutput = new Set<string>();
     for (const message of shown) {
       if (message.turnId && (isTurnFailure(message) || message.modelConnectionFailure))
         detailedFailureTurns.add(message.turnId);
+      // A status, retry or error notice can be visible before any actual output.
+      // Count the whole Run, including earlier sections separated by guidance.
+      if (
+        traceTurns &&
+        message.turnId &&
+        visible.has(message) &&
+        message.role !== 'user' &&
+        !message.tracePending &&
+        !isTurnFailure(message) &&
+        message.systemKind !== 'model_connection' &&
+        (message.role !== 'assistant' || message.text.trim() || message.hasAttachments)
+      )
+        turnsWithOutput.add(message.turnId);
       if (
         message.role === 'assistant' &&
         message.turnId &&
@@ -504,7 +518,12 @@ export function useConversationRows(
           }
           duration += interval;
         }
-        summary = { kind: 'elapsed', duration };
+        if (
+          !terminal ||
+          terminal === 'completed' ||
+          sections.some((s) => turnsWithOutput.has(s.turnId!))
+        )
+          summary = { kind: 'elapsed', duration };
       }
       // Keep live summary progress with the new reply; elapsed history keeps
       // one header for the whole visible chain.
@@ -525,6 +544,7 @@ export function useConversationRows(
       thinkingTurns,
       finalReplyByTurn,
       detailedFailureTurns,
+      turnsWithOutput,
       assistantTurnCopies,
       entries,
       lastEntryByTurn,

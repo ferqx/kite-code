@@ -121,6 +121,7 @@ import type {
 import type {
   NativeContextUsagePage,
   NativeModelUsagePage,
+  NativeRunFact,
   NativeToolExecution,
   NativeToolMessagePage,
   NativeToolMessageRequest,
@@ -670,6 +671,8 @@ export type NativeSettingsCommit = {
   commandIds: readonly string[];
 };
 export type NativeState = {
+  /** Display only, while the first send is waiting for its selected view. */
+  readonly firstRun?: NativeRunFact;
   readonly conversationWorktrees?: readonly (NonNullable<NativeConversationResult['worktree']> & {
     commandId: string;
     sessionId: string;

@@ -10,12 +10,14 @@ import type {
   NativeBranchFacts,
   NativeConversationResult,
   NativeCreation,
+  NativeDirectory,
   NativeDraft,
   NativeRequest,
 } from '../src/native-bridge';
 import { chatEffortChoices } from '../src/native-model-preference-bridge';
 import { isProjectlessWorkspace, preparationWorkspaceId } from '../src/native-projectless';
 import { promptTextForSend } from '../src/prompt-text';
+import { type NativeRunFact, nativeRunFact } from '../src/tool-messages-bridge';
 import { callerDigest, type NativeCallerJournal } from './caller-journal';
 import { NativeConversationWorktrees, type StartupWorktreePort } from './conversation-worktree';
 import type { NativeGitThread } from './git-thread';
@@ -49,6 +51,9 @@ export class NativeConversation {
   private readonly ownsWorktrees: boolean;
   private readonly publishWorktreeAttachments?: PublishWorktreeAttachments;
   private readonly entries = new Map<string, Entry>();
+  private firstInput?: Entry;
+  private firstRead?: AbortController;
+  private firstRun?: NativeRunFact;
   private readonly controller: DesktopController;
   private permissionWork = Promise.resolve();
   private sending?: Promise<NativeConversationResult>;
@@ -403,6 +408,8 @@ export class NativeConversation {
           : {}),
       },
     };
+    this.resetFirstRun();
+    this.firstInput = entry;
     this.entries.set(request.intent.commandId, entry);
     const work = this.perform(entry, scope, prior)
       .then(() => {
@@ -418,6 +425,95 @@ export class NativeConversation {
     this.sending = work;
     return work;
   }
+
+  resetFirstRun(selectedSessionId?: string) {
+    if (selectedSessionId && this.firstInput?.request.creation.sessionId !== selectedSessionId)
+      return;
+    this.suspendFirstRun();
+    this.firstInput = undefined;
+  }
+
+  // An observation reset retires the proof, not the original POST identity.
+  suspendFirstRun() {
+    this.firstRead?.abort();
+    this.firstRead = undefined;
+    this.firstRun = undefined;
+  }
+
+  get observedFirstRun() {
+    return this.firstRun;
+  }
+
+  // A fresh directory may already cover run.started or run.finished after
+  // reconnect. Use it to locate the Run, then verify the original command.
+  refreshFirstRun(directory: NativeDirectory) {
+    const entry = this.firstInput;
+    if (
+      entry?.result.stage !== 'input' ||
+      this.firstRead ||
+      directory.unavailable ||
+      !this.current()
+    )
+      return;
+    const { creation } = entry.request;
+    if (creation.expectedStoreId !== directory.storeId) return;
+    const session = directory.sessions.find((row) => row.id === creation.sessionId);
+    if (
+      !session ||
+      session.deletedAt ||
+      session.parentSessionId ||
+      session.workspaceId !== creation.workspaceId
+    )
+      return;
+    const run = session.activity?.run;
+    if (
+      !run ||
+      (this.firstRun && (this.firstRun.id !== run.id || !this.firstRun.isActive || run.isActive))
+    )
+      return;
+    void this.observeFirstRun(directory.storeId, session.id, run.id).catch(() => {});
+  }
+
+  // Run events can arrive before the POST returns. Read only the Run of this
+  // caller's original first input, without selecting or settling the command.
+  async observeFirstRun(storeId: string, sessionId: string, runId: string) {
+    const entry = this.firstInput;
+    if (entry?.result.stage !== 'input' || entry.result.phase === 'failed') return;
+    const { creation, generation, intent } = entry.request;
+    if (
+      creation.expectedStoreId !== storeId ||
+      creation.sessionId !== sessionId ||
+      generation !== this.current()?.generation ||
+      (this.firstRun && this.firstRun.id !== runId)
+    )
+      return;
+    this.firstRead?.abort();
+    const read = new AbortController();
+    this.firstRead = read;
+    try {
+      const run = await this.client.getRun(runId, {
+        signal: AbortSignal.any([read.signal, AbortSignal.timeout(10_000)]),
+      });
+      const current = this.current();
+      if (
+        read.signal.aborted ||
+        current?.generation !== generation ||
+        current.storeId !== storeId ||
+        run.id !== runId ||
+        run.originStoreId !== storeId ||
+        run.sessionId !== sessionId ||
+        run.originCommandId !== intent.commandId ||
+        run.transcriptExcluded ||
+        run.compressionReset
+      )
+        return;
+      this.firstRun = nativeRunFact(run);
+      this.notify();
+    } finally {
+      if (this.firstRead === read) this.firstRead = undefined;
+    }
+  }
+
   private canRetryFirstInput(entry: Entry) {
     const { request, result } = entry;
     const scope = this.current();
@@ -907,6 +1003,7 @@ export class NativeConversation {
   }
   async close() {
     this.closed = true;
+    this.resetFirstRun();
     try {
       if (this.ownsWorktrees) await this.worktrees?.close();
       await this.sending;

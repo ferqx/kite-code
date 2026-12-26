@@ -162,8 +162,12 @@ export function isVisibleTool(message: Message): boolean {
   );
 }
 
+function turnSeconds(milliseconds: number) {
+  return Math.max(1, Math.ceil(milliseconds / 1000));
+}
+
 export function formatTurnElapsed(milliseconds: number): string {
-  const totalSeconds = Math.floor(milliseconds / 1000);
+  const totalSeconds = turnSeconds(milliseconds);
   const days = Math.floor(totalSeconds / 86_400);
   const hours = Math.floor((totalSeconds % 86_400) / 3600);
   const minutes = Math.floor((totalSeconds % 3600) / 60);
@@ -192,6 +196,9 @@ export function turnElapsedMilliseconds(
 export const runningTurnLabel = () => displayText('activity', 'inProgress');
 export const agentSummaryTurnLabel = () => displayText('activity', 'collectingSubagentResults');
 
+// Allow a finish already in transit to settle before advancing the live label.
+const TURN_TICK_GRACE_MS = 450;
+
 export function RunningTurnStatus({
   startedAtMs,
   timerUntilMs,
@@ -201,28 +208,24 @@ export function RunningTurnStatus({
   timerUntilMs?: number;
   label?: string;
 }) {
-  const { readActive } = useConversationActivity();
+  const { readActive, timerActive = readActive } = useConversationActivity();
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
-    if (!readActive || startedAtMs === undefined || !Number.isFinite(startedAtMs)) return;
+    if (!timerActive || startedAtMs === undefined || !Number.isFinite(startedAtMs)) return;
     let timeout: ReturnType<typeof setTimeout>;
-    const tick = () => {
+    const deadline = timerUntilMs ?? Infinity;
+    const tick = (initial = false) => {
       const current = Date.now();
-      setNow(current);
-      const elapsed = Math.max(0, current - startedAtMs);
-      if (timerUntilMs === undefined || current < timerUntilMs)
-        timeout = setTimeout(
-          tick,
-          Math.min(1000 - (elapsed % 1000), (timerUntilMs ?? Infinity) - current),
-        );
+      const sample = initial || current >= deadline ? current : current - TURN_TICK_GRACE_MS;
+      setNow(sample);
+      if (current >= deadline) return;
+      const next = startedAtMs + turnSeconds(sample - startedAtMs) * 1000 + 1 + TURN_TICK_GRACE_MS;
+      timeout = setTimeout(tick, Math.min(next, deadline) - current);
     };
-    tick();
+    tick(true);
     return () => clearTimeout(timeout);
-  }, [readActive, startedAtMs, timerUntilMs]);
-  const displayedAt = Math.max(
-    startedAtMs ?? now,
-    Math.min(Math.max(now, startedAtMs ?? now) + 1000, timerUntilMs ?? Infinity),
-  );
+  }, [timerActive, startedAtMs, timerUntilMs]);
+  const displayedAt = Math.max(startedAtMs ?? now, Math.min(now, timerUntilMs ?? Infinity));
   const elapsed = turnElapsedMilliseconds(startedAtMs, displayedAt);
   return (
     <span className="agent-turn-status-label agent-turn-running">

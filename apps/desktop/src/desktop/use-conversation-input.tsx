@@ -48,6 +48,7 @@ import type { useConversationSummary } from './use-conversation-summary';
 import type { useDesktopNavigation } from './use-desktop-navigation';
 import type { FirstSendOrder, useDesktopState } from './use-desktop-state';
 import type { useDesktopWorkspace } from './use-desktop-workspace';
+import { useFirstReply } from './use-first-reply';
 import type { useFirstSubmission } from './use-first-submission';
 import type { useSessionSelection } from './use-session-selection';
 
@@ -941,7 +942,15 @@ export function useConversationInput(
           (row) => row.order === firstSubmission.firstSendOrder && row.pendingTitle,
         )
       : undefined;
-  const firstSidebarSelection = firstDirectorySession?.id ?? pendingFirstRow?.creation.sessionId;
+  const firstSidebarSelection =
+    firstDirectorySession?.id ??
+    pendingFirstRow?.creation.sessionId ??
+    (directory?.unavailable &&
+    firstPublished &&
+    !firstSubmission.worktree &&
+    firstOpenPage.current === pageIntent.current
+      ? firstSubmission.creation.sessionId
+      : undefined);
   const firstTitleScope =
     pendingFirstTitleScope ??
     (firstVisible && !firstSubmission.worktree ? firstSubmission.creation : undefined);
@@ -1052,6 +1061,14 @@ export function useConversationInput(
     if (firstSaved) savedFirstInput.current = firstInputIdentity;
   }, [firstSaved, firstInputIdentity]);
   const failureNoticesSince = failureNoticeWindow.current;
+  const openingCommandId =
+    firstVisible &&
+    !firstSubmission.worktree &&
+    !firstSaved &&
+    firstSubmission.result?.phase !== 'failed' &&
+    firstOpenPage.current === pageIntent.current
+      ? firstSubmission.commandId
+      : undefined;
   const displayLanguage = useLanguage();
   const projectedMessages = useMemo(
     () =>
@@ -1101,6 +1118,7 @@ export function useConversationInput(
       messages: scopedRuns.size
         ? projectedMessages.filter((message) => !waitingForCompressionView(message))
         : projectedMessages,
+      openingCommandId,
       runs: runMessages.runs,
       tools: toolMessages.entries,
       pendingToolMessages: toolMessages.pendingMessageIds,
@@ -1130,6 +1148,7 @@ export function useConversationInput(
     readingParent,
     displayMessages,
     projectedMessages,
+    openingCommandId,
     runMessages.runs,
     toolMessages.entries,
     toolMessages.pendingMessageIds,
@@ -1566,10 +1585,32 @@ export function useConversationInput(
     showInputError(inputIssueText);
   }, [inputIssueKey, inputIssueText, showInputError, showOperationMessage]);
   const confirmedFirstReply = useRef<string | undefined>(undefined);
+  const displayedFirstReply = useRef<string | undefined>(undefined);
+  const firstReply = useFirstReply({
+    submission:
+      openingCommandId &&
+      !firstRun &&
+      (preparing || !transcript.turnActivity) &&
+      !rejectedInputs.has(openingCommandId)
+        ? firstSubmission
+        : undefined,
+    generation: state?.generation,
+    earlyRun: state?.firstRun,
+    activity: firstDirectorySession?.activity,
+    unavailable: !!(
+      directory?.unavailable ||
+      state?.backgroundUnavailable ||
+      state?.callerUnavailable ||
+      (state?.executionObservation?.sessionId === firstSubmission?.creation.sessionId &&
+        state?.executionObservation?.phase === 'unavailable') ||
+      historyState.phase === 'unavailable'
+    ),
+  });
   useLayoutEffect(() => {
+    if (firstReply) displayedFirstReply.current = firstInputIdentity;
     if (firstRun && (!firstRun.isActive || !executionUnconfirmed))
       confirmedFirstReply.current = firstInputIdentity;
-  }, [firstRun, firstInputIdentity, executionUnconfirmed]);
+  }, [firstReply, firstRun, firstInputIdentity, executionUnconfirmed]);
   const pendingFirstReply =
     firstVisible &&
     !firstSubmission.worktree &&
@@ -1840,6 +1881,7 @@ export function useConversationInput(
     displayedFirstWorktreeStatus,
     firstWorktreeInputWithdrawn,
     firstInputConfirmed,
+    firstReply,
     preparationWorktrees,
     pendingEdit,
     editCommandId,
@@ -1867,6 +1909,10 @@ export function useConversationInput(
     firstWorktreeVisible,
     canCompose,
     pendingReplyId,
+    preparingReplyId:
+      pendingFirstReply && displayedFirstReply.current === firstInputIdentity
+        ? undefined
+        : pendingReplyId,
     awaitingFirstRun,
     approvalReadEpoch,
     approvalReadIntent,

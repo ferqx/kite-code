@@ -676,6 +676,7 @@ export function desktopTranscript({
   compressionMessages = [],
   manualCompressionCommands = [],
   manualCompressionNotice,
+  openingCommandId,
   historyLoading = false,
   traceTurns = false,
 }: {
@@ -691,6 +692,8 @@ export function desktopTranscript({
   compressionProgress?: NativeSelection['compressionProgress'];
   compressionMessages?: NativeSelection['compressionMessages'];
   manualCompressionCommands?: readonly string[];
+  /** An optimistic input already on screen can anchor its own completed Run. */
+  openingCommandId?: string;
   manualCompressionNotice?: {
     commandId: string;
     afterMessageId?: string;
@@ -1505,6 +1508,7 @@ export function desktopTranscript({
       !run.isActive &&
       !turnsWithMessages.has(turnId) &&
       !turnsWaitingForOpening.has(turnId) &&
+      !(openingCommandId && runsByCommand.get(openingCommandId) === run.id) &&
       (run.status === 'completed' ||
         (historyLoading &&
           !timedOut &&
@@ -1764,6 +1768,7 @@ export class NativeTranscriptProjection {
       previous.replyRevision === replyRevision &&
       before.traceTurns === input.traceTurns &&
       before.historyLoading === input.historyLoading &&
+      before.openingCommandId === input.openingCommandId &&
       before.storeId === input.storeId &&
       before.sessionId === input.sessionId &&
       before.failureNoticesSince === input.failureNoticesSince &&

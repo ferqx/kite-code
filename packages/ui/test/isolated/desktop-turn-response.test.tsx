@@ -1,11 +1,13 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { JSDOM } from 'jsdom';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Conversation } from '../../src/desktop/Conversation';
+import { RunningTurnStatus, TurnElapsed } from '../../src/desktop/conversation/messages';
 import { DesktopDiagnosticsProvider } from '../../src/desktop/diagnostics';
 import type { Message, TurnActivity } from '../../src/desktop/types';
+import { withConversationRoot } from '../desktop-reasoning-turns/fixture';
 
 const activeStatuses = ['queued', 'running', 'waiting', 'cancelling', 'recovery_required'] as const;
 const assistant = (id: string, settled = false): Message => ({
@@ -35,6 +37,79 @@ const terminal = (status: NonNullable<Message['turnTerminalStatus']>): Message =
 });
 const user: Message = { id: 'user', role: 'user', text: 'original input', settled: true };
 const props = { loading: false, selected: true, connected: true, saveReading: () => {} };
+
+test('live and settled turns use the same second at subsecond, exact and minute boundaries', () => {
+  const start = 10_000;
+  const clock = spyOn(Date, 'now');
+  try {
+    for (const [ms, label] of [
+      [0, '1 秒'],
+      [155, '1 秒'],
+      [1000, '1 秒'],
+      [1001, '2 秒'],
+      [3407, '4 秒'],
+      [60_000, '1 分 0 秒'],
+      [60_001, '1 分 1 秒'],
+    ] as const) {
+      clock.mockReturnValue(start + ms);
+      for (const settled of [false, true]) {
+        const timing: Message = {
+          id: 'timing',
+          turnId: 'run',
+          role: 'system',
+          systemKind: 'turn_timing',
+          text: '',
+          turnStartedAtMs: start,
+          turnFinishedAtMs: settled ? start + ms : undefined,
+          settled,
+        };
+        const dom = new JSDOM(
+          renderToStaticMarkup(
+            <Conversation
+              {...props}
+              traceTurns
+              messages={[
+                { ...user, turnId: 'run' },
+                timing,
+                ...(settled ? [terminal('completed')] : []),
+              ]}
+              turnActivity={settled ? undefined : { turnId: 'run', status: 'running' }}
+            />,
+          ),
+        );
+        try {
+          expectActivitySummary(dom.window.document, `${settled ? '用时' : '进行中'} ${label}`);
+        } finally {
+          dom.window.close();
+        }
+      }
+    }
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+test('a late finish near a second boundary settles before the live clock advances', async () => {
+  await withConversationRoot(async (host, root) => {
+    const start = 10_000;
+    const clock = spyOn(Date, 'now').mockReturnValue(start + 1950);
+    try {
+      await act(async () => root.render(<RunningTurnStatus startedAtMs={start} />));
+      expect(host.textContent).toBe('进行中 2 秒');
+      clock.mockReturnValue(start + 2310);
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 360));
+      });
+      expect(host.textContent).toBe('进行中 2 秒');
+      await act(async () =>
+        root.render(<TurnElapsed prefix="用时 " startedAtMs={start} finishedAtMs={start + 1970} />),
+      );
+      expect(host.textContent).toBe('用时 2 秒');
+    } finally {
+      clock.mockRestore();
+    }
+  });
+});
 
 function inspect(
   messages: Message[],

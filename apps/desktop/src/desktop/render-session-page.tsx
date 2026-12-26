@@ -190,8 +190,6 @@ export function renderSessionPage(
     displayedSelection,
     childNavigationAvailable,
     executionUnconfirmed,
-    compressionActive,
-    executionObservation,
     selectionHandoff,
     outputFiles,
     libraryPreview,
@@ -318,8 +316,7 @@ export function renderSessionPage(
     waitingForFirstToolRows,
     messagesById,
     pendingTraceToolTurns,
-    standaloneAgentWait,
-    waitingForAgents,
+    turnActivity,
     scheduledTaskProps,
     scheduledDetailId,
     interactionCards,
@@ -470,6 +467,13 @@ export function renderSessionPage(
               : JSON.stringify([directory?.storeId, selected.current])
       }
       conversationCache={{
+        timerActive:
+          turnActivity?.status === 'running' &&
+          !turnActivity.executionUnconfirmed &&
+          !settingsOpen &&
+          !utilityView &&
+          !state?.backgroundUnavailable &&
+          !directory?.unavailable,
         restoreInteractive: restoreInteractiveConversation,
         interactive:
           (preparing && firstWorktreeOwnsPreparation) ||
@@ -669,30 +673,7 @@ export function renderSessionPage(
             : undefined,
         });
       }}
-      turnActivity={
-        acceptedEditMessageId
-          ? undefined
-          : pendingReplyId
-            ? {
-                turnId: transcript.turnActivity?.turnId ?? pendingReplyId,
-                presentationKey: pendingReplyId,
-                status: 'preparing',
-              }
-            : !preparing && transcript.turnActivity
-              ? {
-                  ...transcript.turnActivity,
-                  executionUnconfirmed,
-                  hideRunningStatus: compressionActive,
-                  waitingForAgents: standaloneAgentWait ?? waitingForAgents,
-                  agentWaitInGroup: !!waitingForAgents && !standaloneAgentWait,
-                  // Read admission is revoked during scans; the last observed Run still owns its label.
-                  unavailable: executionObservation
-                    ? executionObservation.phase === 'unavailable'
-                    : historyState.phase === 'unavailable' ||
-                      !!(state?.selection?.permissionUnavailable && !state.selection.viewLoading),
-                }
-              : undefined
-      }
+      turnActivity={turnActivity}
       notices={
         <>
           {pretextSearchReaders.map((reader) => (
@@ -1067,7 +1048,7 @@ export function renderSessionPage(
       }
       headerActions={
         <>
-          {!preparing && state?.backgroundUnavailable && (
+          {(!preparing || firstSidebarSelection) && state?.backgroundUnavailable && (
             <span
               role="status"
               className="min-w-0 truncate text-xs text-muted-foreground"

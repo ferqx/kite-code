@@ -1126,6 +1126,75 @@ export function registerRenderingTests() {
       }
   });
 
+  test('a stopped trace needs output from its own turn to keep an elapsed heading', async () => {
+    await withConversationRoot(async (host, root) => {
+      const input = { ...user('new'), turnId: 'run' };
+      const prior: Message = {
+        id: 'prior-reply',
+        turnId: 'prior',
+        role: 'assistant',
+        text: '上一轮回复',
+        settled: true,
+        finalReply: true,
+      };
+      const timing: Message = {
+        id: 'timing',
+        turnId: 'run',
+        role: 'system',
+        systemKind: 'turn_timing',
+        text: '',
+        settled: true,
+        turnStartedAtMs: 1000,
+        turnFinishedAtMs: 2110,
+      };
+      const draw = (rows: Message[]) =>
+        act(async () =>
+          root.render(
+            <Conversation
+              traceTurns
+              messages={[
+                prior,
+                terminal('prior', 'completed'),
+                input,
+                ...rows,
+                timing,
+                terminal('run', 'cancelled'),
+              ]}
+              turnActivity={{ turnId: 'run', status: 'running' }}
+              loading={false}
+              selected
+              connected
+              saveReading={() => {}}
+            />,
+          ),
+        );
+      const current = () => host.querySelector('.agent-turn[data-turn-status="cancelled"]')!;
+      await draw([
+        { ...thinking('run'), text: '', tracePending: 'reasoning' },
+        { ...user('guide'), turnId: 'run', inputKind: 'input.steer' },
+      ]);
+      expect(current().textContent).toContain('你已停止');
+      expect(current().querySelectorAll('.agent-turn-summary')).toHaveLength(0);
+      expect(host.querySelectorAll('.agent-turn-summary')).toHaveLength(1);
+      for (const output of [
+        { ...thinking('run'), text: '', reasoningSource: 'saved', settled: true },
+        {
+          id: 'tool:read',
+          turnId: 'run',
+          role: 'tool',
+          toolName: 'read_file',
+          text: 'a.ts',
+          settled: true,
+        },
+      ] satisfies Message[]) {
+        await draw([output]);
+        expect(current().querySelector('.agent-turn-summary')?.textContent).toBe('用时 2 秒');
+        expect(current().textContent).toContain('你已停止');
+        expect(current().textContent).not.toContain('进行中');
+      }
+    });
+  });
+
   test('late Native terminal markers anchor a no-output turn after its exact original user', () => {
     const firstUser: Message = { ...user('first-user'), turnId: 'first-run' };
     const secondUser: Message = { ...user('second-user'), turnId: 'second-run' };

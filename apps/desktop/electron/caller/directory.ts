@@ -940,6 +940,7 @@ export async function readDirectory(
       }
     }
     this.directoryUnavailable = false;
+    this.conversation.refreshFirstRun(this.directory);
     this.workspaceObservation = { generation, storeId, workspaces };
     this.workspaceChanges.initializeProjects(workspaces, this.localFileReferences);
     if (this.localFileReferences) this.workspaceChanges.selectedOverview();
@@ -1288,6 +1289,8 @@ export function observeExecution(this: NativeCaller, view: SessionView) {
         executions: mergeNativeModelRetryHistory(history, observation.executions),
       }
     : observation;
+  // The selected observation now owns this session's Run facts.
+  this.conversation.resetFirstRun(observation.sessionId);
   this.changed();
 }
 

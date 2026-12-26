@@ -129,6 +129,7 @@ export function useConversationProjection(
       thinkingTurns,
       finalReplyByTurn,
       detailedFailureTurns,
+      turnsWithOutput,
       assistantTurnCopies,
       entries,
       lastEntryByTurn,
@@ -427,10 +428,11 @@ export function useConversationProjection(
       const sealed =
         finalGroup?.[0]?.sealedTurn ||
         processGroups.some((group) => group.some((message) => message.sealedTurn));
-      const activity = turnActivity?.turnId === entry.turnId ? turnActivity : undefined;
       const timing = timingByTurn.get(entry.turnId);
       const terminal = terminalByTurn.get(entry.turnId);
       const terminalStatus = terminal?.turnTerminalStatus;
+      const activity =
+        !terminalStatus && turnActivity?.turnId === entry.turnId ? turnActivity : undefined;
       const active =
         !sealed &&
         !terminalStatus &&
@@ -1039,7 +1041,11 @@ export function useConversationProjection(
         };
         const processId = (start: number) =>
           `${traceContentId}-${encodeURIComponent(JSON.stringify(entry.key))}-${start}`;
-        const process = canToggleProcess ? (
+        // Keep the interruption notice and any recovery UI, even when there
+        // is no process or reply to put under an elapsed-time heading.
+        const emptyInterruption =
+          unsuccessful && !sharedHeader && !turnsWithOutput.has(entry.turnId);
+        const process = emptyInterruption ? null : canToggleProcess ? (
           <TurnSummary
             label={processLabel}
             open={open}
@@ -1439,6 +1445,7 @@ export function useConversationProjection(
         JSON.stringify(sharedTurnSummaries.get(entry.key)),
         chainLinkTargets.has(entry.key),
         terminal,
+        !!turnId && turnsWithOutput.has(turnId),
         final?.id,
         timing?.turnStartedAtMs,
         timing?.turnFinishedAtMs,

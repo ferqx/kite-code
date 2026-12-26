@@ -5,6 +5,16 @@
   min-width: 0;
   margin: 8px 0 24px;
 }
+/* A reading-only failure can disappear on reopen. Keep its host mounted for
+   late output files without reserving space for an empty turn. */
+.kite-client
+.agent-turn:is(
+  [data-turn-status="failed"],
+  [data-turn-status="aborted"],
+  [data-turn-status="cancelled"]
+):has(> .conversation-trace-turn:only-child:empty) {
+  display: none;
+}
 .kite-client .agent-turn[data-before-plan-review] {
   margin-block-end: var(--conversation-block-gap);
 
@@ -369,6 +379,10 @@
   flex-direction: column;
   gap: var(--conversation-block-gap);
   padding-block-start: var(--conversation-block-gap);
+
+  .agent-turn-content:first-child & {
+    padding-block-start: 0;
+  }
 
   & > :is(.agent-turn-body, .conversation-trace),
   & > .agent-turn-body > .message-group > .message:not(:has(> .message-meta)) {

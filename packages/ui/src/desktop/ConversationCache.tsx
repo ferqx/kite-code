@@ -33,6 +33,8 @@ export interface ConversationCacheScope {
   revision: string;
   /** Supplied by the host after its current reads and observation are admitted. */
   readActive: boolean;
+  /** A visible, confirmed Run can advance while history is still loading. */
+  timerActive?: boolean;
   /** Keep the active gallery visible during same-session read recalibration only. */
   retainGallery?: boolean;
   /** Current local folding may remain available while host reads recalibrate. */
@@ -151,6 +153,7 @@ const CacheEntry = memo(function CacheEntry({
   active,
   replaying,
   readActive,
+  timerActive,
   retainGallery,
   localActive,
   interactive,
@@ -164,6 +167,7 @@ const CacheEntry = memo(function CacheEntry({
   active: boolean;
   replaying: boolean;
   readActive: boolean;
+  timerActive: boolean;
   retainGallery: boolean;
   localActive: boolean;
   interactive: boolean;
@@ -230,12 +234,13 @@ const CacheEntry = memo(function CacheEntry({
   const activity = useMemo(
     () => ({
       readActive: readsPermitted,
+      timerActive,
       retainGallery,
       localActive,
       resume: contextualResume,
       retention,
     }),
-    [readsPermitted, retainGallery, localActive, contextualResume, retention],
+    [readsPermitted, timerActive, retainGallery, localActive, contextualResume, retention],
   );
   const content = useMemo(
     () => (children && resumeContent ? resumeContent(children, resume, replaying) : children),
@@ -533,6 +538,7 @@ export function ConversationCache({
             cost={entry.cost}
             onChanged={createEntryChanged(retireChanged, key, entry)}
             readActive={entry === activeTree && cache.readActive}
+            timerActive={entry === activeTree && (cache.timerActive ?? cache.readActive)}
             retainGallery={entry === activeTree && !loading && !!cache.retainGallery}
             localActive={
               entry === activeTree &&

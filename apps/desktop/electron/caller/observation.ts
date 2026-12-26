@@ -57,6 +57,7 @@ export async function startObservation(this: NativeCaller) {
     this.outputSources.reset();
     this.outputDisplayVersions.reset();
     this.observationUnavailable = true;
+    this.conversation.suspendFirstRun();
     this.controller.resetObservation();
     this.permissionUnavailable = true;
     this.historyEpoch++;
@@ -156,6 +157,7 @@ export async function startObservation(this: NativeCaller) {
             // when replay did not expire; ready's head is not an ACK.
             // A reset has already invalidated the preceding history epoch.
             if (readySeen) {
+              this.conversation.suspendFirstRun();
               this.controller.resetObservation();
               this.historyEpoch++;
               this.historyResume.clear();
@@ -179,6 +181,8 @@ export async function startObservation(this: NativeCaller) {
             this.outputSources.reset();
             this.outputDisplayVersions.reset();
             this.observationUnavailable = false;
+            if (resynchronize && this.directory && !this.directoryUnavailable)
+              this.conversation.refreshFirstRun(this.directory);
             const reconcile =
               this.selected &&
               (resynchronize ||
@@ -297,6 +301,16 @@ export async function startObservation(this: NativeCaller) {
               void this.context
                 .observeCompressionRejection(originalStore, change.sessionId, change.objectId)
                 .catch(() => {});
+            if (
+              change.sessionId &&
+              (change.type === 'run.started' ||
+                change.type === 'run.finished' ||
+                change.type === 'run.interrupted') &&
+              this.executionObservation?.sessionId !== change.sessionId
+            )
+              void this.conversation
+                .observeFirstRun(originalStore, change.sessionId, change.objectId)
+                .catch(() => {}); // Normal receipt and selection reads remain independent.
             if (change.type === 'run.finished' && change.sessionId)
               void this.context
                 .observeCompressionRunFinished(originalStore, change.sessionId, change.objectId)
@@ -875,6 +889,7 @@ export function state(this: NativeCaller): NativeState {
         : executionObservation,
     historyEpoch: this.historyEpoch,
     creationSubmissions: [...this.creations.values()],
+    firstRun: this.conversation.observedFirstRun,
     contextSubmissions: this.context.submissions,
     fileRecoverySubmissions: this.fileRecovery.observedSubmissions,
     recoverySubmissions: this.recovery.submissions,

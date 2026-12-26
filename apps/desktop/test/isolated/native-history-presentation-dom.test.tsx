@@ -456,7 +456,7 @@ for (const openingWindow of ['completed', 'active'] as const) {
       if (openingWindow === 'completed') {
         const elapsed = history()?.querySelector<HTMLButtonElement>(elapsedTrigger);
         expect(elapsed?.getAttribute('aria-expanded')).toBe('false');
-        expect(elapsed?.textContent).toBe('用时 2 秒');
+        expect(elapsed?.textContent).toBe('用时 3 秒');
         await act(async () => elapsed?.click());
       }
       const tools = history()?.querySelector<HTMLButtonElement>('.conversation-trace-trigger');
@@ -656,10 +656,10 @@ test('recent history gives the last saved turn its disclosure, footer and tool p
     expect(f.pending('tools')).toBe(1);
     expect(elapsed.getAttribute('aria-expanded')).toBe('false');
     expect(f.host.querySelector('.conversation-trace-trigger')).toBeNull();
-    expect(elapsed.textContent).toContain('用时 49 秒');
+    expect(elapsed.textContent).toContain('用时 50 秒');
     expect(
       [...f.host.querySelectorAll('.agent-turn-summary')].map((row) => row.textContent),
-    ).toEqual(['用时 49 秒']);
+    ).toEqual(['用时 50 秒']);
     expect(reply?.querySelector('.message-meta')).not.toBeNull();
     expect(f.host.querySelector('.user-message-body')?.textContent).toBe('结论如何');
     await act(async () => elapsed.click());

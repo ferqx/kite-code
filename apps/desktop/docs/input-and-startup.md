@@ -89,7 +89,7 @@ accepted 后若原 Command 最终被权威拒绝，且完整冻结历史与 Run 
 
 已有会话按发送时的输入快照，在同一次 Renderer 更新中插入发送占位并隐藏该次提交的正文、引用标记和附件。主进程先发布的待确认日志不能把仍在等待本次提交回执的界面切到未知状态，原会话草稿仍由受理回执按原快照核销。失败或结果未知时恢复原文，期间编辑过的草稿按快照身份保留。[发送浏览器夹具](../test/prompt-send-browser-runner.fixture.ts)的 `--sending-only` 在 Windows／Chrome 158 的深浅主题和 1280／800px 窗口核对了首帧清空、输入焦点、历史先于回执、失败恢复、发送期间继续编辑及冷重开。结果覆盖生产 Renderer 和隔离测试桥。
 
-首条输入的回复进度由 [Native](../src/native.tsx) 按原 Store、会话及提交身份投影。提交当帧显示本地准备，原 Run 接管前保留该状态。确认本轮主模型已经派发时切换为思考，等首段正文接管。已核实的 Run 和本地状态用原提交身份共享一个会话展示节点，确认执行后不会因之后的读取交接重新显示准备。模型重连、终态及提交失败继续用所属的真实事实。[会话控制器](../src/controller.ts) 直接消费会话协调返回且已核实的新 View，成功路径省去一次相同的 GET。[首条消息回归](../test/isolated/native-new-conversation-dom.test.tsx) 分别暂停受理、选中、Run 和模型派发，并核对首个流式正文与终态。
+首条输入的回复进度由 [Native](../src/native.tsx) 按原 Store、会话及提交身份投影。提交当帧显示本地准备，原 Run 接管前保留该状态。确认 Run 开始后由[首发进度](../src/desktop/use-first-reply.tsx)或正式会话显示本轮计时。模型派发和首段正文到达时计时继续，当前思考按实际内容显示。已核实的 Run 和本地状态用原提交身份共享一个会话展示节点，确认执行后不会因之后的读取交接重新显示准备。模型重连、终态及提交失败继续用所属的真实事实。[会话控制器](../src/controller.ts) 直接消费会话协调返回且已核实的新 View，成功路径省去一次相同的 GET。[首条消息回归](../test/isolated/native-new-conversation-dom.test.tsx) 分别暂停受理、选中、Run 和模型派发，并核对首个流式正文与终态。
 
 2026-11-11，macOS arm64／Electron 44.3.0，隔离实窗连接真实本机 Service 与分段测试模型。首个可见回复状态从旧版约 377ms 提前到修后约 5–9ms，与用户消息同帧出现。最终 595 帧覆盖首轮、流式追加、手动上翻、事件流断开和恢复、终态先于最终历史约 230ms、切回会话及模型失败。首段正文出现前状态行位置一致，首段正文按完整高度进入。断线复现了旧 View 上界落后于已读正文，导致回复消失和滚动归零。修后 [历史读取](../src/native-history.ts)拒绝用落后上界替换同一会话已读正文，断线状态显示在会话标题栏。断线、续流和最终接管都保留单份正文、输入焦点、下一条草稿及原上翻位置。模型失败在原会话显示，Renderer 冷重开保留一条用户消息及原失败，未再次请求模型。旧版和修后样本、截图在本机隔离测试目录。相关回归见[历史高水位](../test/native-history.test.ts)、[连接状态](../test/isolated/native-history-presentation-dom.test.tsx)及[三段模型与工具实窗](../test/isolated/native-reasoning-render-electron.test.ts)。
 
@@ -271,7 +271,9 @@ Agent输出图片与消息本地图片链接在[右侧预览](../electron/output
 
 [模型恢复投影](../src/native-model-connections.ts)消费同 Store／Session／Run 的公开 Model Execution。每次可重试的传输失败结算后由 Runtime 等待 5 秒，再在原轮次派发。Desktop 根据已派发事实按实际 Model Execution 生成一条「正在尝试重连」，在该请求输出之前呈现。展开内容按 previousExecutionId 读取同轮前一次失败的已清理服务消息或分类说明，不读取当前重试的结果。实时更新和历史回读都沿原轮次保留正文和工具结果。空回复的有限重试继续使用 `model_connection`。Run 已以 `model_reconnect_exhausted` 结束的旧传输失败在原轮次以 `turn_failure` 显示一次，采用已公开的可读原因及建议，最近执行尚未读到时使用连接失败说明。[原轮次 DOM 回归](../test/isolated/native-transcript-dom.test.tsx)覆盖等待、派发、恢复、取消、实际失败、历史读取和正文节点保持。
 
-轮次摘要沿[共享 Conversation](../../../packages/ui/src/desktop/Conversation.tsx)使用中性进度和耗时。每轮开始执行后，过程首次可显示时默认展开，无展开动画。成功轮次可通过「用时」开合，并沿用原阅读状态。失败、异常中断或主动停止的轮次在结算与重开后始终展开，用时保持为静态文本。结束后显示已核实用时，无可靠时间时显示「用时未知」。重开后仍可在原处理过程中阅读旧轮次已保存的连接终态失败原因。普通异常说明卡随当次会话阅读显示。
+轮次摘要沿[共享 Conversation](../../../packages/ui/src/desktop/Conversation.tsx)使用中性进度和耗时。每轮开始执行后，过程首次可显示时默认展开，无展开动画。成功轮次可通过「用时」开合，并沿用原阅读状态。失败、异常中断或主动停止的轮次保留已展开的处理记录。有输出时用静态文本显示已核实用时，无可靠时间时显示「用时未知」。没有任何输出时撤下计时行，保留停止提示或当次异常说明。重开和历史补读按[共享展示规则](../../../packages/ui/README.md)重新核对本轮内容。重开后仍可在原处理过程中阅读旧轮次已保存的连接终态失败原因。普通异常说明卡随当次会话阅读显示。
+
+[轮次回归](../test/isolated/native-transcript-dom/history.cases.tsx)覆盖首段输出前的取消、中断、失败、重开及迟到的回复片段。在 macOS arm64 上用隔离 Chrome、NativeCaller、本机 Service、临时 SQLite 与受控模型逐帧核对。首段输出前主动停止时，「正在停止」原位切到「你已停止」。失败时同一位置仅出现原异常说明，延迟首发回执也没有重复计时。已保存部分正文后停止或失败，重开仍可看到原片段和用时。
 
 普通客户端的[异常提示](../../../packages/ui/src/desktop/TurnFailure.tsx)使用公共 Alert，以中性信息图标、圆角细边框和灰色正文显示详细原因与检查建议。主会话与子详情使用原 Run 原因和当前阅读窗口呈现临时说明。[轮次投影](../src/native-transcript.ts)用 `failure.readingOnly` 标记只属于当次阅读的说明。[本地展示缓存](../src/native-transcript-display.ts)和[共享页面缓存](../../../packages/ui/src/desktop/session-page/shared.tsx)在恢复前排除这类提示，保留原终态、用时、工具回执及已保存的连接终态原因。暂时性模型故障期间保留原轮次「进行中」和侧栏活动指示，期间省略活动计时。工具消息在请求派发后出现，各次派发共用「正在尝试重连」文案及 Wi-Fi 图标。收到输出后恢复普通计时，停止与结算沿原 Run 状态。已知上下文读取失败或请求体超限沿用准确说明，缺少分类时明确记录不足。原输入拒绝尚无 Run 时继续保留未启动事实。普通历史只显示可读说明，原失败码及恢复诊断限于隔离诊断制品，重发仍由用户操作。
 

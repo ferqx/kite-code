@@ -34,6 +34,7 @@ import {
   NativeTranscriptProjection,
 } from '../src/native-transcript';
 import type { NativeRunFact } from '../src/tool-messages-bridge';
+import { registerFirstRunTests } from './native-conversation/first-run.cases';
 import { memoryPrivateData } from './private-data.fixture';
 import { getSelectionPermissions } from './selection-permissions.fixture';
 
@@ -720,6 +721,8 @@ test('fresh Full conversation applies its exact mode before the first Run and ne
     await f.close();
   }
 });
+
+registerFirstRunTests(fixture);
 
 test('first send saves original text, reuses creation/permission/input callers and never changes the reading selection', async () => {
   const f = fixture();

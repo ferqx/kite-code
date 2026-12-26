@@ -45,6 +45,7 @@ export async function invoke(
     this.releaseReads();
     this.background.release();
     this.invalidateDirectory(true);
+    this.conversation.resetFirstRun();
     sidebarPages(this, request.sidebarPaging === true);
     this.directoryEnabled = !sidebarPages(this);
     this.selection++;

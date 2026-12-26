@@ -136,6 +136,7 @@ export function useTranscript(
   const { report, refresh, readDirectory, apply, select } = sessionSelection;
   const {
     executionObservation,
+    compressionActive,
     selection,
     executionRecords,
     displayMessages,
@@ -173,6 +174,8 @@ export function useTranscript(
     displayedFirstWorktreeStatus,
     firstWorktreeInputWithdrawn,
     firstInputConfirmed,
+    firstReply,
+    preparingReplyId,
     preparationWorktrees,
     pendingEdit,
     editCommandId,
@@ -440,6 +443,7 @@ export function useTranscript(
         hasAttachments: firstHasAttachments,
       });
     }
+    if (firstReply) models.push(...firstReply.messages);
     const visible = insertWorktreePreparation(
       visibleCompressionMessages(models),
       preparationWorktrees,
@@ -501,6 +505,7 @@ export function useTranscript(
     firstSaved,
     retainedFirstInput,
     firstInputConfirmed,
+    firstReply,
     firstHasAttachments,
     firstWorktreeMessage,
     worktreeInSession,
@@ -666,6 +671,29 @@ export function useTranscript(
           nativeToolPresentationKey(selection.storeId, selection.session.id, runId, id),
         ),
     );
+  }
+  function visibleTurnActivity(): SessionPageProps['turnActivity'] {
+    if (acceptedEditMessageId) return;
+    if (firstReply) return firstReply.turnActivity;
+    if (preparingReplyId)
+      return {
+        turnId: transcript.turnActivity?.turnId ?? preparingReplyId,
+        presentationKey: preparingReplyId,
+        status: 'preparing',
+      };
+    if (preparing || !transcript.turnActivity) return;
+    return {
+      ...transcript.turnActivity,
+      executionUnconfirmed,
+      hideRunningStatus: compressionActive,
+      waitingForAgents: standaloneAgentWait ?? waitingForAgents,
+      agentWaitInGroup: !!waitingForAgents && !standaloneAgentWait,
+      // A routine metadata scan only suspends reads, not the confirmed Run.
+      unavailable: executionObservation
+        ? executionObservation.phase === 'unavailable'
+        : historyState.phase === 'unavailable' ||
+          !!(state?.selection?.permissionUnavailable && !state.selection.viewLoading),
+    };
   }
   let latestFinalReply: (typeof messageModels)[number] | undefined;
   for (let index = messageModels.length - 1; index >= 0; index--) {
@@ -1877,8 +1905,7 @@ export function useTranscript(
     waitingForFirstReplyBody,
     waitingForFirstToolRows,
     pendingTraceToolTurns,
-    standaloneAgentWait,
-    waitingForAgents,
+    turnActivity: visibleTurnActivity(),
     interactionCards,
     questionPreview,
     anchoredPlanReviews,

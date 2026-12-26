@@ -22,6 +22,67 @@ import type {
 import { agentResultMessage, fixture, message, run, tool } from './fixture';
 
 export function registerHistoryTests() {
+  for (const status of ['cancelled', 'interrupted', 'failed'] as const)
+    test(`a Run without output drops its live timer on ${status} and has no empty duration on reopen`, async () => {
+      const f = fixture();
+      const input = message('original', 'user', '1', '只保留一次的输入');
+      const ended = { ...run(), status };
+      const draw = (fact: NativeRunFact, since: number, output: Message[] = []) =>
+        act(async () =>
+          f.root.render(
+            <Conversation
+              {...desktopTranscript({
+                messages: [input, ...output],
+                runs: [fact],
+                tools: [],
+                storeId: 'store',
+                sessionId: 's',
+                failureNoticesSince: since,
+                traceTurns: true,
+              })}
+              traceTurns
+              selected
+              connected
+              loading={false}
+              saveReading={() => {}}
+            />,
+          ),
+        );
+      const summary = () => f.host.querySelector('.agent-turn-summary');
+      const expected = status === 'interrupted' ? 'aborted' : status;
+      const checkEnd = (reopened: boolean) => {
+        expect(f.host.querySelectorAll('.message.user')).toHaveLength(1);
+        expect(f.host.querySelector('.agent-turn')?.getAttribute('data-turn-status')).toBe(
+          expected,
+        );
+        expect(f.host.querySelectorAll('.agent-turn-summary')).toHaveLength(0);
+        expect(f.host.textContent).not.toMatch(/进行中|正在准备回复|用时/);
+        expect(f.host.querySelectorAll('.turn-failure')).toHaveLength(
+          status !== 'cancelled' && !reopened ? 1 : 0,
+        );
+        expect(f.host.textContent?.includes('你已停止')).toBe(status === 'cancelled');
+      };
+      try {
+        await draw({ ...run(), status: 'running', isActive: true, finishedAt: null }, 1000);
+        const original = f.host.querySelector('.message.user');
+        expect(summary()?.textContent).toContain('进行中');
+        await draw(ended, 1000);
+        checkEnd(false);
+        expect(f.host.querySelector('.message.user')).toBe(original);
+        await act(async () => f.root.render(null));
+        await draw(ended, 3001);
+        checkEnd(true);
+        // An interrupted prefix can arrive in a later history page.
+        await draw(ended, 3001, [
+          { ...message('prefix', 'assistant', '2', '已保存的片段'), status: 'incomplete' },
+        ]);
+        expect(f.host.textContent).toContain('已保存的片段');
+        expect(summary()?.textContent).toBe('用时 2 秒');
+      } finally {
+        await f.close();
+      }
+    });
+
   test('a payment failure appears once in the original running Turn without a reconnect row', async () => {
     const f = fixture();
     const messages = [message('payment-input', 'user', '1', '继续原任务')];

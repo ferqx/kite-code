@@ -8,6 +8,7 @@ import type {
   NativeResult,
   NativeState,
 } from '../native-bridge';
+import { nativeExecutionObservation } from '../native-execution-observation';
 import { type NativePreparedModels, nativeModelScope } from '../native-model-picker';
 import { afterNativePresentation } from '../native-presentation-frame';
 import { nativeReadDeadline } from '../native-read-deadline';
@@ -30,6 +31,33 @@ import type { useDesktopNavigation } from './use-desktop-navigation';
 import type { useDesktopState } from './use-desktop-state';
 import type { useDesktopWorkspace } from './use-desktop-workspace';
 import type { useFirstSubmission } from './use-first-submission';
+
+// A state notification can overtake select(). After reconnect, only the new
+// epoch can supply the view and its permissions. Compare cursors within it.
+function selectionReceipt(receipt: NativeState, latest?: NativeState): NativeState {
+  const target = receipt.selection;
+  if (!target || !latest || latest.generation !== receipt.generation) return receipt;
+  const epoch = receipt.historyEpoch ?? 0;
+  const latestEpoch = latest.historyEpoch ?? 0;
+  if (latestEpoch < epoch) return receipt;
+  const selection = latest.selection;
+  if (
+    !selection ||
+    selection.storeId !== target.storeId ||
+    selection.session.id !== target.session.id ||
+    selection.session.workspaceId !== target.session.workspaceId ||
+    selection.viewSelection !== target.viewSelection
+  ) {
+    if (latestEpoch > epoch) throw Error('native_selection_unavailable');
+    return receipt;
+  }
+  if (latestEpoch > epoch) return latest;
+  const cursor = nativeExecutionObservation(receipt)?.observedCursor ?? target.historyCursor;
+  const pending = nativeExecutionObservation(latest);
+  return pending && cursor !== undefined && BigInt(pending.observedCursor) > BigInt(cursor)
+    ? latest
+    : receipt;
+}
 
 /** A durable accepted answer can clear only its own immutable question draft. */
 export function acceptedAnswerDraftKey(saved: NativeAnswerMetadata): string | undefined {
@@ -217,9 +245,26 @@ export function useSessionSelection(
       const reading = selectionRead.current;
       const hold = reading?.holdPresentation && result.selection?.session.id === reading.sessionId;
       if (reading?.holdPresentation) reading.latest = result;
-      // Global failures and directory facts still publish while the current
-      // reading stays paused until the target footer can be painted coherently.
-      const value: NativeState = hold ? { ...result, selection: undefined } : result;
+      const first = firstRef.current;
+      const opening =
+        reading &&
+        first &&
+        !first.worktree &&
+        first.creation.sessionId === result.selection?.session.id
+          ? nativeExecutionObservation(result)
+          : undefined;
+      // Publish the same Run before and during the prepared frame. The footer
+      // and all actions still wait for the actual selection to be released.
+      const value: NativeState =
+        hold || opening
+          ? {
+              ...result,
+              selection: hold ? undefined : result.selection,
+              firstRun: opening
+                ? opening.runs.find((run) => run.originCommandId === first?.commandId)
+                : result.firstRun,
+            }
+          : result;
       noteReceipts.current = value.callerSubmissions ?? [];
       for (const caller of value.callerSubmissions ?? []) {
         const key = imageScope(caller.scope.storeId, caller.scope.sessionId);
@@ -723,6 +768,8 @@ export function useSessionSelection(
       // Verify the target while its retained tree resumes, then adopt the fresh view.
       if (retainedPresentation) await retainedPresentation;
       if (!isCurrentRead(current, epoch, nonce)) return;
+      if (value && 'generation' in value) value = selectionReceipt(value, original.latest);
+      original.latest = undefined;
       if (value && 'generation' in value && value.selection?.session.id === sessionId) {
         const targetSelection = value.selection;
         let targetModels: NativePreparedModels | undefined;
@@ -742,7 +789,6 @@ export function useSessionSelection(
           undefined,
           String(settingsRevision),
         );
-        original.latest = undefined;
         if (
           !targetSelection.canReadHistoryPreviews &&
           (freshPresentation || !state?.selection || !modelSnapshots.current.get(scope))
@@ -768,11 +814,14 @@ export function useSessionSelection(
         }
         if (preparedDraft && 'error' in preparedDraft) throw preparedDraft.error;
         const latest = selectionRead.current?.latest;
-        if (latest) {
+        if (latest && (latest.historyEpoch ?? 0) >= (value.historyEpoch ?? 0)) {
           const matching =
             latest.selection?.session.id === sessionId &&
             latest.selection.storeId === targetSelection.storeId &&
+            latest.selection.session.workspaceId === targetSelection.session.workspaceId &&
             latest.selection.viewSelection === targetSelection.viewSelection;
+          if (!matching && (latest.historyEpoch ?? 0) > (value.historyEpoch ?? 0))
+            throw Error('native_selection_unavailable');
           value = matching
             ? latest
             : {

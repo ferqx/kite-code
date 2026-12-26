@@ -91,6 +91,7 @@ function useSessionHandoff(incoming: SessionPageProps) {
           conversationCache: {
             ...cache,
             readActive: false,
+            timerActive: false,
             interactive: false,
             restoreInteractive: false,
           },

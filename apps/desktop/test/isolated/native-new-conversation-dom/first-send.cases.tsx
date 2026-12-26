@@ -5,6 +5,7 @@ import type {
   NativeBridge,
   NativeCallerMetadata,
   NativeConversationResult,
+  NativeDirectory,
   NativeRequest,
   NativeState,
 } from '../../../src/native-bridge';
@@ -626,6 +627,271 @@ export function registerFirstSendTests() {
         await f.close();
       }
     });
+
+  for (const reconnect of [false, true])
+    test(`the original Run ticks before its receipt and a delayed selection cannot revive it (reconnect: ${reconnect})`, async () => {
+      const f = fixture(true, true, 'accept_edits', {
+        provisionalFirst: true,
+        deferFirstRun: true,
+      });
+      const bridge = f.dom.window.kiteNative! as NativeBridge;
+      const request = bridge.request;
+      let firstRun: NativeState['firstRun'];
+      let owner: 'held' | 'unknown' = 'held';
+      let disconnected = false;
+      let historyEpoch = 0;
+      let returned = false;
+      const resumeReads = Promise.withResolvers<void>();
+      let releaseSelection: (() => void) | undefined;
+      const withOwner = (directory: NativeDirectory) => ({
+        ...directory,
+        unavailable: disconnected,
+        sessions: directory.sessions.map((session) =>
+          session.activity?.run
+            ? {
+                ...session,
+                activity: {
+                  ...session.activity,
+                  executionOwner: owner,
+                  run:
+                    reconnect && !session.activity.run.isActive
+                      ? { ...session.activity.run, status: 'cancelled' as const }
+                      : session.activity.run,
+                },
+              }
+            : session,
+        ),
+      });
+      bridge.request = async (input) => {
+        const result = await request(input);
+        if (
+          input.method === 'directory' &&
+          result &&
+          'workspaces' in result &&
+          'sessions' in result
+        )
+          return withOwner(result);
+        if (
+          input.method === 'select' &&
+          firstRun &&
+          input.sessionId === firstRun.sessionId &&
+          result &&
+          'generation' in result &&
+          result.selection
+        ) {
+          const selection = { ...result.selection, historyCursor: '10' };
+          await new Promise<void>((resolve) => {
+            releaseSelection = resolve;
+          });
+          returned = true;
+          return { ...result, selection, historyEpoch: 0 };
+        }
+        if (input.method !== 'state' || !result || !('generation' in result) || !result.directory)
+          return result;
+        // A subsequent refresh must not mask a regression during the handoff.
+        if (returned) await resumeReads.promise;
+        const selected = result.selection;
+        return {
+          ...result,
+          historyEpoch,
+          firstRun: disconnected || historyEpoch ? undefined : firstRun,
+          executionObservation:
+            !disconnected && selected && selected.session.id === firstRun?.sessionId
+              ? {
+                  storeId: selected.storeId,
+                  sessionId: selected.session.id,
+                  workspaceId: selected.session.workspaceId,
+                  generation: result.generation,
+                  viewSelection: selected.viewSelection!,
+                  historyEpoch,
+                  observedCursor: selected.runs[0]?.isActive ? '10' : '11',
+                  phase: 'fresh',
+                  session: selected.session,
+                  runs: selected.runs,
+                  executions: [],
+                }
+              : undefined,
+          backgroundUnavailable: disconnected,
+          directory: withOwner(result.directory),
+        };
+      };
+      const status = () =>
+        [...f.host.querySelectorAll('.conversation-turn-notice, .agent-turn-status-label')].map(
+          (node) => node.textContent,
+        );
+      try {
+        await act(async () => f.root.render(<NativeDesktop />));
+        await f.click('在 Workspace 中新建对话');
+        await f.edit('等待回执');
+        await f.chooseModel();
+        await f.click('发送首条消息');
+        const send = await f.publishFirstCreation(true, true);
+        const sessionId = send.creation.sessionId;
+        const user = f.host.querySelector('.message.user');
+        const editor = f.input()!;
+        await f.edit('保留这条草稿');
+        await f.publishTime(sessionId, Date.now() - 70_000, 'observed', true);
+        expect(status()).toEqual(['正在准备回复…']);
+        const run: Run = {
+          id: 'observed',
+          sessionId,
+          originStoreId: 'store',
+          originCommandId: send.intent.commandId,
+          configuration: chatRunConfiguration(),
+          status: 'running',
+          isActive: true,
+          createdAt: Date.now() - 350,
+          finishedAt: null,
+          reason: null,
+        };
+        firstRun = { ...run, originCommandId: 'foreign' };
+        await f.refreshFacts();
+        expect(status()).toEqual(['正在准备回复…']);
+        firstRun = run;
+        await f.refreshFacts();
+        expect(status()).toEqual(['进行中 1 秒']);
+        await f.until(() => status()[0] === '进行中 2 秒');
+        expect(f.host.querySelector('.composer-action')?.getAttribute('aria-busy')).toBe('true');
+        expect(
+          f.calls.some((call) => call.method === 'select' && call.sessionId === sessionId),
+        ).toBe(false);
+        owner = 'unknown';
+        await f.refreshFacts();
+        expect(status()).toEqual([]);
+        owner = 'held';
+        disconnected = true;
+        await f.refreshFacts();
+        expect(status()).toEqual([]);
+        disconnected = false;
+        await f.refreshFacts();
+        expect(status()).toEqual(['进行中 2 秒']);
+        await f.publishMessages([], [run]);
+        await f.resolve('accepted');
+        await f.until(() => !!releaseSelection);
+        expect(status()).toEqual(['进行中 2 秒']);
+        if (reconnect) {
+          historyEpoch++;
+          disconnected = true;
+          await f.refreshFacts();
+          expect(status()).toEqual([]);
+          disconnected = false;
+          await f.refreshFacts();
+          expect(status()).toEqual(['进行中 2 秒']);
+        } else {
+          // The directory can know completion before the Run's finishedAt arrives.
+          await f.publishTime(sessionId, Date.now() + 70_000, run.id, false);
+          expect(status()).toEqual(['用时未知']);
+        }
+        await f.publishMessages(
+          [],
+          [
+            {
+              ...run,
+              status: reconnect ? 'cancelled' : 'completed',
+              isActive: false,
+              finishedAt: run.createdAt + 1010,
+            },
+          ],
+        );
+        await f.publishTime(sessionId, Date.now(), run.id, false);
+        const settled = reconnect ? '你已停止' : '用时 2 秒';
+        expect(status()).toEqual([settled]);
+        if (reconnect) {
+          const header = f.host.querySelector('.session-header');
+          expect(header).not.toBeNull();
+          historyEpoch++;
+          disconnected = true;
+          await f.refreshFacts();
+          expect(status()).toEqual([settled]);
+          expect(f.host.querySelector('.session-header')).toBe(header);
+          disconnected = false;
+          await f.refreshFacts();
+          expect(status()).toEqual([settled]);
+        }
+        await act(async () => releaseSelection?.());
+        await f.until(() => !!f.input('当前会话私有草稿'));
+        expect(status()).toEqual([settled]);
+        expect(
+          f.calls.filter((call) => call.method === 'select' && call.sessionId === sessionId),
+        ).toHaveLength(1);
+        expect(f.host.querySelector('.message.user')).toBe(user);
+        expect(f.input('当前会话私有草稿')).toBe(editor);
+        expect(promptValue(editor)).toBe('保留这条草稿');
+        expect(f.calls.filter((call) => call.method === 'conversation.send')).toHaveLength(1);
+      } finally {
+        resumeReads.resolve();
+        releaseSelection?.();
+        await f.close();
+      }
+    });
+
+  test('a finished first Run has its duration on the pending input while saved history is held', async () => {
+    const f = fixture(true, true, 'accept_edits', { deferFirstRun: true, provisionalFirst: true });
+    try {
+      await act(async () => f.root.render(<NativeDesktop />));
+      await f.click('在 Workspace 中新建对话');
+      await f.edit('快速回复');
+      await f.chooseModel();
+      await f.click('发送首条消息');
+      const send = await f.publishFirstCreation(true, true);
+      const user = f.host.querySelector('.message.user');
+      const run: Run = {
+        id: 'quick',
+        sessionId: send.creation.sessionId,
+        originStoreId: 'store',
+        originCommandId: send.intent.commandId,
+        configuration: chatRunConfiguration(),
+        status: 'completed',
+        isActive: false,
+        createdAt: 1000,
+        finishedAt: 1108,
+        reason: null,
+      };
+      const input: Message = {
+        id: 'persisted',
+        sessionId: run.sessionId,
+        runId: run.id,
+        role: 'user',
+        originCommandId: send.intent.commandId,
+        seq: '1',
+        status: 'complete',
+        content: send.intent.content,
+      };
+      await f.publishMessages(
+        [
+          input,
+          {
+            id: 'answer',
+            role: 'assistant',
+            sessionId: run.sessionId,
+            runId: run.id,
+            seq: '2',
+            status: 'complete',
+            content: '已收到',
+          },
+        ],
+        [run],
+      );
+      f.holdHistory();
+      await f.resolve('accepted');
+      await f.until(() => !!f.input('当前会话私有草稿'));
+      const check = () => {
+        expect(f.host.querySelector('.conversation-turn-notice, .agent-turn-running')).toBeNull();
+        expect(f.host.querySelectorAll('.agent-turn-status-label')).toHaveLength(1);
+        expect(f.host.querySelector('.agent-turn-status-label')?.textContent).toBe('用时 1 秒');
+        expect(f.host.querySelector('.message.user')).toBe(user);
+        expect(f.host.querySelectorAll('.message.user')).toHaveLength(1);
+      };
+      check();
+      expect(f.host.querySelector('.message.assistant')).toBeNull();
+      await f.releaseHistory();
+      await f.until(() => !!f.host.querySelector('.message.assistant'));
+      check();
+    } finally {
+      await f.releaseHistory();
+      await f.close();
+    }
+  });
 
   test('an applied first input settles the message while the preparation action stays busy', async () => {
     const f = fixture(true, true, 'accept_edits', { provisionalFirst: true });
