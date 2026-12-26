@@ -414,6 +414,18 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         explicit: current,
       });
       const { effective, allowedTool, allowedSkill } = settings;
+      // Legacy role settings can still be read from user documents, but only
+      // an already-admitted Run may reconstruct its sealed reviewer route.
+      const activeConfiguration = activeSnapshot?.configuration;
+      const legacyRoles = recovery
+        ? recovery.legacyModelRoles
+        : activeConfiguration &&
+            typeof activeConfiguration === 'object' &&
+            !Array.isArray(activeConfiguration)
+          ? activeConfiguration.modelRoles
+          : undefined;
+      if (legacyRoles === undefined) delete effective.modelRoles;
+      else effective.modelRoles = legacyRoles as NonNullable<typeof effective.modelRoles>;
       const toolsForRun = settings.runTools(() => [
         ...fileTools.keys(),
         ...browserTools.keys(),

@@ -2,6 +2,8 @@
 
 Status: implemented
 
+此决定的运行时适用范围限于历史封存任务；[新任务沿用任务模型](../simplification/2026-12-25-run-model-for-title-and-approval.md)，桌面角色设置及相关标记已删除。
+
 ## Problem
 
 Kite 原先一次 Run 只绑定一个主模型，会话自动标题和默认自动审核也沿用该模型或来源 Run 的模型。用户希望为低风险辅助调用指定独立模型：只增加 `fast` 角色，用于会话标题与自动审批（自动审核），主对话、子 Agent、压缩摘要和模型搜索保持默认模型。约束来自现有模型链条：模型配置只来自 `~/.kite-code/kite-code.jsonc`，无内置模型目录或按名称猜测；Run 开始时封存配置快照与模型绑定摘要，恢复时核对；自动审核使用独立审核 preset、期限和失败关闭语义；同一会话首个 Run 锁定主模型协议；配置错误或模型不可用时不静默切换模型。
@@ -14,7 +16,7 @@ Kite 原先一次 Run 只绑定一个主模型，会话自动标题和默认自�
 - 会话自动标题从来源 Run 封存快照读取 `purposes.sessionTitle` 或 `fast` 目标及其思考强度，通过扩展后的 `titleSource` 校验目标模型绑定摘要与传输摘要；标题失败保留已有标题或占位，不阻断会话也不回退默认模型重试。用途覆盖按其完整目标解析，未写档位时不继承 `fast` 基础档位。
 - 角色目标可跨 Provider 连接服务内部辅助调用，不改变会话主模型协议锁定。每次调用继续记录实际模型 ID、路由与思考强度。活动 Run 与恢复使用封存的角色配置和审核 preset，变化按既有 `recovery_configuration_changed` 规则拒绝。
 - 设置 API 新增单一 `modelRole` 操作（`role: 'fast'`，值为归一化角色配置或 `null`）与 `ModelSettingsView.modelRoles` 安全事实；Provider 格式写回原始别名路由引用，装配格式保存模型 ID；本机凭据与路由身份保持宿主私有。删除仍被角色引用的连接返回 `provider_model_role_in_use` 并阻止，禁用模型允许但后续新 Run 无法使用该角色目标。
-- 客户端在模型选择器显示「快速」角色徽标与用途摘要（桌面与 TUI），桌面设置侧栏新增独立「模型角色」分类，复用输入区共享的组合模型选择器编辑快速模型、思考强度与用途覆盖（模型列表顶部提供跟随上层选项，浮层挂在设置对话框内），复用同一模型设置读取端口和写入门禁；TUI 只读展示。当前行为与配置说明见[模型与配置](../../../../docs/handbook/features/models-and-configuration.md#模型角色快速模型)、[工具与审批](../../../../docs/handbook/features/tools-and-approvals.md)及 [Service owner](../../../../apps/service/README.md)。
+- 客户端在模型选择器显示「快速」角色徽标与用途摘要（桌面与 TUI），桌面设置侧栏新增独立「模型角色」分类，复用输入区共享的组合模型选择器编辑快速模型、思考强度与用途覆盖（模型列表顶部提供跟随上层选项，浮层挂在设置对话框内），复用同一模型设置读取端口和写入门禁；TUI 只读展示。当前行为与配置说明见[模型与配置](../../../../docs/handbook/features/models-and-configuration.md#会话标题与自动审批的模型)、[工具与审批](../../../../docs/handbook/features/tools-and-approvals.md)及 [Service owner](../../../../apps/service/README.md)。
 
 ## Alternatives considered
 

@@ -218,7 +218,7 @@ Windows 配套 Run 的终态事务同时保存原 Model、选择、序号和事�
 
 派发使用 `readRunRequirements` 和 `readExecutionAdmission` 读取本次要求、执行身份及交互关联，避免附带整个运行配置、模型输入和输出。只有父执行存在交互关联时才为执行确认读取父记录。授权继承仍由原命令和派发证据核实，写入时继续核对控制版本、取消及所有权。两项读取只在 Store 内部使用。
 
-[审核派发](sqlite/authorization-check.ts)在检查排队结束后，按当前会话读取内部审核命令关联的已派发模型记录。任一次 `reviewAttempts` 带有 `sessionFallback: true` 时，后续内置审核直接选用本轮绑定的会话模型。该标记不保存凭据或固定历史模型，不继承父会话或其他会话的记录，也不构成批准。重开后继续使用原记录，已派发的检查不重新发送。[会话切换回归](../../../../apps/service/test/isolated/auto-configuration.test.ts)
+[审核派发](sqlite/authorization-check.ts)在检查排队结束后，仅对已封存多路审核绑定的旧 Run 按当前会话读取内部审核命令关联的已派发模型记录。任一次 `reviewAttempts` 带有 `sessionFallback: true` 时，后续内置审核直接选用本轮绑定的会话模型。该标记不保存凭据或固定历史模型，不继承父会话或其他会话的记录，也不构成批准。重开后继续使用原记录，已派发的检查不重新发送。[会话切换回归](../../../../apps/service/test/isolated/auto-configuration.test.ts)
 
 Execution 的可选 `authorization.check` 由[权限检查 owner](sqlite/authorization-check.ts)从准确原记录推导；不读取旧 child 审核回执。派发状态、原检查的有限状态／决定／原因，以及原人工答案的保存／accepted revision 分别保留，观察字段不是 grant。新检查优先沿实际 dispatch.checkExecutionId 读取，未派发只接受唯一准确候选，不猜最新。独立 prepared-input 与 completed-result digest 防止篡改单侧数据后降为仅人工放行。
 

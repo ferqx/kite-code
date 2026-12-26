@@ -1235,69 +1235,6 @@ nativeTest(
 );
 
 nativeTest(
-  'Auto Shell rechecks the same command with the session model after reviewer HTTP 402',
-  async () => {
-    const f = await fixture({
-      mode: 'auto',
-      hostBoundary: true,
-      review: 'approve_once',
-      command: 'printf reviewed >> effect',
-    });
-    const reviews: unknown[] = [];
-    const reviewer = Bun.serve({
-      hostname: '127.0.0.1',
-      port: 0,
-      async fetch(request) {
-        const body = (await request.json()) as { messages: unknown[] };
-        reviews.push(body.messages);
-        return new Response('payment required', { status: 402 });
-      },
-    });
-    try {
-      writeFileSync(
-        f.configPath,
-        JSON.stringify({
-          ...f.configuration,
-          models: [
-            ...f.configuration.models,
-            {
-              id: 'review',
-              provider: 'compatible',
-              model: 'reviewer',
-              baseURL: `http://127.0.0.1:${reviewer.port}/v1`,
-            },
-          ],
-          modelRoles: { fast: { model: 'review' } },
-        }),
-      );
-      await f.submit();
-      await f.done();
-      expect(reviews).toHaveLength(1);
-      expect(f.a.reviews).toHaveLength(1);
-      expect(f.a.reviews[0]!.purpose).toBe('shell_risk');
-      expect(
-        f.a.requests.some(
-          (request) => JSON.stringify(request.messages) === JSON.stringify(reviews[0]),
-        ),
-      ).toBe(true);
-      const executions = await f.store.listExecutions('s');
-      expect(executions.filter((row) => row.definitionId === 'shell.command')).toHaveLength(1);
-      expect(readFileSync(join(f.workspace, 'effect'), 'utf8')).toBe('reviewed');
-      expect(executions.find((row) => row.definitionId === 'review')?.result).toMatchObject({
-        reviewAttempts: [
-          expect.objectContaining({ modelId: 'review', code: 'model_payment_required' }),
-          expect.objectContaining({ modelId: 'model', sessionFallback: true, status: 'completed' }),
-        ],
-      });
-    } finally {
-      reviewer.stop(true);
-      await f.close();
-    }
-  },
-  15000,
-);
-
-nativeTest(
   'formal Auto uses actual Model review for Shell scope and explicit rejection has zero effect and visible reason',
   async () => {
     for (const decision of ['approve_once', 'reject'] as const) {

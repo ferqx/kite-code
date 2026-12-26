@@ -507,7 +507,7 @@ test('original effort ordering retains every actual adapter choice and clear wit
   expect(orderedTuiEfforts([])).toEqual([null]);
 });
 
-test('model panel shows the fast role purpose summary and row badges', async () => {
+test('model panel does not show obsolete role settings', async () => {
   const f = fixture();
   f.port.models!.read = async () => ({
     ...observed(),
@@ -525,8 +525,8 @@ test('model panel shows the fast role purpose summary and row badges', async () 
   try {
     await tick();
     const frame = ui.lastFrame() ?? '';
-    expect(frame).toContain('Fast model · titles: same · approval: same');
-    expect(frame).toContain('Fast');
+    expect(frame).toContain('same');
+    expect(frame).not.toContain('Fast');
   } finally {
     ui.unmount();
     f.controller.dispose();

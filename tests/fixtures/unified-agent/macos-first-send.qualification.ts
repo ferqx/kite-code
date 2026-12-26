@@ -12,13 +12,16 @@ import {
   nativeServiceExecutable,
   verifyNativeRuntimeBundle,
 } from '@kite-ai/service/native-runtime-assets';
+import { routeId } from '../../../apps/service/src/user-configuration';
 import { ownedUserConfiguration } from '../../../apps/service/test/fixtures/user-configuration-fixture';
 import { temporarySocketDirectory } from '../test-filesystem';
 
 const exec = promisify(execFile);
 const workspaceId = 'first-send-workspace';
 const modelId = 'macos-first-send';
-const titleModelId = 'macos-first-send-title';
+const legacyTitleModelId = 'macos-first-send-title';
+const selectedModelId = `local:${modelId}`;
+const generatedTitle = '首发验证';
 const repository = resolve(import.meta.dir, '../../..');
 
 function snapshot(databasePath: string) {
@@ -76,7 +79,7 @@ export async function qualifyInstalledFirstSend(app: string) {
   assert(node);
   const message = `first send ${randomUUID()}`,
     answer = `accepted ${randomUUID()}`;
-  const requests: { model: string; matches: number }[] = [];
+  const requests: { model: string; purpose: 'title' | 'primary'; matches: number }[] = [];
   const provider = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
@@ -90,9 +93,17 @@ export async function qualifyInstalledFirstSend(app: string) {
       const matches = body.messages.filter(
         (m) => m.role === 'user' && m.content === message,
       ).length;
-      requests.push({ model: body.model, matches });
-      if (matches !== 1 || ![modelId, titleModelId].includes(body.model))
-        return new Response('unexpected fixture input', { status: 400 });
+      const purpose = body.messages.some(
+        (m) =>
+          m.role === 'system' &&
+          typeof m.content === 'string' &&
+          m.content.startsWith('Generate a concise, readable conversation title'),
+      )
+        ? 'title'
+        : 'primary';
+      requests.push({ model: body.model, purpose, matches });
+      if (matches !== 1 || body.model !== modelId)
+        return new Response('unexpected fixture input or model route', { status: 400 });
       const frame = (delta: unknown, finishReason: string | null) =>
         'data: ' +
         JSON.stringify({
@@ -103,7 +114,7 @@ export async function qualifyInstalledFirstSend(app: string) {
         }) +
         '\n\n';
       return new Response(
-        `${frame({ content: body.model === titleModelId ? 'First Send Receipt' : answer }, null) + frame({}, 'stop')}data: [DONE]\n\n`,
+        `${frame({ content: purpose === 'title' ? generatedTitle : answer }, null) + frame({}, 'stop')}data: [DONE]\n\n`,
         { headers: { 'content-type': 'text/event-stream' } },
       );
     },
@@ -139,17 +150,23 @@ export async function qualifyInstalledFirstSend(app: string) {
     writeFileSync(
       config.path,
       JSON.stringify({
-        modelId,
-        models: [modelId, titleModelId].map((id) => ({
-          id,
-          provider: 'compatible',
-          model: id,
-          baseURL: `${provider.url.href}v1`,
-        })),
-        modelRoles: {
-          fast: { model: titleModelId, purposes: { sessionTitle: { model: titleModelId } } },
+        providers: {
+          local: {
+            type: 'openai-compatible',
+            baseURL: `${provider.url.href}v1`,
+            models: { [modelId]: {}, [legacyTitleModelId]: {} },
+          },
         },
-        tools: [],
+        agent: {
+          model: selectedModelId,
+          tools: { mode: 'none' },
+          modelRoles: {
+            fast: {
+              model: `local:${legacyTitleModelId}`,
+              purposes: { sessionTitle: { model: `local:${legacyTitleModelId}` } },
+            },
+          },
+        },
       }),
       { mode: 0o600 },
     );
@@ -164,7 +181,7 @@ export async function qualifyInstalledFirstSend(app: string) {
     async function window(
       phase: 'first-send' | 'reopen-first-send',
       sessionId = '',
-      sessionTitle = '',
+      sessionTitle = generatedTitle,
     ) {
       const args = {
         phase,
@@ -172,6 +189,7 @@ export async function qualifyInstalledFirstSend(app: string) {
         sessionId,
         sessionTitle,
         modelId,
+        ...(phase === 'first-send' ? { selectableModelId: routeId('local', modelId) } : {}),
         message,
         answer,
         home,
@@ -200,6 +218,7 @@ export async function qualifyInstalledFirstSend(app: string) {
     assert.equal(receipt.sessions.length, 1);
     const session = receipt.sessions[0]!;
     assert.equal(session.workspace_id, workspaceId);
+    assert.equal(session.title, generatedTitle);
     assert.deepEqual(
       receipt.commands.map((c) => [c.session_id, c.kind, c.status]),
       [
@@ -223,11 +242,11 @@ export async function qualifyInstalledFirstSend(app: string) {
     assert.deepEqual([visible?.sessionId, visible?.runId], [session.id, run.id]);
     const beforeReopen = requests.slice();
     assert.deepEqual(
-      beforeReopen.filter((r) => r.model !== titleModelId),
-      [{ model: modelId, matches: 1 }],
+      beforeReopen.filter((r) => r.purpose === 'primary'),
+      [{ model: modelId, purpose: 'primary', matches: 1 }],
     );
-    const titleRequests = beforeReopen.filter((r) => r.model === titleModelId);
-    assert(titleRequests.length <= 1 && titleRequests.every((r) => r.matches === 1));
+    const titleRequests = beforeReopen.filter((r) => r.purpose === 'title');
+    assert.deepEqual(titleRequests, [{ model: modelId, purpose: 'title', matches: 1 }]);
     const reopened = await window('reopen-first-send', session.id, session.title);
     assert.deepEqual([reopened?.sessionId, reopened?.runId], [session.id, run.id]);
     assert.deepEqual(snapshot(profile.databasePath), receipt);

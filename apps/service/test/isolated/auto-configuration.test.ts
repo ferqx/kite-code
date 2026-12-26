@@ -510,12 +510,23 @@ async function fixture(
     writeConfiguration() {
       writeFileSync(configurationPath, serialize());
     },
-    async run(commandId = 'work', content = 'exact harmless file task', sessionId = 's') {
+    async run(
+      commandId = 'work',
+      content = 'exact harmless file task',
+      sessionId = 's',
+      modelId?: string,
+    ) {
       if (commandId !== workId) {
         workId = commandId;
         step = 0;
       }
-      return client.startRun(sessionId, { expectedStoreId, commandId, kind: 'run.start', content });
+      return client.startRun(sessionId, {
+        expectedStoreId,
+        commandId,
+        kind: 'run.start',
+        content,
+        ...(modelId ? { modelId } : {}),
+      });
     },
     async done(commandId = workId) {
       try {
@@ -1020,230 +1031,87 @@ test('Auto rejection preserves the denied tool result and allows the Model to fi
   }
 });
 
-test('fast role routes default auto approval and its effort override while business stays on the default model', async () => {
+test('new Runs ignore fast and approval overrides and bind each task-start model', async () => {
   const f = await fixture('approve_once', {
     maxOutputTokens: 32,
     reasoningEffort: 'high',
-    modelRoles: { fast: { model: 'b:remote-b', reasoningEffort: 'medium' } },
-  });
-  try {
-    await f.run();
-    await f.done();
-    expect(f.normalRequests).toHaveLength(2);
-    for (const { route, body } of f.normalRequests) {
-      expect(route).toBe('a');
-      expect(body).toMatchObject({
-        model: 'remote-a',
-        reasoning_effort: 'high',
-        temperature: 0.25,
-        max_tokens: 32,
-      });
-    }
-    expect(f.checks).toHaveLength(1);
-    expect(f.checks[0]).toMatchObject({ route: 'b' });
-    expect(f.checks[0]!.body).toMatchObject({
-      model: 'remote-b',
-      reasoning_effort: 'medium',
-      temperature: 0.25,
-    });
-    for (const field of ['max_tokens', 'max_completion_tokens', 'max_output_tokens'])
-      expect(f.checks[0]!.body).not.toHaveProperty(field);
-    const check = (await f.store.listExecutions('s')).find(
-      (execution) => execution.kind === 'model' && execution.runId === null,
-    )!;
-    expect(check.definitionId).toBe(routeId('b', 'remote-b'));
-    const command = (await f.store.getCommand(check.originCommandId))!;
-    expect(
-      (command.request as { input: { checker: { modelId: string } } }).input.checker,
-    ).toMatchObject({ id: 'builtin.auto', modelId: routeId('b', 'remote-b') });
-    expect(readFileSync(join(f.workspace, 'work.txt'), 'utf8')).toBe('actual work');
-  } finally {
-    await f.close();
-  }
-});
-
-test('fast role purpose override wins over its base model and keeps the default low review effort when unset', async () => {
-  const f = await fixture('approve_once', {
-    reasoningEffort: 'high',
     modelRoles: {
       fast: {
-        model: 'a:remote-a',
-        purposes: { autoApproval: { model: 'b:remote-b' } },
+        model: 'b:remote-b',
+        reasoningEffort: 'medium',
+        purposes: { autoApproval: { model: 'b:remote-b', reasoningEffort: 'high' } },
       },
     },
+    secondWrite: true,
   });
   try {
-    await f.run();
-    await f.done();
-    expect(f.checks).toHaveLength(1);
-    expect(f.checks[0]).toMatchObject({ route: 'b' });
-    expect(f.checks[0]!.body).toMatchObject({
-      model: 'remote-b',
-      reasoning_effort: 'low',
-    });
-    expect(f.checks[0]!.body).not.toHaveProperty('max_tokens');
-    expect(readFileSync(join(f.workspace, 'work.txt'), 'utf8')).toBe('actual work');
-  } finally {
-    await f.close();
-  }
-});
-
-test('disabled fast reviewer uses the current session model for approval before dispatch', async () => {
-  const f = await fixture('approve_once', {
-    modelRoles: { fast: { model: 'b:remote-b' } },
-  });
-  try {
-    Object.assign(f.configuration.models[1]!, { enabled: false });
+    f.configuration.modelId = 'b';
     f.writeConfiguration();
-    await f.run();
+    f.blockCheck = true;
+    await f.client.startRun('s', {
+      expectedStoreId: f.expectedStoreId,
+      commandId: 'work',
+      kind: 'run.start',
+      content: 'exact harmless file task',
+      modelId: routeId('a', 'remote-a'),
+    });
+    const deadline = Date.now() + 5000;
+    while (!f.checks.length && Date.now() < deadline) await Bun.sleep(10);
+    expect(f.checks.map(({ route }) => route)).toEqual(['a']);
+    f.configuration.modelId = 'a';
+    f.writeConfiguration();
+    f.blockCheck = false;
+    f.releaseCheck();
     await f.done();
-    expect(f.checks.map((check) => check.route)).toEqual(['a']);
-    expect(readFileSync(join(f.workspace, 'work.txt'), 'utf8')).toBe('actual work');
+    expect(f.checks.map(({ route }) => route)).toEqual(['a', 'a']);
+    expect(f.normalRequests.map(({ route }) => route)).toEqual(['a', 'a', 'a']);
+    expect(f.normalRequests[0]!.body).toMatchObject({
+      model: 'remote-a',
+      reasoning_effort: 'high',
+      max_tokens: 32,
+    });
+    expect(readFileSync(join(f.workspace, 'work-second.txt'), 'utf8')).toBe('actual work');
+    await f.run('later', 'another harmless file task', 's', routeId('b', 'remote-b'));
+    await f.done('later');
+    expect(f.checks.slice(2).map(({ route }) => route)).toEqual(['b', 'b']);
+    for (const { body } of f.checks) {
+      expect(body.reasoning_effort).toBe('low');
+      for (const field of ['max_tokens', 'max_completion_tokens', 'max_output_tokens'])
+        expect(body).not.toHaveProperty(field);
+    }
+    const reviews = (await f.store.listExecutions('s')).filter(
+      (execution) => execution.kind === 'model' && execution.runId === null,
+    );
+    expect(reviews.map(({ definitionId }) => definitionId).sort()).toEqual(
+      [
+        routeId('a', 'remote-a'),
+        routeId('a', 'remote-a'),
+        routeId('b', 'remote-b'),
+        routeId('b', 'remote-b'),
+      ].sort(),
+    );
+    for (const { originCommandId } of reviews) {
+      const command = await f.store.getCommand(originCommandId);
+      expect(command?.request).toMatchObject({ input: { checker: { id: 'builtin.auto' } } });
+    }
   } finally {
+    f.releaseCheck();
     await f.close();
   }
 });
 
-for (const [status, answer] of [
-  [402, 'approve_once'],
-  [429, 'reject'],
-  [503, 'failure'],
-] as const)
-  test(`unavailable fast reviewer HTTP ${status} uses one session review: ${answer}`, async () => {
-    const f = await fixture(answer, {
-      modelRoles: { fast: { model: 'b:remote-b', reasoningEffort: 'medium' } },
-      reasoningEffort: 'high',
-      maxOutputTokens: 32,
-      reviewerFailure: status,
-    });
-    try {
-      // Make the global default different from the explicitly selected session model.
-      f.configuration.modelId = 'b';
-      f.writeConfiguration();
-      await f.client.startRun('s', {
-        expectedStoreId: f.expectedStoreId,
-        commandId: 'work',
-        kind: 'run.start',
-        content: 'exact harmless file task',
-        modelId: routeId('a', 'remote-a'),
-      });
-      await f.done();
-      expect(f.checks.map((check) => check.route)).toEqual(['b', 'a']);
-      expect(f.checks[1]!.body.messages).toEqual(f.checks[0]!.body.messages);
-      expect(f.checks[1]!.body).toMatchObject({ model: 'remote-a', reasoning_effort: 'low' });
-      expect(f.checks[1]!.body).not.toHaveProperty('max_tokens');
-      expect(f.normalRequests.map(({ route }) => route)).toEqual(['a', 'a']);
-      const executions = await f.store.listExecutions('s');
-      const check = executions.find((row) => row.kind === 'model' && row.runId === null)!;
-      expect(check.result).toMatchObject({
-        reviewAttempts: [
-          expect.objectContaining({ modelId: routeId('b', 'remote-b'), status: 'failed' }),
-          expect.objectContaining({
-            modelId: routeId('a', 'remote-a'),
-            sessionFallback: true,
-            status: answer === 'failure' ? 'failed' : 'completed',
-          }),
-        ],
-      });
-      expect(JSON.stringify(check.result)).not.toContain('private reviewer failure');
-      const tools = executions.filter((row) => row.kind === 'tool');
-      expect(tools).toHaveLength(1);
-      expect(tools[0]!.authorization?.dispatched).toBe(answer === 'approve_once');
-      expect(existsSync(join(f.workspace, 'work.txt'))).toBe(answer === 'approve_once');
-      expect(
-        (await f.client.listInteractions('s', { storeId: f.expectedStoreId })).interactions,
-      ).toHaveLength(0);
-    } finally {
-      await f.close();
-    }
-  });
-
-for (const answer of ['reject', 'invalid', 'length'] as const)
-  test(`a fast review returning ${answer} never seeks a different decision`, async () => {
+for (const answer of ['reject', 'invalid', 'length', 'failure'] as const)
+  test(`the task reviewer returning ${answer} never seeks another model or allows the write`, async () => {
     const f = await fixture(answer, { modelRoles: { fast: { model: 'b:remote-b' } } });
     try {
       await f.run();
       await f.done();
-      expect(f.checks.map(({ route }) => route)).toEqual(['b']);
+      expect(f.checks.map(({ route }) => route)).toEqual(['a']);
       expect(existsSync(join(f.workspace, 'work.txt'))).toBe(false);
     } finally {
       await f.close();
     }
   });
-
-test('one reviewer outage switches later checks in this Run and Session only', async () => {
-  const f = await fixture('approve_once', {
-    modelRoles: { fast: { model: 'b:remote-b' } },
-    reviewerFailure: 402,
-    secondWrite: true,
-  });
-  try {
-    await f.run();
-    await f.done();
-    expect(f.checks.map(({ route }) => route)).toEqual(['b', 'a', 'a']);
-    expect(readFileSync(join(f.workspace, 'work-second.txt'), 'utf8')).toBe('actual work');
-    await f.run('later');
-    await f.done();
-    expect(f.checks.map(({ route }) => route)).toEqual(['b', 'a', 'a', 'a', 'a']);
-    await f.createSession('other');
-    await f.run('independent', 'another task', 'other');
-    await f.done();
-    expect(f.checks.slice(5).map(({ route }) => route)).toEqual(['b', 'a', 'a']);
-    expect(readFileSync(join(f.workspace, 'independent-second.txt'), 'utf8')).toBe(
-      'actual independent',
-    );
-  } finally {
-    await f.close();
-  }
-});
-
-test('a rejection by the session reviewer leaves the route active without granting later writes', async () => {
-  const f = await fixture('reject', {
-    modelRoles: { fast: { model: 'b:remote-b' } },
-    reviewerFailure: 402,
-  });
-  try {
-    await f.run();
-    await f.done();
-    await f.run('later');
-    await f.done();
-    expect(f.checks.map(({ route }) => route)).toEqual(['b', 'a', 'a']);
-    expect(existsSync(join(f.workspace, 'work.txt'))).toBe(false);
-    expect(existsSync(join(f.workspace, 'later.txt'))).toBe(false);
-  } finally {
-    await f.close();
-  }
-});
-
-test('the session keeps its reviewer after reopening even when the fast provider recovers', async () => {
-  const persistedRoot = realpathSync(mkdtempSync(join(tmpdir(), 'kite-reopen-auto-')));
-  const options = { persistedRoot, modelRoles: { fast: { model: 'b:remote-b' } } };
-  try {
-    const first = await fixture('approve_once', { ...options, reviewerFailure: 402 });
-    try {
-      await first.run();
-      await first.done();
-      expect(first.checks.map(({ route }) => route)).toEqual(['b', 'a']);
-    } finally {
-      await first.close();
-    }
-    const reopened = await fixture('approve_once', options);
-    try {
-      await reopened.run('resumed');
-      await reopened.done();
-      expect(reopened.checks.map(({ route }) => route)).toEqual(['a']);
-      expect(readFileSync(join(reopened.workspace, 'resumed.txt'), 'utf8')).toBe('actual resumed');
-      await reopened.createSession('fresh');
-      await reopened.run('new-task', 'independent task', 'fresh');
-      await reopened.done();
-      expect(reopened.checks.map(({ route }) => route)).toEqual(['a', 'b']);
-    } finally {
-      await reopened.close();
-    }
-  } finally {
-    rmSync(persistedRoot, { recursive: true, force: true });
-  }
-});
 
 for (const item of [
   {
@@ -1254,18 +1122,18 @@ for (const item of [
   },
   { name: 'unknown reviewer capability', visual: {}, expectedRoutes: ['a'], images: false },
   {
-    name: 'main capability is not borrowed by separate unknown reviewer',
+    name: 'legacy unknown reviewer cannot hide the selected model visual capability',
     visual: { a: true },
     modelRoles: { fast: { model: 'b:remote-b' } },
-    expectedRoutes: ['b'],
-    images: false,
+    expectedRoutes: ['a'],
+    images: true,
   },
   {
-    name: 'distinct capable reviewer with existing session fallback',
+    name: 'legacy capable reviewer does not confer vision on the task reviewer',
     visual: { a: false, b: true },
     modelRoles: { fast: { model: 'b:remote-b' } },
     reviewerFailure: 402,
-    expectedRoutes: ['b', 'a'],
+    expectedRoutes: ['a'],
     images: false,
   },
 ] as const)

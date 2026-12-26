@@ -44,18 +44,6 @@ function object(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-function modelRoleModelIds(facts: NativeModelSettingsFacts | undefined) {
-  const fast = facts?.modelRoles?.fast;
-  if (!fast) return new Set<string>();
-  return new Set(
-    [
-      fast.model,
-      ...(fast.purposes?.sessionTitle ? [fast.purposes.sessionTitle.model] : []),
-      ...(fast.purposes?.autoApproval ? [fast.purposes.autoApproval.model] : []),
-    ].filter((id): id is string => typeof id === 'string'),
-  );
-}
-
 type ModelProtocol = 'chat-completions' | 'responses';
 function modelProtocol(model: {
   provider?: unknown;
@@ -560,7 +548,6 @@ export function NativeModelPicker({
       reasoningEffort,
     );
   }
-  const fastIds = modelRoleModelIds(facts);
   return (
     <section
       data-model-picker
@@ -593,7 +580,6 @@ export function NativeModelPicker({
                   ...(model.alias ? { originalName: model.model ?? model.id } : {}),
                   reasoningEffort: model.reasoningEffort ?? undefined,
                   reasoningEffortChoices: chatEffortChoices(model, facts),
-                  ...(fastIds.has(model.id) ? { roleBadges: [settingsCopy('fast')] } : {}),
                 }))
           }
           disabled={!preview && protocol.unavailable}

@@ -748,7 +748,7 @@ Windows x64／Bun 1.4.4／Electron 44.3.0，`cb2486cbe` 加工作树，通过 `r
 
 [Provider DOM](../test/isolated/native-provider-settings-dom.test.tsx)、[Main/IPC](../test/native-provider-settings.test.ts)和[真实HTTP](../../service/test/isolated/provider-settings.test.ts)覆盖列表/CRUD、旧配置、删除保护、重复点击和未知原回执；隔离 Linux Electron 预览使用无凭据本机测试配置，不代表付费服务、系统 Vault、正式完整构建或三平台发行资格。
 
-[Provider 面板](../src/native-provider-settings.tsx)和[模型选择器](../src/native-model-picker.tsx)是正式 Native renderer 消费者；Main 的[Provider manager](../electron/provider-settings.ts)沿公共 Client/Service 管理接口固定原 Store/generation、用户观察 readSet 和封闭的 Provider 操作。renderer 只持安全连接/模型事实，不取得路径、credentialRef 或 opaque revoke authority。四类明确 family，列表非空时按给定名称保存，允许留空时可在保存中发现；切换/关闭清未保存密钥与字段，局部必填/URL 错误聚焦，提交后密钥清空，等待/未知跨关闭保留。凭据与配置结果分别显示；已发布后的刷新失败保原结果，原 GET 的 applied 刷新输入选择器，不重绑定迟到面板。新模型默认禁用，新建连接或给已有连接新增模型时可显式选择启用与上下文长度。已接入模型的开关失败时恢复原值。已有连接模型列表支持批量新增和逐行删除；删除保持详情页，仅移除该模型及其本地偏好，关联的默认和快速模型配置、定时任务按被删模型身份解除绑定。
+[Provider 面板](../src/native-provider-settings.tsx)和[模型选择器](../src/native-model-picker.tsx)是正式 Native renderer 消费者；Main 的[Provider manager](../electron/provider-settings.ts)沿公共 Client/Service 管理接口固定原 Store/generation、用户观察 readSet 和封闭的 Provider 操作。renderer 只持安全连接/模型事实，不取得路径、credentialRef 或 opaque revoke authority。四类明确 family，列表非空时按给定名称保存，允许留空时可在保存中发现；切换/关闭清未保存密钥与字段，局部必填/URL 错误聚焦，提交后密钥清空，等待/未知跨关闭保留。凭据与配置结果分别显示；已发布后的刷新失败保原结果，原 GET 的 applied 刷新输入选择器，不重绑定迟到面板。新模型默认禁用，新建连接或给已有连接新增模型时可显式选择启用与上下文长度。已接入模型的开关失败时恢复原值。已有连接模型列表支持批量新增和逐行删除；删除保持详情页，仅移除该模型及其本地偏好，关联的默认模型、旧角色引用和定时任务按被删模型身份解除绑定。
 
 [Native 设置壳层](../src/native.tsx)在设置内容列显示[提供商目录](../src/native-provider-directory.tsx)或当前连接表单。按照[配置编辑交互约定](../../../docs/handbook/clients/desktop/README.md#配置编辑交互)，新增和编辑均在原内容列完成。[表单样式](../src/native-provider-editor.css)复用设置主题，新增页标题直接接预设、名称、协议、地址和凭据，底部操作固定，窄窗按单列排列。
 
@@ -762,7 +762,7 @@ Windows x64／Bun 1.4.4／Electron 44.3.0，`cb2486cbe` 加工作树，通过 `r
 
 只有持久化开始或排队输入的完整意图后，才按 Store 和会话记录模型 ID。查看设置或打开新会话不会绑定模型。临时档位留在当前页面的会话状态中，换模型时重新解析，刷新后从已保存的来源恢复。
 
-[模型选择器](../src/native-model-picker.tsx)只列出已启用、配置完整且符合会话协议的模型。用户的明确选择优先。已有会话依次读取保存的模型、分叉来源和可核实的定时任务首轮模型。新对话只恢复仍可用的手动推荐。失效的明确选择不回退到全局默认或列表首项。配置了 `modelRoles.fast` 时，选择器在角色引用的模型旁显示「快速」徽标并显示用途摘要；同一用户配置的 `modelRoles` 经设置读取投影到选择器与设置侧栏独立的[模型角色分类](../src/native-model-role-settings.tsx)。该分类复用输入区共享的组合模型选择器编辑快速模型、思考强度及会话标题／自动审批用途覆盖，模型列表顶部提供跟随上层选项，浮层挂在设置对话框内；写入经封闭的 `settings.models.role` 请求进入原配置写入队列，复用 Main 的原提交、结果查询、读集校验与 Provider 格式别名写回；角色页与提供商页共用同一模型设置读取端口和写入门禁，切换分类或关闭设置前等待已接受的模型写入。完整语义见[模型角色](../../../docs/handbook/features/models-and-configuration.md#模型角色快速模型)。
+[模型选择器](../src/native-model-picker.tsx)只列出已启用、配置完整且符合会话协议的模型。用户的明确选择优先。已有会话依次读取保存的模型、分叉来源和可核实的定时任务首轮模型。新对话只恢复仍可用的手动推荐。失效的明确选择不回退到全局默认或列表首项。自动标题与内置自动审批使用任务开始时绑定的模型，客户端不提供额外用途选择。详见[模型与配置](../../../docs/handbook/features/models-and-configuration.md#会话标题与自动审批的模型)。
 
 档位依次取手动选择、[同一会话中匹配模型的轮次快照](../src/native-model-preference-bridge.ts)、分叉来源或新对话推荐，再取模型配置。缺省使用 `medium`，目录不支持时使用最低可选档位。保留已存的 `none` 与 `minimal`。其他历史档位不可选时仍显示原值，改选可用档位后才能发送。
 

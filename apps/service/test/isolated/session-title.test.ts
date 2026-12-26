@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from 'bun:test';
-import { rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
@@ -547,7 +547,7 @@ test.each([
   }
 });
 
-test('a fast role sessionTitle purpose override routes naming with its own effort while the business Run stays on the default model', async () => {
+test('naming follows the explicit task-start model despite saved fast and title overrides', async () => {
   const root = temporaryDirectory('kite-service-title-fast-role-');
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'test' });
   const requests: Record<string, unknown>[] = [];
@@ -590,7 +590,7 @@ test('a fast role sessionTitle purpose override routes naming with its own effor
         },
       },
       agent: {
-        model: 'local:actual-main',
+        model: 'local:actual-fast',
         tools: { mode: 'none' },
         modelRoles: {
           fast: {
@@ -602,6 +602,7 @@ test('a fast role sessionTitle purpose override routes naming with its own effor
       },
     }),
   );
+  const originalConfiguration = readFileSync(config, 'utf8');
   privateDirectory(profile.profilePath);
   const host = createDefaultProcessConfiguration({
     profile,
@@ -655,33 +656,40 @@ test('a fast role sessionTitle purpose override routes naming with its own effor
       expectedStoreId,
       commandId: 'work',
       kind: 'run.start',
-      content: '请帮我验证快速模型负责生成会话标题。',
+      content: '请帮我验证本次对话模型负责生成会话标题。',
+      modelId: routeId('local', 'actual-main'),
+      reasoningEffort: 'medium',
     });
     await runtime.waitForCommand('work');
     await namingSettled(store, 's');
     const view = await client.getView('s');
+    const run = await store.getRun(view.runs[0]!.id);
+    expect(run?.configuration).not.toMatchObject({
+      snapshot: { configuration: { modelRoles: expect.anything() } },
+    });
+    expect(readFileSync(config, 'utf8')).toBe(originalConfiguration);
     expect(view.session).toMatchObject({ title });
     expect(requests).toHaveLength(2);
     const naming = requests.find((body) =>
       (body.messages as { content: string }[])[0]?.content.includes('readable conversation title'),
     )!;
     expect(naming).toMatchObject({
-      model: 'actual-title',
-      temperature: 0.4,
-      max_tokens: 128,
-      reasoning_effort: 'high',
+      model: 'actual-main',
+      temperature: 0.2,
+      max_tokens: 512,
+      reasoning_effort: 'medium',
     });
     const business = requests.find((body) => body !== naming)!;
     expect(business).toMatchObject({
       model: 'actual-main',
       temperature: 0.2,
       max_tokens: 512,
-      reasoning_effort: 'high',
+      reasoning_effort: 'medium',
     });
     const namingExecution = view.executions.find(
       (execution) => execution.kind === 'model' && execution.runId === null,
     )!;
-    expect(namingExecution.definitionId).toBe(routeId('local', 'actual-title'));
+    expect(namingExecution.definitionId).toBe(routeId('local', 'actual-main'));
   } finally {
     client.disposeNetwork();
     await service.close();
