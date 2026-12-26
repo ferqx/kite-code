@@ -78,6 +78,30 @@ export function nativeLiveToolPresentationReady(
   );
 }
 
+// Only a verified, contiguous partial command can keep the previous row.
+// A missing or conflicting original input must still revoke it immediately.
+const commandPrefixes = new WeakMap<NativeToolMessageFact, string>();
+function continuesCommand(prior: NativeToolMessageFact, next: NativeToolMessageFact) {
+  const input = next.shellInput;
+  const prefix =
+    commandPrefixes.get(next) ??
+    (!next.inputPending && input?.commandOffset === 0 && input.commandNextOffset
+      ? input.command
+      : undefined);
+  return (
+    !!prefix &&
+    prior.executionId === next.executionId &&
+    prior.definitionId === next.definitionId &&
+    prior.definitionVersion === next.definitionVersion &&
+    prior.resultRevision === next.resultRevision &&
+    prior.status === next.status &&
+    prior.shellInput?.operation === input?.operation &&
+    prior.shellInput?.shellId === input?.shellId &&
+    prior.shellInput?.commandNextOffset === null &&
+    prior.shellInput.command?.startsWith(prefix)
+  );
+}
+
 type CompleteToolPresentation = {
   message: DesktopMessage;
   rendered?: DesktopMessage;
@@ -260,13 +284,19 @@ export class NativeToolPresentation {
       }
       const previous = this.complete.get(key);
       const message = entry ? withImageGenerationClock(source, previous?.message) : source;
+      const replacements = factsByMessage.get(message.id);
+      const assembling =
+        !entry &&
+        previous?.fact &&
+        replacements?.length === 1 &&
+        continuesCommand(previous.fact, replacements[0]!);
       const ready = entry
         ? (message.toolName === 'generate_image' &&
             (message.settled || message.imageGenerationObservedAt !== undefined) &&
             previous?.message.toolName === message.toolName &&
             previous?.message.id === message.id) ||
           nativeLiveToolPresentationReady(entry, factsByMessage.get(message.id) ?? [])
-        : complete.has(message.id);
+        : !assembling && complete.has(message.id);
       if (ready) {
         const fact = complete.get(message.id);
         // The Store stops issuing live wait targets when cancellation is requested.
@@ -340,7 +370,7 @@ export class NativeToolPresentation {
         prior?.settled &&
         prior.id === message.id &&
         previous?.fact &&
-        !factsByMessage.has(message.id)
+        (!replacements || assembling)
       ) {
         // An already confirmed receipt keeps its display as well as its fact
         // when the scoped reader temporarily has no replacement.
@@ -1177,6 +1207,7 @@ export function useNativeToolMessages({
                       inputPending: true,
                       shellInput: { operation: input.operation, shellId: input.shellId },
                     };
+                    commandPrefixes.set(fact, command);
                   } else fact = { ...fact!, shellInput: { ...input, command, commandOffset: 0 } };
                 } else if (commandOffsets?.[message.id] !== undefined) {
                   throw Error('tool_message_command_offset_invalid');

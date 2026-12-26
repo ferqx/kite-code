@@ -49,7 +49,7 @@ Desktop 服务热重载跟踪 `packages/agent/assets/skills/` 的 Markdown、脚
 
 Desktop 开发启动和热重载都在独立目录编译当前工作区导出、Node 模块解析器和 Service。[构建入口](../../scripts/development/desktop-reload.ts)不复制工作区的旧 `dist`。渲染界面由 Vite 热更新。[Office 隔离预览](../../apps/desktop/docs/input-and-startup.md#开发热更新与服务重载)独立重建并刷新空闲预览，编辑中的 PPT 请先保存再重新打开。修改 Main、preload、开发宿主、工具链或锁文件后重启 `desktop:dev`。
 
-[开发缓存](../../scripts/development/runtime-cache.ts)按原生文件模块、Shell 与文档、工作进程、桌面辅助程序分别保存在 `.cache/desktop-dependencies`。macOS 的 Shell 缓存包含进程监督器私有的 Koffi 原生模块，供 launchd 启动时直接加载，不依赖工作区的模块解析。输入包含平台、架构、Bun 版本、各组源码与构建配置。Windows Runner 还核对 Rust 版本，桌面辅助程序核对工具链和安装文件。缓存命中时核对文件清单、内容和可执行权限，再复制到本代目录。缺失或损坏的组重新构建，构建失败或验证失败时拒绝新版本，运行中的 Service 保持不变。SQLite 使用[独立缓存](../../scripts/development/desktop-sqlite.ts)，复用前核对引擎清单与动态库。
+[开发缓存](../../scripts/development/runtime-cache.ts)按原生文件模块、Shell 与文档、工作进程、桌面辅助程序分别保存在 `.cache/desktop-dependencies`。输入包含平台、架构、Bun 版本、各组源码与构建配置。macOS 的 Shell 组还核对 `koffi.node` 的内容摘要，并将原生绑定和监督进程一起复制到同一代 Service。Windows Runner 还核对 Rust 版本，桌面辅助程序核对工具链和安装文件。缓存命中时核对文件清单、内容和可执行权限，再复制到本代目录。缺失或损坏的组重新构建，构建失败或验证失败时拒绝新版本，运行中的 Service 保持不变。SQLite 使用[独立缓存](../../scripts/development/desktop-sqlite.ts)，复用前核对引擎清单与动态库。
 
 [运行验证](../../scripts/runtime-dependencies.ts)使用本代 Electron Node 和临时用户目录，每次核对 Service 加载、SQLite 和原生文件读写、工具及工作进程文件。Windows 另验上下文计算。首次或相关输入变化时，还会执行受管 Shell、跨命令暂存、OfficeCLI 建稿及工作进程测试。Windows 使用 PowerShell，并在 Git Bash 可用时验证该后端。验证不调用外部模型，不打开用户项目。根 `bun run build` 和[生产候选](../active/release-control.md#当前发行与源身份)始终执行完整验证。[回归测试](../../tests/e2e/electron-node-runtime.test.ts)
 

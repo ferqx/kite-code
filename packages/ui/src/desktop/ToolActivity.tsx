@@ -9,6 +9,7 @@ import {
   Fragment,
   memo,
   type ReactNode,
+  useCallback,
   useId,
   useLayoutEffect,
   useMemo,
@@ -137,8 +138,34 @@ const ShellOutput = memo(function ShellOutput({
 
   const diagnostics = useDesktopDiagnostics();
   const terminal = useRef<HTMLDivElement>(null);
-  const viewport = useRef<HTMLDivElement>(null);
+  const stopObserving = useRef<(() => void) | undefined>(undefined);
   const follow = useRef(true);
+  // Native and saved Job output share one scroll owner. The Job reader may
+  // commit independently of this component, including after cache restoration.
+  const bindOutput = useCallback((node: HTMLDivElement | null) => {
+    stopObserving.current?.();
+    stopObserving.current = undefined;
+    if (!node) return;
+    const align = () => {
+      if (!follow.current || !node.isConnected || !node.clientHeight) return;
+      const end = node.scrollHeight - node.clientHeight;
+      if (Math.abs(node.scrollTop - end) > 1) node.scrollTop = end;
+    };
+    align();
+    const view = node.ownerDocument.defaultView;
+    if (!view) return;
+    // Text commits precede animation-frame measurements. Resizes also cover
+    // wrapping, font changes and an initially detached conversation.
+    const text = new view.MutationObserver(align);
+    text.observe(node, { childList: true, characterData: true, subtree: true });
+    const size = view.ResizeObserver && new view.ResizeObserver(align);
+    size?.observe(node);
+    if (node.firstElementChild) size?.observe(node.firstElementChild);
+    stopObserving.current = () => {
+      text.disconnect();
+      size?.disconnect();
+    };
+  }, []);
   const { command, preview, failure, outputText, partialOutput, compact } = useMemo(() => {
     const prepared = preparedToolOutputs.get(message);
     return prepared?.shell ? prepared.output : describeShellOutput(message);
@@ -198,11 +225,6 @@ const ShellOutput = memo(function ShellOutput({
       ],
     ),
   );
-  // biome-ignore lint/correctness/useExhaustiveDependencies: transcript commits change the scroll height.
-  useLayoutEffect(() => {
-    if (follow.current && viewport.current)
-      viewport.current.scrollTop = viewport.current.scrollHeight;
-  }, [visible.command, visible.preview, visible.outputText]);
   if (
     compact &&
     !visible.command &&
@@ -248,28 +270,30 @@ const ShellOutput = memo(function ShellOutput({
         className="shell-output-scroll"
         orientation="both"
         fade="y"
-        viewportRef={viewport}
+        viewportRef={bindOutput}
+        nativeScrollbars
         chainScroll
         viewportClassName="shell-output-viewport"
         viewportProps={{
           role: 'region',
           tabIndex: 0,
           'aria-label': uiText('shellOutput'),
-          onScroll: () => {
-            const node = viewport.current!;
-            follow.current = node.scrollHeight - node.clientHeight - node.scrollTop < 24;
+          onScroll: ({ currentTarget: node }) => {
+            follow.current = node.scrollHeight - node.clientHeight - node.scrollTop <= 1;
           },
         }}
       >
-        {visible.metadataPending || visible.originalContent ? (
-          <div className="shell-original-record">
-            {!visible.metadataPending && visible.originalContent}
-          </div>
-        ) : (
-          <CodeBlockContent tabIndex={-1}>
-            <span className="shell-console-output">{visible.outputText}</span>
-          </CodeBlockContent>
-        )}
+        <div>
+          {visible.metadataPending || visible.originalContent ? (
+            <div className="shell-original-record">
+              {!visible.metadataPending && visible.originalContent}
+            </div>
+          ) : (
+            <CodeBlockContent tabIndex={-1}>
+              <span className="shell-console-output">{visible.outputText}</span>
+            </CodeBlockContent>
+          )}
+        </div>
       </ScrollArea>
       {!visible.metadataPending &&
         visible.failure &&
@@ -426,6 +450,42 @@ function askAnswerTitle(title: string): string {
 }
 
 /** Some historical receipts have a saved summary and answers but no question metadata. */
+// This receipt confirms publication, not the current questionnaire state.
+function isAskPublicationReceipt(text: string | undefined): boolean {
+  if (!text) return false;
+  try {
+    const value: unknown = JSON.parse(text);
+    return (
+      value !== null &&
+      typeof value === 'object' &&
+      Object.keys(value).length === 2 &&
+      'status' in value &&
+      value.status === 'pending' &&
+      (('interactionId' in value &&
+        typeof value.interactionId === 'string' &&
+        value.interactionId.length > 0) ||
+        ('questions' in value &&
+          Array.isArray(value.questions) &&
+          value.questions.length >= 1 &&
+          value.questions.length <= 3 &&
+          value.questions.every(
+            (entry: unknown) =>
+              !!entry &&
+              typeof entry === 'object' &&
+              Object.keys(entry).length === 2 &&
+              'questionId' in entry &&
+              typeof entry.questionId === 'string' &&
+              entry.questionId.length > 0 &&
+              'interactionId' in entry &&
+              typeof entry.interactionId === 'string' &&
+              entry.interactionId.length > 0,
+          )))
+    );
+  } catch {
+    return false;
+  }
+}
+
 function displaySavedAskSummary(summary: string, answers: unknown): string {
   if (!answers || typeof answers !== 'object' || Array.isArray(answers)) return summary;
   const count = Object.keys(answers).length;
@@ -562,6 +622,12 @@ export function ToolActivity({
       /* A tool failure is not an answered question. */
     }
   }
+  const askPublication =
+    message.toolName === 'ask_user' &&
+    message.settled &&
+    message.status === 'completed' &&
+    !message.toolResult?.stderr &&
+    (isAskPublicationReceipt(message.toolResult?.stdout) || isAskPublicationReceipt(message.text));
   const askMultiple = !!ask && ask.questions.length > 1;
   const grouped = aggregate || messages.length > 1;
   const resultAttachments =
@@ -629,6 +695,7 @@ export function ToolActivity({
   const summaryOnly =
     !grouped &&
     ((!unverified && message.toolName === 'visualize') ||
+      (askPublication && !ask && !itemIssue) ||
       (!itemIssue &&
         !webFetchBatch &&
         ((message.toolName === 'web_fetch' && message.status === 'completed') ||
@@ -658,9 +725,19 @@ export function ToolActivity({
           : message.webSearchReceipt && parentDisclosureOpen
             ? receipt(false)
             : null
-        : agent || grouped || summaryOnly || webFetchBatch || mcpSearch || missingFile
+        : agent ||
+            grouped ||
+            summaryOnly ||
+            askPublication ||
+            webFetchBatch ||
+            mcpSearch ||
+            missingFile
           ? null
-          : (renderChildren(message.id.slice(5), !shell || open, message.id) ?? null);
+          : (renderChildren(
+              message.id.slice(5),
+              !shell || (open && parentDisclosureOpen),
+              message.id,
+            ) ?? null);
     return projectedChildren;
   };
   const reviewing = messages.find(
@@ -1040,6 +1117,7 @@ export function ToolActivity({
                 !mcpSearch &&
                 !grouped &&
                 !waitFailure &&
+                !askPublication &&
                 (!ask || itemIssue) &&
                 !shell &&
                 (!edit || itemIssue) &&

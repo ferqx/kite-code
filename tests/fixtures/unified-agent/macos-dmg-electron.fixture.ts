@@ -47,6 +47,7 @@ const input: {
   sessionId: string;
   sessionTitle: string;
   modelId: string;
+  selectableModelId?: string;
   message: string;
   answer: string;
   screenshot: string;
@@ -141,12 +142,38 @@ try {
 
   const creating = input.phase === 'first-send';
   if (creating) {
+    await page.getByRole('button', { name: '打开设置', exact: true }).click();
+    const settings = await waitFor(
+      () => application.windows().find((window) => window.url().endsWith('/settings.html')),
+      'macos_dmg_settings_window_missing',
+    );
+    const dialog = settings.getByRole('dialog', { name: '设置', exact: true });
+    await dialog.waitFor();
+    const navigation = dialog.locator('.native-settings-rail nav');
+    await navigation.getByRole('button', { name: '模型提供商', exact: true }).waitFor();
+    assert.equal(
+      await navigation.getByRole('button', { name: '模型与推理', exact: true }).count(),
+      0,
+    );
+    await dialog.getByRole('button', { name: '关闭设置', exact: true }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    console.log(
+      JSON.stringify({ phase: input.phase, step: 'model_providers_without_role_settings' }),
+    );
     await page
       .getByRole('button', { name: '在 First send 中新建对话', exact: true })
       .press('Enter');
     const draft = page.getByRole('textbox', { name: '新对话草稿', exact: true });
     await draft.fill(input.message);
-    await selectNativeFixtureModel(page, input.modelId);
+    try {
+      await selectNativeFixtureModel(page, input.modelId, input.selectableModelId);
+    } catch (error) {
+      const picker = page.getByRole('dialog', { name: '模型与思考程度', exact: true });
+      const modelPicker = await picker.innerText().catch(() => null);
+      console.error(JSON.stringify({ stage: 'first_send_model_picker', modelPicker }));
+      await page.screenshot({ path: input.screenshot }).catch(() => undefined);
+      throw error;
+    }
     await page.getByRole('button', { name: '发送首条消息', exact: true }).click();
   } else {
     await page
@@ -190,6 +217,11 @@ try {
     async () => (await composer.inputValue()) === '' || undefined,
     'macos_dmg_composer_not_cleared',
   );
+  if (creating && input.sessionTitle)
+    await page
+      .getByRole('navigation', { name: '当前项目会话', exact: true })
+      .getByRole('button', { name: input.sessionTitle, exact: true })
+      .waitFor();
   assert.equal(await userArticle.count(), 1);
   assert.equal(await assistantArticle.count(), 1);
   assert.equal(await userMessage.count(), 1);

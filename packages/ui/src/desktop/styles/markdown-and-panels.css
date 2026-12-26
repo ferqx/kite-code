@@ -73,12 +73,14 @@
   align-items: center;
   gap: 6px;
   margin: auto -5px;
-  padding: 4px;
-  border: 1px solid var(--border);
+  padding: 5px;
   border-radius: 14px;
+  background: var(--field-background);
 }
-.kite-client .plan-review-composer-bar:focus-within {
-  border-color: var(--ring);
+.kite-client .plan-review-composer-reply .prompt-editor-shell:has(.prompt-editor:focus-visible) {
+  border-radius: 4px;
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
 }
 .kite-client .plan-review-composer-decisions {
   display: flex;
@@ -1193,5 +1195,20 @@
     animation: none;
     background-image: none;
     -webkit-text-fill-color: currentColor;
+  }
+}
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .conversation-trace-turn [data-trace-line] {
+    --shimmer-duration: 1.35s;
+    --shimmer-spread: 3.5em;
+    --shimmer-color: black;
+
+    [data-theme="dark"] & {
+      --shimmer-color: white;
+    }
+  }
+  /* Keep the moving peak distinct on short labels, even at larger text sizes. */
+  .conversation-trace-turn [data-reasoning] {
+    --shimmer-spread: 1.6em;
   }
 }

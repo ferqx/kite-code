@@ -7,7 +7,12 @@ import { verifyHostControlReads } from './host-control-dispatch';
 import type { SqliteOperations } from './operations';
 import { hash, type Row } from './operations/contracts';
 import { shellAuthority } from './shell-authority';
-import { appendInstruction, earlierShellTurns, reviewAnswers } from './shell-review-history';
+import {
+  appendInstruction,
+  deliveredQuestion,
+  earlierShellTurns,
+  reviewAnswers,
+} from './shell-review-history';
 
 const object = (v: Json | undefined) =>
   v && typeof v === 'object' && !Array.isArray(v) ? v : null;
@@ -42,9 +47,19 @@ function scope(db: SqliteOperations, job: Row, material = false) {
     job.root_session_id!,
   );
   if (!rows.length) throw new AgentError('shell_review_context_unavailable');
+  const deliveries: Json[] = [];
+  for (const row of rows) {
+    if (row.kind !== 'input.follow_up' && row.kind !== 'input.steer') continue;
+    const delivery = deliveredQuestion(db, String(row.id));
+    if (!delivery) continue;
+    deliveries.push([delivery.id, String(row.id), delivery.answer]);
+    answers.delete(delivery.id);
+    answers.set(String(row.id), delivery.answer);
+  }
   const digest = hash([
     rows.map((r) => [String(r.id), String(r.request_digest), Boolean(r.cancelled)]),
     authority.authorityDigest,
+    ...deliveries,
     description ?? null,
     earlier.digest,
   ]);

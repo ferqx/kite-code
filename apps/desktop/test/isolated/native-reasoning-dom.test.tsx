@@ -590,7 +590,12 @@ test('verified reasoning survives a read epoch without reviving revoked, unrelat
     await render();
     expect(reads).toBe(pausedReads + 1);
     expect(host.textContent).toBe(verified);
+    const range = dom.window.document.createRange();
+    range.selectNodeContents(host.querySelector('.reasoning-text')!.firstChild!);
+    const selection = dom.window.getSelection()!;
+    selection.addRange(range);
     await finish(`${verified} AND_RECONNECTED_SUFFIX`);
+    expect(selection.toString()).toBe(verified);
     expect(host.textContent).toContain('AND_RECONNECTED_SUFFIX');
     message = { ...message, status: 'complete' };
     await render();

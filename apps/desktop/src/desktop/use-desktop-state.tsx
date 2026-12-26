@@ -260,7 +260,9 @@ export function useDesktopState(
   >(undefined);
   const [pluginTrialRevision, requestPluginTrial] = useState(0);
   const newDraftRevision = useRef(0);
-  const preparationDrafts = useRef(new Map<string, { content: string }>());
+  const preparationDrafts = useRef(
+    new Map<string, { content: string; transfer?: { targetKey: string; workspaceId: string } }>(),
+  );
   const newDraftOwner = useRef<string | undefined>(undefined);
   const [newDraftReady, setNewDraftReady] = useState('');
   const [newDraftReadAttempt, setNewDraftReadAttempt] = useState(0);
@@ -283,12 +285,13 @@ export function useDesktopState(
   const [newModelReady, setNewModelReady] = useState<{
     ready: boolean;
     choice?: NativeModelChoice;
+    display?: NativeModelDisplay;
   }>({ ready: false });
   const [firstSendRows, setFirstSendRows] = useState<
     readonly {
       creation: NativeCreation['input'];
       commandId: string;
-      title: string;
+      pendingTitle?: string;
       order: FirstSendOrder;
       runId?: string;
     }[]
@@ -306,6 +309,7 @@ export function useDesktopState(
     savedPreparationRevision?: number;
     preparationScope?: string;
     choice: NativeModelChoice;
+    presentation?: { sourceId: number; model?: NativeModelDisplay };
     plan?: { scope: string; token?: symbol };
     permissionMode: 'accept_edits' | 'auto' | 'full';
     imageIds?: readonly string[];
@@ -929,6 +933,20 @@ export function useDesktopState(
     directory?.storeId,
     newWorkspace,
   ]);
+  // Publication can precede the selected session's composer. Until that handoff,
+  // edits are the next draft and must never start another first submission.
+  function ordinaryFirstHandoff() {
+    const first = firstRef.current;
+    return (
+      preparing &&
+      !!first &&
+      !first.worktree &&
+      firstOpenPage.current === pageIntent.current &&
+      first.imageScope === preparationImageScope &&
+      first.result?.phase !== 'failed' &&
+      first.result?.phase !== 'unknown'
+    );
+  }
   const firstInputAwaitingApplication =
     firstOpenPage.current === pageIntent.current &&
     (!reopenWorktree || reopenWorktree === firstSubmission?.commandId) &&
@@ -1195,6 +1213,7 @@ export function useDesktopState(
     new Map<
       string,
       InteractionDraft & {
+        planExpansion?: { scope: string; expanded: boolean };
         storeId: string;
         sourceSessionId: string;
         presentationSessionId: string;
@@ -1327,6 +1346,7 @@ export function useDesktopState(
     failedReads,
     inputDeliveries,
     firstInputAwaitingApplication,
+    ordinaryFirstHandoff,
     reopenWorktree,
     primaryUtility,
     newDraftRevision,

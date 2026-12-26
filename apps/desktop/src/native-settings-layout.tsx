@@ -18,7 +18,6 @@ export type NativeSettingsPage =
   | 'appearance'
   | 'network'
   | 'providers'
-  | 'modelRoles'
   | 'tools'
   | 'environment';
 
@@ -49,14 +48,13 @@ export function NativeSettingsLayout({
     network: { label: copy('network'), icon: 'network' },
     appearance: { label: copy('appearance'), icon: 'appearance' },
     providers: { label: copy('providers'), icon: 'providers' },
-    modelRoles: { label: copy('roles'), icon: 'roles' },
     tools: { label: copy('settingsTools'), icon: 'tools' },
     environment: { label: copy('executionEnvironment'), icon: 'environment' },
   } as const;
 
   const groups = [
     { label: copy('app'), pages: ['general', 'appearance'] },
-    { label: copy('settingsAgent'), pages: ['modelRoles', 'tools', 'environment'] },
+    { label: copy('settingsAgent'), pages: ['tools', 'environment'] },
     { label: copy('settingsConnections'), pages: ['providers', 'network'] },
   ] as const;
   const [search, setSearch] = useState('');
@@ -73,7 +71,6 @@ export function NativeSettingsLayout({
       settings('allowComputerControl'),
       ...(canReadWebSearch ? [copy('searchWeb'), settings('searchProvider')] : []),
     ],
-    modelRoles: [settings('fastModel'), settings('chatTitles'), settings('reasoningEffort')],
     providers: ['API', 'HTTP'],
     network: ['MCP', settings('skipMcpTls')],
   };

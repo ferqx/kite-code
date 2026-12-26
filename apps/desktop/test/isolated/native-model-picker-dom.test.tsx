@@ -963,7 +963,7 @@ test('model read failure deduplication ends on session revisit but not a backgro
   }
 });
 
-test('the model picker shows fast role badges without the purpose summary', async () => {
+test('legacy role settings do not produce labels in the model picker', async () => {
   const f = fixture();
   const catalogue: NativeModelSettingsFacts = {
     ...facts,
@@ -1001,11 +1001,9 @@ test('the model picker shows fast role badges without the purpose summary', asyn
     const badges = [...f.element.querySelectorAll('.model-role-badge')].map(
       (entry) => entry.textContent,
     );
-    expect(badges.filter((entry) => entry === '快速')).toHaveLength(1);
+    expect(badges).toEqual([]);
     await f.click('deepseek');
-    expect(
-      f.element.querySelector('[aria-label="选择模型 b"] .model-role-badge')?.textContent,
-    ).toBe('快速');
+    expect(f.element.querySelector('[aria-label="选择模型 b"] .model-role-badge')).toBeNull();
   } finally {
     await f.close();
   }

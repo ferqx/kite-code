@@ -233,7 +233,7 @@ export function ConversationTrace({
   const summary = (
     <TraceLine
       className="conversation-trace-line"
-      data-reasoning={!firstTool || undefined}
+      data-reasoning={!firstTool || !!activeReasoning || undefined}
       status={running ? 'running' : undefined}
     >
       <TraceIcon>

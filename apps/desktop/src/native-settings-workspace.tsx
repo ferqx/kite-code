@@ -17,7 +17,6 @@ import type {
 import { useNativeErrorFeedback } from './native-error-feedback';
 import { NativeEnvironmentSettings, NativeGeneralSettings } from './native-general-settings';
 import { NativeToast } from './native-message';
-import { NativeModelRoleSettingsPage } from './native-model-role-settings';
 import { NativeNetworkSettings } from './native-network-settings';
 import { NativeProviderModelSettings } from './native-provider-model-settings';
 import type { NativeSettingsState } from './native-settings-bridge';
@@ -308,18 +307,6 @@ export function NativeSettingsWorkspace({
                   />
                 </div>
               </section>
-            ) : page === 'modelRoles' ? (
-              <NativeModelRoleSettingsPage
-                key={JSON.stringify([generation, storeId, selection?.session.id])}
-                bridge={bridge}
-                generation={generation}
-                selection={selection}
-                storeId={storeId}
-                modelSubmissions={state.modelSubmissions ?? []}
-                providerSubmissions={state.providerSubmissions ?? []}
-                onSaved={onSaved}
-                onModelWritingChange={onModelWritingChange}
-              />
             ) : (
               <NativeProviderModelSettings
                 key={JSON.stringify([

@@ -884,17 +884,46 @@ export class InteractionGate {
 
   informationRequester(
     scope: InteractionScope,
-  ): (input: { kind: 'question' | 'plan_review'; request: Json }) => Promise<AcceptedInformation> {
+  ): (input: { kind: 'question' | 'plan_review'; request: Json }) => Promise<AcceptedInformation>;
+  informationRequester(
+    scope: InteractionScope,
+    deferred: true,
+  ): {
+    (input: { kind: 'question' | 'plan_review'; request: Json }): Promise<string>;
+    (input: { kind: 'question'; request: Json; requests: readonly Json[] }): Promise<string[]>;
+  };
+  informationRequester(
+    scope: InteractionScope,
+    deferred = false,
+  ): (input: {
+    kind: 'question' | 'plan_review';
+    request: Json;
+    requests?: readonly Json[];
+  }) => Promise<AcceptedInformation | string | string[]> {
     let ordinal = 0;
-    return async ({ kind, request }) => {
+    return async ({ kind, request, requests }) => {
       scope.signal.throwIfAborted();
       if (scope.informationResourcesHeld)
         throw new AgentError('interaction_execution_resource_held');
       if (!['question', 'plan_review'].includes(kind))
         throw new AgentError('interaction_kind_invalid');
-      if (++ordinal > 64) throw new AgentError('interaction_limit');
+      const count = requests?.length ?? 1;
+      if (requests && (!deferred || count < 2 || count > 3))
+        throw new AgentError('interaction_invalid');
+      if (ordinal + count > 64) throw new AgentError('interaction_limit');
+      const firstOrdinal = ordinal + 1;
+      ordinal += count;
       const execution = await this.store.getExecution(scope.executionId);
       if (!execution) throw new AgentError('execution_not_found');
+      if (
+        deferred &&
+        (kind !== 'question' ||
+          !execution.runId ||
+          execution.sessionId !== scope.owner.sessionId ||
+          execution.definitionId !== 'ask_user' ||
+          execution.definitionVersion !== '1')
+      )
+        throw new AgentError('interaction_scope_denied');
       const observePermission = async (): Promise<InformationPermissionStamp> => {
         scope.signal.throwIfAborted();
         const decision = await this.currentDecision({
@@ -927,7 +956,7 @@ export class InteractionGate {
         ? await this.store.readRunRequirements(execution.runId)
         : execution.requirements;
       if (!requiredRefs) throw new AgentError('run_not_found');
-      const interaction = await this.store.requestInteraction({
+      const input = async (request: Json, ordinal: number) => ({
         expectedStoreId: scope.expectedStoreId,
         owner: scope.owner,
         interactionId: `information-${await semanticDigest({ executionId: execution.id, attempt: execution.attempt, ordinal })}`,
@@ -938,11 +967,17 @@ export class InteractionGate {
         definitionId: execution.definitionId,
         definitionVersion: execution.definitionVersion,
         inputDigest: await semanticDigest(execution.input),
-        policyRevision: 'information-1',
+        policyRevision: deferred ? 'information-async-question-2' : 'information-1',
         requiredRefs: [...requiredRefs],
         source: execution.decisionSource,
         request,
       });
+      if (requests) {
+        const entries = await Promise.all(requests.map((row, i) => input(row, firstOrdinal + i)));
+        return (await this.store.requestQuestionBatch(entries)).map((row) => row.id);
+      }
+      const interaction = await this.store.requestInteraction(await input(request, firstOrdinal));
+      if (deferred) return interaction.id;
       const answered = await this.wait(scope, interaction);
       let accepted: InteractionRecord | undefined;
       // A saved human answer survives mode changes. Re-observe only a stale

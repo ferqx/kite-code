@@ -69,7 +69,10 @@ function SessionConversation({
   );
 }
 
-export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout>) {
+export function useSessionPage(
+  sessionLayout: ReturnType<typeof useSessionLayout>,
+  recordPresentation: (visible: boolean) => void,
+) {
   const uiText = useTranslation('activity');
 
   const copy = useTranslation('common');
@@ -446,6 +449,9 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
     invalidViewportPreview !== activation
   );
   const presentationPending = awaitingPresentation && !showViewportPreview;
+  useLayoutEffect(() => {
+    recordPresentation(historyVisible && !welcoming && !presentationPending);
+  });
   const onConversationPresented = props.onConversationPresented;
   const conversationPresented =
     historyVisible && !welcoming && presentation.ready && !props.loading;
@@ -692,7 +698,7 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
             <UtilityBackLink {...pluginBackLink} href="#plugin-directory" />
           ) : props.scheduledTasks ? null : props.workbench ? (
             <strong>{copy('workbench')}</strong>
-          ) : titleSession && !titleSession.pendingFirstSend ? (
+          ) : titleSession ? (
             <SessionTitleMenu
               key={titleSession.sessionId}
               session={titleSession}

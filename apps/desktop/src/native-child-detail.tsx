@@ -3,6 +3,7 @@ import { InteractionCard, modelOutputTerminalObserved } from '@kite-ai/ui';
 import {
   Conversation,
   ConversationActivityContext,
+  getDesktopMarkdownParse,
   PromptMarkdown,
   ReadingStateCache,
 } from '@kite-ai/ui/desktop';
@@ -71,6 +72,7 @@ export interface NativeChildDetailProps {
   onTitleChange: (title: string) => void;
   /** Owned by the parent so switching tabs retains bounded reading data, without hidden readers. */
   readingCache?: ReadingStateCache;
+  outputCache?: ReturnType<typeof useNativeEnvironment>['childOutputs'];
 }
 
 /** Presents only the exact admitted child; all bridge reads remain owned by the environment. */
@@ -93,6 +95,7 @@ export function NativeChildDetail({
   turnOutputFacts,
   onTitleChange,
   readingCache,
+  outputCache,
 }: NativeChildDetailProps) {
   const uiText = useTranslation('activity');
 
@@ -185,7 +188,9 @@ export function NativeChildDetail({
       ),
     [facts?.presentation?.modelHandles],
   );
-  const verifiedBodyCache = useRef(new NativeDisplayCache<ModelOutputSnapshot>());
+  const localOutputs = useRef<NativeChildDetailProps['outputCache']>(undefined);
+  localOutputs.current ??= new NativeDisplayCache();
+  const verifiedBodies = outputCache ?? localOutputs.current;
   const openingInputIds = useMemo(
     () => new Set(facts?.openingInputs?.map(({ id }) => id)),
     [facts?.openingInputs],
@@ -526,9 +531,38 @@ export function NativeChildDetail({
     const handle = modelHandles.get(model.id);
     const evidence = snapshot ?? handle;
     const identity = nativeReplyKey(readingKey, message);
-    const bodyKey = JSON.stringify([facts?.session.contextSelectionId, identity]);
-    const verified = snapshot ?? (handle ? verifiedBodyCache.current.get(bodyKey) : undefined);
+    const bodyKey = JSON.stringify([
+      readingKey,
+      facts?.session.contextSelectionId,
+      message.id,
+      message.runId,
+      message.outputBody?.executionId,
+    ]);
+    const cached = handle && !snapshot ? verifiedBodies.get(bodyKey) : undefined;
+    const verified =
+      snapshot ??
+      (cached && 'identity' in cached && cached.identity === identity
+        ? cached.snapshot
+        : undefined);
+    const activeBody =
+      !!handle &&
+      !snapshot &&
+      !message.originMessage &&
+      message.role === 'assistant' &&
+      message.status === 'incomplete' &&
+      message.outputBody &&
+      !message.outputBody.complete &&
+      message.outputBody.readAvailability !== 'unsupported';
     const publishDisplayed = (text: string | undefined, explicitClose = false) => {
+      // Only the shared verifier publishes full saved bodies here. Never cache
+      // ephemeral reply.preview suffixes or promote old text to copy evidence.
+      if (text && activeBody && currentReplies.current.modelHandles.get(message.id) === handle) {
+        const previous = verifiedBodies.get(bodyKey);
+        if (!previous || !('text' in previous) || previous.text !== text) {
+          const tree = text.length >= 32768 ? getDesktopMarkdownParse(text) : undefined;
+          verifiedBodies.set(bodyKey, { text, markdown: tree ? { text, tree } : undefined });
+        }
+      }
       setDisplayedReplies((previous) => {
         const current = currentReplies.current;
         const original = current.originals.get(message.id);
@@ -577,6 +611,9 @@ export function NativeChildDetail({
     return (
       <NativeModelOutputMessage
         childReply={message.role === 'assistant'}
+        savedChildPrefix={
+          activeBody && !detail?.error && cached && 'text' in cached ? cached : undefined
+        }
         replyPreview={
           bridge &&
           activity.readActive &&
@@ -601,7 +638,7 @@ export function NativeChildDetail({
         terminalObserved={terminalObserved}
         onContent={publishDisplayed}
         onClose={() => {
-          verifiedBodyCache.current.delete(bodyKey);
+          verifiedBodies.delete(bodyKey);
           publishDisplayed(undefined, true);
         }}
         onRead={
@@ -617,7 +654,7 @@ export function NativeChildDetail({
                   // Warm the shared parser for large saved artifacts before the
                   // inline view hands over to the full body. Formatting is optional.
                   if (
-                    body.output.complete &&
+                    (body.output.complete || activeBody) &&
                     body.output.content.length >= 32768 &&
                     typeof Worker !== 'undefined'
                   ) {
@@ -630,7 +667,7 @@ export function NativeChildDetail({
                     }
                   }
                   if (body.output.complete && request.isCurrent())
-                    verifiedBodyCache.current.set(bodyKey, body);
+                    verifiedBodies.set(bodyKey, { identity, snapshot: body });
                   return body;
                 }
               : undefined

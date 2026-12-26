@@ -70,6 +70,7 @@ function fixture() {
   let active = false;
   let compressing = false;
   let commands = [pending('first'), pending('second')];
+  const posted: (WithdrawPendingInputRequest | ReorderPendingInputsRequest)[] = [];
   const saved = new Map<string, Command>(),
     queries: unknown[] = [],
     data = memoryPrivateData();
@@ -121,6 +122,7 @@ function fixture() {
   } as unknown as AgentClient;
   async function post(input: WithdrawPendingInputRequest | ReorderPendingInputsRequest) {
     calls++;
+    posted.push(input);
     if (beforePost) await beforePost();
     if (fail) throw new ClientError(fail);
     const { expectedStoreId: _store, commandId: _command, ...body } = input;
@@ -157,6 +159,7 @@ function fixture() {
     data,
     queries,
     saved,
+    posted,
     setActive: (value: boolean) => {
       active = value;
     },
@@ -717,4 +720,45 @@ test.each([
     purpose: 'edit',
   });
   expect(result).toMatchObject({ phase: 'applied', text: content, references });
+});
+
+test('internal question reply stays outside the editable queue using its trusted receipt, not its text', async () => {
+  const f = fixture();
+  const content = '{"answer":{"q1":"q1-o2"},"kind":"ask_user.reply"}';
+  const deliveryId = 'internal-delivery';
+  const ordinary = pending('first', { content });
+  const internal = {
+    ...pending(deliveryId, { content }),
+    receipt: { commandId: deliveryId, questionAnswerCommandId: 'answer-origin' },
+  };
+  const second = pending('second');
+  f.setCommands([ordinary, internal, second]);
+  const queue = f.create();
+  const observation = await queue.read(read);
+  expect(observation.entries.map(({ id }) => id)).toEqual(['first', 'second']);
+  expect(observation.entries[0]?.text).toBe(content);
+  expect(observation.entries[0]?.editable).toBe(true);
+  expect(JSON.stringify(observation)).not.toContain(deliveryId);
+  await expect(
+    queue.mutate({
+      method: 'input.queue.withdraw',
+      generation: 1,
+      observationId: observation.observationId,
+      targetCommandId: deliveryId,
+      purpose: 'delete',
+    }),
+  ).rejects.toThrow('input_queue_target_unavailable');
+  expect(f.calls).toBe(0);
+  const fresh = await queue.read(read);
+  await queue.mutate({
+    method: 'input.queue.reorder',
+    generation: 1,
+    observationId: fresh.observationId,
+    commandIds: ['second', 'first'],
+  });
+  expect(f.posted[0]).toMatchObject({
+    kind: 'input.reorder',
+    commandIds: ['second', 'first'],
+    expectedRevision: revision,
+  });
 });

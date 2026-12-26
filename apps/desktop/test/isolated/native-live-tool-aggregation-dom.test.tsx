@@ -722,7 +722,7 @@ test.each([
     await f.appendStage([]);
     expect(f.host.querySelector('.conversation-trace-trigger')).toBe(summary);
     expect(summary?.getAttribute('aria-expanded')).toBe('true');
-    expect(summary?.textContent).toBe('读取了文件');
+    expect(summary?.textContent).toBe('已读取 1 个文件');
     expect(summary?.querySelector('[data-status="running"]')).toBeNull();
     expect(summary?.textContent).not.toContain('已完成 2 项');
   } finally {
@@ -886,7 +886,7 @@ test('Native readable stage prose separates exploration activities without shari
     expect(summaries[0] ?? null).toBe(first);
     expect(summaries[0]?.getAttribute('aria-expanded')).toBe('true');
     expect(summaries[0]?.querySelector('[data-slot="trace-title"]')).toBe(title);
-    expect(summaries[0]?.textContent).toBe('读取了文件');
+    expect(summaries[0]?.textContent).toBe('已读取 2 个文件');
     expect(summaries[0]?.querySelector('[data-status="running"]')).toBeNull();
     expect(summaries[1]?.getAttribute('aria-expanded')).toBe('false');
     expect(summaries[1]?.textContent).toBe('读取文件 file-execution-3.ts');

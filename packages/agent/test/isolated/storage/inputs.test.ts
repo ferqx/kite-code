@@ -1217,6 +1217,65 @@ test('large trusted follow-up configuration is saved whole and repeated applicat
   }
 });
 
+test('the editable queue excludes trusted internal replies, but owner intake and literal user text survive', async () => {
+  const f = await fixture();
+  try {
+    const body = JSON.stringify({ kind: 'ask_user.reply', answer: { q1: 'q1-o2' } });
+    await f.steer('internal-delivery', body);
+    await f.steer('ordinary-json', body);
+    // Reproduce the marker persisted only by the question-answer transaction.
+    const marker = { commandId: 'internal-delivery', questionAnswerCommandId: 'exact-answer' };
+    f.db.run('UPDATE command SET receipt_json=? WHERE id=?', [
+      JSON.stringify(marker),
+      'internal-delivery',
+    ]);
+    const queue = await f.store.getPendingInputQueue(f.base);
+    expect(queue.commands.map(({ id }) => id)).toEqual(['ordinary-json']);
+    const intake = await f.store.readPendingRunIntake({
+      ...f.write,
+      sessionId: f.base.sessionId,
+      runId: f.run.id,
+    });
+    expect(intake.inputs.commands.map(({ id }) => id)).toEqual([
+      'internal-delivery',
+      'ordinary-json',
+    ]);
+    await rejected(
+      f.store.withdrawPendingInput({
+        ...f.base,
+        kind: 'input.withdraw',
+        commandId: 'try-withdraw-internal',
+        targetCommandId: 'internal-delivery',
+        expectedRevision: queue.revision,
+      }),
+      'input_already_consumed',
+    );
+    await rejected(
+      f.store.reorderPendingInputs({
+        ...f.base,
+        kind: 'input.reorder',
+        commandId: 'try-reorder-internal',
+        commandIds: ['ordinary-json', 'internal-delivery'],
+        expectedRevision: queue.revision,
+      }),
+      'input_queue_members_changed',
+    );
+    await f.store.withdrawPendingInput({
+      ...f.base,
+      kind: 'input.withdraw',
+      commandId: 'withdraw-ordinary',
+      targetCommandId: 'ordinary-json',
+      expectedRevision: queue.revision,
+    });
+    const delivery = await f.store.getCommand('internal-delivery');
+    expect(delivery?.status).toBe('accepted');
+    expect(delivery?.receipt).toEqual(marker);
+    expect((await f.store.getPendingInputQueue(f.base)).commands).toEqual([]);
+  } finally {
+    await f.cleanup();
+  }
+});
+
 test('pending queue reorder preserves command provenance, CAS pages and actual steer consumption; cold readers see persisted order', async () => {
   const f = await fixture();
   try {

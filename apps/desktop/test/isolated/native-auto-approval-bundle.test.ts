@@ -203,7 +203,15 @@ test.skipIf(process.platform !== 'darwin')(
               expect.arrayContaining(['ask_user', 'exec_command', 'write_file']),
             );
             const toolResults = body.messages.filter((message) => message.role === 'tool');
-            if (id === clarified && toolResults.length === 1) {
+            if (
+              id === clarified &&
+              toolResults.length === 2 &&
+              !body.messages.some(
+                (m) => m.role === 'user' && String(m.content).includes('Remove the selected copy'),
+              )
+            ) {
+              delta = { content: 'Awaiting clarification' };
+            } else if (id === clarified && toolResults.length === 1) {
               finish = 'tool_calls';
               delta = {
                 tool_calls: [
@@ -358,13 +366,14 @@ test.skipIf(process.platform !== 'darwin')(
         clarified,
         clarified,
       ]);
-      expect(bodies).toHaveLength(21);
+      expect(bodies).toHaveLength(22);
       expect(providerFailures).toEqual([]);
       const report = JSON.parse(readFileSync(join(home, 'auto-report.json'), 'utf8')) as {
         records: { id: string; executionId: string; runId: string; status: Execution['status'] }[];
         stopCommandId: string;
         clarification: {
           rejectedId: string;
+          originalRunId: string;
           questionId: string;
           interactionId: string;
           approvedId: string;
@@ -436,7 +445,9 @@ test.skipIf(process.platform !== 'darwin')(
           for (const job of [rejected, approved]) {
             const tool = await cold.getExecution(job!.parentExecutionId!);
             expect(tool?.definitionId).toBe('shell.execute');
-            expect(tool?.runId).toBe(report.clarification.runId);
+            expect(tool?.runId).toBe(
+              job === rejected ? report.clarification.originalRunId : report.clarification.runId,
+            );
           }
           expect(
             (await cold.listInteractions({ expectedStoreId: storeId!, sessionId: clarified }))
@@ -445,7 +456,7 @@ test.skipIf(process.platform !== 'darwin')(
             expect.objectContaining({
               id: report.clarification.interactionId,
               executionId: report.clarification.questionId,
-              runId: report.clarification.runId,
+              runId: report.clarification.originalRunId,
               state: 'answered',
               acceptedDecisionRevision: '2',
               answer: { kind: 'question', answers: { q1: 'q1-o1' } },

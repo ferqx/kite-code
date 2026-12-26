@@ -51,26 +51,20 @@ export async function firstSave(
 ) {
   assert.equal(prompts(), 0);
   await wait(
-    "document.querySelector('.deck-copy[data-dirty] .deck-save-caption')?.textContent==='保存' && document.querySelector('[data-action=save-copy]').disabled",
+    "document.querySelector('.deck-copy[data-dirty] .deck-save-caption')?.textContent==='保存' && document.querySelector('[data-action=save-copy]:enabled')?.title==='另存为副本…'",
   );
-  await key('KeyS', 83, 2);
-  await wait(
-    "document.querySelector('.kite-deck [role=alert]').textContent.includes('未关联可写原件')",
-  );
-  assert.equal(prompts(), 0);
-  const saveAs = async () => {
-    await action('save-options');
-    await action('save-as');
-  };
-  await saveAs();
+  await action('save-copy');
   await wait(
     "!document.querySelector('.deck-tools').inert && document.querySelector('.deck-copy').hasAttribute('data-dirty')",
   );
   assert.equal(prompts(), 1);
-  await saveAs();
-  await wait("!!document.querySelector('.kite-deck [role=alert]').textContent");
+  await key('KeyS', 83, process.platform === 'darwin' ? 4 : 2);
+  await wait(
+    "document.querySelector('.kite-deck [role=alert]').textContent.includes('文件已存在') && document.querySelector('.deck-copy[data-dirty] [data-action=save-copy]:enabled')",
+  );
+  assert.equal(prompts(), 2);
   assert.equal(await readFile(existing, 'utf8'), 'untouched');
-  await saveAs();
+  await action('save-copy');
   await wait(
     "!document.querySelector('.deck-tools').inert && !document.querySelector('.deck-copy').hasAttribute('data-dirty')",
   );

@@ -352,6 +352,7 @@ export default {
   'searched': '搜索了',
   'browserActionCompleted': '已完成浏览器操作',
   'actionPair': '{0}{1}',
+  'completedActionPair': '{0} · {1}',
   'skillLoadedTitle': '已加载技能',
   'fileReadTitle': '已读取文件',
   'fileWrittenTitle': '已写入',

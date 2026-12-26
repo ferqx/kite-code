@@ -70,8 +70,34 @@ export async function verifyMotion(sample: {
   const parts = sparkles.locator(':scope > :is(path, g, circle)');
   const partAnimations = () =>
     parts.evaluateAll((nodes) => nodes.map((node) => getComputedStyle(node).animationName));
+  const runningLabel = page.locator('.agent-turn-running > [role="status"]');
+  const traceTitle = trigger.locator('[data-slot="trace-title"]');
+  const checkShimmer = async (target: Locator, spread?: '1.6em' | '3.5em') => {
+    const style = await target.evaluate((node) => {
+      const css = getComputedStyle(node);
+      return {
+        name: css.animationName,
+        duration: css.animationDuration,
+        spread: css.getPropertyValue('--shimmer-spread').trim(),
+        peak: css.getPropertyValue('--shimmer-color').trim(),
+        gradient: css.backgroundImage !== 'none',
+        transparent: css.webkitTextFillColor === 'rgba(0, 0, 0, 0)',
+      };
+    });
+    assert.equal(style.name, spread ? 'tw-shimmer' : 'none');
+    assert.equal(style.gradient, !!spread);
+    assert.equal(style.transparent, !!spread);
+    if (spread) {
+      assert.equal(style.duration, '1.35s');
+      assert.equal(style.spread, spread);
+      assert.equal(style.peak, theme === 'light' ? 'black' : 'white');
+    }
+  };
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   assert.equal(await trigger.getAttribute('aria-description'), '进行中');
+  await checkShimmer(runningLabel);
+  await checkShimmer(traceTitle, '3.5em');
+  await checkShimmer(page.locator('.agent-turn-running'));
   assert.deepEqual(await partAnimations(), [
     'conversation-trace-star-turn',
     'conversation-trace-spark-glow',
@@ -97,11 +123,12 @@ export async function verifyMotion(sample: {
   const samples = await parts.evaluateAll(([star, spark, dot]) => {
     const animations = [star!, spark!, dot!].flatMap((part) => part.getAnimations());
     for (const animation of animations) animation.pause();
-    const frames = [0, 450, 900, 1000, 1350, 1650, 1950, 2250, 2500, 2950, 3850, 4450].map(
+    const frames = [0, 360, 720, 800, 1080, 1320, 1560, 1800, 2000, 2360, 3080, 3560].map(
       (time) => {
         for (const animation of animations) animation.currentTime = time;
         return [
           getComputedStyle(star!).rotate,
+          getComputedStyle(star!).fillOpacity,
           getComputedStyle(spark!).opacity,
           getComputedStyle(dot!).opacity,
         ];
@@ -111,27 +138,33 @@ export async function verifyMotion(sample: {
     return frames;
   });
   assert.deepEqual(samples, [
-    ['0deg', '0.62', '0.62'],
-    ['90deg', '0.62', '0.62'],
-    ['180deg', '0.62', '0.62'],
-    ['180deg', '0.62', '0.62'],
-    ['180deg', '1', '0.62'],
-    ['180deg', '0.62', '0.62'],
-    ['180deg', '0.62', '1'],
-    ['180deg', '0.62', '0.62'],
-    ['180deg', '0.62', '0.62'],
-    ['270deg', '0.62', '0.62'],
-    ['360deg', '1', '0.62'],
-    ['360deg', '0.62', '1'],
+    ['0deg', '0.12', '0.35', '0.35'],
+    ['90deg', '1', '0.35', '0.35'],
+    ['180deg', '0.12', '0.35', '0.35'],
+    ['180deg', '0.12', '0.35', '0.35'],
+    ['180deg', '0.12', '1', '0.35'],
+    ['180deg', '0.12', '0.35', '0.35'],
+    ['180deg', '0.12', '0.35', '1'],
+    ['180deg', '0.12', '0.35', '0.35'],
+    ['180deg', '0.12', '0.35', '0.35'],
+    ['270deg', '1', '0.35', '0.35'],
+    ['360deg', '0.12', '1', '0.35'],
+    ['360deg', '0.12', '0.35', '1'],
   ]);
   await page.emulateMedia({ reducedMotion: 'reduce' });
+  await checkShimmer(runningLabel);
+  await checkShimmer(traceTitle);
   assert.equal(await trigger.getAttribute('aria-description'), '进行中');
   assert.deepEqual(await partAnimations(), ['none', 'none', 'none']);
   assert.deepEqual(
     await parts.evaluateAll((nodes) => nodes.map((node) => getComputedStyle(node).opacity)),
     ['1', '1', '1'],
   );
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.emulateMedia({ reducedMotion: 'no-preference', forcedColors: 'active' });
+  await checkShimmer(runningLabel);
+  await checkShimmer(traceTitle);
+  assert.deepEqual(await partAnimations(), ['none', 'none', 'none']);
+  await page.emulateMedia({ forcedColors: 'none' });
   // Observe individual rows, not just the outer trace node and its final rectangle.
   const probe = await page.evaluateHandle(() => {
     const frames: ReturnType<typeof snapshot>[] = [];
@@ -149,8 +182,21 @@ export async function verifyMotion(sample: {
       const summary = trace?.querySelector(':scope > button');
       const marker = summary?.querySelector('[data-slot="trace-icon"]:first-child');
       const title = summary?.querySelector('[data-slot="trace-title"]');
+      const shell = trace?.querySelector('.shell-output');
+      const output = shell?.querySelector('pre');
+      const range = document.createRange();
+      if (output) range.selectNodeContents(output);
       return {
         phase: window.liveAggregationPhase,
+        title: title?.textContent,
+        heading: summary && identity(summary),
+        shell: output &&
+          shell && {
+            node: identity(output),
+            cardX: shell.getBoundingClientRect().x,
+            textX: range.getClientRects()[0]?.x,
+            text: output.textContent,
+          },
         top: viewport?.scrollTop,
         height: panel?.getBoundingClientRect().height,
         progress: summary?.getAttribute('aria-description') === '进行中',
@@ -192,6 +238,7 @@ export async function verifyMotion(sample: {
   const shell = page.locator('.conversation-trace-steps .shell-activity > button').first();
   await shell.waitFor();
   await stage('motion-before-receipt');
+  await checkShimmer(shell.locator('[data-slot="trace-title"]'), '3.5em');
   await page.evaluate(() => {
     window.liveAggregationPhase = 'motion-receipt-held';
     window.liveAggregationFixture.holdNativeShellMetadata(true);
@@ -204,12 +251,13 @@ export async function verifyMotion(sample: {
     window.liveAggregationFixture.releaseNativeShellMetadata(),
   );
   await shell.getByText('已运行', { exact: true }).waitFor();
+  await checkShimmer(shell.locator('[data-slot="trace-title"]'));
   await page.evaluate(() => {
     window.liveAggregationPhase = 'motion-shell-expanded';
   });
   await clickToolRow(shell);
   await stage('motion-shell-expanded');
-  await page.getByText('Native execute-live 原输出', { exact: false }).waitFor();
+  await page.locator('.shell-original-record pre').filter({ hasText: 'check 10:' }).waitFor();
   await page.evaluate(() => {
     window.liveAggregationPhase = 'motion-shell-collapsed';
   });
@@ -233,11 +281,23 @@ export async function verifyMotion(sample: {
     const star = document.querySelector('.conversation-trace-star');
     const animation = star?.getAnimations()[0];
     if (!animation) throw new Error('missing running star before settlement');
-    animation.currentTime = 450;
+    animation.currentTime = 360;
     window.liveAggregationFixture.finish();
   });
   assert.equal(await trigger.getAttribute('aria-description'), null);
   assert.equal(await sparkles.count(), 0);
+  assert.equal(await runningLabel.count(), 0);
+  await checkShimmer(traceTitle);
+  await page.setViewportSize({ width, height: 960 });
+  await shell.click();
+  await page.locator('.shell-original-record pre').filter({ hasText: 'check 10:' }).waitFor();
+  await stage('finished-shell-expanded');
+  await page.evaluate(() => {
+    window.liveAggregationPhase = 'finished-shell-collapsed';
+  });
+  await shell.click();
+  await stage('finished-shell-collapsed');
+  assert.equal(await page.locator('.shell-output').count(), 0);
   const measured = await probe.evaluate((state) => {
     state.running = false;
     return state.frames;
@@ -256,11 +316,19 @@ export async function verifyMotion(sample: {
   const toolsSettled = measured.filter((frame) => frame.phase === 'motion-tools-settled').at(-1)!;
   const finished = measured.filter((frame) => frame.phase === 'motion-finished').at(-1)!;
   assert.equal(toolsSettled.progress, true);
+  assert.equal(toolsSettled.title, '已编辑 src/entry.ts');
   assert.equal(finished.progress, false);
+  assert.equal(finished.title, '已运行 1 条命令 · 已修改 2 个文件 · 已读取 1 个文件');
+  for (const frame of measured.filter((frame) => frame.progress)) {
+    assert.equal(frame.heading, before.heading);
+    assert.doesNotMatch(frame.title ?? '', /\d+ (?:个文件|条命令)/);
+  }
   assert.ok(before.rows[0]?.shape);
   for (const frame of measured.filter(
     (frame) => frame.phase === 'motion-finished' && !frame.progress,
   )) {
+    assert.equal(frame.heading, before.heading);
+    assert.equal(frame.title, finished.title);
     assert.equal(frame.markerShape, before.rows[0]?.shape);
   }
   for (const frame of [before, toolsSettled, finished]) {
@@ -305,6 +373,15 @@ export async function verifyMotion(sample: {
     'the read icon changed glyph when the tool failure took over',
   );
   assert.equal(await page.locator('.native-toast-card').count(), 0);
+  for (const phase of ['motion-shell', 'finished-shell']) {
+    const expanded = measured.filter((frame) => frame.phase === `${phase}-expanded`).at(-1)!.shell;
+    const closing = measured.filter(
+      (frame) =>
+        frame.phase === `${phase}-collapsed` && frame.shell && frame.rows[1]?.open === 'false',
+    );
+    assert.ok(expanded?.textX && closing.length > 2);
+    for (const frame of closing) assert.deepEqual(frame.shell, expanded);
+  }
   for (const [phase, direction] of [
     ['motion-shell-expanded', 1],
     ['motion-shell-collapsed', -1],
@@ -319,6 +396,7 @@ export async function verifyMotion(sample: {
     );
   }
 
+  await page.setViewportSize({ width, height: 560 });
   await page.reload();
   await page.getByRole('button', { name: 'Session A', exact: true }).click();
   await dismissSummary();
@@ -331,7 +409,7 @@ export async function verifyMotion(sample: {
   const standalone = page.locator('.conversation-trace .shell-activity > button').first();
   await standalone.getByText('已运行', { exact: true }).waitFor();
   await standalone.click();
-  const output = page.locator('.shell-output').filter({ hasText: 'Native execute-live 原输出' });
+  const output = page.locator('.shell-output').filter({ hasText: 'check 10:' });
   await output.waitFor({ state: 'visible' });
   const continuity = await page.evaluateHandle(
     (toolBody) => {
@@ -364,6 +442,10 @@ export async function verifyMotion(sample: {
   );
   await page.evaluate(() => window.liveAggregationFixture.model('motion-thought', 'reasoning'));
   const thought = page.locator('.conversation-reasoning > button').first();
+  await thought.getByText('思考中', { exact: true }).waitFor();
+  await checkShimmer(runningLabel);
+  await checkShimmer(traceTitle, '1.6em');
+  await checkShimmer(thought.locator('[data-slot="trace-title"]'), '1.6em');
   await thought.click();
   const firstParagraph = page.getByText('原思考正文。', { exact: true });
   await firstParagraph.waitFor({ state: 'visible' });
@@ -382,6 +464,8 @@ export async function verifyMotion(sample: {
   });
   await page.waitForFunction(() => window.liveAggregationFixture.modelOutputPending() > 0);
   await page.locator('.shell-activity [data-status="running"]').first().waitFor();
+  await thought.getByText('已思考', { exact: true }).waitFor();
+  await checkShimmer(thought.locator('[data-slot="trace-title"]'));
   const continuityFrames = await continuity.evaluate((state) => {
     state.running = false;
     return state.frames;

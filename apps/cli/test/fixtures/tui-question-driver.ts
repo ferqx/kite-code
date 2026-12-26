@@ -3,7 +3,7 @@ import { closeSync, constants, fsyncSync, openSync, writeFileSync } from 'node:f
 import { join } from 'node:path';
 import { ptyDeadline, spawnTuiPTY, terminateTuiTree } from './tui-pty';
 
-const [controlUrl, executable, host, root, evidence, detail, custom] = process.argv.slice(2) as [
+const [controlUrl, executable, host, root, evidence, detail, _custom] = process.argv.slice(2) as [
   string,
   string,
   string,
@@ -23,13 +23,19 @@ if (process.platform === 'win32') process.on('message', stop);
 const output: Uint8Array[] = [];
 const decoder = new TextDecoder('utf-8', { fatal: true });
 let utf8Failure: unknown;
+let ptyExit: { at: number; code: number; signal: string | null } | undefined;
 const owned = spawnTuiPTY({
-  cmd: [executable, '--no-install', host],
+  // The bundled Electron executable must use the terminal launcher's Node mode.
+  cmd: [executable, host],
   cwd: root,
   env: {
+    ELECTRON_RUN_AS_NODE: '1',
     HOME: root,
     KITE_CODE_HOME: join(root, 'owned-home'),
     ...(process.platform === 'win32' ? { USERPROFILE: root } : {}),
+  },
+  onExit(code, signal) {
+    ptyExit = { at: Date.now(), code, signal };
   },
   onData(bytes) {
     output.push(bytes.slice());
@@ -47,6 +53,23 @@ let latestCompleteFrame = '';
 let normalComplete = false;
 let normalCtrlQ = false;
 let exitCode: number | null = null;
+let ctrlQAt: number | undefined;
+let hostExit: { at: number; code: number } | undefined;
+let ptyEOFAt: number | undefined;
+let fallbackAt: number | undefined;
+void owned.host.exited.then((code) => {
+  hostExit = { at: Date.now(), code };
+});
+void owned.eof.then(() => {
+  ptyEOFAt = Date.now();
+});
+const exitObservations = () => ({
+  ctrlQAt: ctrlQAt ?? null,
+  hostExit: hostExit ?? null,
+  ptyEOFAt: ptyEOFAt ?? null,
+  ptyExit: ptyExit ?? null,
+  fallbackAt: fallbackAt ?? null,
+});
 const ansi = new RegExp(`${String.fromCharCode(27)}\\[[0-?]*[ -/]*[@-~]`, 'g');
 const normalized = (value: string) => value.replace(ansi, '').replace(/\s+/g, ' ');
 const current = () => normalized(owned.viewport());
@@ -85,13 +108,15 @@ const key = async (value: string, retain = false) => {
 };
 const check = async (stage: string) => {
   note('observe', { stage, frame: current() });
-  await ptyDeadline(
+  return ptyDeadline(
     (async () => {
       const response = await fetch(controlUrl + stage, {
         signal: AbortSignal.any([abort.signal, AbortSignal.timeout(12000)]),
       });
       assert.ok(response.ok, `${stage}: ${await response.clone().text()}`);
-      assert.equal(((await response.json()) as { checked: boolean }).checked, true);
+      const result = (await response.json()) as { checked: boolean; cardIds?: string[] };
+      assert.equal(result.checked, true);
+      return result;
     })(),
     12000,
     `owned_question_control_deadline:${stage}`,
@@ -100,12 +125,17 @@ const check = async (stage: string) => {
 const waitExit = async () => {
   const end = Date.now() + 6000;
   while (!owned.ended && Date.now() < end) await Bun.sleep(50);
-  const [code] = await ptyDeadline(
-    Promise.all([owned.host.exited, owned.eof]),
-    3000,
-    'owned_question_exit_unconfirmed',
-  );
-  return code;
+  try {
+    const [code] = await ptyDeadline(
+      Promise.all([owned.host.exited, owned.eof]),
+      3000,
+      'owned_question_exit_unconfirmed',
+    );
+    return code;
+  } catch (error) {
+    note('exit-deadline', exitObservations());
+    throw error;
+  }
 };
 try {
   // A new physical Workspace must be admitted through the real first-run gate.
@@ -129,96 +159,63 @@ try {
   await key('Ask the production default question');
   await wait('New Run > Ask the production default question');
   await key('\r');
-  await wait('Choose original route', { material: true });
-  await wait('First original route', { material: true });
-  await wait('Second original route', { material: true });
-  await wait('First original route (recommended)', { material: true });
-  assert.equal(material().includes('q1-o1') || material().includes('q1-o2'), false);
-  await wait('Question 1/3', { material: true, ready: true });
-  await wait('1 / 3', { ready: true });
-  await check('initial');
+  await wait('ask_user [', { material: true });
+  const { cardIds } = await check('initial');
+  assert.equal(cardIds?.length, 3);
+  const openQuestion = async (remaining: number, id: string) => {
+    for (let attempt = 0; ; attempt++) {
+      await key('\x02');
+      await wait('Pending cards ·');
+      if (current().includes(`Pending cards · ${remaining}`) || attempt >= 19) break;
+      await key('\x1b');
+      await Bun.sleep(150);
+    }
+    await wait(`Pending cards · ${remaining}`);
+    const selected = () =>
+      current()
+        .split('› question')
+        .at(-1)
+        ?.match(/information-[a-z0-9]+/)?.[0] === id;
+    for (let i = 0; i < remaining && !selected(); i++) {
+      await key('\x1b[B');
+      await Bun.sleep(150);
+      await owned.projection();
+    }
+    assert.equal(selected(), true, `wrong pending question: ${current()}`);
+    await key('\r');
+  };
+  await openQuestion(3, cardIds![0]!);
+  await wait('Choose original route');
+  await wait('First original route (recommended)');
   await key('\r', true);
-  await wait('1 / 3', { ready: true });
   await wait('No selection (Enter has no answer)', { ready: true });
   await check('blank');
   await key('\x1b[B');
   await wait('❯ 1. First original route (recommended)', { ready: true });
-  await key('\r');
-  await wait('Write original detail', { material: true });
-  await wait('Question 2/3', { material: true, ready: true });
-  await wait('2 / 3', { ready: true });
-  await check('route');
-  await key('\x1b[B');
-  await wait('❯ 1. Brief detail', { ready: true });
-  await key('\x1b[B');
-  await key('\x1b[B');
-  await key('\x1b[B');
-  await wait('❯ Answer >', { ready: true });
-  await key(`\x1b[200~${detail}\x1b[201~`);
-  const pasted = `[Pasted ${Array.from(detail).length} characters]`;
-  await wait(pasted);
-  await check('text');
-  // An ordinary question has no review artifact. Ctrl+A must leave this
-  // original pasted answer intact, without issuing an attachment read.
-  await key('\x01', true);
-  await wait(pasted, { ready: true });
-  await check('text-ctrl-a');
-  await key('\x1b[A');
-  await wait('❯ 3. Summary', { ready: true });
-  await check('custom-navigation');
-  await key('\x1b[B');
-  await wait('❯ Answer >', { ready: true });
-  await wait(pasted);
-  await key('\x1b[B');
-  await wait('❯ 1. Brief detail', { ready: true });
-  await check('custom-navigation');
-  await key('\t');
-  await wait('❯ Answer >', { ready: true });
-  await wait(pasted);
-  await check('custom-navigation');
-  await key('\r');
-  await wait('Choose final delivery', { material: true });
-  await wait('Question 3/3', { material: true, ready: true });
-  await wait('3 / 3', { ready: true });
-  assert.equal(owned.text().includes('attachment_missing'), false);
-  assert.equal(current().includes('Error:'), false);
-  await check('text');
-  await key('\x1b');
-  await wait('Write original detail', { material: true });
-  await wait('Question 2/3', { material: true, ready: true });
-  await wait('2 / 3', { ready: true });
-  await wait(pasted);
-  await check('back');
-  await key('\x1b');
-  await wait('Choose original route', { material: true });
-  await wait('Question 1/3', { material: true, ready: true });
-  await wait('1 / 3', { ready: true });
   await key('\x1b[B');
   await wait('❯ 2. Second original route', { ready: true });
   await key('\r');
-  await wait('Write original detail', { material: true });
-  await wait('Question 2/3', { material: true, ready: true });
-  await wait('2 / 3', { ready: true });
-  await wait(pasted);
-  await check('retained');
+  await check('route');
+
+  await openQuestion(2, cardIds![1]!);
+  await wait('Write original detail');
+  await key('\t');
+  await key(`\x1b[200~${detail}\x1b[201~`);
+  await check('text');
+  await key('\x01', true);
+  await check('text-ctrl-a');
   await key('\r');
-  await wait('Choose final delivery', { material: true });
-  await wait('Question 3/3', { material: true, ready: true });
-  await wait('3 / 3', { ready: true });
-  await key('\x1b[B');
-  await wait('❯ 1. Original delivery option', { ready: true });
-  await key('\x1b[B');
-  await key('\x1b[B');
-  await key('\x1b[B');
-  await wait('❯ Answer >', { ready: true });
-  await key(custom);
-  await wait('q3-o1');
-  await check('custom');
-  await key('\r');
+  await check('detail');
+
+  await openQuestion(1, cardIds![2]!);
+  await wait('Choose final delivery');
+  await wait('Alt+A:');
+  await key('\x1ba');
   await check('finish');
   await wait('OWNED_QUESTION_COMPLETE', { material: true });
   await wait('New Run >');
   assert.equal(owned.text().includes('attachment_missing'), false);
+  ctrlQAt = Date.now();
   await key('\x11');
   exitCode = await waitExit();
   assert.equal(exitCode, 0);
@@ -232,6 +229,8 @@ try {
 } finally {
   try {
     if (!owned.ended) {
+      fallbackAt = Date.now();
+      note('exit-fallback', exitObservations());
       if (process.platform === 'win32') {
         await terminateTuiTree(owned, { exitTimeoutMs: 3000 });
       } else {
@@ -261,6 +260,7 @@ try {
           normalCtrlQ,
           pid: owned.host.pid,
           exitCode: exitCode ?? owned.host.exitCode,
+          ...exitObservations(),
         },
       ],
     ] as const) {

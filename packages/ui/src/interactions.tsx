@@ -27,6 +27,7 @@ type InteractionCardProps = {
   interaction: Interaction;
   submission?: InteractionSubmission;
   pendingQuestion?: 'submit' | 'alternative';
+  immediateQuestionChoice?: boolean;
   onAnswer?: AnswerHandler;
   onReadAttachment?: AttachmentReader;
   initialQuestionDraft?: QuestionAnswerDraft;
@@ -58,6 +59,7 @@ function PlainInteractionCard({
   interaction,
   submission,
   pendingQuestion,
+  immediateQuestionChoice,
   onAnswer,
   initialQuestionDraft,
   onQuestionDraftChange,
@@ -211,6 +213,7 @@ function PlainInteractionCard({
                 : undefined)
             }
             form={form}
+            immediateChoice={immediateQuestionChoice}
             initialDraft={initialQuestionDraft}
             onDraftChange={onQuestionDraftChange}
           />
@@ -263,6 +266,7 @@ function InteractionMaterials({ interaction }: { interaction: Interaction }) {
 function QuestionAnswerForm({
   pending,
   form,
+  immediateChoice,
   interaction,
   disabled,
   onAnswer,
@@ -274,6 +278,7 @@ function QuestionAnswerForm({
   onAnswer: (interaction: Interaction, answer: InteractionAnswer) => void | Promise<void>;
   pending?: InteractionCardProps['pendingQuestion'];
   form?: QuestionForm;
+  immediateChoice?: boolean;
   initialDraft?: QuestionAnswerDraft;
   onDraftChange?: (draft: QuestionAnswerDraft) => void;
 }) {
@@ -298,6 +303,7 @@ function QuestionAnswerForm({
       <Questionnaire
         pending={pending}
         form={form}
+        immediateChoice={immediateChoice}
         initialDraft={initialDraft}
         onDraftChange={onDraftChange}
         disabled={disabled}

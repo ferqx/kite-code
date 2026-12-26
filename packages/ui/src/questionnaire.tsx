@@ -88,6 +88,7 @@ function ChoiceInformation({ title, description }: { title: string; description:
 
 export function Questionnaire({
   form,
+  immediateChoice,
   initialDraft,
   onDraftChange,
   disabled,
@@ -95,6 +96,7 @@ export function Questionnaire({
   pending,
 }: {
   form: QuestionForm;
+  immediateChoice?: boolean;
   initialDraft?: QuestionAnswerDraft;
   onDraftChange?: (draft: QuestionAnswerDraft) => void;
   disabled: boolean;
@@ -177,6 +179,7 @@ export function Questionnaire({
     ? title.replace(/\s*[（(]\s*可?多选\s*[）)]\s*[：:。.]?\s*$/u, '') || title
     : title;
   const hasChoices = field.choices.length > 0;
+  const choiceCommits = immediateChoice && !multiStep && hasChoices && !field.multiple;
   const formTitle = field.title && form.title !== field.title ? form.title : undefined;
   const textLabel = hasChoices ? localize('customInput') : localize('freeResponse');
   const customSelected = input.selected === field.choices.length;
@@ -201,6 +204,26 @@ export function Questionnaire({
       }
     />
   );
+  function choose(selected: number) {
+    if (choiceCommits && (disabled || action || busy.current)) return;
+    const answer = current.current.fields[current.current.step]!;
+    edit(
+      field.multiple
+        ? {
+            ...answer,
+            selected: field.textWithChoices ? answer.selected : undefined,
+            selectedChoices: toggleQuestionChoice(answer.selectedChoices, selected),
+          }
+        : { ...answer, selected },
+    );
+    if (choiceCommits) {
+      const value = questionValues(form, fieldsForAnswer(current.current));
+      if (value) {
+        setAlternative(false);
+        void send(value.value as Json);
+      }
+    }
+  }
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (disabled || pending || busy.current || current.current.step !== form.fields.length - 1)
@@ -308,18 +331,8 @@ export function Questionnaire({
                 selectedChoices={
                   customSelected && !field.textWithChoices ? undefined : input.selectedChoices
                 }
-                onSelect={(selected) => {
-                  const answer = current.current.fields[current.current.step]!;
-                  edit(
-                    field.multiple
-                      ? {
-                          ...answer,
-                          selected: field.textWithChoices ? answer.selected : undefined,
-                          selectedChoices: toggleQuestionChoice(answer.selectedChoices, selected),
-                        }
-                      : { ...answer, selected },
-                  );
-                }}
+                onSelect={choose}
+                onReselect={choiceCommits ? choose : undefined}
               />
             )}
           </fieldset>
@@ -415,7 +428,7 @@ export function Questionnaire({
               <HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true" />
               <span className="sr-only">{localize('next')}</span>
             </Button>
-          ) : (
+          ) : !choiceCommits || customSelected ? (
             <Button
               key="submit-questionnaire"
               title={localize('submitAnswer')}
@@ -426,7 +439,7 @@ export function Questionnaire({
               <ButtonSpinner active={loading && action === 'submit'} />
               <span className="button-label">{localize('submitAnswer')}</span>
             </Button>
-          )}
+          ) : null}
         </div>
       </footer>
       {error && (

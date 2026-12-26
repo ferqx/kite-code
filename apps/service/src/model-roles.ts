@@ -9,7 +9,7 @@ import type { Json } from '@kite-ai/agent/extensions';
 import type { RunRecord } from '@kite-ai/agent/storage';
 import type { ReasoningEffort } from '@kite-ai/ai';
 
-export type ModelRolePurpose = 'sessionTitle';
+export type ModelRolePurpose = 'sessionTitle' | 'autoApproval';
 
 function object(value: Json | undefined): JsonObject | undefined {
   return value && typeof value === 'object' && !Array.isArray(value)

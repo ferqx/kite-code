@@ -84,11 +84,14 @@ export async function includeResult(
   return result;
 }
 
-export function answerInteraction(
+export async function answerInteraction(
   this: AgentRuntime,
   input: Parameters<Store['answerInteraction']>[0],
 ) {
-  return this.options.store.answerInteraction(input);
+  const receipt = await this.options.store.answerInteraction(input);
+  const detail = receipt.receipt as { deliveryCommandId?: string };
+  if (detail?.deliveryCommandId) this.schedule(input.presentationSessionId);
+  return receipt;
 }
 
 export function getWorkspace(this: AgentRuntime, id: string) {

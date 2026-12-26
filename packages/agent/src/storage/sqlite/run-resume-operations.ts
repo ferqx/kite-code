@@ -15,6 +15,7 @@ import {
   type RunResumeLease,
   type RunResumeState,
 } from '../types';
+import { isSettledAsyncQuestion } from './async-questions';
 import { transferAuthorizationCheckOwnership } from './authorization-check';
 import { verifyFirstActivation } from './child-first-activation';
 import { assertConfigurationReads } from './child-operations';
@@ -320,10 +321,10 @@ function originalScope(
         input.sessionId,
       );
       if (
-        e?.state !== 'planned' ||
+        (e?.state !== 'planned' && !isSettledAsyncQuestion(db, i, e)) ||
         i.origin_store_id !== input.expectedStoreId ||
         i.subject_id !== input.subjectId ||
-        i.attempt !== e.attempt
+        i.attempt !== e?.attempt
       )
         throw new AgentError('run_resume_checkpoint_unavailable');
       if (i.accepted_decision_revision === null) base.interactions.push(interactionRecord(i));

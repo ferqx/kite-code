@@ -7,6 +7,7 @@ function indexConversation(messages: readonly Message[]) {
   const allToolIds = new Set<string>();
   const askToolIds = new Set<string>();
   const timingByTurn = new Map<string, Message>();
+  const toolsByTurn = new Map<string, Message[]>();
   const terminalByTurn = new Map<string, Message>();
   const subagents: Message[] = [];
   const children = new Map<string, Message[]>();
@@ -21,6 +22,11 @@ function indexConversation(messages: readonly Message[]) {
       terminalByTurn.set(message.turnId, message);
     if (message.role === 'subagent') subagents.push(message);
     if (message.role !== 'tool') continue;
+    if (message.turnId && !message.presentationOwner && message.presentation !== 'hidden') {
+      const tools = toolsByTurn.get(message.turnId) ?? [];
+      tools.push(message);
+      toolsByTurn.set(message.turnId, tools);
+    }
     const id = message.id.slice(5);
     allToolIds.add(id);
     if (isVisibleTool(message)) visibleToolIds.add(id);
@@ -47,6 +53,7 @@ function indexConversation(messages: readonly Message[]) {
     visibleToolIds,
     askToolIds,
     timingByTurn,
+    toolsByTurn,
     terminalByTurn,
     children,
     childTools,

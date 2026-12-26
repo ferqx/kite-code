@@ -638,6 +638,24 @@ export async function fixture(
     a,
     b,
     configuration: document,
+    writeRetiredReviewer() {
+      // A legacy approval override must not select a second provider.
+      const retired = { model: 'retired:other' };
+      writeFileSync(
+        configPath,
+        JSON.stringify({
+          ...document,
+          providers: {
+            ...document.providers,
+            retired: { type: 'openai-compatible', baseURL: b.baseURL, models: { other: {} } },
+          },
+          agent: {
+            ...document.agent,
+            modelRoles: { fast: { ...retired, purposes: { autoApproval: retired } } },
+          },
+        }),
+      );
+    },
     configPath,
     runtime,
     store,

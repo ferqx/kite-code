@@ -68,6 +68,33 @@ test('anchor restoration follows the visible entry itself and ignores simultaneo
   }
 });
 
+test('a long review remains anchored when the live card becomes its receipt', () => {
+  const dom = new JSDOM(
+    '<main><header data-conversation-entry-key="process"></header><section data-conversation-entry-key="turn"><div data-conversation-focus="review"></div></section></main>',
+  );
+  try {
+    const { document, DOMRect } = dom.window;
+    const viewport = document.querySelector('main')!;
+    const review = document.querySelector('div')!;
+    viewport.scrollTop = 143;
+    viewport.getBoundingClientRect = () => new DOMRect(0, 48, 740, 584);
+    document.querySelector('header')!.getBoundingClientRect = () => new DOMRect(0, 18, 740, 129);
+    review.parentElement!.getBoundingClientRect = () => new DOMRect(0, 158, 740, 1345);
+    review.getBoundingClientRect = () => new DOMRect(0, 158, 740, 1345);
+    const anchor = captureConversationScrollAnchor(viewport)!;
+    const receipt = review.cloneNode() as HTMLElement;
+    const entry = review.parentElement!.cloneNode() as HTMLElement;
+    entry.append(receipt);
+    review.parentElement!.replaceWith(entry);
+    receipt.getBoundingClientRect = entry.getBoundingClientRect = () =>
+      new DOMRect(0, 265 - viewport.scrollTop, 740, 1345);
+    expect(restoreConversationScrollAnchor(viewport, anchor)).toBe('visible');
+    expect(receipt.getBoundingClientRect().top).toBe(158);
+  } finally {
+    dom.window.close();
+  }
+});
+
 test('a reader in the process above a reply stays there as reasoning and later text arrive', () => {
   const dom = new JSDOM(
     '<main><div data-conversation-entry-key="turn"><article class="message assistant" data-message-id="reply"></article></div></main>',

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { canonicalJson } from '../../json';
 import type { Store } from '../port';
 import { AgentError, type Json, type RecoveryReport } from '../types';
+import { closeOutstandingAsyncQuestions } from './async-questions';
 import { recordStoppedTools } from './cancel-operations';
 import { uncertainFileEditBatches } from './file-edit-batch-recovery';
 import type { SqliteOperations } from './operations';
@@ -220,6 +221,12 @@ export function recoverSession(db: SqliteOperations, input: Input): RecoveryRepo
         Date.now(),
         'explicit_recovery_interrupt',
         run.id,
+      );
+      closeOutstandingAsyncQuestions(
+        db,
+        input.expectedStoreId,
+        String(run.session_id),
+        String(run.id),
       );
       db.event(String(run.session_id), String(run.id), 'run.interrupted');
     }

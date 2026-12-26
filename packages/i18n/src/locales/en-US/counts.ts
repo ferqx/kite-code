@@ -1,5 +1,9 @@
 export default {
   'activity': {
+    'filesReadCount': 'Read {count} files',
+    'filesModifiedCount': 'Modified {count} files',
+    'filesCreatedCount': 'Created {count} files',
+    'commandsRunCount': 'Ran {count} commands',
     'expandPlanProgress': 'Expand plan steps for {title}. {progress}',
     'collapsePlanProgress': 'Collapse plan steps for {title}. {progress}',
     'planHistoryVersion': 'Version {version}',

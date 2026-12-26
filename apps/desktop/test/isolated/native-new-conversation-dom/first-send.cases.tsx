@@ -537,7 +537,7 @@ export function registerFirstSendTests() {
         f.holdSelection();
         const send = await f.publishFirstCreation(true);
         await f.until(() => f.selected() === send.creation.sessionId);
-        expect(f.host.querySelector('.composer-action')?.getAttribute('aria-busy')).toBeNull();
+        expect(f.host.querySelector('.composer-action')?.getAttribute('aria-busy')).toBe('true');
 
         await f.edit(nextDraft);
         expect(promptValue(f.input())).toBe(nextDraft);
@@ -627,7 +627,7 @@ export function registerFirstSendTests() {
       }
     });
 
-  test('a first Session row with its applied input ends sending before the response', async () => {
+  test('an applied first input settles the message while the preparation action stays busy', async () => {
     const f = fixture(true, true, 'accept_edits', { provisionalFirst: true });
     const action = () => f.host.querySelector<HTMLButtonElement>('.composer-action')!;
     try {
@@ -647,7 +647,7 @@ export function registerFirstSendTests() {
       await f.edit('下一条草稿');
 
       await f.publishFirstCreation(false, true);
-      expect(action().hasAttribute('aria-busy')).toBe(false);
+      expect(action().getAttribute('aria-busy')).toBe('true');
       expect(action().disabled).toBe(true);
       expect(f.host.querySelector('.conversation-turn-notice')?.textContent).toBe('正在准备回复…');
       expect(f.host.querySelector('.message.user')).toBe(original);
@@ -690,7 +690,10 @@ export function registerFirstSendTests() {
       await f.chooseModel();
       await f.click('发送首条消息');
       expectNoRightPanels();
-      expect(f.host.querySelector('.session-row[aria-current="page"]')).toBeNull();
+      expect(f.host.querySelector('.session-row[aria-current="page"]:disabled')?.textContent).toBe(
+        '首发时隐藏右栏',
+      );
+      expect(f.host.querySelector('.breadcrumb strong')?.textContent).toBe('首发时隐藏右栏');
       expect(f.host.querySelector('.conversation-turn-notice')?.textContent).toBe('正在准备回复…');
 
       const send = await f.publishFirstCreation(false, false, '');
@@ -745,16 +748,28 @@ export function registerFirstSendTests() {
         await f.chooseModel();
         expect(f.host.querySelector('.session-header') === null).toBe(true);
         await f.click('发送首条消息');
-        expect(f.host.querySelector('.session-row[aria-current="page"]')).toBeNull();
+        const row = f.host.querySelector<HTMLButtonElement>('.session-row[aria-current="page"]')!;
+        const header = f.host.querySelector('.session-header .breadcrumb strong')!;
+        expect(row.disabled).toBe(true);
+        expect(row.getAttribute('aria-label')).toBe(initialTitle);
+        expect(header.textContent).toBe(initialTitle);
+        expect(header.closest('button')?.disabled).toBe(true);
+        expect(row.getAttribute('aria-keyshortcuts')).toBeNull();
+        await act(async () => {
+          row.click();
+          header.closest('button')?.click();
+        });
+        expect(f.host.querySelectorAll('[role="menu"]')).toHaveLength(0);
+        expect(f.selected()).toBe('a');
         const later = Date.now() + 60_000;
         await f.publishTime('a', later, 'original');
-        expect(f.host.querySelector('.session-row')?.getAttribute('aria-label')).toBe('Original A');
+        expect(f.host.querySelector('.session-row[aria-current="page"]') === row).toBe(true);
         const editor = f.input()!;
         editor.focus();
         const send = await f.publishFirstCreation(false, false, '');
-        const row = f.host.querySelector<HTMLButtonElement>('.session-row[aria-current="page"]')!;
-        const header = f.host.querySelector('.session-header .breadcrumb strong')!;
-        expect(f.host.querySelector('.session-row')).toBe(row);
+        expect(f.host.querySelector('.session-header .breadcrumb strong') === header).toBe(true);
+        expect(header.closest('button')?.disabled).toBe(false);
+        expect(f.host.querySelector('.session-row') === row).toBe(true);
         expect(row.getAttribute('aria-label')).toBe(initialTitle);
         expect(header.textContent).toBe(initialTitle);
         expect(row.disabled).toBe(false);
@@ -829,7 +844,7 @@ export function registerFirstSendTests() {
       await f.edit('first input left before its creation observation');
       await f.chooseModel();
       await f.click('发送首条消息');
-      expect(f.host.querySelector('.session-row[aria-current="page"]')).toBeNull();
+      expect(f.host.querySelectorAll('.session-row[aria-current="page"]:disabled')).toHaveLength(1);
       await f.click('Other B');
       const row = f.host.querySelector('.session-row[aria-current="page"]');
       expect(row?.getAttribute('aria-label')).toBe('Other B');
@@ -1024,6 +1039,150 @@ export function registerFirstSendTests() {
           await f.close();
         }
       });
+
+  test('a published first input waits for a Run target and releases the next draft on rejection', async () => {
+    const f = fixture(true, true, 'accept_edits', { deferFirstRun: true });
+    const bridge = f.dom.window.kiteNative! as NativeBridge;
+    const request = bridge.request;
+    bridge.request = async (input) => {
+      const result = await request(input);
+      if (input.method !== 'conversation.send' || !result || !('stage' in result)) return result;
+      return {
+        ...result,
+        input: { intent: input.intent, sessionId: input.creation.sessionId, phase: 'accepted' },
+      } as NativeConversationResult;
+    };
+    const action = () => f.host.querySelector<HTMLButtonElement>('.composer-action')!;
+    try {
+      await act(async () => f.root.render(<NativeDesktop />));
+      await f.click('在 Workspace 中新建对话');
+      await f.edit('original first input');
+      await f.chooseModel();
+      await f.click('发送首条消息');
+      await f.edit('retain this draft');
+      const first = await f.resolve('accepted');
+      await f.until(() => !!f.input('当前会话私有草稿'));
+      expect(action().disabled).toBe(true);
+      expect(action().getAttribute('aria-busy')).toBe('true');
+      await act(async () =>
+        f.host.querySelector<HTMLFormElement>('form.composer')!.requestSubmit(),
+      );
+      await f.observeFirstRejection(first);
+      await f.until(() => !action().disabled);
+      expect(action().hasAttribute('aria-busy')).toBe(false);
+      expect(promptValue(f.input('当前会话私有草稿'))).toBe('retain this draft');
+      expect(f.calls.filter((call) => call.method === 'conversation.send')).toHaveLength(1);
+      expect(f.calls.filter((call) => call.method === 'submit')).toHaveLength(0);
+    } finally {
+      await f.close();
+    }
+  });
+
+  test('an applied lookup cannot reopen first send before selection adopts the edited draft', async () => {
+    const f = fixture(true, true, 'accept_edits', { provisionalFirst: true });
+    const bridge = f.dom.window.kiteNative! as NativeBridge;
+    const request = bridge.request;
+    let release: (() => void) | undefined;
+    bridge.request = async (input) => {
+      if (input.method !== 'conversation.lookup') return request(input);
+      const send = f.calls.find((call) => call.method === 'conversation.send')!;
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return {
+        kind: 'conversation',
+        commandId: input.commandId,
+        phase: 'accepted',
+        stage: 'input',
+        creation: {
+          input: { ...send.creation, firstInputCommandId: input.commandId },
+          phase: 'created',
+        },
+        input: {
+          intent: send.intent,
+          sessionId: send.creation.sessionId,
+          phase: 'applied',
+          command: {
+            id: input.commandId,
+            kind: send.intent.kind,
+            originStoreId: send.intent.expectedStoreId,
+            sessionId: send.creation.sessionId,
+            status: 'applied',
+            cancelRequestedAt: null,
+            receipt: null,
+          },
+        },
+      } satisfies NativeConversationResult;
+    };
+    try {
+      await act(async () => f.root.render(<NativeDesktop />));
+      await f.click('在 Workspace 中新建对话');
+      await f.edit('original first send');
+      await f.chooseModel();
+      await f.click('发送首条消息');
+      const first = await f.resolve('accepted', true, undefined, false);
+      await f.until(() => !!release);
+      await f.edit('second draft');
+      const editor = f.input()!;
+      f.holdSelection();
+      await f.publishFirstCreation(true, true, '');
+      await act(async () => release?.());
+      await f.until(() => f.selected() === first.creation.sessionId);
+      const submit = f.host.querySelector<HTMLButtonElement>('.composer-action')!;
+      expect(submit.disabled).toBe(true);
+      expect(submit.getAttribute('aria-busy')).toBe('true');
+      await act(async () => {
+        submit.click();
+        editor.dispatchEvent(
+          new f.dom.window.KeyboardEvent('keydown', {
+            key: 'Enter',
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+        editor.closest('form')!.requestSubmit();
+      });
+      expect(promptValue(editor)).toBe('second draft');
+      await f.releaseSelection();
+      await f.until(() => !!f.input('当前会话私有草稿'));
+      expect(f.input('当前会话私有草稿') === editor).toBe(true);
+      expect(promptValue(editor)).toBe('second draft');
+      expect(f.drafts.get(first.creation.sessionId)).toBe('second draft');
+      const action = () => f.host.querySelector<HTMLButtonElement>('.composer-action')!;
+      expect(action().disabled).toBe(true);
+      expect(action().getAttribute('aria-busy')).toBe('true');
+      await act(async () => editor.closest('form')!.requestSubmit());
+      await f.publishTime(first.creation.sessionId, Date.now(), 'first-running', true);
+      expect(action().classList.contains('stop-action')).toBe(false);
+      await f.publishMessages(
+        [],
+        [
+          {
+            id: 'first-running',
+            sessionId: first.creation.sessionId,
+            originCommandId: first.intent.commandId,
+            originStoreId: first.intent.expectedStoreId,
+            status: 'running',
+            isActive: true,
+            configuration: chatRunConfiguration(),
+            createdAt: Date.now(),
+            finishedAt: null,
+            reason: null,
+          },
+        ],
+      );
+      await f.until(() => !action().disabled);
+      expect(action().getAttribute('aria-label')).toBe('排队后续输入');
+      expect(action().getAttribute('aria-busy')).toBeNull();
+      expect(promptValue(editor)).toBe('second draft');
+      expect(f.calls.filter((call) => call.method === 'conversation.send')).toHaveLength(1);
+      expect(f.calls.filter((call) => call.method === 'submit')).toHaveLength(0);
+    } finally {
+      release?.();
+      await f.releaseSelection();
+      await f.close();
+    }
+  });
 
   test('a first receipt lookup joins its pending selection without a new activation or losing later draft edits', async () => {
     const f = fixture(true);

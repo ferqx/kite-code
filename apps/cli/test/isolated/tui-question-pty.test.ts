@@ -14,7 +14,9 @@ import { join, resolve } from 'node:path';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { createClient, type Interaction } from '@kite-ai/client';
 import { sessionTitleInstructions } from '../../../../packages/agent/src/business/session-title/title';
+import { askUserReply } from '../../../../tests/fixtures/ask-user-reply';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { routeId } from '../../../service/src/user-configuration';
 import type { CLIServiceArtifact } from '../../host';
 import { verifyTerminalBundle } from '../../host/terminal-artifact';
 
@@ -33,7 +35,7 @@ async function until<T>(label: string, read: () => Promise<T | undefined>): Prom
 }
 type Wire = { method: string; path: string; body?: Record<string, unknown> };
 
-test('actual 80x24 default ask_user wizard preserves labeled original IDs, edited Unicode text across Ctrl+A and Custom answer; only final Answer completes original Tool and Run', async () => {
+test('actual 80x24 ask_user answers and skips independent original cards during one active Run', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-tui-question-')));
   const evidence = join(tmpdir(), `kite-tui-question-evidence-${randomUUID()}`);
   privateDirectory(evidence);
@@ -65,6 +67,7 @@ test('actual 80x24 default ask_user wizard preserves labeled original IDs, edite
   const controlWork = new Set<Promise<Response>>();
   const facts: unknown[] = [];
   let original: Interaction | undefined,
+    groupedCards: Interaction[] = [],
     storeId = '',
     sessionId = '';
   let success = false,
@@ -153,9 +156,14 @@ test('actual 80x24 default ask_user wizard preserves labeled original IDs, edite
       JSON.stringify({ root, workspace, dataRoot: profile.dataRoot, artifact }),
       { mode: 0o600 },
     );
-    privateDirectory(join(profile.profilePath, 'ui'));
-    writeFileSync(join(profile.profilePath, 'ui/preferences.jsonc'), '{"language":"en-US"}', {
+    privateDirectory(join(root, '.kite-code'));
+    privateDirectory(profile.profilePath);
+    writeFileSync(join(root, '.kite-code/kite-code.jsonc'), '{"ui":{"language":"en-US"}}', {
       mode: 0o600,
+    });
+    let releasePostedModel!: () => void;
+    const postedModel = new Promise<void>((resolve) => {
+      releasePostedModel = resolve;
     });
     provider = Bun.serve({
       hostname: '127.0.0.1',
@@ -181,11 +189,17 @@ test('actual 80x24 default ask_user wizard preserves labeled original IDs, edite
           );
         }
         modelRequests.push(body);
-        const answered = body.messages.some((message) => message.role === 'tool');
+        const posted = body.messages.some((message) => message.role === 'tool');
+        const answered = body.messages.some(
+          (message) => message.role === 'user' && askUserReply(message.content),
+        );
+        // Keep the original model step active while the operator edits a durable
+        // async question. The final stage releases it only after the answer POST.
+        if (posted && !answered) await postedModel;
         return new Response(
           chunk(
-            answered
-              ? { content: 'OWNED_QUESTION_COMPLETE' }
+            posted
+              ? { content: answered ? 'OWNED_QUESTION_COMPLETE' : 'Waiting for the answers' }
               : {
                   tool_calls: [
                     {
@@ -248,7 +262,7 @@ test('actual 80x24 default ask_user wizard preserves labeled original IDs, edite
                 },
             null,
           ) +
-            chunk({}, answered ? 'stop' : 'tool_calls') +
+            chunk({}, posted ? 'stop' : 'tool_calls') +
             'data: [DONE]\n\n',
           { headers: { 'content-type': 'text/event-stream' } },
         );
@@ -257,15 +271,14 @@ test('actual 80x24 default ask_user wizard preserves labeled original IDs, edite
     writeFileSync(
       join(profile.profilePath, 'config.jsonc'),
       JSON.stringify({
-        modelId: 'local',
-        models: [
-          {
-            id: 'local',
-            provider: 'compatible',
-            model: 'local',
+        agent: { model: 'fixture:local' },
+        providers: {
+          fixture: {
+            type: 'openai-compatible',
             baseURL: `${provider.url.href}v1`,
+            models: { local: {} },
           },
-        ],
+        },
       }),
       { mode: 0o600 },
     );
@@ -301,27 +314,47 @@ test('actual 80x24 default ask_user wizard preserves labeled original IDs, edite
         wire().find((row) => row.body?.kind === 'run.start'),
       );
       sessionId = decodeURIComponent(post.path.split('/')[3]!);
-      return until('question', async () =>
-        (await client.listInteractions(sessionId, { storeId, state: 'pending' })).interactions.find(
-          (card) => card.kind === 'question',
-        ),
-      );
+      return until('three original questions', async () => {
+        const cards = (
+          await client.listInteractions(sessionId, { storeId, state: 'pending' })
+        ).interactions.filter((card) => card.kind === 'question');
+        return cards.length === 3 ? cards : undefined;
+      });
     }
     async function controlRequest(request: Request): Promise<Response> {
       try {
         const stage = new URL(request.url).pathname.slice(1);
         if (
-          stage === 'initial' ||
-          stage === 'blank' ||
-          stage === 'route' ||
-          stage === 'back' ||
-          stage === 'text' ||
-          stage === 'text-ctrl-a' ||
-          stage === 'custom-navigation' ||
-          stage === 'retained' ||
-          stage === 'custom'
+          [
+            'initial',
+            'blank',
+            'route',
+            'text',
+            'text-ctrl-a',
+            'custom-navigation',
+            'detail',
+          ].includes(stage)
         ) {
-          original ??= await pending();
+          if (!groupedCards.length) {
+            const cards = await pending();
+            await until('pending tool result reached provider', async () =>
+              modelRequests.length === 2 ? true : undefined,
+            );
+            const posted = modelRequests[1]!.messages.find((item) => item.role === 'tool')!;
+            const result = JSON.parse(posted.content) as {
+              status: string;
+              questions: { questionId: string; interactionId: string }[];
+            };
+            expect(result.status).toBe('pending');
+            expect(result.questions.map((item) => item.questionId)).toEqual(['q1', 'q2', 'q3']);
+            expect(new Set(result.questions.map((item) => item.interactionId)).size).toBe(3);
+            groupedCards = result.questions.map(({ interactionId }) => {
+              const card = cards.find(({ id }) => id === interactionId);
+              expect(card).toBeDefined();
+              return card!;
+            });
+            original = groupedCards[0]!;
+          }
           if (stage === 'initial') {
             const client = await connected();
             const view = await client.getView(sessionId);
@@ -367,64 +400,101 @@ test('actual 80x24 default ask_user wizard preserves labeled original IDs, edite
           const offered = modelRequests[0]!.tools!.find(
             (tool) => tool.function.name === 'ask_user',
           )!.function;
-          expect(offered.description).toContain('one to three');
+          expect(offered.description).toContain('Submit 1–3 focused questions');
           expect(offered.parameters.required).toEqual(['questions']);
-          expect(answers()).toHaveLength(0);
+          const answered = ['initial', 'blank'].includes(stage) ? 0 : stage === 'detail' ? 2 : 1;
+          const client = await connected();
+          await until('exact settlement count', async () => {
+            const rows = await Promise.all(
+              groupedCards.map((card) => client.getInteraction(sessionId, card.id, { storeId })),
+            );
+            return rows.filter((row) => row.state === 'answered').length === answered
+              ? rows
+              : undefined;
+          });
+          expect(answers()).toHaveLength(answered);
           expect(
             wire().filter((row) => row.method === 'GET' && row.path.includes('/artifacts/')),
           ).toHaveLength(0);
-          const actual = await (await connected()).getInteraction(sessionId, original.id, {
-            storeId,
-          });
-          expect(actual.state).toBe('pending');
-          expect(actual.revision).toBe(original.revision);
-          expect(actual.executionId).toBe(original.executionId);
-          expect(actual.runId).toBe(original.runId);
-          expect(actual.definitionId).toBe('ask_user');
-          expect(actual.definitionVersion).toBe('1');
-          expect(actual.originStoreId).toBe(storeId);
-          expect((await (await connected()).getRun(original.runId!)).status).toBe(
-            'waiting_interaction',
-          );
-          expect(modelRequests).toHaveLength(1);
-          facts.push({
-            stage,
-            interactionId: original.id,
-            revision: original.revision,
-            runId: original.runId,
-            executionId: original.executionId,
-            answerPosts: 0,
-          });
-          return Response.json({ checked: true });
+          for (const [index, card] of groupedCards.entries()) {
+            const actual = await client.getInteraction(sessionId, card.id, { storeId });
+            expect(actual).toMatchObject({
+              state: index < answered ? 'answered' : 'pending',
+              executionId: original!.executionId,
+              runId: original!.runId,
+              definitionId: 'ask_user',
+              definitionVersion: '1',
+              originStoreId: storeId,
+            });
+            if (index >= answered) expect(actual.revision).toBe(card.revision);
+          }
+          expect((await client.getRun(original!.runId!)).status).toBe('running');
+          expect(modelRequests).toHaveLength(2);
+          expect(modelRequests[1]!.messages.some((item) => askUserReply(item.content))).toBe(false);
+          expect((await client.getExecution(original!.executionId!)).status).toBe('succeeded');
+          facts.push({ stage, cardIds: groupedCards.map(({ id }) => id), answerPosts: answered });
+          return Response.json({ checked: true, cardIds: groupedCards.map(({ id }) => id) });
         }
         if (stage === 'finish') {
           expect(original).toBeDefined();
+          const client = await connected();
+          const saved = await until('all original question dispositions saved', async () => {
+            const rows = await Promise.all(
+              groupedCards.map((card) => client.getInteraction(sessionId, card.id, { storeId })),
+            );
+            return rows.every((row) => row.state === 'answered') ? rows : undefined;
+          });
+          expect(modelRequests).toHaveLength(2);
+          expect(
+            (
+              await client.listInteractions(sessionId, { storeId, state: 'pending' })
+            ).interactions.filter((row) => groupedCards.some(({ id }) => id === row.id)),
+          ).toEqual([]);
+          releasePostedModel();
           const run = await until('completed', async () => {
-            const row = await (await connected()).getRun(original!.runId!);
+            const row = await client.getRun(original!.runId!);
             return row.status === 'completed' ? row : undefined;
           });
           expect(run.isActive).toBe(false);
           const answerPosts = answers();
-          expect(answerPosts).toHaveLength(1);
-          const post = answerPosts[0]!;
-          expect(post.path).toBe(`/v1/sessions/${sessionId}/interactions/${original!.id}/answer`);
-          expect(post.body!.expectedStoreId).toBe(storeId);
-          expect(post.body!.expectedRevision).toBe(original!.revision);
-          const expected = { q1: 'q1-o2', q2: { text: detail }, q3: { text: custom } };
-          expect(post.body!.answer).toEqual({ kind: 'question', answers: expected });
-          const saved = await (await connected()).getInteraction(sessionId, original!.id, {
-            storeId,
+          expect(answerPosts).toHaveLength(3);
+          const expected = [{ q1: 'q1-o2' }, { q2: { text: detail } }, null];
+          for (const [index, card] of groupedCards.entries()) {
+            const post = answerPosts[index]!;
+            expect(post.path).toBe(`/v1/sessions/${sessionId}/interactions/${card.id}/answer`);
+            expect(post.body!.expectedStoreId).toBe(storeId);
+            expect(post.body!.expectedRevision).toBe(card.revision);
+            expect(post.body!.answer).toEqual({ kind: 'question', answers: expected[index] });
+            expect(saved[index]).toMatchObject({
+              id: card.id,
+              runId: card.runId,
+              executionId: card.executionId,
+              request: card.request,
+              sessionId: card.sessionId,
+              originStoreId: card.originStoreId,
+            });
+          }
+          const skipPost = answerPosts[2]!.body!;
+          const skipped = saved[2]!;
+          expect(skipped.answer).toEqual({ kind: 'question', answers: null });
+          expect(skipped.acceptedDecisionRevision).toBe(skipped.revision);
+          const skip = await client.getCommand(String(skipPost.commandId));
+          expect(skip.receipt).toMatchObject({
+            interactionId: skipped.id,
+            outcome: 'answer_saved',
           });
-          expect(saved.state).toBe('answered');
-          expect(saved.acceptedDecisionRevision).toBe(saved.revision);
-          expect(Number(saved.acceptedDecisionRevision)).toBe(Number(original!.revision) + 1);
-          expect(saved.runId).toBe(original!.runId);
-          expect(saved.executionId).toBe(original!.executionId);
-          expect(saved.request).toEqual(original!.request);
-          expect(saved.sessionId).toBe(original!.sessionId);
-          expect(saved.originStoreId).toBe(original!.originStoreId);
+          expect(skip.receipt).not.toHaveProperty('deliveryCommandId');
           expect(titleRequests).toHaveLength(1);
-          const titleView = await (await connected()).getView(sessionId);
+          const titleView = await until('session title generation settled', async () => {
+            const view = await (await connected()).getView(sessionId);
+            return view.executions.some(
+              (row) =>
+                row.definitionId === 'builtin.session-title/generate' &&
+                !['planned', 'dispatching', 'running'].includes(row.status),
+            )
+              ? view
+              : undefined;
+          });
           expect(titleView.session.title).toBe('Questions');
           const titleIds = ['builtin.session-title/fallback', 'builtin.session-title/generate'];
           const titleJobs = titleView.executions.filter((row) =>
@@ -455,16 +525,55 @@ test('actual 80x24 default ask_user wizard preserves labeled original IDs, edite
             parentExecutionId: generation.id,
             status: 'succeeded',
           });
-          expect(titleModels[0]).toMatchObject({ definitionId: 'local', definitionVersion: '1' });
+          expect(titleModels[0]).toMatchObject({
+            definitionId: routeId('fixture', 'local'),
+            definitionVersion: '1',
+          });
           expect(titleView.runs).toHaveLength(1);
           expect(titleJobs.every((job) => job.childSessionId === null)).toBe(true);
-          expect(modelRequests).toHaveLength(2);
-          const result = modelRequests[1]!.messages.find((message) => message.role === 'tool');
-          expect(result).toBeDefined();
+          expect(modelRequests).toHaveLength(3);
+          const continuation = modelRequests[2]!.messages;
+          const result = continuation.find((message) => message.role === 'tool');
           expect(JSON.parse(result!.content)).toEqual({
-            answer: `Choose original route: Second original route\nWrite original detail: ${detail}\nChoose final delivery: ${custom}`,
-            answers: { q1: 'Second original route', q2: detail, q3: custom },
+            status: 'pending',
+            questions: groupedCards.map(({ id }, index) => ({
+              questionId: `q${index + 1}`,
+              interactionId: id,
+            })),
           });
+          const delivered = continuation.filter((message) => askUserReply(message.content));
+          expect(delivered).toHaveLength(2);
+          expect(
+            delivered.some((item) => askUserReply(item.content)?.interactionId === skipped.id),
+          ).toBe(false);
+          for (const [index, card] of groupedCards.slice(0, 2).entries()) {
+            const message = delivered.find(
+              (item) => askUserReply(item.content)?.interactionId === card.id,
+            )!;
+            expect(message.role).toBe('user');
+            expect(askUserReply(message.content)).toMatchObject({
+              status: 'answered',
+              questions: [
+                {
+                  questionId: `q${index + 1}`,
+                  question: ['Choose original route', 'Write original detail'][index],
+                  answer: index === 0 ? 'Second original route' : { text: detail },
+                },
+              ],
+            });
+          }
+          const visibleHistory = await client.listMessages(sessionId);
+          const stored = visibleHistory.filter((message) => askUserReply(message.content));
+          expect(stored).toHaveLength(2);
+          expect(stored.map(({ content }) => content).sort()).toEqual(
+            delivered.map(({ content }) => content).sort(),
+          );
+          for (const row of stored)
+            expect(row).toMatchObject({
+              role: 'user',
+              runId: original!.runId,
+              inputKind: 'interaction.answer',
+            });
           expect(wire().filter((row) => row.body?.kind === 'run.start')).toHaveLength(1);
           expect(
             wire().filter((row) => row.method === 'GET' && row.path.includes('/artifacts/')),
@@ -473,7 +582,7 @@ test('actual 80x24 default ask_user wizard preserves labeled original IDs, edite
           const execution = await (await connected()).getExecution(original!.executionId!);
           expect(execution.status).toBe('succeeded');
           expect(execution.definitionId).toBe('ask_user');
-          facts.push({ stage, original, saved, run, answerPost: post, execution });
+          facts.push({ stage, original, saved, run, answerPosts, execution });
           return Response.json({ checked: true });
         }
         throw Error('owned_question_unknown_control');
@@ -517,12 +626,32 @@ test('actual 80x24 default ask_user wizard preserves labeled original IDs, edite
     writeFileSync(join(evidence, 'pty.log'), out + err, { mode: 0o600 });
     expect(code).toBe(0);
     const receipt = JSON.parse(readFileSync(join(evidence, 'pty-exit.json'), 'utf8'));
-    expect(receipt).toMatchObject({ normalComplete: true, normalCtrlQ: true, exitCode: 0 });
+    const { ctrlQAt, hostExit, ptyEOFAt } = receipt;
+    const hostExitAt = hostExit?.at;
+    expect(receipt).toMatchObject({
+      normalComplete: true,
+      normalCtrlQ: true,
+      exitCode: 0,
+      hostExit: { code: 0, at: expect.any(Number) },
+      ptyExit: { code: 0, signal: null, at: expect.any(Number) },
+      ptyEOFAt: expect.any(Number),
+      fallbackAt: null,
+    });
+    const [service] = rows('owned-service.jsonl');
     expect(rows('owned-service.jsonl')).toHaveLength(1);
     expect(rows('service-exit.jsonl')).toEqual([
-      { pid: rows('owned-service.jsonl')[0]!.pid, exitCode: 0, returnedAfterCleanup: true },
+      { pid: service!.pid, exitCode: 0, returnedAfterCleanup: true },
     ]);
-    expect(answers()).toHaveLength(1);
+    const lifecycle = rows('terminal-lifecycle.jsonl');
+    const [serviceReturnedAt, hostReturnedAt] = lifecycle.map(({ at }) => Number(at));
+    expect(lifecycle).toEqual([
+      { phase: 'service-cleanup-returned', pid: service!.pid, at: expect.any(Number) },
+      { phase: 'host-returned', pid: receipt.pid, exitCode: 0, at: expect.any(Number) },
+    ]);
+    expect(serviceReturnedAt).toBeGreaterThanOrEqual(ctrlQAt);
+    expect(hostReturnedAt).toBeLessThanOrEqual(hostExitAt);
+    expect(hostReturnedAt).toBeLessThanOrEqual(ptyEOFAt);
+    expect(answers()).toHaveLength(3);
     success = true;
   } catch (error) {
     failure = error;
@@ -551,6 +680,7 @@ test('actual 80x24 default ask_user wizard preserves labeled original IDs, edite
       'permissions.jsonl',
       'owned-service.jsonl',
       'service-exit.jsonl',
+      'terminal-lifecycle.jsonl',
     ]) {
       if (existsSync(join(root, name)))
         writeFileSync(join(evidence, name), readFileSync(join(root, name)), { mode: 0o600 });

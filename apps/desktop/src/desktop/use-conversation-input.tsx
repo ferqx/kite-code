@@ -15,7 +15,12 @@ import { NativeAgentCreationHistory, nativeAgentCreationBatches } from '../nativ
 import { hasPendingToolApproval } from '../native-approval-priority';
 import type { NativeConversationResult, NativeDirectory, NativeResult } from '../native-bridge';
 import { manualCompressionFailure } from '../native-compression-status';
-import { nativeInputErrorText, nativeTextIntent } from '../native-input';
+import {
+  isNativeAskUserQuestion,
+  nativeAskUserInSelection,
+  nativeInputErrorText,
+  nativeTextIntent,
+} from '../native-input';
 import { nativeInputFileIntent } from '../native-input-file-intent';
 import { useNativeMessageEditor } from '../native-message-editor';
 import { desktopMessages } from '../native-presentation';
@@ -97,6 +102,7 @@ export function useConversationInput(
     latestInputCommands,
     noteDraftStates,
     draftRevision,
+    interactionDrafts,
     resolvedChoice,
     firstSubmission,
     submittedDrafts,
@@ -124,6 +130,8 @@ export function useConversationInput(
     utilityView,
     firstWorktreeCreation,
     firstSendProgress,
+    firstSendRows,
+    ordinaryFirstHandoff,
     newWorkspace,
     messages,
     firstClearedDraft,
@@ -160,6 +168,8 @@ export function useConversationInput(
     activeInputRun,
     executionUnconfirmed,
     sessionUnavailable,
+    sessionLoading,
+    activeExecutionRun,
     composerPermission,
     waitingForAskUser,
     waitingForPlanReview,
@@ -606,7 +616,9 @@ export function useConversationInput(
   const approvalReadIntent = viewIntent.current,
     approvalReadEpoch = readLifecycle.current.epoch;
   const visibleInteractions = selection?.interactions.filter(
-    (card) => !approvalPresentation.hidden(card),
+    (card) =>
+      (!isNativeAskUserQuestion(card) || nativeAskUserInSelection(card, selection)) &&
+      !approvalPresentation.hidden(card),
   );
   const pendingPlanReviews = new Set(
     preparing
@@ -622,7 +634,9 @@ export function useConversationInput(
     const draftKey = questionDraftKey(pendingPlan);
     const previous = lastPlanDocument.current;
     if (previous?.scope === planDocumentScope && previous.draftKey === draftKey) return;
+    const expansion = interactionDrafts.current.get(draftKey)?.planExpansion;
     lastPlanDocument.current = {
+      expanded: expansion?.scope === planDocumentScope ? expansion.expanded : undefined,
       scope: planDocumentScope,
       cardId: pendingPlan.id,
       draftKey,
@@ -630,7 +644,7 @@ export function useConversationInput(
       request: pendingPlan.request,
       interaction: pendingPlan,
     };
-  }, [lastPlanDocument, pendingPlan, planDocumentScope]);
+  }, [interactionDrafts, lastPlanDocument, pendingPlan, planDocumentScope]);
   const footerInteractions = visibleInteractions?.filter((card) => !pendingPlanReviews.has(card));
   const showingToolApproval = hasPendingToolApproval(footerInteractions);
   const hasPendingInteraction = footerInteractions?.some(
@@ -724,6 +738,12 @@ export function useConversationInput(
       active: !!activeInputRun && !executionUnconfirmed,
       stopping: activeInputRun?.status === 'cancelling',
       waitingForAskUser,
+      pendingQuestions: footerInteractions?.filter(
+        (card) =>
+          card.state === 'pending' &&
+          isNativeAskUserQuestion(card) &&
+          !approvalPresentation.presentationPhase(card),
+      ),
       available: canCompose,
       promptHidden: waitingForPlanReview || hasPendingRootInteraction || showingToolApproval,
       sendLabel: currentSendLabel,
@@ -735,6 +755,8 @@ export function useConversationInput(
   }, [
     composerSnapshots,
     composerSource,
+    footerInteractions,
+    approvalPresentation,
     selected,
     state,
     selection,
@@ -766,13 +788,28 @@ export function useConversationInput(
   const retainedComposer =
     selection && composerSnapshots.current.get(imageScope(selection.storeId, selection.session.id));
   const hasPermissionDisplay = retainedComposer?.sourceId === composerSource.current!.id;
+  // Only carry the labels of this exact submission through its initial read.
+  // Selection facts and read gates still own every action.
+  const firstComposer =
+    !utilityView &&
+    !sessionUnavailable &&
+    firstSubmission?.presentation?.sourceId === composerSource.current!.id &&
+    firstOpenPage.current === pageIntent.current &&
+    selection?.storeId === firstSubmission.creation.expectedStoreId &&
+    selection.session.id === firstSubmission.creation.sessionId &&
+    selection.session.workspaceId === firstSubmission.creation.workspaceId &&
+    selected.current === selection.session.id
+      ? firstSubmission
+      : undefined;
   const displayedPermission =
     (!sessionUnavailable
       ? (permissionRequest.pendingMode ?? pendingPermissionChoice?.mode)
       : undefined) ??
     composerPermission ??
-    (!sessionUnavailable && selection?.viewLoading && hasPermissionDisplay
-      ? retainedComposer?.permission
+    (!sessionUnavailable && selection?.viewLoading
+      ? hasPermissionDisplay
+        ? retainedComposer?.permission
+        : firstComposer?.permissionMode
       : undefined);
   const cancelCurrentRunBusinessDisabled =
     pending ||
@@ -895,7 +932,16 @@ export function useConversationInput(
     pendingFirstCreation && pendingFirstCreation.expectedStoreId === directory?.storeId
       ? pendingFirstCreation
       : undefined;
-  const firstSidebarSelection = firstDirectorySession?.id;
+  const pendingFirstRow =
+    firstVisible &&
+    !utilityView &&
+    ordinaryFirstHandoff() &&
+    pendingFirstTitleScope?.sessionId === firstSubmission.creation.sessionId
+      ? firstSendRows.find(
+          (row) => row.order === firstSubmission.firstSendOrder && row.pendingTitle,
+        )
+      : undefined;
+  const firstSidebarSelection = firstDirectorySession?.id ?? pendingFirstRow?.creation.sessionId;
   const firstTitleScope =
     pendingFirstTitleScope ??
     (firstVisible && !firstSubmission.worktree ? firstSubmission.creation : undefined);
@@ -1416,9 +1462,7 @@ export function useConversationInput(
       setObservedInputDelivery(displayedInputCommand);
   }, [displayedInputCommand, observedInputDelivery]);
   const firstInputConfirmed = firstPublished || firstSaved || !!firstRun;
-  // Keep the write and draft ownership until the IPC result. The spinner follows the
-  // same observed input as the transcript and queue, even when that result is still pending.
-  const sendLoading =
+  const inputSending =
     sending &&
     !displayedInputDelivery &&
     !firstSendProgress?.created &&
@@ -1544,6 +1588,24 @@ export function useConversationInput(
     (!firstRun || firstRun.isActive)
       ? firstSubmission.commandId
       : undefined;
+  // The selected view can still be empty between acceptance and the first Run.
+  // In that gap a second draft has no follow-up target and would start a new turn.
+  const awaitingFirstRun =
+    !!pendingFirstReply &&
+    firstResult?.phase === 'accepted' &&
+    firstResult.input?.intent.commandId === pendingFirstReply &&
+    !sessionUnavailable &&
+    !selection?.runs.length &&
+    !runMessages.runs.length;
+  const sendLoading =
+    inputSending ||
+    awaitingFirstRun ||
+    (!sessionUnavailable &&
+      !directory?.unavailable &&
+      ((frame.preparation && ordinaryFirstHandoff()) ||
+        (!!pendingFirstReply &&
+          (!activeExecutionRun || executionUnconfirmed) &&
+          (sessionLoading || !!selection?.viewLoading))));
   const ordinaryReplyId =
     replyPreparation?.scope === inputScopeKey && replyPreparation?.generation === state?.generation
       ? replyPreparation?.commandId
@@ -1805,6 +1867,7 @@ export function useConversationInput(
     firstWorktreeVisible,
     canCompose,
     pendingReplyId,
+    awaitingFirstRun,
     approvalReadEpoch,
     approvalReadIntent,
     worktreeExitTarget,
@@ -1818,6 +1881,7 @@ export function useConversationInput(
     localWorktreeExit,
     hasPendingRootBusinessInteraction,
     displayedPermission,
+    firstModelDisplay: firstComposer?.presentation?.model,
     hasPermissionDisplay,
     currentSendLabel,
   };

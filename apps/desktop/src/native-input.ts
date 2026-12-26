@@ -18,6 +18,19 @@ export function isNativeAskUserQuestion(card: Interaction): boolean {
   return card.kind === 'question' && card.definitionId === 'ask_user';
 }
 
+export function isNativeAsyncAskUserQuestion(card: Interaction): boolean {
+  return isNativeAskUserQuestion(card) && card.policyRevision === 'information-async-question-2';
+}
+
+/** Passive questions stay with the root conversation that published them, not the active Run. */
+export function nativeAskUserInSelection(card: Interaction, selection: NativeSelection): boolean {
+  return (
+    card.originStoreId === selection.storeId &&
+    card.sessionId === selection.session.id &&
+    card.presentationSessionId === selection.session.id
+  );
+}
+
 export function canAnswerWithoutWorkspace(card: Interaction, runs: readonly Run[]): boolean {
   if (card.definitionVersion !== '1') return false;
   if (isNativeAskUserQuestion(card)) return true;
@@ -50,11 +63,9 @@ export function canAnswerWithoutWorkspace(card: Interaction, runs: readonly Run[
 
 export function nativeAskUserAwaitingAnswer(selection: NativeSelection | undefined): boolean {
   if (!selection) return false;
-  return (
-    selection.interactions.some(
-      (card) => isNativeAskUserQuestion(card) && pendingRootInteraction(card, selection),
-    ) || runningToolAwaitingAnswer(selection, 'ask_user')
-  );
+  // The card can stay pending after the tool has returned; only a genuinely
+  // waiting Run with an unsettled ask_user execution can take over the composer.
+  return runningToolAwaitingAnswer(selection, 'ask_user');
 }
 
 export function nativePlanReviewAwaitingAnswer(selection: NativeSelection | undefined): boolean {

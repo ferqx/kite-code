@@ -1,5 +1,6 @@
 export default {
   'followUpQuestions': 'Follow-up questions',
+  'remainingQuestionCount': 'Awaiting answers: {count}',
   '': '·',
   'answerSavedSubmitting': 'Answer saved, submitting…',
   'submittingAnswer': 'Submitting answer…',

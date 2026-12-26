@@ -634,7 +634,10 @@ nativeTest(
             : scenario === 'external'
               ? 'cat ../outside.txt'
               : 'cat input.txt';
-        if (scenario === 'external') writeFileSync(join(f.workspace, '../outside.txt'), 'outside');
+        if (scenario === 'external') {
+          writeFileSync(join(f.workspace, '../outside.txt'), 'outside');
+          f.writeRetiredReviewer();
+        }
         if (scenario === 'network')
           f.a.permissions({ filesystem: 'workspace_write', network: 'internet' });
         f.a.command(cmd);
@@ -643,6 +646,8 @@ nativeTest(
         const rows = await f.store.listExecutions('s');
         const ordinary = scenario === 'mixed';
         expect(f.a.reviews, scenario).toHaveLength(ordinary ? 0 : 1);
+        expect(f.b.requests).toHaveLength(0);
+        expect(f.a.requests.every((request) => request.model === 'model')).toBe(true);
         expect((await f.store.listInteractions(f.base)).interactions).toHaveLength(0);
         expect(rows.filter((row) => row.definitionId === 'shell.execute')).toHaveLength(1);
         const commands = rows.filter((row) => row.definitionId === 'shell.command');

@@ -1,3 +1,12 @@
+@keyframes conversation-loading-delay {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 :root {
   --ui-scrollbar-width: 8px;
 }
@@ -936,7 +945,10 @@ body {
   .session-title-menu > svg {
     flex: none;
   }
-  .session-title-menu:is(:hover, [aria-expanded="true"]) {
+  .session-title-menu:disabled {
+    cursor: default;
+  }
+  .session-title-menu:enabled:is(:hover, [aria-expanded="true"]) {
     background: var(--accent);
   }
   .breadcrumb strong {
@@ -945,6 +957,7 @@ body {
     overflow: hidden;
     min-width: 0;
     font-size: 14px;
+    line-height: 20px;
     font-weight: var(--font-weight-semibold);
   }
   .session-header > button {
@@ -976,6 +989,8 @@ body {
     overflow: hidden;
   }
   .conversation-loading {
+    /* Keep the status accessible, but don't flash a spinner on a fast cold read. */
+    animation: conversation-loading-delay 180ms step-end;
     position: absolute;
     inset: 0;
     display: grid;

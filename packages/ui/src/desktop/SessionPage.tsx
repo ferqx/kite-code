@@ -11,12 +11,15 @@ export const OpenWorkspaceChangeContext = createContext<((path: string) => void)
 );
 
 /** The single production conversation page for both hosts. No host/protocol imports. */
-function SessionPageContent(...args: Parameters<typeof useSessionLayout>) {
-  const sessionLayout = useSessionLayout(...args);
+function SessionPageContent({
+  recordPresentation,
+  ...props
+}: Parameters<typeof useSessionLayout>[0] & { recordPresentation: (visible: boolean) => void }) {
+  const sessionLayout = useSessionLayout(props);
   useDockEffects(sessionLayout);
   const { openToolPanel } = sessionLayout;
   const open = useCallback((path: string) => openToolPanel('changes', path), [openToolPanel]);
-  const page = useSessionPage(sessionLayout);
+  const page = useSessionPage(sessionLayout, recordPresentation);
   return (
     <OpenWorkspaceChangeContext value={sessionLayout.changesAvailable ? open : undefined}>
       {page}
@@ -46,7 +49,8 @@ function useSessionHandoff(incoming: SessionPageProps) {
     sameScope &&
     incoming.waitForCachedHistory &&
     !incoming.retainedPresentation &&
-    incoming.readingKey !== source.readingKey &&
+    // A → B → A can reselect the displayed page before either request settles.
+    (pending.current !== undefined || incoming.readingKey !== source.readingKey) &&
     incoming.selected &&
     !incoming.covered
   );
@@ -58,17 +62,20 @@ function useSessionHandoff(incoming: SessionPageProps) {
     !incoming.initialPresentationPending;
   useLayoutEffect(() => {
     pending.current = holding ? incoming.readingKey : undefined;
+  });
+  // A verified cached tree can already be on screen while the host still has
+  // zero new messages. Only retain it when the page actually admitted it.
+  const recordPresentation = (visible: boolean) => {
     if (!holding)
       previous.current =
+        visible &&
         incoming.selected &&
         incoming.conversationCache &&
-        !incoming.loading &&
-        !incoming.initialPresentationPending &&
-        incoming.messages.length &&
+        (incoming.messages.length || incoming.retainedPresentation) &&
         !incoming.covered
           ? incoming
           : undefined;
-  });
+  };
   const props: SessionPageProps =
     holding && source && cache
       ? {
@@ -98,12 +105,12 @@ function useSessionHandoff(incoming: SessionPageProps) {
         ? { ...incoming, retainedPresentation: true }
         : incoming;
 
-  return { props, holding };
+  return { props, holding, recordPresentation };
 }
 
 /** Keep tab-scope reconciliation outside the retained page's expensive render. */
 export function SessionPage(incoming: SessionPageProps) {
-  const { props, holding } = useSessionHandoff(incoming);
+  const { props, holding, recordPresentation } = useSessionHandoff(incoming);
   const hasTabs =
     !props.hideSessionPanels &&
     !props.workbench &&
@@ -133,6 +140,7 @@ export function SessionPage(incoming: SessionPageProps) {
         {...props}
         detailPanel={props.hideSessionPanels ? undefined : props.detailPanel}
         environmentInformation={props.hideSessionPanels ? undefined : props.environmentInformation}
+        recordPresentation={recordPresentation}
         holdingPrevious={holding}
         hasTabs={hasTabs}
         tabModel={tabModel}

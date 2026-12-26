@@ -1,5 +1,9 @@
 export default {
   'activity': {
+    'filesReadCount': '已读取 {count} 个文件',
+    'filesModifiedCount': '已修改 {count} 个文件',
+    'filesCreatedCount': '已创建 {count} 个文件',
+    'commandsRunCount': '已运行 {count} 条命令',
     'expandPlanProgress': '展开计划步骤：{title}，{progress}',
     'collapsePlanProgress': '收起计划步骤：{title}，{progress}',
     'planHistoryVersion': '第 {version} 版',

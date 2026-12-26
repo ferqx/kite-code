@@ -1,4 +1,4 @@
-import type { Message } from '@kite-ai/client';
+import type { Interaction, Message } from '@kite-ai/client';
 import { isMcpSourceReview, type PlanReviewDraft, type QuestionAnswerDraft } from '@kite-ai/ui';
 import type { SessionPageProps } from '@kite-ai/ui/desktop';
 import { displayText } from '@kite-ai/ui/desktop/messages';
@@ -146,6 +146,7 @@ export function NativePlanReviewMessage({
     <div
       className="native-plan-review-message"
       ref={target}
+      data-conversation-portal={identity ? true : undefined}
       tabIndex={-1}
       data-conversation-focus={focusKey}
     >
@@ -172,6 +173,7 @@ export type CachedComposer = NativeModelDisplay & {
   active: boolean;
   stopping: boolean;
   waitingForAskUser: boolean;
+  pendingQuestions?: Interaction[];
   available: boolean;
   promptHidden: boolean;
   sendLabel: string;

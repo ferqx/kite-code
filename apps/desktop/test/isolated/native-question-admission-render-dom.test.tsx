@@ -8,19 +8,22 @@ import {
   NativeDesktop,
 } from './native-new-conversation-dom/fixture';
 
-for (const mode of ['null', 'text', 'option'] as const) {
+for (const mode of ['null', 'text', 'option', 'completed'] as const) {
   const failedRead = mode === 'null';
-  test(`ask_user ${mode} uses one exact answer lifecycle when IPC reply is lost and refresh ${failedRead ? 'fails' : 'succeeds'}`, async () => {
+  const terminal = mode === 'completed';
+  const choice = terminal || mode === 'option';
+  const asyncAsk = choice;
+  test(`ask_user ${mode}${asyncAsk ? ' after the tool settles' : ''} uses one exact answer lifecycle when IPC reply is lost and refresh ${failedRead ? 'fails' : 'succeeds'}`, async () => {
     const run = {
       id: 'waiting-run',
       configuration: chatRunConfiguration(),
       sessionId: 'a',
       originStoreId: 'store',
       originCommandId: 'original-waiting-command',
-      status: 'waiting_interaction',
-      isActive: true,
+      status: terminal ? 'completed' : 'waiting_interaction',
+      isActive: !terminal,
       createdAt: 1,
-      finishedAt: null,
+      finishedAt: terminal ? 2 : null,
       reason: null,
     } as Run;
     const interaction = {
@@ -36,7 +39,7 @@ for (const mode of ['null', 'text', 'option'] as const) {
       definitionId: 'ask_user',
       definitionVersion: '1',
       inputDigest: 'digest',
-      policyRevision: 'policy',
+      policyRevision: terminal ? 'information-async-question-2' : 'policy',
       requiredRefs: [],
       request: {
         schema: {
@@ -46,20 +49,19 @@ for (const mode of ['null', 'text', 'option'] as const) {
               additionalProperties: false,
               required: ['q1'],
               properties: {
-                q1:
-                  mode === 'option'
-                    ? {
-                        title: '原问题等待回答',
-                        type: 'string',
-                        enum: ['选项甲', 'q1-o1'],
-                      }
-                    : {
-                        title: '原问题等待回答',
-                        type: 'object',
-                        properties: { text: { type: 'string', minLength: 1 } },
-                        required: ['text'],
-                        additionalProperties: false,
-                      },
+                q1: choice
+                  ? {
+                      title: '原问题等待回答',
+                      type: 'string',
+                      enum: ['选项甲', 'q1-o1'],
+                    }
+                  : {
+                      title: '原问题等待回答',
+                      type: 'object',
+                      properties: { text: { type: 'string', minLength: 1 } },
+                      required: ['text'],
+                      additionalProperties: false,
+                    },
               },
             },
             { const: null, title: '取消回答' },
@@ -72,7 +74,7 @@ for (const mode of ['null', 'text', 'option'] as const) {
       state: 'pending',
     } as Interaction;
     const f = fixture(true, false, 'auto', {
-      workspaceUnavailable: true,
+      workspaceUnavailable: !terminal,
       runs: [run],
       interactions: [interaction],
       executions: [
@@ -84,9 +86,9 @@ for (const mode of ['null', 'text', 'option'] as const) {
           kind: 'tool',
           definitionId: 'ask_user',
           definitionVersion: '1',
-          status: 'running',
-          result: null,
-          resultRevision: '0',
+          status: asyncAsk ? 'succeeded' : 'running',
+          result: asyncAsk ? { status: 'pending', interactionId: interaction.id } : null,
+          resultRevision: asyncAsk ? '1' : '0',
           cancelRequestedAt: null,
         },
       ],
@@ -107,11 +109,15 @@ for (const mode of ['null', 'text', 'option'] as const) {
     const bridge = f.dom.window.kiteNative! as NativeBridge,
       request = bridge.request;
     const attempts: Extract<NativeRequest, { method: 'interaction.answer' }>[] = [];
+    const stopTargets: string[] = [];
     const verifications: Extract<NativeRequest, { method: 'interaction.admission' }>[] = [];
     let stateReads = 0,
       fail = failedRead,
       accepted = false;
     bridge.request = async (input) => {
+      if (input.method === 'caller.prepare' && input.intent.kind === 'command.cancel') {
+        stopTargets.push(input.intent.targetCommandId);
+      }
       if (input.method === 'interaction.answer') {
         attempts.push(input);
         throw Error('lost IPC reply');
@@ -154,16 +160,15 @@ for (const mode of ['null', 'text', 'option'] as const) {
     const payload = {
       kind: 'question' as const,
       answers:
-        mode === 'null'
-          ? null
-          : mode === 'option'
-            ? { q1: 'q1-o1' }
-            : { q1: { text: '保留  原文 📝' } },
+        mode === 'null' ? null : choice ? { q1: 'q1-o1' } : { q1: { text: '保留  原文 📝' } },
     };
     const answer = () =>
-      [...f.host.querySelectorAll<HTMLButtonElement>('button')].find(
-        (b) => b.textContent === (failedRead ? '取消回答' : '提交回答'),
-      );
+      terminal
+        ? f.host.querySelector<HTMLInputElement>('input[aria-label="q1-o1"]')
+        : [...f.host.querySelectorAll<HTMLButtonElement>('button')].find(
+            (b) => b.textContent === (failedRead ? '取消回答' : '提交回答'),
+          );
+    const answerDisabled = () => answer()?.matches(':disabled');
     const verify = () =>
       [...f.host.querySelectorAll<HTMLButtonElement>('button')].find(
         (b) => b.textContent === '核对原答复',
@@ -171,7 +176,51 @@ for (const mode of ['null', 'text', 'option'] as const) {
     try {
       await act(async () => f.root.render(<NativeDesktop />));
       await f.click('Original A');
-      if (mode === 'option') {
+      if (terminal) {
+        await f.until(() => !!answer());
+        expect(f.host.querySelector('.composer-actions .stop-action')).toBeNull();
+        await f.click('Other B');
+        await f.until(() => f.selected() === 'b' && !answer());
+        f.holdSelection();
+        await f.click('Original A');
+        await f.until(() => f.selected() === 'a');
+        const preview = answer();
+        expect(preview?.closest('[inert]')).not.toBeNull();
+        expect(preview).toBeDefined();
+        expect(f.host.querySelectorAll('.questionnaire')).toHaveLength(1);
+        expect(attempts).toHaveLength(0);
+        await f.releaseSelection();
+        await f.until(() => !!answer() && !answer()?.closest('[inert]'));
+        expect(answer() === preview).toBe(true);
+        await f.publishMessages(f.snapshot().messages, [
+          run,
+          {
+            ...run,
+            id: 'different-running-task',
+            originCommandId: 'different-command',
+            status: 'running',
+            createdAt: 3,
+            isActive: true,
+            finishedAt: null,
+          },
+        ]);
+        const send = '.composer-actions button[type="submit"]';
+        await f.until(
+          () => f.host.querySelector(send)?.getAttribute('aria-label') === '排队后续输入',
+        );
+        expect(f.host.querySelector<HTMLButtonElement>(send)?.disabled).toBe(false);
+        const session = f.host.querySelector('button[aria-label="Original A"]');
+        expect(
+          session?.querySelector('[role="status"]') || session?.getAttribute('aria-description'),
+        ).toBeTruthy();
+        expect(session?.getAttribute('aria-description')).not.toContain('待用户输入');
+        await f.edit('', '当前会话私有草稿');
+        await f.until(() => !!f.host.querySelector('.composer-actions .stop-action'));
+        expect(
+          f.host.querySelector('.composer-actions .stop-action')?.hasAttribute('disabled'),
+        ).toBe(false);
+      }
+      if (choice && !terminal) {
         await f.until(() => !!f.host.querySelector('input[aria-label="q1-o1"]'));
         await act(async () =>
           f.host.querySelector<HTMLInputElement>('input[aria-label="q1-o1"]')!.click(),
@@ -190,10 +239,10 @@ for (const mode of ['null', 'text', 'option'] as const) {
           editor.dispatchEvent(new f.dom.window.Event('input', { bubbles: true }));
         });
       }
-      await f.until(() => answer()?.disabled === false);
+      await f.until(() => answerDisabled() === false);
       await act(async () => answer()!.click());
       await f.until(() => stateReads > 0);
-      await f.until(() => answer()?.disabled === true);
+      await f.until(() => answerDisabled() === true);
       expect(f.host.body.textContent).toContain('原问题等待回答');
       expect(attempts).toHaveLength(1);
       expect(attempts[0]).toMatchObject({
@@ -210,7 +259,7 @@ for (const mode of ['null', 'text', 'option'] as const) {
       fail = false;
       await f.until(() => !!verify());
       await act(async () => verify()!.click());
-      await f.until(() => answer()?.disabled === false);
+      await f.until(() => answerDisabled() === false);
       expect(verifications).toHaveLength(1);
       expect(verifications[0]).toMatchObject({
         commandId,
@@ -224,12 +273,47 @@ for (const mode of ['null', 'text', 'option'] as const) {
       expect(attempts).toHaveLength(2);
       expect(attempts[1]!.commandId).not.toBe(commandId);
       expect(attempts[1]!.answer).toEqual(payload);
-      expect(answer()?.disabled).toBe(true);
-      if (mode === 'option') {
+      expect(answerDisabled()).toBe(true);
+      if (choice) {
         accepted = true;
         await f.refreshFacts();
         await f.until(() => !answer());
         expect(attempts).toHaveLength(2);
+      }
+      if (terminal) {
+        const later = f.snapshot().runs.find((item) => item.id === 'different-running-task')!;
+        const answerCommand = attempts.at(-1)!.commandId!;
+        await f.publishMessages(
+          [
+            ...f.snapshot().messages,
+            {
+              id: 'accepted-later-reply',
+              role: 'user',
+              status: 'complete',
+              inputKind: 'interaction.answer',
+              sessionId: interaction.sessionId,
+              runId: later.id,
+              seq: '2',
+              sourceIds: [answerCommand, interaction.executionId],
+              originCommandId: answerCommand,
+              content: JSON.stringify({
+                kind: 'ask_user.reply',
+                status: 'answered',
+                interactionId: interaction.id,
+                originRunId: run.id,
+                questions: [{ questionId: 'q1', question: '原问题等待回答', answer: '原答案甲' }],
+              }),
+            },
+          ],
+          [run, later],
+        );
+        await f.until(() => !!f.host.body.textContent?.includes('原答案甲'));
+        expect(f.host.body.textContent).not.toContain('"interactionId"');
+        await act(async () =>
+          f.host.querySelector<HTMLButtonElement>('.composer-actions .stop-action')!.click(),
+        );
+        await f.until(() => stopTargets.length === 1);
+        expect(stopTargets).toEqual([later.originCommandId]);
       }
     } finally {
       await f.close();
@@ -296,4 +380,233 @@ test('compact accepted journal identity clears only its exact question draft, no
   expect(
     acceptedAnswerDraftKey({ ...row, request: { ...row.request, expectedStoreId: 'other' } }),
   ).toBeUndefined();
+});
+
+test('independent async questions share one composer area and send only their own answer', async () => {
+  const choice = (id: string, title: string) => ({ const: id, title });
+  const cards = [
+    {
+      id: 'single',
+      questionId: 'q1',
+      field: { anyOf: [choice('x', 'Pick X'), choice('y', 'Pick Y')] },
+    },
+    {
+      id: 'custom',
+      questionId: 'q2',
+      field: {
+        type: 'object',
+        properties: { text: { type: 'string', minLength: 1 } },
+        required: ['text'],
+        additionalProperties: false,
+      },
+    },
+    {
+      id: 'multi',
+      questionId: 'q3',
+      field: {
+        type: 'array',
+        items: { type: 'string', oneOf: [choice('u', 'Pick U'), choice('v', 'Pick V')] },
+        minItems: 1,
+        maxItems: 2,
+        uniqueItems: true,
+      },
+    },
+    {
+      id: 'skip',
+      questionId: 'q1',
+      field: { anyOf: [choice('p', 'Pick P'), choice('q', 'Pick Q')] },
+    },
+  ].map(
+    ({ id, questionId, field }, index) =>
+      ({
+        id,
+        originStoreId: 'store',
+        sessionId: 'a',
+        presentationSessionId: 'a',
+        ancestry: ['a'],
+        runId: 'completed-origin',
+        executionId: index < 3 ? 'shared-tool-execution' : 'another-tool-execution',
+        attempt: 1,
+        kind: 'question',
+        definitionId: 'ask_user',
+        definitionVersion: '1',
+        inputDigest: 'digest',
+        policyRevision: 'information-async-question-2',
+        requiredRefs: [],
+        request: {
+          schema: {
+            oneOf: [
+              {
+                type: 'object',
+                properties: { [questionId]: { ...field, title: id } },
+                required: [questionId],
+                additionalProperties: false,
+              },
+              { const: null, title: '取消回答' },
+            ],
+          },
+        },
+        answer: null,
+        revision: '1',
+        acceptedDecisionRevision: null,
+        state: 'pending',
+      }) as Interaction,
+  );
+  const f = fixture(true, false, 'auto', {
+    interactions: [cards[2]!, cards[3]!, cards[0]!, cards[1]!],
+  });
+  const bridge = f.dom.window.kiteNative! as NativeBridge;
+  const request = bridge.request;
+  const submitted: Extract<NativeRequest, { method: 'interaction.answer' }>[] = [];
+  let acceptedCount = 0;
+  let skipReceipt = false;
+  bridge.request = async (input) => {
+    if (input.method === 'interaction.answer') {
+      submitted.push(input);
+      throw Error('retained pending receipt fixture');
+    }
+    const result = await request(input);
+    if (input.method === 'state' && result && 'generation' in result) {
+      return {
+        ...result,
+        answerSubmissions: skipReceipt
+          ? [
+              {
+                scope: {
+                  storeId: 'store',
+                  sessionId: 'a',
+                  workspaceId: 'w',
+                  contextSelectionId: 'c',
+                },
+                subjectId: 'subject',
+                interaction: {
+                  id: cards[3]!.id,
+                  revision: cards[3]!.revision,
+                  sessionId: cards[3]!.sessionId,
+                  kind: 'question',
+                  inputDigest: cards[3]!.inputDigest,
+                },
+                request: {
+                  expectedStoreId: 'store',
+                  commandId: submitted[3]!.commandId!,
+                  expectedRevision: cards[3]!.revision,
+                },
+                bodyDigest: 'verified-body',
+                requestDigest: 'verified-request',
+                phase: 'accepted',
+                association: 'current',
+              },
+            ]
+          : [],
+        interactionSubmissions: submitted.slice(0, acceptedCount).map((latest) => ({
+          interaction: cards.find((card) => card.id === latest.interactionId)!,
+          intent: {
+            expectedStoreId: 'store',
+            commandId: latest.commandId!,
+            expectedRevision: latest.revision,
+            answer: latest.answer,
+          },
+          phase: 'accepted',
+        })),
+      };
+    }
+    return result;
+  };
+  const count = () => f.host.querySelector('.native-async-question-heading [role="status"]');
+  const question = (index: number) =>
+    f.host.querySelectorAll('.native-async-question-group .questionnaire')[index]!;
+  const button = (index: number, label: string) =>
+    [...question(index).querySelectorAll<HTMLButtonElement>('button')].find(
+      (item) => item.textContent === label,
+    );
+  try {
+    await act(async () => f.root.render(<NativeDesktop />));
+    await f.click('Original A');
+    await f.until(() => !!question(3));
+    expect(f.host.querySelectorAll('.native-async-question-group')).toHaveLength(1);
+    expect(f.host.querySelectorAll('.native-async-question-heading')).toHaveLength(1);
+    expect(f.host.querySelector('.native-async-question-heading > span')?.textContent).toBe('问题');
+    expect(count()?.textContent).toBe('待答 4 题');
+    expect(
+      [...f.host.querySelectorAll('.native-async-question-group h3')].map(
+        (item) => item.textContent,
+      ),
+    ).toEqual(['single', 'custom', 'multi', 'skip']);
+    expect(button(0, '提交回答')).toBeUndefined();
+    expect(f.input('当前会话私有草稿')).not.toBeNull();
+    const first = question(0).querySelector<HTMLInputElement>('[aria-label="Pick X"]')!;
+    const second = question(0).querySelector<HTMLInputElement>('[aria-label="Pick Y"]')!;
+    await act(async () => {
+      first.focus();
+      first.dispatchEvent(
+        new f.dom.window.KeyboardEvent('keydown', {
+          key: 'ArrowRight',
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    expect(f.host.activeElement).toBe(second);
+    expect(submitted).toHaveLength(0);
+    await act(async () => first.click());
+    await f.until(() => submitted.length === 1);
+    expect(submitted[0]).toMatchObject({
+      interactionId: 'single',
+      answer: { kind: 'question', answers: { q1: 'x' } },
+    });
+    expect(button(3, '取消回答')?.disabled).toBe(false);
+    await act(async () => {
+      const text = question(1).querySelector('textarea')!;
+      const set = Object.getOwnPropertyDescriptor(
+        f.dom.window.HTMLTextAreaElement.prototype,
+        'value',
+      )!.set!;
+      set.call(text, '  自由回答\n第二行  ');
+      text.dispatchEvent(new f.dom.window.Event('input', { bubbles: true }));
+      question(2).querySelector<HTMLInputElement>('[aria-label="Pick U"]')!.click();
+      question(2).querySelector<HTMLInputElement>('[aria-label="Pick V"]')!.click();
+    });
+    expect(submitted).toHaveLength(1);
+    await act(async () => button(1, '提交回答')!.click());
+    await act(async () => button(2, '提交回答')!.click());
+    await act(async () => button(3, '取消回答')!.click());
+    await f.until(() => submitted.length === 4);
+    expect(
+      submitted.slice(1).map(({ interactionId, answer }) => ({ interactionId, answer })),
+    ).toEqual([
+      {
+        interactionId: 'custom',
+        answer: { kind: 'question', answers: { q2: { text: '  自由回答\n第二行  ' } } },
+      },
+      { interactionId: 'multi', answer: { kind: 'question', answers: { q3: ['u', 'v'] } } },
+      { interactionId: 'skip', answer: { kind: 'question', answers: null } },
+    ]);
+    expect(count()?.textContent).toBe('待答 4 题'); // Unconfirmed sends still count.
+    const userMessages = f.host.querySelectorAll('.message.user').length;
+    const originalComposer = f.input('当前会话私有草稿');
+    skipReceipt = true;
+    await f.refreshFacts(); // Only the verified close receipt changes; no newer message or Run.
+    await f.until(() => count()?.textContent === '待答 3 题');
+    expect(
+      [...f.host.querySelectorAll('.native-async-question-group h3')].map(
+        (item) => item.textContent,
+      ),
+    ).toEqual(['single', 'custom', 'multi']);
+    expect(f.host.querySelectorAll('.message.user')).toHaveLength(userMessages);
+    expect(f.host.body.textContent).not.toContain('已跳过');
+    expect(f.input('当前会话私有草稿')).toBe(originalComposer);
+    for (const remaining of [2, 1, 0]) {
+      acceptedCount = 3 - remaining;
+      await f.refreshFacts();
+      await f.until(() =>
+        remaining ? count()?.textContent === `待答 ${remaining} 题` : count() === null,
+      );
+      expect(f.host.querySelectorAll('.native-async-question-group .questionnaire')).toHaveLength(
+        remaining,
+      );
+    }
+    expect(f.input('当前会话私有草稿')).not.toBeNull();
+  } finally {
+    await f.close();
+  }
 });

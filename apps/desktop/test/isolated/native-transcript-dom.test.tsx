@@ -1314,7 +1314,9 @@ test('failed turn without a final reply keeps its saved delivery and edits throu
           messages={transcript.messages}
           turnActivity={transcript.turnActivity}
           renderTurnOutputs={output.renderTurnOutputs}
-          renderTurnDiff={(turnId, owner) => <NativeTurnDiff turnId={turnId} owner={owner} />}
+          renderTurnDiff={(turnId, owner, snapshotOnly) => (
+            <NativeTurnDiff turnId={turnId} owner={owner} snapshotOnly={snapshotOnly} />
+          )}
         />
       </TurnDiffSource>
     );
@@ -1344,7 +1346,15 @@ test('failed turn without a final reply keeps its saved delivery and edits throu
     expect(f.host.querySelectorAll('.turn-diff-toggle')).toHaveLength(1);
     expect(summary.textContent).toContain('1 个文件');
     expect(summary.textContent).toContain('+2');
-    expect(f.host.querySelector('.turn-diff-name')?.textContent).toBe('search.ts');
+    const snapshot = f.host.querySelector<HTMLButtonElement>('.turn-diff-name')!;
+    expect(snapshot.textContent).toBe('search.ts');
+    expect(snapshot.closest('.turn-acceptance')).toBeNull();
+    // The path button opens only the saved Execute-specific snapshot in this view,
+    // even when the ordinary live-workspace opener has not been supplied at all.
+    expect(snapshot.disabled).toBe(false);
+    expect(snapshot.previousElementSibling?.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => snapshot.click());
+    expect(snapshot.previousElementSibling?.getAttribute('aria-expanded')).toBe('true');
     await act(async () => f.root.render(<Harness failed />));
     expect(summary.getAttribute('aria-expanded')).toBe('true');
     await act(async () => f.root.render(<Harness failed view={3} />));

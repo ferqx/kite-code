@@ -81,13 +81,14 @@ export function NativeInteractionHistory({
     reviewSettled,
   ]);
   const planDisplayIdentity =
-    reviewExecutionId && reviewSettled
+    reviewExecutionId &&
+    reviewSettled &&
+    (!selection.permissionUnavailable || selection.viewLoading)
       ? JSON.stringify([
           generation,
           storeId,
           session.id,
           session.workspaceId,
-          viewSelection,
           reviewExecutionId,
           reviewRunId,
           reviewSessionId,
@@ -261,14 +262,14 @@ export function NativeInteractionHistory({
     [bridge, generation, viewSelection, readId, identity, revision],
   );
   if (planReview) {
-    // The read handle changes with the history epoch. A settled original
-    // interaction can still be displayed in the same root reading selection.
+    // A settled card belongs to its original execution. Attachment reads
+    // still require the active selection's own history handle.
     const cards =
       facts?.cards ??
+      (verifiedReview ? [verifiedReview] : undefined) ??
       (planDisplayIdentity && view.planDisplayIdentity === planDisplayIdentity
         ? view.cards?.filter((card) => card.state !== 'pending')
-        : undefined) ??
-      (verifiedReview ? [verifiedReview] : undefined);
+        : undefined);
     return (
       <section
         aria-label={uiText('originalPlanReview')}

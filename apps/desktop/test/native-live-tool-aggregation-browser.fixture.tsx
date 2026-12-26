@@ -39,6 +39,12 @@ const control = sessionSwitchBridge({
   manageSessions: __KITE_FIXTURE_EMPTY_MODEL_CHOICE__,
 });
 const base = backgroundItem();
+const toolMotion = new URLSearchParams(location.search).has('tool-motion');
+const motionJob = 'job-native-execute-live';
+const motionOutput = Array.from(
+  { length: 10 },
+  (_, index) => `check ${index + 1}: package.json exists\n`,
+).join('');
 const raw = 'PRIVATE_RAW_RECEIPT_SENTINEL';
 const messages: Message[] = [
   {
@@ -60,7 +66,7 @@ const run: Run = {
   createdAt: Date.now(),
   finishedAt: null,
   reason: null,
-  ...(__KITE_FIXTURE_EMPTY_MODEL_CHOICE__ || new URLSearchParams(location.search).has('tool-motion')
+  ...(__KITE_FIXTURE_EMPTY_MODEL_CHOICE__ || toolMotion
     ? {
         configuration: {
           modelId: 'model-a',
@@ -233,6 +239,41 @@ const bridge: NativeBridge = {
       if (historyHeld) await new Promise<void>((resolve) => historyPending.push(resolve));
       return page;
     }
+    if (toolMotion && request.method === 'jobOutput.close') return null;
+    if (toolMotion && request.method === 'jobOutput.open' && request.executionId === motionJob) {
+      const { generation, viewSelection, historyEpoch, executionId, readId } = request;
+      return {
+        kind: 'jobOutput.page',
+        readId,
+        scope: {
+          generation,
+          viewSelection,
+          historyEpoch,
+          executionId,
+          storeId: 'store',
+          originStoreId: 'store',
+          sessionId: 'a',
+          workspaceId: 'w',
+        },
+        afterSeq: '0',
+        nextAfterSeq: '1',
+        upperSeq: '1',
+        complete: true,
+        page: {
+          highWaterSeq: '1',
+          items: [
+            {
+              executionId,
+              seq: '1',
+              throughSeq: '1',
+              stream: 'stdout',
+              droppedBytes: '0',
+              content: motionOutput,
+            },
+          ],
+        },
+      };
+    }
     if (request.method === 'modelOutput.open') {
       const snapshot = modelSnapshots.get(request.executionId);
       if (!snapshot) throw Error('fixture_model_snapshot_missing');
@@ -371,7 +412,29 @@ const bridge: NativeBridge = {
           }),
         });
         if (!response.ok) throw Error(`fixture_native_shell_metadata_${response.status}`);
-        const entries = await response.json();
+        const entries: NativeToolMessageFact[] = await response.json();
+        // Exercise the saved Job reader alongside the original inline receipt.
+        if (toolMotion) {
+          const saved = entries.find(
+            (entry) => entry.messageId === 'receipt-native-shell-execute-live',
+          );
+          if (saved?.shellResultVerified) {
+            saved.shellJobExecutionId = motionJob;
+            saved.shellSession = {
+              sessionId: 1,
+              jobExecutionId: motionJob,
+              starterExecutionId: saved.executionId,
+              terminal: true,
+              end: { afterSeq: '1', offset: 0 },
+            };
+            saved.shellDisplay = {
+              jobStatus: 'succeeded',
+              exitCode: 0,
+              output: motionOutput,
+              outputComplete: true,
+            };
+          }
+        }
         nativeShellMetadataPages.push({
           entries,
           modelStatuses: messages
@@ -1302,6 +1365,26 @@ window.liveAggregationFixture = {
       .map((byte) => byte.toString(16).padStart(2, '0'))
       .join('');
     const executionId = `model-${id}`;
+    // A reasoning snapshot alone does not establish that the model is still working.
+    if (reasoningOnly) {
+      const model = executions.find((item) => item.id === executionId);
+      const status = complete ? 'succeeded' : 'running';
+      if (model) model.status = status;
+      else
+        executions.push({
+          id: executionId,
+          originStoreId: 'store',
+          sessionId: 'a',
+          runId: run.id,
+          kind: 'model',
+          definitionId: 'model',
+          definitionVersion: '1',
+          status,
+          result: null,
+          resultRevision: '0',
+          cancelRequestedAt: null,
+        });
+    }
     modelSnapshots.set(executionId, {
       storeId: 'store',
       sessionId: 'a',

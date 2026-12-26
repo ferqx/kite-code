@@ -89,7 +89,6 @@ export function slideSaveControl(
   window.addEventListener('resize', close, options);
   return {
     label,
-    primary,
     group,
     close,
     dispose: () => events.abort(),

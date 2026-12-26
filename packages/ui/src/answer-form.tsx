@@ -9,6 +9,7 @@ export function AnswerChoices({
   selectedChoices,
   renderDescription,
   onSelect,
+  onReselect,
 }: {
   name: string;
   choices: readonly { title: string; description?: string; recommended?: boolean }[];
@@ -17,6 +18,7 @@ export function AnswerChoices({
   renderDescription?: (title: string, description: string) => ReactNode;
   selectedChoices?: readonly number[];
   onSelect: (index: number) => void;
+  onReselect?: (index: number) => void;
 }) {
   const localize = useTranslation('interaction');
 
@@ -39,7 +41,30 @@ export function AnswerChoices({
               aria-label={label}
               aria-describedby={description ? descriptionId : undefined}
               checked={checked}
+              onKeyDown={
+                onReselect
+                  ? (event) => {
+                      // In immediate mode, navigating the options is not an answer.
+                      if (event.key === 'Enter' || (event.key === ' ' && event.repeat)) {
+                        event.preventDefault();
+                        if (event.key === 'Enter' && !event.repeat) event.currentTarget.click();
+                        return;
+                      }
+                      const backwards = ['ArrowUp', 'ArrowLeft'].includes(event.key);
+                      if (!backwards && !['ArrowDown', 'ArrowRight'].includes(event.key)) return;
+                      const options = event.currentTarget
+                        .closest('.questionnaire-choices')
+                        ?.querySelectorAll<HTMLInputElement>('input[type="radio"]');
+                      if (!options?.length) return;
+                      event.preventDefault();
+                      options[
+                        (index + options.length + (backwards ? -1 : 1)) % options.length
+                      ]?.focus();
+                    }
+                  : undefined
+              }
               onChange={() => onSelect(index)}
+              onClick={checked && !multiple && onReselect ? () => onReselect(index) : undefined}
             />
             <span className="questionnaire-choice-copy">
               <Title

@@ -786,7 +786,7 @@ test('reasoning keeps its own disclosure through streaming, tool updates, reconn
     const completed = host.querySelector<HTMLButtonElement>('.agent-turn-summary')!;
     expect(completed.textContent).toBe('用时未知');
     expect(completed.getAttribute('aria-expanded')).toBe('true');
-    expect(host.querySelector('.conversation-trace > button')?.textContent).toBe('运行了命令');
+    expect(host.querySelector('.conversation-trace > button')?.textContent).toBe('已运行 1 条命令');
     const reasoningButtons = host.querySelectorAll('.conversation-reasoning > button');
     expect([...reasoningButtons].map((item) => item.textContent)).toEqual(['已思考', '已思考']);
     expect([...reasoningButtons].map((item) => item.getAttribute('aria-expanded'))).toEqual([
@@ -823,7 +823,9 @@ test('running trace reports progress before the first model body arrives', () =>
         />,
       ),
     );
-    expect(dom.window.document.querySelector('[role="status"]')?.textContent).toBe(label);
+    const indicator = dom.window.document.querySelector('[role="status"]')!;
+    expect(indicator.textContent).toBe(label);
+    expect(indicator.classList.contains('motion-safe:shimmer')).toBe(false);
     dom.window.close();
   }
   for (const unavailable of [true, false]) {
@@ -882,6 +884,9 @@ test('temporary read failure retains the permitted Run timer and an ownership lo
     expect(dom.window.document.querySelector('.agent-turn-running')?.textContent).toBe(
       executionUnconfirmed ? undefined : '进行中 1 秒',
     );
+    expect(
+      dom.window.document.querySelector('.agent-turn-running [class~="motion-safe:shimmer"]'),
+    ).toBeNull();
     dom.window.close();
   }
 });
@@ -1555,8 +1560,8 @@ test('separate completed traces keep category order, ordinary summaries and orig
   );
   const summaries = [...dom.window.document.querySelectorAll('.conversation-trace > button')];
   expect(summaries.map((node) => node.textContent)).toEqual([
-    '调用了 MCP 工具读取了文件',
-    '加载了技能调用了 MCP 工具',
+    '调用了 MCP 工具 · 读取了文件',
+    '加载了技能 · 调用了 MCP 工具',
   ]);
   expect(summaries.every((node) => !node.textContent?.includes('provider'))).toBe(true);
   const details = dom.window.document.querySelectorAll('.conversation-trace-steps');
@@ -1751,7 +1756,7 @@ test('completed Trace summaries preserve original single-step disclosure and det
     true,
   );
   expect(mixed.window.document.querySelector('.conversation-trace > button')?.textContent).toBe(
-    '编辑了文件读取了文件',
+    '已修改 2 个文件 · 读取了文件',
   );
   const details = mixed.window.document.querySelector('.conversation-trace-steps');
   expect(details?.textContent).toContain('已编辑');

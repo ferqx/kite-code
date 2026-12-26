@@ -8,7 +8,7 @@ Shell交付的原子终态、私有索引、collector恢复与Fork只读来源�
 
 [0023](migrations/0023-shell-review.sql)增加仅供危险 Shell Job 使用的审核记录和旧写端隔离。首次领取先核真实任务与权限，派发同事务核对审核决定、任务输入及原尝试。同一宿主对同一执行的并发准入只领取一次审批，重启遗留的 pending 不重新发起请求。[0024](migrations/0024-shell-review-stop.sql)把派发前取消及失败与未决审核的终止放在同一事务中。
 
-[危险 Shell 历史](sqlite/shell-review-history.ts)在同一根会话、存储、用户和上下文选择内，用已经应用的原始用户消息确定轮次和先后。排队的后续输入可以早于原任务的回答入队，因此先按实际消息顺序排轮次，再按轮内命令顺序排指令和回答。早期记录用游标读取，逐项核实命令摘要并复用[回答校验](sqlite/shell-authority.ts)。不按指令个数截断历史或拒绝同一轮的追加输入。连续相同的用户文本可以合并展示，回答和修正保持原顺序。完整的输入身份和内容摘要进入[审批绑定](sqlite/shell-review.ts)。超长材料筛选后、结算时和派发前重新核对，输入变化使待审或已批准的旧提案失效。见[跨轮回归](../../test/isolated/storage/shell-review-history.test.ts)和[长会话回归](../../test/isolated/storage/shell-review-long-context.test.ts)。
+[危险 Shell 历史](sqlite/shell-review-history.ts)在同一根会话、存储、用户和上下文选择内，用已经应用的原始用户消息确定轮次和先后。排队的后续输入可以早于原任务的回答入队，因此先按实际消息顺序排轮次，再按轮内命令顺序排指令和回答。异步问答按实际投递位置读取。通过原答复回执、投递命令与用户消息来源核对同一用户、会话和上下文，只展示所选选项或输入的原文，跳过的问题不提供授权。早期记录用游标读取，逐项核实命令摘要并复用[回答校验](sqlite/shell-authority.ts)。不按指令个数截断历史或拒绝同一轮的追加输入。连续相同的用户文本可以合并展示，回答和修正保持原顺序。完整的输入身份和内容摘要进入[审批绑定](sqlite/shell-review.ts)。超长材料筛选后、结算时和派发前重新核对，输入变化使待审或已批准的旧提案失效。见[跨轮回归](../../test/isolated/storage/shell-review-history.test.ts)和[长会话回归](../../test/isolated/storage/shell-review-long-context.test.ts)。
 
 [0022](migrations/0022-retire-model-authorization.sql)在写事务内关闭旧审核命令及回执入口并更新恢复审计的 schema cookie。旧审核写 RPC 仅用于拒绝旧请求。历史读取、已派发操作的真实回执和取消清理仍可用。旧连接不能用旧凭据启动新 Tool 或 Job。见[模式测试](../../test/isolated/storage/trajectory-schema.test.ts)和[兼容性测试](../../test/isolated/execution/authorization-history-compatibility.test.ts)。
 
@@ -152,7 +152,7 @@ Windows 配套 Run 的终态事务同时保存原 Model、选择、序号和事�
 
 [当前基线](migrations/0001-baseline.sql)为原 `command` 增加独立 `pending_order`，顺序读取使用 `COALESCE(pending_order,seq),seq`。事务内队列 revision 结合原成员／顺序／digest 与每 Session 单调变更计数；新增、消费、撤回、删除和重排都推进计数，A→B→A 不恢复旧观察资格。重排只置换普通输入占用的槽，固定 `result.include` 位置、事件和历史 seq 保持。重复原 operation ID 返回原回执，原 ID 换内容冲突，写入故障整项回滚。
 
-[operations](sqlite/operations.ts)、[输入事务](sqlite/inputs/README.md)和 Runtime checkpoint 共用实际 pending 顺序，最终应用／派发再核当前顺序，不能只改变 UI 后继续按旧 seq 消费。Worker 构建闭包纳入该迁移；历史、导出与 Fork 原 seq 语义保持。[真实 Store 回归](../../test/isolated/storage/inputs.test.ts)覆盖重排后的 steer 与 follow-up 实际消费、撤回／消费及重排／消费竞争、防 ABA、错误成员和作用域、故障回滚、冷重开，以及图片／文件 only 的原元数据保真。跨包接口归 [Service](../../../../apps/service/README.md#待消费输入队列协议)，尚在解释或未决的人类原输入不进入该窄队列；决定后尚未消费的业务输入仍可排序和撤回。撤回在同一事务沿原决定关联结算公开 Command 与人类输入 applicationState，不改变已保存的工作选择，不取消活动 Run／Execution。
+[operations](sqlite/operations.ts)、[输入事务](sqlite/inputs/README.md)和 Runtime checkpoint 共用实际 pending 顺序，最终应用／派发再核当前顺序，不能只改变 UI 后继续按旧 seq 消费。Worker 构建闭包纳入该迁移；历史、导出与 Fork 原 seq 语义保持。[真实 Store 回归](../../test/isolated/storage/inputs.test.ts)覆盖重排后的 steer 与 follow-up 实际消费、撤回／消费及重排／消费竞争、防 ABA、错误成员和作用域、故障回滚、冷重开，以及图片／文件 only 的原元数据保真。跨包接口归 [Service](../../../../apps/service/README.md#待消费输入队列协议)，尚在解释或未决的人类原输入不进入该窄队列；决定后尚未消费的业务输入仍可排序和撤回。已提交的异步问答由 Run owner 读取并投递，不是普通排队草稿，不能通过公开队列读取、撤回或重排。撤回在同一事务沿原决定关联结算公开 Command 与人类输入 applicationState，不改变已保存的工作选择，不取消活动 Run／Execution。
 
 ## 用户图片引用
 
@@ -228,7 +228,7 @@ Windows 配套 Run 的终态事务同时保存原 Model、选择、序号和事�
 
 派发使用 `readRunRequirements` 和 `readExecutionAdmission` 读取本次要求、执行身份及交互关联，避免附带整个运行配置、模型输入和输出。只有父执行存在交互关联时才为执行确认读取父记录。授权继承仍由原命令和派发证据核实，写入时继续核对控制版本、取消及所有权。两项读取只在 Store 内部使用。
 
-[审核派发](sqlite/authorization-check.ts)在检查排队结束后，按当前会话读取内部审核命令关联的已派发模型记录。任一次 `reviewAttempts` 带有 `sessionFallback: true` 时，后续内置审核直接选用本轮绑定的会话模型。该标记不保存凭据或固定历史模型，不继承父会话或其他会话的记录，也不构成批准。重开后继续使用原记录，已派发的检查不重新发送。[会话切换回归](../../../../apps/service/test/isolated/auto-configuration.test.ts)
+[审核派发](sqlite/authorization-check.ts)在检查排队结束后，仅对已封存多路审核绑定的旧 Run 按当前会话读取内部审核命令关联的已派发模型记录。任一次 `reviewAttempts` 带有 `sessionFallback: true` 时，后续内置审核直接选用本轮绑定的会话模型。该标记不保存凭据或固定历史模型，不继承父会话或其他会话的记录，也不构成批准。重开后继续使用原记录，已派发的检查不重新发送。[会话切换回归](../../../../apps/service/test/isolated/auto-configuration.test.ts)
 
 Execution 的可选 `authorization.check` 由[权限检查 owner](sqlite/authorization-check.ts)从准确原记录推导；不读取旧 child 审核回执。派发状态、原检查的有限状态／决定／原因，以及原人工答案的保存／accepted revision 分别保留，观察字段不是 grant。新检查优先沿实际 dispatch.checkExecutionId 读取，未派发只接受唯一准确候选，不猜最新。独立 prepared-input 与 completed-result digest 防止篡改单侧数据后降为仅人工放行。
 

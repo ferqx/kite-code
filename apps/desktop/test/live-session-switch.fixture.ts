@@ -164,6 +164,7 @@ export async function exerciseLiveSessionSwitches(
       return {
         at: performance.now(),
         title,
+        holding: !!header?.closest('[inert]') && !!viewport?.closest('[inert]'),
         nav,
         holdingPrevious: !!selectors.reply && !!viewport?.closest('[inert]'),
         owners,
@@ -171,9 +172,9 @@ export async function exerciseLiveSessionSwitches(
         duplicate: new Set(ticks).size !== ticks.length,
         reasoning: [...visibleText.matchAll(/ROOT_[01]_THOUGHT_\w+/g)].map((m) => m[0]),
         errorDetail: selectors.reply
-          ? !!viewport &&
-            [...viewport.querySelectorAll('.tool-activity-summary[aria-expanded="true"]')].some(
-              (row) => row.textContent?.includes('-missing.txt'),
+          ? !!visible &&
+            [...viewport!.querySelectorAll<HTMLElement>('.tool-activity-content')].some(
+              (detail) => detail.checkVisibility() && detail.innerText.includes('文件不存在'),
             )
           : /ROOT_[01]_TOOL_ERROR/.test(visibleText),
         successDetail: /ROOT_[01]_TOOL_OK/.test(visibleText),
@@ -490,10 +491,17 @@ export async function exerciseLiveSessionSwitches(
     if (client === 'desktop') {
       await waitForPaintedTail(1, finalTickB);
       // An already read process can stay open when a Run finishes behind another Session.
-      const summary = viewport.locator('button.agent-turn-summary');
-      if ((await summary.getAttribute('aria-expanded')) === 'true') await summary.press('Enter');
-      await summary.and(page.locator('[aria-expanded="false"]')).press('Enter');
-      await summary.and(page.locator('[aria-expanded="true"]')).waitFor();
+      const summary = viewport.getByRole('button', { name: /^用时 .*本轮处理过程$/ });
+      // Leave tail-following through an actual user scroll before clicking.
+      // Scrolling as part of a synthetic click can race the last tail measurement.
+      await viewport.hover();
+      await page.mouse.wheel(0, -(await viewport.evaluate((element) => element.scrollHeight)));
+      await page.waitForFunction(
+        () => document.querySelector('.history-panel .conversation-viewport')?.scrollTop === 0,
+      );
+      if ((await summary.getAttribute('aria-expanded')) === 'true') await summary.click();
+      await viewport.getByRole('button', { name: /^用时 .*展开本轮处理过程$/ }).click();
+      await viewport.getByRole('button', { name: /^用时 .*收起本轮处理过程$/ }).waitFor();
       await trace.waitFor();
     } else await verifyDisclosure(1);
     await screenshot('finished-b');
@@ -518,7 +526,9 @@ export async function exerciseLiveSessionSwitches(
     // The sidebar can select the target before its cached history is verified.
     // Until then only the inert previous page may remain, with its own heading.
     const wrong = observation.frames.filter((f) =>
-      f.owners.some((owner) => owner !== f.title || (owner !== f.nav && !f.holdingPrevious)),
+      // The sidebar selects the requested target immediately. Only a frozen,
+      // inert source page may still show its own matching header and history.
+      f.owners.some((owner) => owner !== f.title || (owner !== f.nav && !f.holding)),
     );
     assert.deepEqual(wrong.slice(0, 3), [], 'cross-session content under the selected heading');
     assert.ok(

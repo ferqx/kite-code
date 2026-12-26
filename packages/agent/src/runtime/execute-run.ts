@@ -64,6 +64,7 @@ import { decisionNotices } from './decision-input';
 import { environmentId, environmentSource, taskWorktreeResolver } from './environment-context';
 import { createLoopContext } from './loop-context';
 import { settleCancelledHandoff } from './recovery';
+import { createRunInbox } from './run-inbox';
 import { RunToolProgress } from './run-tool-progress';
 import { SessionPrefix } from './session-prefix';
 
@@ -200,6 +201,16 @@ export async function executeRunWithThread(
     let inputTask:
       | Promise<{ applied: number; jobResults?: PendingRunIntake['jobResults'] }>
       | undefined;
+    const { receiveAsyncQuestions, receiveMail, questionsAtCompletion } = createRunInbox(this, {
+      command,
+      owner,
+      signal: controller.signal,
+      getRun: () => run,
+      getBinding: () => binding,
+      canReceiveQuestions: () => session.parentSessionId === null && !toolBatchActive,
+      onQuestionReply: () => inputVersion++,
+      onMail: () => inboxVersion++,
+    });
     const receivePendingInputs = (readJobs = false, allowModelSelection = true) => {
       if (inputTask) return inputTask;
       inputTask = (async () => {
@@ -317,6 +328,9 @@ export async function executeRunWithThread(
           }
           if (!page.nextAfterOrder) break;
         }
+        // Dispatch freshness checkpoints can occur with a Model or Tool already planned.
+        // Like a queued model selection, an asynchronous answer belongs to the next boundary.
+        if (allowModelSelection) applied += (await receiveAsyncQuestions()).received;
         // New child results are mailbox items. Only old unmarked records need
         // the historical report reader; it cannot observe new result mail.
         const legacy = await this.receiveLegacyReports(run, owner, controller.signal);
@@ -329,101 +343,6 @@ export async function executeRunWithThread(
         inputTask = undefined;
       });
       return inputTask;
-    };
-    let observedMailSeq = '0';
-    const receiveMail = async () => {
-      let receivedAny = false;
-      let receivedSeq = '0';
-      let afterSeq = '0';
-      let upperSeq: string | undefined;
-      for (let batch = 0; batch < 4; batch++) {
-        const page = await this.options.store.listAgentMessages({
-          expectedStoreId: run.originStoreId,
-          sessionId: run.sessionId,
-          subjectId: command.subjectId,
-          runId: run.id,
-          pendingOnly: true,
-          afterSeq,
-          ...(upperSeq === undefined ? {} : { upperSeq }),
-          limit: 50,
-        });
-        upperSeq ??= page.upperSeq;
-        receivedSeq = page.receivedSeq;
-        const pending = page.items.filter((mail) => mail.state === 'accepted');
-        for (let index = 0; index < pending.length; ) {
-          const mail = pending[index++]!;
-          if (mail.kind === 'message') {
-            const messageIds = [mail.id];
-            while (pending[index]?.kind === 'message') messageIds.push(pending[index++]!.id);
-            await this.options.store.receiveAgentMessages({
-              expectedStoreId: run.originStoreId,
-              owner,
-              runId: run.id,
-              messageIds,
-            });
-            receivedAny = true;
-            continue;
-          }
-          const command = await this.options.store.getCommand(mail.id);
-          const carrier = await this.options.store.getExecution(mail.result.executionId);
-          if (!command || !carrier) throw new AgentError('agent_message_unverifiable');
-          const carriedMessageIds = await this.carriedAgentMessageIds(
-            command,
-            carrier,
-            controller.signal,
-          );
-          const input = {
-            expectedStoreId: run.originStoreId,
-            owner,
-            commandId: mail.id,
-            carriedMessageIds,
-          };
-          let received = await this.receiveResultWithReceipt(
-            { ...input, authorization: null, activeOnly: true },
-            run.id,
-          );
-          if (
-            received.command.status === 'accepted' &&
-            (received.command.receipt as { reason?: string }).reason ===
-              'linked_report_authorization_required'
-          ) {
-            const { parentRunId } = command.request as { parentRunId: string };
-            const dispatch = await this.options.store.getRun(parentRunId);
-            const retained = this.transferContinuedReportBinding(command);
-            const authorization = dispatch
-              ? await this.authorizeJobReport(
-                  command,
-                  carrier,
-                  dispatch,
-                  retained?.binding ?? binding,
-                  controller.signal,
-                )
-              : null;
-            received = await this.receiveResultWithReceipt({ ...input, authorization }, run.id);
-          }
-          this.transferContinuedReportBinding(received.command);
-          if (received.command.status === 'accepted') this.watchDeferredReport(received.command);
-          else await this.releaseReportBinding(mail.id);
-          receivedAny ||= received.command.status === 'applied';
-        }
-        if (!page.nextAfterSeq) break;
-        afterSeq = page.nextAfterSeq;
-      }
-      const observed = receivedAny
-        ? await this.options.store.listAgentMessages({
-            expectedStoreId: run.originStoreId,
-            sessionId: run.sessionId,
-            subjectId: command.subjectId,
-            runId: run.id,
-            limit: 1,
-          })
-        : { receivedSeq };
-      if (observed.receivedSeq !== observedMailSeq) {
-        observedMailSeq = observed.receivedSeq;
-        inboxVersion++;
-        return 1;
-      }
-      return 0;
     };
     const checkpoint = async () => {
       // A model selection is applied when building the next decision, never inside a call.
@@ -1551,7 +1470,11 @@ export async function executeRunWithThread(
       const seenInteractions = new Set<string>();
       for (;;) {
         controller.signal.throwIfAborted();
+        // Capture the cursor before inspecting pending inputs and completion requirements.
         const cursor = (await this.options.store.getMetadata()).lastChangeCursor;
+        const questionBoundary = await questionsAtCompletion(cursor, receivePendingInputs);
+        if (questionBoundary === 'continue-run') continue complete;
+        if (questionBoundary === 'recheck') continue;
         const { evaluations, observation } = await this.execution.requirementEvaluation(
           scope,
           'completion',

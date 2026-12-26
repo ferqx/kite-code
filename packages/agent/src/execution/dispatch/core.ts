@@ -106,6 +106,31 @@ export class UnifiedExecution {
       ),
     });
   }
+  postRootQuestion(scope: ToolScope, executionId: string, resources?: ResourceRequest) {
+    const gate = scope.bindings?.permissions
+      ? new InteractionGate(
+          this.options.store,
+          scope.bindings.permissions,
+          this.options.waitForChange,
+        )
+      : this.interactions;
+    const post = gate.informationRequester(
+      {
+        ...this.interactionScope(scope, executionId),
+        informationResourcesHeld: !!(
+          resources?.slot ||
+          resources?.serial ||
+          ('resourcesHeldByAncestor' in scope && scope.resourcesHeldByAncestor)
+        ),
+      },
+      true,
+    );
+    return {
+      postQuestion: (request: Json) => post({ kind: 'question', request }),
+      postQuestions: (requests: readonly Json[]) =>
+        post({ kind: 'question', request: null, requests }),
+    };
+  }
   /** Timing only. Undefined before admission, null during review, then the time
    * it settled. A Job waiting for a resource may still be planned afterwards. */
   jobAuthorizationTime(executionId: string) {

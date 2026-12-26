@@ -471,27 +471,40 @@ test('leaving a session cancels the active image lease and queued thumbnails nev
   }
 });
 
-test('image metadata failures provide a retry without repeated reads and do not create an unverified preview', async () => {
-  const f = await fixture();
-  try {
-    f.corrupt(true);
-    await f.render();
-    await f.intersect(true);
-    await f.release();
-    await f.until(() => !!f.host.querySelector('button'));
-    expect(f.host.textContent).toContain('预览失败，重试');
-    expect(f.urls).toHaveLength(0);
-    await f.render();
-    expect(f.calls.filter((request) => request.method === 'input.image.open')).toHaveLength(1);
-    f.corrupt(false);
-    await act(async () => f.host.querySelector<HTMLButtonElement>('button')!.click());
-    await f.release();
-    await f.until(() => !!f.host.querySelector('img'));
-    expect(f.urls).toHaveLength(1);
-  } finally {
-    await f.close();
-  }
-});
+for (const tool of [false, true])
+  test(`a failed ${tool ? 'tool' : 'user'} image keeps its retry through cached selection until explicitly retried`, async () => {
+    const f = await fixture();
+    try {
+      f.corrupt(true);
+      await f.render(1, true, 1, 'a', { tool });
+      await f.intersect(true);
+      await f.release();
+      await f.until(() => !!f.host.querySelector('button'));
+      expect(f.host.textContent).toContain('预览失败，重试');
+      expect(f.urls).toHaveLength(0);
+      const retry = f.host.querySelector<HTMLButtonElement>('button')!;
+      await f.render(1, true, 1, 'a', { tool });
+      await f.intersect(false);
+      await f.intersect(true);
+      await f.measured();
+      await f.render(1, false, 2, 'b');
+      await f.render(1, false, 3, 'a', { tool });
+      expect(f.host.querySelector('button') === retry).toBe(true);
+      expect(retry.disabled).toBe(true);
+      await f.render(1, true, 3, 'a', { tool });
+      await f.intersect(true);
+      expect(f.host.querySelector('button') === retry).toBe(true);
+      expect(retry.disabled).toBe(false);
+      expect(f.calls.filter((request) => request.method === 'input.image.open')).toHaveLength(1);
+      f.corrupt(false);
+      await act(async () => f.host.querySelector<HTMLButtonElement>('button')!.click());
+      await f.release();
+      await f.until(() => !!f.host.querySelector('img'));
+      expect(f.urls).toHaveLength(1);
+    } finally {
+      await f.close();
+    }
+  });
 
 test('same-session refresh keeps the original open and defers gallery navigation until reads resume', async () => {
   const f = await fixture();

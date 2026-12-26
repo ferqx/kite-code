@@ -351,6 +351,7 @@ function NativeUserImage({
         bytes: preview.cost,
         release: clear,
       });
+      setError('');
       setFirstFrame(preview.firstFrame);
       setUrl(preview.url);
     },
@@ -426,7 +427,6 @@ function NativeUserImage({
       const abort = new AbortController();
       read.current = abort;
       setLoading(true);
-      setError('');
       try {
         const { props, image, index } = current.current;
         const preview = await queueImage(
@@ -474,15 +474,16 @@ function NativeUserImage({
       !card.current?.ownerDocument.hidden
     ) {
       const cached = props.previews.getDisplayPreview(scopeKey, index);
-      if (cached) {
-        setError('');
-        showPreview(cached);
-      } else if (nearby) void open(scopeKey);
+      // Reattaching the same keyed attachment restores its retry action.
+      // Only a new image or an explicit retry should start another failed read.
+      if (cached) showPreview(cached);
+      else if (nearby && !error) void open(scopeKey);
     }
     // Scope changes and Activity deactivation stop pending bytes, retaining verified media.
     return stopRead;
   }, [
     nearby,
+    error,
     visible,
     readAvailable,
     scopeKey,

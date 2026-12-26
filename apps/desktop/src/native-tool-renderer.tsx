@@ -49,6 +49,7 @@ type Options = {
   renderShellOutput?: (
     message: DesktopMessage,
     fact: NativeToolMessageFact | undefined,
+    active: boolean,
   ) => ReactNode;
   hasOriginal?: (message: DesktopMessage) => boolean;
   hasDeferredText?: (message: DesktopMessage) => boolean;
@@ -190,7 +191,9 @@ export function renderNativeToolGroup(
   const factsByMessage = new Map<string, NativeToolMessageFact | undefined>();
   const factFor = (model: DesktopMessage) => {
     if (!factsByMessage.has(model.id)) {
-      const fact = tools.get(model.id) ?? options.retainedFact(model);
+      const fact = model.retainedVerifiedReceipt
+        ? options.retainedFact(model)
+        : (tools.get(model.id) ?? options.retainedFact(model));
       factsByMessage.set(model.id, fact?.messageId === model.id ? fact : undefined);
     }
     return factsByMessage.get(model.id);
@@ -778,7 +781,8 @@ export function renderNativeToolGroup(
           if (!model) return false;
           const fact = factFor(model);
           if (fact?.planWriteFile) return false;
-          if (fact?.shellOutputError || options.renderShellOutput?.(model, fact)) return true;
+          if (fact?.shellOutputError || options.renderShellOutput?.(model, fact, false))
+            return true;
           return !model.agentWait && !model.shell && !model.webFetchBatch
             ? hasDeferredOriginal(model)
             : false;
@@ -787,7 +791,8 @@ export function renderNativeToolGroup(
           const model = messageId === undefined ? undefined : originals.get(messageId);
           if (model && factFor(model)?.planWriteFile) return null;
           const fact = model && factFor(model);
-          const shellOutput = model && open && options.renderShellOutput?.(model, fact);
+          // Pause reads on close, but keep the same output until the disclosure unmounts.
+          const shellOutput = model && options.renderShellOutput?.(model, fact, open);
           if (shellOutput) return shellOutput;
           if (model && fact?.shellOutputError)
             return (

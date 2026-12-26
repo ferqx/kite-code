@@ -7,6 +7,7 @@ import {
 } from '../../model-request-identity';
 import { AgentError, type Json } from '../types';
 import { validateAgentSource } from './agent-input-operations';
+import { isSettledAsyncQuestion } from './async-questions';
 import type { SqliteOperations } from './operations';
 
 export type AuditRow = Record<string, string | number | bigint | null>;
@@ -310,10 +311,10 @@ export function assertHistoricalInteraction(
     run.session_id!,
   );
   if (
-    e?.state !== 'planned' ||
+    (e?.state !== 'planned' && !isSettledAsyncQuestion(db, i, e)) ||
     i.origin_store_id !== storeId ||
     i.subject_id !== original?.subject_id ||
-    i.attempt !== e.attempt
+    i.attempt !== e?.attempt
   )
     throw new AgentError('run_resume_checkpoint_unavailable');
 }

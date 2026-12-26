@@ -603,6 +603,22 @@
       inset 0 0 0 1px light-dark(rgb(0 0 0 / 7%), transparent),
       0 1px 2px var(--composer-shadow-color);
   }
+  .native-async-question-group {
+    display: grid;
+    border-radius: 20px;
+    background: light-dark(color-mix(in srgb, var(--card) 96%, var(--foreground)), var(--card));
+    box-shadow:
+      inset 0 0 0 1px light-dark(rgb(0 0 0 / 7%), transparent),
+      0 1px 2px var(--composer-shadow-color);
+  }
+  .native-async-question-group > div + div {
+    border-top: 1px solid var(--border);
+  }
+  .native-async-question-group .question-interaction {
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
   .questionnaire {
     display: flex;
     flex-direction: column;
@@ -630,6 +646,21 @@
     margin-right: auto;
     color: var(--muted-foreground);
     font-size: 13px;
+  }
+  .native-async-question-heading {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 13px 19px 0;
+    color: var(--muted-foreground);
+    font-size: 13px;
+  }
+  .native-async-question-count {
+    margin-inline-start: auto;
+    font-variant-numeric: tabular-nums;
+  }
+  .native-async-question-group .questionnaire-caption {
+    display: none;
   }
   .questionnaire-type {
     flex: none;
@@ -659,6 +690,13 @@
     flex: 0 0 100%;
     font-size: 13px;
     font-weight: 500;
+  }
+  :where(.native-async-question-group) .questionnaire-header:has(.questionnaire-caption) {
+    flex-wrap: nowrap;
+  }
+  :where(.native-async-question-group) .questionnaire-header:has(.questionnaire-caption) h3 {
+    order: 0;
+    flex: 1;
   }
   .questionnaire:has(.questionnaire-text-answer) .questionnaire-header h3 {
     max-height: calc(5lh + 4px);

@@ -44,16 +44,6 @@ function object(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-function modelRoleModelIds(facts: NativeModelSettingsFacts | undefined) {
-  const fast = facts?.modelRoles?.fast;
-  if (!fast) return new Set<string>();
-  return new Set(
-    [fast.model, ...(fast.purposes?.sessionTitle ? [fast.purposes.sessionTitle.model] : [])].filter(
-      (id): id is string => typeof id === 'string',
-    ),
-  );
-}
-
 type ModelProtocol = 'chat-completions' | 'responses';
 function modelProtocol(model: {
   provider?: unknown;
@@ -328,6 +318,7 @@ export function NativeModelPicker({
   snapshots: sharedSnapshots,
   prepared,
   preview,
+  handoffDisplay,
   onError,
 }: {
   bridge: NativeBridge;
@@ -346,6 +337,7 @@ export function NativeModelPicker({
   snapshots?: NativeModelSnapshots;
   prepared?: NativePreparedModels;
   preview?: NativeModelDisplay;
+  handoffDisplay?: NativeModelDisplay;
   onError?: (message: string) => void;
 }) {
   const settingsCopy = useTranslation('settings');
@@ -558,7 +550,9 @@ export function NativeModelPicker({
       reasoningEffort,
     );
   }
-  const fastIds = modelRoleModelIds(facts);
+  // A first-send label must not short-circuit the selected session's own read.
+  const visible =
+    preview ?? (reading && !facts && !protocol.unavailable && !error ? handoffDisplay : undefined);
   return (
     <section
       data-model-picker
@@ -569,8 +563,8 @@ export function NativeModelPicker({
         <ModelEffortSelector
           scopeKey={JSON.stringify([scope.boundary, scope.displayKey])}
           model={
-            preview
-              ? preview.model
+            visible
+              ? visible.model
               : selected
                 ? {
                     id: selected.id,
@@ -580,9 +574,9 @@ export function NativeModelPicker({
                 : undefined
           }
           models={
-            preview
-              ? preview.model
-                ? [preview.model]
+            visible
+              ? visible.model
+                ? [visible.model]
                 : []
               : models.map((model) => ({
                   id: model.id,
@@ -591,11 +585,10 @@ export function NativeModelPicker({
                   ...(model.alias ? { originalName: model.model ?? model.id } : {}),
                   reasoningEffort: model.reasoningEffort ?? undefined,
                   reasoningEffortChoices: chatEffortChoices(model, facts),
-                  ...(fastIds.has(model.id) ? { roleBadges: [settingsCopy('fast')] } : {}),
                 }))
           }
           disabled={!preview && protocol.unavailable}
-          reasoningEffort={preview ? preview.reasoningEffort : (effort ?? undefined)}
+          reasoningEffort={visible ? visible.reasoningEffort : (effort ?? undefined)}
           onModelChange={(_provider, _name, id) => {
             if (id !== undefined) choose(id);
           }}

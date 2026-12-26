@@ -1287,10 +1287,7 @@ function createCanvas(
     closeTools();
     const exporting = mode === 'export';
     if ((!exporting && !history.dirty) || busy) return;
-    if (mode === 'save' && saveControl.primary.disabled) {
-      issue.textContent = saveControl.primary.title;
-      return;
-    }
+    if (mode === 'save' && !saveOriginal && !copyName) mode = 'save-as';
     busy = true;
     refresh();
     issue.textContent = '';

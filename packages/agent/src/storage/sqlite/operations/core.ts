@@ -19,6 +19,7 @@ import {
 } from '../../types';
 import { markStorageTransactionUnconfirmed } from '../../worker/error';
 import { acceptedAgentReportPositionSql } from '../agent-result-display';
+import { closeOutstandingAsyncQuestions, hasOutstandingAsyncQuestion } from '../async-questions';
 import { executionAuthorizationObservation } from '../authorization-review';
 import { recordStoppedTools, userStopCommand } from '../cancel-operations';
 import { registerChildBatchSummary } from '../child-batch-summary';
@@ -1389,6 +1390,8 @@ export class SqliteOperations {
           })
         : undefined;
       assertInputBoundary(this, String(input.runId), handoffInputId);
+      if (hasOutstandingAsyncQuestion(this, input.expectedStoreId, input.runId))
+        throw new AgentError('input_pending');
       this.active(input.owner, String(run.origin_command_id), input.runId);
       // A recorded Tool outcome_unknown can be explained by a completed reply.
       // It remains unknown in the original Execution; completion never resolves
@@ -1413,6 +1416,13 @@ export class SqliteOperations {
       userStopped ? 'cancel_requested' : (input.reason ?? null),
       input.runId,
     );
+    if (status !== 'completed')
+      closeOutstandingAsyncQuestions(
+        this,
+        input.expectedStoreId,
+        String(run.session_id),
+        input.runId,
+      );
     this.event(String(run.session_id), String(input.runId), 'run.finished');
     if (status === 'completed') registerChildBatchSummary(this, input.runId);
     const turnContext = input.turnContext;

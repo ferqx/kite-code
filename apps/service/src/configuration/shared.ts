@@ -83,6 +83,7 @@ export function readServiceRecoverySnapshot(snapshot: Json | undefined) {
       workspaceUnavailable: snapshot.workspaceUnavailable === true,
       contextTokenModelBindingDigest: snapshot.contextTokenModelBindingDigest,
       authorizationCheckPreset: snapshot.authorizationCheckPreset,
+      legacyModelRoles: snapshot.configuration.modelRoles,
       planningSnapshot: snapshot.planning ?? null,
       mcpSourceSnapshot:
         snapshot.mcp && typeof snapshot.mcp === 'object' && !Array.isArray(snapshot.mcp)

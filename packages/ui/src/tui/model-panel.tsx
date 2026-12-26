@@ -149,19 +149,6 @@ export function TuiModelPanel({ controller }: { controller: TuiController }) {
     none: 'Turn reasoning off.',
   };
   const displayModel = (id: string) => facts?.models.find((model) => model.id === id)?.model ?? id;
-  const fast = facts?.modelRoles?.fast;
-  const fastIds = new Set<string>();
-  if (fast) {
-    fastIds.add(fast.model);
-    if (fast.purposes?.sessionTitle) fastIds.add(fast.purposes.sessionTitle.model);
-  }
-  const roleSummary = !facts
-    ? undefined
-    : !fast
-      ? originalLabel('model.roleSummary')
-      : originalLabel('model.roleSummaryConfigured', {
-          model: displayModel((fast.purposes?.sessionTitle ?? fast).model),
-        });
   return (
     <TuiOverlayFrame
       compact={compact}
@@ -252,11 +239,6 @@ export function TuiModelPanel({ controller }: { controller: TuiController }) {
             </>
           ) : (
             <Box flexDirection="column">
-              {roleSummary && (
-                <Box paddingX={1}>
-                  <Text dimColor>{roleSummary}</Text>
-                </Box>
-              )}
               {rows.slice(offset, offset + page).map((model, i) => {
                 const rowIndex = offset + i;
                 const duplicate = rows.some(
@@ -273,7 +255,6 @@ export function TuiModelPanel({ controller }: { controller: TuiController }) {
                       : duplicate
                         ? terminalText(model.id)
                         : '',
-                  fastIds.has(model.id) ? originalLabel('model.fastRole') : '',
                 ]
                   .filter(Boolean)
                   .join(' · ');

@@ -157,6 +157,11 @@ function fixture(mode: Mode, testDiagnostics = false) {
   const pendingTargets: (() => void)[] = [];
   const pendingBodies: (() => void)[] = [];
   const firstSearchRead = Promise.withResolvers<void>();
+  let viewSelection = 1;
+  let refreshing = false;
+  let pagedCommand = false;
+  let shellSession = false;
+  let recheckSearch: ReturnType<typeof Promise.withResolvers<void>> | undefined;
   const state = (): NativeState => ({
     generation: 1,
     creationSubmissions: [],
@@ -166,7 +171,9 @@ function fixture(mode: Mode, testDiagnostics = false) {
     selection: {
       storeId: 'store',
       viewGeneration: revision,
-      viewSelection: 1,
+      viewSelection,
+      viewLoading: refreshing,
+      permissionUnavailable: refreshing,
       canReadWebSearchEvidence: webSearch && mode !== 'web-search-legacy',
       canReadModelOutput: false,
       session: {
@@ -320,10 +327,45 @@ function fixture(mode: Mode, testDiagnostics = false) {
     async request(request): Promise<NativeResult> {
       requests.push(request);
       switch (request.method) {
+        case 'jobOutput.close':
+          return null;
+        case 'jobOutput.open':
+          return {
+            kind: 'jobOutput.page',
+            readId: request.readId,
+            scope: {
+              generation: 1,
+              storeId: 'store',
+              originStoreId: 'store',
+              sessionId: selected,
+              workspaceId: session.workspaceId,
+              executionId: 'job',
+              viewSelection,
+              historyEpoch: 0,
+            },
+            complete: true,
+            afterSeq: '0',
+            nextAfterSeq: '1',
+            upperSeq: '1',
+            page: {
+              highWaterSeq: '1',
+              items: [
+                {
+                  executionId: 'job',
+                  seq: '1',
+                  throughSeq: '1',
+                  stream: 'stdout',
+                  droppedBytes: '0',
+                  content: 'Saved Job output',
+                },
+              ],
+            },
+          };
         case 'attach':
         case 'state':
           return state();
         case 'select':
+          if (selected !== request.sessionId) viewSelection++;
           selected = request.sessionId;
           revision++;
           return state();
@@ -349,6 +391,7 @@ function fixture(mode: Mode, testDiagnostics = false) {
             highWaterSeq: request.upperSeq,
           };
         case 'webSearch.evidence':
+          if (recheckSearch) await recheckSearch.promise;
           if (
             mode === 'web-search' &&
             requests.filter((r) => r.method === 'webSearch.evidence').length === 1
@@ -495,7 +538,7 @@ function fixture(mode: Mode, testDiagnostics = false) {
                             ? 'outcome_unknown'
                             : 'succeeded',
                       resultRevision: '1',
-                      target: 'same.txt',
+                      target: mode === 'write-diff' ? '/workspace/same.txt' : 'same.txt',
                     }))
                   : request.method === 'fileTargets.list' && confirmedDiff
                     ? diffIds.map((messageId) => ({
@@ -564,6 +607,16 @@ function fixture(mode: Mode, testDiagnostics = false) {
                           resultRevision: '1',
                           target: '命令描述',
                           shellResultVerified: true,
+                          ...(shellSession && {
+                            shellJobExecutionId: 'job',
+                            shellSession: {
+                              sessionId: 1,
+                              jobExecutionId: 'job',
+                              starterExecutionId: 'execution',
+                              terminal: true,
+                              end: { afterSeq: '1', offset: 0 },
+                            },
+                          }),
                           ...(shellOutputUnavailable
                             ? { shellOutputError: true }
                             : {
@@ -578,9 +631,22 @@ function fixture(mode: Mode, testDiagnostics = false) {
                           shellInput: {
                             operation: 'execute',
                             shellId: 'shell-fixture',
-                            command: 'Get-Location',
-                            commandOffset: 0,
-                            commandNextOffset: null,
+                            command:
+                              pagedCommand && request.method === 'toolMessages.list'
+                                ? request.commandOffsets?.receipt
+                                  ? 'end'
+                                  : 'x'.repeat(8192)
+                                : 'Get-Location',
+                            commandOffset:
+                              request.method === 'toolMessages.list'
+                                ? (request.commandOffsets?.receipt ?? 0)
+                                : 0,
+                            commandNextOffset:
+                              pagedCommand &&
+                              request.method === 'toolMessages.list' &&
+                              !request.commandOffsets?.receipt
+                                ? 8192
+                                : null,
                           },
                         },
                       ]
@@ -764,6 +830,30 @@ function fixture(mode: Mode, testDiagnostics = false) {
     until,
     requests,
     expectedShellOutput,
+    holdSearch() {
+      recheckSearch = Promise.withResolvers<void>();
+      return recheckSearch.resolve;
+    },
+    bindShellJob() {
+      shellSession = true;
+    },
+    notifyShellOutput: (cursor: string) =>
+      act(async () => {
+        for (const listener of listeners)
+          listener({
+            kind: 'shellOutput.changed',
+            generation: 1,
+            storeId: 'store',
+            sessionId: selected,
+            viewSelection,
+            historyEpoch: 0,
+            executionId: 'job',
+            cursor,
+          });
+      }),
+    pageCommand() {
+      pagedCommand = true;
+    },
     releaseFirstSearchRead: () => act(async () => firstSearchRead.resolve()),
     setFileOpenable: (openable: boolean) => {
       fileOpenable = openable;
@@ -808,6 +898,13 @@ function fixture(mode: Mode, testDiagnostics = false) {
       if (generating) await until(() => !!host.querySelector('.image-generation-progress'));
       else if (mode === 'unsupported') await act(async () => nextDesktopPresentation(dom));
       else await until(() => requests.some((request) => request.method === 'toolMessages.list'));
+    },
+    refreshHistory: async (loading: boolean) => {
+      await act(async () => {
+        refreshing = loading;
+        revision++;
+        for (const listener of listeners) listener({ kind: 'changed', generation: 1 });
+      });
     },
     appendReply: async () => {
       await act(async () => {
@@ -879,7 +976,10 @@ function fixture(mode: Mode, testDiagnostics = false) {
         button!.click();
       });
       await until(
-        () => !!host.querySelector('.conversation :is(.tool-activity,.conversation-trace)'),
+        () =>
+          !!host.querySelector(
+            '.conversation :is(.tool-activity,.conversation-trace,.turn-diff-toggle)',
+          ),
       );
     },
     async close() {
@@ -1483,7 +1583,7 @@ test('a permanently unverified mixed tool preserves its verified sibling file ac
     await f.flush();
     await f.openTurn();
     const aggregate = f.host.querySelector<HTMLButtonElement>('.conversation-trace-trigger')!;
-    expect(aggregate.textContent).toBe('写入了文件');
+    expect(aggregate.textContent).toBe('已修改 1 个文件');
     await act(async () => aggregate.click());
     await f.flushTargets();
     expect(f.host.querySelector('.conversation-trace-trigger') === aggregate).toBe(true);
@@ -1573,6 +1673,7 @@ test('Native rechecks file opening eligibility after returning to the session', 
     await f.selectOriginal();
     await f.settlePresentation();
     expect(link()?.disabled).toBe(true);
+    expect(link()?.textContent).toBe('same.txt');
     await f.flush();
     expect(link()?.disabled).toBe(true);
     expect(link()?.textContent).toBe('same.txt');
@@ -1599,6 +1700,18 @@ test('Native turn footer and folded file row show +0 for a confirmed empty file'
     expect(f.host.querySelector('.turn-diff-file')?.textContent).not.toContain('空文件');
     await act(async () => preview.click());
     expect(f.host.querySelector('.turn-diff-file')?.textContent).toContain('空文件');
+    await f.selectOther();
+    expect(f.host.querySelector('.turn-diff-toggle')).toBeNull();
+    await f.selectOriginal();
+    await f.settlePresentation();
+    const footer = () => f.host.querySelector<HTMLButtonElement>('.turn-diff-toggle');
+    expect(footer()?.textContent).toBe(summary.textContent);
+    expect(footer()?.disabled).toBe(true);
+    expect(f.host.querySelector('.turn-diff-file')).toBeNull();
+    await f.flush();
+    await f.until(() => footer()?.disabled === false);
+    expect(footer()?.textContent).toBe(summary.textContent);
+    expect(footer()?.getAttribute('aria-expanded')).toBe('false');
   } finally {
     await f.close();
   }
@@ -1611,7 +1724,7 @@ test('Native grouped edits on the same path retain one file row per verified rec
     await f.flush();
     await f.openTurn();
     const trace = f.host.querySelector<HTMLButtonElement>('.conversation-trace > button')!;
-    expect(trace.textContent).toBe('编辑了文件');
+    expect(trace.textContent).toBe('已修改 1 个文件');
     await act(async () => trace.click());
     const files = [
       ...f.host.querySelectorAll<HTMLButtonElement>(
@@ -1667,6 +1780,137 @@ test('Native ignores late file metadata from a session the reader has left', asy
     expect(f.host.querySelector('.conversation-viewport')?.textContent).toContain('Other session');
     expect(f.host.querySelector('.tool-edit-heading')).toBeNull();
     expect(f.requests.some((request) => request.method === 'fileChanges.detail')).toBe(false);
+  } finally {
+    await f.close();
+  }
+});
+
+test('an expanded search keeps verified sources across selection and delayed evidence', async () => {
+  const f = fixture('web-search-trace');
+  try {
+    await f.render();
+    await f.flush();
+    await f.openTurn();
+    await f.toggle();
+    const link = () => f.host.querySelector('.web-search-sources a');
+    await f.until(() => !!link());
+    const originalLink = link();
+    const reads = () => f.requests.filter((r) => r.method === 'webSearch.evidence').length;
+    const initialReads = reads();
+    await f.refreshHistory(true);
+    await f.settlePresentation();
+    expect(link() === originalLink).toBe(true);
+    expect(reads()).toBe(initialReads);
+    await f.refreshHistory(false);
+    await f.settlePresentation();
+    expect(link() === originalLink).toBe(true);
+    const release = f.holdSearch();
+    await f.selectOther();
+    await f.selectOriginal();
+    await f.settlePresentation();
+    expect(link() === originalLink).toBe(true);
+    await f.flush();
+    await f.until(() =>
+      f.requests.some((r) => r.method === 'webSearch.evidence' && r.viewSelection > 1),
+    );
+    expect(link() === originalLink).toBe(true);
+    await act(async () => release());
+    await f.settlePresentation();
+    expect(link() === originalLink).toBe(true);
+  } finally {
+    await f.close();
+  }
+});
+
+test('a returning Shell keeps its complete command throughout paged revalidation', async () => {
+  const f = fixture('shell-saved-preview');
+  try {
+    f.pageCommand();
+    await f.render();
+    await f.flush();
+    await f.flush();
+    await f.toggle();
+    const command = () => f.host.querySelector('.shell-command-text');
+    const originalCommand = command();
+    expect(originalCommand?.textContent).toBe('x'.repeat(8192) + 'end');
+    await f.selectOther();
+    await f.selectOriginal();
+    await f.settlePresentation();
+    expect(command() === originalCommand).toBe(true);
+    await f.flush();
+    expect(command() === originalCommand).toBe(true);
+    expect(
+      f.requests.filter(
+        (r) => r.method === 'toolMessages.list' && r.commandOffsets?.receipt === 8192,
+      ),
+    ).toHaveLength(2);
+    await f.flush();
+    expect(command() === originalCommand).toBe(true);
+  } finally {
+    await f.close();
+  }
+});
+
+test('a closing Shell pauses reads and keeps the original output through a reversed collapse', async () => {
+  const f = fixture('shell-saved-preview');
+  try {
+    f.bindShellJob();
+    await f.render();
+    await f.flush();
+    await f.toggle();
+    const output = () => f.host.querySelector('.shell-output-viewport pre');
+    const reads = () => f.requests.filter((r) => r.method === 'jobOutput.open').length;
+    await f.until(() => output()?.textContent === 'Saved Job output');
+    const original = output()!;
+    const panel = original.closest<HTMLElement>('.tool-activity-content')!;
+    const exit = Promise.withResolvers<void>();
+    panel.getAnimations = () => [
+      {
+        animationName: 'collapsible-motion-collapse',
+        finished: exit.promise,
+      } as unknown as Animation,
+    ];
+    const opened = reads();
+    await f.toggle();
+    await f.notifyShellOutput('1');
+    expect(reads()).toBe(opened);
+    expect(output() === original).toBe(true);
+    expect(original.textContent).toBe('Saved Job output');
+    await f.toggle();
+    await act(async () => exit.resolve());
+    await f.until(() => reads() > opened);
+    expect(output() === original).toBe(true);
+    const resumed = reads();
+    await f.notifyShellOutput('2');
+    await f.until(() => reads() > resumed);
+    panel.getAnimations = () => [];
+    await f.toggle();
+    expect(output()).toBeNull();
+  } finally {
+    await f.close();
+  }
+});
+
+test('history refresh pauses the Shell reader without replacing its verified output', async () => {
+  const f = fixture('shell-saved-preview');
+  try {
+    f.bindShellJob();
+    await f.render();
+    await f.flush();
+    await f.toggle();
+    const output = () => f.host.querySelector('.shell-output-viewport pre');
+    const reads = () => f.requests.filter((r) => r.method === 'jobOutput.open').length;
+    await f.until(() => output()?.textContent === 'Saved Job output');
+    const original = output();
+    const opened = reads();
+    await f.refreshHistory(true);
+    await f.settlePresentation();
+    expect(output() === original).toBe(true);
+    expect(output()?.textContent).toBe('Saved Job output');
+    expect(reads()).toBe(opened);
+    await f.refreshHistory(false);
+    await f.until(() => reads() > opened);
+    expect(output() === original).toBe(true);
   } finally {
     await f.close();
   }

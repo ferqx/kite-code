@@ -217,11 +217,14 @@ test('original readonly cards keep saved generic answers, cancellation and exact
 
     const plan = { ...cards[2]!, definitionId: 'planning.review', definitionVersion: '1' };
     let reads = 0;
+    let planSelection = 3;
+    const resumed = Promise.withResolvers<void>();
     const planBridge: NativeBridge = {
       ...bridge,
       request: async (input) => {
         if (input.method === 'interactionHistory.close') return null;
         if (input.method !== 'interactionHistory.open') throw Error('unexpected plan read');
+        if (input.viewSelection === 4) await resumed.promise;
         if (++reads === 1)
           throw Object.assign(Error('native_selection_changed'), {
             code: 'native_selection_changed',
@@ -231,7 +234,7 @@ test('original readonly cards keep saved generic answers, cancellation and exact
           readId: input.readId,
           scope: {
             generation: 1,
-            viewSelection: 3,
+            viewSelection: input.viewSelection,
             historyEpoch: 1,
             storeId: 'store',
             sessionId: 'session',
@@ -246,7 +249,11 @@ test('original readonly cards keep saved generic answers, cancellation and exact
         <NativeInteractionHistory
           bridge={planBridge}
           generation={1}
-          selection={{ ...selection('session', 3), viewLoading: loading }}
+          selection={{
+            ...selection('session', planSelection),
+            viewLoading: loading,
+            permissionUnavailable: loading,
+          }}
           historyEpoch={1}
           planReview={{
             executionId: 'execution',
@@ -264,7 +271,16 @@ test('original readonly cards keep saved generic answers, cancellation and exact
     expect(reads).toBe(1);
     await act(async () => renderPlan());
     expect(reads).toBe(2);
-    expect(container.querySelector('.plan-review-document-card')?.textContent).toContain('已批准');
+    const card = container.querySelector('.plan-review-document-card');
+    expect(card?.textContent).toContain('已批准');
+    planSelection++;
+    await act(async () => renderPlan(true));
+    expect(reads).toBe(2);
+    expect(container.querySelector('.plan-review-document-card') === card).toBe(true);
+    await act(async () => renderPlan());
+    expect(container.querySelector('.plan-review-document-card') === card).toBe(true);
+    await act(async () => resumed.resolve());
+    expect(container.querySelector('.plan-review-document-card') === card).toBe(true);
     expect(container.querySelector('[role="alert"]')).toBeNull();
   } finally {
     await act(async () => root.unmount());

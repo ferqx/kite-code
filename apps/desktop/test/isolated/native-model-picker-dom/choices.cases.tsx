@@ -990,6 +990,62 @@ export function registerChoicesTests() {
     }
   });
 
+  test('a first-send label keeps the same trigger while the session independently verifies the model', async () => {
+    for (const failed of [false, true]) {
+      const f = fixture();
+      const ready: boolean[] = [];
+      const calls: NativeRequest[] = [];
+      let finish!: () => void;
+      const bridge: NativeBridge = {
+        watch: () => () => {},
+        request: async (input) => {
+          calls.push(input);
+          await new Promise<void>((resolve) => {
+            finish = resolve;
+          });
+          if (failed) throw Error('model_catalogue_unavailable');
+          return { ...facts, selectedModelId: 'a' };
+        },
+      };
+      try {
+        await act(async () =>
+          f.root.render(
+            <NativeModelPicker
+              bridge={bridge}
+              generation={1}
+              selection={selected('new')}
+              handoffDisplay={{
+                model: { id: 'b', provider: 'deepseek', name: 'First model' },
+                reasoningEffort: 'high',
+              }}
+              value={{}}
+              onReady={(value) => ready.push(value)}
+              onChange={() => {
+                throw Error('unverified_model_change');
+              }}
+            />,
+          ),
+        );
+        const trigger = f.element.querySelector<HTMLButtonElement>('[data-model-trigger]')!;
+        expect(calls).toHaveLength(1);
+        expect(trigger.textContent).toContain('First model');
+        expect(trigger.disabled).toBe(true);
+        expect(ready.at(-1)).toBe(false);
+        await act(async () => finish());
+        expect(f.element.querySelector('[data-model-trigger]') === trigger).toBe(true);
+        expect(trigger.textContent).not.toContain('First model');
+        expect(ready.at(-1)).toBe(!failed);
+        if (failed)
+          expect(f.element.querySelector('[role="alert"]')?.textContent).toContain(
+            '模型目录不可用',
+          );
+        else expect(trigger.textContent).toContain('remote-a');
+      } finally {
+        await f.close();
+      }
+    }
+  });
+
   test('an inactive picker retains display without reading and discards both late failures and late successes', async () => {
     for (const failed of [true, false]) {
       const f = fixture(),

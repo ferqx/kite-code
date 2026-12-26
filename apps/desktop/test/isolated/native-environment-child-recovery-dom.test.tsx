@@ -1146,10 +1146,13 @@ test('retained child history freezes at its last observation and a reopened time
   try {
     await render(active, true);
     const clock = () => host.querySelector('.agent-turn-running')?.textContent;
+    const shimmer = () => host.querySelector('.agent-turn-running [class~="motion-safe:shimmer"]');
     expect(clock()).toBe('进行中 40 秒');
+    expect(shimmer()).toBeNull();
     expect(host.textContent).toContain('Saved progress');
     await render(active, false);
     expect(clock()).toBe('进行中 30 分 0 秒');
+    expect(shimmer()).toBeNull();
     await render(stopped, false);
     expect(clock()).toBeUndefined();
     expect(host.textContent).toContain('子 Agent 达到 30 分钟执行时限，已停止');

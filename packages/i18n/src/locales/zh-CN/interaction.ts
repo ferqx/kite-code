@@ -1,5 +1,6 @@
 export default {
   'followUpQuestions': '补充问题',
+  'remainingQuestionCount': '待答 {count} 题',
   '': '·',
   'answerSavedSubmitting': '回答已保存，正在提交…',
   'submittingAnswer': '正在提交回答…',

@@ -1,7 +1,9 @@
 import type { Message } from '@kite-ai/client';
 import type { Message as DesktopMessage, WorkspaceSummary } from '@kite-ai/ui/desktop';
 import { currentLanguage, displayText } from '@kite-ai/ui/desktop/messages';
+import { nativeAskReplyRows, nativeAskReplyText } from './native-ask-reply-display';
 import type { NativeDirectory, NativeSelection, NativeState } from './native-bridge';
+import { isNativeAskUserQuestion, nativeAskUserInSelection } from './native-input';
 import { visualPlainText } from './visualize/legacy';
 
 type SessionSummary = WorkspaceSummary['sessions'][number];
@@ -26,6 +28,21 @@ function desktopSessionSummary(
         ? 'continuing'
         : worktree.status
       : undefined;
+  const observed = selection?.storeId === directory.storeId && selection.session.id === session.id;
+  const observedPending = observed
+    ? selection.interactions.filter(
+        (card) =>
+          card.state === 'pending' &&
+          (!isNativeAskUserQuestion(card) || nativeAskUserInSelection(card, selection)),
+      )
+    : undefined;
+  // Pending questions are still actionable in the conversation footer, but a
+  // V2 ask receipt doesn't make the session wait or hide its actual Run state.
+  const passiveQuestions =
+    observedPending?.filter(
+      (card) =>
+        isNativeAskUserQuestion(card) && card.policyRevision === 'information-async-question-2',
+    ).length ?? 0;
   if (session.activity) {
     const { run, queued, pendingInteractions, updatedAt } = session.activity;
     const sidebarTime = run?.sortAt ?? (run?.isActive ? null : updatedAt);
@@ -53,7 +70,6 @@ function desktopSessionSummary(
       ...(!directory.unavailable && !unconfirmed ? { pendingInteractions } : {}),
     };
   }
-  const observed = selection?.storeId === directory.storeId && selection.session.id === session.id;
   const active = observed ? selection.runs.find((run) => run.isActive) : undefined;
   return {
     sessionId: session.id,
@@ -70,12 +86,7 @@ function desktopSessionSummary(
             : active?.status === 'cancelling'
               ? displayText('activity', 'stopping')
               : (active?.status ?? (compressionActive ? 'running' : 'idle')),
-    ...(observed
-      ? {
-          pendingInteractions: selection.interactions.filter((card) => card.state === 'pending')
-            .length,
-        }
-      : {}),
+    ...(observedPending ? { pendingInteractions: observedPending.length - passiveQuestions } : {}),
   };
 }
 
@@ -350,7 +361,8 @@ export function rememberDesktopHistoryMessages(
   for (const row of projected) {
     const message = originals.get(row.id);
     // Compression titles are generated in the active renderer locale, never the worker locale.
-    if (message && !message.compression) preparedHistoryMessages.set(message, row);
+    if (message && !message.compression && message.inputKind !== 'interaction.answer')
+      preparedHistoryMessages.set(message, row);
   }
 }
 
@@ -491,10 +503,12 @@ export function desktopMessages(messages: readonly Message[]): DesktopMessage[] 
       !message.files?.length &&
       !message.images?.length;
     const optimized = isContextOptimization(message);
+    const askReply = nativeAskReplyRows(message);
     return {
       id: message.id,
       ...(message.createdAt === undefined ? {} : { createdAtMs: message.createdAt }),
       role: message.compression ? 'system' : thinking ? 'thinking' : message.role,
+      ...(askReply ? { askReply } : {}),
       ...(toolDeclaration ? { presentation: 'hidden' as const } : {}),
       ...(message.compression
         ? {
@@ -519,7 +533,9 @@ export function desktopMessages(messages: readonly Message[]): DesktopMessage[] 
         message.compression || thinking
           ? ''
           : message.role === 'user'
-            ? desktopUserText(message.content)
+            ? askReply
+              ? nativeAskReplyText(askReply)
+              : desktopUserText(message.content)
             : message.content,
       ...((message.files?.length ?? 0) + (message.images?.length ?? 0) > 0
         ? { hasAttachments: true }

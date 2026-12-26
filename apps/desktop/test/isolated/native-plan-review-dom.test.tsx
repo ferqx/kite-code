@@ -329,6 +329,17 @@ test('Native puts plan decisions in the composer slot and restores the original 
         button.textContent?.startsWith('停止原 Job'),
       ),
     ).toBe(true);
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('.plan-review-document-heading button')!.click(),
+    );
+    waitingPlans.add('b');
+    await click('Plan B');
+    expect(promptValue(replyInput())).toBe('');
+    expect(host.querySelector('[aria-label="完整计划正文"]')).toBeNull();
+    await click('Plan A');
+    expect(host.querySelector('[aria-label="完整计划正文"]')).not.toBeNull();
+    expect(promptValue(replyInput())).toBe(reviewDraft);
+    waitingPlans.delete('b');
     await click('Plan B');
     expect(promptValue(mainInput())).toBe('  main b\n雪🙂  ');
     await act(async () => setPromptText(mainInput()!, 'other B'));

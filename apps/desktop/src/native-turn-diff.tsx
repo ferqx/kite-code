@@ -7,7 +7,16 @@ import {
   useConversationReadActive,
 } from '@kite-ai/ui/desktop';
 import { useTranslation } from '@kite-ai/ui/desktop/messages';
-import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from 'react';
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useState,
+} from 'react';
 import type { NativeFileChange, NativeFileChangeDetail } from './file-changes-bridge';
 import type { NativeBridge } from './native-bridge';
 import { nativeOutputRunId } from './native-output-files';
@@ -23,11 +32,12 @@ type Source = {
   messages: readonly Message[];
   entries: readonly NativeFileChange[];
   pendingRuns?: ReadonlySet<string>;
+  refreshing?: boolean;
   loading: boolean;
 };
 type Result = NonNullable<NativeFileChangeDetail['turn']>;
 type FileRow = { id: string; path: string; result: Result | { status: 'error' } };
-type Group = { ids: string[]; files: Map<string, NativeFileChange> };
+type Group = { ids: string[]; receipts: string[]; files: Map<string, NativeFileChange> };
 const TurnSource = createContext<
   { disclosureKey: string; source: Source; groups: Map<string, Group> } | undefined
 >(undefined);
@@ -45,10 +55,11 @@ export function TurnDiffSource({ value, children }: { value?: Source; children: 
       if (!entry.turnOwner || !entry.path || !entry.turnSeq) continue;
       let group = owners.get(entry.turnOwner);
       if (!group) {
-        group = { ids: [], files: new Map() };
+        group = { ids: [], receipts: [], files: new Map() };
         owners.set(entry.turnOwner, group);
       }
       group.ids.push(entry.changeId);
+      group.receipts.push(entry.messageId);
       const previous = group.files.get(entry.path);
       if (!previous?.turnSeq || BigInt(entry.turnSeq) > BigInt(previous.turnSeq))
         group.files.set(entry.path, entry);
@@ -85,19 +96,65 @@ export function TurnDiffSource({ value, children }: { value?: Source; children: 
   return <TurnSource value={context}>{children}</TurnSource>;
 }
 
-export function NativeTurnDiff({ turnId, owner }: { turnId: string; owner?: string }) {
+// Only the collapsed totals survive a selection change. Main issues new change
+// handles on every list read, including for the same immutable receipts.
+type Totals = { count: number; added: number; removed: number; complete: boolean };
+type SavedTotals = { turn: string; scope: string; receipts: string; view: number; totals: Totals };
+
+function PendingTotals({ totals }: { totals: Totals }) {
+  const uiText = useTranslation('activity');
+  return (
+    <section className="turn-diff" aria-label={uiText('filesChangedThisTurn')}>
+      <button type="button" className="turn-diff-toggle" disabled aria-expanded={false}>
+        <SummaryLabel {...totals} />
+        <Chevron />
+      </button>
+    </section>
+  );
+}
+
+export function NativeTurnDiff({
+  turnId,
+  owner,
+  snapshotOnly,
+}: {
+  turnId: string;
+  owner?: string;
+  snapshotOnly?: boolean;
+}) {
   const context = useContext(TurnSource);
-  if (!context) return null;
-  const { source, groups } = context;
-  const run = nativeOutputRunId(turnId, source.storeId, source.sessionId);
-  const group = groups.get(owner ?? run ?? turnId);
-  if (!group) return null;
+  const active = useConversationReadActive();
+  const [saved, setSaved] = useState<SavedTotals>();
+  const turn = JSON.stringify([turnId, owner]);
+  const prior = saved?.turn === turn ? saved : undefined;
+  const source = context?.source;
+  const run = source && nativeOutputRunId(turnId, source.storeId, source.sessionId);
+  const group = context?.groups.get(owner ?? run ?? turnId);
+  const scope = source && JSON.stringify([source.generation, source.storeId, source.sessionId]);
+  // A completed list without this group (including a failed verification) ends
+  // display reuse. A later selection must not resurrect those totals.
+  const invalidated = active && !group && !source?.refreshing && !source?.loading;
+  useLayoutEffect(() => {
+    if (invalidated) setSaved(undefined);
+  }, [invalidated]);
+  if (!context || !source || !scope)
+    return !active && prior ? <PendingTotals totals={prior.totals} /> : null;
+  if (!group)
+    return prior?.scope === scope && prior.view !== source.viewSelection && source.refreshing ? (
+      <PendingTotals totals={prior.totals} />
+    ) : null;
+  const receipts = JSON.stringify(group.receipts);
   return (
     <Summary
       key={JSON.stringify(group.ids)}
+      previous={prior?.scope === scope && prior.receipts === receipts ? prior.totals : undefined}
+      onSettled={(totals) =>
+        setSaved(totals ? { turn, scope, receipts, view: source.viewSelection, totals } : undefined)
+      }
       disclosureKey={context.disclosureKey}
       source={source}
       files={Array.from(group.files.values())}
+      snapshotOnly={snapshotOnly}
     />
   );
 }
@@ -165,14 +222,33 @@ function Counts({ added, removed }: { added: number; removed: number }) {
     </span>
   );
 }
+function SummaryLabel({ count, added, removed, complete }: Totals) {
+  const uiText = useTranslation('activity');
+  return (
+    <>
+      {uiText('workspaceChangePanelsFiles', [count])}
+      {complete ? (
+        <Counts added={added} removed={removed} />
+      ) : (
+        <small>{uiText('incompleteDiff')}</small>
+      )}
+    </>
+  );
+}
 function Summary({
+  previous,
+  onSettled,
   source,
   files,
   disclosureKey,
+  snapshotOnly,
 }: {
+  previous?: Totals;
+  onSettled: (value: Totals | undefined) => void;
   source: Source;
   files: NativeFileChange[];
   disclosureKey: string;
+  snapshotOnly?: boolean;
 }) {
   const uiText = useTranslation('activity');
 
@@ -240,7 +316,7 @@ function Summary({
     const row = results.get(changeId);
     return row && row.result.status !== 'unchanged' ? [row] : [];
   });
-  if (!rows.length) return null;
+
   let added = 0,
     removed = 0,
     complete = true;
@@ -252,6 +328,14 @@ function Summary({
     added += result.added;
     removed += result.removed;
   }
+  const count = rows.length;
+  const ready = results.size === files.length;
+  const remember = useEffectEvent(onSettled);
+  useLayoutEffect(() => {
+    if (ready) remember(count ? { count, added, removed, complete } : undefined);
+  }, [ready, count, added, removed, complete]);
+  if (!ready && previous) return <PendingTotals totals={previous} />;
+  if (!count) return null;
   return (
     <section className="turn-diff" aria-label={uiText('filesChangedThisTurn')}>
       <button
@@ -263,21 +347,14 @@ function Summary({
         {results.size < files.length ? (
           <small>{uiText('readingDiff')}</small>
         ) : (
-          <>
-            {uiText('workspaceChangePanelsFiles', [rows.length])}
-            {complete ? (
-              <Counts added={added} removed={removed} />
-            ) : (
-              <small>{uiText('incompleteDiff')}</small>
-            )}
-          </>
+          <SummaryLabel count={count} added={added} removed={removed} complete={complete} />
         )}
         <Chevron />
       </button>
       {open && (
         <div className="turn-diff-list">
           {rows.map((row) => (
-            <File key={row.id} row={row} source={source} />
+            <File key={row.id} row={row} source={source} snapshotOnly={snapshotOnly} />
           ))}
           {rows.some((row) => row.result.status === 'error') && (
             <button type="button" disabled={busy} onClick={() => setRetry(retry + 1)}>
@@ -289,7 +366,15 @@ function Summary({
     </section>
   );
 }
-function File({ row: { id, path, result }, source }: { row: FileRow; source: Source }) {
+function File({
+  row: { id, path, result },
+  source,
+  snapshotOnly,
+}: {
+  row: FileRow;
+  source: Source;
+  snapshotOnly?: boolean;
+}) {
   const uiText = useTranslation('activity');
 
   const openChanges = useContext(OpenWorkspaceChangeContext);
@@ -315,8 +400,8 @@ function File({ row: { id, path, result }, source }: { row: FileRow; source: Sou
           className="turn-diff-name"
           title={path}
           aria-label={path}
-          disabled={source.loading || !openChanges}
-          onClick={() => openChanges?.(path)}
+          disabled={source.loading || (!snapshotOnly && !openChanges)}
+          onClick={() => (snapshotOnly ? setOpen(!open) : openChanges?.(path))}
         >
           <FileLabel path={path} />
         </button>

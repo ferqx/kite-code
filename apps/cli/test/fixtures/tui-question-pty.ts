@@ -2,7 +2,7 @@ import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { CLIServiceArtifact } from '../../host';
 
-const settings = JSON.parse(readFileSync(join(import.meta.dir, 'settings.json'), 'utf8')) as {
+const settings = JSON.parse(readFileSync(new URL('./settings.json', import.meta.url), 'utf8')) as {
   root: string;
   workspace: string;
   dataRoot: string;
@@ -36,6 +36,11 @@ if (!process.stdin.isTTY) {
         },
       });
     },
+  });
+  record('terminal-lifecycle.jsonl', {
+    phase: 'service-cleanup-returned',
+    pid: process.pid,
+    at: Date.now(),
   });
   record('service-exit.jsonl', {
     pid: process.pid,
@@ -82,5 +87,11 @@ if (!process.stdin.isTTY) {
     cwd: settings.workspace,
     exitSignal: exit.signal,
     onLaunched: ({ pid }) => record('owned-service.jsonl', { pid }),
+  });
+  record('terminal-lifecycle.jsonl', {
+    phase: 'host-returned',
+    pid: process.pid,
+    exitCode: process.exitCode,
+    at: Date.now(),
   });
 }

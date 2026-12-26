@@ -1361,3 +1361,229 @@ test('late informational plan answer remains historical after cancellation and c
     await f.cleanup();
   }
 });
+
+for (const timing of ['during_tool', 'parked', 'cancelled', 'dispatch_race', 'resume'] as const)
+  test(`root deferred question remains original and consumes one reply at a safe boundary: ${timing}`, async () => {
+    const f = await fixture(true);
+    try {
+      await f.store.beginRunRequirementsInitialization({ ...f.write, runId: f.run.id });
+      await f.store.registerRunRequirements({
+        ...f.write,
+        runId: f.run.id,
+        requirements: [],
+        initialize: true,
+      });
+      const modelInput = { messages: [], modelId: 'fixed' };
+      const askInput = { questions: [{ question: 'Destination?', options: ['大阪', '京都'] }] };
+      const inputDigest = await semanticDigest(askInput);
+      const modelSource = {
+        kind: 'fixture',
+        toolBindings: [{ id: 'ask_user', version: '1', extensionId: 'builtin.ask-user' }],
+      };
+      const identity = {
+        ...f.write,
+        sessionId: 's',
+        runId: f.run.id,
+        originCommandId: 'work',
+        stepId: 'question-step',
+        definitionVersion: '1',
+      };
+      await f.store.planExecution({
+        ...identity,
+        executionId: 'model',
+        callId: 'model-call',
+        kind: 'model',
+        definitionId: 'fixed',
+        input: modelInput,
+        decisionSource: modelSource,
+      });
+      await f.store.markDispatching({
+        ...f.write,
+        executionId: 'model',
+        authorization: {
+          allowed: true,
+          revision: '1',
+          definitionVersion: '1',
+          inputDigest: await semanticDigest(modelInput),
+        },
+        requirements: [],
+        freshness: { checked: true, source: modelSource },
+      });
+      const toolCalls = [
+        { id: 'question-call', name: 'ask_user', arguments: JSON.stringify(askInput) },
+      ];
+      await f.store.finishExecution({
+        ...f.write,
+        executionId: 'model',
+        status: 'succeeded',
+        result: { content: '', toolCalls, finishReason: 'tool_calls' },
+        message: { role: 'assistant', content: '', toolCalls, sourceIds: ['model'] },
+      });
+      const source = { kind: 'model_decision', modelExecutionId: 'model' };
+      await f.store.planExecution({
+        ...identity,
+        executionId: 'ask',
+        callId: 'question-call',
+        kind: 'tool',
+        definitionId: 'ask_user',
+        input: askInput,
+        decisionSource: source,
+      });
+      await f.store.markDispatching({
+        ...f.write,
+        executionId: 'ask',
+        authorization: { allowed: true, revision: '1', definitionVersion: '1', inputDigest },
+        requirements: [],
+        freshness: { checked: true, source },
+      });
+      const request = {
+        ...f.request('question', 'ask', 'question'),
+        definitionId: 'ask_user',
+        policyRevision: 'information-async-question-1',
+        informationPermission: { revision: '1', bindingDigest: '0'.repeat(64) },
+        inputDigest,
+        source,
+        request: {
+          schema: {
+            type: 'object',
+            properties: {
+              q1: {
+                title: 'Destination?',
+                oneOf: [
+                  { const: 'q1-o1', title: '大阪' },
+                  { const: 'q1-o2', title: '京都' },
+                ],
+              },
+            },
+            required: ['q1'],
+            additionalProperties: false,
+          },
+        },
+      };
+      await rejected(
+        f.store.requestInteraction({ ...request, informationPermission: undefined }),
+        'interaction_binding_changed',
+      );
+      expect(await f.store.requestInteraction(request)).toMatchObject({
+        state: 'pending',
+        runId: f.run.id,
+      });
+      expect((await f.store.getRun(f.run.id))?.status).toBe('running');
+      const answer = f.answer('question', 'answer-one', {
+        kind: 'question',
+        answers: { q1: 'q1-o2' },
+      });
+      const drain = { ...f.write, runId: f.run.id };
+      const finish = { ...drain, requirements: [], status: 'completed' as const };
+      if (timing === 'during_tool') {
+        await f.store.answerInteraction(answer);
+        await rejected(f.store.receiveAsyncQuestions(drain), 'execution_unsettled');
+      }
+      const details = { status: 'pending', interactionId: 'question' };
+      await f.store.finishExecution({
+        ...f.write,
+        executionId: 'ask',
+        status: 'succeeded',
+        result: { outcome: 'succeeded', content: JSON.stringify(details), details },
+        message: {
+          role: 'tool',
+          content: JSON.stringify(details),
+          toolCallId: 'question-call',
+          sourceIds: ['ask'],
+        },
+      });
+      await rejected(f.store.finishRun(finish), 'input_pending');
+      if (timing !== 'during_tool') {
+        expect(await f.store.receiveAsyncQuestions({ ...drain, park: true })).toEqual({
+          received: 0,
+          pending: true,
+        });
+        expect((await f.store.getRun(f.run.id))?.status).toBe('waiting_interaction');
+        if (timing === 'cancelled') {
+          await f.store.finishRun({ ...finish, status: 'cancelled' });
+          expect((await f.store.answerInteraction(answer)).receipt).toMatchObject({
+            cancelled: true,
+          });
+          expect(
+            (await f.store.listMessages('s')).filter(
+              ({ inputKind }) => inputKind === 'interaction.answer',
+            ),
+          ).toHaveLength(0);
+          return;
+        }
+        await f.store.answerInteraction(answer);
+      }
+      if (timing === 'dispatch_race') {
+        const stale = { kind: 'model_request', requestId: 'stale-model' };
+        await f.store.planExecution({
+          ...identity,
+          stepId: 'stale-step',
+          executionId: 'stale-model',
+          callId: 'stale-call',
+          kind: 'model',
+          definitionId: 'fixed',
+          input: modelInput,
+          decisionSource: stale,
+        });
+        await rejected(
+          f.store.markDispatching({
+            ...f.write,
+            executionId: 'stale-model',
+            authorization: {
+              allowed: true,
+              revision: '1',
+              definitionVersion: '1',
+              inputDigest: await semanticDigest(modelInput),
+            },
+            requirements: [],
+            freshness: { checked: true, source: stale },
+          }),
+          'input_pending',
+        );
+        expect((await f.store.getExecution('stale-model'))?.status).toBe('planned');
+        await f.store.finishExecution({
+          ...f.write,
+          executionId: 'stale-model',
+          status: 'cancelled',
+          result: { content: 'superseded_by_user_input' },
+          cancelledBeforeAdapter: true,
+        });
+      }
+      if (timing === 'resume') {
+        const resume = {
+          expectedStoreId: f.expectedStoreId,
+          sessionId: 's',
+          runId: f.run.id,
+          commandId: 'resume',
+          subjectId: 'user',
+          expectedOwnerGeneration: f.owner.generation,
+        };
+        const candidate = await f.store.verifyRunResume(resume);
+        expect(candidate.interactions).toMatchObject([{ id: 'question', state: 'answered' }]);
+        expect(candidate.checkpoint?.boundary).toBe('tool_calls');
+      }
+      await f.store.answerInteraction({ ...answer, commandId: 'answer-duplicate' });
+      expect(await f.store.receiveAsyncQuestions(drain)).toEqual({ received: 1, pending: false });
+      expect(await f.store.receiveAsyncQuestions(drain)).toEqual({ received: 0, pending: false });
+      const messages = await f.store.listMessages('s');
+      const replies = messages.filter(({ inputKind }) => inputKind === 'interaction.answer');
+      expect(replies).toHaveLength(1);
+      expect(replies[0]).toMatchObject({
+        role: 'user',
+        runId: f.run.id,
+        originCommandId: 'answer-one',
+        sourceIds: ['answer-one', 'ask'],
+      });
+      expect(JSON.parse(String(replies[0]?.content))).toMatchObject({
+        kind: 'ask_user.reply',
+        questions: [{ questionId: 'q1', question: 'Destination?', answer: '京都' }],
+      });
+      expect(messages.indexOf(replies[0]!)).toBeGreaterThan(
+        messages.findIndex(({ role }) => role === 'tool'),
+      );
+      expect((await f.store.getRun(f.run.id))?.status).toBe('running');
+      expect((await f.store.finishRun(finish)).status).toBe('completed');
+    } finally {
+      await f.cleanup();
+    }
+  });

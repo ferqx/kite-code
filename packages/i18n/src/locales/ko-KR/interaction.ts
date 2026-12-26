@@ -1,5 +1,6 @@
 export default {
   'followUpQuestions': '추가 질문',
+  'remainingQuestionCount': '미답변 {count}개',
   '': '·',
   'answerSavedSubmitting': '답변 저장됨, 제출 중…',
   'submittingAnswer': '답변 제출 중…',

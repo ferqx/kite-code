@@ -1749,6 +1749,7 @@ export function registerRenderingTests() {
       turnId: 'run',
       role: 'tool',
       toolName: 'read_file',
+      target: 'notes.md',
       text: '',
       status: 'completed',
       settled: true,
@@ -1773,8 +1774,8 @@ export function registerRenderingTests() {
       ['running', pending, '已运行 printf second', true],
       ['waiting', pending, '已运行 printf second', false],
       ['cancelling', pending, '已运行 printf second', false],
-      ['running', reply, '读取了文件运行了命令', false],
-      ['completed', pending, '读取了文件运行了命令', false],
+      ['running', reply, '已读取 1 个文件 · 已运行 1 条命令', false],
+      ['completed', pending, '已读取 1 个文件 · 已运行 1 条命令', false],
     ] as const) {
       const dom = new JSDOM(
         renderToStaticMarkup(

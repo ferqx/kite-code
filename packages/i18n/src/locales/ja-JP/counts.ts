@@ -1,5 +1,9 @@
 export default {
   'activity': {
+    'filesReadCount': 'ファイルを{count}件読み込みました',
+    'filesModifiedCount': 'ファイルを{count}件変更しました',
+    'filesCreatedCount': 'ファイルを{count}件作成しました',
+    'commandsRunCount': 'コマンドを{count}件実行しました',
     'expandPlanProgress': '「{title}」の手順を展開。{progress}',
     'collapsePlanProgress': '「{title}」の手順を折りたたむ。{progress}',
     'planHistoryVersion': 'バージョン {version}',

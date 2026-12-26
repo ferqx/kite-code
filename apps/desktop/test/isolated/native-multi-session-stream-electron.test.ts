@@ -15,10 +15,8 @@ import { pathToFileURL } from 'node:url';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { directoryLink, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
-import {
-  localModelConfiguration,
-  ownedUserConfiguration,
-} from '../../../service/test/fixtures/user-configuration-fixture';
+import { routeId } from '../../../service/src/user-configuration';
+import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
 import {
   buildMixedShellSupervisor,
   mixedShellConfiguration,
@@ -552,20 +550,24 @@ test.skipIf(process.platform !== 'darwin').each(scenarios)(
     let owner: NativeOwnedProcesses | undefined;
     let succeeded = false;
     try {
-      const modelConfig = localModelConfiguration(`${provider.url.href}v1`, {
-        id: 'fixture',
-        tools: switching
-          ? ['files.read']
-          : ['task.spawn', ...(shell ? ['shell.execute', 'shell.read', 'shell.stop'] : [])],
-      });
       writeFileSync(
         configuration.path,
         JSON.stringify({
-          ...modelConfig,
           providers: {
-            fixture: {
-              ...modelConfig.providers.fixture,
+            lab: {
+              type: 'openai-compatible',
+              baseURL: `${provider.url.href}v1`,
+              // This streaming Provider does not implement the summary algorithm.
               models: { fixture: { contextWindowTokens: 1_000_000 } },
+            },
+          },
+          agent: {
+            model: 'lab:fixture',
+            tools: {
+              mode: 'selected',
+              include: switching
+                ? ['files.read']
+                : ['task.spawn', ...(shell ? ['shell.execute', 'shell.read', 'shell.stop'] : [])],
             },
           },
         }),
@@ -657,6 +659,7 @@ await runServiceProcess({ configure: (startup, host) => ({ ...createDefaultProce
           switching ? 'switching' : mixedShell ? 'mixed' : 'model',
           memoryDirectory ?? '',
           switchDirectory ?? '',
+          routeId('lab', 'fixture'),
         ],
         {
           stdin: 'ignore',

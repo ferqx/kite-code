@@ -51,6 +51,36 @@ test('Shell review keeps verified prior answers and later instructions in applie
   }
 });
 
+test('an independent answer belongs at its delivery turn, once, and only for the original subject', () => {
+  const reply = { text: '{"kind":"ask_user.reply","answer":{"q":"1"}}' };
+  const expected = {
+    source: 'user',
+    kind: 'ask_user',
+    questions: [{ question: ask.question, selectedOptions: [{ label: chosen }] }],
+  };
+  for (const later of [false, true]) {
+    const f = reviewFixture([[start, ask], [reply], ...(later ? [[restriction]] : [])]);
+    try {
+      f.db.run(
+        `UPDATE command SET receipt_json=json_set(receipt_json,'$.deliveryCommandId','work-1') WHERE id='answer-ask-2'`,
+      );
+      f.db.run(
+        `UPDATE message SET source_json=json_set(source_json,'$.inputKind','interaction.answer','$.sourceIds',json_array('answer-ask-2','ask-2')) WHERE id='msg-work-1'`,
+      );
+      const review = f.read();
+      expect(review.earlierTurns).toEqual([[user(start.text)], ...(later ? [[expected]] : [])]);
+      expect(review.context).toEqual(later ? [user(restriction.text)] : [expected]);
+      expect(f.digest()).toBe(review.digest);
+      f.db.run("UPDATE command SET subject_id='another' WHERE id='answer-ask-2'");
+      expect(f.digest()).not.toBe(review.digest);
+      expect(JSON.stringify(f.read().context)).not.toContain(chosen);
+      expect(JSON.stringify(f.read().earlierTurns)).not.toContain(chosen);
+    } finally {
+      f.close();
+    }
+  }
+});
+
 test('an accepted free-text answer is preserved without the unselected choices', () => {
   const f = reviewFixture([
     [start, ask],

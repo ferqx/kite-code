@@ -77,6 +77,9 @@ export interface ToolContext extends ActionContext {
   reportProgress(update: Json): void;
   /** Persist a question for this exact live attempt and return its accepted information. */
   requestInput(request: Json): Promise<Json>;
+  /** Present only for the trusted root question leaf; returns a persisted question ID. */
+  postQuestion?(request: Json): Promise<string>;
+  postQuestions?(requests: readonly Json[]): Promise<string[]>;
   /** Information from the exact live attempt; plan review is not a Tool permission grant. */
   requestInteraction(input: { kind: 'question' | 'plan_review'; request: Json }): Promise<Json>;
 }

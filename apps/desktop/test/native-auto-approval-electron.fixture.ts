@@ -429,15 +429,23 @@ try {
   const choice = page.getByRole('radio', { name: 'Remove the selected copy', exact: true });
   assert.equal(await choice.isChecked(), false);
   await page.screenshot({ path: join(home, 'auto-clarified-question.png') });
+  await page.getByText('Awaiting clarification', { exact: true }).waitFor();
+  await until(
+    state,
+    (value) =>
+      value.selection?.runs.some(
+        (run) => run.id === rejected.runId && run.status === 'completed',
+      ) === true,
+    'original Run completed before the independent answer',
+  );
   await choice.click();
-  await page.getByRole('button', { name: '提交回答', exact: true }).click();
   const approved = (await until(
     reviewHeld,
     (value) => value != null && value.executionId !== rejected.executionId,
     'new review after the recorded answer',
   ))!;
-  assert.equal(approved.runId, rejected.runId);
-  await page.getByRole('button', { name: '提交回答', exact: true }).waitFor({ state: 'hidden' });
+  assert.notEqual(approved.runId, rejected.runId);
+  await choice.waitFor({ state: 'hidden' });
   const saved = await until(
     state,
     (value) =>
@@ -465,6 +473,7 @@ try {
   await page.screenshot({ path: join(home, 'auto-clarified-finished.png') });
   const clarification = {
     rejectedId: rejected.executionId,
+    originalRunId: rejected.runId,
     questionId: question.executionId,
     interactionId: question.id,
     approvedId: approved.executionId,
@@ -520,7 +529,7 @@ try {
   );
   assert.equal(answerPosts, 2);
   const beforeCold = await (await fetch(`${control}/count`)).text();
-  assert.equal(beforeCold, '21');
+  assert.equal(beforeCold, '22');
   await app!.evaluate(({ app }) => app.quit());
   await app!.close();
   app = undefined;

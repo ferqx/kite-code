@@ -137,7 +137,7 @@ remove 只接受同仓库的 linked worktree，保护主树、当前来源、已
 | 文件修改 | `write_file`、`edit_file` | `path,content` 写完整文本。`path,old_string,new_string,replace_all?` 做精确替换。整文件覆盖需要已知完整版本，精确替换无需预读 |
 | Git 工作树 | `git_worktree` | `action:create/exit`；create 创建并进入，exit 回原工作区且不删除 |
 | Shell | `exec_command`、`poll_command`、`terminate_session` | 以 `cmd` 启动，耗时任务或持续服务可显式使用 `background:true`，返回当前输出或原会话状态。使用返回的整数 `session_id` 续读或停止 |
-| 问题与网页 | `ask_user`、`web_fetch` | 普通问题可直接收集自由文本或提供选项。网页时限用 `timeout_ms` |
+| 问题与网页 | `ask_user`、`web_fetch` | 普通问题支持自由文本与选项，不阻塞本轮结束。每题可单独回答或跳过；回答交给同一会话，跳过不发消息。网页时限用 `timeout_ms` |
 | 子 Agent | `spawn_agent`、`follow_up_agent`、`send_agent_message`、`interrupt_agent` | 创建时在顶层提供 `task_name` 和 `message`，可选 `agent_type`。继续、留言或中断使用返回的 `target`。用 `dispatch_id` 核对每次派发的结果 |
 | 子 Agent 目录 | `list_agents` | 每个直接子 Agent 一行，显示名称、收件人标识（如 `a8`）和当前状态。完整报告随完成通知交付 |
 | 计划 | `write_plan`、`request_plan_review`、`update_plan_progress` | 计划保存、批准和基于真实回执的进度分别核实 |

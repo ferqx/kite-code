@@ -25,9 +25,13 @@ function scope(
     if (creator?.subject_id !== input.subjectId) throw new AgentError('permission_denied');
   }
 }
-function members(db: SqliteOperations, input: { expectedStoreId: string; sessionId: string }) {
+function members(
+  db: SqliteOperations,
+  input: { expectedStoreId: string; sessionId: string },
+  includeQuestionReplies = false,
+) {
   return db.rows(
-    `SELECT id,seq,pending_order,request_digest,kind,subject_id,input_target_run_id,json_type(request_json,'$.content') AS content_type FROM command WHERE session_id=? AND origin_store_id=? AND ${pendingInputPredicate} AND ((SELECT parent_id FROM session WHERE id=command.session_id) IS NULL OR agent_source_execution_id IS NOT NULL) ORDER BY ${pendingOrder},seq`,
+    `SELECT id,seq,pending_order,request_digest,kind,subject_id,input_target_run_id,json_type(request_json,'$.content') AS content_type FROM command WHERE session_id=? AND origin_store_id=? AND ${pendingInputPredicate}${includeQuestionReplies ? '' : " AND json_type(receipt_json,'$.questionAnswerCommandId') IS NULL"} AND ((SELECT parent_id FROM session WHERE id=command.session_id) IS NULL OR agent_source_execution_id IS NOT NULL) ORDER BY ${pendingOrder},seq`,
     input.sessionId,
     input.expectedStoreId,
   );
@@ -84,7 +88,9 @@ export function readPendingInputQueue(
     (input.expectedRevision !== undefined && !/^[a-f0-9]{64}$/.test(input.expectedRevision))
   )
     throw new AgentError('invalid_input_cursor');
-  const all = members(db, input),
+  // Only the Run owner needs the answer's internal transport. Public input
+  // editing cannot discard a reply after the question has durably accepted it.
+  const all = members(db, input, Boolean(input.owner)),
     current = revision(db, input.sessionId, all);
   if (input.expectedRevision !== undefined && input.expectedRevision !== current)
     throw new AgentError('input_queue_changed');

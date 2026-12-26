@@ -97,6 +97,7 @@ export function useMessagePresentation(
     boundDraftScope,
     firstWorktreeOwnsPreparation,
     firstInputAwaitingApplication,
+    ordinaryFirstHandoff,
     ordinaryFirstUnresolved,
     newDraftOwner,
     newTextScope,
@@ -520,17 +521,18 @@ export function useMessagePresentation(
       url,
     });
   };
+  // During a history refresh the workspace closes read admission by setting
+  // both flags. Only a confirmed loss withdraws already displayed evidence.
+  const evidenceUnavailable = !!(
+    state?.callerUnavailable ||
+    state?.backgroundUnavailable ||
+    directory?.unavailable ||
+    historyState.phase === 'unavailable' ||
+    (selection?.permissionUnavailable && !selection.viewLoading) ||
+    (state?.selection?.permissionUnavailable && !state.selection.viewLoading)
+  );
   function searchReader(id: string | undefined, live: boolean): NativeSearchReader | undefined {
-    if (
-      !id ||
-      !state ||
-      !selection?.canReadWebSearchEvidence ||
-      directory?.unavailable ||
-      selection.permissionUnavailable ||
-      selection.viewLoading ||
-      preparing
-    )
-      return;
+    if (!id || !state || !selection?.canReadWebSearchEvidence || evidenceUnavailable) return;
     const scope = {
       generation: state.generation,
       expectedStoreId: selection.storeId,
@@ -540,6 +542,8 @@ export function useMessagePresentation(
     };
     return {
       scope: JSON.stringify(scope),
+      displayScope: JSON.stringify([state.generation, selection.storeId, selection.session.id, id]),
+      paused: selection.viewLoading || preparing,
       executionId: id,
       live,
       read: async () => {
@@ -731,6 +735,17 @@ export function useMessagePresentation(
         displayText('activity', 'openFile'),
       );
     };
+    if (model.askReply)
+      return (
+        <div className="grid gap-3">
+          {model.askReply.map(({ question, answer }, index) => (
+            <div key={`${index}:${question}`} className="min-w-0 whitespace-pre-wrap break-words">
+              <div className="text-muted-foreground">{question}</div>
+              <div>{answer}</div>
+            </div>
+          ))}
+        </div>
+      );
     if (
       model.role === 'user' &&
       (firstPending ||
@@ -989,6 +1004,7 @@ export function useMessagePresentation(
     !newModelReady.choice?.modelId ||
     firstWorktreePending ||
     ordinaryFirstUnresolved ||
+    ordinaryFirstHandoff() ||
     firstInputAwaitingApplication;
   const worktreeRetryCommand =
     preparing &&
@@ -1206,7 +1222,7 @@ export function useMessagePresentation(
       },
       readAgentMessageBody,
       renderOriginal: renderNativeMessage,
-      renderShellOutput: (model, fact) => {
+      renderShellOutput: (model, fact, active) => {
         const executionId = fact?.shellJobExecutionId;
         const message = messagesById.get(model.id);
         if (
@@ -1218,10 +1234,8 @@ export function useMessagePresentation(
           !fact.shellSession ||
           !model.shell ||
           model.shell.jobExecutionId !== executionId ||
-          model.executionUnconfirmed ||
-          executionUnconfirmed ||
-          selection.viewLoading ||
-          selection.permissionUnavailable ||
+          (model.executionUnconfirmed && !model.retainedVerifiedReceipt) ||
+          evidenceUnavailable ||
           !message ||
           message.originMessage ||
           message.sessionId !== selection.session.id
@@ -1231,10 +1245,15 @@ export function useMessagePresentation(
           <NativeConversationShellOutput
             key={JSON.stringify([
               state.generation,
-              selection.viewSelection,
-              state.historyEpoch,
+              selection.storeId,
+              selection.session.id,
               executionId,
+              fact.resultRevision,
             ])}
+            paused={
+              !active ||
+              !!(model.executionUnconfirmed || executionUnconfirmed || selection.viewLoading)
+            }
             bridge={bridge}
             scope={{
               generation: state.generation,
@@ -1281,7 +1300,7 @@ export function useMessagePresentation(
         const reader = exact ? searchReader(executionId, live) : undefined;
         return (
           <NativeWebSearchToolDetails
-            key={reader?.scope ?? executionId}
+            key={executionId}
             active={active}
             headingQuery={model.target}
             reader={reader}
@@ -1380,6 +1399,7 @@ export function useMessagePresentation(
     selection?.viewSelection ?? selection?.viewGeneration,
     selection?.session.workspaceId,
     selection?.permissionUnavailable,
+    evidenceUnavailable,
     selection?.viewLoading,
     workspaceView.refreshingPreview,
     directory?.unavailable,

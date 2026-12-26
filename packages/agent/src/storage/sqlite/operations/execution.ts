@@ -10,6 +10,7 @@ import {
   USER_STOPPED_UNDISPATCHED_TOOL,
 } from '../../types';
 import { settleAgentMessages } from '../agent-mail-operations';
+import { closeOutstandingAsyncQuestions } from '../async-questions';
 import { cancelWorkBody, undispatchedToolSettlement, userStopCommand } from '../cancel-operations';
 import { assertCurrentExecutionPurpose } from '../child-operations';
 import { learnAtSettlement, readCalibration } from '../context-calibration';
@@ -317,6 +318,19 @@ export function callExecution(this: SqliteOperations, method: string, args: unkn
           input.executionId,
         );
         if (status === 'failed') closeUndispatchedApprovalAfterFailure(this, execution, result);
+        if (
+          status !== 'succeeded' &&
+          execution.adapter_id === 'ask_user' &&
+          execution.kind === 'tool' &&
+          execution.run_id !== null
+        )
+          closeOutstandingAsyncQuestions(
+            this,
+            input.expectedStoreId,
+            String(execution.session_id),
+            String(execution.run_id),
+            input.executionId,
+          );
         registerOutputCollectionAtTerminal(this, input.executionId);
         registerToolOutputAtTerminal(this, input.executionId);
         settleMutation(this, this.row('SELECT * FROM execution WHERE id=?', input.executionId)!);

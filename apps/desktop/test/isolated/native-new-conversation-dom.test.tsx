@@ -740,11 +740,16 @@ test('projectless selection preserves the draft, retries its original first conv
     expect(promptValue(f.input())).toBe('独立工作目录里的首条消息');
     expect(f.calls.filter((call) => call.method === 'conversation.send')).toHaveLength(0);
 
+    const pendingRow = () => f.host.querySelector('.session-row[aria-current="page"]:disabled');
     await f.click('发送首条消息');
+    expect(pendingRow()?.getAttribute('aria-label')).toBe('独立工作目录里的首条');
     const failed = await f.resolve('failed', false, 'projectless_workspace_unavailable');
+    expect(pendingRow() === null).toBe(true);
     expect(failed.creation.workspaceId).toBe(sharedProjectlessWorkspaceId);
     expect(promptValue(f.input())).toBe('独立工作目录里的首条消息');
     await f.click('发送首条消息');
+    const pending = pendingRow();
+    expect(pending).not.toBeNull();
     const accepted = await f.resolve('accepted');
     expect(accepted.creation).toEqual(failed.creation);
     expect(accepted.intent.commandId).not.toBe(failed.intent.commandId);
@@ -761,6 +766,7 @@ test('projectless selection preserves the draft, retries its original first conv
     expect(group.querySelector('.space-new-session')).not.toBeNull();
     expect(group.querySelector('.space-more')).toBeNull();
     const row = group.querySelector('.session-row')!;
+    expect(row === pending).toBe(true);
     await act(async () => projectToggle.click());
     expect(projectToggle.getAttribute('aria-expanded')).toBe('false');
     expect(toggle.getAttribute('aria-expanded')).toBe('true');

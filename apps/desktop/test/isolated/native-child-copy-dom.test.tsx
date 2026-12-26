@@ -5,6 +5,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { NativeBackgroundChild } from '../../src/background-bridge';
 import { NativeChildDetail, type NativeChildDetailProps } from '../../src/native-child-detail';
+import { NativeDisplayCache } from '../../src/native-display-cache';
 import { backgroundItem } from '../background-item.fixture';
 
 const code = 'const complete = true;\nconst second = "雪🙂";\n';
@@ -89,6 +90,7 @@ async function fixture(
       facts: NativeBackgroundChild,
       options?: {
         bridge?: NativeChildDetailProps['bridge'];
+        outputCache?: NativeChildDetailProps['outputCache'];
         generation?: number;
         executionId?: string;
         storeId?: string;
@@ -145,6 +147,7 @@ async function fixture(
                 facts,
               }}
               bridge={options.bridge}
+              outputCache={options.outputCache}
               previewScope={{ viewSelection: 7, historyEpoch: 2 }}
               generation={options.generation ?? 1}
               storeId={options.storeId ?? 'store'}
@@ -454,6 +457,46 @@ function liveChild(text: string) {
   });
   return facts;
 }
+
+test('a remounted child may display its saved prefix without promoting it to a verified copy', async () =>
+  fixture(async (f) => {
+    const facts = childFacts();
+    const message = facts.messages[0]!;
+    message.status = 'incomplete';
+    message.outputBody!.complete = false;
+    facts.modelOutputs = [];
+    facts.presentation!.modelHandles = [{ messageId: message.id, handle: 'new-read' }];
+    Object.assign(facts.presentation!.runs[0]!, {
+      status: 'running',
+      isActive: true,
+      finishedAt: null,
+    });
+    const outputCache: NonNullable<NativeChildDetailProps['outputCache']> =
+      new NativeDisplayCache();
+    const reading = JSON.stringify([1, 'store', 'child', undefined]);
+    outputCache.set(
+      JSON.stringify([
+        reading,
+        facts.session.contextSelectionId,
+        message.id,
+        message.runId,
+        message.outputBody!.executionId,
+      ]),
+      { text: content },
+    );
+    await f.render(facts, { outputCache });
+    expect(f.host.querySelector('pre code')?.textContent).toContain('const second');
+    expect(
+      f.host.querySelector('[data-slot="code-block-copy-button"]')?.getAttribute('aria-disabled'),
+    ).toBe('true');
+    await f.render(facts, { outputCache, generation: 2 });
+    expect(f.host.textContent).not.toContain('const second');
+    await f.render(
+      { ...facts, messages: [{ ...message, content: 'different prefix' }] },
+      { outputCache },
+    );
+    expect(f.host.textContent).not.toContain('const second');
+  }));
 
 test('child paints public suffixes between saved checkpoints and rejects late previews after pause', async () =>
   fixture(async (f) => {

@@ -1493,6 +1493,14 @@ export function Composer(incoming: ComposerProps) {
                   className="primary composer-action"
                   size="icon"
                   type="submit"
+                  onMouseDown={(event) => {
+                    // Leave the caret in the editor when the send button becomes busy.
+                    if (
+                      event.button === 0 &&
+                      form.current?.querySelector('textarea.prompt-editor:focus')
+                    )
+                      event.preventDefault();
+                  }}
                   aria-label={
                     sendLabel ??
                     (sendLoading

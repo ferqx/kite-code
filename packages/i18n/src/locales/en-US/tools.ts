@@ -361,6 +361,7 @@ export default {
   'searched': 'Searched',
   'browserActionCompleted': 'Browser action completed',
   'actionPair': '{0} · {1}',
+  'completedActionPair': '{0} · {1}',
   'skillLoadedTitle': 'Loaded skill',
   'fileReadTitle': 'Read file',
   'fileWrittenTitle': 'Wrote file',

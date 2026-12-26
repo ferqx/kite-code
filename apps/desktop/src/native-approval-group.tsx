@@ -4,6 +4,7 @@ import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 
 import { type ReactNode, type SyntheticEvent, useEffect, useState } from 'react';
 import { isOrdinaryNativeApproval } from './native-approval-priority';
+import { isNativeAsyncAskUserQuestion } from './native-input';
 
 export interface NativeApprovalOwner {
   storeId: string;
@@ -46,9 +47,32 @@ function approvalTitle(card: Interaction) {
     : undefined;
 }
 
+function questionOrdinal(card: Interaction): number {
+  const request = card.request;
+  if (!request || typeof request !== 'object' || Array.isArray(request)) return Infinity;
+  const { schema } = request;
+  if (!schema || typeof schema !== 'object' || Array.isArray(schema)) return Infinity;
+  if (!Array.isArray(schema.oneOf)) return Infinity;
+  for (const variant of schema.oneOf) {
+    if (
+      !variant ||
+      typeof variant !== 'object' ||
+      Array.isArray(variant) ||
+      variant.type !== 'object' ||
+      !Array.isArray(variant.required) ||
+      variant.required.length !== 1
+    )
+      continue;
+    const key = variant.required[0];
+    if (typeof key === 'string' && /^q[1-3]$/.test(key)) return Number(key.slice(1));
+  }
+  return Infinity;
+}
+
 /** One presentation surface; every item retains its original answer and attachment authority. */
 export function NativeApprovalGroup({
   interactions,
+  previewOnly,
   storeId,
   rootSessionId,
   owners = [],
@@ -57,6 +81,7 @@ export function NativeApprovalGroup({
   renderInteraction,
 }: {
   interactions: readonly Interaction[];
+  previewOnly?: boolean;
   storeId: string;
   rootSessionId: string;
   owners?: readonly NativeApprovalOwner[];
@@ -72,7 +97,33 @@ export function NativeApprovalGroup({
   ) => ReactNode;
 }) {
   const uiText = useTranslation('activity');
+  const interactionText = useTranslation('interaction');
 
+  const asyncQuestions = interactions.filter(
+    (card) =>
+      card.state === 'pending' &&
+      isNativeAsyncAskUserQuestion(card) &&
+      card.originStoreId === storeId &&
+      card.sessionId === rootSessionId &&
+      card.presentationSessionId === rootSessionId,
+  );
+  // IDs are opaque digests, not question order. Keep the first encountered
+  // invocation in front, then restore its original q1/q2/q3 order.
+  const questionInvocations = new Map<string, Interaction[]>();
+  for (const card of asyncQuestions) {
+    const invocation = JSON.stringify([card.runId, card.executionId]);
+    const siblings = questionInvocations.get(invocation);
+    if (siblings) siblings.push(card);
+    else questionInvocations.set(invocation, [card]);
+  }
+  const orderedQuestions = [...questionInvocations.values()].flatMap((siblings) =>
+    siblings.sort((a, b) => questionOrdinal(a) - questionOrdinal(b)),
+  );
+  const renderOther = (card: Interaction) => (
+    <div inert={previewOnly} key={JSON.stringify([card.originStoreId, card.id, card.revision])}>
+      {renderInteraction(card, false)}
+    </div>
+  );
   const approvals = interactions.filter(
     (interaction) => interaction.state === 'pending' && isOrdinaryNativeApproval(interaction),
   );
@@ -196,15 +247,38 @@ export function NativeApprovalGroup({
           </div>
         </section>
       )}
-      {interactions
-        .filter((interaction) => !isOrdinaryNativeApproval(interaction))
-        .map((interaction) => (
-          <div
-            key={JSON.stringify([interaction.originStoreId, interaction.id, interaction.revision])}
+      {interactions.map((card) => {
+        if (isOrdinaryNativeApproval(card)) return null;
+        if (!isNativeAsyncAskUserQuestion(card)) return renderOther(card);
+        if (card !== asyncQuestions[0]) return null;
+        return (
+          <section
+            key={JSON.stringify([scope, 'questions'])}
+            className="native-async-question-group"
+            aria-label={uiText('followUpQuestion')}
+            onClickCapture={(event) => {
+              // Do not turn a double click on one decision into a second decision.
+              if (
+                event.detail > 1 &&
+                (event.target as Element).closest(
+                  '.questionnaire-navigation button, .questionnaire-cancel, input[type="radio"], .questionnaire-choice label',
+                )
+              ) {
+                event.preventDefault();
+                event.stopPropagation();
+              }
+            }}
           >
-            {renderInteraction(interaction, false)}
-          </div>
-        ))}
+            <header className="native-async-question-heading">
+              <span>{interactionText('question')}</span>
+              <span className="native-async-question-count" role="status" aria-atomic="true">
+                {interactionText('remainingQuestionCount', { count: orderedQuestions.length })}
+              </span>
+            </header>
+            {orderedQuestions.map(renderOther)}
+          </section>
+        );
+      })}
     </>
   );
 }

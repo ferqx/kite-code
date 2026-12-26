@@ -27,6 +27,19 @@ const sameIdentity = (a: NativeQueueRecord['scope'], b: NativeQueueRecord['scope
   a.storeId === b.storeId && a.sessionId === b.sessionId && a.workspaceId === b.workspaceId;
 const unavailable = () => new ClientError('input_queue_observation_unavailable');
 
+function isQuestionReplyDelivery(command: PendingInputQueue['commands'][number]): boolean {
+  // Main receives the Service command receipt. Never classify by message text:
+  // a user may intentionally queue the same JSON as a normal message.
+  const receipt = command.receipt;
+  return (
+    !!receipt &&
+    typeof receipt === 'object' &&
+    !Array.isArray(receipt) &&
+    typeof receipt.questionAnswerCommandId === 'string' &&
+    !!receipt.questionAnswerCommandId
+  );
+}
+
 /** Main retains exact queue bodies. Renderer IDs only select an already observed item. */
 export class NativeInputQueue {
   private sequence = 0;
@@ -203,7 +216,8 @@ export class NativeInputQueue {
           )
             throw new ClientError('input_queue_response_invalid');
           seen.add(command.id);
-          if (command.request.kind === 'result.include') continue;
+          if (command.request.kind === 'result.include' || isQuestionReplyDelivery(command))
+            continue;
           const input = command.request;
           inputs.set(command.id, structuredClone(input));
           bytes += Buffer.byteLength(input.content);

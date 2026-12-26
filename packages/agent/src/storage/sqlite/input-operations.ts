@@ -9,6 +9,7 @@ import { AgentError, type InputApplication, type Json, type PendingInputPage } f
 import { validateAgentSource } from './agent-input-operations';
 import { hasPendingAgentMail, sealParentAgentMailAdoption } from './agent-mail-operations';
 import { assertInputImages } from './artifact-operations';
+import { applySessionQuestionReply, isSessionQuestionReplyCommand } from './async-questions';
 import { filter, selected } from './context-ranges';
 import { publishedSessionCreation } from './directory';
 import { assertNoExecutionGroupFence } from './execution-group-safety';
@@ -332,7 +333,8 @@ export function validateInputRequest(
       if (
         !queued ||
         queued.origin_store_id !== input.expectedStoreId ||
-        queued.subject_id !== input.subjectId
+        queued.subject_id !== input.subjectId ||
+        isSessionQuestionReplyCommand(queued)
       )
         throw new AgentError('input_not_found');
       if (queued.kind !== 'input.follow_up' || queued.status !== 'accepted' || queued.cancelled)
@@ -709,6 +711,7 @@ export function applyInputWork(db: SqliteOperations, input: ApplyInputInput): In
     run = db.row('SELECT * FROM run WHERE id=?', id)!;
     db.event(String(command.session_id), id, 'run.started');
   }
+  const questionReply = applySessionQuestionReply(db, command);
   const messageId = db.appendMessage(
     String(command.session_id),
     String(run.id),
@@ -723,6 +726,7 @@ export function applyInputWork(db: SqliteOperations, input: ApplyInputInput): In
       ...(value.files ? { files: value.files as unknown as Json } : {}),
       contextSelectionId: String(command.input_context_selection_id),
       inputKind: String(command.kind),
+      ...questionReply,
     },
     'user',
   );

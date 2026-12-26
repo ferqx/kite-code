@@ -8,7 +8,10 @@ import { nativeRootInteractionBlocksComposer } from '../../src/native';
 import { NativeApproval } from '../../src/native-approval';
 import { hasPendingToolApproval } from '../../src/native-approval-priority';
 import type { NativeSelection } from '../../src/native-bridge';
-import { nativePlanReviewAwaitingAnswer } from '../../src/native-input';
+import {
+  nativeAskUserAwaitingAnswer,
+  nativePlanReviewAwaitingAnswer,
+} from '../../src/native-input';
 import { backgroundItem } from '../background-item.fixture';
 import { prepareDesktopDom } from '../native-page-dom.fixture';
 
@@ -129,6 +132,26 @@ test('questions retain the prompt while tool approvals, plan reviews and MCP dec
     const question = { ...card, kind: 'question' as const, definitionId: 'ask_user' };
     const waiting = { ...selection, interactions: [question] };
     expect(nativeRootInteractionBlocksComposer(waiting)).toBe(false);
+    const historicallyBlockingQuestion: NativeSelection = {
+      ...waiting,
+      runs: [{ ...item.run!, status: 'waiting_interaction', isActive: true }],
+      executions: [{ ...selection.executions[0]!, definitionId: 'ask_user', status: 'running' }],
+    };
+    expect(nativeAskUserAwaitingAnswer(historicallyBlockingQuestion)).toBe(true);
+    const parkedAsyncQuestion: NativeSelection = {
+      ...historicallyBlockingQuestion,
+      executions: [{ ...historicallyBlockingQuestion.executions[0]!, status: 'succeeded' }],
+    };
+    expect(nativeAskUserAwaitingAnswer(parkedAsyncQuestion)).toBe(false);
+    expect(
+      nativeAskUserAwaitingAnswer({
+        ...parkedAsyncQuestion,
+        runs: [{ ...item.run!, status: 'running', isActive: true }],
+      }),
+    ).toBe(false);
+
+    expect(nativeAskUserAwaitingAnswer({ ...parkedAsyncQuestion, executions: [] })).toBe(false);
+
     await render(waiting, question);
     expect(host.querySelector('[aria-label="parent input"]')).not.toBeNull();
     const plan = { ...card, kind: 'plan_review' as const };
