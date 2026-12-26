@@ -1,3 +1,12 @@
+@keyframes conversation-loading-delay {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 :root {
   --ui-scrollbar-width: 8px;
 }
@@ -976,6 +985,8 @@ body {
     overflow: hidden;
   }
   .conversation-loading {
+    /* Keep the status accessible, but don't flash a spinner on a fast cold read. */
+    animation: conversation-loading-delay 180ms step-end;
     position: absolute;
     inset: 0;
     display: grid;

@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { JobContext, ToolContext } from '../../../src/extensions';
 import { hostExecutionScope } from '../../../src/permissions/shell';
+import { hasGuiCommandGrant } from '../../../src/permissions/shell-dispatch-scope';
 
 type Snapshot = NonNullable<NonNullable<JobContext['dispatchAuthorization']>['snapshot']>;
 function leaf(kind: 'tool' | 'job', mode = 'full'): Snapshot {
@@ -224,18 +225,26 @@ test('GUI command approval must match the exact dispatch digest on every leaf', 
       },
     },
   };
-  const run = (commandDigest: string, tool = 'shell.command') =>
-    hostExecutionScope({
-      ...context(snapshot),
-      dispatchAuthorization: {
-        revision: 'accepted',
-        snapshot,
-        acceptedGrant: {
-          contractId: 'builtin.gui.session',
-          scope: { tool, gui: 'Electron', commandDigest },
-        },
+  const granted = (commandDigest: string, tool = 'shell.command', proof = snapshot) => ({
+    ...context(proof),
+    dispatchAuthorization: {
+      revision: 'accepted',
+      snapshot: proof,
+      acceptedGrant: {
+        contractId: 'builtin.gui.session',
+        scope: { tool, gui: 'Electron', commandDigest },
       },
-    });
+    },
+  });
+  const run = (digest: string, tool?: string) => hostExecutionScope(granted(digest, tool));
+  const digest = 'a'.repeat(64);
+  expect(hasGuiCommandGrant(granted(digest))).toBe(true);
+  expect(hasGuiCommandGrant(granted(digest, 'computer.execute'))).toBe(false);
+  expect(hasGuiCommandGrant(granted('b'.repeat(64)))).toBe(false);
+  expect(
+    hasGuiCommandGrant(granted(digest, 'shell.command', intersection(snapshot, leaf('job')))),
+  ).toBe(false);
+  expect(hasGuiCommandGrant(context(snapshot))).toBe(false);
   expect(run('a'.repeat(64))).toMatchObject({ gui: true });
   expect(() => run('b'.repeat(64))).toThrow('macos_gui_shell_approval_required');
   expect(() => run('a'.repeat(64), 'computer.execute')).toThrow(

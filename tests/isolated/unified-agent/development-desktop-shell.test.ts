@@ -1,26 +1,32 @@
 import { expect, test } from 'bun:test';
 import { strict as assert } from 'node:assert';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { launchPairedService } from '@kite-ai/service/paired';
-import { ownedUserConfiguration } from '../../../apps/service/test/fixtures/user-configuration-fixture';
+import {
+  localModelConfiguration,
+  ownedUserConfiguration,
+} from '../../../apps/service/test/fixtures/user-configuration-fixture';
+import { nodeFfiAsset } from '../../../packages/agent/src/platform/native-ffi';
 import { buildDevelopmentService } from '../../../scripts/development/desktop-reload';
 import { developmentElectronExecutable } from '../../../scripts/development/node-runtime';
+import { fixtureReviewRequest } from '../../fixtures/authorization-review-request';
 import { loopbackModelEnvironment } from '../../fixtures/loopback-model-environment';
+import { fixtureScopeOption } from '../../fixtures/permission-grant';
 
 const repository = realpathSync(join(import.meta.dir, '../../..'));
 const nativeTest = process.platform === 'darwin' ? test : test.skip;
 const shellNames = ['exec_command', 'poll_command', 'terminate_session'];
 
 nativeTest(
-  'actual Desktop development Service executes Shell for root and child roles and runs Auto-reviewed GUI Jobs in Aqua',
+  'actual Desktop development Service executes Shell for root and child roles and runs session-approved GUI Jobs in Aqua',
   async () => {
-    const cache = join(repository, '.cache');
-    mkdirSync(cache, { recursive: true });
-    const root = realpathSync(mkdtempSync(join(cache, 'development-shell-')));
+    // A launchd guardian must not find dependencies through repository ancestors.
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'development-shell-')));
     const workspace = join(root, 'workspace');
     mkdirSync(workspace);
     const user = ownedUserConfiguration(join(root, 'home'));
@@ -54,25 +60,12 @@ nativeTest(
             },
           );
         };
-        let review: { purpose?: string } | undefined;
-        try {
-          review = JSON.parse(
-            body.messages.filter(({ role }) => role === 'user').at(-1)?.content ?? '',
-          );
-        } catch {}
-        if (review?.purpose === 'shell_risk') {
+        const review = fixtureReviewRequest(
+          body.messages.filter(({ role }) => role === 'user').at(-1)?.content,
+        );
+        if (review) {
           guiReviews.push(review);
-          return response(
-            {
-              content: JSON.stringify({
-                risk: 'ordinary',
-                authorization: 'high',
-                scopeMatch: 'matched',
-                reason: 'Local GUI fixture.',
-              }),
-            },
-            false,
-          );
+          return new Response('unexpected automatic GUI review', { status: 400 });
         }
         const names = body.tools?.map((tool) => tool.function.name) ?? [];
         const content =
@@ -159,25 +152,15 @@ nativeTest(
     });
     let service: Awaited<ReturnType<typeof launchPairedService>> | undefined;
     try {
-      writeFileSync(
-        user.path,
-        JSON.stringify({
-          modelId: 'local',
-          models: [
-            {
-              id: 'local',
-              provider: 'compatible',
-              model: 'fixture',
-              baseURL: `${provider.url.href}v1`,
-            },
-          ],
-        }),
-        { mode: 0o600 },
-      );
+      writeFileSync(user.path, JSON.stringify(localModelConfiguration(`${provider.url.href}v1`)), {
+        mode: 0o600,
+      });
       // Use the ordinary development builder and process entry, without host/tool/policy injection.
       const app = join(root, 'app');
       const executable = developmentElectronExecutable(repository);
       const built = await buildDevelopmentService(repository, app, executable);
+      const binding = join(app, 'services', built.id, 'assets/ffi/koffi.node');
+      expect(readFileSync(binding).equals(readFileSync(nodeFfiAsset()))).toBe(true);
       service = await launchPairedService({
         entrypoint: join(app, 'services', built.id, 'main.js'),
         executable,
@@ -356,6 +339,7 @@ nativeTest(
         kind: 'run.start',
         content: 'DEV_SHELL_GUI',
       });
+      let approved: string | undefined;
       const guiDeadline = Date.now() + 15000;
       for (;;) {
         const guiView = await client.getView('gui');
@@ -363,6 +347,43 @@ nativeTest(
         if (run && !run.isActive) {
           expect(run.status).toBe('completed');
           break;
+        }
+        const id = guiView.executions.find((row) => row.authorization?.human?.state === 'pending')
+          ?.authorization?.human?.interactionId;
+        const card =
+          id &&
+          (
+            await client.listInteractions('gui', { storeId: expectedStoreId, state: 'pending' })
+          ).interactions.find((row) => row.id === id);
+        if (card && !approved) {
+          expect(card).toMatchObject({
+            kind: 'approval',
+            definitionId: 'shell.command',
+            sessionId: 'gui',
+            request: {
+              input: {
+                command: guiCommand,
+                gui: 'Electron',
+                permissions: { filesystem: 'full_access', network: 'internet' },
+              },
+              policy: { mode: 'auto', macosGuiShell: true },
+            },
+          });
+          expect(guiView.executions.find((row) => row.id === card.executionId)).toMatchObject({
+            status: 'planned',
+            authorization: { dispatched: false },
+          });
+          await client.answerInteraction('gui', card.id, {
+            expectedStoreId,
+            commandId: 'approve-gui',
+            expectedRevision: card.revision,
+            answer: {
+              kind: 'approval',
+              decision: 'approve',
+              optionId: fixtureScopeOption(card.request),
+            },
+          });
+          approved = card.id;
         }
         if (Date.now() > guiDeadline)
           throw Error('development_gui_shell_run_deadline', { cause: guiView.executions });
@@ -380,7 +401,10 @@ nativeTest(
         expect(job).toMatchObject({
           status: 'succeeded',
           input: { gui: 'Electron' },
-          authorization: { dispatched: true, check: { decision: 'approve_once' } },
+          authorization: {
+            dispatched: true,
+            human: { interactionId: approved, decision: 'approve', accepted: true },
+          },
           reference: {
             confinement: { backend: 'macos-gui-user-process' },
             ownedProcesses: { coalition: { domain: expect.stringMatching(/^gui\//) } },
@@ -392,21 +416,12 @@ nativeTest(
             },
           },
         });
-        expect(job?.authorization?.human).toBeUndefined();
+        expect(approved).toBeString();
+        expect(job?.authorization?.check).toBeUndefined();
       } finally {
         await cold.close();
       }
-      expect(guiReviews).toEqual([
-        expect.objectContaining({
-          operation: expect.objectContaining({
-            input: {
-              command: guiCommand,
-              gui: true,
-              permissions: { filesystem: 'full_access', network: 'internet' },
-            },
-          }),
-        }),
-      ]);
+      expect(guiReviews).toHaveLength(0);
     } finally {
       await service?.close();
       provider.stop(true);

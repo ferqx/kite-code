@@ -1,7 +1,7 @@
 import type { ExecutionOutputPage } from '@kite-ai/client';
-import { useTerminalText } from '@kite-ai/ui/desktop';
+import { useConversationReadActive, useTerminalText } from '@kite-ai/ui/desktop';
 import { useTranslation } from '@kite-ai/ui/desktop/messages';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { NativeJobOutputScope } from './job-output-bridge';
 import type { NativeBridge } from './native-bridge';
 import { readNativeJobOutput } from './native-job-output';
@@ -11,25 +11,41 @@ import { nativeShellOutput } from './native-shell-output';
 export function NativeConversationShellOutput({
   bridge,
   scope: selection,
+  paused = false,
   fallback,
 }: {
   bridge: NativeBridge;
   scope: NativeJobOutputScope;
+  paused?: boolean;
   fallback?: string;
 }) {
   const uiText = useTranslation('activity');
-  const identity = JSON.stringify(selection);
-  const scopeRef = useRef(selection);
-  scopeRef.current = selection;
+  const active = useConversationReadActive() && !paused;
+  const {
+    generation,
+    storeId,
+    originStoreId,
+    workspaceId,
+    sessionId,
+    executionId,
+    viewSelection,
+    historyEpoch,
+  } = selection;
+  const source = useMemo(
+    () => ({ generation, storeId, originStoreId, workspaceId, sessionId, executionId }),
+    [generation, storeId, originStoreId, workspaceId, sessionId, executionId],
+  );
+  const identity = JSON.stringify(source);
   const root = useRef<HTMLDivElement>(null);
-  const followTail = useRef(true);
+
   const [view, setView] = useState<{
     identity: string;
     facts?: ExecutionOutputPage;
     failed?: true;
   }>();
   useEffect(() => {
-    const scope = scopeRef.current;
+    if (!active) return;
+    const scope = { ...source, viewSelection, historyEpoch };
     const controller = new AbortController();
     let reading = false;
     let dirty = true;
@@ -50,7 +66,8 @@ export function NativeConversationShellOutput({
             if (!controller.signal.aborted)
               setView((old) =>
                 old?.identity === identity &&
-                old.facts?.highWaterSeq === facts.highWaterSeq &&
+                old.facts &&
+                BigInt(old.facts.highWaterSeq) >= BigInt(facts.highWaterSeq) &&
                 !old.failed
                   ? old
                   : { identity, facts },
@@ -91,7 +108,7 @@ export function NativeConversationShellOutput({
       unwatch();
       controller.abort();
     };
-  }, [bridge, identity]);
+  }, [bridge, identity, source, active, viewSelection, historyEpoch]);
   const facts = view?.identity === identity ? view.facts : undefined;
   const failed = view?.identity === identity && view.failed;
   const output = useMemo(() => facts && nativeShellOutput(facts.items), [facts]);
@@ -99,20 +116,6 @@ export function NativeConversationShellOutput({
     root,
     useMemo(() => ({ output, fallback }), [output, fallback]),
   );
-  useLayoutEffect(() => {
-    const viewport = root.current?.closest('.shell-output-viewport');
-    if (!viewport) return;
-    const remember = () => {
-      followTail.current = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 24;
-    };
-    viewport.addEventListener('scroll', remember);
-    return () => viewport.removeEventListener('scroll', remember);
-  }, []);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: new content changes the scroll height.
-  useLayoutEffect(() => {
-    const viewport = root.current?.closest('.shell-output-viewport');
-    if (followTail.current && viewport) viewport.scrollTop = viewport.scrollHeight;
-  }, [visible]);
   return (
     <div ref={root}>
       {failed && <span role="status">{uiText('couldNotReadSavedOutput')}</span>}

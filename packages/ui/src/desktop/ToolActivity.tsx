@@ -9,6 +9,7 @@ import {
   Fragment,
   memo,
   type ReactNode,
+  useCallback,
   useId,
   useLayoutEffect,
   useMemo,
@@ -137,8 +138,34 @@ const ShellOutput = memo(function ShellOutput({
 
   const diagnostics = useDesktopDiagnostics();
   const terminal = useRef<HTMLDivElement>(null);
-  const viewport = useRef<HTMLDivElement>(null);
+  const stopObserving = useRef<(() => void) | undefined>(undefined);
   const follow = useRef(true);
+  // Native and saved Job output share one scroll owner. The Job reader may
+  // commit independently of this component, including after cache restoration.
+  const bindOutput = useCallback((node: HTMLDivElement | null) => {
+    stopObserving.current?.();
+    stopObserving.current = undefined;
+    if (!node) return;
+    const align = () => {
+      if (!follow.current || !node.isConnected || !node.clientHeight) return;
+      const end = node.scrollHeight - node.clientHeight;
+      if (Math.abs(node.scrollTop - end) > 1) node.scrollTop = end;
+    };
+    align();
+    const view = node.ownerDocument.defaultView;
+    if (!view) return;
+    // Text commits precede animation-frame measurements. Resizes also cover
+    // wrapping, font changes and an initially detached conversation.
+    const text = new view.MutationObserver(align);
+    text.observe(node, { childList: true, characterData: true, subtree: true });
+    const size = view.ResizeObserver && new view.ResizeObserver(align);
+    size?.observe(node);
+    if (node.firstElementChild) size?.observe(node.firstElementChild);
+    stopObserving.current = () => {
+      text.disconnect();
+      size?.disconnect();
+    };
+  }, []);
   const { command, preview, failure, outputText, partialOutput, compact } = useMemo(() => {
     const prepared = preparedToolOutputs.get(message);
     return prepared?.shell ? prepared.output : describeShellOutput(message);
@@ -198,11 +225,6 @@ const ShellOutput = memo(function ShellOutput({
       ],
     ),
   );
-  // biome-ignore lint/correctness/useExhaustiveDependencies: transcript commits change the scroll height.
-  useLayoutEffect(() => {
-    if (follow.current && viewport.current)
-      viewport.current.scrollTop = viewport.current.scrollHeight;
-  }, [visible.command, visible.preview, visible.outputText]);
   if (
     compact &&
     !visible.command &&
@@ -248,28 +270,30 @@ const ShellOutput = memo(function ShellOutput({
         className="shell-output-scroll"
         orientation="both"
         fade="y"
-        viewportRef={viewport}
+        viewportRef={bindOutput}
+        nativeScrollbars
         chainScroll
         viewportClassName="shell-output-viewport"
         viewportProps={{
           role: 'region',
           tabIndex: 0,
           'aria-label': uiText('shellOutput'),
-          onScroll: () => {
-            const node = viewport.current!;
-            follow.current = node.scrollHeight - node.clientHeight - node.scrollTop < 24;
+          onScroll: ({ currentTarget: node }) => {
+            follow.current = node.scrollHeight - node.clientHeight - node.scrollTop <= 1;
           },
         }}
       >
-        {visible.metadataPending || visible.originalContent ? (
-          <div className="shell-original-record">
-            {!visible.metadataPending && visible.originalContent}
-          </div>
-        ) : (
-          <CodeBlockContent tabIndex={-1}>
-            <span className="shell-console-output">{visible.outputText}</span>
-          </CodeBlockContent>
-        )}
+        <div>
+          {visible.metadataPending || visible.originalContent ? (
+            <div className="shell-original-record">
+              {!visible.metadataPending && visible.originalContent}
+            </div>
+          ) : (
+            <CodeBlockContent tabIndex={-1}>
+              <span className="shell-console-output">{visible.outputText}</span>
+            </CodeBlockContent>
+          )}
+        </div>
       </ScrollArea>
       {!visible.metadataPending &&
         visible.failure &&

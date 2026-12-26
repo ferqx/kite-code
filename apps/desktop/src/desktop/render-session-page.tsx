@@ -323,6 +323,7 @@ export function renderSessionPage(
     scheduledTaskProps,
     scheduledDetailId,
     interactionCards,
+    questionPreview,
     anchoredPlanReviews,
     renderInteraction,
     renderSessionTools,
@@ -550,7 +551,7 @@ export function renderSessionPage(
         restoreInteractiveConversation &&
         desktopState.failedReads.selection?.sessionId !== selected.current &&
         (pendingReading
-          ? !!cachedComposer && !cachedComposer.legacyHistory
+          ? !!cachedComposer && !(pageOptions.canPreviewComposer && cachedComposer.legacyHistory)
           : !!displayedSelection &&
             historyState.cacheValidation === 'pending' &&
             historyState.messages.length > 0)
@@ -558,8 +559,9 @@ export function renderSessionPage(
       retainedPresentation={
         restoreInteractiveConversation &&
         (pendingReading
-          ? cachedComposer?.checkedActivation === viewIntent.current ||
-            !!cachedComposer?.legacyHistory
+          ? pageOptions.canPreviewComposer &&
+            (cachedComposer?.checkedActivation === viewIntent.current ||
+              !!cachedComposer?.legacyHistory)
           : historyState.cacheValidation === 'matched')
       }
       renderMessageContent={renderNativeMessage}
@@ -692,7 +694,7 @@ export function renderSessionPage(
       notices={
         <>
           {pretextSearchReaders.map((reader) => (
-            <NativeWebSearchActivity key={reader.scope} reader={reader} />
+            <NativeWebSearchActivity key={reader.displayScope ?? reader.scope} reader={reader} />
           ))}
           {diagnostics && fileTargets.error && (
             <p role="alert">
@@ -1228,6 +1230,8 @@ export function renderSessionPage(
               );
             })}
           </>
+        ) : restoreInteractiveConversation && composerPreviewScope ? (
+          questionPreview
         ) : undefined
       }
       interactionHidesPrompt={
@@ -1960,6 +1964,7 @@ export function renderSessionPage(
                 sessionId: selection.session.id,
                 entries: fileTargets.entries,
                 pendingRuns: fileTargets.pendingRuns,
+                refreshing: fileTargets.loading,
                 viewSelection: selection.viewSelection ?? selection.viewGeneration,
                 messages: transcript.messages,
                 loading: !messagePresentation.toolFileReadAvailable,

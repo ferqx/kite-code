@@ -15,9 +15,10 @@ import {
   useTranslation,
 } from '@kite-ai/ui/desktop';
 import { displayText } from '@kite-ai/ui/desktop/messages';
-import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
+import { useLayoutEffect, useMemo, useRef } from 'react';
 import { messageSpan } from '../message-edit';
 import {
+  type NativeAgentActivity,
   nativeAgentActivityForSpawn,
   nativeAgentActivityForTool,
   nativeAgentWaitRemaining,
@@ -65,6 +66,22 @@ import type { useDesktopState } from './use-desktop-state';
 import type { useDesktopWorkspace } from './use-desktop-workspace';
 import type { useSessionSelection } from './use-session-selection';
 
+// Keep the memoized lookup outside the full transcript closure. Otherwise
+// alternating directory and message updates retain preceding render contexts.
+function lookupChildActivity(
+  activities: readonly NativeAgentActivity[],
+  messagesById: ReadonlyMap<string, Message>,
+  row: DesktopMessage,
+  fact: NativeToolMessageFact | undefined,
+) {
+  const message = messagesById.get(row.id);
+  return (
+    (row.toolName === 'spawn_agent' && !message?.originMessage
+      ? nativeAgentActivityForSpawn(activities, row.presentationKey)
+      : undefined) ?? nativeAgentActivityForTool(activities, message, fact)
+  );
+}
+
 export function useTranscript(
   desktopState: ReturnType<typeof useDesktopState>,
   sessionSelection: ReturnType<typeof useSessionSelection>,
@@ -90,6 +107,7 @@ export function useTranscript(
     historyObservation,
     viewIntent,
     interactionDrafts,
+    cachedComposer,
     approvalPresentation,
     generation,
     showOperationMessage,
@@ -542,15 +560,8 @@ export function useTranscript(
     }
     return targets;
   }, [toolPresentation, liveTools, messageModels]);
-  const childActivityForTool = useCallback(
-    (row: DesktopMessage, fact: NativeToolMessageFact | undefined) => {
-      const message = messagesById.get(row.id);
-      return (
-        (row.toolName === 'spawn_agent' && !message?.originMessage
-          ? nativeAgentActivityForSpawn(environment.agentActivities, row.presentationKey)
-          : undefined) ?? nativeAgentActivityForTool(environment.agentActivities, message, fact)
-      );
-    },
+  const childActivityForTool = useMemo(
+    () => lookupChildActivity.bind(null, environment.agentActivities, messagesById),
     [environment.agentActivities, messagesById],
   );
   const agentGroups = useMemo(() => {
@@ -748,9 +759,14 @@ export function useTranscript(
       ((planReview || sourceReview) && (selection.viewLoading || selection.permissionUnavailable));
     const draftKey = questionDraftKey(interaction);
     const initialDraft = interactionDrafts.current.get(draftKey);
-    const saveDraft = (entry: InteractionDraft) =>
+    const expansion = initialDraft?.planExpansion;
+    const saveDraft = (
+      entry: InteractionDraft,
+      planExpansion = interactionDrafts.current.get(draftKey)?.planExpansion,
+    ) =>
       interactionDrafts.current.set(draftKey, {
         ...entry,
+        planExpansion,
         storeId: interaction.originStoreId,
         sourceSessionId: interaction.sessionId,
         presentationSessionId: interaction.presentationSessionId,
@@ -782,11 +798,23 @@ export function useTranscript(
           lastPlanDocument.current?.scope === planDocumentScope &&
           lastPlanDocument.current?.draftKey === draftKey
             ? lastPlanDocument.current
-            : undefined
+            : expansion && expansion.scope === planDocumentScope
+              ? expansion
+              : undefined
         }
         onPlanDocumentChange={
           planReview && planDocumentScope
             ? (change) => {
+                if (change.expanded !== undefined) {
+                  const saved = interactionDrafts.current.get(draftKey);
+                  saveDraft(
+                    {
+                      kind: 'plan_review',
+                      draft: saved?.kind === 'plan_review' ? saved.draft : { feedback: '' },
+                    },
+                    { scope: planDocumentScope, expanded: change.expanded },
+                  );
+                }
                 const previous = lastPlanDocument.current;
                 lastPlanDocument.current = {
                   ...(previous?.draftKey === draftKey && previous.scope === planDocumentScope
@@ -917,6 +945,37 @@ export function useTranscript(
       />
     );
   };
+  // A returning conversation can paint its exact question and local draft before
+  // selection completes. Never reconnect answer callbacks from a cached view.
+  const previewQuestions = cachedComposer?.pendingQuestions?.filter(
+    (card) => !approvalPresentation.hidden(card) && !approvalPresentation.presentationPhase(card),
+  );
+  const questionPreview =
+    cachedComposer &&
+    previewQuestions?.length &&
+    cachedComposer.sessionId === selected.current &&
+    cachedComposer.storeId === directory?.storeId &&
+    (!cachedComposer.historyVersion ||
+      cachedComposer.historyVersion.epoch === (state?.historyEpoch ?? 0)) ? (
+      <NativeApprovalGroup
+        previewOnly
+        storeId={cachedComposer.storeId}
+        rootSessionId={cachedComposer.sessionId}
+        interactions={previewQuestions}
+        renderInteraction={(card) => {
+          const key = questionDraftKey(card);
+          const initial = interactionDrafts.current.get(key);
+          return (
+            <InteractionCard
+              key={JSON.stringify([key, approvalPresentation.retryEpoch(card)])}
+              interaction={card}
+              initialQuestionDraft={initial?.kind === 'question' ? initial.draft : undefined}
+              onAnswer={() => {}}
+            />
+          );
+        }}
+      />
+    ) : undefined;
   const interactionCards =
     selection && state ? (
       <NativeApprovalGroup
@@ -1795,6 +1854,7 @@ export function useTranscript(
     standaloneAgentWait,
     waitingForAgents,
     interactionCards,
+    questionPreview,
     anchoredPlanReviews,
     renderInteraction,
     renderSessionTools,

@@ -117,6 +117,12 @@ export function createPageOptions(
     imageScope(composerPreviewTarget.storeId, composerPreviewTarget.sessionId);
   return {
     settingsSnapshot,
+    // History confirmation alone cannot restore a pending review or approval.
+    // Keep the committed page until the target can render its own controls.
+    canPreviewComposer:
+      !!cachedComposer?.available &&
+      !cachedComposer.promptHidden &&
+      !workspaceView.pendingSession?.activity?.pendingInteractions,
     sendContentBlocked,
     restoreInteractiveConversation,
     composerPreviewScope,

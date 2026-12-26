@@ -1195,6 +1195,7 @@ export function useDesktopState(
     new Map<
       string,
       InteractionDraft & {
+        planExpansion?: { scope: string; expanded: boolean };
         storeId: string;
         sourceSessionId: string;
         presentationSessionId: string;

@@ -78,6 +78,7 @@ export function useConversationInput(
     latestInputCommands,
     noteDraftStates,
     draftRevision,
+    interactionDrafts,
     resolvedChoice,
     firstSubmission,
     submittedDrafts,
@@ -605,7 +606,9 @@ export function useConversationInput(
     const draftKey = questionDraftKey(pendingPlan);
     const previous = lastPlanDocument.current;
     if (previous?.scope === planDocumentScope && previous.draftKey === draftKey) return;
+    const expansion = interactionDrafts.current.get(draftKey)?.planExpansion;
     lastPlanDocument.current = {
+      expanded: expansion?.scope === planDocumentScope ? expansion.expanded : undefined,
       scope: planDocumentScope,
       cardId: pendingPlan.id,
       draftKey,
@@ -613,7 +616,7 @@ export function useConversationInput(
       request: pendingPlan.request,
       interaction: pendingPlan,
     };
-  }, [lastPlanDocument, pendingPlan, planDocumentScope]);
+  }, [interactionDrafts, lastPlanDocument, pendingPlan, planDocumentScope]);
   const footerInteractions = visibleInteractions?.filter((card) => !pendingPlanReviews.has(card));
   const showingToolApproval = hasPendingToolApproval(footerInteractions);
   const hasPendingInteraction = footerInteractions?.some(
@@ -707,6 +710,12 @@ export function useConversationInput(
       active: !!activeInputRun && !executionUnconfirmed,
       stopping: activeInputRun?.status === 'cancelling',
       waitingForAskUser,
+      pendingQuestions: footerInteractions?.filter(
+        (card) =>
+          card.state === 'pending' &&
+          isNativeAskUserQuestion(card) &&
+          !approvalPresentation.presentationPhase(card),
+      ),
       available: canCompose,
       promptHidden: waitingForPlanReview || hasPendingRootInteraction || showingToolApproval,
       sendLabel: currentSendLabel,
@@ -718,6 +727,8 @@ export function useConversationInput(
   }, [
     composerSnapshots,
     composerSource,
+    footerInteractions,
+    approvalPresentation,
     selected,
     state,
     selection,

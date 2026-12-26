@@ -91,6 +91,7 @@ try {
     if (!location.pathname.endsWith('/index.html')) return;
     const host = globalThis as typeof globalThis & {
       childStreamProcess?: {
+        painted: number;
         observations: number;
         welcomeFrames: number;
         duplicateFrames: number;
@@ -101,6 +102,7 @@ try {
     if (host.childStreamProcess) return;
     const process = {
       observations: 0,
+      painted: 0,
       welcomeFrames: 0,
       duplicateFrames: 0,
       rawFrames: 0,
@@ -121,6 +123,14 @@ try {
       )
         process.duplicateFrames++;
     };
+    const paint = () => {
+      if (document.querySelector('.session-tab-child .conversation')) {
+        process.painted++;
+        observe();
+      }
+      requestAnimationFrame(paint);
+    };
+    requestAnimationFrame(paint);
     observe();
     new MutationObserver(observe).observe(document.documentElement, {
       subtree: true,
@@ -137,6 +147,7 @@ try {
       const process = (
         globalThis as typeof globalThis & {
           childStreamProcess: {
+            painted: number;
             observations: number;
             welcomeFrames: number;
             duplicateFrames: number;
@@ -152,6 +163,8 @@ try {
       });
       return process;
     }, stage);
+    if (stage === 'complete')
+      assert.ok(result.painted > 100, 'sampled live and cached child frames');
     assert.equal(result.rawFrames, 0, 'child Markdown never falls back to raw source');
     assert.ok(
       await childPane.locator('.session-tab-child .conversation h1').count(),

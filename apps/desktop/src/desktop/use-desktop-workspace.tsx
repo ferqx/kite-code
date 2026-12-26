@@ -40,6 +40,14 @@ import type { useDesktopState } from './use-desktop-state';
 import type { useFirstSubmission } from './use-first-submission';
 import type { useSessionSelection } from './use-session-selection';
 
+function closeScopedBrowser(
+  browserDraft: string | undefined,
+  browserRestoreScope: Parameters<typeof closeNativeBrowserTab>[2],
+  id: string,
+) {
+  return closeNativeBrowserTab(id, browserDraft, browserRestoreScope);
+}
+
 export function useDesktopWorkspace(
   desktopState: ReturnType<typeof useDesktopState>,
   sessionSelection: ReturnType<typeof useSessionSelection>,
@@ -641,9 +649,7 @@ export function useDesktopWorkspace(
     }
   }
   const browserHandlers = useMemo(
-    () => ({
-      close: (id: string) => closeNativeBrowserTab(id, browserDraft, browserRestoreScope),
-    }),
+    () => ({ close: closeScopedBrowser.bind(null, browserDraft, browserRestoreScope) }),
     [browserDraft, browserRestoreScope],
   );
   const draftViewReady =

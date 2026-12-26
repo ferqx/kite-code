@@ -55,6 +55,7 @@ const [
   workload,
   memoryDirectory,
   switchDirectory,
+  modelId,
 ] = process.argv.slice(2) as string[];
 const mixed = workload === 'mixed';
 const gpuEnabled = Boolean(memoryDirectory);
@@ -170,8 +171,14 @@ try {
           : [];
       })[0];
     assert.ok(servicePid, 'real independent Service PID is owned by Electron Main');
-    const workerAsset = readdirSync(join(outdir!, 'assets')).find((name) =>
-      /^native-markdown-worker-.+\.js$/.test(name),
+    // Rspack emits numbered chunks at the renderer root. Probe the actual
+    // worker entry (including its importScripts dependencies) as production does.
+    const workerAsset = readdirSync(outdir!).find(
+      (name) =>
+        name.endsWith('.js') &&
+        /self\.postMessage\(\{[^}]*native_markdown_parse_failed/.test(
+          readFileSync(join(outdir!, name), 'utf8'),
+        ),
     );
     assert.ok(workerAsset, 'build emits a concrete fixed Markdown Worker asset');
     const workerProbe = await page.evaluate(
@@ -185,7 +192,7 @@ try {
           };
           const timer = setTimeout(() => done({ kind: 'timeout' }), 5000);
           try {
-            worker = new Worker(new URL(`assets/${asset}`, location.href), { type: 'module' });
+            worker = new Worker(new URL(asset, location.href));
             worker.onerror = (event) =>
               done({
                 kind: 'error',
@@ -350,7 +357,7 @@ try {
       await page
         .getByRole('textbox', { name: '当前会话私有草稿', exact: true })
         .fill(`MULTI_ROOT_${index}`);
-      await selectNativeFixtureModel(page, 'fixture');
+      await selectNativeFixtureModel(page, 'fixture', modelId);
       const button = page.getByRole('button', { name: '发送明确的新轮次', exact: true });
       await until(() => button.isEnabled(), Boolean, 'root send enabled');
       await button.click();
@@ -1221,6 +1228,37 @@ try {
         await cdp.send('IO.close', { handle: traceStream });
       }
     };
+    // A final locator match cannot detect a warm tab painting only the short
+    // saved preview, then scrolling through the same long reply a second time.
+    const childFrames = await page.evaluateHandle(() => {
+      const seen = new Set<string>();
+      let frame = 0,
+        samples = 0,
+        warm = 0,
+        regressions = 0;
+      const sample = () => {
+        const panel = document.querySelector('.session-tab-child .conversation-viewport');
+        if (panel?.checkVisibility()) {
+          const text = panel.textContent ?? '';
+          const marker = /MULTI_(CHILD_\d_\d)/.exec(text)?.[1];
+          if (marker) {
+            samples++;
+            const ready = text.includes(`${marker}_INITIAL_TAIL`);
+            if (seen.has(marker)) {
+              warm++;
+              if (!ready) regressions++;
+            }
+            if (ready) seen.add(marker);
+          }
+        }
+        frame = requestAnimationFrame(sample);
+      };
+      frame = requestAnimationFrame(sample);
+      return () => {
+        cancelAnimationFrame(frame);
+        return { samples, warm, regressions, children: seen.size };
+      };
+    });
     phase = '120-cross-root-child-navigations';
     console.log(JSON.stringify({ phase, time: Date.now() }));
     for (let round = 0; round < 120; round++) {
@@ -1257,6 +1295,15 @@ try {
       if (measurement === 'profile' && round === 19) await startNavigationTrace();
       if (round === 39) await saveNavigationTrace();
     }
+    const paintedChildren = await childFrames.evaluate((stop) => stop());
+    await childFrames.dispose();
+    assert.equal(paintedChildren.children, 12);
+    assert.ok(paintedChildren.warm > 100);
+    assert.equal(
+      paintedChildren.regressions,
+      0,
+      'verified child text regressed to a short preview',
+    );
     if (await page.locator('.session-tab-child:visible').count()) await close(3);
     if (measurement === 'profile') {
       const { profile } = await cdp.send('Profiler.stop');
@@ -1663,6 +1710,7 @@ try {
             },
           }
         : {}),
+      paintedChildren,
       navigations: 120,
       navigationP50Ms: percentile(navigation, 0.5),
       navigationP95Ms: percentile(navigation, 0.95),

@@ -216,7 +216,7 @@ async function buildDevelopmentWorkspaceGeneration(
     if (!built.success) throw new AggregateError(built.logs, 'development_workspace_build_failed');
     if (manifest.name === '@kite-ai/agent') {
       const cache = join(root, '.cache/desktop-dependencies');
-      const keys = await prepareDevelopmentAssets(cache, destination);
+      const keys = await prepareDevelopmentAssets(cache, directory);
       await prepareDesktopSqliteEngine(destination, join(root, '.cache/desktop-sqlite'));
       verification = {
         cache,

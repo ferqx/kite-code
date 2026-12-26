@@ -279,6 +279,7 @@ export function sessionPanelProps(
           }
           onTitleChange={onTitleChange}
           readingCache={childReadings.current}
+          outputCache={environment.childOutputs}
           renderTurnOutputs={(turn, opening) =>
             outputFiles.renderChildTurnOutputs(sessionId, turn, opening)
           }

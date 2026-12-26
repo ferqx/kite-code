@@ -41,7 +41,11 @@ export function acceptedScopeLeaves(context: JobContext, definitionId: string) {
       typeof scope === 'object' &&
       !Array.isArray(scope) &&
       scope.tool === 'shell.command' &&
+      typeof scope.gui === 'string' &&
+      !!scope.gui.trim() &&
+      capability.desktopApplication === undefined &&
       typeof capability.commandDigest === 'string' &&
+      /^[a-f0-9]{64}$/.test(capability.commandDigest) &&
       scope.commandDigest === capability.commandDigest
     );
     leaves.push({
@@ -54,6 +58,28 @@ export function acceptedScopeLeaves(context: JobContext, definitionId: string) {
   }
   return leaves;
 }
+/** The adapter has already rebound the command to the accepted digest. A
+ * session grant must independently match every authority at host launch. */
+export function hasGuiCommandGrant(context: JobContext): boolean {
+  if (context.dispatchAuthorization?.acceptedGrant?.contractId !== 'builtin.gui.session')
+    return false;
+  const leaves = acceptedScopeLeaves(context, 'shell.command');
+  return (
+    leaves.length > 0 &&
+    leaves.every(
+      ({ macosGui, guiCommandGrant, executionScope }) =>
+        macosGui &&
+        guiCommandGrant &&
+        !!executionScope &&
+        typeof executionScope === 'object' &&
+        'filesystem' in executionScope &&
+        executionScope.filesystem === 'full_access' &&
+        'network' in executionScope &&
+        executionScope.network === 'internet',
+    )
+  );
+}
+
 export function hostFilesystemScope(
   context: JobContext,
   definitionId = 'shell.command',

@@ -9,22 +9,25 @@ import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useEffect, useRef, useState } from 'react';
 export type NativeSearchReader = {
   scope: string;
+  displayScope?: string;
+  paused?: boolean;
   executionId: string;
   live: boolean;
   read(): Promise<WebSearchDisplay | undefined>;
 };
 /** Observation only: reads at most one request at a time, never a probe, and drops out-of-scope completions. */
 function useNativeSearchReading(reader?: NativeSearchReader, relevant = true) {
-  const active = useConversationReadActive(),
+  const active = useConversationReadActive() && !reader?.paused,
     current = useRef(reader);
   current.current = reader;
   const scope = reader?.scope,
+    displayScope = reader?.displayScope ?? scope,
     executionId = reader?.executionId,
     live = reader?.live;
   const [saved, setSaved] = useState<{ scope: string; data: WebSearchDisplay }>();
   const [failed, setFailed] = useState<{ scope: string; executionId: string }>();
   useEffect(() => {
-    if (!active || !relevant || !scope || !executionId) return;
+    if (!active || !relevant || !scope || !displayScope || !executionId) return;
     const isCurrent = () =>
       !done && current.current?.scope === scope && current.current.executionId === executionId;
     let done = false,
@@ -40,19 +43,21 @@ function useNativeSearchReading(reader?: NativeSearchReader, relevant = true) {
         if (data && data.executionId === executionId) {
           setFailed(undefined);
           setSaved((old) =>
-            old?.scope === scope &&
+            old?.scope === displayScope &&
             old.data.executionId === executionId &&
             old.data.revision >= data.revision
               ? old
-              : { scope, data },
+              : { scope: displayScope, data },
           );
           // One model execution may contain several native search calls; stop polling when the owning execution settles, not at the first result.
         } else if (!again) {
+          setSaved(undefined);
           setFailed({ scope, executionId });
         }
         delay = 1250;
       } catch {
         if (!isCurrent()) return;
+        if (!again) setSaved(undefined);
         setFailed({ scope, executionId });
         delay = Math.min(8000, delay * 2);
       }
@@ -64,10 +69,10 @@ function useNativeSearchReading(reader?: NativeSearchReader, relevant = true) {
       done = true;
       clearTimeout(timer);
     };
-  }, [scope, executionId, live, active, relevant]);
+  }, [scope, displayScope, executionId, live, active, relevant]);
   // Ordinary search has its own tool status. Only model search needs a fallback here.
   const evidence =
-    saved && saved.scope === scope && saved.data.executionId === executionId
+    saved && saved.scope === displayScope && saved.data.executionId === executionId
       ? !live && saved.data.route !== 'provider' && saved.data.status === 'running'
         ? { ...saved.data, status: 'unknown' as const }
         : saved.data

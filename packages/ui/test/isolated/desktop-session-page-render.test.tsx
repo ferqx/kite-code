@@ -85,6 +85,7 @@ test('a new page presents its first message tree and composer together, includin
       tasks = false,
       preview = false,
       hold?: 'frame',
+      waiting = false,
     ) =>
       act(async () =>
         root.render(
@@ -93,20 +94,25 @@ test('a new page presents its first message tree and composer together, includin
             selected={id}
             sessionLabel={id}
             readingKey={id}
-            messages={[
-              {
-                id: `message-${id}`,
-                role: 'assistant',
-                text: `Body ${id}`,
-                status: 'completed',
-                settled: true,
-              },
-            ]}
+            messages={
+              loading && preview && waiting
+                ? []
+                : [
+                    {
+                      id: `message-${id}`,
+                      role: 'assistant',
+                      text: `Body ${id}`,
+                      status: 'completed',
+                      settled: true,
+                    },
+                  ]
+            }
             loading={loading}
             initialPresentationPending={grouping}
             initialPresentationHold={hold}
             synchronizePresentation
             retainedPresentation={preview}
+            waitForCachedHistory={waiting}
             conversationCache={
               retained
                 ? { scope: 'store', revision: '1', readActive: !loading && !grouping }
@@ -144,6 +150,17 @@ test('a new page presents its first message tree and composer together, includin
         await act(async () => {
           await new Promise((resolve) => setTimeout(resolve, 20));
         });
+      if (retained) {
+        for (const target of ['b', 'a', 'b', 'a']) {
+          await show(target, true, false, false, false, undefined, true);
+          expect(pending()).toBe(false);
+          expect(host.textContent).toContain('Body a');
+          expect(host.querySelector('.composer') === composer).toBe(true);
+          expect(composer?.closest('[inert]') != null).toBe(true);
+        }
+        await show('a');
+        expect(composer?.closest('[inert]')).toBeNull();
+      }
       await show('a', false, false, true);
       await show('b', true, false, false, true);
       expect(pending()).toBe(true);
@@ -162,6 +179,13 @@ test('a new page presents its first message tree and composer together, includin
       await show('b', false, false, true);
       await show('a', true, false, false, retained);
       expect(pending()).toBe(!retained);
+      if (retained) {
+        await show('a', true, false, false, true, undefined, true);
+        await show('b', true, false, false, false, undefined, true);
+        expect(pending()).toBe(false);
+        expect(host.querySelector('.history-panel')?.textContent).toContain('Body a');
+        expect(host.querySelector('.composer')?.closest('[inert]') != null).toBe(true);
+      }
       await show('a', false, true, false, retained);
       expect(pending()).toBe(!retained);
       await show('a');
@@ -1468,7 +1492,7 @@ test('the summary reconciles docking with each committed right-sidebar split', a
     await f.notify(true);
     expect(mode()).toBe('docked');
     await f.notify(false);
-    expect(mode()).toBe('closed');
+    expect(mode()).toBe('overlay');
     await f.notify(true);
     expect(mode()).toBe('docked');
     f.setWidth(2280);

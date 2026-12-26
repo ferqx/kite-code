@@ -190,7 +190,9 @@ export function renderNativeToolGroup(
   const factsByMessage = new Map<string, NativeToolMessageFact | undefined>();
   const factFor = (model: DesktopMessage) => {
     if (!factsByMessage.has(model.id)) {
-      const fact = tools.get(model.id) ?? options.retainedFact(model);
+      const fact = model.retainedVerifiedReceipt
+        ? options.retainedFact(model)
+        : (tools.get(model.id) ?? options.retainedFact(model));
       factsByMessage.set(model.id, fact?.messageId === model.id ? fact : undefined);
     }
     return factsByMessage.get(model.id);

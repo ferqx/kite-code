@@ -14,6 +14,7 @@ import {
 import { join, resolve } from 'node:path';
 import { privateDirectory } from '@kite-ai/agent/windows-path-security';
 import { buildDesktopAssets, desktopBin } from '../../apps/service/scripts/build-desktop-assets';
+import { nodeFfiAsset } from '../../packages/agent/src/platform/native-ffi';
 import { buildStorageAssets } from '../../packages/agent/src/storage/worker/build-assets';
 import { buildGitWorktreeAssets } from '../../packages/agent/src/tools/git-worktree/build-assets';
 import { initializeDesktopBuildEnvironment } from './windows-desktop-environment';
@@ -116,8 +117,8 @@ function fingerprint(inputs: string[], extra: string[]) {
   return digest.digest('hex');
 }
 
-async function builder(script: string, out: string) {
-  const child = Bun.spawn([process.execPath, join(agent, script), out], {
+async function builder(script: string, out: string, ...args: string[]) {
+  const child = Bun.spawn([process.execPath, join(agent, script), out, ...args], {
     cwd: agent,
     stdin: 'ignore',
     stdout: 'inherit',
@@ -126,7 +127,12 @@ async function builder(script: string, out: string) {
   if ((await child.exited) !== 0) throw Error('development_asset_build_failed:' + script);
 }
 
-export async function prepareDevelopmentAssets(cache: string, destination: string) {
+export async function prepareDevelopmentAssets(cache: string, service: string) {
+  const agentPath = join('code', '@kite-ai', 'agent');
+  const destination = join(service, agentPath);
+  // launchd starts the guardian independently, without the workspace loader.
+  // Use the same generation-relative native binding as the packaged desktop.
+  const ffi = process.platform === 'darwin' ? nodeFfiAsset() : undefined;
   const common = () =>
     fingerprint(
       [
@@ -176,7 +182,7 @@ export async function prepareDevelopmentAssets(cache: string, destination: strin
             ]
           : []),
       ],
-      [common(), flags, rust?.stdout.toString() ?? ''],
+      [common(), flags, rust?.stdout.toString() ?? '', ffi ? hash(readFileSync(ffi)) : ''],
     );
   const workers = () =>
     fingerprint(
@@ -188,9 +194,13 @@ export async function prepareDevelopmentAssets(cache: string, destination: strin
       ],
       [common()],
     );
-  const prepare = async (input: () => string, build: (out: string) => Promise<void>) => {
+  const prepare = async (
+    input: () => string,
+    build: (out: string) => Promise<void>,
+    target = destination,
+  ) => {
     const key = input();
-    const { digest } = await materializeAssets(cache, key, destination, async (out) => {
+    const { digest } = await materializeAssets(cache, key, target, async (out) => {
       await build(out);
       if (input() !== key) throw Error('development_service_source_changed');
     });
@@ -198,10 +208,20 @@ export async function prepareDevelopmentAssets(cache: string, destination: strin
   };
   const tasks = [
     prepare(files, (out) => builder('scripts/build-native-files.ts', out)),
-    prepare(shell, async (out) => {
-      await builder('src/jobs/build-assets.ts', out);
-      await builder('src/tools/documents/build-assets.ts', out);
-    }),
+    prepare(
+      shell,
+      async (out) => {
+        const code = join(out, agentPath);
+        if (ffi) {
+          const directory = join(out, 'assets', 'ffi');
+          mkdirSync(directory, { recursive: true });
+          copyFileSync(ffi, join(directory, 'koffi.node'), constants.COPYFILE_EXCL);
+        }
+        await builder('src/jobs/build-assets.ts', code, ...(ffi ? ['--desktop'] : []));
+        await builder('src/tools/documents/build-assets.ts', code);
+      },
+      service,
+    ),
     prepare(workers, async (out) => {
       await buildStorageAssets(out);
       await buildGitWorktreeAssets(out);

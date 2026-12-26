@@ -1135,6 +1135,7 @@ export function useConversationProjection(
               data-conversation-turn-id={entry.conversationTurnId}
               data-conversation-turn-continuation={entry.continuation ? true : undefined}
               data-intermediate-reply={entry.intermediateReply || undefined}
+              data-live-process={retainProcess || undefined}
               tabIndex={chainLinkTarget ? -1 : undefined}
               data-instant-open={
                 (hasProcess &&

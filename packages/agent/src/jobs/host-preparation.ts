@@ -3,6 +3,7 @@ import { chmodSync, existsSync, lstatSync, mkdtempSync, realpathSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { type JobContext, JobStartError } from '../extensions';
+import { hasGuiCommandGrant } from '../permissions/shell-dispatch-scope';
 import type { PreparedMacosShellLaunch } from './confined-preparation';
 import {
   desktopLaunch,
@@ -177,7 +178,9 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
       scope.gui &&
       (options.macosGui !== true ||
         (!context.dispatchAuthorization?.directApproval &&
-          !(desktop && (hasDesktopGrant(context, desktop) || fullDesktopDispatch(context)))) ||
+          !(desktop
+            ? hasDesktopGrant(context, desktop) || fullDesktopDispatch(context)
+            : hasGuiCommandGrant(context))) ||
         protectedRoots.length ||
         privateFiles.deniedPaths.length ||
         writable.length ||

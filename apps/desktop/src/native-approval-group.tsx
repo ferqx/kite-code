@@ -49,6 +49,7 @@ function approvalTitle(card: Interaction) {
 /** One presentation surface; every item retains its original answer and attachment authority. */
 export function NativeApprovalGroup({
   interactions,
+  previewOnly,
   storeId,
   rootSessionId,
   owners = [],
@@ -57,6 +58,7 @@ export function NativeApprovalGroup({
   renderInteraction,
 }: {
   interactions: readonly Interaction[];
+  previewOnly?: boolean;
   storeId: string;
   rootSessionId: string;
   owners?: readonly NativeApprovalOwner[];
@@ -200,6 +202,7 @@ export function NativeApprovalGroup({
         .filter((interaction) => !isOrdinaryNativeApproval(interaction))
         .map((interaction) => (
           <div
+            inert={previewOnly}
             key={JSON.stringify([interaction.originStoreId, interaction.id, interaction.revision])}
           >
             {renderInteraction(interaction, false)}

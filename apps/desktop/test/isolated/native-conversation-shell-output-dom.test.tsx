@@ -32,7 +32,7 @@ test('one open Shell card follows exact saved Job output without polling and dis
       }
       if (request.method !== 'jobOutput.open') throw Error(request.method);
       expect(request.executionId).toBe('job');
-      expect(request.viewSelection).toBe(2);
+      expect(request.viewSelection).toBe(scope.viewSelection);
       expect(request.historyEpoch).toBe(1);
       return new Promise<NativeJobOutputPage>((send) => reads.push({ id: request.readId, send }));
     },
@@ -115,6 +115,27 @@ test('one open Shell card follows exact saved Job output without polling and dis
     expect(reads).toHaveLength(3);
     await act(async () => dispatch({ cursor: '5' }));
     expect(reads).toHaveLength(4);
+    const resume = (paused: boolean) =>
+      f.root.render(
+        <div className="shell-output-viewport">
+          <NativeConversationShellOutput
+            bridge={bridge}
+            scope={{ ...scope }}
+            paused={paused}
+            fallback="preview"
+          />
+        </div>,
+      );
+    scope.viewSelection++;
+    await act(async () => resume(true));
+    expect(listeners.size).toBe(0);
+    expect(f.host.querySelector('pre')).toBe(output);
+    expect(output.textContent).toBe('first\nsecond\nthird\n');
+    await act(async () => resume(false));
+    expect(reads).toHaveLength(5);
+    expect(f.host.querySelector('pre')).toBe(output);
+    await act(async () => reply(4, ['first\n', 'second\n', 'third\n', 'fourth\n']));
+    expect(output.textContent).toEndWith('fourth\n');
     await act(async () => f.root.render(null));
     expect(listeners.size).toBe(0);
     expect(closes).toEqual(reads.map(({ id }) => id));

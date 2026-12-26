@@ -452,6 +452,7 @@ test('Trace aggregation preserves Shell disclosure, output following and real st
     await click(shellSummary());
     const output = () => host.querySelector<HTMLElement>('[aria-label="Shell 执行输出"]')!;
     expect(output().tagName).toBe('DIV');
+    expect(output().getAttribute('data-native-scrollbars')).toBe('true');
     expect(output().getAttribute('role')).toBe('region');
     expect(output().getAttribute('tabindex')).toBe('0');
     expect(output().getAttribute('data-slot')).toBe('scroll-area-viewport');
@@ -463,8 +464,9 @@ test('Trace aggregation preserves Shell disclosure, output following and real st
     );
     expect(output().querySelector('.shell-command-text')).toBeNull();
     expect(output().querySelector('.shell-console-output')?.textContent).toBe('first line');
+    let height = 1000;
     Object.defineProperties(output(), {
-      scrollHeight: { configurable: true, value: 1000 },
+      scrollHeight: { configurable: true, get: () => height },
       clientHeight: { configurable: true, value: 100 },
     });
     output().scrollTop = 500;
@@ -480,23 +482,23 @@ test('Trace aggregation preserves Shell disclosure, output following and real st
     expect(host.querySelector('.shell-latest')).toBeNull();
     output().scrollTop = 900;
     await act(async () => output().dispatchEvent(new window.Event('scroll', { bubbles: true })));
+    height += 100;
     await render(messages('first line\nsecond line\nthird line'));
     expect(output().scrollTop).toBe(1000);
     expect(host.querySelector('.shell-latest')).toBeNull();
 
-    // Less than 24 px from the end resumes following; exactly 24 px pauses it.
-    for (const [top, paused] of [
-      [876, true],
-      [877, false],
-    ] as const) {
+    // A small manual scroll pauses following. Only subpixel rounding at the end is tolerated.
+    for (const distance of [24, 23, 20, 2, 0.5, 0]) {
+      const top = height - 100 - distance;
       output().scrollTop = top;
       await act(async () => {
         const scroll = output().ownerDocument.createEvent('Event');
         scroll.initEvent('scroll', true, false);
         output().dispatchEvent(scroll);
       });
+      height += 100;
       await render(messages(`first line\nsecond line\noutput ${top}`));
-      expect(output().scrollTop).toBe(paused ? top : 1000);
+      expect(output().scrollTop).toBe(distance > 1 ? top : height - 100);
       expect(host.querySelector('.shell-latest')).toBeNull();
     }
     await click(summary(host));

@@ -756,51 +756,71 @@ export function useConversationState({
       (previous?.count !== messages.length || previous.first !== first || previous.last !== last);
     if (historyChanged) laidOutHistory.current = { count: messages.length, first, last };
     if (manualScrollPending(element)) return;
-    // The previous top puts the saved message near the active viewport before
-    // reading its rect, even when the offscreen rows are still represented by space.
+    const settle = () => {
+      // The previous top puts the saved message near the active viewport before
+      // reading its rect, even when the offscreen rows are still represented by space.
+      if (
+        restore.current &&
+        restoreRows &&
+        !reading.current.follow &&
+        element.scrollTop !== reading.current.top
+      )
+        element.scrollTop = reading.current.top;
+      let anchorVisible = false;
+      preserveOpenDisclosure(element);
+      if (reading.current.follow) {
+        // A streamed paragraph can commit between the last observer delivery and paint.
+        // Settle the new tail in this commit while a manual reader retains its own anchor.
+        if (
+          restore.current ||
+          appendedText ||
+          historyChanged ||
+          followingAnchor.current ||
+          typeof ResizeObserver === 'undefined'
+        )
+          writeFollowing(element);
+      } else {
+        const restored =
+          preserveReadingAnchor &&
+          reading.current.anchor &&
+          restoreConversationScrollAnchor(
+            element,
+            reading.current.anchor,
+            previewTail.current ?? undefined,
+          );
+        if (restored) {
+          anchorVisible = restored === 'visible';
+          writeScroll(element, element.scrollTop);
+        } else if (restore.current) writeScroll(element, reading.current.top);
+      }
+      restore.current = false;
+      if (
+        preserveReadingAnchor &&
+        !reading.current.follow &&
+        !jumpedMarker.current &&
+        !anchorVisible &&
+        !reading.current.anchor?.keepTailSpace
+      )
+        reading.current.anchor = captureConversationScrollAnchor(element) ?? reading.current.anchor;
+    };
+    // A restored portal registers its target in this commit and fills it in
+    // the nested layout commit. Measuring the empty slot would persist a
+    // clamped scrollTop. Settle after both commits, still before paint.
     if (
       restore.current &&
-      restoreRows &&
       !reading.current.follow &&
-      element.scrollTop !== reading.current.top
-    )
-      element.scrollTop = reading.current.top;
-    let anchorVisible = false;
-    preserveOpenDisclosure(element);
-    if (reading.current.follow) {
-      // A streamed paragraph can commit between the last observer delivery and paint.
-      // Settle the new tail in this commit while a manual reader retains its own anchor.
-      if (
-        restore.current ||
-        appendedText ||
-        historyChanged ||
-        followingAnchor.current ||
-        typeof ResizeObserver === 'undefined'
-      )
-        writeFollowing(element);
-    } else {
-      const restored =
-        preserveReadingAnchor &&
-        reading.current.anchor &&
-        restoreConversationScrollAnchor(
-          element,
-          reading.current.anchor,
-          previewTail.current ?? undefined,
-        );
-      if (restored) {
-        anchorVisible = restored === 'visible';
-        writeScroll(element, element.scrollTop);
-      } else if (restore.current) writeScroll(element, reading.current.top);
+      element.querySelector('[data-conversation-portal]:empty')
+    ) {
+      let cancelled = false;
+      queueMicrotask(() => {
+        if (!cancelled && element.isConnected && restore.current) settle();
+      });
+      return () => {
+        cancelled = true;
+      };
     }
-    restore.current = false;
-    if (
-      preserveReadingAnchor &&
-      !reading.current.follow &&
-      !jumpedMarker.current &&
-      !anchorVisible &&
-      !reading.current.anchor?.keepTailSpace
-    )
-      reading.current.anchor = captureConversationScrollAnchor(element) ?? reading.current.anchor;
+    settle();
+    return undefined;
   }, [
     expanded,
     loading,

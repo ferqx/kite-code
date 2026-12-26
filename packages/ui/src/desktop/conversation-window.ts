@@ -103,6 +103,22 @@ export function captureConversationScrollAnchor(
   const bounds = viewport.getBoundingClientRect();
   if (bounds.bottom <= bounds.top) return undefined;
   const entries = viewport.querySelectorAll<HTMLElement>(ENTRY_SELECTOR);
+  // While reading a long review, the first visible row can still be a
+  // changing process header. Anchor the review entry across receipt handoff.
+  if (!preferProse) {
+    const middle = (bounds.top + bounds.bottom) / 2;
+    for (const focus of viewport.querySelectorAll<HTMLElement>('[data-conversation-focus]')) {
+      const rect = focus.getBoundingClientRect();
+      if (rect.height < bounds.height || rect.top > middle || rect.bottom <= middle) continue;
+      const entry = focus.closest<HTMLElement>(ENTRY_SELECTOR);
+      if (!entry || !viewport.contains(entry)) continue;
+      readingEntries.set(viewport, new WeakRef(entry));
+      return {
+        entryKey: entry.dataset.conversationEntryKey!,
+        offset: entry.getBoundingClientRect().top - bounds.top,
+      };
+    }
+  }
   const selector = preferProse ? `${MESSAGE_SELECTOR}:is(.user,.assistant)` : MESSAGE_SELECTOR;
   let fallback: { entry: HTMLElement; anchor: ConversationScrollAnchor } | undefined;
   let start = 0;

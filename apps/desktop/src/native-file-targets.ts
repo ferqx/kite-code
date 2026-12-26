@@ -4,6 +4,7 @@ import { displayText } from '@kite-ai/ui/desktop/messages';
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { NativeFileChange } from './file-changes-bridge';
 import type { NativeBridge, NativeResult, NativeSelection } from './native-bridge';
+import { NativeDisplayCache } from './native-display-cache';
 import { historyPublication } from './native-history-publication';
 import { nativeReadDeadline } from './native-read-deadline';
 import { sameToolHistory } from './native-tool-facts';
@@ -239,16 +240,18 @@ export function useNativeFileTargets({
     includeRead && hasSelection
       ? JSON.stringify([generation, storeId, sessionId, workspaceId])
       : undefined;
-  const displayed = useRef<
-    { owner: string; bridge?: NativeBridge; reads: VerifiedFileTargetRead[] } | undefined
-  >(undefined);
+  // A view selection owns open handles, not the spelling of an immutable receipt.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: transport replacement invalidates every stored session.
+  const displayed = useMemo(
+    () => new NativeDisplayCache<VerifiedFileTargetRead[]>(),
+    [bridge, generation],
+  );
   const displayReads = useMemo(() => {
-    const prior = displayed.current;
-    if (!displayScope || prior?.owner !== displayScope || prior.bridge !== bridge)
-      return verified.reads;
+    const prior = displayScope && displayed.get(displayScope);
+    if (!prior) return verified.reads;
     const originals = new Map(messages.map((message) => [message.id, message]));
     const current = new Set(verified.reads.map(({ receipt }) => receipt.id));
-    const retained = prior.reads.filter(({ receipt }) => {
+    const retained = prior.filter(({ receipt }) => {
       const original = originals.get(receipt.id);
       return (
         !current.has(receipt.id) &&
@@ -257,14 +260,12 @@ export function useNativeFileTargets({
       );
     });
     return retained.length ? [...verified.reads, ...retained] : verified.reads;
-  }, [displayScope, bridge, verified, messages, historyPending]);
+  }, [displayScope, displayed, verified, messages, historyPending]);
   // A superseded observation withdraws action authority immediately. The same
   // conversation can keep its exact prior target while fresh metadata is pending.
   useLayoutEffect(() => {
-    displayed.current = displayScope
-      ? { owner: displayScope, bridge, reads: displayReads }
-      : undefined;
-  }, [displayScope, bridge, displayReads]);
+    if (displayScope) displayed.set(displayScope, displayReads);
+  }, [displayScope, displayed, displayReads]);
   const displayEntries = useMemo(
     () =>
       displayReads === verified.reads ? verified.entries : displayReads.map(({ entry }) => entry),

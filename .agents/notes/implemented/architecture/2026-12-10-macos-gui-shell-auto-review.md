@@ -2,7 +2,7 @@
 
 Status: implemented
 
-The [application-scoped decision](2026-12-16-desktop-application-approval.md) supersedes the per-command requirement only for verified built-in desktop operations. All other GUI commands retain the existing boundary.
+The [application-scoped decision](2026-12-16-desktop-application-approval.md) supersedes this approval rule for verified built-in desktop operations. The [current authorization contract](../../../../docs/active/authorization.md) also supersedes mode-based approval for other graphical commands. All modes require initial human consent and allow reuse for the same command under matching session conditions. The Aqua launch and process supervision rationale below still applies.
 
 ## Problem
 

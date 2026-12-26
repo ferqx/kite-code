@@ -17,7 +17,7 @@ projection、release-controlled execution policy 或对应 feature flag 时。
 
 默认 guardian 的新独占 launchd resource coalition 覆盖 fork/exec/setsid/orphan 后代；原 pidversion audit-token 信号、原 guardian/内核 count=1、原根退出和准确回收共同证明全树停止。注册撤销本身不作停止证明，失联或不确定保持 unknown。真实输出/终态仍通过原 Job Store 持久化，冷 GET 不重建旧 handle、不重放。Files 保原 scope/read-set 与完整 Terminal/Native outer/inner 资产保护；附件完整读取不授副作用权限，坏身份、来源/控制漂移和 unknown 不能换 ID 绕过。
 
-[内置桌面应用操作](authorization.md#内置桌面应用操作)在原 GUI Job 中由固定程序直接执行，按应用核对派发证据和程序身份。其他桌面图形 Shell 在原 Job 获得对应模式的直接批准后，以当前 macOS 用户身份启动于该用户的 Aqua launchd 域，使用宿主桌面、文件与网络权限。父子进程的原 coalition 和停止证据照常核验。经系统服务独立启动的应用不属于原 Job 的进程树。普通 Seatbelt 路径的文件、网络、临时目录及保护约束不因图形执行而扩大。 [授权契约](authorization.md) · [Jobs owner](../../packages/agent/src/jobs/README.md#默认-macos-宿主-shell)
+[内置桌面应用操作](authorization.md#内置桌面应用操作)在原 GUI Job 中由固定程序直接执行，按应用核对派发证据和程序身份。其他桌面图形 Shell 在原 Job 取得直接批准或匹配已确认的同会话命令许可后，以当前 macOS 用户身份启动于该用户的 Aqua launchd 域，使用宿主桌面、文件与网络权限。父子进程的原 coalition 和停止证据照常核验。经系统服务独立启动的应用不属于原 Job 的进程树。普通 Seatbelt 路径的文件、网络、临时目录及保护约束不因图形执行而扩大。 [授权契约](authorization.md) · [Jobs owner](../../packages/agent/src/jobs/README.md#默认-macos-宿主-shell)
 
 默认 Service 仅装配 Windows 和 macOS 的 Shell 后端。
 

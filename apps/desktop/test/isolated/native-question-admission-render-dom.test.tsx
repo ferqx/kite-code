@@ -178,8 +178,17 @@ for (const mode of ['null', 'text', 'option', 'completed'] as const) {
         expect(f.host.querySelector('.composer-actions .stop-action')).toBeNull();
         await f.click('Other B');
         await f.until(() => f.selected() === 'b' && !answer());
+        f.holdSelection();
         await f.click('Original A');
-        await f.until(() => f.selected() === 'a' && !!answer());
+        await f.until(() => f.selected() === 'a');
+        const preview = answer();
+        expect(preview?.closest('[inert]')).not.toBeNull();
+        expect(preview).toBeDefined();
+        expect(f.host.querySelectorAll('.questionnaire')).toHaveLength(1);
+        expect(attempts).toHaveLength(0);
+        await f.releaseSelection();
+        await f.until(() => !!answer() && !answer()?.closest('[inert]'));
+        expect(answer() === preview).toBe(true);
         await f.publishMessages(f.snapshot().messages, [
           run,
           {

@@ -1,5 +1,13 @@
-import { type BackgroundExecutionItem, ClientError } from '@kite-ai/client';
-import { type BackgroundExecutionSummary, BackgroundExecutions } from '@kite-ai/ui/desktop';
+import {
+  type BackgroundExecutionItem,
+  ClientError,
+  type ModelOutputSnapshot,
+} from '@kite-ai/client';
+import {
+  type BackgroundExecutionSummary,
+  BackgroundExecutions,
+  type PreparedDesktopMarkdown,
+} from '@kite-ai/ui/desktop';
 import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import {
   type ReactNode,
@@ -7,6 +15,7 @@ import {
   useEffect,
   useEffectEvent,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -21,7 +30,7 @@ import type {
   NativeState,
 } from './native-bridge';
 import { useNativeDiagnostics } from './native-diagnostics';
-import { sameNativeDisplayValue } from './native-display-cache';
+import { NativeDisplayCache, sameNativeDisplayValue } from './native-display-cache';
 import { estimateNativeSnapshotBytes } from './native-history-cache';
 import {
   mergeNativeHistoryRows,
@@ -631,6 +640,16 @@ export function useNativeEnvironment({
     // cleanup has already aborted the retired read, so release the old Facts.
     else if (rawView !== pausedObservation.current?.view) pausedObservation.current = undefined;
   }, [paused, rawView]);
+  // Verified bodies may outlive a tab tree, never its read authority.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Reset on connection or history changes.
+  const childOutputs = useMemo(
+    () =>
+      new NativeDisplayCache<
+        | { identity: string; snapshot: ModelOutputSnapshot }
+        | { text: string; markdown?: PreparedDesktopMarkdown }
+      >(),
+    [bridge, generation, historyEpoch],
+  );
   const childCache = useRef(new Map<string, ObservedChild & { bytes: number }>());
   type ChildJob = {
     scope: string;
@@ -1812,6 +1831,7 @@ export function useNativeEnvironment({
           }) ?? [])
         : [],
     childScope: scope,
+    childOutputs,
     childDisplayAvailable: !!scope && (readable.current || independentChildReading),
     childReadAvailable: !!bridge && !!scope && (readable.current || independentChildReading),
     childNavigationAvailable,

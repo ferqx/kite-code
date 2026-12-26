@@ -142,7 +142,7 @@ export function registerToolsTests() {
       for (const [outcome, label] of [
         ['failed', '失败 · 报告已接收'],
         ['cancelled', '已取消 · 报告已接收'],
-        ['outcome_unknown', '结果未知'],
+        ['outcome_unknown', '失败'],
       ] as const) {
         opened.length = 0;
         const transcript = desktopTranscript({
@@ -462,9 +462,9 @@ export function registerToolsTests() {
       expect(findCreation()).toBe(creation);
       expect(f.dom.window.document.activeElement).toBe(focused);
       expect(trigger.getAttribute('aria-label')).toBe(
-        '项目入口 已完成 · 核心架构 失败 · 客户端测试 已取消 · 仓库状态 结果未知',
+        '项目入口 已完成 · 核心架构、仓库状态 失败 · 客户端测试 已取消',
       );
-      expect(focused.querySelector('.tool-agent-operation')?.textContent).toBe('结果未知');
+      expect(focused.querySelector('.tool-agent-operation')?.textContent).toBe('失败');
       expect(findReceipt()).toBeNull();
 
       const terminal = ['succeeded', 'failed', 'cancelled', 'succeeded'] as const;

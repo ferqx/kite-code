@@ -2,6 +2,7 @@ import { ModelOutputMessage, type ModelOutputMessageProps } from '@kite-ai/ui';
 import {
   getDesktopMarkdownParse,
   MessageContent,
+  type PreparedDesktopMarkdown,
   PromptMarkdown,
   useConversationReadActive,
   useConversationResourceRetention,
@@ -44,6 +45,7 @@ export function NativeModelOutputMessage({
   autoRead = true,
   prioritizeViewport = false,
   childReply = false,
+  savedChildPrefix,
   replyPreview,
   readVerifiedLiveWindow = false,
   searchReader,
@@ -55,6 +57,7 @@ export function NativeModelOutputMessage({
   searchReader?: NativeSearchReader;
   fileRootUri?: string;
   childReply?: boolean;
+  savedChildPrefix?: { text: string; markdown?: PreparedDesktopMarkdown };
   replyPreview?: ReplyPreview;
   readVerifiedLiveWindow?: boolean;
   prioritizeViewport?: boolean;
@@ -124,6 +127,7 @@ export function NativeModelOutputMessage({
     (text, verified) => (
       <NativeMarkdownBody
         childReply={childReply}
+        savedChildPrefix={savedChildPrefix}
         replyPreview={
           readActive || (replyPreview?.paused && !retention?.isPaused()) ? replyPreview : undefined
         }
@@ -143,6 +147,7 @@ export function NativeModelOutputMessage({
       readActive,
       retention,
       childReply,
+      savedChildPrefix,
       replyPreview,
       evidence,
       props.message,
@@ -179,6 +184,7 @@ export function NativeModelOutputMessage({
 /** Keep a verified reading visible while the next automatic body revision is in flight. */
 function NativeMarkdownBody({
   childReply,
+  savedChildPrefix,
   replyPreview,
   text,
   verified,
@@ -192,6 +198,7 @@ function NativeMarkdownBody({
   fileRootUri,
 }: {
   childReply: boolean;
+  savedChildPrefix?: { text: string; markdown?: PreparedDesktopMarkdown };
   replyPreview?: ReplyPreview;
   text: string;
   verified?: ModelOutputMessageProps['verifiedSnapshot'];
@@ -233,7 +240,11 @@ function NativeMarkdownBody({
     !hasVerifiedCandidate &&
     previous?.hasVerified &&
     previous.text.startsWith(text);
-  const stored = retained ? previous.text : text;
+  const restored =
+    childReply && !verified && !hasVerifiedCandidate && savedChildPrefix?.text.startsWith(text)
+      ? savedChildPrefix.text
+      : undefined;
+  const stored = retained ? previous.text : (restored ?? text);
   const streaming = message.status === 'incomplete';
   const live = useReplyPreview(
     streaming || (!verified && !hasVerifiedCandidate && message.outputBody?.complete)
@@ -258,6 +269,7 @@ function NativeMarkdownBody({
   const prepared = (() => {
     if (previewing) return undefined;
     if (retained) return previous.prepared;
+    if (savedChildPrefix?.markdown?.text === displayed) return savedChildPrefix.markdown;
     if (!asynchronous) return undefined;
     if (previous?.prepared?.text === displayed) return previous.prepared;
     if (formatted && formatted.snapshot === verified) return formatted.markdown;
@@ -347,7 +359,7 @@ function NativeMarkdownBody({
           ? message.status === 'incomplete'
           : undefined
       }
-      streamingReveal={!(autoRead && verified && !previous?.hasVerified)}
+      streamingReveal={!restored && !(autoRead && verified && !previous?.hasVerified)}
     />
   );
 }
