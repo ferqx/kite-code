@@ -133,7 +133,11 @@ export function useConversationState({
   /** Attachment presentation outside the user text bubble, sharing the same message identity. */
   renderMessageAttachments?: (message: Message) => ReactNode;
   renderMessageActions?: (message: Message) => ReactNode;
-  renderTurnDiff?: (turnId: string, conversationTurnId?: string) => ReactNode;
+  renderTurnDiff?: (
+    turnId: string,
+    conversationTurnId?: string,
+    snapshotOnly?: boolean,
+  ) => ReactNode;
   renderTurnOutputs?: (target: {
     turnId: string;
     finalMessageId?: string;

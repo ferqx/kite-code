@@ -115,7 +115,8 @@ export function useConversationProjection(
   const layout = useConversationRows(conversationState, structure, browserTurnIds);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Marker ref contents and the loading-driven restore lifecycle both invalidate the retained projection.
   const projection = useMemo(() => {
-    const { children, childTools, groupedTools, timingByTurn, terminalByTurn } = structure;
+    const { children, childTools, groupedTools, timingByTurn, terminalByTurn, toolsByTurn } =
+      structure;
     const {
       browserTasks,
       browserOwner,
@@ -191,6 +192,7 @@ export function useConversationProjection(
             >
               {renderMessage(message)}
               {turnOutputs}
+              {turnDiff}
             </article>
           </div>
         );
@@ -508,7 +510,7 @@ export function useConversationProjection(
         openTurns.push(id);
         if (restore.current) restoredExpanded.current.add(id);
       };
-      const turnDiff =
+      const eligibleForTurnReview =
         lastTurnEntry &&
         ended &&
         !entry.intermediateReply &&
@@ -517,8 +519,7 @@ export function useConversationProjection(
         !pendingTraceToolTurns?.has(entry.turnId) &&
         (!missingEarlierHistory ||
           contiguousInputTurns.has(entry.turnId) ||
-          (!!entry.conversationTurnId && contiguousOwners.has(entry.conversationTurnId))) &&
-        renderTurnDiff?.(entry.turnId, entry.conversationTurnId);
+          (!!entry.conversationTurnId && contiguousOwners.has(entry.conversationTurnId)));
       const turnOutputs =
         ((finalGroup && finalGroup[0]?.id === finalReplyByTurn.get(entry.turnId)?.id) ||
           (!finalReplyByTurn.has(entry.turnId) &&
@@ -529,6 +530,15 @@ export function useConversationProjection(
           finalMessageId: finalGroup?.[0]?.id,
           terminalStatus,
         });
+      const snapshotOnly = Boolean(
+        traceTurns &&
+          terminalStatus &&
+          (!finalGroup || finalGroup[0]?.settled) &&
+          (toolsByTurn.get(entry.turnId)?.length || terminalStatus !== 'completed'),
+      );
+      const turnDiff =
+        eligibleForTurnReview &&
+        renderTurnDiff?.(entry.turnId, entry.conversationTurnId, snapshotOnly);
       if (traceTurns) {
         // Completion facts can reach the end of the projection before the owning
         // history. Keep its file reader available while the turn header waits.
@@ -540,7 +550,12 @@ export function useConversationProjection(
           !inputTurns.has(entry.turnId)
         )
           return {
-            content: <Fragment key={entry.key}>{turnOutputs}</Fragment>,
+            content: (
+              <Fragment key={entry.key}>
+                {turnOutputs}
+                {turnDiff}
+              </Fragment>
+            ),
             turnStatus: 'completed',
           };
         const turnKey = `turn:${entry.turnId}:complete`;
@@ -1320,10 +1335,11 @@ export function useConversationProjection(
               )}
             {finalGroup && (
               <div className="agent-turn-final">
-                {renderGroup(finalGroup, 'result', { turnOutputs })}
+                {renderGroup(finalGroup, 'result', { turnOutputs, turnDiff })}
               </div>
             )}
             {!finalGroup && turnOutputs}
+            {!finalGroup && turnDiff}
             {liveNote && (
               <small className="response-status" role="status">
                 <span className="inline-block motion-safe:shimmer shimmer-duration-1500">

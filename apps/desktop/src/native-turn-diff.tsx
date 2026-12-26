@@ -113,7 +113,15 @@ function PendingTotals({ totals }: { totals: Totals }) {
   );
 }
 
-export function NativeTurnDiff({ turnId, owner }: { turnId: string; owner?: string }) {
+export function NativeTurnDiff({
+  turnId,
+  owner,
+  snapshotOnly,
+}: {
+  turnId: string;
+  owner?: string;
+  snapshotOnly?: boolean;
+}) {
   const context = useContext(TurnSource);
   const active = useConversationReadActive();
   const [saved, setSaved] = useState<SavedTotals>();
@@ -146,6 +154,7 @@ export function NativeTurnDiff({ turnId, owner }: { turnId: string; owner?: stri
       disclosureKey={context.disclosureKey}
       source={source}
       files={Array.from(group.files.values())}
+      snapshotOnly={snapshotOnly}
     />
   );
 }
@@ -232,12 +241,14 @@ function Summary({
   source,
   files,
   disclosureKey,
+  snapshotOnly,
 }: {
   previous?: Totals;
   onSettled: (value: Totals | undefined) => void;
   source: Source;
   files: NativeFileChange[];
   disclosureKey: string;
+  snapshotOnly?: boolean;
 }) {
   const uiText = useTranslation('activity');
 
@@ -343,7 +354,7 @@ function Summary({
       {open && (
         <div className="turn-diff-list">
           {rows.map((row) => (
-            <File key={row.id} row={row} source={source} />
+            <File key={row.id} row={row} source={source} snapshotOnly={snapshotOnly} />
           ))}
           {rows.some((row) => row.result.status === 'error') && (
             <button type="button" disabled={busy} onClick={() => setRetry(retry + 1)}>
@@ -355,7 +366,15 @@ function Summary({
     </section>
   );
 }
-function File({ row: { id, path, result }, source }: { row: FileRow; source: Source }) {
+function File({
+  row: { id, path, result },
+  source,
+  snapshotOnly,
+}: {
+  row: FileRow;
+  source: Source;
+  snapshotOnly?: boolean;
+}) {
   const uiText = useTranslation('activity');
 
   const openChanges = useContext(OpenWorkspaceChangeContext);
@@ -381,8 +400,8 @@ function File({ row: { id, path, result }, source }: { row: FileRow; source: Sou
           className="turn-diff-name"
           title={path}
           aria-label={path}
-          disabled={source.loading || !openChanges}
-          onClick={() => openChanges?.(path)}
+          disabled={source.loading || (!snapshotOnly && !openChanges)}
+          onClick={() => (snapshotOnly ? setOpen(!open) : openChanges?.(path))}
         >
           <FileLabel path={path} />
         </button>

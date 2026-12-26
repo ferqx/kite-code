@@ -382,7 +382,9 @@ export function renderSessionPage(
   const sessionPage = (
     <SessionPage
       key={directory?.storeId ?? 'connecting'}
-      renderTurnDiff={(turnId, owner) => <NativeTurnDiff turnId={turnId} owner={owner} />}
+      renderTurnDiff={(turnId, owner, snapshotOnly) => (
+        <NativeTurnDiff turnId={turnId} owner={owner} snapshotOnly={snapshotOnly} />
+      )}
       writeClipboardText={window.kiteNative?.writeClipboardText}
       onHeaderMouseDown={(clickCount) => {
         if (clickCount === 2)
