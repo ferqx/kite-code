@@ -63,7 +63,11 @@ export {
 export { ShellScratch } from './shell-scratch';
 export { stageWindowsGitBash } from './windows-git-bash';
 export { windowsGitBashPreparation } from './windows-git-bash-preparation';
-export { verifyWindowsPowerShell } from './windows-powershell';
+export {
+  readPowerShellPathAssignments,
+  verifyWindowsPowerShell,
+  windowsSystemDirectory,
+} from './windows-powershell';
 export {
   createWindowsShellJob,
   enableWindowsShellDiagnostics,

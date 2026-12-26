@@ -134,7 +134,7 @@ fn standard_token_is_unelevated() {
 #[ignore = "requires installed test assets and an isolated hosted Windows runner"]
 fn installed_shell_with_standard_user_rights() {
     assert_eq!(std::env::var("KITE_TEST_STANDARD_USER").as_deref(), Ok("1"));
-    run_user_bun("suite","test --parallel=1 --max-concurrency=1 --timeout=120000 packages/agent/test/isolated/jobs/windows-native-bash.test.ts apps/service/test/isolated/windows-original-bash-consent.test.ts");
+    run_user_bun("suite","test --parallel=1 --max-concurrency=1 --timeout=120000 packages/agent/test/isolated/jobs/windows-native-bash.test.ts apps/service/test/isolated/windows-original-bash-consent.test.ts apps/service/test/isolated/windows-desktop-paths.test.ts");
 }
 fn run_user_bun(name: &str, args: &str) {
     let binary = std::env::split_paths(&std::env::var_os("PATH").unwrap())

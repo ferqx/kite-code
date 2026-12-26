@@ -432,10 +432,10 @@ export async function stageWindowsGitBash(
 }
 /** Resolve the installed interpreter without creating a private runtime or executing it.
  * The shell preference screen only discovers files; it does not authorize a command. */
-export function discoverInstalledWindowsGitBash() {
+export function discoverInstalledWindowsGitBash(searchPath?: string) {
   if (process.platform !== 'win32' || process.arch !== 'x64')
     throw Error('windows_shell_unqualified');
-  const path = findExecutable('git');
+  const path = findExecutable('git', searchPath);
   if (!path) throw new WindowsGitBashUnavailable();
   const git = realpathSync.native(path);
   const selected = discoverGitInstallation(git);

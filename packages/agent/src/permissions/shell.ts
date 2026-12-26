@@ -1664,5 +1664,5 @@ export async function createShellConfiguration(input: {
   }
 }
 export { warmNativeGitBash } from './shell-assets';
-export { createShellCommandPolicy } from './shell-command-policy';
+export { createShellCommandPolicy, staticShellStatements } from './shell-command-policy';
 export { readOnlySearchCommand } from './shell-search';

@@ -44,7 +44,7 @@ function processEnvironmentValue(name: string): string | undefined {
   return key === undefined ? undefined : process.env[key];
 }
 
-export function findExecutable(name: string): string | undefined {
+export function findExecutable(name: string, searchPath?: string): string | undefined {
   const windows = process.platform === 'win32';
   const extensions =
     windows && !extname(name)
@@ -52,7 +52,7 @@ export function findExecutable(name: string): string | undefined {
       : [''];
   const candidates = isAbsolute(name)
     ? [name]
-    : (processEnvironmentValue('PATH') ?? '')
+    : (searchPath ?? processEnvironmentValue('PATH') ?? '')
         .split(delimiter)
         .filter(Boolean)
         .map((entry) => join(entry, name));

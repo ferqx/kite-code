@@ -504,6 +504,76 @@ function scanDanger(
   }
 }
 
+async function loadShellGrammar(signal?: AbortSignal) {
+  let assets: readonly { path: string; digest: string }[];
+  let language: Language;
+  try {
+    signal?.throwIfAborted();
+    const runtime = await realpath(
+      desktopAsset('assets/shell/tree-sitter.wasm') ??
+        fileURLToPath(import.meta.resolve('web-tree-sitter/tree-sitter.wasm')),
+    );
+    const grammar = await realpath(
+      desktopAsset('assets/shell/tree-sitter-bash.wasm') ??
+        join(
+          dirname(fileURLToPath(import.meta.resolve('tree-sitter-bash/package.json'))),
+          'tree-sitter-bash.wasm',
+        ),
+    );
+    const [runtimeBytes, grammarBytes] = await mapAssetVerification(
+      [runtime, grammar],
+      (path, signal) => readFile(path, { signal }),
+      signal,
+    );
+    if (!runtimeBytes || !grammarBytes) throw Error('missing_parser_asset');
+    assets = Object.freeze([
+      Object.freeze({ path: runtime, digest: digest(runtimeBytes) }),
+      Object.freeze({ path: grammar, digest: digest(grammarBytes) }),
+    ]);
+    if (initializedRuntimeDigest !== undefined && initializedRuntimeDigest !== assets[0]!.digest)
+      throw Error('changed_runtime');
+    initializedRuntimeDigest = assets[0]!.digest;
+    initialization ??= Parser.init({ wasmBinary: runtimeBytes });
+    await initialization;
+    if (loadedGrammarDigest !== undefined && loadedGrammarDigest !== assets[1]!.digest)
+      throw Error('changed_grammar');
+    loadedGrammarDigest = assets[1]!.digest;
+    loadedLanguage ??= Language.load(grammarBytes);
+    language = await loadedLanguage;
+    signal?.throwIfAborted();
+  } catch {
+    signal?.throwIfAborted();
+    throw new AgentError('shell_parser_asset_unavailable');
+  }
+  return { language, assets };
+}
+
+// Never descend into functions, conditions, substitutions or here-documents.
+export async function staticShellStatements(files: string[]) {
+  const { language } = await loadShellGrammar();
+  const parser = new Parser();
+  const result: string[] = [];
+  try {
+    parser.setLanguage(language);
+    for (const file of files) {
+      const tree = parser.parse(file);
+      if (!tree) continue;
+      try {
+        for (const node of tree.rootNode.namedChildren) {
+          if (!node || node.hasError || node.startPosition.row !== node.endPosition.row) continue;
+          if (['declaration_command', 'variable_assignment', 'command'].includes(node.type))
+            result.push(node.text);
+        }
+      } finally {
+        tree.delete();
+      }
+    }
+  } finally {
+    parser.delete();
+  }
+  return result;
+}
+
 /** Analyze syntax without invoking any command from the supplied script. */
 export async function createShellCommandPolicy(input: {
   cwd: string;
@@ -556,46 +626,7 @@ export async function createShellCommandPolicy(input: {
       },
     };
   }
-  let assets: readonly { path: string; digest: string }[];
-  let language: Language;
-  try {
-    input.signal?.throwIfAborted();
-    const runtime = await realpath(
-      desktopAsset('assets/shell/tree-sitter.wasm') ??
-        fileURLToPath(import.meta.resolve('web-tree-sitter/tree-sitter.wasm')),
-    );
-    const grammar = await realpath(
-      desktopAsset('assets/shell/tree-sitter-bash.wasm') ??
-        join(
-          dirname(fileURLToPath(import.meta.resolve('tree-sitter-bash/package.json'))),
-          'tree-sitter-bash.wasm',
-        ),
-    );
-    const [runtimeBytes, grammarBytes] = await mapAssetVerification(
-      [runtime, grammar],
-      (path, signal) => readFile(path, { signal }),
-      input.signal,
-    );
-    if (!runtimeBytes || !grammarBytes) throw Error('missing_parser_asset');
-    assets = Object.freeze([
-      Object.freeze({ path: runtime, digest: digest(runtimeBytes) }),
-      Object.freeze({ path: grammar, digest: digest(grammarBytes) }),
-    ]);
-    if (initializedRuntimeDigest !== undefined && initializedRuntimeDigest !== assets[0]!.digest)
-      throw Error('changed_runtime');
-    initializedRuntimeDigest = assets[0]!.digest;
-    initialization ??= Parser.init({ wasmBinary: runtimeBytes });
-    await initialization;
-    if (loadedGrammarDigest !== undefined && loadedGrammarDigest !== assets[1]!.digest)
-      throw Error('changed_grammar');
-    loadedGrammarDigest = assets[1]!.digest;
-    loadedLanguage ??= Language.load(grammarBytes);
-    language = await loadedLanguage;
-    input.signal?.throwIfAborted();
-  } catch {
-    input.signal?.throwIfAborted();
-    throw new AgentError('shell_parser_asset_unavailable');
-  }
+  const { language, assets } = await loadShellGrammar(input.signal);
   // Absolute analysis inputs retain their path syntax on every host. Relative
   // inputs still refer to the real caller's working directory.
   const cwd = windowsPath(input.cwd)

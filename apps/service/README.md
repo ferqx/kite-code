@@ -14,7 +14,9 @@ Windows Electron 的[事件宿主](src/desktop-event-host.ts)在自己的线程�
 
 Windows 桌面 Service 启动时不创建备用 Runner。每条获准执行的 Shell 命令按需启动独立的 [Runner](../../packages/agent/src/jobs/windows-shell.ts)，由该命令负责回收。
 
-Windows 桌面 Service 直接定位已安装的 Git Bash。启动和关闭均无须准备或等待 Git 安装副本。重新选择解释器时沿用本代 Service 的 Office、文档工具及 PATH 位置，实际执行仍核验所需资产。旧记录中的 Git 安装树摘要仅保留为历史数据，恢复不会扫描本机 Git 目录重建或核对该摘要。恢复原步骤及派发前刷新沿用一致的历史字段，当前执行文件仍取自本次绑定。当前命令的授权和实际启动仍按[Shell 运行规则](../../packages/agent/src/jobs/README.md)执行。
+Windows 桌面配对 Service 保留启动环境，按当前进程令牌[读取账户环境](src/windows-account-paths.ts)，仅补充本机搜索路径、缺少的 PATHEXT 和匹配安装位置。选定解释器后在同一基础环境上[分别解析配置](src/windows-desktop-paths.ts)。Git Bash 读取首个可用的 .bash_profile、.bash_login 或 .profile 及 .bashrc。PowerShell 读取当前版本对应的用户通用及控制台配置。忽略文件缺失、解析失败和动态语句。
+
+Windows 桌面 Service 直接定位已安装的 Git Bash。启动和关闭均无须准备或等待 Git 安装副本。重新选择解释器时沿用本代 Service 的 Office、文档工具及基础 PATH 位置，实际执行仍核验所需资产。旧记录中的 Git 安装树摘要仅保留为历史数据，恢复不会扫描本机 Git 目录重建或核对该摘要。恢复原步骤及派发前刷新沿用一致的历史字段，当前执行文件仍取自本次绑定。当前命令的授权和实际启动仍按[Shell 运行规则](../../packages/agent/src/jobs/README.md)执行。
 
 Windows 子 Agent 在同一 Run 初次装配与子会话绑定之间，如果工作区、根路径和目录身份一致，可复用已捕获的 Shell。父子会话的 epoch 独立计数，子会话仍独立装配工具与权限，实际启动仍逐次验明资产。每次权限决定并行读取模式、执行根与信任，等待所有读取结束，派发事务继续核对各自版本。见[运行绑定](src/configuration/create-run-binding.ts)和[权限配置](src/permission-configuration.ts)。
 
@@ -782,7 +784,9 @@ R10 公共上下文使用 `GET /v1/sessions/{id}/context?storeId=&contextSelecti
 
 [公共上下文集成测试](../../tests/isolated/unified-agent/client-context.test.ts) 使用真实 Service、SQLite Worker、固定 Model 与普通 Action/Job 证明空闲选择、原回执幂等、分页、历史不删除、活 Job 拒绝选择、终态结果被 rewind 抑制后明确 include，以及错误身份/revision/context 的局部拒绝。实际新模型请求排除 rewind 前旧消息，按准确 source ID 纳入显式结果并保存原 Store/execution/revision/inclusion；held Model 期间新的 include 返回 input_busy，零命令、零 Job 重放。合法 1 MiB 追加输入的最坏转义正文在 8 MiB context 页与实际新 Model 中完整保留，较小显式预算准确报超限。活动 Run 中显式 include 的 steer 整合不在本切片。
 
-macOS 桌面端按原顺序保留宿主 PATH，补充系统管理的 /etc/paths、/etc/paths.d 注册目录和默认搜索位置，不执行登录脚本。[配对启动](src/paired.ts)与 Windows 超限环境裁剪共用[安装位置识别](../../packages/agent/src/platform/runtime.ts)。除了既有显式位置，只转交与宿主搜索目录父级匹配的安装位置变量，排除凭据和加载器配置。位置变量本身不授予读取权限。
+macOS 桌面端在配对 Service 初始化 Shell 时[静态查找安装位置](src/desktop-tool-paths.ts)，不启动登录 Shell。沿用[命令解析器](../../packages/agent/src/permissions/shell-command-policy.ts)区分顶层声明与条件、函数和命令替换。仅接受当前用户所有、其他用户不可写的常规配置文件。保留宿主已指定的工具目录，补充可解析的用户目录、系统管理的 /etc/paths、/etc/paths.d 和默认搜索位置。发现失败或超过 1.5 秒时使用已有环境。静态结果只进入 Shell 启动配置，不修改 Service 进程环境。见[非执行测试](test/isolated/desktop-tool-paths.test.ts)。
+
+[配对启动](src/paired.ts)与 Windows 超限环境裁剪共用[安装位置识别](../../packages/agent/src/platform/runtime.ts)。除了既有显式位置，只转交与宿主搜索目录父级匹配的安装位置变量，排除凭据和加载器配置。位置变量本身不授予读取权限。
 
 macOS 下，[进程服务](src/process-service.ts)将随 Kite 分发的运行文件和目录登记为 `bundledRuntime`。自定义保护和只读配置单独传递，即使路径重合也会阻止[原生恢复](../../packages/agent/src/execution-runtime/README.md)。
 

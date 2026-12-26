@@ -80,6 +80,8 @@ Ordinary builtin Shell publishes its stable prefix live and buffers a bounded su
 
 只有登记成功才转移 runtimeTemp 的递归删除责任。macOS 的 guardian 请求不再携带可选 runtimeTemp 清理字段，但仍在 identities 中核验原目录；Windows 保留所有停止、IPC、句柄和监听器收口，仅跳过已移交目录的旧删除。登记后启动失败或取消也不能删除已交给 collector 的资源；失败 producer 的暂存由持久收集状态与恢复负责，不自动交付。登记失败仍先清理原身份目录，清理未知不能伪装成已确认无副作用的启动失败。显式 legacy POSIX 工厂没有 runtimeTemp，因此不自动获得此能力。
 
+Windows 桌面宿主可提供补齐后的 Git 搜索路径。PowerShell 复用已核验的无配置检查进程，使用语法树读取用户配置顶层的单行路径声明，不执行文件。普通 PowerShell 命令沿用宿主 PATHEXT，受管只读操作及可信工作进程仍使用固定扩展名。
+
 ## 默认 Windows Git Bash
 
 Windows 的 Git Bash 和 PowerShell 在授权和资产检查通过后，为每条命令按需启动一个独立的 [Runner](windows-shell.ts)。命令之间不等待空位，不复用进程。正常结束、失败或取消后，原 Job 负责确认进程树停止并关闭句柄，不保留或补充空闲 Runner。无法确认清理时沿用原有的未知状态处理。[并行执行与回收测试](../../test/isolated/jobs/windows-shell.test.ts)

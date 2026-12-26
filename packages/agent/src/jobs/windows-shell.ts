@@ -180,6 +180,7 @@ export type WindowsShellBackend =
 export async function windowsShellAssets(
   stateRoot: string,
   preference: DesktopShellPreference = 'git-bash',
+  searchPath?: string,
 ): Promise<{
   runner: string;
   shell: string;
@@ -204,13 +205,13 @@ export async function windowsShellAssets(
     };
   };
   if (preference === 'powershell' || preference === 'powershell-7') {
-    const git = findExecutable('git');
+    const git = findExecutable('git', searchPath);
     return powerShellAssets(
       git && isAbsolute(git) && /^git\.exe$/i.test(basename(git)) ? git : undefined,
     );
   }
   try {
-    const bash = discoverInstalledWindowsGitBash();
+    const bash = discoverInstalledWindowsGitBash(searchPath);
     privateDirectory(stateRoot);
     return {
       runner,
@@ -694,6 +695,10 @@ async function createWindowsShellJobBackend(
       const inheritedPath = Object.hasOwn(env, 'PATH')
         ? env.PATH
         : Object.entries(env).find(([name]) => name.toUpperCase() === 'PATH')?.[1];
+      const extensions =
+        !trusted && !readOnly
+          ? Object.entries(env).find(([key]) => key.toUpperCase() === 'PATHEXT')?.[1]
+          : undefined;
       const replaced = new Set([
         'PATH',
         'TEMP',
@@ -740,7 +745,7 @@ async function createWindowsShellJobBackend(
           SystemRoot: dirname(powerShell.systemDirectory),
           windir: dirname(powerShell.systemDirectory),
           ComSpec: join(powerShell.systemDirectory, 'cmd.exe'),
-          PATHEXT: '.COM;.EXE;.BAT;.CMD',
+          PATHEXT: extensions || '.COM;.EXE;.BAT;.CMD',
           PSModulePath: join(dirname(shell.canonical), 'Modules'),
           POWERSHELL_TELEMETRY_OPTOUT: '1',
           POWERSHELL_UPDATECHECK: 'Off',
