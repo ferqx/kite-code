@@ -18,6 +18,10 @@ export function isNativeAskUserQuestion(card: Interaction): boolean {
   return card.kind === 'question' && card.definitionId === 'ask_user';
 }
 
+export function isNativeAsyncAskUserQuestion(card: Interaction): boolean {
+  return isNativeAskUserQuestion(card) && card.policyRevision === 'information-async-question-2';
+}
+
 /** Passive questions stay with the root conversation that published them, not the active Run. */
 export function nativeAskUserInSelection(card: Interaction, selection: NativeSelection): boolean {
   return (

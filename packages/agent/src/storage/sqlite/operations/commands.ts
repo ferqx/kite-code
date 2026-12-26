@@ -720,6 +720,7 @@ export function callCommands(this: SqliteOperations, method: string, args: unkno
       return listPendingInputs(this, args[0] as Parameters<Store['listPendingInputs']>[0]);
     case 'receiveAsyncQuestions':
       return receiveAsyncQuestions(this, args[0] as Parameters<Store['receiveAsyncQuestions']>[0]);
+    case 'requestQuestionBatch':
     case 'requestInteraction':
     case 'refreshApproval':
     case 'answerInteraction':

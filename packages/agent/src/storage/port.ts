@@ -1537,6 +1537,9 @@ export interface Store {
       request: Json;
     },
   ): Promise<InteractionRecord>;
+  requestQuestionBatch(
+    requests: readonly Parameters<Store['requestInteraction']>[0][],
+  ): Promise<InteractionRecord[]>;
   answerInteraction(
     input: WriteContext & {
       commandId: string;

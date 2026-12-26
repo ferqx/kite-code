@@ -8,6 +8,7 @@ import { openSqliteStore } from '../../../src/sqlite';
 import { createAskUserExtension } from '../../../src/tools/ask-user';
 
 const directory = process.argv[2]!;
+const grouped = process.argv[3] === 'grouped';
 const profile = { dataRoot: join(directory, 'data'), profile: 'test' };
 const store = await openSqliteStore(profile);
 const expectedStoreId = (await store.getMetadata()).storeId;
@@ -28,7 +29,10 @@ const runtime = createRuntime({
         id: 'original-ask',
         name: 'ask_user',
         arguments: JSON.stringify({
-          questions: [{ question: 'Which final label goes on the report?' }],
+          questions: [
+            { question: 'Which final label goes on the report?' },
+            ...(grouped ? [{ question: 'Which revision goes on the report?' }] : []),
+          ],
         }),
       },
       { ...finish, reason: 'tool_calls' },
@@ -69,8 +73,14 @@ for (;;) {
   const view = await store.getView(sessionId);
   const run = view.runs[0];
   if (run?.status === 'completed') {
-    const card = (await runtime.listInteractions({ expectedStoreId, sessionId, state: 'pending' }))
-      .interactions[0];
+    const cards = (await runtime.listInteractions({ expectedStoreId, sessionId, state: 'pending' }))
+      .interactions;
+    const target = grouped ? 'q2' : 'q1';
+    const card = cards.find(
+      (item) =>
+        (item.request as { schema: { oneOf: { required: string[] }[] } }).schema.oneOf[0]
+          ?.required[0] === target,
+    );
     const execution = card && (await store.getExecution(card.executionId));
     if (card?.runId === run.id && execution?.status === 'succeeded') {
       writeFileSync(
@@ -79,6 +89,7 @@ for (;;) {
           expectedStoreId,
           runId: run.id,
           cardId: card.id,
+          cardIds: cards.map((item) => item.id),
           toolId: execution.id,
         }),
       );

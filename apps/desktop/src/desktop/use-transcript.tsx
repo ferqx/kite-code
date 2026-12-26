@@ -36,7 +36,11 @@ import { NativeCallerView } from '../native-caller';
 import { NativeContextView } from '../native-context';
 import { NativeDiagnostic } from '../native-diagnostics';
 import { NativeFileRecoveryPanel } from '../native-file-recovery';
-import { canAnswerWithoutWorkspace, isNativeAskUserQuestion } from '../native-input';
+import {
+  canAnswerWithoutWorkspace,
+  isNativeAskUserQuestion,
+  isNativeAsyncAskUserQuestion,
+} from '../native-input';
 import { NativeInteractionHistory } from '../native-interaction-history';
 import { NativeJobOutputPanel } from '../native-job-output-panel';
 import { nativeMcpLoginQuestionCopy } from '../native-mcp-auth-status';
@@ -784,6 +788,7 @@ export function useTranscript(
     );
     return (
       <InteractionCard
+        immediateQuestionChoice={isNativeAsyncAskUserQuestion(interaction)}
         pendingQuestion={approvalPresentation.pendingQuestion(interaction)}
         compactApproval={embedded}
         inlinePlanReview={planReview}
@@ -969,6 +974,7 @@ export function useTranscript(
             <InteractionCard
               key={JSON.stringify([key, approvalPresentation.retryEpoch(card)])}
               interaction={card}
+              immediateQuestionChoice={isNativeAsyncAskUserQuestion(card)}
               initialQuestionDraft={initial?.kind === 'question' ? initial.draft : undefined}
               onAnswer={() => {}}
             />

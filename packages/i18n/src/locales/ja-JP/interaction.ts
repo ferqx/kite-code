@@ -1,5 +1,6 @@
 export default {
   'followUpQuestions': '追加の質問',
+  'remainingQuestionCount': '未回答：{count} 件',
   '': '·',
   'answerSavedSubmitting': '回答保存済み、送信中…',
   'submittingAnswer': '回答送信中…',

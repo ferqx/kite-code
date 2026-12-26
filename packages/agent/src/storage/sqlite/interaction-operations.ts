@@ -15,6 +15,7 @@ import {
 import {
   assertAsyncQuestionOrigin,
   isAsyncQuestionPolicy,
+  isIndividualQuestionRequest,
   queueSessionQuestionReply,
   sessionQuestionPolicyRevision,
 } from './async-questions';
@@ -644,7 +645,34 @@ export function verifyInteractionDispatch(
   )
     throw new AgentError('interaction_binding_changed');
 }
-export function callInteraction(db: SqliteOperations, method: string, args: unknown[]): unknown {
+export function callInteraction(
+  db: SqliteOperations,
+  method: string,
+  args: unknown[],
+  insideQuestionBatch = false,
+): unknown {
+  if (method === 'requestQuestionBatch') {
+    const rows = args[0] as Parameters<Store['requestQuestionBatch']>[0];
+    if (!Array.isArray(rows) || rows.length < 2 || rows.length > 3)
+      throw new AgentError('interaction_invalid');
+    const first = rows[0]!;
+    if (
+      new Set(rows.map((row) => row.interactionId)).size !== rows.length ||
+      rows.some(
+        (row, index) =>
+          !isIndividualQuestionRequest(row.request, index) ||
+          row.kind !== 'question' ||
+          row.policyRevision !== sessionQuestionPolicyRevision ||
+          row.definitionId !== 'ask_user' ||
+          row.executionId !== first.executionId ||
+          row.attempt !== first.attempt ||
+          row.expectedStoreId !== first.expectedStoreId ||
+          row.owner.sessionId !== first.owner.sessionId,
+      )
+    )
+      throw new AgentError('interaction_binding_changed');
+    return db.tx(() => rows.map((row) => callInteraction(db, 'requestInteraction', [row], true)));
+  }
   if (method === 'refreshApproval')
     return db.tx(() => {
       const input = args[0] as import('../../execution/authorization-refresh').RefreshApprovalInput;
@@ -841,7 +869,7 @@ export function callInteraction(db: SqliteOperations, method: string, args: unkn
       return db.rollback(error);
     }
   }
-  return db.tx(() => {
+  const apply = () => {
     const input = args[0] as Parameters<Store['requestInteraction']>[0] &
       Parameters<Store['answerInteraction']>[0] &
       Parameters<Store['acceptInteractionDecision']>[0];
@@ -1039,10 +1067,21 @@ export function callInteraction(db: SqliteOperations, method: string, args: unkn
         );
       }
       const updated = db.row('SELECT * FROM interaction WHERE id=?', input.interactionId)!;
-      const deliveryCommandId =
+      const newSessionAnswer =
         row.answer_json === null &&
         updated.state === 'answered' &&
-        updated.policy_revision === sessionQuestionPolicyRevision
+        updated.policy_revision === sessionQuestionPolicyRevision;
+      const skipped =
+        newSessionAnswer && input.answer.kind === 'question' && input.answer.answers === null;
+      // Closing an unanswered card is not another user input. Settle the exact
+      // decision inside this transaction so no worker or Model must adopt it.
+      if (skipped)
+        db.run(
+          'UPDATE interaction SET accepted_decision_revision=revision WHERE id=?',
+          input.interactionId,
+        );
+      const deliveryCommandId =
+        newSessionAnswer && !skipped
           ? queueSessionQuestionReply(db, updated, input.commandId)
           : undefined;
       db.allocateSessionSequence(input.presentationSessionId);
@@ -1198,7 +1237,8 @@ export function callInteraction(db: SqliteOperations, method: string, args: unkn
     if (row.session_id !== row.presentation_session_id)
       db.event(String(row.presentation_session_id), input.interactionId, 'interaction.accepted');
     return record(db.row('SELECT * FROM interaction WHERE id=?', input.interactionId)!);
-  });
+  };
+  return insideQuestionBatch ? apply() : db.tx(apply);
 }
 
 function validateInformationPermission(value: import('../types').InformationPermissionStamp): void {

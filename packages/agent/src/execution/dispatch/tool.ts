@@ -658,7 +658,7 @@ export async function performTool(
               extension.version === '1' &&
               extension.tools?.some((tool) => tool === definition),
           )
-            ? { postQuestion: this.postRootQuestion(scope, executionId, resources) }
+            ? this.postRootQuestion(scope, executionId, resources)
             : {}),
           requestInteraction,
           requestInteractionWithReceipt,

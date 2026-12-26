@@ -171,6 +171,38 @@ export function createAskUserExtension(): Extension {
             ],
           },
         };
+        if (context.postQuestions && parsed.length > 1) {
+          const ids = await context.postQuestions(
+            parsed.map(
+              ({ id }): Json => ({
+                recommendedOptions: recommendedOptions[id] ? { [id]: recommendedOptions[id] } : {},
+                schema: {
+                  oneOf: [
+                    {
+                      type: 'object',
+                      properties: { [id]: properties[id]! },
+                      required: [id],
+                      additionalProperties: false,
+                    },
+                    {
+                      const: null,
+                      title: 'Cancel answering',
+                      description: 'Leave this question unanswered.',
+                    },
+                  ],
+                },
+              }),
+            ),
+          );
+          const details = {
+            status: 'pending',
+            questions: parsed.map(({ id }, index) => ({
+              questionId: id,
+              interactionId: ids[index]!,
+            })),
+          };
+          return { outcome: 'succeeded', content: canonicalJson(details), details };
+        }
         if (context.postQuestion) {
           const details = { status: 'pending', interactionId: await context.postQuestion(request) };
           return { outcome: 'succeeded', content: canonicalJson(details), details };

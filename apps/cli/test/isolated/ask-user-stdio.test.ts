@@ -235,7 +235,7 @@ test('stdio literal null selects the original information alternative without ca
   expect(signal.aborted).toBe(false);
 });
 
-test('real default Service and CLI stdio retain invalid pending then deliver exact three answers to Provider and history', async () => {
+test('real Service and CLI send each answer without waiting for other questions', async () => {
   const f = await fixture();
   const intent = {
     expectedStoreId: f.expectedStoreId,
@@ -249,113 +249,126 @@ test('real default Service and CLI stdio retain invalid pending then deliver exa
     posts++;
     return originalAnswer(...args);
   };
-  const stdio = createStdioInteractionHandler({
-    input: Readable.from([`${JSON.stringify(answers)}\n${JSON.stringify(answers)}\n`]),
-    write() {},
-  });
   const invalid = createStdioInteractionHandler({
-    input: Readable.from([`${JSON.stringify({ ...answers, q2: { text: ' \t\n ' } })}\n`]),
+    input: Readable.from(['{"q2":{"text":"   "}}\n']),
     write() {},
   });
-  const lines: string[] = [];
   try {
     const waiting = await run('s', intent, {
       client: f.client,
-      write: (line) => lines.push(line),
+      write() {},
       pollIntervalMs: 5,
       timeoutMs: 5000,
       answerInteraction: invalid.answerInteraction,
     });
     expect(['waiting_interaction', 'succeeded']).toContain(waiting.status);
     expect(posts).toBe(0);
-    const cards = (await f.client.listInteractions('s', { storeId: f.expectedStoreId }))
-      .interactions;
-    expect(cards).toHaveLength(1);
-    const card = cards[0]!;
-    expect(card.kind).toBe('question');
-    expect(card.definitionId).toBe('ask_user');
-    expect(card.answer).toBeNull();
-    expect(card.state).toBe('pending');
+    const scope = { storeId: f.expectedStoreId };
+    const cards = (await f.client.listInteractions('s', scope)).interactions;
+    expect(cards).toHaveLength(3);
+    const keyed = new Map(
+      cards.map((card) => [
+        (
+          card.request as { schema: { oneOf: { required: string[] }[] } }
+        ).schema.oneOf[0]!.required.join(','),
+        card,
+      ]),
+    );
+    expect([...keyed.keys()].sort()).toEqual(['q1', 'q2', 'q3']);
+    const origin = keyed.get('q1')!;
+    for (const card of cards) {
+      expect(card).toMatchObject({
+        kind: 'question',
+        definitionId: 'ask_user',
+        answer: null,
+        state: 'pending',
+        executionId: origin.executionId,
+        runId: origin.runId,
+      });
+    }
     const deadline = Date.now() + 5000;
-    while ((await f.client.getRun(card.runId!)).status !== 'completed') {
+    while ((await f.client.getRun(origin.runId!)).status !== 'completed') {
       if (Date.now() > deadline) throw Error('async_question_original_not_completed');
       await Bun.sleep(10);
     }
     expect(f.requests).toHaveLength(2);
-    const pending = { status: 'pending', interactionId: card.id };
+    const pending = {
+      status: 'pending',
+      questions: (['q1', 'q2', 'q3'] as const).map((questionId) => ({
+        questionId,
+        interactionId: keyed.get(questionId)!.id,
+      })),
+    };
     const posted = f.requests[1]!.messages as { role: string; content: string }[];
     expect(JSON.parse(posted.find((message) => message.role === 'tool')!.content)).toEqual(pending);
     expect(posted.some((message) => askUserReply(message.content))).toBe(false);
-    expect((await f.client.getExecution(card.executionId!)).status).toBe('succeeded');
-    expect(
-      (card.request as { schema: { oneOf: { required: unknown }[] } }).schema.oneOf[0]!.required,
-    ).toEqual(['q1', 'q2', 'q3']);
-    expect(
-      await read(
-        {
-          ...card,
-          request: {
-            schema: { oneOf: [{ const: 'original' }, { type: 'string', pattern: '^secret$' }] },
-          },
-        },
-        '"original"\n',
-      ),
-    ).toBeUndefined();
-    expect(await read(card, '')).toBeUndefined();
-    expect(
-      (await f.client.getInteraction('s', card.id, { storeId: f.expectedStoreId })).answer,
-    ).toBeNull();
-    expect(posts).toBe(0);
-    const answer = await stdio.answerInteraction(card, { signal: new AbortController().signal });
-    expect(answer).toEqual({ kind: 'question', answers });
-    const savedAnswer = await f.client.answerInteraction('s', card.id, {
-      expectedStoreId: f.expectedStoreId,
-      commandId: 'late-answer',
-      expectedRevision: card.revision,
-      answer: answer!,
-    });
-    const delivery = (savedAnswer.receipt as { deliveryCommandId?: string }).deliveryCommandId;
-    expect(delivery).toBeDefined();
-    const terminal = await f.runtime.waitForCommand(delivery!, { timeoutMs: 5000 });
-    expect(terminal.status).toBe('applied');
-    expect(posts).toBe(1);
-    expect(f.requests).toHaveLength(3);
-    const saved = await f.client.getInteraction('s', card.id, { storeId: f.expectedStoreId });
-    expect(saved.answer).toEqual({ kind: 'question', answers });
-    expect(saved.acceptedDecisionRevision).not.toBeNull();
-    const messages = f.requests[2]!.messages as { role: string; content: string }[];
-    expect(JSON.parse(messages.find((message) => message.role === 'tool')!.content)).toEqual(
-      pending,
-    );
-    const delivered = messages.filter((message) => askUserReply(message.content));
-    expect(delivered).toHaveLength(1);
-    expect(delivered[0]!.role).toBe('user');
-    expect(askUserReply(delivered[0]!.content)).toMatchObject({
-      interactionId: card.id,
-      status: 'answered',
-      questions: [
-        { questionId: 'q1', question: 'First?', answer: 'q1-o2' },
-        { questionId: 'q2', question: 'Free?', answer: { text: 'q2-o1' } },
-        {
-          questionId: 'q3',
-          question: 'Unicode?',
-          answer: { choices: ['No'], text: answers.q3.text },
-        },
-      ],
-    });
-    const history = await f.client.listMessages('s');
-    const received = history.filter((message) => askUserReply(message.content));
-    expect(received).toHaveLength(1);
-    expect(received[0]!.content).toBe(delivered[0]!.content);
-    expect(received[0]).toMatchObject({
-      role: 'user',
-      inputKind: 'interaction.answer',
-    });
-    expect(received[0]!.runId).not.toBe(card.runId);
-    expect((await f.client.getExecution(card.executionId!)).status).toBe('succeeded');
-    expect(
-      (await f.client.listPermissionGrants('s', { storeId: f.expectedStoreId })).items,
-    ).toHaveLength(0);
+    expect((await f.client.getExecution(origin.executionId!)).status).toBe('succeeded');
+    expect(await read(origin, '')).toBeUndefined();
+    expect(await read(origin, `${JSON.stringify(answers)}\n`)).toBeUndefined();
+
+    const order = ['q2', 'q3', 'q1'] as const;
+    const labels = {
+      q1: { questionId: 'q1', question: 'First?', answer: 'q1-o2' },
+      q2: { questionId: 'q2', question: 'Free?', answer: { text: 'q2-o1' } },
+      q3: {
+        questionId: 'q3',
+        question: 'Unicode?',
+        answer: { choices: ['No'], text: answers.q3.text },
+      },
+    };
+    for (const [index, questionId] of order.entries()) {
+      const card = keyed.get(questionId)!;
+      const oneAnswer = { [questionId]: answers[questionId] };
+      const answer = await read(card, `${JSON.stringify(oneAnswer)}\n`);
+      expect(answer).toEqual({ kind: 'question', answers: oneAnswer });
+      const saved = await f.client.answerInteraction('s', card.id, {
+        expectedStoreId: f.expectedStoreId,
+        commandId: `late-answer-${questionId}`,
+        expectedRevision: card.revision,
+        answer: answer!,
+      });
+      const delivery = (saved.receipt as { deliveryCommandId?: string }).deliveryCommandId;
+      expect(delivery).toBeDefined();
+      expect((await f.runtime.waitForCommand(delivery!, { timeoutMs: 5000 })).status).toBe(
+        'applied',
+      );
+      const pendingSiblings = (await f.client.listInteractions('s', scope)).interactions
+        .filter((item) => item.state === 'pending')
+        .map((item) => item.id);
+      expect(pendingSiblings.sort()).toEqual(
+        order
+          .slice(index + 1)
+          .map((id) => keyed.get(id)!.id)
+          .sort(),
+      );
+      const stored = await f.client.getInteraction('s', card.id, scope);
+      expect(stored.answer).toEqual({ kind: 'question', answers: oneAnswer });
+      expect(stored.acceptedDecisionRevision).not.toBeNull();
+      const replies = (await f.client.listMessages('s')).filter(
+        (message) => askUserReply(message.content)?.interactionId === card.id,
+      );
+      expect(replies).toHaveLength(1);
+      expect(replies[0]).toMatchObject({ role: 'user', inputKind: 'interaction.answer' });
+      expect(replies[0]!.runId).not.toBe(origin.runId);
+      expect(askUserReply(replies[0]!.content)).toMatchObject({
+        interactionId: card.id,
+        status: 'answered',
+        questions: [labels[questionId]],
+      });
+      const providerDeadline = Date.now() + 5000;
+      while (
+        !f.requests.some((request) =>
+          (request.messages as { role: string; content: string }[]).some(
+            (message) => message.role === 'user' && message.content === replies[0]!.content,
+          ),
+        )
+      ) {
+        if (Date.now() > providerDeadline) throw Error('answer_not_delivered_to_provider');
+        await Bun.sleep(10);
+      }
+    }
+    expect((await f.client.getExecution(origin.executionId!)).status).toBe('succeeded');
+    expect((await f.client.listPermissionGrants('s', scope)).items).toHaveLength(0);
     expect(
       (
         await observeCommand('s', intent, {
@@ -363,15 +376,62 @@ test('real default Service and CLI stdio retain invalid pending then deliver exa
           write() {},
           pollIntervalMs: 5,
           timeoutMs: 5000,
-          answerInteraction: stdio.answerInteraction,
+          answerInteraction: invalid.answerInteraction,
         })
       ).status,
     ).toBe('succeeded');
-    expect(posts).toBe(1);
-    expect(f.requests).toHaveLength(3);
+    expect(posts).toBe(3);
   } finally {
     invalid.dispose();
-    stdio.dispose();
+    await f.close();
+  }
+}, 20000);
+
+test('skipping every async question closes the cards without sending a message or waking the model', async () => {
+  const f = await fixture();
+  try {
+    await run(
+      's',
+      {
+        expectedStoreId: f.expectedStoreId,
+        commandId: 'ask-for-skip',
+        kind: 'run.start',
+        content: 'Ask questions I can decline',
+      },
+      { client: f.client, write() {}, pollIntervalMs: 5, timeoutMs: 5000 },
+    );
+    const scope = { storeId: f.expectedStoreId };
+    const { interactions: cards } = await f.client.listInteractions('s', scope);
+    expect(cards).toHaveLength(3);
+    const origin = cards[0]!.runId!;
+    const deadline = Date.now() + 5000;
+    while ((await f.client.getRun(origin)).status !== 'completed') {
+      if (Date.now() > deadline) throw Error('original_did_not_complete');
+      await Bun.sleep(5);
+    }
+    const before = await f.client.listMessages('s');
+    expect(f.requests).toHaveLength(2);
+    for (const [index, card] of cards.entries()) {
+      const answer = await read(card, 'null\n');
+      expect(answer).toEqual({ kind: 'question', answers: null });
+      const input = {
+        expectedStoreId: f.expectedStoreId,
+        commandId: `skip-${card.id}`,
+        expectedRevision: card.revision,
+        answer: answer!,
+      };
+      const receipt = await f.client.answerInteraction('s', card.id, input);
+      expect(receipt.receipt).toMatchObject({ outcome: 'answer_saved', cancelled: false });
+      expect(receipt.receipt).not.toHaveProperty('deliveryCommandId');
+      expect(await f.client.answerInteraction('s', card.id, input)).toEqual(receipt);
+      const interactions = (await f.client.listInteractions('s', scope)).interactions;
+      expect(interactions.filter((item) => item.state === 'pending')).toHaveLength(2 - index);
+    }
+    expect(await f.client.listMessages('s')).toEqual(before);
+    const view = await f.client.getView('s');
+    expect(view.runs.map((item) => [item.id, item.status])).toEqual([[origin, 'completed']]);
+    expect(f.requests).toHaveLength(2);
+  } finally {
     await f.close();
   }
 }, 15000);

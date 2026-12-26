@@ -461,9 +461,25 @@ function isAskPublicationReceipt(text: string | undefined): boolean {
       Object.keys(value).length === 2 &&
       'status' in value &&
       value.status === 'pending' &&
-      'interactionId' in value &&
-      typeof value.interactionId === 'string' &&
-      value.interactionId.length > 0
+      (('interactionId' in value &&
+        typeof value.interactionId === 'string' &&
+        value.interactionId.length > 0) ||
+        ('questions' in value &&
+          Array.isArray(value.questions) &&
+          value.questions.length >= 1 &&
+          value.questions.length <= 3 &&
+          value.questions.every(
+            (entry: unknown) =>
+              !!entry &&
+              typeof entry === 'object' &&
+              Object.keys(entry).length === 2 &&
+              'questionId' in entry &&
+              typeof entry.questionId === 'string' &&
+              entry.questionId.length > 0 &&
+              'interactionId' in entry &&
+              typeof entry.interactionId === 'string' &&
+              entry.interactionId.length > 0,
+          )))
     );
   } catch {
     return false;

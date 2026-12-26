@@ -44,6 +44,6 @@ get/listInteractions 纯查询、同快照、有界 ID keyset，真实 child 和
 
 Auto 检查回退人工的完整公开请求使用 `policy.check` 和独立 `authorization-check-request-` 引用。准确原 Interaction/request digest、原 target/attempt/input/source/policy、当前 `authorization.check` 的完整 requestBody 与 Artifact 登记、scope、hash 在原链核实。保留的 `model-body-` 公共附件资格验证也只消费新版检查 proof，不读取旧 child 审核回执。它只开放真实原卡的公开请求，不放行 Model 输入、来源、元数据或输出；pending、已答与取消历史读取均不执行接纳或恢复。具体正文与真实冷 HTTP／改绑拒绝证据见[Model 正文 owner](../../../model-body/README.md)。
 
-根会话普通内置 `ask_user` 发布卡时保存准确的 Session、原 Run、Tool 及原模型决策，工具返回只确认发出。新版异步卡（`information-async-question-2`）在原轮自然完成后仍可答，不阻止轮次完成，也不计为会话阻塞。旧卡不迁移，子 Agent、插件、计划审查和权限审批保留原合同。
+根会话普通内置 `ask_user` 发布卡时保存准确的 Session、原 Run、Tool 及原模型决策，工具返回只确认发出。新版异步卡（`information-async-question-2`）在原轮自然完成后仍可答，不阻止轮次完成，也不计为会话阻塞。同一调用的新多题由单个写事务发布，每条独立卡仍使用原问题与回答合同。接受前核实原成功 Tool 回执绑定同一个题号和交互 ID。旧卡不迁移，子 Agent、插件、计划审查和权限审批保留原合同。
 
-首次有效答复在保存原 Interaction 和答复回执的事务内分派唯一一条输入：有活动轮次用现有 `input.steer`，否则用同一会话的 `input.follow_up`。采纳输入时核原答复、Tool 的成功发布回执和原卡身份，写入一条 `interaction.answer` 消息并记录 accepted revision。答案和写入引用原输入与原执行；重复提交不启动第二条输入。仅已提交的引导继续使用现有输入顺序和安全边界，不使未答卡成为派发或完成条件。显式停止的原轮不会因旧卡答复重新运行；正常完成的原轮也不重放。问题与答复不是权限批准。
+首次有效的非空回答在保存原 Interaction 和答复回执的事务内分派唯一一条输入：有活动轮次用现有 `input.steer`，否则用同一会话的 `input.follow_up`。采纳输入时核原答复、Tool 的成功发布回执和原卡身份，写入一条 `interaction.answer` 消息并记录 accepted revision。答案和写入引用原输入与原执行；重复提交不启动第二条输入。仅已提交的引导继续使用现有输入顺序和安全边界，不使未答卡成为派发或完成条件。显式停止的原轮不会因旧卡答复重新运行；正常完成的原轮也不重放。新异步卡的 null 跳过在该事务直接记录 accepted revision，不创建输入或唤起 Run。问题与答复不是权限批准。

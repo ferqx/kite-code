@@ -38,6 +38,7 @@ async function fixture(
   input: {
     mode?: 'accept_edits' | 'auto' | 'full';
     planning?: boolean;
+    singleQuestion?: boolean;
     toolOverride?: {
       id: string;
       enabled?: boolean;
@@ -96,7 +97,12 @@ async function fixture(
                   task_name: 'Ask the user',
                 },
               }
-            : { name: 'ask_user', input: questions };
+            : {
+                name: 'ask_user',
+                input: input.singleQuestion
+                  ? { questions: questions.questions.slice(0, 1) }
+                  : questions,
+              };
       const chunk = (delta: unknown, finishReason: string | null) =>
         `data: ${JSON.stringify({ id: 'local', object: 'chat.completion.chunk', created: 1, model: body.model, choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
       return new Response(
@@ -349,7 +355,7 @@ async function assertUnavailableRecovery(
 
 for (const mode of ['accept_edits', 'auto', 'full'] as const)
   test(`default ask_user uses actual compatible schema and public answer in ${mode}`, async () => {
-    const f = await fixture({ mode, planning: mode === 'accept_edits' });
+    const f = await fixture({ mode, planning: mode === 'accept_edits', singleQuestion: true });
     try {
       await start(f);
       let card:
@@ -427,7 +433,7 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
         expectedRevision: card.revision,
         answer: {
           kind: 'question',
-          answers: { q1: { choices: ['q1-o1', 'q1-o5'], text: 'Extra' }, q2: { text: 'q1-o1' } },
+          answers: { q1: { choices: ['q1-o1', 'q1-o5'], text: 'Extra' } },
         },
       });
       if (mode === 'accept_edits') await f.waitForCompletionModel();
@@ -452,7 +458,6 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
             question: 'First?',
             answer: { choices: ['q1-o2', 'Fifth'], text: 'Extra' },
           },
-          { questionId: 'q2', question: 'Free?', answer: { text: 'q1-o1' } },
         ],
       });
       const history = await f.client.listMessages('s');
@@ -591,6 +596,104 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
         expect(nextTools?.some((tool) => tool.function.name === 'ask_user') ?? false).toBe(false);
         expect((await f.client.getRun(run.id)).configuration).toEqual(saved.configuration);
       }
+    } finally {
+      await f.close();
+    }
+  }, 15000);
+
+for (const mode of ['accept_edits', 'auto', 'full'] as const)
+  test(`one async Ask User call delivers independently answered questions in ${mode}`, async () => {
+    const f = await fixture({ mode });
+    try {
+      await start(f);
+      await f.runtime.waitForCommand('run', { timeoutMs: 5000 });
+      const list = async () =>
+        (await f.client.listInteractions('s', { storeId: f.expectedStoreId })).interactions;
+      const cards = await list();
+      expect(cards).toHaveLength(2);
+      expect(cards.every((card) => card.kind === 'question' && card.state === 'pending')).toBe(
+        true,
+      );
+      expect(f.requests).toHaveLength(2);
+      const posted = (f.requests[1]!.messages as { role: string; content: string }[]).find(
+        (item) => item.role === 'tool',
+      )!;
+      const pending = JSON.parse(posted.content);
+      expect(pending).toEqual({
+        status: 'pending',
+        questions: [
+          { questionId: 'q1', interactionId: expect.any(String) },
+          { questionId: 'q2', interactionId: expect.any(String) },
+        ],
+      });
+      const first = cards.find((card) => card.id === pending.questions[0].interactionId)!;
+      const second = cards.find((card) => card.id === pending.questions[1].interactionId)!;
+      expect(first.id).not.toBe(second.id);
+      expect(first.runId).toBe(second.runId);
+      expect(first.executionId).toBe(second.executionId);
+      expect((await f.client.getRun(first.runId!)).status).toBe('completed');
+      expect(first.request).toMatchObject({ recommendedOptions: { q1: 'q1-o1' } });
+      f.disableQuestions();
+      const answer = async (
+        card: typeof first,
+        questionId: string,
+        answers: Record<string, string | { text: string; choices?: string[] }>,
+      ) => {
+        const receipt = await f.client.answerInteraction('s', card.id, {
+          expectedStoreId: f.expectedStoreId,
+          commandId: `answer-${questionId}`,
+          expectedRevision: card.revision,
+          answer: { kind: 'question', answers },
+        });
+        const delivery = (receipt.receipt as { deliveryCommandId?: string }).deliveryCommandId;
+        expect(delivery).toBeDefined();
+        await f.runtime.waitForCommand(delivery!, { timeoutMs: 5000 });
+      };
+      const normalized = [
+        {
+          interactionId: first.id,
+          status: 'answered',
+          questions: [
+            {
+              questionId: 'q1',
+              question: 'First?',
+              answer: { choices: ['q1-o2', 'Fifth'], text: 'Extra' },
+            },
+          ],
+        },
+        {
+          interactionId: second.id,
+          status: 'answered',
+          questions: [{ questionId: 'q2', question: 'Free?', answer: { text: 'q1-o1' } }],
+        },
+      ];
+      await answer(first, 'q1', { q1: { choices: ['q1-o1', 'q1-o5'], text: 'Extra' } });
+      expect(f.requests).toHaveLength(3);
+      expect((await list()).find((card) => card.id === second.id)?.state).toBe('pending');
+      const replies = (request: (typeof f.requests)[number]) =>
+        (request.messages as { role: string; content: string }[])
+          .filter(({ role }) => role === 'user')
+          .map(({ content }) => askUserReply(content))
+          .filter(Boolean);
+      expect(replies(f.requests[2]!)).toMatchObject([normalized[0]]);
+      await answer(second, 'q2', { q2: { text: 'q1-o1' } });
+      expect(f.requests).toHaveLength(4);
+      expect(replies(f.requests[3]!)).toMatchObject(normalized);
+      const received = (await f.client.listMessages('s')).filter((item) =>
+        askUserReply(item.content),
+      );
+      expect(received).toHaveLength(2);
+      expect(received.map((item) => askUserReply(item.content))).toMatchObject(normalized);
+      expect(
+        received.every((item) => item.inputKind === 'interaction.answer' && item.role === 'user'),
+      ).toBe(true);
+      expect(new Set(received.map((item) => item.runId)).size).toBe(2);
+      expect(received.every((item) => item.runId !== first.runId)).toBe(true);
+      expect((await list()).every((card) => card.state === 'answered')).toBe(true);
+      expect((await f.client.getExecution(first.executionId!)).status).toBe('succeeded');
+      expect(
+        (await f.client.listPermissionGrants('s', { storeId: f.expectedStoreId })).items,
+      ).toHaveLength(0);
     } finally {
       await f.close();
     }

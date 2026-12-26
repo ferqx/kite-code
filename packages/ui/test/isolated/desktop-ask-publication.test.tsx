@@ -26,11 +26,25 @@ function markup(message: Message, original = '') {
 }
 
 test('a completed asynchronous question does not display or disclose its publication receipt', () => {
-  for (const source of [ask, { ...ask, text: '', toolResult: { ok: true, stdout: raw } }]) {
-    const html = markup(source, raw);
-    expect(html).not.toContain('information-private-id');
-    expect(html).not.toContain('pending');
-    expect(html).not.toContain('tool-activity-chevron');
+  for (const receipt of [
+    raw,
+    JSON.stringify({
+      status: 'pending',
+      questions: [
+        { questionId: 'q1', interactionId: 'information-private-id' },
+        { questionId: 'q2', interactionId: 'information-private-two' },
+      ],
+    }),
+  ]) {
+    for (const source of [
+      { ...ask, text: receipt },
+      { ...ask, text: '', toolResult: { ok: true, stdout: receipt } },
+    ]) {
+      const html = markup(source, receipt);
+      expect(html).not.toContain('information-private-id');
+      expect(html).not.toContain('pending');
+      expect(html).not.toContain('tool-activity-chevron');
+    }
   }
 });
 

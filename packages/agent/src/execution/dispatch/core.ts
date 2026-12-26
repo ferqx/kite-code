@@ -126,7 +126,11 @@ export class UnifiedExecution {
       },
       true,
     );
-    return (request: Json) => post({ kind: 'question', request });
+    return {
+      postQuestion: (request: Json) => post({ kind: 'question', request }),
+      postQuestions: (requests: readonly Json[]) =>
+        post({ kind: 'question', request: null, requests }),
+    };
   }
   /** Timing only. Undefined before admission, null during review, then the time
    * it settled. A Job waiting for a resource may still be planned afterwards. */

@@ -95,7 +95,39 @@ export function isSettledAsyncQuestion(
   return (
     result?.outcome === 'succeeded' &&
     details?.status === 'pending' &&
-    details.interactionId === interaction.id
+    (details.interactionId === interaction.id || exactQuestionMember(details, interaction))
+  );
+}
+
+function exactQuestionMember(details: Record<string, Json>, interaction: Row): boolean {
+  const members = details.questions;
+  if (!Array.isArray(members) || members.length < 2 || members.length > 3) return false;
+  if (
+    !members.every((entry, index) => {
+      const member = object(entry);
+      return (
+        member && member.questionId === `q${index + 1}` && typeof member.interactionId === 'string'
+      );
+    })
+  )
+    return false;
+  const ids = members.map((entry) => object(entry)!.interactionId);
+  if (new Set(ids).size !== ids.length) return false;
+  const index = ids.indexOf(String(interaction.id));
+  if (index < 0) return false;
+  return isIndividualQuestionRequest(decode(interaction.request_json), index);
+}
+
+export function isIndividualQuestionRequest(raw: Json, index: number): boolean {
+  const request = object(raw);
+  const schema = object(request?.schema);
+  const form = Array.isArray(schema?.oneOf) ? object(schema.oneOf[0]) : undefined;
+  return (
+    Array.isArray(form?.required) &&
+    form.required.length === 1 &&
+    form.required[0] === `q${index + 1}` &&
+    Object.keys(object(form.properties) ?? {}).join() === `q${index + 1}` &&
+    form.additionalProperties === false
   );
 }
 
