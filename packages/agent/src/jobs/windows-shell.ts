@@ -176,6 +176,41 @@ export type WindowsShellBackend =
       fullShellExecutable?: never;
     };
 
+// The supervisor owns a separate environment from the command in its request.
+// Keep the Win32 profile and proxy inputs used by build_network_authorized_env_block.
+function runnerEnvironment(stateRoot: string) {
+  const system = windowsSystemDirectory();
+  const env: Record<string, string> = {
+    SystemRoot: dirname(system),
+    windir: dirname(system),
+    SystemDrive: system.slice(0, 2),
+    PATH: system,
+    ComSpec: join(system, 'cmd.exe'),
+    KITE_WINDOWS_RESTRICTED_TOKEN_STATE_DIR: stateRoot,
+  };
+  const allowed = new Set([
+    'TEMP',
+    'TMP',
+    'APPDATA',
+    'LOCALAPPDATA',
+    'USERPROFILE',
+    'HOMEDRIVE',
+    'HOMEPATH',
+    'USERNAME',
+    'USERDOMAIN',
+    'HTTP_PROXY',
+    'HTTPS_PROXY',
+    'ALL_PROXY',
+    'NO_PROXY',
+    'KITE_WINDOWS_RUNNER_DEBUG',
+  ]);
+  for (const [key, value] of Object.entries(process.env)) {
+    const name = key.toUpperCase();
+    if (value !== undefined && allowed.has(name)) env[name] = value;
+  }
+  return env;
+}
+
 /** Installed assets only. Source callers must explicitly select their built fixture. */
 export async function windowsShellAssets(
   stateRoot: string,
@@ -856,12 +891,7 @@ async function createWindowsShellJobBackend(
           executable: options.supervisorPath,
           argv: [],
           cwd: options.cwd,
-          env: Object.fromEntries(
-            Object.entries({
-              ...process.env,
-              KITE_WINDOWS_RESTRICTED_TOKEN_STATE_DIR: options.stateRoot,
-            }).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
-          ),
+          env: runnerEnvironment(options.stateRoot),
           stdin: 'pipe',
         });
         diagnostic?.mark('runnerSpawned');

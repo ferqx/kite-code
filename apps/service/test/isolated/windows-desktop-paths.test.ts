@@ -279,7 +279,7 @@ test.skipIf(!windows || process.env.KITE_TEST_STANDARD_USER !== '1')(
         env: {
           ...env,
           ...Object.fromEntries(
-            Array.from({ length: 130 }, (_, i) => ['DISCOVERY_NOISE_' + i, 'unused']),
+            Array.from({ length: 260 }, (_, i) => ['DISCOVERY_NOISE_' + i, 'unused']),
           ),
           HOME: home,
           USERPROFILE: home,
