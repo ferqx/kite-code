@@ -67,7 +67,7 @@ export async function reviewRecovery(
   // for the proposed execution. Neither is a replacement for the new review.
   const check = async () => {
     signal.throwIfAborted();
-    host.verify();
+    host.verify(grant);
     await scope.checkFreshness?.();
     const current = await permissions.authorize(request);
     if (current.revision !== dispatch.revision || (!current.allowed && !current.shellRisk))

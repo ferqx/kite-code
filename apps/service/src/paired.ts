@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { homedir } from 'node:os';
 import { Readable } from 'node:stream';
 import type { Json } from '@kite-ai/agent/extensions';
-import { runtimeEnvironment } from '@kite-ai/agent/platform-runtime';
+import { hostToolLocations, runtimeEnvironment } from '@kite-ai/agent/platform-runtime';
 import { selectProfile } from '@kite-ai/agent/profile';
 import type { DesktopShellPreference } from '@kite-ai/agent/storage';
 import { ClientError, createClient, createServiceLifecycleClient } from '@kite-ai/client';
@@ -239,6 +239,7 @@ function pairedEnvironment(windowsDesktop?: true): Record<string, string> {
     return { ...process.env } as Record<string, string>;
   const home = homedir();
   const env: Record<string, string> = {
+    ...hostToolLocations(process.env),
     PATH: process.env.PATH ?? '',
     LANG: 'C.UTF-8',
     HOME: home,
@@ -254,6 +255,18 @@ function pairedEnvironment(windowsDesktop?: true): Record<string, string> {
     'NO_PROXY',
     'no_proxy',
     'CODEX_HOME',
+    // Explicit tool locations only. Do not forward login scripts or arbitrary
+    // environment variables to the paired Service.
+    'JAVA_HOME',
+    'ANDROID_HOME',
+    'ANDROID_SDK_ROOT',
+    'DEVELOPER_DIR',
+    'GOPATH',
+    'GOROOT',
+    'RUSTUP_HOME',
+    'CARGO_HOME',
+    'VIRTUAL_ENV',
+    'CONDA_PREFIX',
     'KITE_MARKETPLACE_NPM_REGISTRY',
     'KITE_MARKETPLACE_PYPI_INDEX',
     ...(process.platform === 'win32' ? ['KITE_SHELL_TOOL_DIRS'] : []),

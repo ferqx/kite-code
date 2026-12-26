@@ -68,8 +68,13 @@ export function shellRecoveryGuidance(operation: ExecutionRecord, observed?: Rec
     return;
   const summary = object(object(object(operation.result)?.details)?.sandboxRecovery);
   const grant = object(summary?.requested);
-  if (!summary || !grant || !Number.isSafeInteger(summary.firstExitCode)) return;
-  const first = 'The first sandboxed process stopped with exit code ' + summary.firstExitCode + '.';
+  const preparation =
+    summary?.firstExitCode === null &&
+    object(operation.reference)?.preparation === 'project_view_limit';
+  if (!summary || !grant || (!preparation && !Number.isSafeInteger(summary.firstExitCode))) return;
+  const first = preparation
+    ? 'The project exceeded the private copy budget. No command ran during preparation.'
+    : 'The first sandboxed process stopped with exit code ' + summary.firstExitCode + '.';
   if (summary.state === 'launch_unconfirmed')
     return (
       first +
@@ -78,22 +83,28 @@ export function shellRecoveryGuidance(operation: ExecutionRecord, observed?: Rec
   if (summary.state === 'not_repeated') {
     const reason = typeof summary.reason === 'string' ? summary.reason : '';
     const message =
-      reason === 'shell_recovery_output_exists'
-        ? 'The first process already produced files. Check those outputs before continuing.'
-        : reason === 'shell_review_target_changed' || reason === 'shell_workdir_changed'
-          ? 'The authorization or target changed. Check the current task and affected files.'
-          : reason === 'shell_review_timeout'
-            ? 'The independent review timed out. Check existing effects and continue independent work.'
-            : typeof summary.recommendation === 'string' && !/^shell_\w+$/.test(reason)
-              ? reason + ' ' + summary.recommendation
-              : 'No valid approval for another launch was confirmed. Check existing effects and narrow the operation.';
+      reason === 'shell_recovery_scratch_changed'
+        ? 'Scratch files changed during the first attempt. Verify the existing artifacts, keep completed edits and run only the failed step separately with a fresh output path.'
+        : reason === 'shell_recovery_output_exists'
+          ? 'The first process already produced files. Check those outputs before continuing.'
+          : reason === 'shell_review_target_changed' || reason === 'shell_workdir_changed'
+            ? 'The authorization or target changed. Check the current task and affected files.'
+            : reason === 'shell_review_timeout'
+              ? 'The independent review timed out. Check existing effects and continue independent work.'
+              : typeof summary.recommendation === 'string' && !/^shell_\w+$/.test(reason)
+                ? reason + ' ' + summary.recommendation
+                : 'No valid approval for another launch was confirmed. Check existing effects and narrow the operation.';
     return (
       first +
-      (object(object(operation.reference)?.confinement)?.network === 'none'
+      (grant.kind !== 'native' &&
+      object(object(operation.reference)?.confinement)?.network === 'none'
         ? ' This scope blocks localhost connections and listeners.'
         : '') +
-      ' No second process was started. ' +
+      (preparation ? ' No process was started. ' : ' No second process was started. ') +
       message +
+      (object(operation.input)?.workdir === '$KITE_SCRATCH_DIR'
+        ? ' Verify required inputs exist and are nonempty. Printed output is not a file. Prefer a narrower operation using existing artifacts.'
+        : '') +
       ' Do not repeat the same command or bypass the restriction.'
     );
   }
@@ -101,6 +112,7 @@ export function shellRecoveryGuidance(operation: ExecutionRecord, observed?: Rec
   const access =
     grant.kind === 'native'
       ? 'outside Seatbelt with the current user’s file and network access' +
+        (grant.macosSession === 'current_user_login' ? ' in the current macOS login session' : '') +
         (grant.bundledRuntimeAccess === 'current_user'
           ? ', including possible writes to bundled Kite runtime files'
           : '')
@@ -119,9 +131,13 @@ export function shellRecoveryGuidance(operation: ExecutionRecord, observed?: Rec
           .join(' and ');
   return (
     first +
-    ' One independently approved repeat ran ' +
+    (preparation
+      ? ' One independently approved command ran '
+      : ' One independently approved repeat ran ') +
     access +
-    '. Output includes both attempts. The final status belongs to the second process.' +
+    (preparation
+      ? '.'
+      : '. Output includes both attempts. The final status belongs to the second process.') +
     (operation.status === 'succeeded'
       ? ''
       : ' Check existing effects before continuing. No further automatic repeat is available.')
@@ -375,6 +391,13 @@ export function formatShellResult(
     )
       guidance =
         'No new output was available at this poll and the command was still running. Use any readiness information already returned to continue. Poll again when you need newer output or the exit status.';
+    if (receipt.terminal && object(operation.input)?.workdir === '$KITE_SCRATCH_DIR')
+      guidance = [
+        guidance,
+        'For view_images use literal $KITE_SCRATCH_DIR/<relative image path> in this task. No absolute path is needed.',
+      ]
+        .filter(Boolean)
+        .join(' ');
     const compact =
       receipt.terminal && !receipt.has_more && !details.truncated
         ? repeatedLines(receipt.output)

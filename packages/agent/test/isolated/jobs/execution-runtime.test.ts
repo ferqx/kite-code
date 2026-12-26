@@ -1,8 +1,21 @@
 import { expect, test } from 'bun:test';
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { type ExecutionPlan, ExecutionRuntime } from '../../../src/execution-runtime';
 import { detectCapabilities } from '../../../src/execution-runtime/capabilities';
 import { bindLoopback, PortManager } from '../../../src/execution-runtime/ports';
+import { seatbeltEvents } from '../../../src/execution-runtime/seatbelt-events';
+import { bindShellEnvironment, toolchainRoots } from '../../../src/execution-runtime/toolchain';
 import { type JobDefinition, JobStartError } from '../../../src/extensions';
 
 const scope = { filesystem: 'workspace_write', network: 'none' } as const;
@@ -204,4 +217,125 @@ test.skipIf(process.platform !== 'win32')(
     }
   },
   20000,
+);
+
+test('only matching kernel denials contribute resource types to a recovery review', () => {
+  const tag = 'kite-host-job-12345678901234567890-ABC123';
+  const row = (operation: string, label = tag, processID = 0) =>
+    JSON.stringify({
+      subsystem: 'com.apple.sandbox.reporting',
+      processID,
+      eventMessage: `Sandbox: child(812) deny(1) ${operation}\n${label}`,
+    });
+  for (const kind of ['file-map-executable', 'process-exec']) {
+    expect(seatbeltEvents(row(kind + ' /custom/cache/module'), tag)).toEqual([
+      'application_runtime',
+    ]);
+  }
+  const app = 'file-read-metadata /Applications/Foo.app/Contents/MacOS/Foo';
+  expect(
+    seatbeltEvents(
+      [
+        'invalid',
+        row(app, tag, 12),
+        row(app, 'another-job'),
+        row('file-read-metadata /Users/private/document'),
+        row('mach-lookup third.party'),
+      ].join('\n'),
+      tag,
+    ),
+  ).toEqual([]);
+  expect(
+    seatbeltEvents(
+      [
+        row(app),
+        row(app),
+        row('mach-lookup com.apple.coreservices.launchservicesd'),
+        row('file-issue-extension /private/path'),
+      ].join('\n'),
+      tag,
+    ),
+  ).toEqual(['application_runtime', 'system_service', 'sandbox_extension']);
+});
+
+test.skipIf(process.platform === 'win32')(
+  'host toolchain roots omit workspace, protected paths, aliases and installation secrets',
+  () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'toolchain-path-')));
+    try {
+      const bins = ['workspace/node', 'private/sdk', 'sdk'].map((name) => {
+        const prefix = join(dir, name);
+        for (const part of ['bin', 'lib', 'config'])
+          mkdirSync(join(prefix, part), { recursive: true });
+        return join(prefix, 'bin');
+      });
+      const cargoBin = join(dir, '.cargo/bin');
+      mkdirSync(cargoBin, { recursive: true });
+      writeFileSync(join(cargoBin, 'rustup'), '', { mode: 0o755 });
+      writeFileSync(join(dir, '.cargo/credentials.toml'), 'private');
+      expect(toolchainRoots(cargoBin, [])).toEqual([cargoBin]);
+      symlinkSync(join(dir, 'private/sdk/lib'), join(dir, 'sdk/include'));
+      symlinkSync(join(dir, 'private/sdk'), join(dir, 'alias'));
+      expect(
+        toolchainRoots(['bin', ...bins, join(dir, 'alias/bin')].join(':'), [
+          join(dir, 'workspace'),
+          join(dir, 'private'),
+        ]),
+      ).toEqual([join(dir, 'sdk/bin'), join(dir, 'sdk/lib')]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+test.skipIf(process.platform !== 'darwin')(
+  'environment snapshots pin a selected installation per task without sharing job edits',
+  () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'kite-env-')));
+    try {
+      const link = join(dir, 'active');
+      const first = join(dir, 'v1');
+      const next = join(dir, 'v2');
+      for (const root of [first, next]) {
+        mkdirSync(join(root, 'commands'), { recursive: true });
+        mkdirSync(join(root, 'lib'));
+      }
+      symlinkSync(first, link);
+      const env = {
+        PATH: join(link, 'commands'),
+        SAMPLE_ROOT: link,
+        SAMPLE_TOKEN_ROOT: link,
+        UNRELATED_HOME: dir,
+      };
+      const create = () =>
+        bindShellEnvironment(
+          {
+            platform: 'darwin',
+            configurationId: 'fixture',
+            env,
+            supervisorPath: process.execPath,
+            bunExecutable: process.execPath,
+            shellExecutable: '/bin/sh',
+          },
+          join(dir, 'project'),
+          true,
+          'digest',
+        );
+      const bound = create();
+      const firstJob = bound(true, true);
+      expect(firstJob).toEqual({ PATH: join(first, 'commands'), SAMPLE_ROOT: first });
+      firstJob.PATH = 'changed';
+      unlinkSync(link);
+      symlinkSync(next, link);
+      expect(bound(true, true).PATH).toBe(join(first, 'commands'));
+      expect(create()(true, true).PATH).toBe(join(next, 'commands'));
+      expect(toolchainRoots(env.PATH, [next], env)).toEqual([]);
+      expect(toolchainRoots(env.PATH, [join(dir, 'project')], env)).toEqual([
+        join(next, 'commands'),
+        join(next, 'lib'),
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
 );

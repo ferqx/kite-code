@@ -13,10 +13,17 @@ import { imageInputBytes } from './format';
 import { imagePaths } from './input';
 import { createViewImagesTool, type ImageSource } from './tool';
 
-type Request = Pick<AuthorizationRequest, 'sessionId' | 'executionId' | 'signal'>;
+type Request = Pick<AuthorizationRequest, 'sessionId' | 'runId' | 'executionId' | 'signal'>;
+const scratchPrefix = '$KITE_SCRATCH_DIR/';
+
 export function createImageFileReads(options: {
   profilePath: string;
   workspaceRoot(request: Request): Promise<string>;
+  scratchRoot?(request: Request): Promise<{
+    root: string;
+    expectedRootIdentity: { dev: string; ino: string };
+    revision: string;
+  } | null>;
   protectedRoots(): readonly string[];
   readWorkspace(path: string, context: ToolContext, signal: AbortSignal): Promise<ImageSource>;
   resolveInput(request: Request, uri: string): Promise<InputFileImport | null>;
@@ -57,6 +64,31 @@ export function createImageFileReads(options: {
       };
     }
     if (savedAttachmentOnly) throw new AgentError('input_file_scope_denied');
+    if (path.startsWith(scratchPrefix)) {
+      const relative = path.slice(scratchPrefix.length);
+      if (!relative || isAbsolute(relative) || /^[a-z]:/i.test(relative))
+        throw new AgentError('file_path_invalid');
+      const scope = await options.scratchRoot?.(request);
+      request.signal.throwIfAborted();
+      if (!scope) throw new AgentError('image_scratch_unavailable');
+      const files = createWorkspaceFiles(scope);
+      try {
+        if (files.relativePath(relative) !== relative) throw new AgentError('file_path_invalid');
+        const { parent, file } = await files.inspectIdentity(relative);
+        if (!file) throw new AgentError('file_not_found');
+        request.signal.throwIfAborted();
+        return {
+          kind: 'scratch' as const,
+          path,
+          relative,
+          scope,
+          file,
+          revision: canonicalJson({ scope, parent: { ...parent }, file: { ...file } }),
+        };
+      } finally {
+        await files.close();
+      }
+    }
     const workspace = await options.workspaceRoot(request);
     const external = await externalReadTarget(
       path,
@@ -79,7 +111,7 @@ export function createImageFileReads(options: {
       .update(
         canonicalJson(
           selected.map((item): Json => {
-            if (item.kind === 'input')
+            if (item.kind === 'input' || item.kind === 'scratch')
               return { kind: item.kind, path: item.path, revision: item.revision };
             if (item.kind === 'external')
               return { kind: item.kind, path: item.path, actual: item.actual };
@@ -93,7 +125,7 @@ export function createImageFileReads(options: {
     async prepare(paths, context) {
       // Preflight the complete batch once without retaining source bytes; a forbidden sibling denies it all.
       const all = await targets(context, paths);
-      if (all.some((item) => item.kind === 'input')) {
+      if (all.some((item) => item.kind === 'input' || item.kind === 'scratch')) {
         if (!context.dispatchAuthorization?.revision)
           throw new AgentError('file_dispatch_scope_unavailable');
         for (const leaf of dispatchScopeLeaves(
@@ -119,6 +151,27 @@ export function createImageFileReads(options: {
         if (revision([before]) !== revision([selected]))
           throw new AgentError('file_dispatch_scope_changed');
         if (selected.kind === 'workspace') return options.readWorkspace(path, context, signal);
+        if (selected.kind === 'scratch') {
+          const files = createWorkspaceFiles(selected.scope);
+          try {
+            const value = await files.readBytes(selected.relative, {
+              maxBytes: imageInputBytes,
+              signal,
+            });
+            const current = await target(request, { path });
+            if (
+              value.baseline.device !== selected.file.device ||
+              value.baseline.inode !== selected.file.inode ||
+              current.kind !== 'scratch' ||
+              current.revision !== selected.revision
+            )
+              throw new AgentError('file_dispatch_scope_changed');
+            signal.throwIfAborted();
+            return { path, bytes: value.bytes, hash: value.baseline.hash };
+          } finally {
+            await files.close();
+          }
+        }
         if (selected.kind === 'input') {
           const files = createWorkspaceFiles({ root: dirname(path), strictReads: true });
           try {

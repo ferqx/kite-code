@@ -292,6 +292,7 @@ export async function fixture(
     command?: string;
     commands?: (string | { cmd: string })[];
     packagePath?: string;
+    packageEnv?: Record<string, string>;
     office?: { helper: string; bin: string };
     computer?: boolean;
     background?: boolean;
@@ -414,6 +415,7 @@ export async function fixture(
                     options.packagePath ??
                     '/Applications/Xcode.app/Contents/Developer/usr/bin:/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin',
                   FIXED_VALUE: 'trusted-fixed',
+                  ...options.packageEnv,
                 },
             supervisorPath:
               windows?.canonical ??
@@ -449,7 +451,12 @@ export async function fixture(
                       ? {
                           bundledRuntime: {
                             assets: [built.outputs[0]!.path],
-                            roots: [join(root, 'assets')],
+                            roots: [
+                              join(root, 'assets'),
+                              ...(options.office
+                                ? [options.office.bin, join(options.office.helper, '..')]
+                                : []),
+                            ],
                           },
                         }
                       : {}),
@@ -457,9 +464,10 @@ export async function fixture(
                       options.runtimeAssets === 'custom' || options.runtimeAssets === 'mixed'
                         ? [built.outputs[0]!.path]
                         : [],
-                    runtimeReadOnlyRoots: options.office
-                      ? [options.office.bin, join(options.office.helper, '..')]
-                      : [],
+                    runtimeReadOnlyRoots:
+                      options.office && options.runtimeAssets !== 'bundled'
+                        ? [options.office.bin, join(options.office.helper, '..')]
+                        : [],
                   },
                 }
               : {}),

@@ -73,3 +73,43 @@ export function findExecutable(name: string): string | undefined {
 export function isRuntimeEntrypoint(url: string): boolean {
   return !!process.argv[1] && pathToFileURL(process.argv[1]).href === url;
 }
+
+// Match an installation selector to the parent of an actual host search
+// directory. A name or an absolute value alone never adds filesystem rights.
+export function hostToolLocations(env: Readonly<Record<string, string | undefined>>) {
+  const path =
+    env.PATH ??
+    (process.platform === 'win32'
+      ? Object.entries(env).find(([name]) => name.toUpperCase() === 'PATH')?.[1]
+      : undefined);
+  const roots = new Set<string>();
+  for (const entry of new Set(path?.split(delimiter))) {
+    if (!isAbsolute(entry)) continue;
+    try {
+      const bin = realpathSync.native(entry);
+      if (statSync(bin).isDirectory() && dirname(bin) !== dirname(dirname(bin)))
+        roots.add(dirname(bin));
+    } catch {
+      /* Ignore stale or unavailable search directories. */
+    }
+  }
+  const locations: Record<string, string> = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (
+      !value ||
+      !isAbsolute(value) ||
+      !/^[a-z][a-z0-9_]*(?:_HOME|_ROOT|_PREFIX|_DIR|_SDK|_ENV|ROOT|PATH)$/i.test(key) ||
+      /^(KITE_|CODEX_|ELECTRON_|NODE_|LD_|DYLD_|BASH_|XDG_|PYTHONPATH$|ZDOTDIR$)|token|secret|password|credential|private|key|auth|cookie|proxy/i.test(
+        key,
+      )
+    )
+      continue;
+    try {
+      const canonical = realpathSync.native(value);
+      if (roots.has(canonical)) locations[key] = value;
+    } catch {
+      /* A selector cannot materialize a missing toolchain. */
+    }
+  }
+  return locations;
+}

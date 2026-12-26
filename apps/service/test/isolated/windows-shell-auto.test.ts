@@ -62,6 +62,20 @@ test('Windows host bounds excessive inherited settings before dispatch without t
       https_proxy: ordinary.https_proxy,
     });
   }
+  const root = temporaryDirectory('kite-custom-sdk-');
+  try {
+    const bin = join(root, 'commands');
+    privateDirectory(bin);
+    const selected = boundWindowsEnvironment({
+      PATH: bin,
+      OTHER_SDK_ROOT: root,
+      EXAMPLE_TOKEN_ROOT: root,
+      noise: 'x'.repeat(17000),
+    });
+    expect(selected).toEqual({ PATH: bin, OTHER_SDK_ROOT: root });
+  } finally {
+    removeTemporaryDirectory(root);
+  }
   const path = 'p'.repeat(17000);
   expect(boundWindowsEnvironment({ Path: path }).Path).toBe(path);
 });

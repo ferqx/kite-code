@@ -12,6 +12,7 @@ import type { ModelAdapter, ModelEvent, ModelMessage, ModelRequest } from '@kite
 import { createCompatibleModelBinding, createSdkModelAdapter } from '@kite-ai/ai/sdk';
 import { verifyModelInputSnapshot } from '@kite-ai/client';
 import {
+  directoryLink,
   privateDirectory,
   removeTemporaryDirectory,
   temporaryDirectory,
@@ -88,7 +89,13 @@ async function expectForkVisuals(
     }),
   );
 }
-type Call = { id: string; path?: string; paths?: string[]; reinspection?: Record<string, unknown> };
+type Call = {
+  id: string;
+  path?: string;
+  paths?: string[];
+  reinspection?: Record<string, unknown>;
+  shell?: { cmd: string; workdir: string };
+};
 async function wireRequest(request: ModelRequest, protocol: 'responses' | 'chat-completions') {
   let wire: Record<string, unknown> = {};
   const fetcher = Object.assign(
@@ -104,33 +111,49 @@ async function wireRequest(request: ModelRequest, protocol: 'responses' | 'chat-
     { preconnect: fetch.preconnect },
   );
   const binding = createCompatibleModelBinding({
-    modelId: 'fixed',
+    modelId: request.modelId,
     baseURL: 'https://fixture.invalid/v1',
     apiKey: 'fixture',
     name: 'fixture',
     protocol,
     fetch: fetcher,
   });
-  const adapter = createSdkModelAdapter({ models: new Map([['fixed', binding]]) });
+  const adapter = createSdkModelAdapter({ models: new Map([[request.modelId, binding]]) });
   for await (const _event of adapter.stream(request, { signal: new AbortController().signal })) {
   }
   return wire;
 }
-async function fixture(legacySetting = false) {
+async function fixture(legacySetting = false, withShell = false) {
   const root = temporaryDirectory('kite-service-image-'),
     workspace = join(root, 'workspace');
   mkdirSync(workspace);
-  const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'test' });
+  const dataRoot = withShell ? join(root, '.kite-code', 'unified-agent') : join(root, 'data');
+  const profile = selectProfile({ dataRoot, profile: 'test' });
+  const supervisor = withShell
+    ? await Bun.build({
+        entrypoints: [
+          join(
+            import.meta.dir,
+            '../../../../packages/agent/src/platform/process/shell-supervisor.ts',
+          ),
+        ],
+        target: 'bun',
+        outdir: join(root, 'assets'),
+      })
+    : undefined;
   privateDirectory(profile.profilePath);
-  const user = join(profile.profilePath, 'config.jsonc');
+  const user = join(withShell ? join(root, '.kite-code') : profile.profilePath, 'config.jsonc');
   writeFileSync(
     user,
     JSON.stringify({
-      modelId: 'fixed',
-      ...(legacySetting ? { tools: [{ id: 'files.reinspect_images' }] } : {}),
-      models: [
-        { id: 'fixed', provider: 'compatible', model: 'unused', baseURL: 'http://127.0.0.1:9/v1' },
-      ],
+      agent: { model: 'local:unused' },
+      providers: {
+        local: {
+          type: 'openai-compatible',
+          baseURL: 'http://127.0.0.1:9/v1',
+          models: { unused: {} },
+        },
+      },
     }),
   );
   const requests: ModelRequest[] = [];
@@ -140,14 +163,19 @@ async function fixture(legacySetting = false) {
     async *stream(request) {
       requests.push(structuredClone(request));
       if (calls.length) {
-        const next = calls;
-        calls = [];
+        const next = calls[0]?.shell ? calls.splice(0, 1) : calls.splice(0);
         for (const call of next)
           yield {
             type: 'tool_call',
             id: call.id,
-            name: call.reinspection ? 'reinspect_images' : 'view_images',
-            arguments: JSON.stringify(call.reinspection ?? { path: call.path, paths: call.paths }),
+            name: call.shell
+              ? 'exec_command'
+              : call.reinspection
+                ? 'reinspect_images'
+                : 'view_images',
+            arguments: JSON.stringify(
+              call.shell ?? call.reinspection ?? { path: call.path, paths: call.paths },
+            ),
           };
         yield { ...finish, reason: 'tool_calls' };
       } else {
@@ -162,19 +190,43 @@ async function fixture(legacySetting = false) {
       userConfigurationPath: user,
       localCodex: false,
       ordinaryHostTools: true,
+      ...(supervisor
+        ? {
+            shell: {
+              platform: 'darwin' as const,
+              configurationId: 'image-scratch-fixture',
+              env: { PATH: '/usr/bin:/bin' },
+              supervisorPath: supervisor.outputs[0]!.path,
+              bunExecutable: process.execPath,
+              shellExecutable: '/bin/sh',
+              graceMs: 20,
+              host: {
+                controlBase: profile.coordinationPath,
+                protectedRoots: [],
+                readonlyAssets: [],
+                runtimeReadOnlyRoots: [],
+              },
+            },
+          }
+        : {}),
+      ...(legacySetting
+        ? { hostConfiguration: { configuration: { tools: [{ id: 'files.reinspect_images' }] } } }
+        : {}),
       credentialBackend: createTemporaryCredentialBackend(),
-      permissions: {
-        async authorize(request) {
-          return {
-            allowed: !(
-              denied &&
-              request.kind === 'tool' &&
-              ['files.view_images', 'files.reinspect_images'].includes(request.definitionId)
-            ),
-            revision: 'fixture',
-          };
-        },
-      },
+      permissions: withShell
+        ? undefined
+        : {
+            async authorize(request) {
+              return {
+                allowed: !(
+                  denied &&
+                  request.kind === 'tool' &&
+                  ['files.view_images', 'files.reinspect_images'].includes(request.definitionId)
+                ),
+                revision: 'fixture',
+              };
+            },
+          },
     });
   let host = createHost();
   let store = await openSqliteStore(profile);
@@ -182,10 +234,10 @@ async function fixture(legacySetting = false) {
   const scope = { expectedStoreId, sessionId: 's', subjectId: 'owner' };
   function open() {
     return createRuntime({
+      ...host,
       store,
-      artifacts: createArtifactStore({ profile, store }),
-      extensions: host.extensions,
       permissions: host.permissions!,
+      artifacts: createArtifactStore({ profile, store }),
       resolveRunConfiguration: async (input) => ({
         ...(await host.resolveRunConfiguration!(input)),
         model,
@@ -213,7 +265,7 @@ async function fixture(legacySetting = false) {
     profile,
     ...scope,
     workspaceId: 'w',
-    mode: 'full',
+    mode: withShell ? 'auto' : 'full',
     trusted: true,
   });
   let counter = 0;
@@ -267,6 +319,71 @@ async function fixture(legacySetting = false) {
     },
   };
 }
+
+test.skipIf(process.platform !== 'darwin')(
+  'view_images reads a managed Shell preview only within its original task and session',
+  async () => {
+    const f = await fixture(false, true);
+    const scratch = '$KITE_SCRATCH_DIR';
+    const preview = `${scratch}/preview/年度报告.png`;
+    try {
+      writeFileSync(join(f.workspace, 'workspace.png'), png(true));
+      const result = await f.run([
+        {
+          id: 'render',
+          shell: {
+            workdir: scratch,
+            cmd: `mkdir preview && printf %s '${png().toString('base64')}' | /usr/bin/base64 -D > preview/年度报告.png`,
+          },
+        },
+        { id: 'preview', paths: [preview, 'workspace.png'] },
+      ]);
+      const receipt = result.requests
+        .at(-1)!
+        .messages.find((message) => message.toolCallId === 'preview')!;
+      expect(
+        (await f.store.listExecutions('s')).find((row) => row.callId === 'render')?.status,
+      ).toBe('succeeded');
+      expect(imageMetadata(receipt).images.map((image: { path: string }) => image.path)).toEqual([
+        preview,
+        'workspace.png',
+      ]);
+      expect(receipt.images).toHaveLength(2);
+      expect(
+        (await f.store.listExecutions('s')).find((row) => row.callId === 'preview')?.authorization,
+      ).toEqual({ dispatched: true });
+      for (const session of ['s', 'other']) {
+        const later = await f.run([{ id: 'stale', path: preview }], session);
+        const failed = later.requests.at(-1)!.messages.find((m) => m.toolCallId === 'stale')!;
+        expect(
+          (await f.store.listExecutions(session)).find((row) => row.callId === 'stale')?.status,
+        ).toBe('failed');
+        expect(failed.images).toBeUndefined();
+      }
+      const privateImage = join(f.profile.coordinationPath, 'private.png');
+      writeFileSync(privateImage, png());
+      const alias = join(f.root, 'private-alias');
+      directoryLink(f.profile.coordinationPath, alias);
+      const denied = await f.run(
+        [
+          { id: 'private-path', path: privateImage },
+          { id: 'private-link', path: join(alias, 'private.png') },
+        ],
+        'other',
+      );
+      for (const id of ['private-path', 'private-link']) {
+        const message = denied.requests.at(-1)!.messages.find((m) => m.toolCallId === id)!;
+        expect(message.images).toBeUndefined();
+        expect(
+          (await f.store.listExecutions('other')).find((row) => row.callId === id)?.status,
+        ).toBe('failed');
+      }
+    } finally {
+      await f.close();
+    }
+  },
+  30000,
+);
 
 test('default view_images publishes execution PNGs and preserves paired visual history across cold reopen and Fork', async () => {
   const f = await fixture();

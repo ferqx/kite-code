@@ -6,7 +6,12 @@ import {
   type StopConfirmation,
 } from '../extensions';
 import type { RuntimeCapabilities } from './capabilities';
-import { offerShellRecovery, type RecoveryGrant, type RecoveryHost } from './diagnosis';
+import {
+  markProjectLimit,
+  offerShellRecovery,
+  type RecoveryGrant,
+  type RecoveryHost,
+} from './diagnosis';
 import { recoveryContext } from './grants';
 import { processListeners } from './listeners';
 import { PortManager } from './ports';
@@ -17,6 +22,7 @@ type Launch =
   | { kind: 'preview' | 'direct'; start: ManagedStart }
   | {
       kind: 'worktree' | 'shell' | 'office';
+      projectValidation?: boolean;
       command: string;
       backend: JobDefinition;
       scope: HostShellExecutionScope;
@@ -74,6 +80,7 @@ export class ExecutionRuntime {
       ...host,
       nativeAvailable,
       hasBundledRuntime: this.capabilities.hasBundledRuntime,
+      loginSession: this.capabilities.loginSession,
       prepare: async (grant) => {
         if (grant.kind === 'native' && !nativeAvailable)
           throw new JobStartError(undefined, 'shell_recovery_unavailable');
@@ -121,7 +128,45 @@ export class ExecutionRuntime {
           launch.kind === 'recovery'
             ? recoveryContext(context, launch.grant, launch.original)
             : context;
-        handle = await backend.start({ command: launch.command }, actual);
+        try {
+          handle = await backend.start({ command: launch.command }, actual);
+        } catch (error) {
+          // Only a bounded copy that exhausted its budget before dispatch
+          // qualifies. An unverified file, changed link or I/O error is final.
+          if (
+            launch.kind !== 'shell' ||
+            !launch.projectValidation ||
+            !this.capabilities.nativeValidation ||
+            !(error instanceof JobStartError) ||
+            error.handle ||
+            error.message !== 'project_view_unavailable' ||
+            !(error.cause instanceof Error) ||
+            error.cause.message !== 'project_view_limit'
+          )
+            throw error;
+          handle = {
+            reference: { executionId, preparation: 'project_view_limit', processStarted: false },
+          };
+          markProjectLimit(handle);
+          backend = {
+            ...backend,
+            async *observe() {
+              yield {
+                type: 'terminal',
+                supervision: 'ended',
+                result: {
+                  outcome: 'failed',
+                  content: 'project_view_limit',
+                  details: { processStarted: false, reason: 'project_view_limit' },
+                },
+              };
+            },
+            async cancel() {
+              return { status: 'already_finished' };
+            },
+            async dispose() {},
+          };
+        }
       } else {
         const owners = new WeakMap<JobHandle, JobDefinition>();
         handle = await launch.start(owners);

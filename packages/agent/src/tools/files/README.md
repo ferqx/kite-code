@@ -22,6 +22,8 @@
 
 `builtin.files/files.view_images@1` 的模型入口为 `view_images({paths:[...]})`，一次1至10张，兼容单图 `view_images({path})`；两种参数互斥，重复路径、空列表和11张在任何源文件读取前拒绝。工具模型名、内部标识和公开工厂统一为`view_images`、`files.view_images@1`和`createViewImagesTool`；按用户要求不保留旧名称别名或数据迁移，版本保持1。默认 CLI/TUI/Native 装配，复用普通只读授权和实际工作区身份；Web 仍只读。工作区相对／内部绝对路径沿原生 no-follow Files 引擎；普通外部绝对路径同时核词法和实际受保护根，允许普通硬链接，不发现外部项目指令。私有上传原件必须来自当前选择的输入或准确 Fork 来源，核 Store/Session/subject、完整 hash/size 和派发 revision；知道 Blob 路径不授予读取权。工具不返回编辑 baseline，不形成文件恢复点。
 
+[图片入口](../images/reader.ts)只对 `$KITE_SCRATCH_DIR/` 加相对路径查找当前任务的受管目录。使用原生 Files 严格读取，拒绝越界、链接和替换对象。完整有序派发摘要绑定目录、父目录与文件身份，读取后核原目标，元数据保留传入路径。缺少受管目录时直接失败。其他变量不展开。见[图片读取](../../../test/isolated/files/images.test.ts)与[真实 Shell 交接](../../../../../apps/service/test/isolated/image-reading.test.ts)。
+
 不同 Agent 的图片查看可并行，各自受进程配额和主机共享的图片处理名额约束。单批仍按顺序处理。图片查看和生成结果转换按申请顺序领取名额，独占转换排到队首后暂停接纳新查看，已开始的查看完成后交给转换。
 
 [工具](../images/tool.ts)仅接受路径，拒绝 URL；[读取适配器](../images/reader.ts)在取得图片处理名额后才读取字节，排队可取消，不预读下一张源文件正文；批次里已验证的原图仍可保留在16MiB预算内。原生 `readBytes` 支持可信 signal、64KiB 分片和事件循环让出，仍核完整 EOF、摘要和前后文件身份。普通图片读取使用 sharedRead 保留普通硬链接语义，私有原件仍核本人、单硬链与严格路径；不改变恢复／CAS 的默认严格读取。

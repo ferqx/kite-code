@@ -1,27 +1,17 @@
 import { createHash } from 'node:crypto';
+import * as nodeFs from 'node:fs';
 import {
   type BigIntStats,
-  chmodSync,
   closeSync,
   constants,
   fstatSync,
   lstatSync,
   openSync,
-  readdirSync,
   readSync,
   realpathSync,
-  rmSync,
 } from 'node:fs';
-import {
-  chmod,
-  type FileHandle,
-  lstat,
-  open,
-  readdir,
-  realpath,
-  rmdir,
-  unlink,
-} from 'node:fs/promises';
+import { type FileHandle, lstat, open, realpath } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { availableParallelism } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
@@ -308,8 +298,16 @@ export async function verifyLaunchIdentitiesAsync(
   );
 }
 
+// Electron's virtual ASAR directories are not physical children of a job.
+// Use the unwrapped filesystem for cleanup, without toggling process.noAsar
+// across concurrent service operations.
+const cleanupFs: typeof nodeFs = process.versions.electron
+  ? createRequire(import.meta.url)('original-fs')
+  : nodeFs;
+
 /** Only after actual group stop; never follow a replaced runtime directory or child symlink. */
 export function removeRuntimeTemp(fact: LaunchIdentity): void {
+  const { lstatSync, chmodSync, readdirSync, rmSync } = cleanupFs;
   let current: BigIntStats;
   try {
     current = lstatSync(fact.canonical, { bigint: true });
@@ -336,6 +334,7 @@ export function removeRuntimeTemp(fact: LaunchIdentity): void {
 
 /** Required cleanup after original group stop: no early cancellation or recursive I/O fan-out. */
 export async function removeRuntimeTempAsync(fact: LaunchIdentity): Promise<void> {
+  const { lstat, chmod, readdir, rmdir, unlink } = cleanupFs.promises;
   const release = await cleanupSlots.acquire(uncancelledVerification);
   const unchanged = (stat: BigIntStats, device: string, inode: string) =>
     stat.isDirectory() &&

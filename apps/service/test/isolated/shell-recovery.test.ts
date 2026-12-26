@@ -1,5 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { expect } from 'bun:test';
+import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fixture, nativeTest, until } from './shell-configuration.fixture';
@@ -25,8 +26,15 @@ const listen = `with socket.socket() as s:
   print('listen EPERM 127.0.0.1 local-only-private-diagnostic',flush=True)
   raise
 print('listening')`;
+const sessionProbe = `import ctypes
+security = ctypes.CDLL('/System/Library/Frameworks/Security.framework/Security')
+session, flags = ctypes.c_uint32(), ctypes.c_uint32()
+assert security.SessionGetInfo(-1,ctypes.byref(session),ctypes.byref(flags)) == 0
+print('login-session=' + str(bool(flags.value & 16)),flush=True)
+`;
 const nested = `subprocess.run(['/usr/bin/sandbox-exec','-p','(version 1)(allow default)(deny network*)','/usr/bin/true'],check=True)
-print('sandbox-applied')`;
+print('sandbox-applied')
+${sessionProbe}`;
 const temporary = `name=os.path.join(os.environ['TMPDIR'],'worker')
 with open(name,'w') as f: f.write('#!/bin/sh\\nexit 0\\n')
 os.chmod(name,0o700)
@@ -115,6 +123,17 @@ for (const [name, program, expected] of [
         expect(JSON.parse(record.reference_json!)).toMatchObject({
           confinement: { recoveryGrant: expected },
         });
+        const grant = JSON.parse(record.reference_json!).confinement.recoveryGrant;
+        if (expected.kind === 'native') {
+          const hostSession = execFileSync('/usr/bin/python3', ['-c', sessionProbe], {
+            encoding: 'utf8',
+          }).trim();
+          expect(output).toContain(hostSession);
+          expect(grant.macosSession).toBe(
+            hostSession === 'login-session=True' ? 'current_user_login' : undefined,
+          );
+        } else expect(grant).not.toHaveProperty('macosSession');
+        expect(f.a.reviews[0]).toMatchObject({ recovery: { proposedLaunch: grant } });
         expect(f.a.reviews).toHaveLength(1);
         expect(f.a.reviews[0]).toMatchObject({
           purpose: 'dangerous_shell',
@@ -626,6 +645,116 @@ with socket.socket() as server:
         });
       }
       expect(polls.length).toBeGreaterThanOrEqual(2);
+    } finally {
+      await f.close();
+    }
+  },
+  25000,
+);
+
+nativeTest(
+  'scratch retains its original directory across a reviewed local recovery',
+  async () => {
+    const f = await fixture({
+      ...options,
+      commands: [
+        'printf retained > token',
+        `test "$KITE_SCRATCH_DIR" = "$PWD" && test "$(cat token)" = retained && python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print("ok")' || { echo "bind EPERM"; exit 1; }`,
+      ],
+      review: async () => JSON.stringify(approve),
+    });
+    try {
+      f.a.workdir('$KITE_SCRATCH_DIR');
+      await f.submit();
+      await f.done();
+      const { jobs, rows } = await state(f);
+      expect(
+        jobs.map((job) => job.status),
+        feedback(f),
+      ).toEqual(['succeeded', 'succeeded']);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]!.state).toBe('started');
+      expect(f.a.reviews[0]).toMatchObject({
+        recovery: {
+          initialProcess: { scratchOnly: true },
+          proposedLaunch: { scratchOnly: true, kind: 'seatbelt' },
+        },
+      });
+    } finally {
+      await f.close();
+    }
+  },
+  15000,
+);
+
+nativeTest(
+  'a large project validation is reviewed before the only native launch',
+  async () => {
+    const f = await fixture({
+      ...options,
+      commands: ['CHECK_MODE=integrated bun run test'],
+      packagePath: `${dirname(Bun.which('bun') ?? process.execPath)}:/usr/bin:/bin`,
+      review: async () => JSON.stringify(approve),
+    });
+    try {
+      writeFileSync(
+        join(f.workspace, 'package.json'),
+        JSON.stringify({
+          scripts: { test: 'test "$CHECK_MODE" = integrated && printf a >> attempts' },
+        }),
+      );
+      f.a.workdir(f.workspace);
+      for (let i = 0; i < 4100; i++) writeFileSync(join(f.workspace, 'file-' + i), '');
+      await f.submit();
+      await f.runtime.waitForCommand('work', { timeoutMs: 30000 });
+      const { jobs, rows } = await state(f);
+      expect(jobs[0]?.status, feedback(f)).toBe('succeeded');
+      expect(rows[0]?.state).toBe('started');
+      expect(f.a.reviews).toHaveLength(1);
+      expect(f.a.reviews[0]).toMatchObject({
+        recovery: {
+          initialProcess: { started: false, exitCode: null },
+          proposedLaunch: { kind: 'native' },
+        },
+      });
+      expect(readFileSync(join(f.workspace, 'attempts'), 'utf8')).toBe('a');
+    } finally {
+      await f.close();
+    }
+  },
+  40000,
+);
+
+nativeTest(
+  'scratch mutations survive a failed compound command without native replay',
+  async () => {
+    const probe = "/usr/bin/sandbox-exec -p '(version 1)(allow default)' /usr/bin/true";
+    const f = await fixture({
+      ...options,
+      commands: [
+        'printf old > build.log',
+        'printf revision > build.log; ' + probe,
+        'test "$(cat build.log)" = revision && ' + probe,
+      ],
+      review: async () => JSON.stringify(approve),
+    });
+    try {
+      f.a.workdir('$KITE_SCRATCH_DIR');
+      await f.submit();
+      await f.done();
+      const { jobs, rows } = await state(f);
+      expect(
+        jobs.map((j) => j.status),
+        feedback(f),
+      ).toEqual(['succeeded', 'failed', 'succeeded']);
+      expect(jobs[1]?.result).toMatchObject({
+        details: {
+          sandboxRecovery: { state: 'not_repeated', reason: 'shell_recovery_scratch_changed' },
+        },
+      });
+      expect(feedback(f)).toContain('only the failed step');
+      expect(feedback(f)).toContain('$KITE_SCRATCH_DIR/<relative image path>');
+      expect(rows.map((r) => r.execution_id)).toEqual([jobs[2]!.id]);
     } finally {
       await f.close();
     }

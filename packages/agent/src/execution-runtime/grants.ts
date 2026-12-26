@@ -2,6 +2,7 @@ import { lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import type { JobContext, JobHandle } from '../extensions';
 import { type LaunchIdentity, verifyLaunchIdentities } from '../jobs/launch-identity';
+import type { ShellAction } from '../permissions/shell-risk-types';
 import { AgentError } from '../storage/types';
 import { markTemporaryRoot, type RecoveryGrant } from './diagnosis';
 
@@ -29,6 +30,7 @@ export function captureRecoveryInputs(
   cwd: string,
   workspace: string,
   commands: readonly (readonly string[])[] | null | undefined,
+  scratchActions?: readonly ShellAction[],
 ) {
   const paths = new Set<string>();
   for (const argv of commands ?? []) {
@@ -59,11 +61,31 @@ export function captureRecoveryInputs(
   }
   try {
     const original = Array.from(paths, (path) => ({ path, stamp: stamp(path) }));
-    return (handle: JobHandle) => {
+    // Directory metadata covers new entries. Existing redirected files can
+    // change in place, so bind their identities too. Never enumerate scratch.
+    const changedAt = () => lstatSync(cwd, { bigint: true }).mtimeNs;
+    const before = scratchActions && changedAt();
+    const redirects: { path: string; stamp?: string }[] = [];
+    for (const action of scratchActions ?? []) {
+      if (action.program !== 'redirect' && action.program !== 'append') continue;
+      for (const word of action.targets) {
+        if (isAbsolute(word) || word.split(sep).includes('..')) continue;
+        if (redirects.length >= 128) return;
+        const path = resolve(cwd, word);
+        redirects.push({ path, stamp: stamp(path) });
+      }
+    }
+    return (handle: JobHandle, grant: RecoveryGrant) => {
       const output = outputs.get(handle);
       if (output) verifyLaunchIdentities([output]);
       if (output && readdirSync(output.canonical).length)
         throw new AgentError('shell_recovery_output_exists');
+      if (
+        grant.kind === 'native' &&
+        before !== undefined &&
+        (before !== changedAt() || redirects.some((item) => stamp(item.path) !== item.stamp))
+      )
+        throw new AgentError('shell_recovery_scratch_changed');
       if (original.some((item) => stamp(item.path) !== item.stamp))
         throw new AgentError('shell_review_target_changed');
     };

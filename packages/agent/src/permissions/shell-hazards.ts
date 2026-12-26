@@ -389,14 +389,15 @@ export async function shellRiskFacts(
   nativeScope?: ShellRisk['nativeScope'],
   externalWrite = false,
   inferredScope?: ShellRisk['inferredScope'],
+  managedScratch = false,
 ): Promise<ShellRisk | undefined> {
   if (!actions.length) return;
   const records: unknown[] = [];
   const reasons = new Set<Hazard>();
   const objectVersions: string[] = [];
   let incomplete = false;
-  const inside = (path: string) => {
-    const delta = relative(root, path);
+  const inside = (path: string, base = root) => {
+    const delta = relative(base, path);
     return !isAbsolute(delta) && !/^(\.\.)([\\/]|$)/u.test(delta);
   };
   for (const action of actions) {
@@ -410,7 +411,9 @@ export async function shellRiskFacts(
       (!append && action.program !== 'redirect');
     for (const target of action.targets.slice(0, 32)) {
       const path = resolve(cwd, target);
-      if (!inside(path) && !nativeScope && !externalWrite && action.program === 'redirect')
+      // A managed workdir binds relative writes, never Git checkout authority.
+      const base = managedScratch && !isAbsolute(target) ? cwd : root;
+      if (!inside(path, base) && !nativeScope && !externalWrite && action.program === 'redirect')
         continue;
       if (
         (externalWrite || nativeScope) &&
@@ -438,7 +441,7 @@ export async function shellRiskFacts(
         needed = true;
         continue;
       }
-      if (target.includes('\0') || !inside(path) || /[?*]/u.test(target)) {
+      if (target.includes('\0') || !inside(path, base) || /[?*]/u.test(target)) {
         incomplete = true;
         needed = true;
         continue;
@@ -451,10 +454,10 @@ export async function shellRiskFacts(
         return null;
       });
       if (!stat) {
-        if (nativeScope && (append || action.program === 'redirect')) {
+        if ((nativeScope || managedScratch) && (append || action.program === 'redirect')) {
           const parent = resolve(path, '..');
           const actual = await realpath(parent).catch(() => null);
-          if (actual && !inside(actual)) {
+          if (actual && !inside(actual, base)) {
             needed = true;
             incomplete = true;
           }
@@ -465,7 +468,7 @@ export async function shellRiskFacts(
       const alias = stat.isSymbolicLink() || (await realpath(path).catch(() => null)) !== path;
       if (append && !alias && stat.nlink === 1n) continue;
       needed = true;
-      if (alias || (stat.nlink > 1n && nativeScope)) incomplete = true;
+      if (alias || (stat.nlink > 1n && (nativeScope || managedScratch))) incomplete = true;
       objectVersions.push([target, stat.dev, stat.ino, stat.ctimeNs, stat.size].join(':'));
       records.push([target, stat.isDirectory() ? 'directory' : 'file']);
     }

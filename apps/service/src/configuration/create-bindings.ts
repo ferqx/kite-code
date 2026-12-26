@@ -21,7 +21,7 @@ import {
 } from '@kite-ai/agent/config';
 import type { Json } from '@kite-ai/agent/extensions';
 import { filesNativeAssets, imageAssets, pdfAssets } from '@kite-ai/agent/files';
-import { bundledRipgrepPath } from '@kite-ai/agent/jobs/shell';
+import { bundledRipgrepPath, type ShellScratch } from '@kite-ai/agent/jobs/shell';
 import { type McpLifecycleOptions, mcpSchemaWorkerAssets } from '@kite-ai/agent/mcp';
 import { managedPluginMcpServerId } from '@kite-ai/agent/mcp-entry';
 import type { PermissionPolicyOptions } from '@kite-ai/agent/permissions';
@@ -68,6 +68,7 @@ import { createCompressionSessions, modelRequestCompression } from '../model-req
 import type { resolveModelTransport } from '../model-transport';
 import { readDesktopNetworkPolicy } from '../network-policy';
 import { createDefaultPermissionConfiguration } from '../permission-configuration';
+import { decisionExecution } from '../permission-observation';
 import type { RegistryRuntime } from '../registry-python-runtime';
 import { resolveSessionExecutionRoot } from '../session-execution-root';
 import { createTaskConfiguration, defaultTaskRoles } from '../task-configuration';
@@ -363,10 +364,13 @@ export function createBindings(
       ...(options.runtimeAssets ?? []),
     ];
   };
-  const skillFileReaders = new Map<
+  const runFileBindings = new Map<
     string,
     {
       sessionId: string;
+      storeId: string;
+      task: string;
+      scratch: ShellScratch;
       read: Awaited<ReturnType<typeof createWorkspaceAssembly>>['readSkillFile'];
     }
   >();
@@ -385,10 +389,38 @@ export function createBindings(
     runtimeAssets,
     systemResource: options.systemSkills?.resource,
     readSkillFile(context, path) {
-      const reader = context.runId ? skillFileReaders.get(context.runId) : undefined;
+      const reader = context.runId ? runFileBindings.get(context.runId) : undefined;
       if (!reader || reader.sessionId !== context.sessionId)
         throw new AgentError('skill_resource_denied');
       return reader.read(path);
+    },
+    async scratchRoot(request) {
+      const { runId, sessionId } = request;
+      if (!policyRuntime || !runId) return null;
+      const owner = runFileBindings.get(runId);
+      if (!owner || owner.sessionId !== sessionId) return null;
+      const execution = await decisionExecution(policyRuntime, request.executionId);
+      if (
+        !execution ||
+        execution.sessionId !== sessionId ||
+        execution.runId !== runId ||
+        execution.originStoreId !== owner.storeId ||
+        execution.rootWorkCommandId !== owner.task ||
+        execution.kind !== 'tool' ||
+        execution.definitionId !== 'files.view_images' ||
+        execution.definitionVersion !== '1'
+      )
+        return null;
+      const workspace = await resolveSessionExecutionRoot(policyRuntime, request);
+      if (runFileBindings.get(runId) !== owner) return null;
+      const root = owner.scratch.existingDirectory(sessionId, workspace.root);
+      return root
+        ? {
+            root: root.canonical,
+            expectedRootIdentity: { dev: root.device, ino: root.inode },
+            revision: JSON.stringify([owner.storeId, owner.task, workspace.revision]),
+          }
+        : null;
     },
     runtime: () => {
       if (!policyRuntime) throw new AgentError('execution_scope_unavailable');
@@ -823,7 +855,7 @@ export function createBindings(
     files,
     askUser,
     web,
-    skillFileReaders,
+    runFileBindings,
     get automaticWeb() {
       return automaticWeb;
     },

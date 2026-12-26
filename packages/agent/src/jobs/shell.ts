@@ -1,5 +1,6 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import { existsSync, lstatSync, realpathSync } from 'node:fs';
+import { userInfo } from 'node:os';
 import { isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type {
@@ -387,6 +388,10 @@ function shellJob(
         }
       }
       const gui = confined?.hostScope?.gui;
+      const aqua =
+        gui ||
+        (confined?.recoveryGrant?.kind === 'native' &&
+          confined.recoveryGrant.macosSession === 'current_user_login');
       const collection =
         confined &&
         !confined.recoveryGrant &&
@@ -441,7 +446,13 @@ function shellJob(
                   no_proxy: '',
                 }
               : {}),
-            ...(confined.preserveHostHome ? {} : { HOME: confined.temp }),
+            // Scratch intentionally strips HOME. A separately reviewed native
+            // launch needs the account's home for OS services such as Keychain.
+            ...(confined.preserveHostHome
+              ? confined.recoveryGrant?.kind === 'native' && !env.HOME
+                ? { HOME: userInfo().homedir }
+                : {}
+              : { HOME: confined.temp }),
             ...(confined.scratch ? { KITE_SCRATCH_DIR: confined.scratch.root.canonical } : {}),
             TMPDIR: confined.temp,
             TMP: confined.temp,
@@ -674,7 +685,7 @@ function shellJob(
                 );
                 if (
                   !evidence ||
-                  evidence.coalition.domain !== `${gui ? 'gui' : 'user'}/${process.getuid!()}` ||
+                  evidence.coalition.domain !== `${aqua ? 'gui' : 'user'}/${process.getuid!()}` ||
                   evidence.broker.pid !== proc.pid ||
                   evidence.guardian.pid !== frame.supervisorPid ||
                   evidence.root.identity.pid !== frame.processGroupId ||
@@ -961,7 +972,7 @@ function shellJob(
             identities: confined?.identities,
             runtimeTemp: collection || confined?.commitView ? undefined : confined?.runtimeTemp,
             profileDigest: confined?.profileDigest,
-            ...(gui ? { gui: true } : {}),
+            ...(aqua ? { gui: true } : {}),
             cwd: launch.cwd,
             env: childEnv,
             graceMs: grace,

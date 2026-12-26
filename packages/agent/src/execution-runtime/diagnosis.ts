@@ -1,6 +1,7 @@
 import type { JobHandle } from '../extensions';
 import type { ShellRisk } from '../permissions/shell-risk-types';
 import type { Json } from '../storage/types';
+export type HostDenial = 'application_runtime' | 'system_service' | 'sandbox_extension';
 
 export type RecoveryGrant =
   | {
@@ -8,6 +9,7 @@ export type RecoveryGrant =
       filesystem: 'full_access';
       network: 'internet';
       bundledRuntimeAccess?: 'current_user';
+      macosSession?: 'current_user_login';
     }
   | {
       kind: 'seatbelt';
@@ -28,7 +30,9 @@ type Denial = keyof typeof operations;
 export type RecoveryProposal = {
   grant: RecoveryGrant;
   signals: Denial[];
-  exitCode: number;
+  exitCode: number | null;
+  scratchOnly?: boolean;
+  kernelDenials?: HostDenial[];
   projectCopy: boolean;
 };
 
@@ -40,8 +44,16 @@ export function recoveryEvidence(proposal: RecoveryProposal) {
       network: 'none',
       projectCopy: proposal.projectCopy,
       exitCode: proposal.exitCode,
-      processTreeStopped: true,
+      ...(proposal.exitCode === null ? { started: false } : { processTreeStopped: true }),
+      ...(proposal.scratchOnly ? { scratchOnly: true } : {}),
     },
+    ...(proposal.kernelDenials ? { kernelDenials: proposal.kernelDenials } : {}),
+    ...(proposal.exitCode === null
+      ? {
+          hostConstraint:
+            'The isolated project snapshot exceeded the supported copy limits before command execution. A native launch would execute in the actual workspace.',
+        }
+      : {}),
     priorNativeLaunchesForThisJob: 0,
     proposedLaunch: {
       ...proposal.grant,
@@ -51,6 +63,7 @@ export function recoveryEvidence(proposal: RecoveryProposal) {
               'The current user may be able to modify bundled Kite runtime files that Seatbelt normally keeps read-only. This launch does not grant administrator access.',
           }
         : {}),
+      ...(proposal.scratchOnly ? { scratchOnly: proposal.grant.kind === 'seatbelt' } : {}),
       projectCopy: proposal.grant.kind === 'seatbelt' && proposal.projectCopy,
     },
     untrustedDiagnostics: proposal.signals.map((key) => operations[key]),
@@ -69,14 +82,17 @@ export interface RecoveryHost {
   cwd: string;
   projectCopy: boolean;
   nativeAvailable: boolean;
+  readDenials?(root: string): Promise<HostDenial[]>;
+  scratchOnly?: boolean;
   hasBundledRuntime?: boolean;
+  loginSession?: boolean;
   risk?: ShellRisk;
-  verify(): void;
+  verify(grant: RecoveryGrant): void;
   prepare(grant: RecoveryGrant): Promise<() => Promise<JobHandle>>;
 }
 const candidates = new WeakMap<JobHandle, RecoveryHost>();
 export function offerShellRecovery(handle: JobHandle, host: RecoveryHost) {
-  if (temporaryRoots.has(handle)) candidates.set(handle, host);
+  if (temporaryRoots.has(handle) || preparationFailures.has(handle)) candidates.set(handle, host);
 }
 export function takeShellRecovery(handle: JobHandle) {
   const host = candidates.get(handle);
@@ -84,6 +100,10 @@ export function takeShellRecovery(handle: JobHandle) {
   return host;
 }
 
+const preparationFailures = new WeakSet<JobHandle>();
+export function markProjectLimit(handle: JobHandle) {
+  preparationFailures.add(handle);
+}
 const temporaryRoots = new WeakMap<JobHandle, string>();
 export function markTemporaryRoot(handle: JobHandle, temp: string) {
   temporaryRoots.set(handle, `${temp}/`);
@@ -96,7 +116,9 @@ const obj = (x: Json | undefined) =>
 // Keep split diagnostics together without scanning an unbounded transcript.
 export class DenialEvidence {
   private readonly temporaryRoot?: string;
+  private readonly projectLimit: boolean;
   constructor(handle: JobHandle) {
+    this.projectLimit = preparationFailures.has(handle);
     this.temporaryRoot = temporaryRoots.get(handle);
   }
   private tail = { stdout: '', stderr: '' };
@@ -138,28 +160,60 @@ export class DenialEvidence {
         this.signals.add('temporary_executable');
     }
   }
+  private kernelDenials: HostDenial[] = [];
+  async diagnose(host: RecoveryHost, result: { outcome: string; details?: Json }) {
+    const d = obj(result.details);
+    if (
+      this.temporaryRoot &&
+      host.nativeAvailable &&
+      result.outcome === 'failed' &&
+      d?.processTreeStopped === true &&
+      d.groupStopped === true &&
+      !d.forced &&
+      !d.signal &&
+      !d.supervisorFailure &&
+      typeof d.exitCode === 'number' &&
+      d.exitCode > 0 &&
+      !this.signals.size
+    ) {
+      this.kernelDenials = (await host.readDenials?.(this.temporaryRoot)) ?? [];
+    }
+    return this.proposal(host, result);
+  }
   proposal(
     host: RecoveryHost,
     result: { outcome: string; details?: Json },
   ): RecoveryProposal | undefined {
     const d = obj(result.details);
+    const limited =
+      this.projectLimit &&
+      host.projectCopy &&
+      d?.processStarted === false &&
+      d.reason === 'project_view_limit';
+    if (result.outcome !== 'failed') return;
     if (
-      result.outcome !== 'failed' ||
-      !d ||
-      d.groupStopped !== true ||
-      d.processTreeStopped !== true ||
-      d.forced === true ||
-      d.supervisorFailure ||
-      d.signal ||
-      typeof d.exitCode !== 'number' ||
-      !Number.isInteger(d.exitCode) ||
-      d.exitCode <= 0 ||
-      !this.signals.size
+      !limited &&
+      (!d ||
+        d.groupStopped !== true ||
+        d.processTreeStopped !== true ||
+        d.forced === true ||
+        d.supervisorFailure ||
+        d.signal ||
+        typeof d.exitCode !== 'number' ||
+        !Number.isInteger(d.exitCode) ||
+        d.exitCode <= 0 ||
+        (!this.signals.size && !this.kernelDenials.length))
     )
       return;
     const signals = [...this.signals].sort();
-    const first = { signals, exitCode: d.exitCode, projectCopy: host.projectCopy };
-    if (this.signals.has('nested_seatbelt')) {
+    const first = {
+      signals,
+      exitCode: limited ? null : Number(d!.exitCode),
+      projectCopy: host.projectCopy,
+      ...(host.scratchOnly ? { scratchOnly: true } : {}),
+      ...(this.kernelDenials.length ? { kernelDenials: this.kernelDenials } : {}),
+    };
+    if (limited || this.kernelDenials.length || this.signals.has('nested_seatbelt')) {
       if (!host.nativeAvailable) return;
       return {
         ...first,
@@ -167,6 +221,7 @@ export class DenialEvidence {
           kind: 'native',
           filesystem: 'full_access',
           network: 'internet',
+          ...(host.loginSession ? { macosSession: 'current_user_login' as const } : {}),
           ...(host.hasBundledRuntime ? { bundledRuntimeAccess: 'current_user' as const } : {}),
         },
       };
@@ -174,7 +229,7 @@ export class DenialEvidence {
     const listen = this.signals.has('ip_listen') || this.signals.has('dynamic_listen');
     const local = listen || this.signals.has('local_connect');
     const https = this.signals.has('https_connect');
-    if (https && (host.projectCopy || local)) return;
+    if (https && (host.projectCopy || host.scratchOnly || local)) return;
     return {
       ...first,
       grant: {

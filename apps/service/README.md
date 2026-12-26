@@ -240,6 +240,8 @@ OpenAI 每次获准生成后，复用当前 Run 的传输、API 前缀和绑定�
 
 默认装配增加 `files.view_images@1`／模型名 `view_images`，位于同一个 `builtin.files` 扩展；普通目录随实际 Shell、任务和浏览器能力选择；Shell 可用时选入 `skills.search` 和 `skills.load`。图片查看工具从真实 Execution/Workspace 和当前输入登记派生读取范围，使用原只读权限与父子交集；子 Agent 的准确只读定义白名单也包含该版本。受保护根包括 Profile、协调目录、处理程序／摘要与实际 Sharp/native 依赖闭包。单次`paths`最多10张，兼容互斥的单图`path`，私有原件派发revision绑定完整有序批次；失败不交付部分图片。新增工具不增加 HTTP 图片协议、调试入口或文件写入权。
 
+[运行绑定](src/configuration/create-run-binding.ts)将当前 Run 的受管临时目录属主和技能读取器共同登记，释放时按属主注销。[图片授权](src/configuration/create-bindings.ts)核对原 Execution、Run、Store、任务、会话与[当前执行根](src/session-execution-root.ts)后查找已存在的目录。普通外部图片仍按实际路径校验，私有协调目录只经受管入口访问。见[服务回归](test/isolated/image-reading.test.ts)。
+
 图片结果沿现有 Artifact 和后继模型链传递；本地原件／视觉结果的目录与 GC 由[Files owner](../../packages/agent/src/tools/files/README.md#本地保存与缓存目录)维护。[默认 Service 联验](test/isolated/image-reading.test.ts)覆盖真实持久化、外部／私有路径、两个图片调用、冷重开／Fork和两协议实际 SDK 编码；真实视觉识别及性能范围见同一 owner。
 
 具备 Artifact port 的 Runtime 宣告 `input_images`；认证写入口 `POST /v1/sessions/{id}/input-images` 接收 expectedStoreId、稳定发布 ID、名称、明确图片 MIME 与 base64，主体由可信宿主提供。闭合 schema 与最多 24 MiB 的请求体先准入，Runtime 再按单张 16 MiB 和真实字节校验，返回完整不可变引用。路径、URL 和 PDF 二进制不属于此协议；普通文件另以 `files` 路径引用发送，Native 的统一入口按类型自动分流。
@@ -780,6 +782,8 @@ R10 公共上下文使用 `GET /v1/sessions/{id}/context?storeId=&contextSelecti
 
 [公共上下文集成测试](../../tests/isolated/unified-agent/client-context.test.ts) 使用真实 Service、SQLite Worker、固定 Model 与普通 Action/Job 证明空闲选择、原回执幂等、分页、历史不删除、活 Job 拒绝选择、终态结果被 rewind 抑制后明确 include，以及错误身份/revision/context 的局部拒绝。实际新模型请求排除 rewind 前旧消息，按准确 source ID 纳入显式结果并保存原 Store/execution/revision/inclusion；held Model 期间新的 include 返回 input_busy，零命令、零 Job 重放。合法 1 MiB 追加输入的最坏转义正文在 8 MiB context 页与实际新 Model 中完整保留，较小显式预算准确报超限。活动 Run 中显式 include 的 steer 整合不在本切片。
 
+macOS 桌面端按原顺序保留宿主 PATH，补充系统管理的 /etc/paths、/etc/paths.d 注册目录和默认搜索位置，不执行登录脚本。[配对启动](src/paired.ts)与 Windows 超限环境裁剪共用[安装位置识别](../../packages/agent/src/platform/runtime.ts)。除了既有显式位置，只转交与宿主搜索目录父级匹配的安装位置变量，排除凭据和加载器配置。位置变量本身不授予读取权限。
+
 macOS 下，[进程服务](src/process-service.ts)将随 Kite 分发的运行文件和目录登记为 `bundledRuntime`。自定义保护和只读配置单独传递，即使路径重合也会阻止[原生恢复](../../packages/agent/src/execution-runtime/README.md)。
 
 Service 的权限职责限于 HTTP 接口与主体/Store/Session 身份校验、当前控制事实读取和可信能力装配。三策略分类、已知 builtin effects（含 Task 与 MCP source/auth 固定分类）、计划权限交集、Workflow 最低审批和明确文件恢复审批规则由 Agent 权限模块实现；Shell 的输入解释、命令摘要、危险拒绝与最终 scope 读取也由同一模块负责。宿主只注入当前模式/trust/revision、真实已注册能力和 transport 可用性、平台资产路径及环境，Core 保留审核/人工接纳及最终派发事务。
@@ -1140,7 +1144,7 @@ reconciled 回执只投影原 Store／Session、Command 和公开 RecoveryReport
 
 默认装配从 Runtime 取得冻结选区内的已提交读取回执。装配时再核技能真实来源、选择、绑定与声明路径，并取得正文，资料沿普通文件读取记录保留。适配器读出内容到 Store 提交之间，兄弟调用仍使用原封存来源。已确认的普通原生工作区 `files.read` 使用原路由与该会话已保存的根目录指令，附件、Plan、PDF、外部文件及效果工具沿完整派发合同。[同定义实际路由回归](test/isolated/assembly-http.test.ts)
 
-默认恢复装配核对当前可信根、规范来源、选择及未固定资格。根普通 Model 尚未派发或已退役时，可为同源正文变化重组。后继 Model 已成功时，待执行工具按该 Model 已封存的正文摘要接续。目录中未参与该决策的 Skill 以原封存的可见目录核对。符合条件的版本用于重算原配置 CAS，实际读取仍核当前文件和权限。安装项、固定摘要、根变化及缺少原来源证明的记录继续完整核配置。 [恢复 owner](../../packages/agent/src/storage/sqlite/run-resume.README.md)
+默认恢复装配核对当前可信根、规范来源、选择及未固定资格。根普通 Model 尚未派发或已退役时，可为同源正文变化重组。后继 Model 已成功时，[恢复装配](src/configuration/create-run-binding.ts)按原来源重新捕获已加载的项目 Skill，逐项核对该 Model 封存的正文及目录、资源路径说明。文档版本和模型所见正文各自计算摘要。目录中未参与该决策的 Skill 以原封存的可见目录核对。符合条件的版本用于重算原配置 CAS，实际读取仍核当前文件和权限。安装项、固定摘要、根变化及缺少原来源证明的记录继续完整核配置。 [恢复 owner](../../packages/agent/src/storage/sqlite/run-resume.README.md) [冷恢复回归](test/isolated/run-resume.test.ts)
 
 桌面主进程使用[技能安装器](src/skill-marketplace.ts)的 showDocument 打开或定位独立安装的用户技能。安装器按技能名与卸载串行，在受管根目录内核验当前版本后将 `SKILL.md` 路径交给宿主回调。
 

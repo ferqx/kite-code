@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -808,6 +808,48 @@ function packagedRegistryLauncher() {
   }
 }
 
+// Finder does not normally inherit the terminal's extended search path.
+// Keep the caller's selected tools first. Never source a user's shell scripts.
+function macosSearchPath(inherited: string | undefined) {
+  const dirs = new Set((inherited ?? '').split(':').filter(Boolean));
+  // Finder can omit installer registrations used by path_helper. Read data
+  // only, without sourcing shell init files or evaluating generated code.
+  const files = ['/etc/paths'];
+  try {
+    for (const entry of readdirSync('/etc/paths.d').sort()) files.push(join('/etc/paths.d', entry));
+  } catch {
+    /* Optional on managed machines. */
+  }
+  for (const file of files) {
+    try {
+      const stat = lstatSync(file);
+      if (!stat.isFile() || stat.uid !== 0 || stat.mode & 0o022 || stat.size > 65536) continue;
+      for (const entry of readFileSync(file, 'utf8').split(/\r?\n/)) {
+        if (isAbsolute(entry) && !entry.includes(':') && !entry.includes('\0') && existsSync(entry))
+          dirs.add(entry);
+      }
+    } catch {
+      /* An unavailable registration cannot disable the host Shell. */
+    }
+  }
+  const home = homedir();
+  for (const path of [
+    '/opt/homebrew/bin',
+    '/usr/local/bin',
+    '/opt/local/bin',
+    join(home, '.local/bin'),
+    join(home, '.bun/bin'),
+    join(home, '.cargo/bin'),
+    '/usr/bin',
+    '/bin',
+    '/usr/sbin',
+    '/sbin',
+  ]) {
+    if (existsSync(path)) dirs.add(path);
+  }
+  return [...dirs].join(':');
+}
+
 async function packagedShellAssets(
   profile: ProfileSelection,
   preference: DesktopShellPreference,
@@ -881,6 +923,7 @@ async function packagedShellAssets(
   );
   const env = {
     ...ripgrep.env,
+    ...(!windows ? { PATH: macosSearchPath(ripgrep.env.PATH) } : {}),
     ...(helper && documentRuntime
       ? {
           KITE_DOCUMENTS_BUN: documentRuntime,

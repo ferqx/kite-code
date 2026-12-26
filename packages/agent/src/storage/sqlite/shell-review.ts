@@ -228,18 +228,25 @@ function recover(
     dispatch.interactionId ||
     dispatch.grant ||
     ref?.executionId !== job.id ||
-    confinement?.backend !== 'macos-seatbelt' ||
-    confinement.network !== 'none' ||
-    confinement.filesystem !== 'workspace_write' ||
-    confinement.subprocesses !== 'coalition_owned' ||
     result?.outcome !== 'failed' ||
-    details?.processTreeStopped !== true ||
-    details.groupStopped !== true ||
-    details.exitCode !== request.proposal.exitCode ||
-    details.forced === true ||
-    details.supervisorFailure ||
-    !Number.isSafeInteger(request.proposal.exitCode) ||
-    request.proposal.exitCode <= 0
+    (request.proposal.exitCode === null
+      ? ref?.preparation !== 'project_view_limit' ||
+        ref.processStarted !== false ||
+        !request.proposal.projectCopy ||
+        request.proposal.grant.kind !== 'native' ||
+        details?.processStarted !== false ||
+        details.reason !== 'project_view_limit'
+      : confinement?.backend !== 'macos-seatbelt' ||
+        confinement.network !== 'none' ||
+        confinement.filesystem !== 'workspace_write' ||
+        confinement.subprocesses !== 'coalition_owned' ||
+        details?.processTreeStopped !== true ||
+        details.groupStopped !== true ||
+        details.exitCode !== request.proposal.exitCode ||
+        details.forced === true ||
+        details.supervisorFailure ||
+        !Number.isSafeInteger(request.proposal.exitCode) ||
+        request.proposal.exitCode <= 0)
   )
     throw changed();
   const leaves = [...dispatchScopeLeaves(dispatch.snapshot, 'shell_review_target_changed')];

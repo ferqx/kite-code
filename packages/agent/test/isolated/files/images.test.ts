@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { linkSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createCanvas, GifEncoder, loadImage } from '@napi-rs/canvas';
@@ -15,6 +15,7 @@ import {
   createViewImagesTool,
   createWorkspaceFiles,
 } from '../../../src/files';
+import { ShellScratch } from '../../../src/jobs/shell-scratch';
 import { imagePayload, type LocalImageSource } from '../../../src/model-body/image-delivery';
 import type { InputFileImport } from '../../../src/storage/input-file-imports';
 import { AgentError, type ArtifactReference, type Json } from '../../../src/storage/types';
@@ -446,12 +447,23 @@ test('image paths reuse native/protected roots, exact input binding and dispatch
     },
   } as InputFileImport;
   const files = createWorkspaceFiles({ root: workspace, protectReads: true });
+  const scratch = new ShellScratch();
   const adapter = createImageFileReads({
     profilePath: profile,
     async workspaceRoot() {
       return workspace;
     },
     protectedRoots: () => [profile],
+    async scratchRoot(request) {
+      const allocated = scratch.existingDirectory(request.sessionId, workspace);
+      return (
+        allocated && {
+          root: allocated.canonical,
+          expectedRootIdentity: { dev: allocated.device, ino: allocated.inode },
+          revision: 'owned-work',
+        }
+      );
+    },
     async readWorkspace(path, _context, active) {
       const value = await files.readBytes(files.relativePath(path), {
         maxBytes: imageInputBytes,
@@ -565,6 +577,51 @@ test('image paths reuse native/protected roots, exact input binding and dispatch
       'artifact_content_mismatch',
     );
     expect(published).toHaveLength(8);
+    const preview = '$KITE_SCRATCH_DIR/frame.png';
+    expect((await adapter.describeRequest(request(preview)))?.hardAllowed).toBe(false);
+    const directory = scratch.directory('s', workspace, root).root.canonical;
+    const frame = join(directory, 'frame.png');
+    writeFileSync(frame, bytes);
+    directoryLink(profile, join(directory, 'link'));
+    linkSync(outside, join(directory, 'hard.png'));
+    for (const path of [
+      '$KITE_SCRATCH_DIR/../external/outside.png',
+      '$KITE_SCRATCH_DIR//outside.png',
+      '$KITE_SCRATCH_DIR/..\\outside.png',
+      '$KITE_SCRATCH_DIR/link/original.png',
+      '$KITE_SCRATCH_DIR/hard.png',
+    ]) {
+      expect((await adapter.describeRequest(request(path)))?.hardAllowed).toBe(false);
+    }
+    expect(
+      (await adapter.describeRequest({ ...request(preview), sessionId: 'other' }))?.hardAllowed,
+    ).toBe(false);
+    expect((await adapter.describeRequest(request(preview), true))?.hardAllowed).toBe(false);
+    const scratchCapability = await adapter.describeRequest(request(preview));
+    expect(scratchCapability?.hardAllowed).toBe(true);
+    const scratchContext = {
+      ...bound,
+      dispatchAuthorization: {
+        revision: 'dispatch',
+        snapshot: {
+          namespace: 'builtin.permissions',
+          version: '1',
+          data: { capability: scratchCapability as unknown as Json },
+        },
+      },
+    } as ToolContext;
+    expect((await adapter.tool.execute({ path: preview }, context)).content).toBe(
+      'file_dispatch_scope_unavailable',
+    );
+    expect(
+      (await adapter.tool.execute({ paths: [preview, outside] }, scratchContext)).content,
+    ).toBe('file_dispatch_scope_changed');
+    renameSync(frame, join(directory, 'original.png'));
+    writeFileSync(frame, bytes);
+    expect((await adapter.tool.execute({ path: preview }, scratchContext)).content).toBe(
+      'file_dispatch_scope_changed',
+    );
+    expect(published).toHaveLength(8);
     const failure = new AgentError('artifact_content_mismatch');
     const unknown = new AgentError('file_close_unknown');
     await expect(
@@ -584,6 +641,7 @@ test('image paths reuse native/protected roots, exact input binding and dispatch
     ).rejects.toBe(failure);
   } finally {
     await files.close();
+    await scratch.dispose();
     removeTemporaryDirectory(root);
   }
 });

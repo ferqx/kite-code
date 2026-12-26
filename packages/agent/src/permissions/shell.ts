@@ -14,6 +14,7 @@ import { createBackendFactory } from '../execution-runtime/backends';
 import { detectCapabilities } from '../execution-runtime/capabilities';
 import { captureRecoveryInputs } from '../execution-runtime/grants';
 import { processNetwork } from '../execution-runtime/network-scope';
+import { readSeatbeltEvents } from '../execution-runtime/seatbelt-events';
 import type { AuthorizationRequest, Extension } from '../extensions';
 import { JobStartError } from '../extensions';
 import {
@@ -487,6 +488,7 @@ export async function createShellConfiguration(input: {
                           : 'internet',
                   }
                 : undefined,
+              !windows && value.workdir === '$KITE_SCRATCH_DIR',
             )
           : undefined;
       if (risk) risk.shell = powerShell ? 'powershell' : windows ? 'git-bash' : 'sh';
@@ -498,7 +500,7 @@ export async function createShellConfiguration(input: {
         !!scratch &&
         !windows &&
         !read &&
-        isolatedProject(value) &&
+        isolatedProject(value, directory.path === cwd) &&
         !usesDesktop(value.command) &&
         !jobOptions.trustedWorkerLaunch(value.command) &&
         !(
@@ -1077,7 +1079,6 @@ export async function createShellConfiguration(input: {
               !worker &&
               !direct &&
               !verifiedRead &&
-              !scratchOnly &&
               !publication &&
               !fixedDelivery &&
               !broker &&
@@ -1088,8 +1089,9 @@ export async function createShellConfiguration(input: {
               !parsed.cancellation
                 ? captureRecoveryInputs(
                     directory.path,
-                    cwd,
+                    scratchOnly ? directory.path : cwd,
                     classified.plainCommands ?? classified.groupedCommands,
+                    scratchOnly ? (classified.hazards ?? []) : undefined,
                   )
                 : undefined;
             dispatched = true;
@@ -1102,6 +1104,7 @@ export async function createShellConfiguration(input: {
                   kind: verifiedRead?.officeCliDigest ? 'office' : 'shell',
                   command: fixedDelivery ?? launch?.command ?? search ?? command,
                   backend: selectedJob,
+                  projectValidation: !!verifyRecoveryInputs && testView === true,
                   scope,
                 },
               });
@@ -1109,9 +1112,11 @@ export async function createShellConfiguration(input: {
                 runtime.offerRecovery(handle, {
                   cwd: directory.path,
                   nativeAvailable: !roots?.length,
+                  readDenials: readSeatbeltEvents,
                   projectCopy: !!testView,
+                  scratchOnly,
                   risk,
-                  verify: () => verifyRecoveryInputs(handle),
+                  verify: (grant) => verifyRecoveryInputs(handle, grant),
                   async prepare(grant) {
                     const current = await executionDirectory(parsed.workdir, context.sessionId);
                     if (
@@ -1125,13 +1130,14 @@ export async function createShellConfiguration(input: {
                       jobSignal: context.signal,
                       omitDesktop: true,
                       worktreeRoots: roots,
+                      scratchOnly,
                       testView: grant.kind !== 'native' && !!testView,
                       publicNetworkOnly: grant.network === 'public_https',
                     });
                     return async () => {
                       context.signal.throwIfAborted();
                       try {
-                        verifyRecoveryInputs(handle);
+                        verifyRecoveryInputs(handle, grant);
                       } catch (cause) {
                         throw new JobStartError(undefined, 'shell_review_target_changed', {
                           cause,

@@ -1,3 +1,5 @@
+import { hostToolLocations } from '@kite-ai/agent/platform-runtime';
+
 const systemKeys = new Set([
   'home',
   'lang',
@@ -32,6 +34,15 @@ const systemKeys = new Set([
   'appdata',
   'systemdrive',
   'psmodulepath',
+  'java_home',
+  'android_home',
+  'android_sdk_root',
+  'gopath',
+  'goroot',
+  'rustup_home',
+  'cargo_home',
+  'virtual_env',
+  'conda_prefix',
   'processor_architecture',
   'number_of_processors',
 ]);
@@ -40,8 +51,11 @@ const systemKeys = new Set([
 // Preserve each selected value verbatim. The normal Shell validator still
 // checks the resulting environment before binding an execution identity.
 export function minimalWindowsEnvironment(env: Record<string, string>) {
+  const locations = hostToolLocations(env);
   return Object.fromEntries(
-    Object.entries(env).filter(([key]) => systemKeys.has(key.toLowerCase())),
+    Object.entries(env).filter(
+      ([key]) => systemKeys.has(key.toLowerCase()) || Object.hasOwn(locations, key),
+    ),
   );
 }
 export function boundWindowsEnvironment(env: Record<string, string>) {

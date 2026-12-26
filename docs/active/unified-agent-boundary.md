@@ -34,6 +34,8 @@ Native 的只读执行观察沿原 bounded View／snapshotCursor 独立发布，
 
 本地图片读取由[Files owner](../../packages/agent/src/tools/files/README.md#图片读取)的 `files.view_images@1` 承担：原权限／路径／附件选择先约束全字节读取，固定严格解码程序只收字节，不收用户路径或 Provider 状态；固定子程序和启动环境隔离目录 preload 与别名配置。Windows 原 Job owner 提供512MiB和单进程限制，取消后核原 wait／tree；退出无法确认时结算 unknown、保 owner／图片名额并拒绝后续读取，不无限等待缺失证明。监督进程隔离崩溃与资源，不把它称为文件／网络 OS 沙箱。Service 保护实际处理资产及 native 依赖根；其他平台资格独立核实。
 
+受管 Shell 的预览图经 `view_images` 的 `$KITE_SCRATCH_DIR/` 相对路径读取。Service 按原任务、会话及当前工作区身份提供已分配目录，Core 核原权限、完整批次及文件身份。历史视觉结果仍使用原 Artifact，不从已回收的目录恢复。见[受管目录](../../packages/agent/src/jobs/README.md#跨调用临时目录)和[图片读取](../../packages/agent/src/tools/files/README.md#图片读取)。
+
 图片结果保存原 Execution 的不可变 Artifact，沿既有 `modelImages` 与两协议交接，当前运行、历史、Fork和冷读保原出处；单次批次只对该准确版本接纳最多10张／每张8MiB／整批16MiB，其他工具仍为4张；批次先约束完整有序路径及输入原件revision，串行读取并在全部解码成功后才交付视觉结果，已归档本地图及其授权复看按 32 MiB 原 PNG 单帧预算交付，不再以会话总量拒绝；分段不伪造原工具调用或重复其效果。当前权限、未知投递、供应商明确拒绝与可恢复证据见[完整正文 owner](../../packages/agent/src/model-body/README.md#工具视觉结果)。不修改其他图片入口。Native 的计数、缩略图和折叠从准确原成功回执派生，窗口预览缓存不承担历史保存或授权。上传原件与实际视觉结果均沿原 Blob／引用／显式无引用 GC，不新增会过期的历史图片缓存；原协议和既有工具版本保持。
 
 **Kite 主对话请求的缓存约束**。在主对话请求组装中，前缀缓存命中是第一优先级。所有客户端、Service、Core 和模型适配器都必须保持同一会话、同一历史分支已发送的请求前缀。任何功能新增、配置变更、重构或性能优化都不得破坏以下规则。
@@ -597,6 +599,8 @@ Native 原 Composer 的当前会话模式选择沿既有 permission observation�
 TUI 权限保存的原结果与显示归属分别持有：当前 Store 的 mode/grants 按原 Session、trust 按实际 Workspace，全范围未决项阻止新写；关闭、切会话或重开只撤销旧读取的展示资格，迟到结果仍归原意图。原查询以 map 已核事实为基线，同 ID 最新请求持有结果更新资格，网络未知不降级已核终态。此 map 仅当前 controller 生命周期，不成为权限 authority 或跨进程 journal；原完整观察/CAS和公共权限接口保持，当前实现与验证范围见 [TUI owner](../../packages/ui/src/tui/README.md)。
 
 TUI 用户模型/effort 设置按准确 Store+user scope 保存和查询原意图，来源 Session 与本次展示归属分开，跨会话和 Workspace 保留原 ID 查询；未核实的用户模型写阻止竞争新写。modelRead/generation/原 panel 与原 ID 共同核展示，map 的最新同 ID 请求核结果更新；已核终态不因失联降级，活动 Run 仍用原配置。Model/Permission 仅复用原结果选择，scope、公共完整 read-set/CAS 与安全 marker 分别保持；没有新增 authority、持久格式或 Service 判断，当前完整行为归 [TUI owner](../../packages/ui/src/tui/README.md)。
+
+项目 Skill 的冷恢复核对原模型实际收到的内容。Service 只重新捕获原决策已加载的项目正文，按同一来源核对目录说明、资源路径和正文。未加载项继续以封存目录为准。详见[恢复装配](../../apps/service/src/configuration/create-run-binding.ts)和[冷恢复回归](../../apps/service/test/isolated/run-resume.test.ts)。
 
 ## Skill Workflow 退役
 

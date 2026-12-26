@@ -118,6 +118,7 @@ export function createDefaultFileCheckpointConfiguration(options: {
   isolatedRoots: readonly string[];
   runtime(): AgentRuntime;
   readSkillFile?: Parameters<typeof withSkillFileReads>[0]['read'];
+  scratchRoot?: Parameters<typeof createImageFileReads>[0]['scratchRoot'];
   systemResource?: import('./system-skills').SystemSkills['resource'];
   /** Actual trusted loader selections, never Model, JSONC or a public query. Called only in scope. */
   runtimeAssets(): readonly string[];
@@ -997,7 +998,10 @@ export function createDefaultFileCheckpointConfiguration(options: {
   });
   const images = createImageFileReads({
     profilePath: options.profile.profilePath,
-    protectedRoots: externalProtectedRoots,
+    scratchRoot: options.scratchRoot,
+    // A managed path must arrive through the live owner, even if an absolute
+    // path or a link resolves into the private coordination directory.
+    protectedRoots: () => [options.profile.coordinationPath, ...externalProtectedRoots()],
     async workspaceRoot(request) {
       return (await resolveSessionExecutionRoot(options.runtime(), request)).root;
     },
