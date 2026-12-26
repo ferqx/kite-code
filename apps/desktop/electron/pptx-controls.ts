@@ -18,7 +18,6 @@ export function updateSlideSaveButton(
 ) {
   const cn = zh();
   caption.textContent = cn ? '保存' : 'Save';
-  button.disabled = !original && !name;
   button.title = original
     ? cn
       ? '保存到原文件'
@@ -26,8 +25,8 @@ export function updateSlideSaveButton(
     : name
       ? (cn ? '保存到副本 ' : 'Save to copy ') + name
       : cn
-        ? '未关联可写原件，请从保存菜单选择「另存为」。'
-        : 'No writable original is linked. Choose Save as from the save menu.';
+        ? '另存为副本…'
+        : 'Save as a copy…';
   button.setAttribute('aria-label', caption.textContent);
   button.setAttribute('aria-description', button.title);
 }
