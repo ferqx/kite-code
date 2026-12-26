@@ -402,6 +402,7 @@ export async function verifyWindowsPowerShell(shell: WindowsPowerShell): Promise
 export async function readPowerShellPathAssignments(
   shell: WindowsPowerShell,
   documents?: string,
+  signal?: AbortSignal,
 ): Promise<string[]> {
   if (!isDiscoveredWindowsPowerShell(shell)) return [];
   const inspection = String.raw`
@@ -426,7 +427,7 @@ foreach ($name in @('profile.ps1','Microsoft.PowerShell_profile.ps1')) {
  }
 }`;
   try {
-    const output = await runWindowsPowerShellInspection(shell, inspection, documents ?? '');
+    const output = await runWindowsPowerShellInspection(shell, inspection, documents ?? '', signal);
     return output.split(/\r?\n/).filter(Boolean);
   } catch (error) {
     if (error instanceof PowerShellInspectionCleanupError) throw error;

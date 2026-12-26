@@ -2,7 +2,7 @@ import { constants } from 'node:fs';
 import { open, readdir, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { staticShellStatements } from '@kite-ai/agent/permissions/shell';
-import { hostToolLocations } from '@kite-ai/agent/platform-runtime';
+import { hostToolLocations, isToolLocationKey } from '@kite-ai/agent/platform-runtime';
 
 // Treat startup files as private data. Never start a shell, follow source
 // statements, or evaluate words. Ignore unreadable or non-regular files.
@@ -84,12 +84,13 @@ export async function desktopToolPaths(
   home: string,
   shell: string,
   inherited: string,
+  environment: Readonly<Record<string, string>> = {},
 ): Promise<Record<string, string>> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 1500);
   try {
     return await Promise.race([
-      discover(home, shell, inherited, controller.signal),
+      discover(home, shell, inherited, controller.signal, environment),
       new Promise<Record<string, string>>((resolve) =>
         controller.signal.addEventListener('abort', () => resolve({}), { once: true }),
       ),
@@ -103,6 +104,7 @@ async function discover(
   shell: string,
   inherited: string,
   signal: AbortSignal,
+  environment: Readonly<Record<string, string>>,
 ): Promise<Record<string, string>> {
   const names =
     basename(shell) === 'zsh'
@@ -122,6 +124,16 @@ async function discover(
     ['HOME', home],
     ['PATH', inherited],
   ]);
+  const inheritedKeys = new Set(Object.keys(environment));
+  for (const [name, path] of Object.entries(environment)) {
+    if (
+      isToolLocationKey(name) &&
+      isAbsolute(path) &&
+      !path.startsWith('//') &&
+      !path.includes(':')
+    )
+      vars.set(name, path);
+  }
   for (const line of statements) {
     signal.throwIfAborted();
     const assignment =
@@ -134,7 +146,7 @@ async function discover(
         vars.set(key, value);
         continue;
       }
-      if (!isAbsolute(value) || value.includes(':')) continue;
+      if (!isToolLocationKey(key) || !isAbsolute(value) || value.includes(':')) continue;
       vars.set(key, value);
       if (key === 'NVM_DIR') {
         const bin = await defaultNode(value);
@@ -169,5 +181,6 @@ async function discover(
   for (const entry of inherited.split(':')) if (isAbsolute(entry)) dirs.add(entry);
   const PATH = [...dirs].join(':');
   if (!PATH || PATH.length > 16384) return {};
+  for (const key of inheritedKeys) vars.delete(key);
   return { ...hostToolLocations({ ...Object.fromEntries(vars), PATH }), PATH };
 }

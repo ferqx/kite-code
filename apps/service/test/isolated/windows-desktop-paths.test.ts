@@ -20,6 +20,7 @@ import { launchPairedService } from '../../src/paired';
 import { windowsAccountPaths } from '../../src/windows-account-paths';
 import {
   desktopAccountEnvironment,
+  optionalDiscovery,
   profileLocations,
   withWindowsProfile,
 } from '../../src/windows-desktop-paths';
@@ -199,4 +200,88 @@ test.skipIf(!windows)(
     }
   },
   120000,
+);
+
+test('later PATH declarations prepend, append or replace the previous search list', () => {
+  const env = {
+    ACME_SDK_ROOT: 'D:\\Acme Kit',
+    SECRET_ROOT: 'D:\\private',
+    NODE_HOME: 'D:\\node',
+    REMOTE_ROOT: '\\\\host\\share',
+  };
+  for (const ps of [false, true]) {
+    const lines = ps
+      ? [
+          '$env:Path = "C:\\old;$env:Path"',
+          '$env:Path = "$env:acme_sdk_root\\bin;$env:Path"',
+          '$env:Path += ";C:\\tail"',
+          '$env:Path = "$env:SECRET_ROOT\\bin;$env:Path"',
+          '$env:Path = "$env:NODE_HOME\\bin;$env:Path"',
+          '$env:Path = "$env:REMOTE_ROOT\\bin;$env:Path"',
+        ]
+      : [
+          'export PATH="/c/old:$PATH"',
+          'export PATH="$ACME_SDK_ROOT/bin:$PATH"',
+          'PATH+=":/c/tail"',
+          'PATH="$SECRET_ROOT/bin:$PATH"',
+          'PATH="$NODE_HOME/bin:$PATH"',
+          'PATH="$REMOTE_ROOT/bin:$PATH"',
+        ];
+    const paths = () =>
+      profileLocations(lines, 'C:/user', ps, env).additions.map((p) =>
+        win32.normalize(p).toLowerCase(),
+      );
+    expect(paths()).toEqual(['d:\\acme kit\\bin', 'c:\\old', 'c:\\tail']);
+    lines.push(ps ? '$env:Path = "C:\\only"' : 'PATH=/c/only');
+    expect(paths()).toEqual(['c:\\only']);
+  }
+});
+
+test('optional desktop discovery stops waiting and ignores a late completion', async () => {
+  const controller = new AbortController();
+  const slow = Promise.withResolvers<string>();
+  const result = optionalDiscovery(controller.signal, () => slow.promise, 'inherited');
+  controller.abort();
+  expect(await result).toBe('inherited');
+  slow.resolve('late');
+  expect(
+    await optionalDiscovery(
+      controller.signal,
+      async () => {
+        throw Error('unexpected read');
+      },
+      'base',
+    ),
+  ).toBe('base');
+});
+
+test.skipIf(!windows || process.env.KITE_TEST_STANDARD_USER !== '1')(
+  'default desktop Service restores Git and runs a profile tool from an inherited SDK',
+  async () => {
+    requireUnelevatedWindowsUser();
+    const home = temporaryDirectory('kite-desktop-start-');
+    const system = windowsSystemDirectory();
+    const kit = join(home, 'fixture SDK');
+    for (const dir of [join(home, 'workspace'), kit, join(kit, 'bin')]) privateDirectory(dir);
+    copyFileSync(join(system, 'hostname.exe'), join(kit, 'bin', 'kiteprobe.exe'));
+    createPrivateText(
+      join(home, '.bashrc'),
+      'export PATH="$ACME_SDK_ROOT/bin:$PATH"\necho sourced > "$HOME/sourced.txt"\n',
+    );
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter(
+        ([key]) => !['PATH', 'USERPROFILE', 'HOME', 'BASH_ENV', 'ENV'].includes(key.toUpperCase()),
+      ),
+    );
+    const child = Bun.spawnSync(
+      [process.execPath, join(import.meta.dir, '../fixtures/windows-desktop-startup.ts')],
+      {
+        env: { ...env, HOME: home, USERPROFILE: home, PATH: system, ACME_SDK_ROOT: kit },
+        timeout: 70000,
+      },
+    );
+    expect(child.exitCode, child.stderr.toString()).toBe(0);
+    expect(existsSync(join(home, 'sourced.txt'))).toBe(false);
+  },
+  80000,
 );

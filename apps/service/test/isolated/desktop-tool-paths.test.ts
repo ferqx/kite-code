@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   removeTemporaryDirectory,
@@ -81,6 +81,35 @@ mac(
         PATH: join(home, 'launchers') + ':/bin',
       });
       expect(await desktopToolPaths(home, '/opt/unknown', '/bin')).toEqual({});
+    } finally {
+      removeTemporaryDirectory(home);
+    }
+  },
+);
+
+mac(
+  'desktop discovery resolves inherited installation paths without exporting arbitrary variables',
+  async () => {
+    const home = temporaryDirectory('inherited-tools-');
+    try {
+      mkdirSync(join(home, 'kit/bin'), { recursive: true });
+      mkdirSync(join(home, 'other/bin'), { recursive: true });
+      writeFileSync(
+        join(home, '.zshrc'),
+        'export PATH="$ACME_SDK_ROOT/bin:$PATH"\nexport PATH="$API_SECRET_ROOT/bin:$PATH"\n',
+      );
+      const result = await desktopToolPaths(home, '/bin/zsh', '/usr/bin', {
+        ACME_SDK_ROOT: join(home, 'kit'),
+        API_SECRET_ROOT: join(home, 'other'),
+      });
+      expect(result.PATH).toBe(join(home, 'kit/bin') + ':/usr/bin');
+      expect(result.API_SECRET_ROOT).toBeUndefined();
+      symlinkSync('/bin/echo', join(home, 'kit/bin/kite-probe'));
+      const probe = Bun.spawnSync(['/bin/sh', '-c', 'kite-probe SDK_OK'], {
+        env: { PATH: result.PATH, HOME: home },
+      });
+      expect(probe.exitCode).toBe(0);
+      expect(probe.stdout.toString().trim()).toBe('SDK_OK');
     } finally {
       removeTemporaryDirectory(home);
     }

@@ -5,9 +5,9 @@ import {
   type ShellConfigurationOptions,
   staticShellStatements,
 } from '@kite-ai/agent/permissions/shell';
-import { hostToolLocations } from '@kite-ai/agent/platform-runtime';
-import { windowsAccountPaths } from './windows-account-paths';
-import { boundWindowsEnvironment } from './windows-shell-environment';
+import { isToolLocationKey } from '@kite-ai/agent/platform-runtime';
+import { fixedDrivePaths, windowsAccountPaths } from './windows-account-paths';
+import { boundWindowsEnvironment, windowsToolLocations } from './windows-shell-environment';
 
 type Env = Record<string, string>;
 const local = /^[a-z]:[\\/]/i;
@@ -25,14 +25,15 @@ function append(base: string, entries: string[]) {
   return result.join(';');
 }
 
-export function desktopAccountEnvironment(base: Env, account?: Env) {
-  if (!account) {
-    try {
-      account = windowsAccountPaths();
-    } catch {
-      return base;
-    }
+export function accountPaths() {
+  try {
+    return windowsAccountPaths();
+  } catch {
+    return {};
   }
+}
+
+export function desktopAccountEnvironment(base: Env, account = accountPaths()) {
   const env: Env = {};
   for (const [k, v] of Object.entries(base)) {
     const name = k.toUpperCase();
@@ -40,12 +41,14 @@ export function desktopAccountEnvironment(base: Env, account?: Env) {
   }
   const keys = new Set(Object.keys(env).map((k) => k.toUpperCase()));
   env.PATH = append(env.PATH ?? '', account.PATH?.split(';') ?? []);
-  for (const [k, v] of Object.entries(account)) if (k !== 'PATH' && !keys.has(k)) env[k] = v;
+  if (!env.PATHEXT && account.PATHEXT) env.PATHEXT = account.PATHEXT;
+  for (const [key, value] of Object.entries(windowsToolLocations(account, env.PATH)))
+    if (!keys.has(key)) env[key] = value;
   return env;
 }
 
 async function bashSettings(home: string) {
-  if (!local.test(home)) return [];
+  if (!local.test(home) || !fixedDrivePaths([home]).length) return [];
   const files: string[] = [];
   for (const name of ['.bash_profile', '.bash_login', '.profile', '.bashrc']) {
     if (files.length && name !== '.bashrc') continue;
@@ -59,9 +62,18 @@ async function bashSettings(home: string) {
 
 // Interpret only literal path words. PATH denotes the inherited search list,
 // which always remains first. No expansion of arbitrary process variables.
-export function profileLocations(lines: string[], home: string, ps: boolean) {
+export function profileLocations(
+  lines: string[],
+  home: string,
+  ps: boolean,
+  environment: Readonly<Env> = {},
+) {
   const vars: Env = { HOME: home, USERPROFILE: home, PATH: '' };
-  const additions: string[] = [];
+  const selectors: Env = {};
+  for (const [name, path] of Object.entries(environment)) {
+    if (isToolLocationKey(name) && local.test(path) && !path.includes(';'))
+      vars[name.toUpperCase()] = path;
+  }
   for (const line of lines) {
     const match = ps
       ? /^\$env:(\w+)\s*(\+?=)\s*(.+)$/i.exec(line)
@@ -69,62 +81,130 @@ export function profileLocations(lines: string[], home: string, ps: boolean) {
     if (!match) continue;
     const key = ps ? match[1]!.toUpperCase() : match[1]!;
     if (!/^(PATH|[A-Z_][A-Z0-9_]*_(HOME|ROOT|DIR|SDK|PREFIX|ENV))$/.test(key)) continue;
+    if (key !== 'PATH' && !isToolLocationKey(key)) continue;
     const raw = match[3]!.trim();
     const quoted = /^(["'])([^"'\x60]*)\1$/.exec(raw);
     if (!quoted && (ps || /[\s"'\x60]/.test(raw))) continue;
     let value = quoted?.[2] ?? raw;
     if (quoted?.[1] !== "'") {
       const pattern = ps ? /\$env:(\w+)|\$\{env:(\w+)\}|\$(HOME)\b/gi : /\$\{(\w+)\}|\$(\w+)/g;
-      value = value.replace(
-        pattern,
-        (_, a, b, c) => vars[ps ? (a ?? b ?? c).toUpperCase() : (a ?? b)] ?? '$',
-      );
+      let remaining = 16384;
+      value = value.replace(pattern, (_, a, b, c) => {
+        const replacement = vars[ps ? (a ?? b ?? c).toUpperCase() : (a ?? b)];
+        if (replacement === undefined || replacement.length > remaining) return '$';
+        remaining -= replacement.length;
+        return replacement;
+      });
     }
     if (/[$\x60*?<>|]/.test(value)) continue;
-    if (!ps)
-      value = value
-        .replaceAll('\\', '/')
-        .replace(/(^|:)([A-Za-z]):(?=[\\/])/g, '$1/$2')
-        .split(':')
-        .map((p) => p.replace(/^~(?=\/)/, () => home).replace(/^\/([a-z])\//i, '$1:/'))
-        .join(';');
-    if (key === 'PATH') additions.push(...value.split(';').filter((p) => local.test(p)));
-    else if (match[2] === '=' && local.test(value) && !value.includes(';'))
-      vars[key] = win32.normalize(value);
+    if (match[2] === '+=') value = (vars[key] ?? '') + value;
+    if (value.length > 16384) continue;
+    if (key === 'PATH') {
+      vars.PATH = value;
+    } else {
+      const path = ps ? value : bashPath(value, home);
+      if (local.test(path) && !path.includes(';')) {
+        const normalized = win32.normalize(path);
+        selectors[key] = normalized;
+        vars[key] = normalized;
+      }
+    }
   }
-  const { HOME, USERPROFILE, PATH, ...selectors } = vars;
+  const path = vars.PATH ?? '';
+  const additions = (
+    ps
+      ? path.split(';')
+      : path
+          .replace(/(^|:)([A-Za-z]):(?=[\\/])/g, '$1/$2')
+          .split(':')
+          .map((p) => bashPath(p, home))
+  ).filter((p) => local.test(p));
   return { additions, selectors };
+}
+
+function bashPath(value: string, home: string) {
+  return value
+    .replaceAll('\\', '/')
+    .replace(/^~(?=\/)/, () => home)
+    .replace(/^\/([a-z])\//i, '$1:/');
+}
+
+// Bound optional filesystem reads, never abandon an owned interpreter.
+export async function optionalDiscovery<T>(
+  signal: AbortSignal,
+  read: () => Promise<T>,
+  fallback: T,
+) {
+  if (signal.aborted) return fallback;
+  let stop: () => void;
+  const timeout = new Promise<T>((resolve) => {
+    stop = () => resolve(fallback);
+    signal.addEventListener('abort', stop, { once: true });
+  });
+  try {
+    return await Promise.race([read(), timeout]);
+  } finally {
+    signal.removeEventListener('abort', stop!);
+  }
+}
+
+export async function desktopGitDirectory(path: string, signal: AbortSignal) {
+  return optionalDiscovery(
+    signal,
+    async () => {
+      for (const dir of fixedDrivePaths(append('', path.split(';')).split(';'))) {
+        if (signal.aborted || !dir) break;
+        if (
+          await stat(win32.join(dir, 'git.exe')).then(
+            (s) => s.isFile(),
+            () => false,
+          )
+        )
+          return dir;
+      }
+      return '';
+    },
+    '',
+  );
 }
 
 export async function withWindowsProfile(
   base: ShellConfigurationOptions | undefined,
   documents?: string,
+  signal = AbortSignal.timeout(2500),
+  account: Env = {},
 ) {
   const backend = base?.windows;
-  if (!backend || !base) return base;
+  if (!backend || !base || signal.aborted) return base;
   const env = base.env;
   const ps = backend.kind === 'powershell';
   const home = (ps ? env.USERPROFILE : (env.HOME ?? env.USERPROFILE)) ?? '';
   const lines = ps
-    ? await readPowerShellPathAssignments(backend.powerShell, documents)
-    : await bashSettings(home).catch(() => []);
-  if (!lines.length) return base;
-  const { additions, selectors } = profileLocations(lines, home, ps);
-  const dirs = append('', additions).split(';').filter(Boolean);
-  const existing = await Promise.all(
-    dirs.map((dir) =>
-      stat(dir).then(
-        (s) => s.isDirectory(),
-        () => false,
+    ? await readPowerShellPathAssignments(backend.powerShell, documents, signal)
+    : await optionalDiscovery(signal, () => bashSettings(home).catch(() => []), []);
+  if (!lines.length || signal.aborted) return base;
+  const { additions, selectors } = profileLocations(lines, home, ps, { ...account, ...env });
+  const dirs = fixedDrivePaths(append('', additions).split(';').filter(Boolean));
+  const existing = await optionalDiscovery(
+    signal,
+    () =>
+      Promise.all(
+        dirs.map((dir) =>
+          stat(dir).then(
+            (s) => s.isDirectory(),
+            () => false,
+          ),
+        ),
       ),
-    ),
+    [],
   );
+  if (signal.aborted) return base;
   const PATH = append(
     env.PATH ?? '',
     dirs.filter((_, i) => existing[i]),
   );
   const keys = new Set(Object.keys(env).map((k) => k.toUpperCase()));
-  const locations = hostToolLocations({ ...selectors, PATH });
+  const locations = windowsToolLocations({ ...account, ...selectors }, PATH);
   for (const key of Object.keys(locations)) if (keys.has(key.toUpperCase())) delete locations[key];
   return { ...base, env: boundWindowsEnvironment({ ...env, ...locations, PATH }) };
 }

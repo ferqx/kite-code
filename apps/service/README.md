@@ -14,7 +14,7 @@ Windows Electron 的[事件宿主](src/desktop-event-host.ts)在自己的线程�
 
 Windows 桌面 Service 启动时不创建备用 Runner。每条获准执行的 Shell 命令按需启动独立的 [Runner](../../packages/agent/src/jobs/windows-shell.ts)，由该命令负责回收。
 
-Windows 桌面配对 Service 保留启动环境，按当前进程令牌[读取账户环境](src/windows-account-paths.ts)，仅补充本机搜索路径、缺少的 PATHEXT 和匹配安装位置。选定解释器后在同一基础环境上[分别解析配置](src/windows-desktop-paths.ts)。Git Bash 读取首个可用的 .bash_profile、.bash_login 或 .profile 及 .bashrc。PowerShell 读取当前版本对应的用户通用及控制台配置。忽略文件缺失、解析失败和动态语句。
+Windows 桌面配对 Service 保留启动环境，按当前进程令牌[读取账户环境](src/windows-account-paths.ts)，仅补充本机搜索路径、缺少的 PATHEXT 和匹配安装位置。选定解释器后在同一基础环境上[分别解析配置](src/windows-desktop-paths.ts)。Git Bash 读取首个可用的 .bash_profile、.bash_login 或 .profile 及 .bashrc。PowerShell 读取当前版本对应的用户通用及控制台配置。可引用已有的本地安装位置，按配置顺序处理 PATH 的前置、追加和覆盖。Git 目录查找和配置发现共用 2.5 秒等待预算，跳过网络共享与非固定盘的工具目录探测。超时保留已有环境，PowerShell 检查进程仍须确认清理。忽略文件缺失、解析失败和动态语句。
 
 Windows 桌面 Service 直接定位已安装的 Git Bash。启动和关闭均无须准备或等待 Git 安装副本。重新选择解释器时沿用本代 Service 的 Office、文档工具及基础 PATH 位置，实际执行仍核验所需资产。旧记录中的 Git 安装树摘要仅保留为历史数据，恢复不会扫描本机 Git 目录重建或核对该摘要。恢复原步骤及派发前刷新沿用一致的历史字段，当前执行文件仍取自本次绑定。当前命令的授权和实际启动仍按[Shell 运行规则](../../packages/agent/src/jobs/README.md)执行。
 

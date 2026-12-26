@@ -74,6 +74,15 @@ export function isRuntimeEntrypoint(url: string): boolean {
   return !!process.argv[1] && pathToFileURL(process.argv[1]).href === url;
 }
 
+export function isToolLocationKey(key: string) {
+  return (
+    /^[a-z][a-z0-9_]*(?:_HOME|_ROOT|_PREFIX|_DIR|_SDK|_ENV|ROOT|PATH)$/i.test(key) &&
+    !/^(KITE_|CODEX_|ELECTRON_|NODE_|LD_|DYLD_|BASH_|XDG_|PYTHONPATH$|ZDOTDIR$)|token|secret|password|credential|private|key|auth|cookie|proxy/i.test(
+      key,
+    )
+  );
+}
+
 // Match an installation selector to the parent of an actual host search
 // directory. A name or an absolute value alone never adds filesystem rights.
 export function hostToolLocations(env: Readonly<Record<string, string | undefined>>) {
@@ -95,15 +104,7 @@ export function hostToolLocations(env: Readonly<Record<string, string | undefine
   }
   const locations: Record<string, string> = {};
   for (const [key, value] of Object.entries(env)) {
-    if (
-      !value ||
-      !isAbsolute(value) ||
-      !/^[a-z][a-z0-9_]*(?:_HOME|_ROOT|_PREFIX|_DIR|_SDK|_ENV|ROOT|PATH)$/i.test(key) ||
-      /^(KITE_|CODEX_|ELECTRON_|NODE_|LD_|DYLD_|BASH_|XDG_|PYTHONPATH$|ZDOTDIR$)|token|secret|password|credential|private|key|auth|cookie|proxy/i.test(
-        key,
-      )
-    )
-      continue;
+    if (!value || !isAbsolute(value) || !isToolLocationKey(key)) continue;
     try {
       const canonical = realpathSync.native(value);
       if (roots.has(canonical)) locations[key] = value;

@@ -88,7 +88,12 @@ import {
 } from './trace-runtime';
 import { createTrajectorySource } from './trajectory';
 import { userConfigurationPath } from './user-configuration-path';
-import { desktopAccountEnvironment, withWindowsProfile } from './windows-desktop-paths';
+import {
+  accountPaths,
+  desktopAccountEnvironment,
+  desktopGitDirectory,
+  withWindowsProfile,
+} from './windows-desktop-paths';
 import {
   borrowWindowsPairedArtifact,
   retainWindowsPairedArtifact,
@@ -293,6 +298,8 @@ export async function assembleProcessService(
             options.registryRuntime?.applicationLauncher ?? packagedRegistryLauncher(),
         },
       );
+    const deadline = windowsDesktop ? AbortSignal.timeout(2500) : undefined;
+    const account = windowsDesktop ? accountPaths() : undefined;
     shell = configure
       ? undefined
       : await measureServiceStartup('shell_runtime', () =>
@@ -306,15 +313,22 @@ export async function assembleProcessService(
             process.platform === 'darwin' &&
               !!process.versions.electron &&
               isDesktopPairedStartup(startup),
-            !!windowsDesktop,
+            account,
+            deadline,
           ),
         );
     if (windowsDesktop) {
       const baseline = shell;
-      shell = await withWindowsProfile(baseline);
-      desktopShell = createDesktopShellEnvironments(async (backend) =>
-        withWindowsProfile(await packagedShellAssets(selected, backend, false, true, baseline)),
-      );
+      shell = await withWindowsProfile(baseline, undefined, deadline, account);
+      desktopShell = createDesktopShellEnvironments(async (backend) => {
+        const signal = AbortSignal.timeout(2500);
+        return withWindowsProfile(
+          await packagedShellAssets(selected, backend, false, account, signal, baseline),
+          undefined,
+          signal,
+          account,
+        );
+      });
     }
     configuration = await measureServiceStartup('configuration', async () => {
       const configured = configure
@@ -859,7 +873,8 @@ async function packagedShellAssets(
   profile: ProfileSelection,
   preference: DesktopShellPreference,
   macosGui = false,
-  windowsDesktop = false,
+  account?: Record<string, string>,
+  deadline?: AbortSignal,
   initial?: ShellConfigurationOptions,
 ): Promise<ShellConfigurationOptions | undefined> {
   if (!['darwin', 'win32'].includes(process.platform)) return;
@@ -882,8 +897,9 @@ async function packagedShellAssets(
         typeof entry[1] === 'string' && !ownedKeys.has(entry[0].toUpperCase()),
     ),
   );
+  const windowsDesktop = !!account;
   const inherited = windowsDesktop
-    ? (initial?.env ?? desktopAccountEnvironment(parentEnv))
+    ? (initial?.env ?? desktopAccountEnvironment(parentEnv, account))
     : parentEnv;
   let supervisorPath: string;
   let windows: Awaited<ReturnType<typeof windowsShellAssets>> | undefined;
@@ -892,7 +908,7 @@ async function packagedShellAssets(
       windows = await windowsShellAssets(
         join(profile.profilePath, 'windows-sandbox'),
         preference,
-        windowsDesktop ? inherited.PATH : undefined,
+        deadline ? await desktopGitDirectory(inherited.PATH ?? '', deadline) : undefined,
       );
     supervisorPath = windows?.runner ?? shellSupervisorAsset();
   } catch (error) {
@@ -937,6 +953,7 @@ async function packagedShellAssets(
         homedir(),
         userInfo().shell ?? '',
         inherited.PATH ?? '',
+        inherited,
       );
       for (const [key, value] of Object.entries(discovered))
         if (key === 'PATH' || !Object.hasOwn(inherited, key)) inherited[key] = value;

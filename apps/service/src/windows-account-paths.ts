@@ -1,7 +1,7 @@
 import { win32 } from 'node:path';
 import { windowsSystemDirectory } from '@kite-ai/agent/jobs/shell';
 import { dlopen, type Pointer, ptr, toArrayBuffer } from '@kite-ai/agent/native-ffi';
-import { hostToolLocations } from '@kite-ai/agent/platform-runtime';
+import { isToolLocationKey } from '@kite-ai/agent/platform-runtime';
 
 // Ask Windows for the logged-in token's current environment independently of
 // Explorer's older process block. Never install it as the Service environment.
@@ -46,18 +46,15 @@ export function windowsAccountPaths(): Record<string, string> {
             const split = line.indexOf('=');
             if (split <= 0) continue;
             const key = line.slice(0, split).toUpperCase();
+            const value = line.slice(split + 1);
             if (
               key === 'PATH' ||
               key === 'PATHEXT' ||
-              /(_HOME|_ROOT|_PREFIX|_DIR|_SDK|_ENV|ROOT|PATH)$/.test(key)
+              (isToolLocationKey(key) && /^[a-z]:[\\/]/i.test(value) && !value.includes(';'))
             )
-              env[key] = line.slice(split + 1);
+              env[key] = value;
           }
-          return {
-            ...hostToolLocations(env),
-            ...(env.PATH ? { PATH: env.PATH } : {}),
-            ...(env.PATHEXT ? { PATHEXT: env.PATHEXT } : {}),
-          };
+          return env;
         } finally {
           user.symbols.DestroyEnvironmentBlock(data[0]);
         }
@@ -67,6 +64,26 @@ export function windowsAccountPaths(): Record<string, string> {
     } finally {
       kernel.symbols.CloseHandle(token[0]!);
     }
+  } finally {
+    kernel.close();
+  }
+}
+
+// Reject mapped and disconnected drives before issuing any filesystem probes.
+export function fixedDrivePaths(entries: string[]) {
+  if (process.platform !== 'win32' || !entries.length) return entries;
+  const kernel = dlopen('kernel32.dll', { GetDriveTypeW: { args: ['ptr'], returns: 'u32' } });
+  try {
+    const drives = new Map<string, boolean>();
+    return entries.filter((entry) => {
+      if (!/^[a-z]:[\\/]/i.test(entry)) return false;
+      const root = win32.parse(entry).root.toUpperCase().replace('/', '\\');
+      if (!drives.has(root)) {
+        const wide = Buffer.from(root + '\0', 'utf16le');
+        drives.set(root, kernel.symbols.GetDriveTypeW(ptr(wide)) === 3);
+      }
+      return drives.get(root);
+    });
   } finally {
     kernel.close();
   }
