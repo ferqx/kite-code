@@ -461,7 +461,7 @@ test.skipIf(process.platform !== 'win32')(
           `
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { prepareOutputDirectory } from '@kite-ai/agent';
 import { createWindowsShellJob, ShellScratch, stageWindowsGitBash, windowsShellAssets } from '@kite-ai/agent/jobs/shell';
@@ -470,7 +470,8 @@ const cwd = join(root, 'project'), controlBase = join(root, 'control'), stateRoo
 mkdirSync(cwd);
 mkdirSync(controlBase);
 const assets = await windowsShellAssets(stateRoot, 'git-bash');
-const runtime = await stageWindowsGitBash(stateRoot, assets.windows.confinedBashCompatibility);
+assert.equal(assets.windows.kind, 'native-git-bash');
+const runtime = await stageWindowsGitBash(stateRoot, join(dirname(assets.runner), 'ktipc.dll'), assets.shell);
 const scratch = new ShellScratch();
 const scratchPath = scratch.directory('fixture', cwd, controlBase).root.canonical;
 const results = [];

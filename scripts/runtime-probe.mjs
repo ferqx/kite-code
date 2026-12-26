@@ -256,9 +256,12 @@ async function verifyShell() {
   );
   const bash = await shell.windowsShellAssets(stateRoot, 'auto');
   if (bash.windows.kind === 'native-git-bash') {
+    // Exercise the packaged restricted backend independently of the installed
+    // user Shell. The runner manifest checked above owns the compatibility DLL.
     const runtime = await shell.stageWindowsGitBash(
       stateRoot,
-      bash.windows.confinedBashCompatibility,
+      join(dirname(bash.runner), 'ktipc.dll'),
+      bash.shell,
     );
     await exerciseShell(
       shell,
