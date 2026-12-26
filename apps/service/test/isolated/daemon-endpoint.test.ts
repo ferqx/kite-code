@@ -264,7 +264,7 @@ test('POSIX record leaf imports under pure Node without loading native FFI', asy
     const built = await Bun.build({
       entrypoints: [join(import.meta.dir, '../../src/daemon/posix-record.ts')],
       target: 'node',
-      packages: 'external',
+      external: ['bun:ffi'],
       naming: '[name].mjs',
       outdir,
     });
@@ -278,7 +278,7 @@ test('POSIX record leaf imports under pure Node without loading native FFI', asy
       new Response(child.stdout).text(),
       new Response(child.stderr).text(),
     ]);
-    expect(code).toBe(0);
+    expect(code, stderr).toBe(0);
     expect(stdout).toBe('');
     expect(stderr).toBe('');
   } finally {

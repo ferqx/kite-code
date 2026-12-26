@@ -4,6 +4,7 @@ import { forkReplySource } from '../../src/message-fork';
 import type { NativeRequest, NativeResult } from '../../src/native-bridge';
 import { nativeHasUnsettledWork } from '../../src/native-execution-observation';
 import { previousSessionEffort } from '../../src/native-model-preference-bridge';
+import { nativeReadDeadline } from '../../src/native-read-deadline';
 import { isWorkspaceDisplayName } from '../../src/native-workspace-name-policy';
 import type { NativeInstalledPlugin } from '../../src/plugin-bridge';
 import type { NativeCaller } from './core';
@@ -925,6 +926,9 @@ export async function invokeSettings(
         !this.observationUnavailable;
       if (!canPresent) await this.drainRefresh(true);
       await branchPreparation;
+      // While Git is reading, a same-session observation may temporarily withdraw
+      // the snapshot. Join that read before checking the original selection.
+      if (!this.controller.snapshot) await nativeReadDeadline(this.drainRefresh(), 2500);
       this.assertGeneration(generation);
       if (this.selected !== request.sessionId || view !== this.selection)
         throw new ClientError('native_selection_changed');

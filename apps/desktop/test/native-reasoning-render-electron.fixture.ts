@@ -706,7 +706,7 @@ try {
   await paragraph.scrollIntoViewIfNeeded();
   const textBounds = await paragraph.evaluate((element) => {
     const range = document.createRange();
-    const text = element.firstChild!;
+    const text = document.createTreeWalker(element, NodeFilter.SHOW_TEXT).nextNode()!;
     const start = text.textContent!.indexOf('核对原记录。');
     range.setStart(text, start);
     range.setEnd(text, start + '核对原记录。'.length);
@@ -716,7 +716,8 @@ try {
   await page.mouse.move(textBounds.left + 2, y);
   assert.equal(await arrow.evaluate((element) => getComputedStyle(element).opacity), '1');
   await page.mouse.down();
-  await page.mouse.move(textBounds.right + 1, y, { steps: 8 });
+  // Reach beyond the glyph's advance, including the full-width punctuation.
+  await page.mouse.move(textBounds.right + textBounds.height / 2, y, { steps: 8 });
   await page.mouse.up();
   assert.equal(await page.evaluate(() => getSelection()?.toString()), '核对原记录。');
   assert.equal(await thought.getAttribute('aria-expanded'), 'true');

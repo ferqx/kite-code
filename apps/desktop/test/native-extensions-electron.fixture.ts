@@ -126,7 +126,7 @@ async function settle(page: import('playwright').Page, previous: string[]) {
     if (record) commandId = record.request.commandId;
     if (
       commandId &&
-      (await panel.getByText(`原命令 ${commandId}：succeeded`, { exact: true }).count())
+      (await panel.getByText(`原命令${commandId}：succeeded`, { exact: true }).count())
     ) {
       stage('original_extension_terminal', { commandId });
       await panel.getByRole('button', { name: '新动作', exact: true }).click();
@@ -263,7 +263,7 @@ try {
     await record.getByRole('button', { name: '查询原命令', exact: true }).click();
     await panel
       .getByRole('status')
-      .getByText(`原命令 ${commandId}：succeeded`, { exact: true })
+      .getByText(`原命令${commandId}：succeeded`, { exact: true })
       .waitFor();
   }
   const coldQuery = panel

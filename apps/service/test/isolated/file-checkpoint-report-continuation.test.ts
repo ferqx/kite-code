@@ -102,15 +102,17 @@ test.each([
   writeFileSync(
     configuration.path,
     JSON.stringify({
-      modelId: 'fixed',
-      models: [
-        { id: 'fixed', provider: 'compatible', model: 'fixed', baseURL: `${provider.url.href}v1` },
-      ],
-      tools: [
-        { id: 'task.spawn', definitionVersion: '1' },
-        { id: 'files.read', definitionVersion: '5' },
-        { id: 'files.write', definitionVersion: '3' },
-      ],
+      agent: {
+        model: 'local:fixed',
+        tools: { mode: 'selected', include: ['task.spawn', 'files.read', 'files.write'] },
+      },
+      providers: {
+        local: {
+          type: 'openai-compatible',
+          baseURL: `${provider.url.href}v1`,
+          models: { fixed: {} },
+        },
+      },
     }),
   );
   const launch = (id: string) =>

@@ -9,6 +9,7 @@ import {
   nativeApprovalSubmission,
 } from '../native-approval-presentation';
 import { isOrdinaryNativeApproval } from '../native-approval-priority';
+import type { NativeBrowserRestoreScope } from '../native-browser-bridge';
 import { closeNativeBrowserTab } from '../native-browser-session';
 import { compressionInFlight } from '../native-compression-status';
 import { useNativeEnvironment } from '../native-environment';
@@ -40,6 +41,15 @@ import type { useDesktopState } from './use-desktop-state';
 import type { useFirstSubmission } from './use-first-submission';
 import { useSandboxGuard } from './use-sandbox-guard';
 import type { useSessionSelection } from './use-session-selection';
+
+// Keep the tab's ownership scope without retaining the whole desktop render.
+function closeScopedBrowserTab(
+  draft: string | undefined,
+  scope: NativeBrowserRestoreScope | undefined,
+  id: string,
+) {
+  return closeNativeBrowserTab(id, draft, scope);
+}
 
 export function useDesktopWorkspace(
   desktopState: ReturnType<typeof useDesktopState>,
@@ -642,9 +652,7 @@ export function useDesktopWorkspace(
     }
   }
   const browserHandlers = useMemo(
-    () => ({
-      close: (id: string) => closeNativeBrowserTab(id, browserDraft, browserRestoreScope),
-    }),
+    () => ({ close: closeScopedBrowserTab.bind(undefined, browserDraft, browserRestoreScope) }),
     [browserDraft, browserRestoreScope],
   );
   const draftViewReady =
@@ -938,9 +946,9 @@ export function useDesktopWorkspace(
     inputEnabled = selection?.canReadModelInput === true,
     inputGeneration = state?.generation ?? 0,
     inputView = selection?.viewSelection ?? 0;
+  const inputIntent = viewIntent.current;
   const modelInputPort = useMemo(() => {
     if (!bridge || !inputStore || !inputSession || !inputView) return undefined;
-    const nonce = viewIntent.current;
     return createNativeModelInputPort({
       bridge,
       generation: inputGeneration,
@@ -949,7 +957,7 @@ export function useDesktopWorkspace(
       enabled: inputEnabled,
       isCurrent: () =>
         generation.current === inputGeneration &&
-        viewIntent.current === nonce &&
+        viewIntent.current === inputIntent &&
         selected.current === inputSession,
     });
   }, [
@@ -962,6 +970,7 @@ export function useDesktopWorkspace(
     inputEnabled,
     inputGeneration,
     inputView,
+    inputIntent,
   ]);
   const readableHistoryWindow = historyObservation === 'recent' && !!historyState.window;
   const savedHistorySelection =

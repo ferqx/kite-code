@@ -59,7 +59,7 @@ for (const { dynamic, builtin } of [
     let rootResolutions = 0;
     let nestedResolutions = 0;
     let nextLevelModels = 0;
-    const task: Extension = builtin
+    let task: Extension = builtin
       ? createTaskExtension({
           roles: [{ id: 'worker', configurationId: 'worker', description: 'Owned worker' }],
         })
@@ -96,17 +96,20 @@ for (const { dynamic, builtin } of [
             id: `child-step-${results.length}`,
             name:
               results.length === 2
-                ? 'wait_agent_events'
+                ? 'wait_agent'
                 : results.length
                   ? 'fixture.work'
                   : 'fixture.try_nested',
-            arguments: results.length === 2 ? '{"wait_ms":0}' : '{}',
+            arguments: results.length === 2 ? '{"timeout_ms":0}' : '{}',
           };
           yield { ...finish, reason: 'tool_calls' };
-        } else yield finish;
+        } else {
+          yield { type: 'text_delta', text: 'Work complete.' };
+          yield finish;
+        }
       },
     };
-    const extra: Extension = {
+    let extra: Extension = {
       id: 'fixture',
       version: '1',
       apiMajor: 1,
@@ -190,6 +193,12 @@ for (const { dynamic, builtin } of [
                   input: { waitMs: 0 },
                 },
               });
+              // A runless Tool operation receives its Execution identity asynchronously.
+              const deadline = Date.now() + 3000;
+              while (!(await context.operations.get(ref))) {
+                if (Date.now() >= deadline) throw Error('forced_wait_not_admitted');
+                await Bun.sleep(5);
+              }
               const result = await context.operations.wait(ref, {
                 signal: context.signal,
                 timeoutMs: 3000,
@@ -206,6 +215,12 @@ for (const { dynamic, builtin } of [
         },
       ],
     };
+    // A runless operation must belong to the same extension as its definition.
+    if (builtin) {
+      const work = extra.tools!.find((tool) => tool.id === 'fixture.work')!;
+      extra = { ...extra, tools: extra.tools!.filter((tool) => tool !== work) };
+      task = { ...task, tools: [...task.tools!, work] };
+    }
     const parent = createFixedModel([
       ...(builtin
         ? [
@@ -213,8 +228,8 @@ for (const { dynamic, builtin } of [
               {
                 type: 'tool_call',
                 id: 'root-observe',
-                name: 'wait_agent_events',
-                arguments: '{"wait_ms":0}',
+                name: 'wait_agent',
+                arguments: '{"timeout_ms":0}',
               },
               { ...finish, reason: 'tool_calls' },
             ] as ModelEvent[],
@@ -224,7 +239,7 @@ for (const { dynamic, builtin } of [
         { type: 'tool_call', id: 'root-delegate', name: 'fixture.delegate', arguments: '{}' },
         { ...finish, reason: 'tool_calls' },
       ],
-      [finish],
+      [{ type: 'text_delta', text: 'Both collaborators finished.' }, finish],
     ]);
     const runtime = createRuntime({
       store,
@@ -309,10 +324,10 @@ for (const { dynamic, builtin } of [
       expect(new Set(worked)).toEqual(new Set(refs.map((ref) => ref.childSessionId!)));
       expect(childDirectories.length).toBe(builtin ? 8 : 6);
       for (const tools of childDirectories) expect(tools.includes('spawn_agent')).toBe(!builtin);
-      for (const tools of childDirectories) expect(tools).not.toContain('wait_agent_events');
+      for (const tools of childDirectories) expect(tools).not.toContain('wait_agent');
       expect(new Set(genericWaits)).toEqual(new Set(refs.map((ref) => ref.childSessionId!)));
       if (builtin) {
-        for (const tools of parentDirectories) expect(tools).toContain('wait_agent_events');
+        for (const tools of parentDirectories) expect(tools).toContain('wait_agent');
         expect(eventQueries).toContain('s');
         expect(forcedWaits).toHaveLength(2);
         for (const wait of forcedWaits) {

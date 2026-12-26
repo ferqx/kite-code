@@ -117,7 +117,7 @@ test('independent label station closes real generic UI/HTTP/controlled print/rec
         dependencies.set(dependency, owners);
       }
     };
-    for (const name of ['ai', 'agent', 'client', 'ui']) {
+    for (const name of ['trajectory', 'i18n', 'ai', 'agent', 'client', 'ui']) {
       const source = join(repository, `packages/${name}`);
       addDependencies(await build(source, join(modules, `@kite-ai/${name}`)), source);
     }

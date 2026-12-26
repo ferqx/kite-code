@@ -274,8 +274,8 @@ test('Native environment activity preserves a receipt-free detail row and exact 
     expect(host.querySelector('article')!.textContent).not.toContain(saved.content);
     item.execution.status = 'outcome_unknown';
     await render();
-    await until(() => host.querySelector('.tool-agent-operation')?.textContent === '失败');
-    expectOperation('失败');
+    await until(() => host.querySelector('.tool-agent-operation')?.textContent === '结果未知');
+    expectOperation('结果未知');
     expect(host.querySelector('article') === article).toBe(true);
     expect(host.querySelector('.tool-activity-summary') === disclosure).toBe(true);
     expect(readerCalls).toBe(readersBefore);
@@ -294,7 +294,7 @@ test('Native environment activity preserves a receipt-free detail row and exact 
         status,
       );
       await render();
-      expectOperation('失败');
+      expectOperation('结果未知');
       expect(host.querySelector('article')).toBe(article);
       expect(host.querySelector('.tool-activity-summary')).toBe(disclosure);
       expect(readerCalls).toBe(readersBefore);
@@ -306,7 +306,7 @@ test('Native environment activity preserves a receipt-free detail row and exact 
     items = [...items, later];
     await render();
     await until(() => environment.agentActivities.length === 8);
-    expectOperation('失败');
+    expectOperation('结果未知');
     expect(host.querySelector('article')).toBe(article);
     expect(host.querySelector('.tool-activity-summary')).toBe(disclosure);
     const guidanceRow = host.querySelectorAll('article')[1]!;
@@ -320,7 +320,7 @@ test('Native environment activity preserves a receipt-free detail row and exact 
       surface: 'environment',
     });
     await until(() => !!environment.child?.error);
-    expectOperation('失败');
+    expectOperation('结果未知');
     expect(host.querySelector('article')).toBe(article);
     expect(host.querySelector('.tool-activity-summary')).toBe(disclosure);
     expect(readerCalls).toBe(readersBefore);
@@ -337,13 +337,13 @@ test('Native environment activity preserves a receipt-free detail row and exact 
   }
 });
 
-test('only a confirmed terminal child maps to failure; shell unknown and restored history remain distinct', () => {
+test('unknown child and shell results stay distinct from restored and failed history', () => {
   const child = backgroundItem(1, true);
   const shell = backgroundShellItem(2);
   child.execution.status = 'outcome_unknown';
   shell.execution.status = 'outcome_unknown';
   expect(environmentDisplay([child, shell], 'store').rows).toMatchObject([
-    { kind: 'subagent', status: 'failed' },
+    { kind: 'subagent', status: 'unknown' },
     { kind: 'shell', status: 'unknown' },
   ]);
   expect(child.execution.status).toBe('outcome_unknown');

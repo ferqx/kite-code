@@ -33,16 +33,17 @@ test('current default Service resumes its original general child, approval and p
   writeFileSync(
     join(profile.profilePath, 'config.jsonc'),
     JSON.stringify({
-      modelId: 'fixed',
-      models: [
-        {
-          id: 'fixed',
-          provider: 'compatible',
-          model: 'fixed-controlled',
+      agent: {
+        model: 'local:fixed-controlled',
+        tools: { mode: 'selected', include: ['task.spawn', 'files.write'] },
+      },
+      providers: {
+        local: {
+          type: 'openai-compatible',
           baseURL: 'http://127.0.0.1:9/v1',
+          models: { 'fixed-controlled': {} },
         },
-      ],
-      tools: ['task.spawn', 'task.events', 'files.write'].map((id) => ({ id })),
+      },
     }),
   );
   let process_: ReturnType<typeof spawnFixture> | undefined;

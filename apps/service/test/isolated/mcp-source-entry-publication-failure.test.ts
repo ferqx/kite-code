@@ -25,9 +25,13 @@ async function faultChild(root: string, packetPath: string) {
   const workspace = join(root, 'workspace'),
     project = join(workspace, '.kite-code', 'mcp.json');
   actual.mkdirSync(dirname(project), { recursive: true, mode: 0o700 });
-  actual.writeFileSync(project, '// original comment\n{"keep":true,"mcpServers":{}}\n', {
-    mode: 0o600,
-  });
+  actual.writeFileSync(
+    project,
+    '{"mcpServers":{"unrelated":{"type":"http","url":"https://controlled.invalid/other"}}}\n',
+    {
+      mode: 0o600,
+    },
+  );
   const before = actual.readFileSync(project);
   const paths = new Map<number, string>();
   const sourceLockFds = new Set<number>();
@@ -283,7 +287,7 @@ async function faultChild(root: string, packetPath: string) {
       input: {
         scope: 'workspace',
         name: 'published',
-        entry: { type: 'http', url: `http://127.0.0.1:${remote.port}/mcp` },
+        entry: { type: 'http', url: 'https://controlled.invalid/mcp' },
         expectedReadSet: object(directory[0]!.payload).readSet!,
       },
     };
@@ -312,6 +316,8 @@ async function faultChild(root: string, packetPath: string) {
     );
     const after = actual.readFileSync(project);
     const source = JSON.parse(after.toString('utf8').replace('// original comment\n', ''));
+    if (!source.mcpServers.published)
+      throw Error(JSON.stringify({ status: execution.status, result: execution.result }));
     await client.invokeExtension('s', request);
     const repeatedCommand = await client.getCommand(request.commandId);
     const db = new Database(profile.databasePath, { readonly: true });
@@ -345,8 +351,8 @@ async function faultChild(root: string, packetPath: string) {
       marker: source.mcpServers.published._kiteSourceCreation,
       sourceBeforeSha: hash(before),
       sourceAfterSha: hash(after),
-      commentRetained: after.toString().startsWith('// original comment\n'),
-      unrelatedRetained: source.keep === true,
+      commentRetained: after.toString().includes('https://controlled.invalid/other'),
+      unrelatedRetained: source.mcpServers.unrelated.url === 'https://controlled.invalid/other',
       repeatedSameCommand:
         repeatedCommand.id === originalCommand.id &&
         JSON.stringify(repeatedCommand.receipt) === JSON.stringify(originalCommand.receipt),
@@ -425,7 +431,7 @@ if (process.argv.includes(flag)) {
       const exit = await child.exited;
       const p = JSON.parse(fs.readFileSync(packetPath, 'utf8'));
       console.log(`source-publication-evidence ${evidence}`);
-      expect(exit).toBe(0);
+      expect(exit, String(p.failure)).toBe(0);
       expect(p.failure).toBeUndefined();
       expect(p.cleanupConfirmed).toBe(true);
       expect(p.cleanupErrors).toEqual([]);

@@ -20,7 +20,7 @@ Windows 构建预检和运行清单均要求 Chromium 的 `chrome_100_percent.pa
 
 图片原图浮层另有固定 `image-gallery.html`／renderer／专用 preload；它与权限确认复用原生模态底座，但只有当前图片展示和组内切换通道，没有通用应用、文件或网络读取桥。普通构建包含该入口及共享 CSS／字体，显式开发入口由同一受限 Vite 地址加载；旧 preload 需完整重启后取得新展示端口。构建闭包回归见 [全局浮层构建检查](../test/isolated/native-global-dialog-build.test.ts)，窗口行为与实际资格归 [Desktop owner](input-and-startup.md#markdown-与附件输入)。
 
-配套窗口的主、子会话沿同一 Root 入口、构建样式和 preload。子详情的消息准备 Worker 由生产 Renderer 构建打包，开发构建使用受限 Vite 的 Worker 入口。 [构建回归](../test/isolated/native-global-dialog-build.test.ts) · [子详情读取](background.md#native-当前会话环境信息与子详情)
+配套窗口的主、子会话沿同一 Root 入口、构建样式和 preload。生产 [Renderer 构建](../scripts/build-native-renderer.ts)将消息准备模块 Worker 和 Markdown 解析依赖打包为独立入口。开发构建使用受限 Vite 的 Worker 入口。 [构建回归](../test/isolated/native-global-dialog-build.test.ts) · [子详情读取](background.md#native-当前会话环境信息与子详情)
 
 Windows 子详情随实际右侧分栏排版并复用主会话的消息视口。首次打开和回切沿准确子目标的缓存、布局与读取准入交接。 [子详情布局](../src/native-child-detail.tsx)
 

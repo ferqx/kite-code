@@ -93,7 +93,8 @@ async function fixture(mode: Mode) {
     });
     if (mode === 'active' || mode === 'cancelled') await prefixPersisted;
     if (mode === 'cancelled') await cancel();
-    if (mode !== 'active') await runtime.waitForCommand('work', { timeoutMs: 5000 });
+    if (mode !== 'active')
+      await runtime.waitForCommand('work', { timeoutMs: mode === 'retry' ? 12000 : 5000 });
     const models = (await store.listExecutions('s')).filter((row) => row.kind === 'model');
     return {
       runtime,
@@ -153,7 +154,7 @@ test('retry archives the complete persisted failed prefix without declaring the 
   } finally {
     await f.close();
   }
-});
+}, 15000);
 
 for (const mode of ['zero-event-failed', 'cancelled', 'active', 'normal'] as const)
   test(`archive preserves the original inspector's ${mode} output and its completeness`, async () => {

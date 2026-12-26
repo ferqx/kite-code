@@ -11,6 +11,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { createFixedModel, type ModelEvent } from '@kite-ai/ai';
 import {
   createPlanFiles,
   createPlanningValidation,
@@ -29,8 +30,31 @@ async function fixture() {
     {},
     createPlanFiles(selectProfile(profile).profilePath),
   );
+  const finish: ModelEvent = {
+    type: 'finish',
+    reason: 'stop',
+    usage: { inputTokens: 1, outputTokens: 1 },
+  };
+  const model = createFixedModel([
+    [
+      {
+        type: 'tool_call',
+        id: 'resume-plan',
+        name: 'write_plan',
+        arguments: JSON.stringify({
+          title: 'A',
+          body: 'Reused A',
+          steps: [{ id: 'one', title: 'One step' }],
+        }),
+      },
+      { ...finish, reason: 'tool_calls' },
+    ],
+    [{ type: 'text_delta', text: 'Original publication checked.' }, finish],
+  ]);
   const runtime = createRuntime({
     store,
+    model,
+    modelId: 'fixed',
     extensions: [planning.extension],
     permissions: {
       async authorize() {
@@ -72,6 +96,20 @@ async function fixture() {
   return {
     store,
     invoke,
+    async resumePublication() {
+      // A new action cannot pass the unresolved-effect fence. A new explicit
+      // Run can inspect the pending document through the original planning tool.
+      await runtime.submitCommand({
+        ...base,
+        commandId: 'resume-publication',
+        request: {
+          kind: 'run.start',
+          content: 'Verify and finish only the original pending Plan A.',
+        },
+      });
+      await runtime.waitForCommand('resume-publication', { timeoutMs: 5000 });
+      return (await store.listExecutions('s')).find((row) => row.callId === 'resume-plan')!;
+    },
     async write(planId: string, expectedVersion: number | null, body: string, commandId?: string) {
       return invoke(
         'planning.write',
@@ -314,7 +352,7 @@ for (const fault of ['document', 'committed', 'committed-drift'] as const)
       f.store.writeExtensionRecord = originalWrite;
       if (fault === 'committed-drift') writeFileSync(path, 'External newer A');
       const before = statSync(path);
-      const retried = await f.write('A', 2, 'Reused A');
+      const retried = await f.resumePublication();
       if (fault === 'committed-drift') {
         expect(retried).toMatchObject({
           status: 'failed',

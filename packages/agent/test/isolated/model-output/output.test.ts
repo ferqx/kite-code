@@ -20,6 +20,7 @@ import { canonicalJson, semanticDigest } from '../../../src/json';
 import { shouldCheckpointModel } from '../../../src/model-checkpoint';
 import { readModelOutput } from '../../../src/model-output';
 import { createRuntime } from '../../../src/runtime';
+import { AgentRuntime as RuntimeCore } from '../../../src/runtime/core';
 import { openSqliteStore } from '../../../src/sqlite';
 import type { Store } from '../../../src/storage/port';
 import { SqliteOperations } from '../../../src/storage/sqlite/operations';
@@ -419,6 +420,17 @@ test('remote failure retains exact incomplete prefix and reasoning but complete-
       executionId: page.items[0]!.executionId,
     });
     expect(snap.output?.complete).toBe(false);
+    if (!(f.runtime instanceof RuntimeCore)) throw Error('runtime_core_unavailable');
+    for (const changed of [
+      { originStoreId: 'other-store' },
+      { subjectId: 'other-subject' },
+      { identity: { ...snap.identity, sessionId: 'other-session' } },
+      { identity: { ...snap.identity, executionId: 'other-execution' } },
+    ]) {
+      await expect(f.runtime.readSealedModelOutput({ ...snap, ...changed })).rejects.toMatchObject({
+        code: 'model_output_scope_denied',
+      });
+    }
     expect(snap.content.length).toBeLessThan(prefix.length);
   } finally {
     await f.close();
@@ -858,4 +870,4 @@ test('truncated tool batch retries without persisting opaque continuation or dis
   } finally {
     await f.close();
   }
-});
+}, 12000);

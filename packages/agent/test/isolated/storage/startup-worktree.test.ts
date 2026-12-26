@@ -437,23 +437,25 @@ test.each([
     const schemas = supportedSchemas();
     const previous = schemas.find(({ migrations }) => migrations.at(-1)?.id === migrationId)!;
     const latest = schemas.at(-1)!;
-    const originalIndex = (JSON.parse(previous.schema) as { name: string; sql: string }[]).find(
-      ({ name }) => name === 'startup_worktree_active',
-    )!;
     {
       using database = new Database(f.databasePath);
-      database.exec('DROP INDEX startup_worktree_active');
-      database.exec(originalIndex.sql);
-      // Undo only the persistent schema objects introduced after the fixture version.
-      database.exec(`
-        DROP INDEX command_startup_foreign_keys;
-        DROP INDEX execution_startup_foreign_keys;
-        DROP TABLE session_project_instructions;
-        DROP TABLE pending_turn_context;
-        DROP INDEX blob_ref_model_output;
-        DROP TABLE turn_context_estimate;
-        DROP INDEX change_event_session_cursor;
-      `);
+      // Use the reviewed migration snapshots so later migrations cannot leave behind
+      // unrelated indexes or triggers in this historical startup fixture.
+      type SchemaObject = { name: string; type: string; sql: string };
+      const before = JSON.parse(previous.schema) as SchemaObject[];
+      const after = JSON.parse(latest.schema) as SchemaObject[];
+      for (const { type, name, sql } of after) {
+        if (before.some((entry) => entry.sql === sql)) continue;
+        if (type === 'table') {
+          // The startup fixture contains no model bodies or archived history.
+          expect(database.query(`SELECT count(*) AS n FROM "${name}"`).get()).toEqual({ n: 0 });
+        }
+        database.exec(`DROP ${type} IF EXISTS "${name}"`);
+      }
+      for (const { name, sql } of [...before].reverse()) {
+        const current = database.query('SELECT sql FROM sqlite_schema WHERE name=?').get(name);
+        if (!current) database.exec(sql);
+      }
       for (const { id } of latest.migrations.slice(previous.migrations.length)) {
         database.run('DELETE FROM schema_migration WHERE id=?', [id]);
       }

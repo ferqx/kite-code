@@ -54,11 +54,9 @@ async function fixture(beforeResourceClose?: () => Promise<void>, inputFiles = f
         },
       },
     });
-  writeFileSync(
-    join(profile.profilePath, 'config.jsonc'),
-    '// retained\n{"modelId":null,"unknown":true}',
-    { mode: 0o600 },
-  );
+  writeFileSync(join(profile.profilePath, 'config.jsonc'), '// retained\n{"agent":{}}', {
+    mode: 0o600,
+  });
   const host = createDefaultProcessConfiguration({
     userConfigurationPath: profile.profilePath + '/config.jsonc',
     profile,
@@ -443,7 +441,7 @@ test('an admitted configuration file mutation completes original receipt before 
         commandId: 'slow-file',
         expectedStoreId: f.metadata.storeId,
         ifMatch: observed.etag,
-        operations: [{ kind: 'set', path: ['modelId'], value: 'next' }],
+        operations: [{ kind: 'set', path: ['agent', 'tools'], value: { mode: 'none' } }],
       }),
     });
     await held.entered;
@@ -453,14 +451,14 @@ test('an admitted configuration file mutation completes original receipt before 
     expect((await f.request('/v1/workspaces')).status).toBe(503);
     expect((await f.lifecycle()).state).toBe('draining');
     expect(readFileSync(join(f.profile.profilePath, 'config.jsonc'), 'utf8')).toContain(
-      '"modelId":null',
+      '"agent":{}',
     );
     held.release();
     const written = await pending;
-    expect(written.status).toBe(200);
+    expect(written.status, await written.clone().text()).toBe(200);
     expect((await written.json()).state).toBe('applied');
     await f.service.closedPromise;
-    expect(readFileSync(join(f.profile.profilePath, 'config.jsonc'), 'utf8')).toContain('next');
+    expect(readFileSync(join(f.profile.profilePath, 'config.jsonc'), 'utf8')).toContain('none');
     expect(readFileSync(join(f.profile.profilePath, 'config.jsonc'), 'utf8')).toContain(
       '// retained',
     );

@@ -64,7 +64,8 @@ try {
   await page.getByRole('button', { name: '发送明确的新轮次' }).press('Enter');
   await fetch(`${control}/entered`);
   await fetch(`${control}/release`);
-  await page.getByText('轮次：completed', { exact: true }).waitFor();
+  // Use the same full-output window as the Model output fixture for the original Run.
+  await page.getByText('轮次：completed', { exact: true }).waitFor({ timeout: 30000 });
   phase('run_completed');
   assert.equal(await count(), 1);
   phase('fork_begin');

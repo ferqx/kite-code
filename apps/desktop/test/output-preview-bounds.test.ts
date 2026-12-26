@@ -47,12 +47,16 @@ test('pending preview retains latest bounds for the eventual native view', () =>
 test('native view navigates detached and waits for its installed content and original paint', () => {
   const nativeView = source.slice(source.indexOf('const view = new WebContentsView('));
   const navigation = nativeView.slice(nativeView.indexOf('await view.webContents.loadURL'));
+  assert.match(
+    navigation,
+    /contentReady = true;\s*sync\(\);\s*return \{\s*kind: 'outputs\.preview' as const,\s*status: 'ready' as const,\s*mediaType,/,
+  );
   const steps = [
     'await view.webContents.loadURL',
     'addNativeWindowView(input.window, view)',
     'await view.webContents.executeJavaScriptInIsolatedWorld',
     'contentReady = true;',
-    "return { kind: 'outputs.preview' as const, status: 'ready' as const, mediaType }",
+    "status: 'ready' as const",
   ].map((step) => navigation.indexOf(step));
   assert.ok(steps.every((position) => position >= 0));
   for (let i = 1; i < steps.length; i++) assert.ok(steps[i]! > steps[i - 1]!);

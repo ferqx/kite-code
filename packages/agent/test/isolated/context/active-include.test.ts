@@ -209,7 +209,21 @@ for (const mode of ['apply', 'cancel', 'approval'] as const)
           targetCommandId: 'include',
         });
       release.release();
-      await runtime.waitForCommand('active-work', { timeoutMs: 5000 });
+      if (mode === 'approval') {
+        // A dispatched batch owns the boundary until the approval resolves.
+        // Declining the pending effect lets the queued inclusion proceed.
+        expect((await store.getCommand('include'))!.status).toBe('accepted');
+        await runtime.answerInteraction({
+          expectedStoreId,
+          subjectId: 'owner',
+          presentationSessionId: 's',
+          commandId: 'deny-old',
+          interactionId: cardId!,
+          expectedRevision: '1',
+          answer: { kind: 'approval', decision: 'deny' },
+        });
+      }
+      await runtime.waitForCommand('active-work', { timeoutMs: 10_000 });
       const selected = await store.getSelectedContext({ expectedStoreId, sessionId: 's' });
       expect((await store.getRun(run.id))!.status).toBe('completed');
       expect(effects).toBe(1);
@@ -246,14 +260,14 @@ for (const mode of ['apply', 'cancel', 'approval'] as const)
               sessionId: 's',
               interactionId: cardId!,
             }))!.state,
-          ).toBe('cancelled');
+          ).toBe('answered');
           const cancelled = (await store.getView('s')).executions.find(
             (execution) => execution.callId === 'unattempted-call',
           )!;
-          expect(cancelled.status).toBe('cancelled');
+          expect(cancelled.status).toBe('failed');
           expect(cancelled.result).toMatchObject({
-            outcome: 'cancelled',
-            details: { adapterAttempted: false, code: 'superseded_by_user_input' },
+            outcome: 'failed',
+            details: { adapterAttempted: false, code: 'approval_denied' },
           });
         }
       } else {
@@ -266,4 +280,4 @@ for (const mode of ['apply', 'cancel', 'approval'] as const)
       await runtime.close();
       rmSync(root, { recursive: true, force: true });
     }
-  }, 10000);
+  }, 15_000);

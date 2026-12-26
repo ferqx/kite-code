@@ -21,6 +21,7 @@ import {
   createSummaryCompressor,
 } from '@kite-ai/service/configuration';
 import { startService } from '../../src';
+import { routeId } from '../../src/user-configuration';
 import { forkPublications } from '../../src/visualize/fork';
 import {
   parseInput,
@@ -110,11 +111,14 @@ test('one visualize tool, sealed materials, two compressions, independent roots 
   writeFileSync(
     path,
     JSON.stringify({
-      modelId: 'fixed',
-      tools: [],
-      models: [
-        { id: 'fixed', provider: 'compatible', model: 'fixed', baseURL: `${provider.url.href}v1` },
-      ],
+      agent: { model: 'local:fixed' },
+      providers: {
+        local: {
+          type: 'openai-compatible',
+          baseURL: `${provider.url.href}v1`,
+          models: { fixed: {} },
+        },
+      },
     }),
   );
   const host = createDefaultProcessConfiguration({
@@ -524,7 +528,7 @@ test('one visualize tool, sealed materials, two compressions, independent roots 
       expectedStoreId,
       commandId: 'edit-nav',
       kind: 'run.start',
-      modelId: 'fixed',
+      modelId: routeId('local', 'fixed'),
       content: '改为 284 像素',
       edit: {
         messageId: cut.id,

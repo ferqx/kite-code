@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { reasoningEfforts } from '@kite-ai/ai';
 import { canonicalJson } from '../../json';
+import type { Store } from '../port';
 import type { SessionView } from '../types';
 import { AgentError, type ContextSelection, type Json } from '../types';
 import { compressionAt } from './compression-operations';
@@ -148,6 +149,29 @@ export function readForkOrigin(db: SqliteOperations, session: Row) {
   )
     return { sourceSessionId: row.source_id, sourceUpperSeq: upper };
   return undefined;
+}
+
+type ForkDesktop = Parameters<Store['forkSession']>[0]['desktop'];
+export function validForkDesktop(value: unknown): value is ForkDesktop {
+  const desktop = value as ForkDesktop;
+  const model = desktop?.model;
+  if (
+    (desktop !== undefined &&
+      (!desktop ||
+        typeof desktop !== 'object' ||
+        Array.isArray(desktop) ||
+        Object.keys(desktop).some((key) => key !== 'model'))) ||
+    (model !== undefined &&
+      (!model ||
+        typeof model !== 'object' ||
+        Array.isArray(model) ||
+        Object.keys(model).some((key) => key !== 'modelId' && key !== 'reasoningEffort') ||
+        typeof model.modelId !== 'string' ||
+        !/^[A-Za-z0-9_.:/-]{1,128}$/.test(model.modelId) ||
+        (model.reasoningEffort !== undefined && !reasoningEfforts.includes(model.reasoningEffort))))
+  )
+    return false;
+  return true;
 }
 
 export function readForkModel(db: SqliteOperations, session: Row): SessionView['forkModel'] {

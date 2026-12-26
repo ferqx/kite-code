@@ -63,27 +63,14 @@ async function scenario(kind: string) {
   privateDirectory(profile.profilePath);
   const file = join(profile.profilePath, 'config.jsonc');
   const configuration: Record<string, unknown> = {
-    modelId: 'fixture',
-    models: [
-      {
-        id: 'fixture',
-        provider: 'compatible',
-        model: 'fixture',
+    agent: { model: 'local:fixture' },
+    providers: {
+      local: {
+        type: 'openai-compatible',
         baseURL: 'https://fixture.invalid/v1',
+        models: { fixture: {} },
       },
-    ],
-    ...(kind === 'legacy' ? { tools: [{ id: 'browser.open' }] } : {}),
-    ...(browserDisabled
-      ? {
-          tools: [
-            { id: 'browser.execute' },
-            { id: 'skills.load' },
-            { id: 'skills.resource' },
-            { id: 'skills.install' },
-            { id: 'skills.register.github' },
-          ],
-        }
-      : {}),
+    },
   };
   const save = () => writeFileSync(file, JSON.stringify(configuration));
   const builtinSkill = createBuiltinBrowserUseSkillSource();
@@ -99,6 +86,9 @@ async function scenario(kind: string) {
     profile,
     userConfigurationPath: file,
     ordinaryHostTools: true,
+    ...(kind === 'disabled'
+      ? { hostConfiguration: { configuration: { tools: [{ id: 'skills.load' }] } } }
+      : {}),
     credentialBackend: credentialModule.createTemporaryCredentialBackend(),
     child: [],
     desktopBrowser: { endpoint: 'http://127.0.0.1:9/kite-page', token: 'a'.repeat(72) },
@@ -345,23 +335,31 @@ async function scenario(kind: string) {
       expect(browserNames).toEqual(kind === 'available' ? ['browser_execute'] : []);
       expect(names).toContain('load_skill');
       expect(names).not.toContain('read_skill_resource');
-      expect(snapshot.browser.execution).toBe('isolated-browser-code-1');
-      expect(snapshot.modelHiddenToolIds).toEqual(
-        expect.arrayContaining([...browser.browserToolIds]),
-      );
-      expect(snapshot.modelHiddenToolIds?.includes('browser.execute')).toBe(kind !== 'available');
-      expect(snapshot.configuration.tools.some((tool) => tool.id === 'browser.snapshot')).toBe(
-        false,
-      );
-      expect(snapshot.actualCapabilities.tools).toEqual(
-        expect.arrayContaining([
-          { id: 'browser.snapshot', definitionVersion: '1', extensionId: 'builtin.browser' },
-        ]),
-      );
-      expect(manifest.tools.find((tool) => tool.id === 'browser.snapshot')).toMatchObject({
-        version: '1',
-        extensionId: 'builtin.browser',
-      });
+      if (kind === 'disabled') {
+        expect(snapshot.browser).toBeNull();
+        expect(
+          snapshot.actualCapabilities.tools.some((tool) => tool.id.startsWith('browser.')),
+        ).toBe(false);
+        expect(manifest.tools.some((tool) => tool.id.startsWith('browser.'))).toBe(false);
+      } else {
+        expect(snapshot.browser.execution).toBe('isolated-browser-code-1');
+        expect(snapshot.modelHiddenToolIds).toEqual(
+          expect.arrayContaining([...browser.browserToolIds]),
+        );
+        expect(snapshot.modelHiddenToolIds?.includes('browser.execute')).toBe(kind !== 'available');
+        expect(snapshot.configuration.tools.some((tool) => tool.id === 'browser.snapshot')).toBe(
+          false,
+        );
+        expect(snapshot.actualCapabilities.tools).toEqual(
+          expect.arrayContaining([
+            { id: 'browser.snapshot', definitionVersion: '1', extensionId: 'builtin.browser' },
+          ]),
+        );
+        expect(manifest.tools.find((tool) => tool.id === 'browser.snapshot')).toMatchObject({
+          version: '1',
+          extensionId: 'builtin.browser',
+        });
+      }
       const executions = await store.listExecutions('session');
       const loaded = executions.find((execution) => execution.definitionId === 'skills.load')!;
       if (kind === 'available') {

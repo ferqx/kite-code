@@ -396,3 +396,41 @@ ${inspection}`;
 export async function verifyWindowsPowerShell(shell: WindowsPowerShell): Promise<void> {
   await verifyLaunchIdentitiesAsync(powerShellLaunchIdentities(shell));
 }
+
+// Parse only top-level, literal environment declarations. The selected,
+// identity-verified interpreter receives fixed code and never dot-sources a profile.
+export async function readPowerShellPathAssignments(
+  shell: WindowsPowerShell,
+  documents?: string,
+  signal?: AbortSignal,
+): Promise<string[]> {
+  if (!isDiscoveredWindowsPowerShell(shell)) return [];
+  const inspection = String.raw`
+$docs=[Console]::In.ReadToEnd()
+if (!$docs) { $docs=[Environment]::GetFolderPath('MyDocuments') }
+if ($docs -notmatch '^[a-zA-Z]:[\\/]') {return}
+$edition=if ($PSVersionTable.PSEdition -eq 'Core') {'PowerShell'} else {'WindowsPowerShell'}
+foreach ($name in @('profile.ps1','Microsoft.PowerShell_profile.ps1')) {
+ $file=[System.IO.FileInfo]::new([IO.Path]::Combine($docs,$edition,$name))
+ if (!$file.Exists -or $file.Length -gt 131072 -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+ $tokens=$null
+ $errors=$null
+ $tree=[System.Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText($file.FullName),[ref]$tokens,[ref]$errors)
+ if ($errors.Count -or !$tree.EndBlock.Unnamed) {continue}
+ foreach ($s in $tree.EndBlock.Statements) {
+  if ($s -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+    $s.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and
+    $s.Left.VariablePath.UserPath -match '^env:(Path|[A-Z_][A-Z0-9_]*_(HOME|PREFIX|ROOT|DIR|SDK|ENV))$' -and
+    $s.Extent.StartLineNumber -eq $s.Extent.EndLineNumber) {
+    [Console]::WriteLine($s.Extent.Text)
+  }
+ }
+}`;
+  try {
+    const output = await runWindowsPowerShellInspection(shell, inspection, documents ?? '', signal);
+    return output.split(/\r?\n/).filter(Boolean);
+  } catch (error) {
+    if (error instanceof PowerShellInspectionCleanupError) throw error;
+    return [];
+  }
+}

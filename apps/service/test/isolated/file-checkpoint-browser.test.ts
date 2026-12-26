@@ -80,12 +80,18 @@ test('Cookie Browser reads actual default checkpoints, keyset preview and origin
   writeFileSync(
     userConfiguration.path,
     JSON.stringify({
-      modelId: 'fixed',
-      models: [model],
-      tools: [
-        { id: 'files.read', definitionVersion: '5' },
-        { id: 'files.write', definitionVersion: '3' },
-      ],
+      agent: {
+        model: 'local:fixed',
+        tools: { mode: 'selected', include: ['files.read', 'files.write'] },
+      },
+      providers: {
+        local: {
+          type: 'openai-compatible',
+          protocol: 'chat-completions',
+          baseURL: model.baseURL,
+          models: { fixed: model.modelCapabilities },
+        },
+      },
     }),
   );
   const launch = (id: string) =>
@@ -241,18 +247,7 @@ test('Cookie Browser reads actual default checkpoints, keyset preview and origin
     expect(steps.get('second')).toBe(4);
     for (const request of requests)
       expect(request.tools.map((tool) => tool.function.name).sort()).toEqual([
-        'ask_user',
-        'call_tool',
-        'edit_file',
-        'follow_up_agent',
-        'interrupt_agent',
-        'list_agents',
         'read_file',
-        'search_tools',
-        'send_agent_message',
-        'spawn_agent',
-        'view_images',
-        'web_fetch',
         'write_file',
       ]);
     expect(readFileSync(originalPath, 'utf8')).toBe('second actual modified UTF8\r\n');

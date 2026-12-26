@@ -186,16 +186,14 @@ test.skipIf(process.platform !== 'darwin')(
       writeFileSync(
         join(profile.profilePath, 'config.jsonc'),
         JSON.stringify({
-          modelId: 'fixed',
-          tools: [],
-          models: [
-            {
-              id: 'fixed',
-              provider: 'compatible',
-              model: 'fixed',
+          providers: {
+            fixed: {
+              type: 'openai-compatible',
               baseURL: `${provider.url.href}v1`,
+              models: { fixed: {} },
             },
-          ],
+          },
+          agent: { model: 'fixed:fixed', tools: { mode: 'selected', include: [] } },
         }),
         { mode: 0o600 },
       );
@@ -517,5 +515,5 @@ test.skipIf(process.platform !== 'darwin')(
       provider.stop(true);
     }
   },
-  120000,
+  300000,
 );

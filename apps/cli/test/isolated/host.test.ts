@@ -82,18 +82,14 @@ async function fixture(body: string) {
   writeFileSync(
     userConfiguration.path,
     JSON.stringify({
-      modelId: 'configured',
-      tools: [],
-      models: [
-        {
-          id: 'configured',
-          provider: 'compatible',
-          model: 'fixture',
+      providers: {
+        configured: {
+          type: 'openai-compatible',
           baseURL: `${provider.url.href}v1`,
-          // The next original Run must consume the complete seventeen-MiB answer without a summary call.
-          modelCapabilities: { contextWindowTokens: 16000000 },
+          models: { fixture: { contextWindowTokens: 16000000 } },
         },
-      ],
+      },
+      agent: { model: 'configured:fixture', tools: { mode: 'selected', include: [] } },
     }),
     { mode: 0o600 },
   );

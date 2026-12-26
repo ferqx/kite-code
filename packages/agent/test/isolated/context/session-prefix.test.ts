@@ -346,6 +346,25 @@ test('optional server name resolves only a unique selected source without changi
   expect(duplicate.result.decode(query).model?.error).toBe('ambiguous_source');
 });
 
+test('resetting compression restores the original turns before the retained tail', () => {
+  const prefix = new SessionPrefix();
+  const first: ModelMessage = { role: 'user', sourceIds: ['first'], content: 'request' };
+  const answer: ModelMessage = { role: 'assistant', sourceIds: ['answer'], content: 'response' };
+  const tail: ModelMessage = { role: 'user', sourceIds: ['tail'], content: 'followup' };
+  const history = [first, answer, tail];
+  for (const id of [`compression-${crypto.randomUUID()}`, `fork-compression-${'a'.repeat(64)}`]) {
+    prefix.remember([{ role: 'user', sourceIds: [id], content: 'summary' }, tail]);
+    expect(prefix.append(history, history)).toEqual(history);
+  }
+  const ordinary = { ...first, sourceIds: ['compression-record'] };
+  prefix.remember([ordinary, answer, tail]);
+  expect(() => prefix.append([ordinary, tail], [ordinary, tail])).toThrow(
+    'session_prefix_mismatch',
+  );
+  prefix.remember(history);
+  expect(() => prefix.append([first, tail], [first, tail])).toThrow('session_prefix_mismatch');
+});
+
 test('a missing or reordered history cannot silently replace a sent prefix', () => {
   const prefix = new SessionPrefix();
   const q: ModelMessage = { role: 'user', sourceIds: ['q'], content: 'question' };

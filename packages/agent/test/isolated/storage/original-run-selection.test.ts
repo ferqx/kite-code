@@ -117,6 +117,51 @@ test('Fork initial selection is mandatory and keeps exact original producer', as
   }
 });
 
+test('desktop Fork recovery requires matching, well-formed settings from the original request and receipt', async () => {
+  const f = await fixture();
+  try {
+    const fork = await f.store.forkSession({
+      ...f.base,
+      commandId: 'fork',
+      sourceSessionId: 's',
+      newSessionId: 'desktop',
+      title: 'desktop',
+      expectedContextSelectionId: (await f.store.getSession('s'))!.contextSelectionId,
+      desktop: { model: { modelId: 'local:fixture', reasoningEffort: 'medium' } },
+    });
+    const run = await f.run('desktop', 'desktop-work');
+    const input = { ...f.base, sessionId: 'desktop', runId: run.id };
+    const read = () => f.store.readOriginalRunSelection(input);
+    expect((await read()).selection).toEqual(fork.selection);
+    const saved = f.db
+      .query<{ request_json: string; receipt_json: string }, []>(
+        "SELECT request_json,receipt_json FROM command WHERE id='fork'",
+      )
+      .get()!;
+    const request = JSON.parse(saved.request_json),
+      receipt = JSON.parse(saved.receipt_json);
+    for (const [desktop, settings] of [
+      [request.fork.desktop, { ...receipt.settings, mode: ['auto'] }],
+      [request.fork.desktop, { ...receipt.settings, modeSource: ['product'] }],
+      [request.fork.desktop, { ...receipt.settings, modelId: 'other' }],
+      [request.fork.desktop, undefined],
+      [{ ...request.fork.desktop, unexpected: true }, receipt.settings],
+      [
+        { model: { modelId: 'bad id' } },
+        { ...receipt.settings, modelId: 'bad id', reasoningEffort: undefined },
+      ],
+    ]) {
+      f.db.run("UPDATE command SET request_json=?,receipt_json=? WHERE id='fork'", [
+        JSON.stringify({ ...request, fork: { ...request.fork, desktop } }),
+        JSON.stringify({ ...receipt, settings }),
+      ]);
+      await denied(read());
+    }
+  } finally {
+    await f.close();
+  }
+});
+
 test('selection snapshot missing, malformed, future and mismatched producer reject', async () => {
   const f = await fixture();
   try {

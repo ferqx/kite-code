@@ -1,5 +1,4 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { reasoningEfforts } from '@kite-ai/ai';
 import { inputFileReferences } from '../../input-files';
 import { canonicalJson } from '../../json';
 import type { ConversationMessageOrigin, Store } from '../port';
@@ -13,6 +12,7 @@ import {
   projectCompressionAtSelection,
   readForkLineage,
   sessionForForkSubject,
+  validForkDesktop,
 } from './context-lineage';
 import { filter, selected } from './context-ranges';
 import { resolveHistoryCut } from './context-selection-operations';
@@ -291,23 +291,8 @@ export function forkSession(
 ) {
   validateNamespacePlan(input.namespacePlan);
   const desktop = input.desktop;
+  if (!validForkDesktop(desktop)) throw new AgentError('invalid_fork');
   const model = desktop?.model;
-  if (
-    (desktop !== undefined &&
-      (!desktop ||
-        typeof desktop !== 'object' ||
-        Array.isArray(desktop) ||
-        Object.keys(desktop).some((key) => key !== 'model'))) ||
-    (model !== undefined &&
-      (!model ||
-        typeof model !== 'object' ||
-        Array.isArray(model) ||
-        Object.keys(model).some((key) => key !== 'modelId' && key !== 'reasoningEffort') ||
-        typeof model.modelId !== 'string' ||
-        !/^[A-Za-z0-9_.:/-]{1,128}$/.test(model.modelId) ||
-        (model.reasoningEffort !== undefined && !reasoningEfforts.includes(model.reasoningEffort))))
-  )
-    throw new AgentError('invalid_fork');
   return db.tx(() => {
     db.identity(input.expectedStoreId);
     if (

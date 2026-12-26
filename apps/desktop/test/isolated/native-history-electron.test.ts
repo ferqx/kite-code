@@ -45,10 +45,12 @@ async function bounded<T>(promise: Promise<T>, milliseconds = 15000) {
     if (timer) clearTimeout(timer);
   }
 }
+const historyTestTimeoutMs = 180_000;
+
 test.skipIf(process.platform !== 'darwin')(
   'actual Electron automatically reads 5001 stored short messages and >8MiB multi-message history; failed/late pages retain original text with zero Model',
   async () => {
-    const parentDeadline = Date.now() + 90000;
+    const parentDeadline = Date.now() + historyTestTimeoutMs;
     const root = realpathSync(temporaryDirectory('kite-native-history-')),
       barrier = gate(),
       compressionBarrier = gate();
@@ -636,5 +638,5 @@ test.skipIf(process.platform !== 'darwin')(
       );
     if (failure !== undefined) throw failure;
   },
-  90000,
+  historyTestTimeoutMs,
 );

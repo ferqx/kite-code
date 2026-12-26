@@ -584,7 +584,7 @@ export function createArtifactStore(options: {
     },
     async readModelOutputChain({ expectedStoreId, output, signal }, reader = options.store) {
       const head = output.head;
-      if (!options.runFileWorkers || !output.complete || head.scope.kind !== 'execution')
+      if ((!options.runFileWorkers && output.complete) || head.scope.kind !== 'execution')
         return null;
       return use(enter('read', 1024, signal), async () => {
         signal?.throwIfAborted();

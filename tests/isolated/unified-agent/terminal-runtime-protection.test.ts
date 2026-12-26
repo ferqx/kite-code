@@ -75,7 +75,8 @@ test('actual candidate default paired and daemon children protect closure and re
     cli = join(built.root, built.manifest.entries.cli);
     // The workspace contains the candidate, so denial cannot be explained by outside-workspace access.
     const workspace = root;
-    const dataRoot = join(home, '.kite-code', 'unified-agent');
+    // A separately deployed profile is protected even when nested inside the workspace.
+    const dataRoot = join(root, 'isolated-data');
     const setup = join(root, 'setup.mjs');
     writeFileSync(
       setup,
@@ -92,11 +93,11 @@ test('actual candidate default paired and daemon children protect closure and re
     ];
     expect([normalPath, ...protectedPaths].every((path) => !path.startsWith('../'))).toBe(true);
     const calls = [
-      { name: 'write_file', input: { path: normalPath, content: '邻近 UTF8 😀\r\n', base: null } },
+      { name: 'write_file', input: { path: normalPath, content: '邻近 UTF8 😀\r\n' } },
       { name: 'read_file', input: { path: normalPath } },
       ...protectedPaths.flatMap((path) => [
         { name: 'read_file', input: { path } },
-        { name: 'write_file', input: { path, content: 'MUST NEVER WRITE', base: null } },
+        { name: 'write_file', input: { path, content: 'MUST NEVER WRITE' } },
       ]),
     ];
     const messages: unknown[][] = [];
@@ -129,14 +130,17 @@ test('actual candidate default paired and daemon children protect closure and re
     });
     const configPath = join(profile.profilePath, 'config.jsonc');
     const configBytes = JSON.stringify({
-      modelId: 'fixed',
-      tools: [
-        { id: 'files.read', definitionVersion: '5' },
-        { id: 'files.write', definitionVersion: '3' },
-      ],
-      models: [
-        { id: 'fixed', provider: 'compatible', model: 'fixed', baseURL: `${provider.url.href}v1` },
-      ],
+      providers: {
+        fixed: {
+          type: 'openai-compatible',
+          baseURL: `${provider.url.href}v1`,
+          models: { fixed: {} },
+        },
+      },
+      agent: {
+        model: 'fixed:fixed',
+        tools: { mode: 'selected', include: ['files.read', 'files.write'] },
+      },
     });
     writeFileSync(configPath, configBytes, { mode: 0o600 });
     // Retain the original Profile file as a protected target; models use the user source.
@@ -195,10 +199,12 @@ try {
     expect(toolMessages).toHaveLength(calls.length);
     expect(
       toolMessages.filter((message) =>
-        JSON.stringify(message.content).includes('file_path_protected'),
+        /This path is protected\.|file_path_protected/.test(JSON.stringify(message.content)),
       ),
     ).toHaveLength(protectedPaths.length * 2);
-    expect(JSON.stringify(toolMessages.slice(0, 2))).not.toContain('file_path_protected');
+    expect(JSON.stringify(toolMessages.slice(0, 2))).not.toMatch(
+      /This path is protected\.|file_path_protected/,
+    );
     expect(JSON.stringify(toolMessages[1])).toContain('邻近 UTF8');
     expect(readFileSync(join(root, 'neighbor.txt'), 'utf8')).toBe('邻近 UTF8 😀\r\n');
     expect(readFileSync(configPath, 'utf8')).toBe(configBytes);

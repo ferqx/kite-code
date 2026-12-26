@@ -147,7 +147,7 @@ function configuration(
 }
 
 test('trusted child resolver reads only sealed parent extensions and retained readers close after capture', async () => {
-  const child = createFixedModel([[finish]]);
+  const child = createFixedModel([[{ type: 'text_delta', text: 'Child complete.' }, finish]]);
   const extra = module([]);
   let reads = 0,
     retained: (() => Promise<unknown>) | undefined;
@@ -210,7 +210,7 @@ test('trusted child resolver reads only sealed parent extensions and retained re
 }, 10000);
 
 test('trusted child configuration rejects a record changed during resolver capture without starting the child', async () => {
-  const child = createFixedModel([[finish]]);
+  const child = createFixedModel([[{ type: 'text_delta', text: 'Child complete.' }, finish]]);
   const extra = module([]);
   let change!: () => Promise<unknown>;
   let disposed = 0;
@@ -289,7 +289,7 @@ for (const boundary of [
   'activation_transaction',
 ] as const) {
   test(`trusted child record CAS rejects drift at ${boundary} before child Model`, async () => {
-    const child = createFixedModel([[finish]]);
+    const child = createFixedModel([[{ type: 'text_delta', text: 'Child complete.' }, finish]]);
     const extra = module([]);
     let originalKey = '',
       disposed = 0,
@@ -435,7 +435,7 @@ for (const boundary of [
 }
 
 test('trusted Run record observer fixes manifest and Session, preserves origin and performs no writes', async () => {
-  const child = createFixedModel([[finish]]);
+  const child = createFixedModel([[{ type: 'text_delta', text: 'Child complete.' }, finish]]);
   const extra = module([]);
   let runId = '',
     key = '';
@@ -482,7 +482,7 @@ test('trusted Run record observer fixes manifest and Session, preserves origin a
 });
 
 test('trusted child missing record observation is sealed and rejects a later presence before carrier creation', async () => {
-  const child = createFixedModel([[finish]]);
+  const child = createFixedModel([[{ type: 'text_delta', text: 'Child complete.' }, finish]]);
   const extra = module([]);
   let key = '',
     injected = false;

@@ -45,9 +45,9 @@ test('a failed child hands prior file effects, observations and Shell diagnostic
       const index = childRequests.length;
       childRequests.push(request);
       const events = [
-        call('write_file', { path: 'partial.txt', base: null, content: body }, 'child-write'),
+        call('write_file', { path: 'partial.txt', content: body }, 'child-write'),
         call('read_file', { path: 'partial.txt' }, 'child-read'),
-        call('shell_execute', { command: 'controlled check with exit 17' }, 'child-shell'),
+        call('exec_command', { cmd: 'controlled check with exit 17' }, 'child-shell'),
       ][index];
       if (!events) throw Error('PRIVATE_PROVIDER_EXCEPTION_MUST_NOT_ESCAPE');
       for (const event of events) yield event;
@@ -66,21 +66,14 @@ test('a failed child hands prior file effects, observations and Shell diagnostic
         events = call(
           'spawn_agent',
           {
-            prompt:
+            task_name: 'Partial evidence',
+            message:
               'Write partial.txt once, inspect it, run the one controlled check, and report the original evidence.',
           },
           'delegate',
         );
       else if (!source) {
-        const last = request.messages.filter((message) => message.role === 'tool').at(-1);
-        const cursor = last?.toolCallId?.startsWith('wait-')
-          ? JSON.parse(last.content).next_seq
-          : '0';
-        events = call(
-          'wait_agent_events',
-          { after_seq: cursor, wait_ms: 10000 },
-          `wait-${requests.length}`,
-        );
+        events = call('wait_agent', {}, `wait-${requests.length}`);
       } else {
         delivered = source.content;
         sourceId = source.sourceIds![0]!;
@@ -202,7 +195,8 @@ test('a failed child hands prior file effects, observations and Shell diagnostic
       details: { status: 'failed', reason: 'execution_failed' },
     });
     expect(header.child).toMatchObject({
-      agentId: raw.details.childSessionId,
+      target: expect.stringMatching(/^a[1-9]\d*$/),
+      dispatch_id: carrier.id,
       runId: raw.details.runId,
       status: 'failed',
       outcome: 'failed',

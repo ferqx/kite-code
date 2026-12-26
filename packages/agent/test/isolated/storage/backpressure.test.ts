@@ -199,12 +199,12 @@ test('ordinary capacity waiters progress after bounded control priority while re
     );
     expect(f.worker.posted).toHaveLength(before + 256);
     const tail = f.worker.posted.length;
-    await f.worker.waitForHeld(33);
-    f.worker.releaseHeld(33);
-    // 223 outstanding: both classes can enter. Older ordinary work has its turn
-    // after the original reserved control slots have already made progress.
+    await f.worker.waitForHeld(38);
+    f.worker.releaseHeld(38);
+    // Five waiting controls refill the reserved slots before the ordinary
+    // waiter can enter at 223 outstanding requests.
     await f.worker.waitForPosted(tail + 6);
-    expect(f.worker.posted[tail]?.method).toBe('getMetadata');
+    expect(f.worker.posted[tail + 5]?.method).toBe('getMetadata');
     expect(
       f.worker.posted.slice(tail).filter((frame) => frame.method === 'cancelCommand'),
     ).toHaveLength(5);
@@ -252,7 +252,7 @@ test(failureTest, async () => {
     const before = f.worker.posted.length;
     const calls = Promise.allSettled(Array.from({ length: 226 }, () => f.store.getMetadata()));
     expect(f.worker.posted).toHaveLength(before + 224);
-    f.worker.onerror?.(new ErrorEvent('error', { message: 'controlled Worker failure event' }));
+    f.worker.dispatchEvent(new ErrorEvent('error', { message: 'controlled Worker failure event' }));
     const results = await calls;
     expect(results).toHaveLength(226);
     expect(results.every((result) => result.status === 'rejected')).toBe(true);

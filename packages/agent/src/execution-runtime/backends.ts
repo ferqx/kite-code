@@ -7,11 +7,11 @@ import type { MacosHostPaths } from '../jobs/host-preparation';
 import type { WindowsShellOptions } from '../jobs/windows-shell';
 import type { FileSelection } from '../permissions/direct-process';
 import type { ShellAsset } from '../permissions/shell-assets';
-import { managedShellEnvironment, projectRuntimeRoots } from '../permissions/shell-invocation';
 import type { ShellConfigurationOptions } from '../permissions/shell-options';
 import { defaultShellScope } from '../permissions/workspace-shell-read';
 import type { ShellAccess } from '../shell-access';
 import { hostFilesystemScope, type workerExecutionScopes } from './authority';
+import { bindShellEnvironment } from './toolchain';
 
 interface BackendBinding {
   options: ShellConfigurationOptions;
@@ -73,6 +73,7 @@ export function createBackendFactory(binding: BackendBinding) {
   } = binding;
   const { host } = options;
   const { cwd } = jobOptions;
+  const environment = bindShellEnvironment(options, cwd, !!jobOptions.scratch, bun.digest);
   return async ({
     directory = cwd,
     jobSignal,
@@ -87,14 +88,10 @@ export function createBackendFactory(binding: BackendBinding) {
     access,
     accessParents,
   }: BackendRequest = {}) => {
-    const env = managedShellEnvironment(
-      options,
-      cwd,
-      !!jobOptions.scratch,
+    const env = environment(
       omitDesktop,
       scratchOnly || workspaceReadOnly || !!testView || publicNetworkOnly,
       publicationTarget,
-      bun.digest,
     );
     const launchOptions = {
       ...jobOptions,
@@ -148,14 +145,6 @@ export function createBackendFactory(binding: BackendBinding) {
             scratchOnly,
             workspaceReadOnly,
             isolatedTest: testView === true,
-            ...(testView === true || publicNetworkOnly
-              ? {
-                  runtimeReadOnlyRoots: [
-                    ...(host.runtimeReadOnlyRoots ?? []),
-                    ...projectRuntimeRoots(env.PATH, cwd),
-                  ],
-                }
-              : {}),
             operands: typeof testView === 'object' ? testView : undefined,
             publicNetworkOnly,
             access,

@@ -17,8 +17,10 @@ import { launchPairedService } from '@kite-ai/service/paired';
 import { buildDevelopmentService } from '../../../../scripts/development/desktop-reload';
 import { developmentElectronExecutable } from '../../../../scripts/development/node-runtime';
 import { directoryLink, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
-import { ordinaryHostConfigurationDefaults } from '../../../service/src/configuration-defaults';
-import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
+import {
+  localModelConfiguration,
+  ownedUserConfiguration,
+} from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeDesktop } from '../../scripts/build-native';
 import { withStoppedNativeStore } from '../native-stopped-store.fixture';
 
@@ -284,25 +286,17 @@ test.skipIf(process.platform !== 'darwin')(
     let driver: Bun.Subprocess<'ignore', 'pipe', 'pipe'> | undefined;
     let warm: Awaited<ReturnType<typeof launchPairedService>> | undefined;
     try {
+      const model = localModelConfiguration(`http://127.0.0.1:${provider.port}/v1`, {
+        tools: ['files.write', 'shell.execute'],
+      });
       const configuration = JSON.stringify({
-        modelId: 'local',
-        models: [
-          {
-            id: 'local',
-            provider: 'compatible',
-            model: 'local',
-            baseURL: `http://127.0.0.1:${provider.port}/v1`,
-            modelCapabilities: { contextWindowTokens: 1_000_000 },
+        ...model,
+        providers: {
+          local: {
+            ...model.providers.local,
+            models: { local: { contextWindowTokens: 1_000_000 } },
           },
-        ],
-        tools: [
-          ...ordinaryHostConfigurationDefaults(true, true).tools.map(({ id }) => ({
-            id,
-            enabled: id === 'files.write' || id === 'shell.execute',
-            ...(id === 'files.write' ? { definitionVersion: '3' } : {}),
-          })),
-          { id: 'browser.execute', enabled: false },
-        ],
+        },
       });
       writeFileSync(userConfiguration.path, configuration);
       const repository = resolve(import.meta.dir, '../../../..'),

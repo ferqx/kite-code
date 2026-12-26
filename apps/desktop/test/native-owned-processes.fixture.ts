@@ -12,11 +12,25 @@ const { readProcessStartIdentity, inspectProcess } = require(
 };
 type OwnedProcess = { pid: number; birth: string; parent: number; depth: number };
 
+// Missing birth data alone cannot distinguish exit from denied inspection.
+// Keep PID reuse and permission failures out of the confirmed-exit path.
+function confirmedGone(pid: number) {
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ESRCH';
+  }
+}
+
 /** Private test owner. Bind while the exact Node driver is alive at an existing launch receipt. */
 export class NativeOwnedProcesses {
   readonly errors: Error[] = [];
   confirmed = false;
   private readonly owned = new Map<number, OwnedProcess>();
+  // A listed PID without a stable birth may be exiting. It is a cleanup
+  // obligation only, never a signal target until independently identified.
+  private readonly unverified = new Set<number>();
   private settling?: Promise<void>;
   constructor(anchor: { pid: number; nodeExecutable: string; driverPath: string; root: string }) {
     const deadline = performance.now() + 1000;
@@ -46,7 +60,11 @@ export class NativeOwnedProcesses {
     }
   }
   get metadata() {
-    return { confirmed: this.confirmed, processes: [...this.owned.values()] };
+    return {
+      confirmed: this.confirmed,
+      processes: [...this.owned.values()],
+      unverified: [...this.unverified],
+    };
   }
   private record(error: unknown) {
     const value = error instanceof Error ? error : Error('native_owned_observation_failed');
@@ -88,6 +106,27 @@ export class NativeOwnedProcesses {
   capture(deadline = performance.now() + 1000) {
     try {
       if (!this.owned.size) throw Error('native_owned_anchor_unbound');
+      // Bracket one tree-wide parent check with birth observations. A candidate
+      // is only registered once its parent has been verified in the walk below.
+      const children = new Map<number, number[]>();
+      for (const { pid, parent } of this.rows(deadline)) {
+        const siblings = children.get(parent);
+        if (siblings) siblings.push(pid);
+        else children.set(parent, [pid]);
+      }
+      const candidates = new Map<number, string | undefined>();
+      const roots = [...this.owned.keys()];
+      for (const parent of roots) {
+        for (const pid of children.get(parent) ?? []) {
+          if (candidates.has(pid)) continue;
+          const birth = readProcessStartIdentity(pid);
+          candidates.set(pid, birth);
+          if (birth) roots.push(pid);
+        }
+      }
+      const current = candidates.size
+        ? new Map(this.rows(deadline).map(({ pid, parent }) => [pid, parent]))
+        : new Map<number, number>();
       const queue = [...this.owned.values()],
         visited = new Set<number>();
       for (const parent of queue) {
@@ -95,33 +134,31 @@ export class NativeOwnedProcesses {
         visited.add(parent.pid);
         try {
           if (this.status(parent, deadline) !== 'alive') continue;
-          for (const row of this.rows(deadline).filter((row) => row.parent === parent.pid)) {
+          for (const pid of children.get(parent.pid) ?? []) {
             try {
-              const birth = readProcessStartIdentity(row.pid);
-              if (!birth) {
-                if (inspectProcess(row.pid, '') === 'dead') continue;
-                throw Error(`native_owned_child_birth_unavailable:${row.pid}`);
-              }
-              const fresh = this.rows(deadline).find((item) => item.pid === row.pid);
-              const after = readProcessStartIdentity(row.pid);
-              if (!fresh && after === undefined && inspectProcess(row.pid, birth) === 'dead')
+              const birth = candidates.get(pid);
+              const fresh = current.get(pid);
+              const after = readProcessStartIdentity(pid);
+              if (!birth || !after) {
+                if (!confirmedGone(pid)) this.unverified.add(pid);
                 continue;
+              }
               if (
                 birth !== after ||
-                fresh?.parent !== parent.pid ||
+                fresh !== parent.pid ||
                 readProcessStartIdentity(parent.pid) !== parent.birth
               )
-                throw Error(`native_owned_child_observation_changed:${row.pid}`);
-              const previous = this.owned.get(row.pid);
+                throw Error(`native_owned_child_observation_changed:${pid}`);
+              const previous = this.owned.get(pid);
               if (previous && previous.birth !== birth)
-                throw Error(`native_owned_identity_changed:${row.pid}`);
+                throw Error(`native_owned_identity_changed:${pid}`);
               const child = previous ?? {
-                pid: row.pid,
+                pid,
                 birth,
                 parent: parent.pid,
                 depth: parent.depth + 1,
               };
-              this.owned.set(row.pid, child);
+              this.owned.set(pid, child);
               queue.push(child);
             } catch (error) {
               this.record(error);
@@ -146,7 +183,8 @@ export class NativeOwnedProcesses {
     this.capture(deadline);
     const ordered = [...this.owned.values()].sort((a, b) => b.depth - a.depth);
     for (;;) {
-      let allDead = this.owned.size > 0;
+      for (const pid of this.unverified) if (confirmedGone(pid)) this.unverified.delete(pid);
+      let allDead = this.owned.size > 0 && this.unverified.size === 0;
       for (const item of ordered) {
         try {
           const status = this.status(item, deadline);

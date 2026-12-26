@@ -80,9 +80,9 @@ test('real source reaches generated HTTP/Client with fixed global upper, empty f
       ...scope,
       afterCursor: '0',
       upperCursor: snapshot.upperCursor,
-      limit: 10,
+      limit: 1,
     });
-    expect(first.events).toHaveLength(0);
+    expect(first.events).toEqual([]);
     expect(first.exhausted).toBe(false);
     expect(BigInt(first.scannedThrough)).toBeGreaterThan(0n);
     const all = [...first.events];
@@ -102,10 +102,8 @@ test('real source reaches generated HTTP/Client with fixed global upper, empty f
       after = page.scannedThrough;
     }
     expect(
-      all.filter(
-        (event) => event.kind === 'command' && event.attributes.commandId.startsWith('c-'),
-      ),
-    ).toHaveLength(10);
+      all.map((event) => (event.kind === 'command' ? event.attributes.commandId : event.kind)),
+    ).toEqual(Array.from({ length: 10 }, (_, index) => `c-${200 + index}`));
     expect(JSON.stringify(all)).not.toContain('PRIVATE_');
     expect(counts()).toEqual(before);
     expect(await store.getMetadata()).toEqual(metadata);

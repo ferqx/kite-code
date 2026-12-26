@@ -254,7 +254,10 @@ test('unsupported fixed and custom resolver persist a rejection without model or
 test('trusted generic initialization preserves original intent and seals scoped obligations before the first Model', async () => {
   const f = await fixture();
   const fixed = createFixedModel([
-    [{ type: 'finish', reason: 'stop', usage: { inputTokens: 1, outputTokens: 1 } }],
+    [
+      { type: 'text_delta', text: 'Initialized.' },
+      { type: 'finish', reason: 'stop', usage: { inputTokens: 1, outputTokens: 1 } },
+    ],
   ]);
   const extensionInputs = [
     { extensionId: 'fixture', definitionVersion: '1', input: { requested: 'original' } },

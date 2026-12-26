@@ -387,7 +387,7 @@ export function directPlanner(
         }
       } else if (
         process.platform === 'darwin' &&
-        !isolatedProject(value) &&
+        !isolatedProject(value, dir.path === options[0]) &&
         dir.path === options[0] &&
         value.cancellation === null &&
         !value.gui &&

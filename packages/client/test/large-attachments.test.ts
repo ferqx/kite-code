@@ -25,7 +25,7 @@ test('actual large Auto human attachment is complete over authenticated Service,
     expect(body.content.byteLength).toBe(Number(intent.reference.size));
     expect(body.reference.hash).toMatch(/^[a-f0-9]{64}$/);
     expect(f.effects()).toBe(0);
-    expect(f.reviewer.requests).toHaveLength(1);
+    expect(f.reviewer.requests).toHaveLength(0);
     expect(f.client.lastAppliedCursor).toEqual(cursor);
     expect((await f.store.getMetadata()).lastChangeCursor).toBe(change);
     expect(

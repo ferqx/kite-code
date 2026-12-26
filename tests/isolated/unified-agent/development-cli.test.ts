@@ -23,7 +23,10 @@ import {
   reserveDaemonEndpoint,
   selectDaemonEndpoint,
 } from '../../../apps/service/src/daemon/endpoint';
-import { ownedUserConfiguration } from '../../../apps/service/test/fixtures/user-configuration-fixture';
+import {
+  localModelConfiguration,
+  ownedUserConfiguration,
+} from '../../../apps/service/test/fixtures/user-configuration-fixture';
 import { sessionTitleInstructions } from '../../../packages/agent/src/business/session-title/title';
 import { runDevelopmentCLI, selectDevelopmentCLI } from '../../../scripts/development/unified-cli';
 import { loopbackModelEnvironment } from '../../fixtures/loopback-model-environment';
@@ -281,18 +284,9 @@ test('actual CLI development argv stores complete history in the owned user home
   try {
     writeFileSync(
       userConfiguration.path,
-      JSON.stringify({
-        modelId: 'local',
-        tools: [],
-        models: [
-          {
-            id: 'local',
-            provider: 'compatible',
-            model: 'fixture',
-            baseURL: `${provider.url.href}v1`,
-          },
-        ],
-      }),
+      JSON.stringify(
+        localModelConfiguration(`${provider.url.href}v1`, { id: 'fixture', tools: [] }),
+      ),
       { mode: 0o600 },
     );
     const outdir = join(root, 'apps/service/dist');
@@ -581,21 +575,12 @@ test('actual development wrapper new argv binds original Work, cold caller, File
     privateDirectory(profile.profilePath);
     writeFileSync(
       userConfiguration.path,
-      JSON.stringify({
-        modelId: 'fixed',
-        models: [
-          {
-            id: 'fixed',
-            provider: 'compatible',
-            model: 'fixture',
-            baseURL: `${provider.url.href}v1`,
-          },
-        ],
-        tools: [
-          { id: 'files.read', definitionVersion: '5' },
-          { id: 'files.write', definitionVersion: '3' },
-        ],
-      }),
+      JSON.stringify(
+        localModelConfiguration(`${provider.url.href}v1`, {
+          id: 'fixture',
+          tools: ['files.read', 'files.write'],
+        }),
+      ),
       { mode: 0o600 },
     );
     const outdir = join(root, 'apps/service/dist');
@@ -912,18 +897,9 @@ test('actual development JSON Work completes ordinary input and cold same-intent
     privateDirectory(profile.profilePath);
     writeFileSync(
       userConfiguration.path,
-      JSON.stringify({
-        modelId: 'fixed',
-        models: [
-          {
-            id: 'fixed',
-            provider: 'compatible',
-            model: 'fixture',
-            baseURL: `${provider.url.href}v1`,
-          },
-        ],
-        tools: [],
-      }),
+      JSON.stringify(
+        localModelConfiguration(`${provider.url.href}v1`, { id: 'fixture', tools: [] }),
+      ),
       { mode: 0o600 },
     );
     const outdir = join(root, 'apps/service/dist');

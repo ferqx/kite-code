@@ -207,6 +207,10 @@ test.each([
     if (!paged) {
       await act(() => button('继续修改')!.click());
       expect(edits).toEqual([[info.file]]);
+    } else if (name.endsWith('.pptx')) {
+      expect(button('请求修改')).toBeUndefined();
+      expect(button('继续修改整个文件')).toBeUndefined();
+      expect(document.querySelectorAll('.native-file-preview-error button')).toHaveLength(1);
     } else {
       expect(button('请求修改')).toBeUndefined();
       expect(document.querySelectorAll('.native-file-preview-error button')).toHaveLength(2);
@@ -304,7 +308,7 @@ test.each([
         ]);
       }
     }
-    expect(edits).toEqual([[info.file]]);
+    expect(edits).toEqual(name.endsWith('.pptx') ? [] : [[info.file]]);
     expect(sends).toBe(0);
   } finally {
     await act(() => root.unmount());

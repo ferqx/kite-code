@@ -29,30 +29,27 @@ export async function largeInteractionFixture() {
     ],
     [finish],
   ]);
-  const reviewer = createFixedModel([
-    [
-      { type: 'text_delta', text: '{"decision":"ask_user","reason":"human complete review"}' },
-      finish,
-    ],
-  ]);
   const runtime = createRuntime({
     store,
     artifacts: {
       ...artifacts,
-      async read(input) {
-        const bytes = await artifacts.read(input);
-        if (corrupt && bytes.length > 17 * 1024 * 1024) {
-          const changed = new Uint8Array(bytes);
-          changed[0] = changed[0]! ^ 1;
-          return changed;
+      async *readStream(input) {
+        let changed = false;
+        for await (const chunk of artifacts.readStream!(input)) {
+          if (!corrupt || changed || !chunk.length) {
+            yield chunk;
+            continue;
+          }
+          const bytes = Uint8Array.from(chunk);
+          bytes[0] = bytes[0]! ^ 1;
+          changed = true;
+          yield bytes;
         }
-        return bytes;
       },
     },
     model,
     modelId: 'fixed',
     modelConcurrency: 1,
-    authorizationCheck: { id: 'review', version: '1', modelId: 'review-model', model: reviewer },
     extensions: [
       {
         id: 'fixture',
@@ -88,15 +85,17 @@ export async function largeInteractionFixture() {
         return {
           allowed: false,
           revision: 'p1',
-          check: {
+          approval: {
             request: {
-              kind: 'artifact',
-              complete: true,
-              reference: {
-                id: reference.id,
-                mediaType: reference.mediaType,
-                size: reference.size,
-                scope: reference.scope,
+              check: {
+                kind: 'artifact',
+                complete: true,
+                reference: {
+                  id: reference.id,
+                  mediaType: reference.mediaType,
+                  size: reference.size,
+                  scope: reference.scope,
+                },
               },
             },
           },
@@ -162,7 +161,6 @@ export async function largeInteractionFixture() {
     body,
     start,
     model,
-    reviewer,
     effects: () => effects,
     setCorrupt(value: boolean) {
       corrupt = value;

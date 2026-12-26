@@ -222,7 +222,13 @@ function fixture(nativeChanges = true) {
           );
         ResizeObserverStub.resize(host.querySelector('#content-layout')!);
       }),
-    width: () => Number(host.querySelector<HTMLElement>('#details')!.style.flexGrow),
+    width: () => {
+      const style = host.querySelector<HTMLElement>('#details')!.style;
+      // The dock can reserve a fixed pixel width during its opening transition.
+      return style.flexBasis.endsWith('px')
+        ? (parseFloat(style.flexBasis) / groupWidth) * 100
+        : Number(style.flexGrow);
+    },
     resize: (size: string) => act(() => panel().resize(size)),
     dragClosed: () =>
       act(() => {
@@ -503,7 +509,7 @@ test('a selected tab waits for enough room, survives resizing during a drag, and
   }
 });
 
-test('the user-selected dock width recovers through narrow and clamped window sizes', async () => {
+test('the user-selected dock hides until both its width and the conversation minimum fit', async () => {
   const f = fixture(false);
   try {
     await f.show();
@@ -514,7 +520,9 @@ test('the user-selected dock width recovers through narrow and clamped window si
     await f.userResized();
     for (const [available, expected] of [
       [630, 0],
-      [720, 360],
+      [720, 0],
+      [839, 0],
+      [840, 480],
       [865, 480],
       [1000, 480],
     ] as const) {

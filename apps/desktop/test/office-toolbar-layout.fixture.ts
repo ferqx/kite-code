@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { _electron } from 'playwright';
@@ -114,7 +115,7 @@ async function checkNarrowDisclosure() {
 try {
   for (const kind of ['docx', 'xlsx', 'pptx', 'pdf']) {
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    await page.goto(`file://${join(root, 'index.html')}?kind=${kind}`);
+    await page.goto(`${pathToFileURL(join(root, 'index.html')).href}?kind=${kind}`);
     await page.getByRole('button', { name: '另存为', exact: true }).waitFor();
     assert.equal(await page.getByLabel('修改 Skill', { exact: true }).count(), 0);
     assert.equal(await page.getByRole('button', { name: '请求修改', exact: true }).count(), 0);

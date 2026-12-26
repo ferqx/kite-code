@@ -70,6 +70,7 @@ test('compiled paired CLI report recovery and journal reference lookup preserve 
     );
     const built = await Bun.build({
       entrypoints: [source],
+      external: [fileURLToPath(new URL('../../host/main.ts', import.meta.url))],
       target: 'bun',
       packages: 'external',
       outdir: join(f.root, 'artifact'),

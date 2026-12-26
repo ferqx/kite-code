@@ -36,6 +36,7 @@ const childSummaryStatuses = [
   'planned',
   'failed',
   'cancelled',
+  'outcome_unknown',
   undefined,
 ] as const;
 
@@ -135,8 +136,7 @@ export function ChildAgentCreationLine({
   const byStatus = new Map<(typeof childSummaryStatuses)[number], Creation[]>();
   for (const child of creations) {
     const { status } = child;
-    const summaryStatus =
-      status === 'dispatching' ? 'running' : status === 'outcome_unknown' ? 'failed' : status;
+    const summaryStatus = status === 'dispatching' ? 'running' : status;
     const children = byStatus.get(summaryStatus);
     if (children) children.push(child);
     else byStatus.set(summaryStatus, [child]);
@@ -159,6 +159,7 @@ export function ChildAgentCreationLine({
     allSettled ||
     byStatus.has('running') ||
     byStatus.has('planned') ||
+    byStatus.has('outcome_unknown') ||
     byStatus.has('failed') ||
     byStatus.has('cancelled');
   const summaries = showStatuses

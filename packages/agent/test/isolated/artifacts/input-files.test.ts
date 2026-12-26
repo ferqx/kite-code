@@ -29,7 +29,10 @@ async function fixture() {
   const profile = { dataRoot: join(root, 'data'), profile: 'fixture' };
   const store = await openSqliteStore(profile);
   const artifacts = createArtifactStore({ profile, store });
-  const model = createFixedModel([[finish], [finish]]);
+  const model = createFixedModel([
+    [{ type: 'text_delta', text: 'First file read.' }, finish],
+    [{ type: 'text_delta', text: 'Fork file read.' }, finish],
+  ]);
   const runtime = createRuntime({ permissions, store, model, modelId: 'fixed', artifacts });
   const expectedStoreId = (await store.getMetadata()).storeId;
   await runtime.createWorkspace({

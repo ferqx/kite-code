@@ -148,14 +148,14 @@ export async function exerciseLiveSessionSwitches(
         !viewport.closest('.conversation')?.querySelector('.conversation-loading');
       const visibleText = visible ? viewport!.innerText : '';
       // Chromium omits distant content-visibility:auto paragraphs from innerText.
-      // Read the mounted final reply without scrolling a manual reader to the tail.
+      // Read the mounted reply without scrolling a manual reader to the tail.
       const replies =
         visible && selectors.reply
           ? [...viewport!.querySelectorAll<HTMLElement>(selectors.reply)].filter((row) =>
               row.checkVisibility(),
             )
           : [];
-      const outputText = replies.some((row) => row.dataset.finalReply === 'true')
+      const outputText = replies.length
         ? replies.map((row) => row.textContent).join('\n')
         : visibleText;
       const allText = outputText === visibleText ? visibleText : `${visibleText}\n${outputText}`;
@@ -165,11 +165,17 @@ export async function exerciseLiveSessionSwitches(
         at: performance.now(),
         title,
         nav,
+        holdingPrevious: !!selectors.reply && !!viewport?.closest('[inert]'),
         owners,
         tick: ticks.at(-1) ?? 0,
         duplicate: new Set(ticks).size !== ticks.length,
         reasoning: [...visibleText.matchAll(/ROOT_[01]_THOUGHT_\w+/g)].map((m) => m[0]),
-        errorDetail: /文件不存在|ROOT_[01]_TOOL_ERROR/.test(visibleText),
+        errorDetail: selectors.reply
+          ? !!viewport &&
+            [...viewport.querySelectorAll('.tool-activity-summary[aria-expanded="true"]')].some(
+              (row) => row.textContent?.includes('-missing.txt'),
+            )
+          : /ROOT_[01]_TOOL_ERROR/.test(visibleText),
         successDetail: /ROOT_[01]_TOOL_OK/.test(visibleText),
         reasoningReadError: visibleText.includes('暂时无法读取思考内容'),
         finalCount: [...outputText.matchAll(/ROOT_[012]_(?:FINAL|DONE)/g)].length,
@@ -484,10 +490,10 @@ export async function exerciseLiveSessionSwitches(
     if (client === 'desktop') {
       await waitForPaintedTail(1, finalTickB);
       // An already read process can stay open when a Run finishes behind another Session.
-      const summary = viewport.getByRole('button', { name: /^用时 .*本轮处理过程$/ });
-      if ((await summary.getAttribute('aria-expanded')) === 'true') await summary.click();
-      await viewport.getByRole('button', { name: /^用时 .*展开本轮处理过程$/ }).click();
-      await viewport.getByRole('button', { name: /^用时 .*收起本轮处理过程$/ }).waitFor();
+      const summary = viewport.locator('button.agent-turn-summary');
+      if ((await summary.getAttribute('aria-expanded')) === 'true') await summary.press('Enter');
+      await summary.and(page.locator('[aria-expanded="false"]')).press('Enter');
+      await summary.and(page.locator('[aria-expanded="true"]')).waitFor();
       await trace.waitFor();
     } else await verifyDisclosure(1);
     await screenshot('finished-b');
@@ -509,8 +515,10 @@ export async function exerciseLiveSessionSwitches(
     }
     const observation = await capture.evaluate(({ frames, clicks }) => ({ frames, clicks }));
     assert.ok(observation.frames.length > 10);
+    // The sidebar can select the target before its cached history is verified.
+    // Until then only the inert previous page may remain, with its own heading.
     const wrong = observation.frames.filter((f) =>
-      f.owners.some((owner) => owner !== f.title || owner !== f.nav),
+      f.owners.some((owner) => owner !== f.title || (owner !== f.nav && !f.holdingPrevious)),
     );
     assert.deepEqual(wrong.slice(0, 3), [], 'cross-session content under the selected heading');
     assert.ok(

@@ -235,6 +235,7 @@ test('failed selection and unavailable observation share one read while the orig
       'lookupInteraction',
       'outputs.sources',
       'outputs.query',
+      'settings.skills.projects',
     ]);
     expect(f.calls.filter((request) => !reads.has(request.method))).toEqual([]);
     const outputQueries = () =>
@@ -343,7 +344,7 @@ for (const recoveredDependency of ['directory', 'answer'] as const) {
     });
     const approve = () =>
       [...f.dom.window.document.querySelectorAll('button')].find(
-        (button) => button.textContent === '仅此次',
+        (button) => button.textContent === '允许一次',
       );
     try {
       await f.render();

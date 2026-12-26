@@ -114,21 +114,18 @@ test.skipIf(process.platform !== 'darwin')(
     writeFileSync(
       userConfiguration.path,
       JSON.stringify({
-        modelId: 'fixed',
-        models: [
-          {
-            id: 'fixed',
-            provider: 'compatible',
-            model: 'fixed',
+        providers: {
+          fixed: {
+            type: 'openai-compatible',
             baseURL: `${provider.url.href}v1`,
             // This finite Files Provider does not implement the summary algorithm.
-            modelCapabilities: { contextWindowTokens: 1_000_000 },
+            models: { fixed: { contextWindowTokens: 1_000_000 } },
           },
-        ],
-        tools: [
-          { id: 'files.read', definitionVersion: '5' },
-          { id: 'files.write', definitionVersion: '3' },
-        ],
+        },
+        agent: {
+          model: 'fixed:fixed',
+          tools: { mode: 'selected', include: ['files.read', 'files.write'] },
+        },
       }),
     );
     const launch = (id: string) =>

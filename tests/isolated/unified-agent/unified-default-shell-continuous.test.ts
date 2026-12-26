@@ -30,7 +30,8 @@ test('the continuous local Provider route excludes unsupported OS proxy discover
   const before = { ...process.env };
   const env = loopbackModelEnvironment(new URL('http://127.0.0.1:43123/'));
   const transport = await resolveModelTransport({ env, systemProxy });
-  expect(transport.fetch).toBe(fetch);
+  const response = await transport.fetch(new URL('data:text/plain,local'));
+  expect(await response.text()).toBe('local');
   expect(discoveries).toBe(1);
   expect(env.NO_PROXY).toBe('127.0.0.1,localhost');
   expect(env.no_proxy).toBe(env.NO_PROXY);

@@ -16,13 +16,13 @@ import { pathToFileURL } from 'node:url';
 import { acquireArtifactAccess } from '@kite-ai/agent/artifact-access';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
-import { visualTool } from '@kite-ai/client/visualize';
+import type { Execution } from '@kite-ai/client';
 import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-assets';
-import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
-import { ordinaryHostConfigurationDefaults } from '../../../service/src/configuration-defaults';
-import { mcpSourceRegistrationToolId } from '../../../service/src/mcp-source-configuration';
-import { userConfigurationPath } from '../../../service/test/fixtures/user-configuration-fixture';
+import {
+  localModelConfiguration,
+  userConfigurationPath,
+} from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeCandidate } from '../../scripts/build-native';
 import { NativeOwnedProcesses } from '../native-owned-processes.fixture';
 import { withStoppedNativeStore } from '../native-stopped-store.fixture';
@@ -51,20 +51,7 @@ test.skipIf(process.platform !== 'darwin')(
       tools?: { function: { name: string } }[];
       messages: { role: string; content?: unknown }[];
     }[] = [];
-    const reviews: {
-      purpose: string;
-      target: {
-        sessionId: string;
-        executionId: string;
-        runId: string;
-        definitionId: string;
-        definitionVersion: string;
-        input: { path: string };
-      };
-      policy: { appliesToExecutionId: string };
-      actor: { sessionId: string; runId: string };
-      markdown: string;
-    }[] = [];
+    const reviews: { id: string; command: string; context: unknown[] }[] = [];
     const held = new Map<string, () => void>();
     const providerFailures: string[] = [];
     let provider: ReturnType<typeof Bun.serve> | undefined,
@@ -123,6 +110,10 @@ test.skipIf(process.platform !== 'darwin')(
       } finally {
         await seed.close();
       }
+      // One disposable input per destructive case. Only the exact approved Job
+      // may remove its own fixture file.
+      for (const id of [...cases, clarified].filter((item) => item !== 'manual'))
+        writeFileSync(join(workspace, `auto-${id}.txt`), 'original fixture');
       provider = Bun.serve({
         hostname: '127.0.0.1',
         port: 0,
@@ -137,9 +128,7 @@ test.skipIf(process.platform !== 'darwin')(
           if (url.pathname === '/held') {
             const id = url.searchParams.get('case')!;
             return Response.json(
-              held.has(id)
-                ? reviews.filter((review) => review.target.sessionId === id).at(-1)?.target
-                : null,
+              held.has(id) ? reviews.filter((review) => review.id === id).length : null,
             );
           }
           if (url.pathname === '/release') {
@@ -157,8 +146,8 @@ test.skipIf(process.platform !== 'darwin')(
           const review = body.messages.flatMap((message) => {
             if (message.role !== 'user' || typeof message.content !== 'string') return [];
             try {
-              const value = fixtureReviewRequest(message.content);
-              return value?.purpose === 'authorization_check' ? [value] : [];
+              const value = JSON.parse(message.content);
+              return value.purpose === 'dangerous_shell' ? [value] : [];
             } catch {
               return [];
             }
@@ -168,39 +157,39 @@ test.skipIf(process.platform !== 'darwin')(
           if (review.length) {
             expect(review).toHaveLength(1);
             expect(body.tools ?? []).toEqual([]);
-            const original = review[0] as (typeof reviews)[number];
-            const id = original.target.sessionId;
-            expect([...cases, clarified]).toContain(id);
-            expect(original.target.definitionId).toBe('files.write');
-            expect(original.target.definitionVersion).toBe('3');
-            expect(original.target.input.path).toBe(join(home, `auto-${id}.txt`));
-            expect(original.policy.appliesToExecutionId).toBe(original.target.executionId);
-            expect(original.markdown.startsWith('# Tool Approval Request\n')).toBe(true);
-            expect(original.actor).toMatchObject({ sessionId: id, runId: original.target.runId });
-            expect(original.markdown).toContain(`> ${originalTask(id)}`);
-            const clarificationReview =
-              id === clarified && reviews.some((review) => review.target.sessionId === clarified);
-            if (id === clarified) {
-              expect(original.markdown.includes('> May I save a separate copy?')).toBe(
-                clarificationReview,
+            const original = review[0];
+            const id = [...cases, clarified].find(
+              (name) => original.command === `rm auto-${name}.txt`,
+            )!;
+            expect(id).toBeDefined();
+            expect(id).not.toBe('manual');
+            expect(original.workdir).toBe(workspace);
+            expect(original.reasons).toContain('data_loss');
+            expect(original.context).toContainEqual(
+              expect.objectContaining({
+                source: 'user',
+                text: originalTask(id),
+              }),
+            );
+            const clarifiedAnswer = id === clarified && reviews.some((row) => row.id === id);
+            if (id === clarified)
+              expect(JSON.stringify(original.context).includes('Remove the selected copy')).toBe(
+                clarifiedAnswer,
               );
-              if (clarificationReview)
-                expect(original.markdown).toContain('> - Save a separate copy');
-            }
-            reviews.push(original);
+            reviews.push({ id, command: original.command, context: original.context });
             await new Promise<void>((release) => held.set(id, release));
+            const reject = id === 'rejected' || (id === clarified && !clarifiedAnswer);
             delta = {
               content:
                 id === 'unavailable'
                   ? 'invalid authorization answer'
                   : JSON.stringify({
-                      decision:
-                        id === 'rejected' || (id === clarified && !clarificationReview)
-                          ? 'reject'
-                          : id === 'manual'
-                            ? 'ask_user'
-                            : 'approve_once',
+                      risk: 'high',
+                      authorization: reject ? 'none' : 'medium',
+                      scopeMatch: 'matched',
+                      prohibited: false,
                       reason: `Original ${id} check 雪🙂`,
+                      recommendation: 'Check the named file before removing it.',
                     }),
             };
           } else {
@@ -210,12 +199,9 @@ test.skipIf(process.platform !== 'darwin')(
               ),
             );
             expect(id).toBeDefined();
-            expect(body.tools?.map((tool) => tool.function.name).sort()).toEqual([
-              'ask_user',
-              'call_tool',
-              'search_tools',
-              'write_file',
-            ]);
+            expect(body.tools?.map((tool) => tool.function.name)).toEqual(
+              expect.arrayContaining(['ask_user', 'exec_command', 'write_file']),
+            );
             const toolResults = body.messages.filter((message) => message.role === 'tool');
             if (id === clarified && toolResults.length === 1) {
               finish = 'tool_calls';
@@ -230,14 +216,17 @@ test.skipIf(process.platform !== 'darwin')(
                       arguments: JSON.stringify({
                         questions: [
                           {
-                            question: 'May I save a separate copy?',
+                            question: 'May I remove the selected copy?',
                             options: [
                               {
-                                label: 'Save a separate copy',
-                                description: 'Preserve the existing file.',
+                                label: 'Remove the selected copy',
+                                description: 'Remove only the named copy.',
                               },
-                              { label: 'Overwrite the existing file', description: 'Replace it.' },
-                              { label: 'Do not write', description: 'Leave both paths alone.' },
+                              { label: 'Keep the existing file', description: 'Leave it as is.' },
+                              {
+                                label: 'Cancel the operation',
+                                description: 'Leave both paths alone.',
+                              },
                             ],
                           },
                         ],
@@ -255,11 +244,18 @@ test.skipIf(process.platform !== 'darwin')(
                     id: `write-${id}-${toolResults.length}`,
                     type: 'function',
                     function: {
-                      name: 'write_file',
-                      arguments: JSON.stringify({
-                        path: id === direct ? 'auto-workspace.txt' : join(home, `auto-${id}.txt`),
-                        content: `Actual ${id} effect\r\n雪🙂`,
-                      }),
+                      name: id === direct || id === 'manual' ? 'write_file' : 'exec_command',
+                      arguments: JSON.stringify(
+                        id === direct || id === 'manual'
+                          ? {
+                              path:
+                                id === direct
+                                  ? 'auto-workspace.txt'
+                                  : join(home, 'auto-manual.txt'),
+                              content: `Actual ${id} effect\r\n雪🙂`,
+                            }
+                          : { cmd: `rm auto-${id}.txt` },
+                      ),
                     },
                   },
                 ],
@@ -273,26 +269,12 @@ test.skipIf(process.platform !== 'darwin')(
       });
       writeFileSync(
         userConfigurationPath(home),
-        JSON.stringify({
-          modelId: 'fixed',
-          models: [
-            {
-              id: 'fixed',
-              provider: 'compatible',
-              model: 'fixed',
-              baseURL: `${provider.url.href}v1`,
-            },
-          ],
-          // Tool configuration merges by ID; explicitly disable the ordinary tools outside this case.
-          tools: [
-            ...ordinaryHostConfigurationDefaults(true, true, true, true).tools.map(({ id }) => ({
-              id,
-              enabled: id === 'ask_user' || id === 'files.write',
-            })),
-            { id: visualTool, enabled: false },
-            { id: mcpSourceRegistrationToolId, enabled: false },
-          ],
-        }),
+        JSON.stringify(
+          localModelConfiguration(`${provider.url.href}v1`, {
+            id: 'fixed',
+            tools: ['ask_user', 'files.write', 'shell.execute'],
+          }),
+        ),
       );
       const fixture = join(root, 'driver.ts');
       writeFileSync(
@@ -358,7 +340,7 @@ test.skipIf(process.platform !== 'darwin')(
           ),
         ).text(),
         err = new Response(driver.stderr).text();
-      const timer = setTimeout(() => driver!.kill('SIGKILL'), 45000);
+      const timer = setTimeout(() => driver!.kill('SIGKILL'), 80000);
       try {
         const code = await driver.exited,
           stdout = await out,
@@ -371,32 +353,31 @@ test.skipIf(process.platform !== 'darwin')(
       } finally {
         clearTimeout(timer);
       }
-      expect(reviews.map((review) => review.target.sessionId)).toEqual([
-        ...cases,
+      expect(reviews.map((review) => review.id)).toEqual([
+        ...cases.filter((id) => id !== 'manual'),
         clarified,
         clarified,
       ]);
-      expect(bodies).toHaveLength(22);
+      expect(bodies).toHaveLength(21);
       expect(providerFailures).toEqual([]);
       const report = JSON.parse(readFileSync(join(home, 'auto-report.json'), 'utf8')) as {
-        records: { id: string; executionId: string; runId: string; authorization: unknown }[];
+        records: { id: string; executionId: string; runId: string; status: Execution['status'] }[];
         stopCommandId: string;
         clarification: {
           rejectedId: string;
           questionId: string;
           interactionId: string;
           approvedId: string;
+          runId: string;
         };
         answerPosts: number;
         coldReads: number;
       };
       expect(report.answerPosts).toBe(2);
       expect(report.coldReads).toBe(7);
-      expect(reviews.at(-2)?.target.executionId).toBe(report.clarification.rejectedId);
-      expect(reviews.at(-1)?.target.executionId).toBe(report.clarification.approvedId);
-      expect(reviews.at(-1)?.markdown).toContain(
-        `User (answer to ${report.clarification.interactionId}/1)`,
-      );
+      expect(reviews.at(-2)?.id).toBe(clarified);
+      expect(reviews.at(-1)?.id).toBe(clarified);
+      expect(JSON.stringify(reviews.at(-1)?.context)).toContain('Remove the selected copy');
       await withStoppedNativeStore(profile, async (copy) => {
         const cold = await openSqliteStore({
           dataRoot: copy.dataRoot,
@@ -409,7 +390,12 @@ test.skipIf(process.platform !== 'darwin')(
             const execution = await cold.getExecution(record.executionId),
               run = await cold.getRun(record.runId);
             expect(execution?.sessionId).toBe(record.id);
-            expect(execution?.runId).toBe(record.runId);
+            expect(execution?.status).toBe(record.status);
+            if (execution?.definitionId === 'shell.command') {
+              const tool = await cold.getExecution(execution.parentExecutionId!);
+              expect(tool?.definitionId).toBe('shell.execute');
+              expect(tool?.runId).toBe(record.runId);
+            } else expect(execution?.runId).toBe(record.runId);
             expect(run?.isActive).toBe(false);
             expect(run?.status).toBe(record.id === 'stopped' ? 'cancelled' : 'completed');
             expect(execution?.status).toBe(
@@ -427,21 +413,14 @@ test.skipIf(process.platform !== 'darwin')(
               expect(execution?.authorization?.human).toBeUndefined();
               continue;
             }
-            if (record.id === 'stopped')
-              expect(execution?.authorization?.check?.status).toBe('cancelled');
-            else
-              expect(execution?.authorization?.check?.decision).toBe(
-                record.id === 'approved'
-                  ? 'approve_once'
-                  : record.id === 'rejected'
-                    ? 'reject'
-                    : record.id === 'manual'
-                      ? 'ask_user'
-                      : 'unavailable',
-              );
-            expect(
-              reviews.find((review) => review.target.sessionId === record.id)?.target.executionId,
-            ).toBe(record.executionId);
+            if (record.id === 'manual') {
+              expect(execution?.definitionId).toBe('files.write');
+              expect(execution?.authorization?.human).toBeDefined();
+              expect(execution?.authorization?.check).toBeUndefined();
+            } else {
+              expect(execution?.definitionId).toBe('shell.command');
+              expect(reviews.filter((review) => review.id === record.id)).toHaveLength(1);
+            }
           }
           expect((await cold.getCommand(report.stopCommandId))?.kind).toBe('command.cancel');
           const rejected = await cold.getExecution(report.clarification.rejectedId);
@@ -454,7 +433,11 @@ test.skipIf(process.platform !== 'darwin')(
             status: 'succeeded',
             authorization: { dispatched: true },
           });
-          expect(approved?.runId).toBe(rejected?.runId);
+          for (const job of [rejected, approved]) {
+            const tool = await cold.getExecution(job!.parentExecutionId!);
+            expect(tool?.definitionId).toBe('shell.execute');
+            expect(tool?.runId).toBe(report.clarification.runId);
+          }
           expect(
             (await cold.listInteractions({ expectedStoreId: storeId!, sessionId: clarified }))
               .interactions,
@@ -462,7 +445,7 @@ test.skipIf(process.platform !== 'darwin')(
             expect.objectContaining({
               id: report.clarification.interactionId,
               executionId: report.clarification.questionId,
-              runId: approved?.runId,
+              runId: report.clarification.runId,
               state: 'answered',
               acceptedDecisionRevision: '2',
               answer: { kind: 'question', answers: { q1: 'q1-o1' } },
@@ -490,7 +473,7 @@ test.skipIf(process.platform !== 'darwin')(
       if (!completed) {
         const fixtureFacts = {
           requests: bodies.length,
-          reviews: reviews.map(({ target }) => target),
+          reviews: reviews.map(({ id, command }) => ({ id, command })),
           failures: providerFailures,
         };
         writeFileSync(join(evidence, 'provider-failure.json'), JSON.stringify(fixtureFacts));

@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { createAskUserExtension } from '@kite-ai/agent/ask-user';
+import { createConfigurationSnapshot } from '@kite-ai/agent/config';
 import type { Json, ToolContext } from '@kite-ai/agent/extensions';
 import type { Command, Interaction, Session } from '@kite-ai/client';
 import { JSDOM } from 'jsdom';
@@ -85,6 +86,26 @@ test('Native opens a single text editor and retains drafts while the original an
   const lookupIds: string[] = [];
   const { promise: holdAnswer, resolve: releaseAnswer } = Promise.withResolvers<void>();
   const { promise: lookedUp, resolve: recordLookup } = Promise.withResolvers<void>();
+  const configuration = {
+    modelId: 'model',
+    snapshot: JSON.parse(
+      JSON.stringify(
+        createConfigurationSnapshot({
+          modelId: 'model',
+          tools: [],
+          models: [
+            {
+              id: 'model',
+              provider: 'compatible',
+              model: 'Model',
+              protocol: 'chat-completions',
+              baseURL: 'http://127.0.0.1/v1',
+            },
+          ],
+        }),
+      ),
+    ),
+  };
   const state = (): NativeState => ({
     generation: 1,
     creationSubmissions: [],
@@ -98,6 +119,7 @@ test('Native opens a single text editor and retains drafts while the original an
       session: sessions.find((session) => session.id === selected)!,
       runs: [
         {
+          configuration,
           id: `run-${selected}`,
           sessionId: selected,
           originCommandId: `work-${selected}`,
@@ -165,6 +187,27 @@ test('Native opens a single text editor and retains drafts while the original an
       }
       if (input.method === 'messages')
         return { messages: [], nextAfterSeq: null, highWaterSeq: '0' };
+      if (input.method === 'input.models.read' || input.method === 'conversation.models.read')
+        return {
+          kind: 'settings.models',
+          observationId: 1,
+          scope: 'user',
+          storeId: 'store',
+          canWrite: false,
+          errors: [],
+          defaultModelId: 'model',
+          models: [
+            {
+              id: 'model',
+              provider: 'compatible',
+              model: 'Model',
+              enabled: true,
+              configured: true,
+              diagnostics: [],
+              reasoningEffortChoices: [],
+            },
+          ],
+        };
       if (input.method === 'draft.read')
         return {
           id: input.sessionId,
@@ -176,7 +219,7 @@ test('Native opens a single text editor and retains drafts while the original an
         } satisfies NativeDraft;
       if (input.method === 'interaction.answer') {
         if (JSON.stringify(input.answer).includes('保留失败草稿'))
-          throw Error('interaction_answer_invalid');
+          throw Object.assign(Error('view_not_ready'), { code: 'view_not_ready' });
         posts++;
         const card = cards[selected]!;
         await holdAnswer;
@@ -247,7 +290,7 @@ test('Native opens a single text editor and retains drafts while the original an
     expect(posts).toBe(0);
     await edit('保留失败草稿');
     await click('提交回答');
-    expect(host.body.textContent).toContain('回答未保存，可以停止当前任务。');
+    expect(host.body.textContent).toContain('回答提交失败。');
     expect(host.querySelector('.questionnaire-error')).toBeNull();
     expect(text().value).toBe('保留失败草稿');
     await edit('  original A\n雪🙂  ');
@@ -308,8 +351,9 @@ test('Native opens a single text editor and retains drafts while the original an
     await act(async () => Promise.race([lookedUp, Bun.sleep(2000)]));
     expect(lookupIds).toContain('original-answer');
     await click('Question A');
-    expect(text()).toBeNull();
-    expect(host.querySelector('.question-submission')).toBeNull();
+    expect(text().matches(':disabled')).toBe(true);
+    expect(text().value).toBe('  original A\n雪🙂  ');
+    expect(host.querySelector('.question-submission')?.getAttribute('data-phase')).toBe('unknown');
     expect(posts).toBe(1);
     await click('Question B');
     const original = submissions[0]!;

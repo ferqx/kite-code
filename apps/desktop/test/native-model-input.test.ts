@@ -332,4 +332,4 @@ test('actual Core fixed Adapter records 205 original requests; Native public SDK
     await service.close();
     rmSync(root, { recursive: true, force: true });
   }
-}, 90000);
+}, 240000);

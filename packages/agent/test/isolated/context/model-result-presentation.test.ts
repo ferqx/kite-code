@@ -79,6 +79,7 @@ test('child presentation preserves exact source identity, selected ranges and by
   expect(header.origin).toEqual(input.origin);
   expect(header.inclusion).toBe('automatic');
   expect(header.child).toEqual({
+    dispatch_id: 'carrier',
     agentId: 'child',
     runId: 'child-run',
     status: 'completed',

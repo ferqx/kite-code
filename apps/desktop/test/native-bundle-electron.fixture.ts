@@ -23,7 +23,16 @@ async function observedState(
       window.kiteNative!.request({ method: 'state', generation: 1 }),
     )) as NativeState;
     if (accepts(value)) return value;
-    if (Date.now() >= deadline) throw Error('native_bundle_observation_timeout');
+    if (Date.now() >= deadline) {
+      console.error('native_bundle_observation_timeout', {
+        sessionId: value.selection?.session.id,
+        mode: value.selection?.permissions?.mode.mode,
+        unavailable: value.selection?.permissionUnavailable,
+        pending: value.selection?.interactions.map(({ id, state }) => ({ id, state })),
+        permissionAttempts: value.permissionSubmissions.map(({ kind, phase }) => ({ kind, phase })),
+      });
+      throw Error('native_bundle_observation_timeout');
+    }
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
 }
@@ -71,11 +80,14 @@ async function readOriginalFileChanges(page: import('playwright').Page) {
   if ((await process.getAttribute('aria-expanded')) === 'true') await process.click();
   assert.equal(await process.getAttribute('aria-expanded'), 'false');
   await process.click();
-  for (const group of await page.locator('button.conversation-trace-trigger').all())
+  for (const group of await page
+    .locator('button.conversation-trace-trigger, .tool-activity-aggregate > .tool-activity-summary')
+    .all())
     if ((await group.getAttribute('aria-expanded')) === 'false') await group.click();
   assert.equal(await process.getAttribute('aria-expanded'), 'true');
   assert.equal(await final.count(), 1);
-  await page.locator('.tool-activity-summary [role="img"][aria-label^="已人工批准"]').waitFor();
+  const source = page.locator('.tool-activity-step').filter({ hasText: 'bundle-source.txt' });
+  await source.getByRole('img', { name: '已人工批准', exact: true }).waitFor();
   await openSessionTools(page);
   const history = page.locator('[data-interaction-history]');
   await history.locator(':scope > summary').click();
@@ -219,9 +231,12 @@ async function readOriginalFileChanges(page: import('playwright').Page) {
   });
   assert.ok(modelFacts && 'models' in modelFacts && 'defaultModelId' in modelFacts);
   assert.equal(modelFacts.storeId, storeId);
-  assert.equal(modelFacts.defaultModelId, 'fixed');
+  assert.equal(
+    modelFacts.models.find((model) => model.model === 'fixed')?.id,
+    modelFacts.defaultModelId,
+  );
   assert.ok(
-    modelFacts.models.some((model) => model.id === 'fixed' && model.enabled && model.configured),
+    modelFacts.models.some((model) => model.model === 'fixed' && model.enabled && model.configured),
   );
   const settings = await openSettingsCategory(page, '常规');
   const editor = settings.getByRole('combobox', {
@@ -544,7 +559,7 @@ async function readOriginalTheme(page: import('playwright').Page, cold: boolean)
       await settings.locator('.native-settings-back[data-back-to="categories"]').click();
     await appearance.click();
     const option = settings.getByRole('radio', { name: label, exact: true });
-    await option.click();
+    await settings.locator('label.theme-option').filter({ has: option }).click();
     await matches(preference);
     await settings.getByRole('radio', { name: label, exact: true, checked: true }).waitFor();
     assert.equal(await page.evaluate(() => localStorage.getItem('kite.desktop.theme')), preference);
@@ -854,18 +869,22 @@ try {
     1,
   );
   console.log('native_driver_stage: submitted');
+  // The first card, two session switches, the approved read and the mode
+  // change are separate operations. Each observation starts at its own action.
   const approvals: string[] = [],
     deadline = Date.now() + 10000;
   while (Date.now() < deadline) {
-    if (await page.getByText('轮次：completed', { exact: true }).isVisible()) break;
-    const approve = page.getByRole('button', { name: '允许写入工作区外', exact: true });
+    if (await page.locator('.agent-turn-final').isVisible()) break;
+    const approve = page.locator(
+      'article[aria-label^="approval "] button[aria-description="仅批准此次"]',
+    );
     if (await approve.isVisible()) {
       const state = await page.evaluate(
           async () =>
             (await window.kiteNative!.request({ method: 'state', generation: 1 })) as NativeState,
         ),
         card = state.selection?.interactions.find(
-          (value) => value.state === 'pending' && value.definitionId === 'shell.execute',
+          (value) => value.state === 'pending' && value.definitionId === 'files.read',
         );
       if (!card) {
         console.log(
@@ -886,11 +905,10 @@ try {
         // only an unanswered card requires its tool's pending approval label.
         const process = page.locator('.agent-turn-summary[aria-expanded="false"]').first();
         if (await process.count()) await process.click();
-        const write = page
+        const read = page
           .locator('.tool-activity-summary')
-          .filter({ hasText: 'bundle approval probe' })
           .filter({ has: page.getByRole('img', { name: '等待人工审批', exact: true }) });
-        while (!(await write.isVisible())) {
+        while (!(await read.isVisible())) {
           // The interaction card can precede the saved process metadata. Expand
           // the real process when it arrives, within the same original deadline.
           const pendingProcess = page.locator('.agent-turn-summary[aria-expanded="false"]').first();
@@ -920,11 +938,11 @@ try {
           }
           assert.ok(
             Date.now() < deadline,
-            'original pending Shell metadata and group became visible',
+            'original pending read metadata and group became visible',
           );
           await page.waitForTimeout(20);
         }
-        assert.ok(!(await write.textContent())!.includes('等待人工审批'));
+        assert.ok(!(await read.textContent())!.includes('等待人工审批'));
         if (approvals.length === 0) {
           const pendingRow = page
             .getByRole('button', { name: /^(write one|File write)$/ })
@@ -943,7 +961,7 @@ try {
           const reading = await observedState(
             page,
             (value) => value.selection?.session.id === 's' && !value.selection.viewLoading,
-            deadline,
+            Date.now() + 10000,
           );
           assert.equal(reading.selection?.session.id, 's');
           const activity = reading.directory!.sessions.find(
@@ -967,7 +985,7 @@ try {
               !value.selection.permissionUnavailable &&
               !!value.selection.permissions &&
               value.selection.interactions.some((interaction) => interaction.id === card.id),
-            deadline,
+            Date.now() + 10000,
           );
           assert.equal(original.selection?.session.id, actualSession);
           assert.equal(original.selection?.permissions?.mode.mode, 'accept_edits');
@@ -979,9 +997,9 @@ try {
           );
         }
         approvals.push(card.id);
-        const originalApproval = page
-          .getByRole('article', { name: `approval ${card.id}`, exact: true })
-          .getByRole('button', { name: '允许写入工作区外', exact: true });
+        const article = page.getByRole('article', { name: `approval ${card.id}`, exact: true });
+        assert.ok((await article.innerText()).includes(join(home, 'bundle-source.txt')));
+        const originalApproval = article.getByRole('button', { name: '允许一次', exact: true });
         assert.equal(await originalApproval.getAttribute('aria-description'), '仅批准此次');
         await originalApproval.click();
         await observedState(
@@ -990,19 +1008,20 @@ try {
             value.selection?.executions.some(
               (row) => row.id === card.executionId && row.status === 'succeeded',
             ) === true,
-          deadline,
+          Date.now() + 10000,
         );
         await permission.click();
-        await page.getByRole('menuitemradio', { name: /自动审核/ }).click();
+        await page.getByRole('menuitemradio', { name: /自动执行/ }).click();
         await observedState(
           page,
           (value) =>
             value.selection?.session.id === state.selection?.session.id &&
             value.selection?.permissions?.mode.mode === 'auto' &&
             !value.selection.permissionUnavailable,
-          deadline,
+          Date.now() + 10000,
         );
         assert.equal((await fetch(`${control}/auto-ready`, { method: 'POST' })).status, 204);
+        break;
       }
     }
     await page.waitForTimeout(20);
@@ -1040,7 +1059,7 @@ try {
       }),
     ),
   );
-  await page.getByText('轮次：completed', { exact: true }).waitFor();
+  await page.locator('.agent-turn-final').waitFor();
   assert.equal(approvals.length, 1);
   console.log('native_driver_stage: completed');
   assert.equal(

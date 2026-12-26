@@ -15,6 +15,7 @@ async function withDom(
   }) => Promise<void>,
 ) {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { pretendToBeVisual: true });
+  Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
   const keys = [
     'window',
     'document',

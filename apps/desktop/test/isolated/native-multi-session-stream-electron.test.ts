@@ -15,7 +15,10 @@ import { pathToFileURL } from 'node:url';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { directoryLink, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
-import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
+import {
+  localModelConfiguration,
+  ownedUserConfiguration,
+} from '../../../service/test/fixtures/user-configuration-fixture';
 import {
   buildMixedShellSupervisor,
   mixedShellConfiguration,
@@ -549,25 +552,22 @@ test.skipIf(process.platform !== 'darwin').each(scenarios)(
     let owner: NativeOwnedProcesses | undefined;
     let succeeded = false;
     try {
+      const modelConfig = localModelConfiguration(`${provider.url.href}v1`, {
+        id: 'fixture',
+        tools: switching
+          ? ['files.read']
+          : ['task.spawn', ...(shell ? ['shell.execute', 'shell.read', 'shell.stop'] : [])],
+      });
       writeFileSync(
         configuration.path,
         JSON.stringify({
-          modelId: 'fixture',
-          models: [
-            {
-              id: 'fixture',
-              provider: 'compatible',
-              model: 'fixture',
-              baseURL: `${provider.url.href}v1`,
-              // This streaming Provider does not implement the summary algorithm.
-              modelCapabilities: { contextWindowTokens: 1_000_000 },
+          ...modelConfig,
+          providers: {
+            fixture: {
+              ...modelConfig.providers.fixture,
+              models: { fixture: { contextWindowTokens: 1_000_000 } },
             },
-          ],
-          tools: switching
-            ? [{ id: 'files.read', definitionVersion: '5' }]
-            : ['task.spawn', ...(shell ? ['shell.execute', 'shell.read', 'shell.stop'] : [])].map(
-                (id) => ({ id, definitionVersion: '1' }),
-              ),
+          },
         }),
       );
       const serviceOutdir = join(root, 'apps/service/dist');

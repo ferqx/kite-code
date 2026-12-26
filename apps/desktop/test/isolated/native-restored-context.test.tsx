@@ -284,6 +284,7 @@ test('restored Native Context explicitly includes the original suppressed Job an
       },
     };
     dom = new JSDOM('<div id="root"></div>');
+    Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
     Object.assign(globalThis, {
       window: dom.window,
       document: dom.window.document,

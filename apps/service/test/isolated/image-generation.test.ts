@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
-import { createTemporaryCredentialBackend } from '@kite-ai/agent/config';
+import { createCredentialVault, createTemporaryCredentialBackend } from '@kite-ai/agent/config';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { AgentClient } from '@kite-ai/client';
@@ -187,27 +187,34 @@ async function fixture(
         { preconnect: fetch.preconnect },
       ),
     });
+  const credentialBackend = createTemporaryCredentialBackend();
+  const credential = await createCredentialVault({ backend: credentialBackend }).put(
+    'fixture-only',
+  );
   writeFileSync(
     user,
     JSON.stringify(
       localCodex
-        ? { model: `${localCodex.discover()!.alias}:local` }
+        ? { agent: { model: `${localCodex.discover()!.alias}:local` } }
         : {
-            provider: {
+            providers: {
               paint: {
                 type: options.provider ?? 'openai',
                 protocol,
                 baseURL: `http://127.0.0.1:${server.port}/v1`,
-                apiKey: 'fixture-only',
-                models: ['local', ...(options.disabledImageModels ?? [])],
+                credentialRef: credential.id,
+                models: {
+                  local: {},
+                  ...Object.fromEntries(
+                    (options.disabledImageModels ?? []).map((name) => [name, { enabled: false }]),
+                  ),
+                },
               },
             },
-            model: 'paint:local',
-            disabledModels: options.disabledImageModels?.map((name) => ({
-              provider: 'paint',
-              name,
-            })),
-            ...(options.disabled ? { tools: [{ id: 'image.generate', enabled: false }] } : {}),
+            agent: {
+              model: 'paint:local',
+              ...(options.disabled ? { tools: { mode: 'selected', include: ['files.read'] } } : {}),
+            },
           },
     ),
   );
@@ -218,7 +225,7 @@ async function fixture(
       userConfigurationPath: user,
       localCodex,
       ordinaryHostTools: true,
-      credentialBackend: createTemporaryCredentialBackend(),
+      credentialBackend,
     });
     store = await openSqliteStore(profile);
     const runtime = createRuntime({

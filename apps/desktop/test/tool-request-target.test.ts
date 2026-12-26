@@ -84,7 +84,13 @@ test('short purposes are single-line and bounded without exposing code or unknow
   expect(nativeToolRequestTarget({ code, description: '读取\n天气' }, 'browser.execute', '1')).toBe(
     '读取 天气',
   );
-  for (const description of [undefined, '', '   ', '读'.repeat(11), '🙂'.repeat(11), 1, {}])
+  for (const char of ['读', '🙂']) {
+    for (const length of [11, 80, 81])
+      expect(
+        nativeToolRequestTarget({ code, description: char.repeat(length) }, 'browser.execute', '1'),
+      ).toBe(length <= 80 ? char.repeat(length) : char.repeat(79) + '…');
+  }
+  for (const description of [undefined, '', '   ', 1, {}])
     expect(nativeToolRequestTarget({ code, description }, 'browser.execute', '1')).toBeUndefined();
   expect(
     nativeToolRequestTarget({ code, description: '读取天气' }, 'browser.execute', 'future'),

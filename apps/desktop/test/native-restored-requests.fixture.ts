@@ -42,13 +42,20 @@ export async function restoredRequests(app: ElectronApplication): Promise<Observ
   return app.evaluate('globalThis.__restoredAudit.requests');
 }
 
-export async function assertNoReplay(app: ElectronApplication, forkId: string, sealed = false) {
+export async function assertNoReplay(
+  app: ElectronApplication,
+  forkId: string,
+  sourceRunId?: string,
+) {
   const requests = await restoredRequests(app);
   const storeId = (await app.evaluate('globalThis.__restoredAudit.expectedStoreId')) as string;
   assert.deepEqual(unexpectedSessionWrites(requests, storeId, ['s', 'other', forkId]), []);
-  if (sealed)
+  if (sourceRunId)
     assert.deepEqual(
-      requests.filter(({ path }) => path.startsWith('/v1/runs/')),
+      requests.filter(
+        ({ method, path }) =>
+          path.startsWith('/v1/runs/') && (method !== 'GET' || path !== `/v1/runs/${sourceRunId}`),
+      ),
       [],
     );
 }

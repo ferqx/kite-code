@@ -16,21 +16,21 @@ test('full read/write/edit and complete search retain content and hash beyond fo
   const files = createWorkspaceFiles({ root });
   try {
     const content = `first needle\n${'中x'.repeat(3 * 1024 * 1024)}\nlast needle\n`;
-    const written = await files.write({ path: 'large', content, base: null });
+    const written = await files.write({ path: 'large.txt', content, base: null });
     expect(written.baseline.size).toBeGreaterThan(8 * 1024 * 1024);
     expect(written.baseline.hash).toBe(createHash('sha256').update(content).digest('hex'));
-    expect((await files.read('large')).content).toBe(content);
-    const page = await files.read('large', { offset: 3 });
+    expect((await files.read('large.txt')).content).toBe(content);
+    const page = await files.read('large.txt', { offset: 3 });
     expect(page.content).toBe('last needle\n');
     expect(page.baseline).toEqual(written.baseline);
     const edited = await files.edit({
-      path: 'large',
+      path: 'large.txt',
       base: written.baseline,
       find: content,
       replace: `${content}repaired\n`,
       occurrences: 1,
     });
-    expect(readFileSync(join(root, 'large'), 'utf8')).toBe(`${content}repaired\n`);
+    expect(readFileSync(join(root, 'large.txt'), 'utf8')).toBe(`${content}repaired\n`);
     expect(edited.baseline.hash).toBe(
       createHash('sha256').update(`${content}repaired\n`).digest('hex'),
     );
@@ -111,7 +111,10 @@ test('real UnifiedExecution writes from a scoped large Artifact, reads complete 
       return files.write(input);
     },
   };
-  const responses = [call('fixture_publish', {}), [finish]];
+  const responses: ModelEvent[][] = [
+    call('fixture_publish', {}),
+    [{ type: 'text_delta', text: 'Published.' }, finish],
+  ];
   const model = createFixedModel(responses);
   let deny = false;
   const runtime = createRuntime({
@@ -125,7 +128,16 @@ test('real UnifiedExecution writes from a scoped large Artifact, reads complete 
       },
     },
     extensions: [
-      { id: 'builtin.files', version: '2', apiMajor: 1, tools: createFileTools(wrapped) },
+      {
+        id: 'builtin.files',
+        version: '2',
+        apiMajor: 1,
+        tools: createFileTools(wrapped).map((tool) =>
+          tool.id === 'files.write'
+            ? { ...tool, model: { name: 'write_file', snakeCase: true } }
+            : tool,
+        ),
+      },
       {
         id: 'fixture',
         version: '1',
@@ -198,16 +210,16 @@ test('real UnifiedExecution writes from a scoped large Artifact, reads complete 
     expect(producer.status).toBe('succeeded');
     const contentRef = modelReference('artifact', producer.id, 0);
     responses.push(
-      call('write_file', { path: 'large', content_ref: contentRef }),
-      [finish],
-      call('read_file', { path: 'large' }),
-      [finish],
+      call('write_file', { path: 'large.txt', content_ref: contentRef }),
+      [{ type: 'text_delta', text: 'Completed.' }, finish],
+      call('read_file', { path: 'large.txt' }),
+      [{ type: 'text_delta', text: 'Completed.' }, finish],
       call('write_file', { path: 'denied', content_ref: contentRef }),
-      [finish],
+      [{ type: 'text_delta', text: 'Completed.' }, finish],
     );
     await run('write');
     expect(writes).toBe(1);
-    expect(readFileSync(join(workspace, 'large'), 'utf8')).toBe(content);
+    expect(readFileSync(join(workspace, 'large.txt'), 'utf8')).toBe(content);
     await run('read');
     const execution = (await store.listExecutions('s')).find(
       (value) => value.definitionId === 'files.read',
@@ -245,13 +257,11 @@ test('real UnifiedExecution writes from a scoped large Artifact, reads complete 
       6,
       0,
       call('edit_file', {
-        path: 'large',
-        base_ref: summary.base_ref,
-        old_text: 'end\n',
-        new_text: 'REPAIRED\n',
-        expected_matches: 1,
+        path: 'large.txt',
+        old_string: 'end\n',
+        new_string: 'REPAIRED\n',
       }),
-      [finish],
+      [{ type: 'text_delta', text: 'Completed.' }, finish],
     );
     await run('edit');
     const edited = (await store.listExecutions('s')).find(
@@ -259,7 +269,7 @@ test('real UnifiedExecution writes from a scoped large Artifact, reads complete 
     )!;
     expect(edited.status).toBe('succeeded');
     expect(edited.definitionVersion).toBe('2');
-    expect(readFileSync(join(workspace, 'large'), 'utf8')).toBe(
+    expect(readFileSync(join(workspace, 'large.txt'), 'utf8')).toBe(
       content.replace('end\n', 'REPAIRED\n'),
     );
     const completeSearch = await files.search({ text: 'x' });

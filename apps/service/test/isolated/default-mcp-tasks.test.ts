@@ -237,24 +237,24 @@ async function fixture() {
       );
     },
   });
-  const writeConfig = (
-    mcp: unknown[] = [{ id: 'local' }],
-    tools: unknown[] = [{ id: 'mcp.connect', definitionVersion: '1' }],
-  ) =>
+  const writeConfig = (mcp: { id: string }[] = [{ id: 'local' }]) =>
     writeFileSync(
       join(profile.profilePath, 'config.jsonc'),
       JSON.stringify({
-        modelId: 'local',
-        models: [
-          {
-            id: 'local',
-            provider: 'compatible',
-            model: 'local',
+        agent: {
+          model: 'local:local',
+
+          mcp: mcp.length
+            ? { mode: 'selected', include: mcp.map(({ id }) => id) }
+            : { mode: 'none' },
+        },
+        providers: {
+          local: {
+            type: 'openai-compatible',
             baseURL: `${provider.url.href}v1`,
+            models: { local: {} },
           },
-        ],
-        tools,
-        mcp,
+        },
       }),
     );
   writeConfig();
@@ -288,6 +288,7 @@ async function fixture() {
     profile,
     credentialBackend: createTemporaryCredentialBackend(),
     mcp: { servers: [{ id: 'local', transport }], transportPort: port },
+
     // This trusted ceiling narrows only Task Jobs; the real root remains Full.
     permissions: {
       authorize(request) {
@@ -403,6 +404,7 @@ test('default compatible Model learns captured Task tools after connection, ordi
   try {
     expect(f.requests).toEqual([]);
     await f.run('a', 'connect-a');
+
     await bounded(f.taskCreated.promise);
     expect(f.calls).toBe(1);
     expect(f.models.length).toBe(3);
@@ -518,7 +520,7 @@ test('default server selection is a hard boundary in Full; new unselected Run ha
     );
     const calls = f.calls,
       providers = f.models.length;
-    f.writeConfig([], []);
+    f.writeConfig([]);
     await f.run('a', 'selection-removed');
     expect(f.calls).toBe(calls);
     expect(f.models.length).toBe(providers + 2);
@@ -534,9 +536,21 @@ test('default server selection is a hard boundary in Full; new unselected Run ha
     f.writeConfig([{ id: 'not-trusted' }]);
     await f.run('a', 'unknown-server');
     expect(f.calls).toBe(calls);
-    expect(f.models.length).toBe(providers + 2);
-    const bad = await f.store.getCommand('unknown-server');
-    expect(JSON.stringify(bad?.receipt)).toContain('mcp_server_unavailable');
+    expect(f.models.length).toBe(providers + 4);
+    expect(
+      f.models
+        .slice(-2)
+        .every((model) => !JSON.stringify(model.tools).includes('mcp_local_effect_')),
+    ).toBe(true);
+    expect(
+      (await f.store.listExecutions('a')).some(
+        (execution) =>
+          execution.originCommandId === 'unknown-server' &&
+          execution.definitionId?.startsWith('mcp_local_effect_') &&
+          execution.status === 'failed' &&
+          !execution.authorization?.dispatched,
+      ),
+    ).toBe(true);
     expect((await f.store.getExecution(job.id))?.status).toBe('succeeded');
   } finally {
     await f.close();
@@ -561,7 +575,7 @@ test('pure capability listing has actual kind-specific static identities and zer
   expect(before.some((d) => d.kind === 'job' && d.definitionId === 'mcp.connection.local')).toBe(
     true,
   );
-  expect(before.every((d) => d.safeRead === false)).toBe(true);
+  expect(before.filter((d) => d.safeRead).map((d) => d.definitionId)).toEqual(['mcp.result.read']);
   expect(
     mcp
       .listCapabilities()

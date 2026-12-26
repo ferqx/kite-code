@@ -15,8 +15,9 @@ import {
   removeTemporaryDirectory,
   temporaryDirectory,
 } from '../../../../tests/fixtures/test-filesystem';
+import { userSettings } from '../../src/configuration-document';
 import { createConfigurationManagement } from '../../src/configuration-management';
-import { createUserConfiguration } from '../../src/user-configuration';
+import { createUserConfiguration, routeId } from '../../src/user-configuration';
 import { webSearchCredentialScope } from '../../src/web-search-configuration';
 
 async function rejected(promise: Promise<unknown>, expected: string) {
@@ -107,6 +108,7 @@ test('automatic and disabled preferences survive cold replay and preserve dorman
   try {
     const credentialRef = `credential:${randomUUID()}`;
     const old = { ...dedicated, connection: { ...dedicated.connection, credentialRef } };
+    const { id, ...legacy } = old;
     const scope = webSearchCredentialScope(f.profile.profileAccessKey, old);
     const key = syntheticKey();
     await f.vault.writeOwned(scope, key);
@@ -114,9 +116,9 @@ test('automatic and disabled preferences survive cold replay and preserve dorman
       f.file,
       '// keep this comment\n' +
         JSON.stringify({
-          unrelated: 17,
-          webSearch: selected,
-          searchProviders: [old],
+          ui: { language: 'system' },
+          agent: { webSearch: { mode: 'auto' } },
+          searchProviders: { [id]: legacy },
         }),
     );
     const initial = await f.read();
@@ -151,7 +153,9 @@ test('automatic and disabled preferences survive cold replay and preserve dorman
     expect(after.searchProviders).toEqual([]);
     expect(f.user.read().value.searchProviders).toEqual([old]);
     expect(readFileSync(f.file, 'utf8')).toContain('// keep this comment');
-    expect(f.user.read().value.unrelated).toBe(17);
+    expect(JSON.parse(readFileSync(f.file, 'utf8').split('\n').slice(1).join('\n')).ui).toEqual({
+      language: 'system',
+    });
     expect(f.counts).toEqual({ writes: 1, reads: 0, removes: 0 });
     expect((await f.vault.readOwned(scope)) === key).toBe(true);
   } finally {
@@ -166,9 +170,9 @@ test('a manual connection survives restart and label or model edits, but a repla
       type: 'deepseek',
       name: 'Research',
       credentialRef: `credential:${randomUUID()}`,
-      models: ['a', 'b'],
+      models: { a: {}, b: {} },
     };
-    writeFileSync(f.file, JSON.stringify({ provider: { research: connection } }));
+    writeFileSync(f.file, JSON.stringify({ providers: { research: connection } }));
     const before = await f.read();
     expect(before.bindingChoices).toHaveLength(1);
     const providerId = before.bindingChoices![0]!.id;
@@ -186,12 +190,12 @@ test('a manual connection survives restart and label or model edits, but a repla
     expect(after.webSearch).toEqual(input.webSearch);
     expect(JSON.stringify(after)).not.toContain('credential:');
     const raw = JSON.parse(readFileSync(f.file, 'utf8'));
-    expect(raw.webSearch).toEqual({ mode: 'provider', bindingId: providerId });
-    raw.provider.research.name = 'Renamed';
-    raw.provider.research.models = ['c'];
+    expect(raw.agent.webSearch).toEqual({ mode: 'provider', providerId });
+    raw.providers.research.name = 'Renamed';
+    raw.providers.research.models = { c: {} };
     writeFileSync(f.file, JSON.stringify(raw));
     expect((await f.read()).bindingChoices).toEqual([{ id: providerId, name: 'Renamed' }]);
-    raw.provider.research.credentialRef = `credential:${randomUUID()}`;
+    raw.providers.research.credentialRef = `credential:${randomUUID()}`;
     writeFileSync(f.file, JSON.stringify(raw));
     const changed = await f.read();
     expect(changed.webSearch).toEqual(input.webSearch);
@@ -211,6 +215,7 @@ test('a manual connection survives restart and label or model edits, but a repla
 test('new search account, copied secrets, foreign references and legacy provider selectors are rejected before journaling', async () => {
   const f = await fixture();
   try {
+    writeFileSync(f.file, '{}');
     const { readSet } = await f.read();
     const base = {
       ...f.identity('bad'),
@@ -257,7 +262,7 @@ test('new search account, copied secrets, foreign references and legacy provider
           ifMatch: readSet!.userEtag,
           value,
         }),
-        'web_search_configuration_invalid',
+        'invalid_configuration searchProviders',
       );
       expect(await f.journal('bad-repair')).toBeNull();
     }
@@ -277,10 +282,10 @@ test('derived status follows the enabled official provider, configuration rotati
       name: 'Research model',
       baseURL: 'https://api.deepseek.com',
       credentialRef: ref.id,
-      models: ['deepseek-flash'],
+      models: { 'deepseek-flash': {} },
     };
     const configuration = {
-      provider: {
+      providers: {
         research: official,
         gateway: {
           ...official,
@@ -288,7 +293,7 @@ test('derived status follows the enabled official provider, configuration rotati
           credentialRef: `credential:${randomUUID()}`,
         },
       },
-      model: 'research:deepseek-flash',
+      agent: { model: 'research:deepseek-flash' },
     };
     writeFileSync(f.file, JSON.stringify(configuration));
     const first = await f.read();
@@ -304,8 +309,8 @@ test('derived status follows the enabled official provider, configuration rotati
       f.file,
       JSON.stringify({
         ...configuration,
-        provider: {
-          ...configuration.provider,
+        providers: {
+          ...configuration.providers,
           research: { ...official, credentialRef: newRef.id },
         },
       }),
@@ -318,7 +323,16 @@ test('derived status follows the enabled official provider, configuration rotati
       f.file,
       JSON.stringify({
         ...configuration,
-        disabledModels: ['research:deepseek-flash', 'gateway:deepseek-flash'],
+        providers: {
+          research: {
+            ...configuration.providers.research,
+            models: { 'deepseek-flash': { enabled: false } },
+          },
+          gateway: {
+            ...configuration.providers.gateway,
+            models: { 'deepseek-flash': { enabled: false } },
+          },
+        },
       }),
     );
     const disabled = await f.read();
@@ -334,15 +348,15 @@ test('trusted explicit disable narrows search without introducing a host account
   const f = await fixture(() => override);
   try {
     const declared = {
-      provider: {
+      providers: {
         mine: {
           type: 'deepseek',
           name: 'My model',
-          models: ['deepseek-flash'],
+          models: { 'deepseek-flash': {} },
           credentialRef: `credential:${randomUUID()}`,
         },
       },
-      webSearch: { mode: 'auto' },
+      agent: { webSearch: { mode: 'auto' } },
     };
     writeFileSync(f.file, JSON.stringify(declared));
     const before = await f.read();
@@ -379,7 +393,7 @@ test('trusted explicit disable narrows search without introducing a host account
         },
       ],
     };
-    writeFileSync(f.file, JSON.stringify({ webSearch: { mode: 'disabled' } }));
+    writeFileSync(f.file, JSON.stringify({ agent: { webSearch: { mode: 'disabled' } } }));
     const dormant = await f.read();
     expect(dormant.webSearch).toEqual({ mode: 'disabled' });
     expect(dormant.searchProviders).toEqual([]);
@@ -403,7 +417,7 @@ for (const aliases of [
         name,
         baseURL: 'https://api.deepseek.com/v1',
         credentialRef,
-        models: ['deepseek-flash'],
+        models: { 'deepseek-flash': {} },
       });
       const primary = provider('Primary connection', (await f.vault.put(syntheticKey())).id);
       const secondary = provider('Secondary connection', (await f.vault.put(syntheticKey())).id);
@@ -419,12 +433,15 @@ for (const aliases of [
           primary: { ...primary, ...options.primary },
           secondary: { ...secondary, ...options.secondary },
         };
+        for (const alias of aliases) {
+          if (options.disabledModels?.includes(alias + ':deepseek-flash'))
+            rows[alias].models = { 'deepseek-flash': { enabled: false } };
+        }
         writeFileSync(
           f.file,
           JSON.stringify({
-            provider: Object.fromEntries(aliases.map((alias) => [alias, rows[alias]])),
-            ...(options.root ? { model: options.root } : {}),
-            ...(options.disabledModels ? { disabledModels: options.disabledModels } : {}),
+            providers: Object.fromEntries(aliases.map((alias) => [alias, rows[alias]])),
+            ...(options.root ? { agent: { model: options.root } } : {}),
           }),
         );
         const view = await f.read();
@@ -434,13 +451,22 @@ for (const aliases of [
         expect(JSON.stringify(view).includes('credential:')).toBe(false);
         return view;
       }
+      const legacyDefaults: JsonObject[] = [
+        { model: 'deepseek-flash' },
+        { models: [{ name: 'deepseek-flash', default: true }] },
+      ];
+      for (const legacy of legacyDefaults) {
+        expect(() => userSettings({ providers: { primary: { ...primary, ...legacy } } })).toThrow(
+          'invalid_configuration',
+        );
+      }
       const ambiguous = await readConfiguration();
       expect(ambiguous.derivedDeepSeek).toEqual({ status: 'ambiguous' });
-      expect(JSON.parse(readFileSync(f.file, 'utf8'))).not.toHaveProperty('model');
+      expect(JSON.parse(readFileSync(f.file, 'utf8'))).not.toHaveProperty('agent.model');
       const selection = await f
         .manager()
         .readModels({ scope: 'user', expectedStoreId: ambiguous.storeId });
-      expect(selection.defaultModelId).toBeTruthy();
+      expect(selection.defaultModelId).toBe(routeId('primary', 'deepseek-flash'));
       const receipt = await f.manager().updateModels({
         ...f.identity('accept-implicit-default'),
         scope: 'user',
@@ -448,38 +474,19 @@ for (const aliases of [
         operation: { kind: 'default', modelId: selection.defaultModelId! },
       });
       expect(receipt.state).toBe('applied');
-      const firstAlias = aliases[0];
-      expect(JSON.parse(readFileSync(f.file, 'utf8')).model).toBe(`${firstAlias}:deepseek-flash`);
+      expect(JSON.parse(readFileSync(f.file, 'utf8')).agent.model).toBe('primary:deepseek-flash');
       const explicitlySelected = await f.read();
       expect(explicitlySelected.derivedDeepSeek).toEqual({
         status: 'configured',
-        label: firstAlias === 'primary' ? primary.name : secondary.name,
+        label: primary.name,
       });
       expect(explicitlySelected.readSet!.userEtag).not.toBe(ambiguous.readSet!.userEtag);
 
-      const localDefault = { model: 'deepseek-flash' };
-      const metadataDefault = { models: [{ name: 'deepseek-flash', default: true }] };
-      expect((await readConfiguration({ secondary: localDefault })).derivedDeepSeek).toEqual({
-        status: 'configured',
-        label: secondary.name,
-      });
-      expect((await readConfiguration({ primary: metadataDefault })).derivedDeepSeek).toEqual({
-        status: 'configured',
-        label: primary.name,
-      });
-      expect(
-        (await readConfiguration({ secondary: localDefault, primary: metadataDefault }))
-          .derivedDeepSeek,
-      ).toEqual({ status: 'ambiguous' });
-      const chosen = await readConfiguration({
-        root: 'secondary:deepseek-flash',
-        primary: metadataDefault,
-      });
+      const chosen = await readConfiguration({ root: 'secondary:deepseek-flash' });
       expect(chosen.derivedDeepSeek).toEqual({ status: 'configured', label: secondary.name });
       const credentialRef = (await f.vault.put(syntheticKey())).id;
       const rotated = await readConfiguration({
         root: 'secondary:deepseek-flash',
-        primary: metadataDefault,
         secondary: { credentialRef },
       });
       expect(rotated.derivedDeepSeek).toEqual(chosen.derivedDeepSeek);

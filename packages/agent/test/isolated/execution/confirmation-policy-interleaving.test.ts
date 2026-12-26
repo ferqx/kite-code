@@ -159,7 +159,15 @@ test('a concurrent actual Tool cannot replace another Tool independent confirmat
     );
     const actual = await store.getExecution(confirmedExecutionId!);
     expect(actual?.authorization?.dispatched).toBe(false);
-    expect(actual?.result).toMatchObject({ content: 'execution_confirmation_policy_unsupported' });
+    expect(actual?.result).toMatchObject({
+      outcome: 'failed',
+      details: {
+        code: 'permission_denied',
+        reason: 'authorization_check_unavailable',
+        adapterAttempted: false,
+        dispatchCommitted: false,
+      },
+    });
   } finally {
     releaseConfirmed();
     releaseUnrelated();

@@ -12,6 +12,8 @@ Adapter 可在成功 `finish` 携带中立 `continuation: Json`。Core 不解释
 
 `ModelOutputReference` 是私有 Store／Core descriptor，不是公共 ArtifactRef。`Store.getModelOutputSnapshot` 在一致读里核原 Model、Run、Command、root work、subject 和 child ancestry，再封存当时准确 head。成功的原 partial Message 保留原 id/seq，原位结算为 complete；没有 partial 时才新建消息，避免已成功后仍留下另一张 incomplete 卡。result 与 Message 指向同一 head，不在 SQL 多列复制全文。最终 SQL 核实际登记 metadata 和已确认的当前检查点；正文文件读取／JSON 解析不进入派发或终态事务。
 
+[运行时快照读取](../runtime/artifacts.ts)对未完成的分段输出复用[有界登记查询](../storage/sqlite/model-output.ts)。批量查询前先核对输出与快照的 Store、会话、主体及执行身份。同一次查询按原主体和执行范围取最多 512 段、合计最多 12 MiB 的候选引用。读取仍从已封存的 head 核对完整链、每段引用和内容。超出批量上限或存储未提供该能力时沿原链逐段核验。[并发回归](../../../../apps/service/test/isolated/multi-session-stream-load.test.ts)覆盖持续流式输出与并行快照读取。
+
 [Trajectory Evidence](../trajectory/README.md)从原事件封存的 head／可见前缀构造私有 snapshot，复用 Runtime 的同一 `readSealedModelOutput` 及公开投影；后来完成或换 head 不升级旧游标，也不公开 continuation／内部工具映射。原完整输出回归另通过此路径读取 17 MiB；[流式回归](../../test/isolated/model-output/trajectory-evidence.test.ts)核完成后旧 prefix 字节保持、取消及零新 Model 调用。
 
 事件 phase 与输出完整性独立：取消请求的 cancelling 和恢复后的 outcome_unknown 不能把保存前缀升成 complete，只有原 succeeded 结果提供完整输出。当前读取 Store 与封存 Model 的原出处分别校验，恢复后的旧材料继续沿原 head 和 Artifact 身份读取；不会用当前 `getModelOutputSnapshot` 替换旧事件。Tool／Job 输出、Files 预览和 Verification 材料各走 [typed Evidence owner](../trajectory/README.md)，不复用 Model 私有正文的公共 Artifact 下载权。本轮完整材料与生命周期回归结果统一记录于该 owner。

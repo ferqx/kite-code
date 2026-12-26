@@ -50,7 +50,7 @@ test('Kite instructions retain approval rules and distinguish historical contrac
   expect(lean.content).toContain('As Kite,');
   expect(lean.content).toContain('# Autonomy and persistence');
   expect(lean.content).not.toContain('# Host context markers');
-  expect(lean.content).toContain('An automatic rejection does not authorize retrying');
+  expect(lean.content).toContain('A permission denial does not authorize retrying');
   original.digest = createHash('sha256').update(original.content).digest('hex');
   expect(lean).toMatchObject({ id: original.id, kind: original.kind, role: 'system', scope: root });
   expect(lean.digest).toBe(createHash('sha256').update(lean.content).digest('hex'));
@@ -250,7 +250,7 @@ test('an exact Skill resource is presented as its tool result or as attributed r
   expect(changed.slice(3)).toEqual(calls.slice(2));
 });
 
-test('read-only task and automatic rejection guidance remain one deterministic trusted contract', () => {
+test('read-only task and permission denial guidance remain one deterministic trusted contract', () => {
   const contract = agentContractSource('/actual-workspace');
   expect(contract).toMatchObject({
     id: 'agent:contract',
@@ -274,7 +274,7 @@ test('read-only task and automatic rejection guidance remain one deterministic t
     'Use temporary scripts or artifacts only as needed within existing permissions',
   );
   expect(contract.content).toContain(
-    'An automatic rejection does not authorize retrying the denied effect through another tool or path',
+    'A permission denial does not authorize retrying the denied effect through another tool or path',
   );
   expect(contract.content).toContain('Continue the independent parts that remain authorized');
   expect(contract.content).toContain(
@@ -313,13 +313,13 @@ test('the shared Kite prompt pins the approved template and authority rules', ()
   expect(base).toContain('## Context and recovery');
   expect(base).not.toMatch(/every 60 seconds|`commentary` channel/);
   expect(createHash('sha256').update(authority!).digest('hex')).toBe(
-    '3bec2f8d0c6a9835f202a938944ffcdf538049543930e7d2f0179ea58a56c7e9',
+    'e568c7d480a5f9f4a97dbfe7a64519caffdbf0c89148510b56b32300745c6be0',
   );
   expect(base).toContain('`ask_user`');
   expect(base).toContain('`load_skill`');
   expect(base).not.toMatch(/functions\.\w|ALL_TOOLS|skills\.list|plugin_management/);
   expect(createHash('sha256').update(base!).digest('hex')).toBe(
-    'f7e30660eae3aaaf1b58d88f4f30c02977e6bc6b75820b2b29ff8cf8b69f36e2',
+    '31f23210702967c8c6a2874182f99a30a7e708c03183b993c945cab797f88869',
   );
 });
 

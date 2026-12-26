@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
+import { displayText } from '../src/desktop/i18n';
 
 test('diagram serialization retains completion only and recovers after canceled work', async () => {
   // Inspect the actual module-local queue without adding a production diagnostic export.
@@ -11,6 +12,7 @@ test('diagram serialization retains completion only and recovers after canceled 
   );
   const script = new Bun.Transpiler({ loader: 'ts' }).transformSync(
     source
+      .replace("import { displayText } from './i18n';", '')
       .replaceAll('export ', '')
       .replace("await import('mermaid')", '{ default: injectedMermaid }'),
   );
@@ -44,6 +46,7 @@ test('diagram serialization retains completion only and recovers after canceled 
   const api = runInNewContext(
     `${script}\n({ renderMarkdownDiagram, getMarkdownDiagramImage, queue: () => queue, budget: () => ({size: images.size, bytes: imageBytes}) })`,
     {
+      displayText,
       injectedMermaid: {
         initialize() {
           events.push('initialize');

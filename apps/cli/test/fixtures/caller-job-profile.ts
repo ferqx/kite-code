@@ -15,7 +15,10 @@ import { pathToFileURL } from 'node:url';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { launchPairedService } from '@kite-ai/service/paired';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
-import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
+import {
+  localModelConfiguration,
+  ownedUserConfiguration,
+} from '../../../service/test/fixtures/user-configuration-fixture';
 import {
   createStdioPermissionReader,
   promptPermissionMode,
@@ -79,13 +82,9 @@ export async function callerJobProfile() {
   });
   writeFileSync(
     userConfiguration.path,
-    JSON.stringify({
-      modelId: 'fixed',
-      models: [
-        { id: 'fixed', provider: 'compatible', model: 'fixed', baseURL: `${provider.url.href}v1` },
-      ],
-      tools: [{ id: 'shell.execute', definitionVersion: '1' }],
-    }),
+    JSON.stringify(
+      localModelConfiguration(`${provider.url.href}v1`, { id: 'fixed', tools: ['shell.execute'] }),
+    ),
   );
   const artifact = join(root, 'artifact');
   await buildOwnedDaemon(artifact);

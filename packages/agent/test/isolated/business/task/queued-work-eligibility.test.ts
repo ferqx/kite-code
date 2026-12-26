@@ -21,6 +21,11 @@ function gate() {
   });
   return { promise, release };
 }
+function materialSlot(content: string) {
+  const slot = content.match(/SLOT:([1-5])\b/)?.[1];
+  if (!slot) throw Error('Missing queued-work slot');
+  return Number(slot);
+}
 async function eventually(predicate: () => Promise<boolean>) {
   const deadline = Date.now() + 4000;
   while (!(await predicate())) {
@@ -90,7 +95,8 @@ for (const ending of ['ordinary-input', 'explicit-stop', 'permission-denied'] as
                 id: `spawn-${slot}`,
                 name: 'spawn_agent',
                 arguments: JSON.stringify({
-                  prompt: `Read SLOT:${slot} and report its actual material.`,
+                  task_name: `Slot ${slot}`,
+                  message: `Read SLOT:${slot} and report its actual material.`,
                 }),
               };
             yield { ...finish, reason: 'tool_calls' };
@@ -105,12 +111,7 @@ for (const ending of ['ordinary-input', 'explicit-stop', 'permission-denied'] as
         }
         const n = childCalls.get(execution.sessionId) ?? 0;
         childCalls.set(execution.sessionId, n + 1);
-        const slot = Number(
-          request.messages
-            .map((m) => m.content)
-            .join('\n')
-            .match(/SLOT:(\d)/)?.[1],
-        );
+        const slot = materialSlot(request.messages.map((m) => m.content).join('\n'));
         if (n === 0) {
           yield {
             type: 'tool_call',
@@ -126,17 +127,26 @@ for (const ending of ['ordinary-input', 'explicit-stop', 'permission-denied'] as
       },
     };
     const ensure = store.ensureOperation.bind(store);
-    const carriers: string[] = [];
+    const carriers = new Map<number, string>();
     store.ensureOperation = async (input) => {
-      if (carriers.length >= 3) await firstThree.promise;
+      if (input.request.kind !== 'agent') return ensure(input);
+      // Concurrent spawn requests may arrive in any order. Let the three
+      // blockers occupy their slots before admitting either queued assignment.
+      const slot = materialSlot((input.request.input as { content: string }).content);
+      if (slot > 3) await firstThree.promise;
       const ref = await ensure(input);
-      carriers.push(ref.executionId!);
-      if (carriers.length === 4) {
+      carriers.set(slot, ref.executionId!);
+      if (slot === 4) {
         targetId = ref.executionId!;
         targetSession = ref.childSessionId!;
       }
       return ref;
     };
+    // The historical asynchronous carrier remains recoverable while the
+    // current spawn surface reserves its own capacity before acceptance.
+    const task = createTaskExtension({
+      roles: [{ id: 'worker', configurationId: 'worker', description: 'general' }],
+    });
     const runtime = createRuntime({
       store,
       model,
@@ -158,9 +168,12 @@ for (const ending of ['ordinary-input', 'explicit-stop', 'permission-denied'] as
       },
       extensions: [
         { id: 'fixture.queued-material', version: '1', apiMajor: 1, tools: [read] },
-        createTaskExtension({
-          roles: [{ id: 'worker', configurationId: 'worker', description: 'general' }],
-        }),
+        {
+          ...task,
+          tools: task.tools!.map((tool) =>
+            tool.id === 'task.spawn' ? { ...tool, id: 'task.legacy_spawn' } : tool,
+          ),
+        },
       ],
       childConfigurations: [
         { id: 'worker', version: '1', model, modelId: 'child', toolIds: [read.id], snapshot: {} },
@@ -186,12 +199,13 @@ for (const ending of ['ordinary-input', 'explicit-stop', 'permission-denied'] as
       });
       await eventually(
         async () =>
-          carriers.length === 5 &&
+          carriers.size === 5 &&
           (await store.getView('root')).runs.some(
             (r) => r.rootWorkCommandId === 'A' && r.status === 'completed',
           ),
       );
       const original = (await store.getExecution(targetId!))!;
+      expect([...entered].sort()).toEqual([1, 2, 3]);
       expect(original.status).toBe('planned');
       expect((await store.getView(targetSession!)).runs).toHaveLength(0);
       await runtime.submitCommand({
@@ -211,7 +225,7 @@ for (const ending of ['ordinary-input', 'explicit-stop', 'permission-denied'] as
         });
       release[0]!.release();
       await eventually(
-        async () => (await store.getExecution(carriers[0]!))?.status === 'succeeded',
+        async () => (await store.getExecution(carriers.get(1)!))?.status === 'succeeded',
       );
       if (ending === 'ordinary-input') {
         await eventually(async () => entered.has(4));
@@ -237,6 +251,7 @@ for (const ending of ['ordinary-input', 'explicit-stop', 'permission-denied'] as
         (await store.listExecutions('root')).filter((e) => e.childSessionId === targetSession),
       ).toHaveLength(1);
     } finally {
+      firstThree.release();
       for (const item of release) item.release();
       await runtime.close();
       await store.close();

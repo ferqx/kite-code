@@ -193,7 +193,7 @@ export async function verifyHistoryIsolation(browser: Browser, url: URL, artifac
       const oldEdit = page.locator('[data-message-id="old-input-1"] [data-message-edit]');
       const oldTurn = oldReply.locator('xpath=ancestor::*[@data-entry-kind="turn"]');
       await oldReply.evaluate((element) => element.scrollIntoView({ block: 'center' }));
-      await oldTurn.getByText('成果-1', { exact: true }).waitFor();
+      await oldTurn.getByTitle('成果-1.pdf', { exact: true }).waitFor();
       const oldLatest = page.locator(
         '[data-message-id="old-reply-4"] > .message-meta[data-default-visible]',
       );
@@ -227,7 +227,6 @@ export async function verifyHistoryIsolation(browser: Browser, url: URL, artifac
         const answer = document.querySelector('[data-message-id="old-reply-1"]')!;
         const entry = answer.closest('[data-entry-kind="turn"]')!;
         const input = document.querySelector('[data-message-id="old-input-1"]')!;
-        const edit = input.querySelector('[data-message-edit]')!;
         const attachment = input.querySelector('.native-user-images')!;
         const body = answer.querySelector('.typeset-chat')!;
         const cards = [...answer.querySelectorAll('.output-file-card')];
@@ -243,12 +242,17 @@ export async function verifyHistoryIsolation(browser: Browser, url: URL, artifac
         });
         const mutations: (
           | { added: number; removed: number; type: string }
-          | { editDisabled: string | null }
+          | { editVisible: boolean }
         )[] = [];
         const observer = new MutationObserver((records) => {
           for (const record of records) {
-            if (record.target === edit && record.attributeName === 'aria-disabled') {
-              mutations.push({ editDisabled: edit.getAttribute('aria-disabled') });
+            if (
+              record.type === 'childList' &&
+              [...record.addedNodes, ...record.removedNodes].some(
+                (node) => node instanceof Element && node.matches('[data-message-edit]'),
+              )
+            ) {
+              mutations.push({ editVisible: record.addedNodes.length > 0 });
             } else {
               mutations.push({
                 type: record.type,
@@ -304,7 +308,7 @@ export async function verifyHistoryIsolation(browser: Browser, url: URL, artifac
         window.promptSendFixture.save();
       });
       await page.locator('[data-message-id="saved-1"]').waitFor({ state: 'attached' });
-      await oldEdit.and(page.locator('[aria-disabled="true"]')).waitFor({ state: 'attached' });
+      await oldEdit.waitFor({ state: 'detached' });
       for (let index = 1; index <= 8; index++) {
         const chunk = `流式片段-${index}。`;
         await page.evaluate((text) => window.promptSendFixture.stream(text), chunk);
@@ -325,7 +329,7 @@ export async function verifyHistoryIsolation(browser: Browser, url: URL, artifac
         return { initial: state.initial, mounted: state.mounted, ...state.read() };
       });
       await page.evaluate(() => window.promptSendFixture.publishLateOutput());
-      await oldTurn.getByText('旧轮晚到', { exact: true }).waitFor();
+      await oldTurn.getByTitle('旧轮晚到.pdf', { exact: true }).waitFor();
       const late = await observed.evaluate(async (state) => {
         await new Promise(requestAnimationFrame);
         state.stop();
@@ -347,7 +351,7 @@ export async function verifyHistoryIsolation(browser: Browser, url: URL, artifac
         normal.frames.every((frame) => JSON.stringify(frame) === JSON.stringify(normal.initial)),
       );
       assert.deepEqual(normal.renders, [], `${theme}: a saved entry rendered during a new Turn`);
-      assert.deepEqual(normal.mutations, [{ editDisabled: 'true' }, { editDisabled: null }]);
+      assert.deepEqual(normal.mutations, [{ editVisible: false }, { editVisible: true }]);
       assert.deepEqual(normal.queries, []);
       assert.deepEqual(late.queries, ['old-run-1']);
       assert.deepEqual(late.mutations, [{ type: 'childList', added: 1, removed: 0 }]);

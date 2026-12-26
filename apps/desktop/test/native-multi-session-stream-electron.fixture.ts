@@ -170,8 +170,11 @@ try {
           : [];
       })[0];
     assert.ok(servicePid, 'real independent Service PID is owned by Electron Main');
-    const workerAsset = readdirSync(join(outdir!, 'assets')).find((name) =>
-      /^native-markdown-worker-.+\.js$/.test(name),
+    const workerAsset = readdirSync(outdir!).find(
+      (name) =>
+        name.endsWith('.js') &&
+        readFileSync(join(outdir!, name), 'utf8').includes('native_markdown_parse_failed') &&
+        !readFileSync(join(outdir!, name), 'utf8').includes('native_markdown_worker_unavailable'),
     );
     assert.ok(workerAsset, 'build emits a concrete fixed Markdown Worker asset');
     const workerProbe = await page.evaluate(
@@ -185,7 +188,7 @@ try {
           };
           const timer = setTimeout(() => done({ kind: 'timeout' }), 5000);
           try {
-            worker = new Worker(new URL(`assets/${asset}`, location.href), { type: 'module' });
+            worker = new Worker(new URL(asset, location.href), { type: 'module' });
             worker.onerror = (event) =>
               done({
                 kind: 'error',

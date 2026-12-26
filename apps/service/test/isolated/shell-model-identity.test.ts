@@ -65,24 +65,28 @@ async function scenario(input: {
     const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'identity' });
     privateDirectory(profile.profilePath);
     const configPath = join(profile.profilePath, 'config.jsonc');
-    writeFileSync(
-      configPath,
-      JSON.stringify({
-        modelId: input.modelId,
-        models: [
-          {
-            id: input.modelId,
-            provider: 'compatible',
-            model: 'unused-controlled-model',
-            baseURL: 'http://127.0.0.1:9/v1',
-          },
-        ],
-        tools: ['task.spawn', ...(input.shell ? ['shell.execute'] : [])].map((id) => ({ id })),
-      }),
-    );
+    writeFileSync(configPath, '{}');
+    // A trusted SDK binding preserves the literal model ID, including tool-name collisions.
     const host = createDefaultProcessConfiguration({
       profile,
       userConfigurationPath: configPath,
+      hostConfiguration: {
+        configuration: {
+          modelId: input.modelId,
+          models: [
+            {
+              id: input.modelId,
+              provider: 'compatible',
+              model: 'unused-controlled-model',
+              baseURL: 'http://127.0.0.1:9/v1',
+            },
+          ],
+          tools: ['task.spawn', ...(input.shell ? ['shell.execute'] : [])].map((id) => ({
+            id,
+            definitionVersion: '1',
+          })),
+        },
+      },
       localCodex: false,
       credentialBackend: createTemporaryCredentialBackend(),
       ...(input.shell
@@ -102,13 +106,17 @@ async function scenario(input: {
     });
     store = await openSqliteStore(profile);
     const expectedStoreId = (await store.getMetadata()).storeId;
+    // Keep the child running through the first parent follow-up. Once that request
+    // is in flight, let the child finish so the final turn must consume its result.
+    const releaseChild = Promise.withResolvers<void>();
     const parent = createFixedModel([
       call('spawn_agent', {
         task_name: 'inspect',
         message: 'Inspect the workspace read-only.',
         ...(input.role === 'general' ? {} : { agent_type: input.role }),
       }),
-      [finish],
+      [{ type: 'text_delta', text: 'Waiting for the inspection.' }, finish],
+      [{ type: 'text_delta', text: 'Inspection reported.' }, finish],
     ]);
     const child = createFixedModel([
       [{ type: 'text_delta', text: 'Inspection completed.' }, finish],
@@ -129,11 +137,41 @@ async function scenario(input: {
       artifacts: createArtifactStore({ profile, store }),
       async resolveRunConfiguration(request) {
         const binding = await host.resolveRunConfiguration!(request);
-        return { ...binding, model: parent, permissions: capture(binding.permissions!) };
+        return {
+          ...binding,
+          model: {
+            async *stream(...args: Parameters<typeof parent.stream>) {
+              if (parent.requests.length === 1) {
+                releaseChild.resolve();
+                const deadline = Date.now() + 5000;
+                for (;;) {
+                  const task = (await store!.listExecutions('root')).find(
+                    (execution) => execution.definitionId === `agent/${input.role}`,
+                  );
+                  if (task?.status === 'succeeded') break;
+                  if (Date.now() > deadline)
+                    throw Error(`shell_model_identity_child_deadline: ${task?.status}`);
+                  await Bun.sleep(5);
+                }
+              }
+              yield* parent.stream(...args);
+            },
+          },
+          permissions: capture(binding.permissions!),
+        };
       },
       async resolveChildRunConfiguration(request) {
         const binding = await host.resolveChildRunConfiguration!(request);
-        return { ...binding, model: child, permissions: capture(binding.permissions!) };
+        return {
+          ...binding,
+          model: {
+            async *stream(...args: Parameters<typeof child.stream>) {
+              await releaseChild.promise;
+              yield* child.stream(...args);
+            },
+          },
+          permissions: capture(binding.permissions!),
+        };
       },
     });
     host.permissionManagement!(runtime);
@@ -169,35 +207,48 @@ async function scenario(input: {
       request: { kind: 'run.start', content: 'Inspect with a child and report.' },
     });
     await runtime.waitForCommand('work');
-    expect(parent.requests).toHaveLength(2);
-    const deadline = Date.now() + 5000;
-    let carrier: Awaited<ReturnType<typeof store.listExecutions>>[number] | undefined;
-    for (;;) {
-      carrier = (await store.listExecutions('root')).find(
-        (execution) => execution.definitionId === `agent/${input.role}`,
-      );
-      if (
-        carrier?.childSessionId &&
-        ['succeeded', 'failed', 'cancelled', 'outcome_unknown'].includes(carrier.status)
-      )
-        break;
-      if (Date.now() > deadline)
-        throw Error(
-          `shell_model_identity_child_deadline: ${JSON.stringify(
-            (await store.listExecutions('root'))
-              .filter((execution) => execution.kind !== 'model')
-              .map(({ definitionId, status, result }) => ({ definitionId, status, result })),
-          )}`,
-        );
-      await Bun.sleep(5);
-    }
+    expect(parent.requests).toHaveLength(3);
+    const rootExecutions = await store.listExecutions('root');
+    const parentModels = rootExecutions.filter((execution) => execution.kind === 'model');
+    expect(parentModels).toHaveLength(3);
+    expect(new Set(parentModels.map((execution) => execution.runId)).size).toBe(1);
+    const carrier = rootExecutions.find(
+      (execution) => execution.definitionId === `agent/${input.role}`,
+    );
+    if (!carrier?.childSessionId) throw Error('shell_model_identity_child_missing');
     expect(child.requests).toHaveLength(1);
     expect(carrier.status).toBe('succeeded');
     const childExecutions = await store.listExecutions(carrier.childSessionId!);
-    const rootExecutions = await store.listExecutions('root');
-    for (const executions of [rootExecutions, childExecutions]) {
-      const models = executions.filter((execution) => execution.kind === 'model');
-      expect(models.length).toBeGreaterThan(0);
+    const acceptance = carrier.resultAcceptance;
+    if (!acceptance) throw Error('shell_model_identity_result_missing');
+    expect(carrier.delivery).toBe('consumed');
+    expect(acceptance).toMatchObject({
+      runId: parentModels[2]!.runId,
+      resultRevision: carrier.resultRevision,
+    });
+    const reports = parent.requests.map((request) =>
+      request.messages.filter((message) => message.sourceIds?.includes(acceptance.sourceId)),
+    );
+    expect(reports.map((messages) => messages.length)).toEqual([0, 0, 1]);
+    const report = reports[2]![0]!;
+    expect(report.role).toBe('user');
+    expect(JSON.parse(report.content.split('\n')[1]!)).toMatchObject({
+      kind: 'job_result',
+      inclusion: 'automatic',
+      origin: {
+        executionId: carrier.id,
+        resultRevision: carrier.resultRevision,
+        storeId: expectedStoreId,
+      },
+      result: {
+        outcome: 'succeeded',
+        content: 'Inspection completed.',
+        details: { childSessionId: carrier.childSessionId, runId: childExecutions[0]!.runId },
+      },
+    });
+    expect(childExecutions).toHaveLength(1);
+    expect(childExecutions[0]!.kind).toBe('model');
+    for (const models of [parentModels, childExecutions]) {
       expect(models.every((execution) => execution.definitionId === input.modelId)).toBe(true);
       expect(models.every((execution) => execution.status === 'succeeded')).toBe(true);
     }
@@ -206,7 +257,6 @@ async function scenario(input: {
         .filter(({ request }) => request.kind === 'model')
         .every(({ decision }) => decision.allowed),
     ).toBe(true);
-    expect(childExecutions.some((execution) => execution.kind !== 'model')).toBe(false);
     expect(
       (await store.listInteractions({ expectedStoreId, sessionId: 'root', state: 'pending' }))
         .interactions,

@@ -191,7 +191,7 @@ for (const boundary of ['running', 'succeeded', 'prior'] as const)
         expect((await runtime.resumeRun(resume)).receipt).toMatchObject({
           outcome: 'run_resumed',
         });
-        await runtime.waitForCommand('work', { timeoutMs: 5000 });
+        await runtime.waitForCommand('work', { timeoutMs: 10_000 });
         expect((await store.getRun(facts.runId!))?.status).toBe('completed');
         expect(calls).toBe(1);
       } else {

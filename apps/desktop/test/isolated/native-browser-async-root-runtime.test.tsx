@@ -482,6 +482,11 @@ for (const mode of [
       innerHeight: { configurable: true, value: windowSize.height },
     });
     const rect = (element: HTMLElement): DOMRect => {
+      if (
+        element.classList.contains('native-window-content') ||
+        element.classList.contains('kite-client')
+      )
+        return new dom.window.DOMRect(0, 0, windowSize.width, windowSize.height);
       if (element.classList.contains('client-panels'))
         return new dom.window.DOMRect(0, 0, windowSize.width, windowSize.height);
       if (element.classList.contains('client-content-panels'))
@@ -489,17 +494,22 @@ for (const mode of [
       if (element.hasAttribute('data-panel')) {
         const group = element.parentElement!;
         const box = rect(group);
+        if (group.hasAttribute('data-session-dock')) return box;
         const panels = [...group.children].filter(
           (node): node is HTMLElement =>
             node instanceof HTMLElement && node.hasAttribute('data-panel'),
         );
         const weights = panels.map((node) => Number(node.style.flexGrow) || 0);
         const total = weights[0]! + weights[1]!;
-        const first = total
-          ? ((box.width - 1) * weights[0]!) / total
-          : group.classList.contains('client-panels')
-            ? 200
-            : box.width - 1;
+        const openDetails = group.querySelector(':scope > [data-open="true"]');
+        const first =
+          openDetails && !weights[1]
+            ? box.width - 401
+            : total
+              ? ((box.width - 1) * weights[0]!) / total
+              : group.classList.contains('client-panels')
+                ? 200
+                : box.width - 1;
         return element === panels[0]
           ? new dom.window.DOMRect(box.x, box.y, first, box.height)
           : new dom.window.DOMRect(box.x + first + 1, box.y, box.width - first - 1, box.height);
@@ -511,7 +521,7 @@ for (const mode of [
         return new dom.window.DOMRect(first.right, first.y, 1, first.height);
       }
       if (element.classList.contains('native-browser-viewport')) {
-        const box = rect(element.closest<HTMLElement>('[data-panel]')!);
+        const box = rect(element.closest<HTMLElement>('#details[data-panel]')!);
         return new dom.window.DOMRect(box.x + 1, 92, Math.max(0, box.width - 2), box.height - 93);
       }
       const panel = element.closest<HTMLElement>('[data-panel]');

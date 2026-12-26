@@ -165,7 +165,9 @@ test('a stale edit reports its own rejected effect without claiming the historic
     expect(result.outcome).toBe('failed');
     expect(result.details).toEqual({ code: 'file_baseline_conflict', path: 'shared' });
     expect(result.content).toContain('Earlier read content is historical');
-    expect(result.content).toContain('baseline describes the complete file identity and version');
+    expect(result.content).toContain(
+      'retained file baseline or create precondition no longer matched',
+    );
     expect(result.content).toContain('does not prove that another edit targeted the same text');
     expect(result.content).toContain('does not report the current file content');
     expect(result.content).not.toContain('B=0');

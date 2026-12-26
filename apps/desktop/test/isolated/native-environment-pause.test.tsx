@@ -14,6 +14,7 @@ import { backgroundItem, backgroundShellItem } from '../background-item.fixture'
 type Environment = ReturnType<typeof useNativeEnvironment>;
 async function fixture() {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { pretendToBeVisual: true });
+  Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
   const keys = ['window', 'document', 'navigator', 'IS_REACT_ACT_ENVIRONMENT'] as const;
   const original = keys.map(
     (key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const,

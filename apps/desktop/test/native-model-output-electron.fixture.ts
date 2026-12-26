@@ -246,7 +246,7 @@ try {
         generation,
         sessionId: 's',
         revision: 1,
-        content: 'x'.repeat(1048576),
+        content: 'x'.repeat(1048576 + 1),
       });
       return 'success';
     } catch (error) {

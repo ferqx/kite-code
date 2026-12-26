@@ -133,6 +133,10 @@ test('project profile accepts complete literal jobs and excludes ambiguous targe
   ])
     expect(projectScript(cmd)).toBe(false);
   expect(projectTest('bun test src/example.test.ts')).toBe(true);
+  expect(projectTest('SCOPE=unit MODE=test-1 bun run test')).toBe(true);
+  expect(projectTest('SCOPE=$(id) bun run test')).toBe(false);
+  expect(projectTest('SCOPE=unit bun run test && echo done')).toBe(false);
+  expect(projectTest('SCOPE=unit bun test ../test.ts')).toBe(false);
   expect(projectTest('bun test ../test.ts')).toBe(false);
 });
 

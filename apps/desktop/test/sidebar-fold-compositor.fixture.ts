@@ -20,13 +20,6 @@ export async function verifyScrolledFoldReversal(page: Page, toggle: Locator, ta
   const probe = await page.addStyleTag({
     content: '.sidebar-virtual-row .session-row { background: #ff00ff !important; }',
   });
-  // Let the probe reach the compositor before recording the pre-click frame.
-  await page.evaluate(
-    () =>
-      new Promise<void>((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-      ),
-  );
   const frames: string[] = [];
   const cdp = await page.context().newCDPSession(page);
   cdp.on('Page.screencastFrame', ({ data, sessionId }) => {
@@ -34,18 +27,52 @@ export async function verifyScrolledFoldReversal(page: Page, toggle: Locator, ta
     void cdp.send('Page.screencastFrameAck', { sessionId }).catch(() => {});
   });
   try {
+    // A renderer animation callback does not establish that the compositor has
+    // painted the probe. Capture the actual surface before starting the motion.
+    const baseline = await cdp.send('Page.captureScreenshot', { format: 'png', fromSurface: true });
+    frames.push(baseline.data);
     await cdp.send('Page.startScreencast', { format: 'png', everyNthFrame: 1 });
-    await page.mouse.click(x, y);
-    const partial = await page.waitForFunction(
-      ({ id, full }) => {
-        const height = document.getElementById(id)!.getBoundingClientRect().height;
-        return height >= full * 0.26 && height <= full * 0.55 ? height : false;
-      },
-      { id, full },
-    );
-    const reversalHeight = await partial.jsonValue();
-    assert.ok(reversalHeight && reversalHeight < full);
-    await page.mouse.click(x, y);
+    // The click acknowledgement can arrive after the fold has crossed the
+    // reversal window. Hold the fold at that layout until the physical
+    // second click, rather than clicking stale coordinates after closure.
+    const midpoint = await fold.evaluateHandle((element, fullHeight) => {
+      const sample = { height: 0 };
+      const observer = new ResizeObserver(() => {
+        const height = element.getBoundingClientRect().height;
+        if (height >= fullHeight * 0.26 && height <= fullHeight * 0.55) {
+          const motion = element
+            .getAnimations()
+            .find(
+              (animation) =>
+                animation instanceof CSSTransition &&
+                ['height', 'grid-template-rows'].includes(animation.transitionProperty),
+            );
+          if (!motion) return;
+          motion.pause();
+          sample.height = height;
+          observer.disconnect();
+        }
+      });
+      observer.observe(element);
+      return { sample, observer };
+    }, full);
+    try {
+      await page.mouse.click(x, y);
+      const partial = await page.waitForFunction(({ sample }) => sample.height, midpoint);
+      const reversalHeight = await partial.jsonValue();
+      assert.ok(reversalHeight && reversalHeight < full);
+      const point = await toggle.evaluate((button) => {
+        const rect = button.getBoundingClientRect();
+        const x = rect.x + rect.width / 2,
+          y = rect.y + rect.height / 2;
+        if (!button.contains(document.elementFromPoint(x, y))) throw Error('fold_toggle_occluded');
+        return { x, y };
+      });
+      await page.mouse.click(point.x, point.y);
+    } finally {
+      await midpoint.evaluate(({ observer }) => observer.disconnect());
+      await midpoint.dispose();
+    }
     await expect(toggle).toHaveAttribute('aria-expanded', 'true');
     await expect
       .poll(() => fold.evaluate((element) => element.getBoundingClientRect().height))
@@ -56,7 +83,7 @@ export async function verifyScrolledFoldReversal(page: Page, toggle: Locator, ta
     await probe.evaluate((element) => element.parentNode?.removeChild(element));
   }
 
-  const painted = await page.evaluate(
+  const [before, ...painted] = await page.evaluate(
     async ({ frames, bounds }) => {
       const canvas = document.createElement('canvas');
       const context = canvas.getContext('2d', { willReadFrequently: true })!;
@@ -85,6 +112,7 @@ export async function verifyScrolledFoldReversal(page: Page, toggle: Locator, ta
     },
     { frames, bounds },
   );
+  assert.ok(before && before > 0, 'Expected the row probe on the surface before closing');
   assert.ok(painted.length >= 6, `Expected intermediate compositor frames: ${painted}`);
   assert.ok(
     painted.every((count) => count > 0),
@@ -137,4 +165,37 @@ export async function setupPagedProjects(page: Page) {
     };
     fixture.publish();
   });
+}
+
+export async function verifyLiveRowReversal(
+  workspaceContent: Locator,
+  workspaceToggle: Locator,
+  rows: Locator,
+) {
+  // Let the virtual window consume the scroll before capturing the live row.
+  await expect(workspaceContent.locator('.sidebar-virtual-row').first()).toHaveCSS('top', '0px');
+  const stableRow = await rows.first().elementHandle();
+  // A throttled renderer can deliver its next frame after the whole fold.
+  // Reverse the real CSS transition at a measured intermediate height.
+  const reversed = await workspaceToggle.evaluate(async (button: HTMLButtonElement) => {
+    const fold = document.getElementById(button.getAttribute('aria-controls')!)!;
+    const full = fold.getBoundingClientRect().height;
+    button.click();
+    await Promise.resolve();
+    const motion = fold
+      .getAnimations()
+      .find(
+        (animation) =>
+          animation instanceof CSSTransition &&
+          ['height', 'grid-template-rows'].includes(animation.transitionProperty),
+      );
+    if (!motion?.effect) throw Error('sidebar_fold_transition_missing');
+    motion.currentTime = (motion.effect.getComputedTiming().activeDuration as number) / 3;
+    const partial = fold.getBoundingClientRect().height;
+    button.click();
+    return { full, partial };
+  });
+  assert.ok(reversed.partial > 0 && reversed.partial < reversed.full, JSON.stringify(reversed));
+  assert.ok(await stableRow?.evaluate((row) => row.isConnected));
+  await stableRow?.dispose();
 }

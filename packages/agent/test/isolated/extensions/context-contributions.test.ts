@@ -385,40 +385,47 @@ test('complete contributions exceed old count limits while invalid namespace, fo
 test('each trusted Run selects its own extension context hook without substituting another binding', async () => {
   let selected = 0;
   const counts = [0, 0];
-  const f = await fixture([], [[finish], [finish]], {
-    async resolveRunConfiguration() {
-      const index = selected++;
-      return {
-        model: f.model,
-        modelId: 'fixed',
-        snapshot: { binding: index + 1 },
-        extensions: [
-          {
-            id: 'perrun',
-            version: String(index + 1),
-            apiMajor: 1,
-            context: {
-              async capture(request, context) {
-                counts[index]!++;
-                expect(context.sessionId).toBe(request.sessionId);
-                expect('owner' in context).toBe(false);
-                return [
-                  {
-                    id: 'perrun:business',
-                    kind: 'business',
-                    scope: request.sessionId,
-                    digest: String(index + 1),
-                    content: `binding-${index + 1}`,
-                    role: 'system' as const,
-                  },
-                ];
+  const f = await fixture(
+    [],
+    [
+      [{ type: 'text_delta', text: 'First reply.' }, finish],
+      [{ type: 'text_delta', text: 'Second reply.' }, finish],
+    ],
+    {
+      async resolveRunConfiguration() {
+        const index = selected++;
+        return {
+          model: f.model,
+          modelId: 'fixed',
+          snapshot: { binding: index + 1 },
+          extensions: [
+            {
+              id: 'perrun',
+              version: String(index + 1),
+              apiMajor: 1,
+              context: {
+                async capture(request, context) {
+                  counts[index]!++;
+                  expect(context.sessionId).toBe(request.sessionId);
+                  expect('owner' in context).toBe(false);
+                  return [
+                    {
+                      id: 'perrun:business',
+                      kind: 'business',
+                      scope: request.sessionId,
+                      digest: String(index + 1),
+                      content: `binding-${index + 1}`,
+                      role: 'system' as const,
+                    },
+                  ];
+                },
               },
             },
-          },
-        ],
-      };
+          ],
+        };
+      },
     },
-  });
+  );
   try {
     for (const id of ['first', 'second']) {
       await f.submit(id, 's', id === 'second' ? 'New task: second' : id);
@@ -574,15 +581,18 @@ test('checkpoint batches preserve distinct Tool inputs and refreshed business fa
     expect(completedRun.status).toBe('completed');
     expect(effects).toBe(0);
     for (const batches of [hostBatches, extensionBatches]) {
-      const model = {
+      const model: Request = {
         sessionId: 's',
         runId: completedRun.id,
         workspaceId: 'w',
         definitionId: 'fixed',
-        input: { kind: 'model_request' },
+        input: { kind: 'model_request', planStateSources: true, restorePlanningProgress: false },
+        planImplementationGuidance: true,
       };
       const tool = (ordinal: number) => ({
-        ...model,
+        sessionId: model.sessionId,
+        runId: model.runId,
+        workspaceId: model.workspaceId,
         definitionId: 'fixture.work',
         input: { ordinal },
       });
@@ -647,7 +657,7 @@ test('batch contributions retain complete sources, namespace, conflicting digest
     };
     const f = await fixture(
       [ext],
-      [[finish]],
+      [[{ type: 'text_delta', text: 'Loaded sources.' }, finish]],
       mode === 'collision'
         ? {
             sources: {

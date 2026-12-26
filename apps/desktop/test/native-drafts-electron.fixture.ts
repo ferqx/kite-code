@@ -7,6 +7,9 @@ import { nativeRootPage } from './native-root-page.fixture';
 import { promptText } from './prompt-editor-text.fixture';
 
 async function openOriginalSession(page: Page) {
+  const project = page.getByRole('button', { name: 'Native fixture', exact: true }).first();
+  await project.waitFor();
+  if ((await project.getAttribute('aria-expanded')) === 'false') await project.click();
   await page
     .getByRole('navigation', { name: '当前项目会话', exact: true })
     .getByRole('button', { name: 'Native A', exact: true })
@@ -18,7 +21,7 @@ async function openOriginalSession(page: Page) {
   await page.waitForFunction(
     () =>
       document.querySelector(
-        'textarea[aria-label="当前会话私有草稿"]:not([readonly]):not([disabled])',
+        '[role="textbox"][aria-label="当前会话私有草稿"]:not([aria-readonly="true"]):not([aria-disabled="true"])',
       ) !== null,
   );
 }

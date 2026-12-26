@@ -14,7 +14,7 @@ import { registerNativeIpc } from '../electron/native-ipc';
 import { type NativeEvent, type NativeState, nativeChannel } from '../src/native-bridge';
 import { nativePreviewLayoutChannel } from '../src/native-preview-layout-bridge';
 import { backgroundItem } from './background-item.fixture';
-import { authority, client } from './native-caller/fixture';
+import { authority, client, waitForCallerState } from './native-caller/fixture';
 import { registerJournalTests } from './native-caller/journal.cases';
 import { registerObservationTests } from './native-caller/observation.cases';
 import { registerSelectionTests } from './native-caller/selection.cases';
@@ -546,9 +546,21 @@ test.each([
       () => {},
     );
     await rootRequested.promise;
-    expect(published).toBe(false);
+    // The recent-history path may publish a preview or hit its 250 ms Git deadline.
+    const early = published && opening === 'recent history';
+    if (!early) expect(published).toBe(false);
     allowRoot.resolve();
-    expect(((await selection) as NativeState).selection?.workspaceGit).toMatchObject({
+    const first = (await selection) as NativeState;
+    if (early || (opening === 'recent history' && !first.selection?.workspaceGit?.branch)) {
+      expect(first.selection?.workspaceGit?.branch).toBeUndefined();
+      await waitForCallerState(
+        caller,
+        (state) => state.selection?.workspaceGit?.branch === 'first-frame',
+      );
+    }
+    expect(
+      (first.selection?.workspaceGit?.branch ? first : caller.state()).selection?.workspaceGit,
+    ).toMatchObject({
       repository: true,
       branch: 'first-frame',
       executionRootUri: rootUri,

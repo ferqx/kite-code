@@ -31,51 +31,11 @@ import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { defaultTaskRoles } from '../../src/task-configuration';
 import { legacyWorktreeModel } from '../fixtures/legacy-worktree-model';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
+import { localModelConfiguration } from '../fixtures/user-configuration-fixture';
+import { nativeWithDefaultHome } from './worktree-home.fixture';
 
 const native = ['darwin', 'win32'].includes(process.platform) ? test : test.skip;
 const receipt = (value: Json | null | undefined) => value as unknown as ToolResult | undefined;
-function nativeWithDefaultHome(name: string, run: () => Promise<void>, timeoutMs: number) {
-  (process.platform === 'darwin' ? test : test.skip)(
-    name,
-    async () => {
-      if (process.env.KITE_WORKTREE_HOME_CASE === name) return run();
-      const root = persistentWorktreeDirectory('kite-worktree-default-home-');
-      const home = join(root, 'home');
-      privateDirectory(join(home, '.kite-code'));
-      const child = Bun.spawn(
-        [
-          process.execPath,
-          'test',
-          '--parallel=1',
-          '--max-concurrency=1',
-          import.meta.path,
-          '--test-name-pattern',
-          `^${name}$`,
-        ],
-        {
-          env: {
-            ...process.env,
-            HOME: home,
-            USERPROFILE: home,
-            KITE_WORKTREE_HOME_CASE: name,
-            KITE_WORKTREE_HOME_ROOT: root,
-          },
-          stdout: 'pipe',
-          stderr: 'pipe',
-        },
-      );
-      const [code, stdout, stderr] = await Promise.all([
-        child.exited,
-        new Response(child.stdout).text(),
-        new Response(child.stderr).text(),
-      ]);
-      expect(code, `${stdout}\n${stderr}`).toBe(0);
-      expect(stderr).toMatch(/\b1 pass\b/);
-      expect(stderr).toMatch(/\b0 fail\b/);
-    },
-    timeoutMs,
-  );
-}
 type Call = { name: string; arguments: object };
 async function until<T>(
   read: () => Promise<T | null>,
@@ -365,7 +325,10 @@ async function fixture(requirePlan = false, defaultRootCase = false) {
               receipt(created?.result)?.outcome !== 'succeeded' ||
               typeof details?.path !== 'string'
             )
-              throw Error('default_child_worktree_receipt_missing');
+              throw Error(
+                'default_child_worktree_receipt_missing:' +
+                  JSON.stringify(created?.result ?? null).slice(0, 600),
+              );
             defaultTarget = details.path;
           }
           script = [
@@ -420,19 +383,12 @@ async function fixture(requirePlan = false, defaultRootCase = false) {
       : join(profile.profilePath, 'config.jsonc');
     writeFileSync(
       config,
-      JSON.stringify({
-        modelId: 'fixed',
-        models: [
-          {
-            id: 'fixed',
-            provider: 'compatible',
-            model: 'fixed',
-            baseURL: `http://127.0.0.1:${server.port}/v1`,
-          },
-        ],
-        tools: ['git.worktree', 'task.spawn'].map((id) => ({ id, definitionVersion: '1' })),
-        ...(requirePlan ? { planning: { requirePlan: true } } : {}),
-      }),
+      JSON.stringify(
+        localModelConfiguration(`http://127.0.0.1:${server.port}/v1`, {
+          id: 'fixed',
+          tools: ['git.worktree', 'task.spawn'],
+        }),
+      ),
     );
     const built = await Bun.build({
       entrypoints: [
@@ -797,8 +753,9 @@ native(
       expect(failure).toBeInstanceOf(AggregateError);
       expect((failure as AggregateError).cause).toBe(primary);
       expect((failure as AggregateError).errors).toEqual([primary, secondary]);
-      const url = (JSON.parse(readFileSync(f.config, 'utf8')) as { models: { baseURL: string }[] })
-        .models[0]!.baseURL;
+      const url = (
+        JSON.parse(readFileSync(f.config, 'utf8')) as { providers: { fixed: { baseURL: string } } }
+      ).providers.fixed.baseURL;
       const response = await fetch(url, { signal: AbortSignal.timeout(1000) }).catch(
         (error: unknown) => error,
       );
@@ -1125,6 +1082,7 @@ native(
 
 for (const mode of ['accept_edits', 'auto'] as const)
   nativeWithDefaultHome(
+    import.meta.path,
     `default persistent target uses the original ${mode} business decision without Shell root masks`,
     async () => {
       const f = await fixture(false, true);
@@ -1218,6 +1176,7 @@ for (const mode of ['accept_edits', 'auto'] as const)
   );
 
 nativeWithDefaultHome(
+  import.meta.path,
   'an existing same-repository checkout needs its first approval and a matching name grants no ownership',
   async () => {
     const f = await fixture(false, true);
@@ -1251,6 +1210,7 @@ nativeWithDefaultHome(
 
 for (const mode of ['full', 'auto', 'accept_edits'] as const)
   nativeWithDefaultHome(
+    import.meta.path,
     `workspace_write default create uses the managed target without granting full access in ${mode}`,
     async () => {
       const f = await fixture(false, true);
@@ -1325,6 +1285,7 @@ for (const mode of ['full', 'auto', 'accept_edits'] as const)
 
 for (const mode of ['accept_edits', 'auto'] as const)
   nativeWithDefaultHome(
+    import.meta.path,
     `actual default general preserves ${mode} business authorization through parent-child permission composition`,
     async () => {
       const f = await fixture(false, true);

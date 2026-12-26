@@ -12,6 +12,7 @@ import {
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { createRuntime } from '@kite-ai/agent';
 import { acquireArtifactAccess } from '@kite-ai/agent/artifact-access';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
@@ -21,7 +22,10 @@ import { initializeSqliteEngine } from '@kite-ai/agent/sqlite-engine';
 import { createDefaultProcessConfiguration } from '@kite-ai/service/configuration';
 import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-assets';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
-import { userConfigurationPath } from '../../../service/test/fixtures/user-configuration-fixture';
+import {
+  localModelConfiguration,
+  userConfigurationPath,
+} from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeCandidate } from '../../scripts/build-native';
 import { buildNativeDriver } from '../native-driver-build.fixture';
 import {
@@ -424,10 +428,18 @@ async function seedJob({
           const saved = tool[0]?.result as
             | { content: string; details?: { ref?: { executionId: string } } }
             | undefined;
+          // The model may receive guidance alongside the original numeric receipt.
+          const { guidance, ...modelReceipt } = JSON.parse(receipt.content!) as Record<
+            string,
+            unknown
+          >;
+          if (guidance !== undefined && typeof guidance !== 'string')
+            throw Error('output_fixture_invalid_guidance');
           if (
             tool.length !== 1 ||
             tool[0]!.definitionId !== (index === 0 ? 'shell.execute' : 'shell.read') ||
-            saved?.content !== receipt.content ||
+            !saved ||
+            !isDeepStrictEqual(JSON.parse(saved.content), modelReceipt) ||
             saved?.details?.ref?.executionId !== original.id ||
             (index === 0 &&
               (observed.execution_id !== tool[0]!.id || original.parentExecutionId !== tool[0]!.id))
@@ -470,13 +482,10 @@ async function seedJob({
     },
   });
   privateDirectory(profile.profilePath);
-  const config = {
-    modelId: 'fixed',
-    models: [
-      { id: 'fixed', provider: 'compatible', model: 'fixed', baseURL: `${producer.url.href}v1` },
-    ],
-    tools: ['shell.execute', 'shell.read'].map((id) => ({ id, definitionVersion: '1' })),
-  };
+  const config = localModelConfiguration(`${producer.url.href}v1`, {
+    id: 'fixed',
+    tools: ['shell.execute', 'shell.read'],
+  });
   writeFileSync(userConfigurationPath(home), JSON.stringify(config));
   const supervisor = await Bun.build({
     entrypoints: [
@@ -619,11 +628,10 @@ async function seedJob({
     writeFileSync(
       userConfigurationPath(home),
       JSON.stringify({
-        modelId: 'cold-fixed',
-        models: [
-          { id: 'cold-fixed', provider: 'compatible', model: 'fixed', baseURL: providerURL },
-        ],
-        tools: [],
+        providers: {
+          'cold-fixed': { type: 'openai-compatible', baseURL: providerURL, models: { fixed: {} } },
+        },
+        agent: { model: 'cold-fixed:fixed', tools: { mode: 'selected', include: [] } },
       }),
     );
     rmSync(join(root, 'producer'), { recursive: true, force: true });

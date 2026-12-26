@@ -1,5 +1,5 @@
-import { existsSync, lstatSync, realpathSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { homedir, userInfo } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -60,6 +60,7 @@ import { desktopReplyPreviews } from './desktop-reply-preview';
 import { desktopRuntime } from './desktop-runtime';
 import { createDesktopShellEnvironments } from './desktop-shell';
 import { createDesktopStartupWorktreeCoordinator } from './desktop-startup-worktree-coordinator';
+import { desktopToolPaths } from './desktop-tool-paths';
 import { createDesktopWorktreeSettings } from './desktop-worktree-settings';
 import { desktopHistoryOptions } from './evaluation-profile';
 import { startService } from './index';
@@ -87,6 +88,12 @@ import {
 } from './trace-runtime';
 import { createTrajectorySource } from './trajectory';
 import { userConfigurationPath } from './user-configuration-path';
+import {
+  accountPaths,
+  desktopAccountEnvironment,
+  desktopGitDirectory,
+  withWindowsProfile,
+} from './windows-desktop-paths';
 import {
   borrowWindowsPairedArtifact,
   retainWindowsPairedArtifact,
@@ -291,6 +298,8 @@ export async function assembleProcessService(
             options.registryRuntime?.applicationLauncher ?? packagedRegistryLauncher(),
         },
       );
+    const deadline = windowsDesktop ? AbortSignal.timeout(2500) : undefined;
+    const account = windowsDesktop ? accountPaths() : undefined;
     shell = configure
       ? undefined
       : await measureServiceStartup('shell_runtime', () =>
@@ -304,13 +313,23 @@ export async function assembleProcessService(
             process.platform === 'darwin' &&
               !!process.versions.electron &&
               isDesktopPairedStartup(startup),
-            !!windowsDesktop,
+            account,
+            deadline,
           ),
         );
-    if (windowsDesktop)
-      desktopShell = createDesktopShellEnvironments((backend) =>
-        packagedShellAssets(selected, backend, false, true, shell),
-      );
+    if (windowsDesktop) {
+      const baseline = shell;
+      shell = await withWindowsProfile(baseline, undefined, deadline, account);
+      desktopShell = createDesktopShellEnvironments(async (backend) => {
+        const signal = AbortSignal.timeout(2500);
+        return withWindowsProfile(
+          await packagedShellAssets(selected, backend, false, account, signal, baseline),
+          undefined,
+          signal,
+          account,
+        );
+      });
+    }
     configuration = await measureServiceStartup('configuration', async () => {
       const configured = configure
         ? await configure(startup, hostContext)
@@ -808,19 +827,89 @@ function packagedRegistryLauncher() {
   }
 }
 
+// Finder does not normally inherit the terminal's extended search path.
+// Keep the caller's selected tools first. Never source a user's shell scripts.
+function macosSearchPath(inherited: string | undefined) {
+  const dirs = new Set((inherited ?? '').split(':').filter(Boolean));
+  // Finder can omit installer registrations used by path_helper. Read data
+  // only, without sourcing shell init files or evaluating generated code.
+  const files = ['/etc/paths'];
+  try {
+    for (const entry of readdirSync('/etc/paths.d').sort()) files.push(join('/etc/paths.d', entry));
+  } catch {
+    /* Optional on managed machines. */
+  }
+  for (const file of files) {
+    try {
+      const stat = lstatSync(file);
+      if (!stat.isFile() || stat.uid !== 0 || stat.mode & 0o022 || stat.size > 65536) continue;
+      for (const entry of readFileSync(file, 'utf8').split(/\r?\n/)) {
+        if (isAbsolute(entry) && !entry.includes(':') && !entry.includes('\0') && existsSync(entry))
+          dirs.add(entry);
+      }
+    } catch {
+      /* An unavailable registration cannot disable the host Shell. */
+    }
+  }
+  const home = homedir();
+  for (const path of [
+    '/opt/homebrew/bin',
+    '/usr/local/bin',
+    '/opt/local/bin',
+    join(home, '.local/bin'),
+    join(home, '.bun/bin'),
+    join(home, '.cargo/bin'),
+    '/usr/bin',
+    '/bin',
+    '/usr/sbin',
+    '/sbin',
+  ]) {
+    if (existsSync(path)) dirs.add(path);
+  }
+  return [...dirs].join(':');
+}
+
 async function packagedShellAssets(
   profile: ProfileSelection,
   preference: DesktopShellPreference,
   macosGui = false,
-  windowsDesktop = false,
+  account?: Record<string, string>,
+  deadline?: AbortSignal,
   initial?: ShellConfigurationOptions,
 ): Promise<ShellConfigurationOptions | undefined> {
   if (!['darwin', 'win32'].includes(process.platform)) return;
+  const ownedKeys = new Set([
+    'KITE_WORKSPACE_DIR',
+    'KITE_SCRATCH_DIR',
+    'KITE_OUTPUT_DIR',
+    'KITE_DOCUMENTS_BUN',
+    'KITE_DOCUMENTS_HELPER',
+    'KITE_DOCUMENTS_NODE',
+    'KITE_DOCUMENTS_NODE_SHA256',
+    'KITE_OFFICE_SKILLS_DIR',
+    'KITE_OFFICE_CLI',
+    'KITE_AGENT_DESKTOP',
+    'ELECTRON_RUN_AS_NODE',
+  ]);
+  const parentEnv = Object.fromEntries(
+    Object.entries(process.env).filter(
+      (entry): entry is [string, string] =>
+        typeof entry[1] === 'string' && !ownedKeys.has(entry[0].toUpperCase()),
+    ),
+  );
+  const windowsDesktop = !!account;
+  const inherited = windowsDesktop
+    ? (initial?.env ?? desktopAccountEnvironment(parentEnv, account))
+    : parentEnv;
   let supervisorPath: string;
   let windows: Awaited<ReturnType<typeof windowsShellAssets>> | undefined;
   try {
     if (process.platform === 'win32')
-      windows = await windowsShellAssets(join(profile.profilePath, 'windows-sandbox'), preference);
+      windows = await windowsShellAssets(
+        join(profile.profilePath, 'windows-sandbox'),
+        preference,
+        deadline ? await desktopGitDirectory(inherited.PATH ?? '', deadline) : undefined,
+      );
     supervisorPath = windows?.runner ?? shellSupervisorAsset();
   } catch (error) {
     if (
@@ -858,29 +947,24 @@ async function packagedShellAssets(
   const officeCli = bundledOfficeCliAsset();
   const desktopAssets = desktopRuntime();
   const frameworks = electronFrameworks(process.execPath);
-  const ownedKeys = new Set([
-    'KITE_WORKSPACE_DIR',
-    'KITE_SCRATCH_DIR',
-    'KITE_OUTPUT_DIR',
-    'KITE_DOCUMENTS_BUN',
-    'KITE_DOCUMENTS_HELPER',
-    'KITE_DOCUMENTS_NODE',
-    'KITE_DOCUMENTS_NODE_SHA256',
-    'KITE_OFFICE_SKILLS_DIR',
-    'KITE_OFFICE_CLI',
-    'KITE_AGENT_DESKTOP',
-    'ELECTRON_RUN_AS_NODE',
-  ]);
-  const ripgrep = withBundledRipgrep(
-    Object.fromEntries(
-      Object.entries(process.env).filter(
-        (entry): entry is [string, string] =>
-          typeof entry[1] === 'string' && !ownedKeys.has(entry[0].toUpperCase()),
-      ),
-    ),
-  );
+  if (macosGui && !windows) {
+    try {
+      const discovered = await desktopToolPaths(
+        homedir(),
+        userInfo().shell ?? '',
+        inherited.PATH ?? '',
+        inherited,
+      );
+      for (const [key, value] of Object.entries(discovered))
+        if (key === 'PATH' || !Object.hasOwn(inherited, key)) inherited[key] = value;
+    } catch {
+      // Optional desktop discovery must not prevent a Service from starting.
+    }
+  }
+  const ripgrep = withBundledRipgrep(inherited);
   const env = {
     ...ripgrep.env,
+    ...(!windows ? { PATH: macosSearchPath(ripgrep.env.PATH) } : {}),
     ...(helper && documentRuntime
       ? {
           KITE_DOCUMENTS_BUN: documentRuntime,
@@ -910,7 +994,8 @@ async function packagedShellAssets(
         ? 'default.windows-powershell'
         : 'default.windows-host-shell-v1'
       : 'default.macos-host-shell-v1',
-    env: windows ? boundWindowsEnvironment(env) : env,
+    // Desktop profile expansion still needs SDK roots absent from the initial PATH.
+    env: windows && !windowsDesktop ? boundWindowsEnvironment(env) : env,
     supervisorPath,
     bunExecutable: process.execPath,
     shellExecutable: windows?.shell ?? '/bin/sh',

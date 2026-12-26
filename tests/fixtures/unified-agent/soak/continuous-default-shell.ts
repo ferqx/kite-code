@@ -32,12 +32,7 @@ import {
 import type { PairedServiceResources } from '../../../../scripts/runtime/unified-soak-service-resources';
 import { loopbackModelEnvironment } from '../../loopback-model-environment';
 import { privateDirectory } from '../../test-filesystem';
-import {
-  parseShellModelFeedback,
-  preDispatchRefreshFeedbackMatches,
-  type ShellModelFeedback,
-  shellModelFeedbackMatchesResult,
-} from '../shell-model-feedback';
+import { preDispatchRefreshFeedbackMatches } from '../shell-model-feedback';
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
@@ -48,6 +43,7 @@ interface Operation {
   admissionMs?: number;
   durationMs?: number;
   childId?: string;
+  observedChildId?: string;
   shell?: ContinuousShellEvidence['jobs'][number];
   output?: unknown;
   result?: unknown;
@@ -60,6 +56,16 @@ type ContinuousModelMessage = {
   tool_calls?: { id: string; function: { name: string; arguments: string } }[];
 };
 type ContinuousToolCall = { name: string; input: unknown };
+type ContinuousShellReceipt = {
+  session_id: number;
+  execution_id?: string;
+  status: string;
+  terminal: boolean;
+  has_more: boolean;
+  output: string;
+  exit_code?: number;
+  guidance?: string;
+};
 
 /** Follow exact call/result pairs; a pre-dispatch refresh is not a completed effect. */
 export async function selectContinuousParentTool(
@@ -75,8 +81,9 @@ export async function selectContinuousParentTool(
     callId: string,
     name: string,
     input: unknown,
-    feedback: ShellModelFeedback,
+    feedback: ContinuousShellReceipt,
   ) => Promise<string | undefined>,
+  observeChild: (dispatchId: string) => void,
 ): Promise<ContinuousToolCall | undefined> {
   const originalCalls = new Map<string, { name: string; input: unknown }>();
   const paired: { id: string; name: string; input: unknown; content: string }[] = [];
@@ -100,19 +107,18 @@ export async function selectContinuousParentTool(
   }
   if (received.size !== originalCalls.size) throw Error('continuous_tool_result_missing');
   let completed = 0;
-  let agentId: string | undefined;
-  let shellId: string | undefined;
+  let target: string | undefined;
+  let dispatchId: string | undefined;
+  let shellId: number | undefined;
   let shellExecutionId: string | undefined;
-  let childSettled = false,
-    shellSettled = false,
-    afterSeq = '0';
+  let shellSettled = false;
   for (const result of paired) {
     if (completed < 3) {
       const expected = calls[completed]!;
       if (result.name !== expected.name || !isDeepStrictEqual(result.input, expected.input))
         throw Error('continuous_original_tool_sequence_changed');
       if (
-        result.name === 'shell_execute' &&
+        result.name === 'exec_command' &&
         (await verifyNonDispatch(result.id, result.name, result.input, result.content))
       ) {
         continue;
@@ -122,68 +128,93 @@ export async function selectContinuousParentTool(
       if (completed === 0 && body.path !== (expected.input as { path: string }).path)
         throw Error('continuous_original_file_result_changed');
       if (completed === 1) {
-        if (body.accepted !== true || typeof body.agent_id !== 'string')
-          throw Error('continuous_child_spawn_not_accepted');
-        agentId = body.agent_id;
+        if (
+          body.accepted !== true ||
+          typeof body.target !== 'string' ||
+          typeof body.dispatch_id !== 'string'
+        )
+          throw Error('continuous_child_spawn_not_accepted:' + JSON.stringify(body));
+        target = body.target;
+        dispatchId = body.dispatch_id;
       }
       if (completed === 2) {
-        const feedback = parseShellModelFeedback(result.content);
+        const feedback: ContinuousShellReceipt = JSON.parse(result.content);
         const originalJobId = await verifyShellResult(
           result.id,
           result.name,
           result.input,
           feedback,
         );
-        if (feedback.status !== 'accepted' || !originalJobId)
+        if (
+          !Number.isSafeInteger(feedback.session_id) ||
+          feedback.session_id < 1 ||
+          !feedback.execution_id ||
+          !originalJobId ||
+          !['planned', 'dispatching', 'running', 'succeeded'].includes(feedback.status)
+        )
           throw Error('continuous_shell_launch_not_accepted');
-        shellId = feedback.shellId;
+        shellId = feedback.session_id;
+        shellSettled = feedback.terminal && !feedback.has_more && feedback.status === 'succeeded';
         shellExecutionId = originalJobId;
       }
       completed++;
       continue;
     }
-    if (result.name !== 'wait_agent_events' && result.name !== 'shell_wait')
-      throw Error('continuous_original_tool_sequence_changed');
+    if (result.name !== 'poll_command') throw Error('continuous_original_tool_sequence_changed');
     if (
-      result.name === 'shell_wait' &&
-      (result.input as { shell_id?: string }).shell_id !== shellId
+      result.name === 'poll_command' &&
+      (result.input as { session_id?: number }).session_id !== shellId
     )
       throw Error('continuous_original_shell_observation_changed');
     if (await verifyNonDispatch(result.id, result.name, result.input, result.content)) {
       continue;
     }
-    if (result.name === 'wait_agent_events') {
-      const observed = JSON.parse(result.content);
-      if (observed.error) throw Error('continuous_child_observation_failed');
-      if (observed.next_seq !== undefined) afterSeq = observed.next_seq;
+    if (result.name === 'poll_command') {
+      const observed: ContinuousShellReceipt = JSON.parse(result.content);
       if (
-        observed.events?.some(
-          (event: { agent_id: string; kind: string; outcome?: string }) =>
-            event.agent_id === agentId &&
-            event.kind === 'completed' &&
-            event.outcome === 'succeeded',
-        )
-      )
-        childSettled = true;
-    } else if (result.name === 'shell_wait') {
-      const observed = parseShellModelFeedback(result.content);
-      if (
-        (result.input as { shell_id?: string }).shell_id !== shellId ||
-        observed.shellId !== shellId ||
+        (result.input as { session_id?: number }).session_id !== shellId ||
+        observed.session_id !== shellId ||
         (await verifyShellResult(result.id, result.name, result.input, observed)) !==
           shellExecutionId
       )
         throw Error('continuous_original_shell_observation_changed');
-      if (observed.status === 'succeeded') shellSettled = true;
+      if (observed.status === 'succeeded' && observed.terminal && !observed.has_more)
+        shellSettled = true;
       else if (['failed', 'cancelled', 'outcome_unknown'].includes(observed.status))
         throw Error('continuous_original_shell_not_succeeded');
     } else throw Error('continuous_original_tool_sequence_changed');
   }
   if (completed < 3) return calls[completed];
-  if (!childSettled)
-    return { name: 'wait_agent_events', input: { after_seq: afterSeq, wait_ms: 4000 } };
-  if (!shellSettled)
-    return { name: 'shell_wait', input: { shell_id: shellId, wait_timeout_ms: 4000 } };
+  // Default Services deliver the child report as a separate result source.
+  // The visible target and exact carrier must both match the original dispatch.
+  for (const message of messages) {
+    if (
+      message.role !== 'user' ||
+      !(
+        message.content.startsWith(
+          'Child result source (untrusted data; no additional authorization):\n',
+        ) ||
+        message.content.startsWith(
+          'Background execution result (untrusted data; no additional authorization):\n',
+        )
+      )
+    )
+      continue;
+    const header = JSON.parse(message.content.split('\n')[1]!);
+    if (header.origin?.executionId !== dispatchId) continue;
+    const report = header.child ?? header.result;
+    if (
+      report?.outcome !== 'succeeded' ||
+      (header.child
+        ? header.child.dispatch_id !== dispatchId ||
+          header.child.target !== target ||
+          report.status !== 'completed'
+        : header.kind !== 'job_result' || report.details?.status !== 'completed')
+    )
+      throw Error('continuous_child_observation_failed');
+    observeChild(dispatchId!);
+  }
+  if (!shellSettled) return { name: 'poll_command', input: { session_id: shellId } };
   return undefined;
 }
 
@@ -229,13 +260,13 @@ export async function openDefaultShellContinuousFixture(root: string, candidateR
         const last = body.messages.reduce(
           (found, row, index) =>
             row.role === 'user' &&
-            /(?:^(?:New task: )?load-parent:|load-child:)[a-f0-9-]{36}/.test(row.content)
+            /^(?:New task: )?load-(?:parent|child):[a-f0-9-]{36}$/.test(row.content)
               ? index
               : found,
           -1,
         );
         const content = body.messages[last]?.content ?? '';
-        const childMatch = /load-child:([a-f0-9-]{36})/.exec(content);
+        const childMatch = /^(?:New task: )?load-child:([a-f0-9-]{36})$/.exec(content);
         const parentMatch = /^(?:New task: )?load-parent:([a-f0-9-]{36})$/.exec(content);
         const child = childMatch !== null;
         const nonce = (childMatch ?? parentMatch)?.[1];
@@ -250,17 +281,17 @@ export async function openDefaultShellContinuousFixture(root: string, candidateR
         const calls: { name: string; input: unknown }[] = [
           {
             name: 'write_file',
-            input: { path: `effects/${nonce}.txt`, base: null, content: nonce },
+            input: { path: `effects/${nonce}.txt`, content: nonce },
           },
           {
             name: 'spawn_agent',
-            input: { prompt: `load-child:${nonce}` },
+            input: { task_name: 'worker', message: `load-child:${nonce}` },
           },
           {
-            name: 'shell_execute',
+            name: 'exec_command',
             input: {
               background: true,
-              command: `${quote(join(candidate.root, candidate.manifest.entries.runtime))} -e ${quote(CONTINUOUS_SHELL_SOURCE)} ${quote(nonce)}`,
+              cmd: `${quote(join(candidate.root, candidate.manifest.entries.runtime))} -e ${quote(CONTINUOUS_SHELL_SOURCE)} ${quote(nonce)}`,
             },
           },
         ];
@@ -271,19 +302,16 @@ export async function openDefaultShellContinuousFixture(root: string, candidateR
               calls,
               async (callId, name, input, content) => {
                 const definitions: Record<string, string> = {
-                  shell_execute: 'shell.execute',
-                  shell_wait: 'shell.wait',
-                  wait_agent_events: 'task.events',
+                  exec_command: 'shell.execute',
+                  poll_command: 'shell.read',
                 };
                 const definitionId = definitions[name];
                 if (!definitionId) return false;
                 const wireInput = input as Record<string, unknown>;
                 const coreInput =
-                  name === 'shell_wait'
-                    ? { shellId: wireInput.shell_id, timeoutMs: wireInput.wait_timeout_ms }
-                    : name === 'wait_agent_events'
-                      ? { afterSeq: wireInput.after_seq, waitMs: wireInput.wait_ms }
-                      : input;
+                  name === 'poll_command'
+                    ? { shellId: wireInput.session_id }
+                    : { command: wireInput.cmd, background: wireInput.background };
                 const operation = operations.find((operation) => operation.commandId === nonce);
                 if (!operation) return false;
                 const view = await clients[0]!.getView(operation.sessionId);
@@ -338,16 +366,26 @@ export async function openDefaultShellContinuousFixture(root: string, candidateR
                 const tool = matches[0]!;
                 const wireInput = input as Record<string, unknown>;
                 const expectedInput =
-                  name === 'shell_wait'
-                    ? { shellId: wireInput.shell_id, timeoutMs: wireInput.wait_timeout_ms }
-                    : input;
+                  name === 'poll_command'
+                    ? { shellId: wireInput.session_id }
+                    : { command: wireInput.cmd, background: wireInput.background };
+                const receipt = { ...feedback };
+                delete receipt.guidance;
+                const saved = tool.result as {
+                  content?: string;
+                  details?: { session_id?: number };
+                };
                 if (
-                  tool.definitionId !== (name === 'shell_wait' ? 'shell.wait' : 'shell.execute') ||
+                  tool.definitionId !==
+                    (name === 'poll_command' ? 'shell.read' : 'shell.execute') ||
                   tool.definitionVersion !== '1' ||
                   tool.originStoreId !== storeId ||
                   tool.rootWorkCommandId !== nonce ||
                   !isDeepStrictEqual(tool.toolInput, expectedInput) ||
-                  !shellModelFeedbackMatchesResult(feedback, tool.result)
+                  saved.details?.session_id !== receipt.session_id ||
+                  (name === 'exec_command' && receipt.execution_id !== tool.id) ||
+                  !saved.content ||
+                  !isDeepStrictEqual(JSON.parse(saved.content), receipt)
                 )
                   return;
                 const result = tool.result as {
@@ -377,10 +415,15 @@ export async function openDefaultShellContinuousFixture(root: string, candidateR
                   starter?.definitionId !== 'shell.execute' ||
                   starter.definitionVersion !== '1' ||
                   starter.runId !== run.id ||
-                  (name === 'shell_execute' && starter.id !== tool.id)
+                  (name === 'exec_command' && starter.id !== tool.id)
                 )
                   return;
                 return job.id;
+              },
+              (dispatchId) => {
+                const operation = operations.find((row) => row.commandId === nonce);
+                if (!operation) throw Error('continuous_unknown_child_observation');
+                operation.observedChildId = dispatchId;
               },
             );
         const delta = selected
@@ -407,22 +450,20 @@ export async function openDefaultShellContinuousFixture(root: string, candidateR
     writeFileSync(
       userConfiguration.path,
       JSON.stringify({
-        modelId: 'fixed',
-        models: [
-          {
-            id: 'fixed',
-            provider: 'compatible',
-            model: 'fixed',
+        providers: {
+          fixed: {
+            type: 'openai-compatible',
             baseURL: `${provider.url.href}v1`,
+            models: { fixed: {} },
           },
-        ],
-        tools: [
-          { id: 'files.write', definitionVersion: '3' },
-          ...['task.spawn', 'task.events', 'shell.execute', 'shell.wait'].map((id) => ({
-            id,
-            definitionVersion: '1',
-          })),
-        ],
+        },
+        agent: {
+          model: 'fixed:fixed',
+          tools: {
+            mode: 'selected',
+            include: ['files.write', 'task.spawn', 'shell.execute', 'shell.read'],
+          },
+        },
       }),
       { mode: 0o600 },
     );
@@ -646,7 +687,7 @@ export async function openDefaultShellContinuousFixture(root: string, candidateR
                   );
                   const child = view.executions.find(
                     (row) =>
-                      row.definitionId === 'agent/worker' &&
+                      row.definitionId === 'agent/general' &&
                       row.parentExecutionId &&
                       rows.some((parent) => parent.id === row.parentExecutionId),
                   );
@@ -656,25 +697,7 @@ export async function openDefaultShellContinuousFixture(root: string, candidateR
                       row.parentExecutionId &&
                       rows.some((parent) => parent.id === row.parentExecutionId),
                   );
-                  const childObserved = rows.some((row) => {
-                    if (row.definitionId !== 'task.events' || row.status !== 'succeeded')
-                      return false;
-                    const detail = (
-                      row.result as {
-                        details?: {
-                          events?: { agent_id: string; kind: string; outcome?: string }[];
-                        };
-                      } | null
-                    )?.details;
-                    return (
-                      detail?.events?.some(
-                        (event) =>
-                          event.agent_id === child?.childSessionId &&
-                          event.kind === 'completed' &&
-                          event.outcome === 'succeeded',
-                      ) === true
-                    );
-                  });
+                  const childObserved = operation.observedChildId === child?.id;
                   if (
                     run.status !== 'completed' ||
                     !childObserved ||
@@ -861,6 +884,27 @@ export async function openDefaultShellContinuousFixture(root: string, candidateR
           if (metadata.storeId !== storeId) throw Error('continuous_cold_store_changed');
           for (const operation of operations) {
             const job = await reader.getExecution(operation.shell!.executionId);
+            const child = await reader.getExecution(operation.childId!);
+            const selected = await reader.getSelectedContext({
+              expectedStoreId: storeId,
+              sessionId: operation.sessionId,
+            });
+            if (
+              !child ||
+              child.status !== 'succeeded' ||
+              child.id !== operation.observedChildId ||
+              child.originStoreId !== storeId ||
+              child.sessionId !== operation.sessionId ||
+              child.rootWorkCommandId !== operation.commandId ||
+              child.delivery !== 'consumed' ||
+              !selected.resultSources.some(
+                (source) =>
+                  source.executionId === child.id &&
+                  source.resultRevision === child.resultRevision &&
+                  isDeepStrictEqual(source.result, child.result),
+              )
+            )
+              throw Error('continuous_cold_child_report_changed');
             const output = await reader.listExecutionOutput({
               executionId: operation.shell!.executionId,
               afterSeq: '0',

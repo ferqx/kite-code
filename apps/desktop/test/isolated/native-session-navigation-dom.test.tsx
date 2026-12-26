@@ -219,7 +219,9 @@ test('NativeDesktop marks an unowned active Run unverified without changing dura
       expect(warning()).toBeNull();
       expect(sidebarSpinner()).toBeNull();
       expect(f.host.querySelector('.response-status') === null).toBe(true);
-      expect(f.host.querySelector('button[aria-label="停止任务"]') === null).toBe(true);
+      expect(
+        f.host.querySelector<HTMLButtonElement>('button[aria-label="停止任务"]')?.disabled,
+      ).toBe(true);
       expect(f.host.querySelector('.agent-turn-status-label')?.textContent).not.toBe(
         '执行状态待核实',
       );
@@ -244,7 +246,9 @@ test('NativeDesktop marks an unowned active Run unverified without changing dura
       expect(warning()).toBeNull();
       expect(sidebarSpinner()).toBeNull();
       expect(f.host.querySelector('.response-status') === null).toBe(true);
-      expect(f.host.querySelector('button[aria-label="停止任务"]') === null).toBe(true);
+      expect(
+        f.host.querySelector<HTMLButtonElement>('button[aria-label="停止任务"]')?.disabled,
+      ).toBe(true);
       expect(f.host.querySelector('.agent-turn-status-label')?.textContent).not.toBe(
         '执行状态待核实',
       );
@@ -252,7 +256,9 @@ test('NativeDesktop marks an unowned active Run unverified without changing dura
       await f.observeExecutionOwner('unheld', true);
       expect(warning()).toBeNull();
       expect(f.host.querySelector('.response-status')).toBeNull();
-      expect(f.host.querySelector('button[aria-label="停止任务"]')).toBeNull();
+      expect(
+        f.host.querySelector<HTMLButtonElement>('button[aria-label="停止任务"]')?.disabled,
+      ).toBe(true);
       expect(f.host.querySelector('.agent-turn-status-label')?.textContent).not.toBe(
         '执行状态待核实',
       );
@@ -285,14 +291,20 @@ test('NativeDesktop marks an unowned active Run unverified without changing dura
         'modelInput.close',
         'outputs.query',
         'outputs.sources',
+        'settings.skills.projects',
       ]);
       expect(f.requests.filter((request) => !permittedReads.has(request.method))).toEqual([]);
       const outputReads = f.requests.filter(
         (request) => request.method === 'outputs.query' || request.method === 'outputs.sources',
       );
-      expect(outputReads).toEqual([
+      expect(outputReads).toMatchObject([
         {
           method: 'outputs.sources',
+          generation: 1,
+          scope: { storeId: 'store', sessionId: 'root' },
+        },
+        {
+          method: 'outputs.query',
           generation: 1,
           scope: { storeId: 'store', sessionId: 'root' },
         },
@@ -1187,7 +1199,11 @@ test('ordinary Native input queues on the exact Run for held, unheld and unknown
       await f.edit('continue exact input 雪🙂');
       const label = '排队后续输入';
       const send = () => f.host.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`);
-      expect(send()?.disabled).toBe(true);
+      if (owner === 'held') expect(send()?.disabled).toBe(true);
+      else
+        expect(
+          f.host.querySelector<HTMLButtonElement>('button[aria-label="停止任务"]')?.disabled,
+        ).toBe(true);
       await f.click('选择模型');
       for (const label of ['选择模型，当前 未选择', '选择模型 model']) {
         await until(() => !!f.host.ownerDocument.querySelector(`[aria-label="${label}"]`));

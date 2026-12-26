@@ -1,5 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { Interaction } from '@kite-ai/client';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describePlanReview, PlanReviewPanel, serializePlanReviewAnswer } from '../src';
 
 const request = {
@@ -37,7 +39,9 @@ test('plan projection preserves exact identity/body and unavailable metadata or 
     digest: 'original-digest',
     content: request.content,
   });
-  const text = JSON.stringify(PlanReviewPanel({ interaction, disabled: false }));
+  const text = renderToStaticMarkup(
+    createElement(PlanReviewPanel, { interaction, disabled: false }),
+  );
   expect(text).toContain('Full exact plan');
   expect(text).toContain('original-digest');
   expect(text).toContain('原请求与身份');

@@ -90,7 +90,7 @@ for (const mode of [
           : mode === 'connection'
             ? 'connection_failed'
             : mode === 'invalid-json'
-              ? 'model_failed'
+              ? 'connection_failed'
               : 'provider_unavailable',
     });
     expect(JSON.stringify(diagnostic)).not.toContain(secret);

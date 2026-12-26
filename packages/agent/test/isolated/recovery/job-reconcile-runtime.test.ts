@@ -347,6 +347,7 @@ for (const mode of [
         model: {
           async *stream() {
             resumedModels++;
+            yield { type: 'text_delta', text: 'New explicit task completed.' };
             yield finish;
           },
         },
@@ -502,6 +503,7 @@ for (const mode of [
           model: {
             async *stream() {
               resumedModels++;
+              yield { type: 'text_delta', text: 'New explicit task completed.' };
               yield finish;
             },
           },

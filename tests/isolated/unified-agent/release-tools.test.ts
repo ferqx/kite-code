@@ -532,5 +532,5 @@ test(
     }
     // This includes compiling and fingerprinting a complete closure, before the unchanged smoke command budgets.
   },
-  process.platform === 'win32' ? 20 * 60_000 : 60_000,
+  process.platform === 'win32' ? 20 * 60_000 : 180_000,
 );

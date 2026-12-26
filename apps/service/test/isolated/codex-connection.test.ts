@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
@@ -10,7 +10,6 @@ import { selectProfile } from '@kite-ai/agent/profile';
 import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { createClient, type ModelSettingsRequest } from '@kite-ai/client';
-import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { CODEX_BASE_URL, createCodexLocalSource } from '../../src/codex-auth';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
@@ -123,7 +122,7 @@ async function fixture(
     writeFileSync(
       userFile,
       JSON.stringify({
-        provider: { fallback: { type: 'deepseek', credentialRef: fallback.id } },
+        providers: { fallback: { type: 'deepseek', credentialRef: fallback.id, models: {} } },
       }),
     );
   }
@@ -539,7 +538,7 @@ test('Codex web search waits for approval, sends only the query on the original 
   }
 }, 30000);
 
-test('Codex Auto reviews the query before dispatch and never falls back when the search is unconfirmed', async () => {
+test('Codex Auto requests confirmation before dispatch and never falls back when the search is unconfirmed', async () => {
   const query = 'Confidential: fixture search without provider results';
   const steps: string[] = [];
   const f = await fixture(
@@ -549,10 +548,6 @@ test('Codex Auto reviews the query before dispatch and never falls back when the
       if (tools.some((tool) => tool.type === 'web_search')) {
         steps.push('search');
         return { id, text: ['Text without a search event'] };
-      }
-      if (body.instructions.includes('approve_once')) {
-        steps.push('review');
-        return { id, text: ['{"decision":"approve_once","reason":"Search is within the task."}'] };
       }
       if (body.input.some((item) => item.type === 'function_call_output')) {
         steps.push('resume');
@@ -573,11 +568,27 @@ test('Codex Auto reviews the query before dispatch and never falls back when the
   );
   try {
     const modelId = (await f.models()).models.find((row) => row.model === secondModel)!.id;
-    const { view } = await f.run('auto-search-with-codex', modelId, 15000);
+    const pending = f.run('auto-search-with-codex', modelId, 15000);
+    const card = await until(
+      async () =>
+        (await f.client.listInteractions('s', { storeId: f.storeId, state: 'pending' }))
+          .interactions[0],
+      Boolean,
+    );
+    expect(card!.definitionId).toBe('web.search');
+    expect(JSON.stringify(card!.request)).toContain(query);
+    expect(steps).toEqual(['initial']);
+    await f.client.answerInteraction('s', card!.id, {
+      expectedStoreId: f.storeId,
+      commandId: 'approve-codex-auto-search',
+      expectedRevision: card!.revision,
+      answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
+    });
+    const { view } = await pending;
     expect(
       view.runs.find((run) => run.rootWorkCommandId === 'auto-search-with-codex')?.status,
     ).toBe('completed');
-    expect(steps).toEqual(['initial', 'review', 'search', 'resume']);
+    expect(steps).toEqual(['initial', 'search', 'resume']);
     const search = view.executions.find((row) => row.definitionId === 'web.search')!;
     const evidence = await f.client.getWebSearchEvidence(search.id, {
       storeId: f.storeId,
@@ -652,9 +663,11 @@ test('local Codex appears without config writes; ordinary model preferences neve
     await f.save('disable-first', { kind: 'enabled', modelId: first.id, enabled: false });
     const savedText = readFileSync(f.userFile, 'utf8');
     const saved = JSON.parse(savedText);
-    expect(Object.keys(saved).sort()).toEqual(['disabledModels', 'model', 'modelOptions']);
-    expect(saved.modelOptions[second.id]).toEqual({ reasoningEffort: 'high' });
-    expect(saved.disabledModels).toHaveLength(1);
+    expect(Object.keys(saved).sort()).toEqual(['agent', 'providers']);
+    expect(saved.providers.codex.models[firstModel]).toEqual({ enabled: false });
+    expect(saved.providers.codex.models[secondModel]).toEqual({
+      options: { reasoningEffort: 'high' },
+    });
     const after = await f.models();
     expect(after.defaultModelId).toBe(second.id);
     expect(after.models.find((model) => model.id === second.id)?.reasoningEffort).toBe('high');
@@ -715,7 +728,7 @@ test('the local reasoning preference reaches the SDK wire and an explicit model 
   }
 });
 
-test('the local login custom task-review checker preserves unsupported output-limit transport and actual reasoning settings', async () => {
+test('the local login Auto file write preserves reasoning settings after explicit confirmation', async () => {
   const hasNativeShell = process.platform === 'darwin';
   const f = await fixture(
     (_body, index) =>
@@ -733,17 +746,7 @@ test('the local login custom task-review checker preserves unsupported output-li
               },
             ],
           }
-        : index === 1
-          ? {
-              id: 'login-check',
-              text: [
-                JSON.stringify({
-                  decision: 'approve_once',
-                  reason: 'exact owned fixture write',
-                }),
-              ],
-            }
-          : { id: 'login-finished', text: ['Owned output complete'] },
+        : { id: 'login-finished', text: ['Owned output complete'] },
     hasNativeShell,
     undefined,
     true,
@@ -754,9 +757,23 @@ test('the local login custom task-review checker preserves unsupported output-li
       `model = "${secondModel}"\nmodel_reasoning_effort = "low"\n`,
       { mode: 0o600 },
     );
-    const result = await f.run('login-auto', (await f.models()).defaultModelId!);
+    const pending = f.run('login-auto', (await f.models()).defaultModelId!);
+    const card = await until(
+      async () =>
+        (await f.client.listInteractions('s', { storeId: f.storeId, state: 'pending' }))
+          .interactions[0],
+      Boolean,
+    );
+    expect(card!.definitionId).toBe('files.write');
+    await f.client.answerInteraction('s', card!.id, {
+      expectedStoreId: f.storeId,
+      commandId: 'approve-codex-file-write',
+      expectedRevision: card!.revision,
+      answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
+    });
+    const result = await pending;
     expect(result.view.runs[0]).toMatchObject({ status: 'completed', reason: null });
-    expect(f.records).toHaveLength(3);
+    expect(f.records).toHaveLength(2);
     for (const { body } of f.records) {
       expect(body).not.toHaveProperty('max_output_tokens');
       expect(body.reasoning).toMatchObject({ effort: 'low' });
@@ -764,16 +781,7 @@ test('the local login custom task-review checker preserves unsupported output-li
     const checks = result.view.executions.filter(
       (execution) => execution.kind === 'model' && execution.runId === null,
     );
-    expect(checks).toHaveLength(1);
-    const check = checks[0]!;
-    expect(check).toMatchObject({
-      status: 'succeeded',
-      definitionId: (await f.models()).defaultModelId,
-    });
-    const input = await f.client.getModelInput('s', check.id, { expectedStoreId: f.storeId });
-    const payload = input.request.messages.find((message) => message.role === 'user')?.content;
-    if (typeof payload !== 'string') throw Error('login_checker_payload_unavailable');
-    const review = fixtureReviewRequest(payload);
+    expect(checks).toHaveLength(0);
     const write = result.view.executions.find(
       (execution) => execution.definitionId === 'files.write',
     )!;
@@ -784,26 +792,10 @@ test('the local login custom task-review checker preserves unsupported output-li
       sessionId: 's',
       originStoreId: f.storeId,
     });
-    expect(check.parentExecutionId).toBe(write.id);
-    expect(input.request.tools).toEqual([]);
-    expect(review).toMatchObject({
-      purpose: 'authorization_check',
-      target: {
-        executionId: write.id,
-        definitionId: 'files.write',
-        definitionVersion: '3',
-      },
-    });
-    expect(review.target.input).toEqual({ path: 'reviewed.txt', content: 'OWNED_APPROVED_OUTPUT' });
-    expect(write.authorization?.check).toMatchObject({
-      executionId: check.id,
-      decision: 'approve_once',
-      status: 'succeeded',
-    });
-    expect(review.executionBase ?? review.authorizationContext?.executionBase).toMatchObject({
-      cwd: realpathSync(join(f.root, 'workspace')),
-      source: hasNativeShell ? 'frozen_shell_configuration' : 'workspace_root',
-    });
+    expect(write.authorization?.check).toBeUndefined();
+    expect(JSON.stringify(card!.request)).toContain('reviewed.txt');
+    const model = result.view.executions.find((execution) => execution.kind === 'model')!;
+    const input = await f.client.getModelInput('s', model.id, { expectedStoreId: f.storeId });
     expect(input.metadata.adapter).toMatchObject({
       availability: 'available',
       settings: { reasoningEffort: 'low' },
@@ -821,7 +813,7 @@ test('the local login custom task-review checker preserves unsupported output-li
   } finally {
     await f.close();
   }
-});
+}, 15000);
 
 test('real Codex SDK Responses loop preserves the tool result, rereads rotated tokens and rejects old account routes before transport', async () => {
   const f = await fixture((_body, index) =>

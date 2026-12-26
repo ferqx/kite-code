@@ -110,7 +110,8 @@ const cases: {
 ];
 
 const config = createUserConfiguration('unused');
-const fallback = { type: 'deepseek', models: ['flash'], apiKey: 'unrelated-key' };
+const credential = () => `credential:${crypto.randomUUID()}`;
+const fallback = { type: 'deepseek', models: { flash: {} }, credentialRef: credential() };
 function modelFor(user: JsonObject, alias: string) {
   return (user.models as ModelConfiguration[]).find((model) => model.providerName === alias)!;
 }
@@ -162,15 +163,19 @@ function harness(resolve: (ref: string) => string, response: JsonObject = {}) {
 for (const sample of cases) {
   test(`automatic search follows the exact user connection at ${sample.baseURL}`, async () => {
     const key = sample.adapter === 'minimax-search' ? 'sk-cp-example-secret' : 'fixture-secret';
+    const credentialRef = credential();
     const connection = {
       type: 'openai-compatible',
       name: 'My account',
       baseURL: `${sample.baseURL}/`,
       protocol: sample.protocol ?? 'chat-completions',
-      models: ['alpha', 'beta'],
-      apiKey: key,
+      models: { alpha: {}, beta: {} },
+      credentialRef,
+      ...(sample.adapter === 'minimax-search'
+        ? { searchCredential: { credentialRef, kind: 'minimax-plan' } }
+        : {}),
     };
-    const user = config.normalize({ provider: { fallback, chosen: connection } });
+    const user = config.normalize({ providers: { fallback, chosen: connection } });
     const model = modelFor(user, 'chosen');
     const { binding, reads, calls } = harness(() => key, sample.response);
     const choices = registeredSearchBindings(user).map(({ choice }) => choice);
@@ -225,53 +230,62 @@ for (const sample of cases) {
 }
 
 test('official model URLs cannot be inferred from aliases, proxies, inactive declarations or unsupported plans', () => {
-  for (const { baseURL, adapter } of cases) {
+  for (const { baseURL } of cases) {
     const account = {
       type: 'openai-compatible',
       name: 'Valid label',
       baseURL,
-      models: ['a'],
-      apiKey: adapter === 'minimax-search' ? 'sk-cp-test-plan' : 'fixture-account-key',
+      models: { a: {} },
+      credentialRef: credential(),
     };
     const invalid = [
       { ...account, baseURL: `${baseURL}/proxy` },
       { ...account, baseURL: `${baseURL}//` },
       { ...account, baseURL: baseURL.replace('https://', 'http://') },
       { ...account, baseURL: baseURL.replace('https://', 'https://not-') },
-      { ...account, baseURL: `${baseURL}?another_account` },
+
       { ...account, type: 'openai' },
-      { ...account, apiKey: 'dummy' },
-      { ...account, apiKey: '' },
+      { type: account.type, baseURL, models: account.models },
       { ...account, enabled: false },
-      { ...account, apiKey: 'SOME_PROVIDER_API_KEY' },
+      {
+        ...account,
+        searchCredential: { credentialRef: account.credentialRef, kind: 'unavailable' },
+      },
     ];
     for (const original of invalid) {
-      expect(registeredSearchBindings(config.normalize({ provider: { original } }))).toEqual([]);
+      expect(registeredSearchBindings(config.normalize({ providers: { original } }))).toEqual([]);
     }
     expect(
       registeredSearchBindings(
         config.normalize({
-          provider: { account },
-          disabledModels: ['account:a'],
+          providers: { account: { ...account, models: { a: { enabled: false } } } },
         }),
       ),
     ).toEqual([]);
   }
   const excluded = config.normalize({
-    provider: {
+    providers: {
       plan: {
-        type: 'compatible',
+        type: 'openai-compatible',
         name: 'M Plan',
         baseURL: 'https://api.minimax.cn/v1',
-        apiKey: 'ordinary-key',
+        credentialRef: credential(),
       },
-      ollama: { type: 'ollama', baseURL: 'http://localhost:11434/v1', apiKey: 'local-key' },
-      shadow: { type: 'compatible', baseURL: 'https://api.openai.com/v1', apiKey: 'openai-key' },
-      tavily: { type: 'compatible', baseURL: 'https://api.tavily.com', apiKey: 'search-only' },
+      ollama: { type: 'ollama', baseURL: 'http://localhost:11434/v1', credentialRef: credential() },
+      shadow: {
+        type: 'openai-compatible',
+        baseURL: 'https://api.openai.com/v1',
+        credentialRef: credential(),
+      },
+      tavily: {
+        type: 'openai-compatible',
+        baseURL: 'https://api.tavily.com',
+        credentialRef: credential(),
+      },
       international: {
-        type: 'compatible',
+        type: 'openai-compatible',
         baseURL: 'https://api.moonshot.ai/v1',
-        apiKey: 'different-region',
+        credentialRef: credential(),
       },
     },
   });
@@ -291,11 +305,16 @@ test('official model URLs cannot be inferred from aliases, proxies, inactive dec
 });
 
 test('an Ollama connection only opts into the cloud endpoint when configured with the exact URL and key', () => {
-  const models = ['cloud'];
+  const models = { cloud: {} };
   const user = config.normalize({
-    provider: {
-      cloud: { type: 'ollama', baseURL: 'https://ollama.com/v1', apiKey: 'account-key', models },
-      local: { type: 'ollama', apiKey: 'local-key', models },
+    providers: {
+      cloud: {
+        type: 'ollama',
+        baseURL: 'https://ollama.com/v1',
+        credentialRef: credential(),
+        models,
+      },
+      local: { type: 'ollama', credentialRef: credential(), models },
       empty: { type: 'ollama', baseURL: 'https://ollama.com/v1', models },
     },
   });
@@ -331,14 +350,14 @@ test('short-query services enforce their Unicode limits before reading the crede
 
 test('a changed account cannot silently inherit a saved preference or a frozen search', async () => {
   const first = {
-    type: 'compatible',
+    type: 'openai-compatible',
     name: 'Research',
     baseURL: cases[0]!.baseURL,
-    models: ['a', 'b'],
-    apiKey: 'team-a',
+    models: { a: {}, b: {} },
+    credentialRef: credential(),
   };
-  const second = { ...first, apiKey: 'team-b' };
-  const user = config.normalize({ provider: { first, second, fallback } });
+  const second = { ...first, credentialRef: credential() };
+  const user = config.normalize({ providers: { first, second, fallback } });
   const [one, two] = registeredSearchBindings(user).map(({ choice }) => choice);
   expect(one!.name).toBe('Research（first）');
   expect(two!.name).toBe('Research（second）');
@@ -348,14 +367,16 @@ test('a changed account cannot silently inherit a saved preference or a frozen s
   expect((await binding.bind(args)).route.kind).toBe('none');
   const picked = await binding.bind({ ...args, selectedModelId: model.id });
   expect(picked.route).toMatchObject({ providerId: 'second', adapter: 'glm-search' });
-  const defaulted = config.normalize({ provider: { first, second, fallback }, model: 'second:b' });
+  const defaulted = config.normalize({
+    providers: { first, second, fallback },
+    agent: { model: 'second:b' },
+  });
   expect(
     (await binding.bind({ ...args, user: defaulted, model: modelFor(defaulted, 'second') })).route,
   ).toEqual(picked.route);
-  const explicit = { mode: 'provider', bindingId: two!.id };
   const rotated = config.normalize({
-    provider: { first, second: { ...second, apiKey: 'team-c' }, fallback },
-    webSearch: explicit,
+    providers: { first, second: { ...second, credentialRef: credential() }, fallback },
+    agent: { webSearch: { mode: 'provider', providerId: two!.id } },
   });
   const next = { ...args, user: rotated, model: modelFor(rotated, 'first') };
   expect((await binding.bind(next)).route).toEqual({ kind: 'none', reason: 'unavailable' });

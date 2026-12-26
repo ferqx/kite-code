@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { directoryLink } from '../../../../tests/fixtures/test-filesystem';
 import { buildNativeDesktop } from '../../scripts/build-native';
+import { composeBrowserDraft } from '../../src/browser-annotation-content';
 import { cleanupNativeCaller } from '../native-caller-cleanup.fixture';
 import { openNativeShellObservation } from '../native-shell-observation.fixture';
 
@@ -88,21 +89,25 @@ for (const kind of [
                   : {
                       ...common,
                       kind,
-                      content,
-                      extensionInputs: [
-                        {
-                          extensionId: 'builtin.skill-workflow',
-                          definitionVersion: '1',
-                          input: {
-                            activations: [
-                              {
-                                skillId: 'skill:unconfigured',
-                                input: { full: '中'.repeat(400000), text: content },
-                              },
-                            ],
+                      // Keep a multi-chunk request using the supported reference envelope.
+                      content: composeBrowserDraft({
+                        content,
+                        references: [
+                          {
+                            id: 'original',
+                            source: {
+                              kind: 'message',
+                              messageId: 'original',
+                              start: 0,
+                              end: 400000,
+                              quote: '中'.repeat(400000),
+                              before: '',
+                              after: '',
+                            },
+                            comment: '',
                           },
-                        },
-                      ],
+                        ],
+                      }),
                     };
         const outdir = join(f.root, 'native');
         await buildNativeDesktop(

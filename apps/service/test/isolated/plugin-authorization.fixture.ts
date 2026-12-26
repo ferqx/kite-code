@@ -302,16 +302,15 @@ const configPath = join(profile.profilePath, 'config.jsonc');
 writeFileSync(
   configPath,
   JSON.stringify({
-    modelId: 'local',
-    models: [
-      {
-        id: 'local',
-        provider: 'compatible',
-        model: 'local',
+    agent: { model: 'local:local' },
+    providers: {
+      local: {
+        type: 'openai-compatible',
         baseURL: 'http://127.0.0.1:9/v1',
         credentialRef: 'credential:12345678-1234-1234-1234-123456789abc',
+        models: { local: {} },
       },
-    ],
+    },
   }),
 );
 const backend = createTemporaryCredentialBackend();

@@ -38,7 +38,10 @@ export function crashReportOptions(input: {
           type: 'tool_call',
           id: 'task-call',
           name: 'spawn_agent',
-          arguments: JSON.stringify({ prompt: 'Original crash child work' }),
+          arguments: JSON.stringify({
+            task_name: 'Original',
+            message: 'Original crash child work',
+          }),
         };
         yield { ...finish, reason: 'tool_calls' };
       } else {

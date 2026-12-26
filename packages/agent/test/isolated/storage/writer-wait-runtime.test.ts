@@ -118,7 +118,9 @@ test('a real Run waits for a peer writer when saving a Tool result and never rep
 test('writer wait proof excludes entered callbacks and any later transaction in a committed request', () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-writer-proof-')));
   const db = new Database(join(root, 'proof.db'));
-  db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=1; CREATE TABLE effect(value INTEGER)');
+  db.exec(
+    'PRAGMA journal_mode=WAL; PRAGMA busy_timeout=1; CREATE TABLE effect(value INTEGER); CREATE TABLE extension_record(extension_id TEXT, content_type TEXT)',
+  );
   const peer = new Database(join(root, 'proof.db'));
   const operations = new SqliteOperations(db, false);
   let held = false;

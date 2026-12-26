@@ -46,16 +46,14 @@ for (const rejectSummary of [false, true])
     writeFileSync(
       join(profile.profilePath, 'config.jsonc'),
       JSON.stringify({
-        modelId: 'fixed',
-        tools: [],
-        models: [
-          {
-            id: 'fixed',
-            provider: 'compatible',
-            model: 'fixed',
+        agent: { model: 'local:fixed' },
+        providers: {
+          local: {
+            type: 'openai-compatible',
             baseURL: `${provider.url.href}v1`,
+            models: { fixed: {} },
           },
-        ],
+        },
       }),
     );
     let validations = 0;

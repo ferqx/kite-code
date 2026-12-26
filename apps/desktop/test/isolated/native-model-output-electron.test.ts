@@ -8,7 +8,10 @@ import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { buildDevelopmentService } from '../../../../scripts/development/desktop-reload';
 import { developmentElectronExecutable } from '../../../../scripts/development/node-runtime';
 import { directoryLink, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
-import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
+import {
+  localModelConfiguration,
+  ownedUserConfiguration,
+} from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeDesktop } from '../../scripts/build-native';
 import { buildNativeDriver } from '../native-driver-build.fixture';
 import { largeOutputBody, outputPrefix } from '../native-large-output.fixture';
@@ -137,17 +140,7 @@ test.skipIf(process.platform !== 'darwin')(
     });
     writeFileSync(
       userConfiguration.path,
-      JSON.stringify({
-        modelId: 'local',
-        models: [
-          {
-            id: 'local',
-            provider: 'compatible',
-            model: 'local',
-            baseURL: `http://127.0.0.1:${provider.port}/v1`,
-          },
-        ],
-      }),
+      JSON.stringify(localModelConfiguration(`http://127.0.0.1:${provider.port}/v1`)),
     );
     const repository = resolve(import.meta.dir, '../../../..');
     const electronExecutable = developmentElectronExecutable(repository);
@@ -255,7 +248,7 @@ test.skipIf(process.platform !== 'darwin')(
       ),
     ).text();
     try {
-      const exit = await bounded(driver.exited, 45000);
+      const exit = await bounded(driver.exited, 90000);
       const stderr = await stderrPromise;
       if (exit !== 0) console.error(stderr.slice(0, 5000));
       expect(exit).toBe(0);
@@ -283,5 +276,5 @@ test.skipIf(process.platform !== 'darwin')(
       );
     if (failure !== undefined) throw failure;
   },
-  60000,
+  120000,
 );

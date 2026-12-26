@@ -158,7 +158,7 @@ async function receipt(page: import('playwright').Page, original: Message) {
       (question, index) => `${question.question}：${facts.answers[index === 0 ? 'q1' : 'q2']}`,
     ),
   );
-  assert.equal(await page.getByRole('form', { name: 'Questionnaire' }).count(), 0);
+  assert.equal(await page.getByRole('form', { name: '问题表单' }).count(), 0);
   assert.equal(await page.getByRole('button', { name: '提交回答', exact: true }).count(), 0);
   assert.equal(await page.getByRole('button', { name: '跳过', exact: true }).count(), 0);
   assert.deepEqual(JSON.parse(original.content).answers, facts.answers);
@@ -309,7 +309,7 @@ try {
     .fill('沿原 PC 问卷填写并保存回答');
   await selectNativeFixtureModel(page, 'fixed');
   await page.getByRole('button', { name: '发送明确的新轮次', exact: true }).click();
-  await page.getByRole('form', { name: 'Questionnaire' }).waitFor();
+  await page.getByRole('form', { name: '问题表单' }).waitFor();
   await page.getByRole('radio', { name: `${facts.answers.q1}（推荐）`, exact: true }).check();
   await page.getByRole('button', { name: '下一题', exact: true }).click();
   await page
@@ -323,7 +323,7 @@ try {
     facts.answers.q2,
   );
   await page.getByRole('button', { name: '提交回答', exact: true }).click();
-  await page.getByRole('form', { name: 'Questionnaire' }).waitFor({ state: 'detached' });
+  await page.getByRole('form', { name: '问题表单' }).waitFor({ state: 'detached' });
   await page.locator('.agent-turn-final').getByText(facts.content, { exact: true }).waitFor();
   // The history feed can paint the final reply before Main's selected View reaches that Run.
   const sourceView = (
@@ -412,7 +412,7 @@ try {
   await receipt(page, original);
   await records(page, undefined, true);
   await page.locator('.agent-turn-final').getByText(facts.content, { exact: true }).waitFor();
-  await assertNoReplay(app!, forkId, true);
+  await assertNoReplay(app!, forkId, sourceRunId);
   await close();
   console.log('native_restored_questionnaire: original UI answer and sealed receipt complete');
   const restored = (await (
@@ -431,7 +431,7 @@ try {
     await receipt(page, original);
     await records(page, undefined, true);
     await page.locator('.agent-turn-final').getByText(facts.content, { exact: true }).waitFor();
-    await assertNoReplay(app!, forkId, true);
+    await assertNoReplay(app!, forkId, sourceRunId);
     await select(page, 'Other questions');
     assert.equal(await page.locator('.tool-ask-answers').count(), 0);
     await app!.evaluate('globalThis.__restoredAudit.requests=[]');

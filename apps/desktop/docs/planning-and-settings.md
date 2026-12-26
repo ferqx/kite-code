@@ -868,7 +868,7 @@ Profile 无三项 raw MCP 文件时 DB7 创建 v15；`mcp.json`、`mcp-approvals
 
 macOS owned stdio 停止结果的新增观察字段已迁入[正式连接／重连／冷结果消费者](../../../packages/agent/src/mcp/README.md#强制重连持久发布与原事实)，没有删除原字段或改写未知事实。普通建立失败仅在冻结原摘要、准确新建Job及可靠停止都成立时可由原Check确认失败，随后独立新申请；未知停止或旧无摘要结果仍unknown。原源码外窗口1pass／18断言证明旧连接停止后新连接、下一轮Model独立Tool审批与一次效果、两所属Service正常退出和冷原GET／零POST；本轮真实默认stdio补齐失败→原Query→新connect→完整descriptor→独立Tool Ask／一次效果。该新增Service测试不冒称已在Native窗口重新点击失败查回；取消／退出实现未变，复用原窗口并由本轮完整默认覆盖相邻消费者，准确范围归上述进度。
 
-窗口Host只在已验证候选的shared lease内，使用packaged runtime/config的默认OS backend准备准确自有引用；helper沿正式paired Service的有限PATH/LANG环境，父测试与Native driver仍保隔离HOME。引用ID在put前保存，失败也可准确remove；独立新helper/backend核absence后才释放shared lease并复核exclusive权。不发现用户Kite配置、枚举其他Ref或修改系统keychain设置。
+窗口 Host 在已验证候选的共享租约内，使用打包运行时的默认 OS 凭据后端准备本例的随机引用。帮助进程与 Native 驱动、配套 Service 使用同一隔离 HOME 和默认钥匙串引用，进程环境仅传入 HOME、PATH 和 LANG。写入前记录引用 ID，失败时也按原 ID 删除。独立新进程确认该引用已不存在后才释放租约并复核独占访问。测试不读取用户 Kite 配置、不枚举其他引用，也不修改系统钥匙串设置。
 
 [人工浏览器资格](../scripts/qualify-native-mcp-browser.ts)用独立临时Profile、自有HTTPS AS/MCP和构建前固定的公开证书，保持实际默认Chrome、默认OS backend与普通Ask。准备页到达后才启动原120秒OAuth callback期限；若出现浏览器证书提示，由用户处理，脚本不绕过提示或修改系统信任。这个显式人工入口不放入自动默认调度。
 

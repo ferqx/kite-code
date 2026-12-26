@@ -9,6 +9,7 @@ import {
   removeTemporaryDirectory,
   temporaryDirectory,
 } from '../../../../tests/fixtures/test-filesystem';
+import { routeId } from '../../src/user-configuration';
 import { ownedUserConfiguration } from '../fixtures/user-configuration-fixture';
 
 async function until<T>(label: string, read: () => Promise<T>, done: (value: T) => boolean) {
@@ -122,7 +123,9 @@ test('source-free default collaboration delivers the full child result and wakes
       });
       const child =
         !review &&
-        body.messages.some((message) => message.content?.includes('PACKAGED_CHILD_INPUT'));
+        body.messages.some(
+          (message) => message.role === 'user' && message.content === 'PACKAGED_CHILD_INPUT',
+        );
       if (!review && !child)
         parentToolDirectories.push((body.tools ?? []).map((tool) => tool.function.name));
       let selected: unknown = null;
@@ -166,16 +169,14 @@ test('source-free default collaboration delivers the full child result and wakes
   writeFileSync(
     ownedUserConfiguration(home).path,
     JSON.stringify({
-      modelId: 'fixed',
-      models: [
-        {
-          id: 'fixed',
-          provider: 'compatible',
-          model: 'fixed',
+      agent: { model: 'local:fixed' },
+      providers: {
+        local: {
+          type: 'openai-compatible',
           baseURL: `${provider.url.href}v1`,
-          modelCapabilities: { contextWindowTokens: 1000000 },
+          models: { fixed: { contextWindowTokens: 1_000_000 } },
         },
-      ],
+      },
     }),
   );
   let paired: Awaited<ReturnType<typeof launchPairedService>> | undefined;
@@ -441,7 +442,7 @@ test('source-free default collaboration delivers the full child result and wakes
         expectedStoreId,
       });
       expect(childInput.runId).toBe(childView.runs[0]!.id);
-      expect(childInput.request.modelId).toBe('fixed');
+      expect(childInput.request.modelId).toBe(routeId('local', 'fixed'));
       expect(childInput.request.tools.map((tool) => tool.id)).toContain('send_agent_message');
       {
         const reportRun = view.runs.find((run) => run.id !== parent.id)!;

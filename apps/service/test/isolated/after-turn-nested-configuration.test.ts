@@ -11,6 +11,7 @@ import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { readSkillSelection } from '../../src/child-configuration';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 function gate() {
@@ -38,6 +39,7 @@ async function fixture(mode: 'spawn' | 'followup') {
   const waiting = gate();
   const calls: { model: string; messages: { role: string; content: string | null }[] }[] = [];
   const approvals: { phase: string; definitionId: string; commandId: string; runId: string }[] = [];
+  let followupSent = false;
   let childId = '',
     unexpected = 0;
   const later = Bun.serve({
@@ -59,9 +61,10 @@ async function fixture(mode: 'spawn' | 'followup') {
         input: unknown;
       if (body.model === 'parent' && count === 1) {
         name = 'spawn_agent';
-        input = { prompt: 'initial' };
+        input = { message: 'initial', task_name: 'Initial assignment', agent_type: 'worker' };
       } else if (
         mode === 'followup' &&
+        !followupSent &&
         body.model === 'parent' &&
         body.messages.some(
           (message) =>
@@ -72,8 +75,9 @@ async function fixture(mode: 'spawn' | 'followup') {
           (message) => message.role === 'tool' && message.content?.includes('new_turn'),
         )
       ) {
+        followupSent = true;
         name = 'follow_up_agent';
-        input = { agent_id: childId, content: 'new explicitly requested work' };
+        input = { target: childId, message: 'new explicitly requested work' };
       }
       if (
         (mode === 'spawn' && body.model === 'child' && count === 1) ||
@@ -102,15 +106,14 @@ async function fixture(mode: 'spawn' | 'followup') {
   });
   const configPath = join(profile.profilePath, 'config.jsonc');
   const configuration = {
-    modelId: 'parent',
-    tools: ['task.spawn', 'task.follow_up'].map((id) => ({ id, definitionVersion: '1' })),
-    skills: ['alpha', 'beta'].map((id) => ({ id, path: id })),
-    models: ['parent', 'child'].map((id) => ({
-      id,
-      provider: 'compatible',
-      model: id,
-      baseURL: `${provider.url.href}v1`,
-    })),
+    agent: { model: 'local:parent' },
+    providers: {
+      local: {
+        type: 'openai-compatible',
+        baseURL: `${provider.url.href}v1`,
+        models: { parent: {}, child: {} },
+      },
+    },
   };
   for (const id of ['alpha', 'beta']) {
     mkdirSync(join(workspace, id));
@@ -143,6 +146,12 @@ async function fixture(mode: 'spawn' | 'followup') {
     userConfigurationPath: `${profile.profilePath}/config.jsonc`,
     profile,
     afterTurn: policy,
+    hostConfiguration: {
+      configuration: {
+        tools: ['task.spawn', 'task.follow_up'].map((id) => ({ id, definitionVersion: '1' })),
+        skills: ['alpha', 'beta'].map((id) => ({ id, path: id })),
+      },
+    },
     permissions: {
       async authorize() {
         return { allowed: true, revision: 'actual-host' };
@@ -152,7 +161,7 @@ async function fixture(mode: 'spawn' | 'followup') {
       {
         id: 'worker',
         version: '7',
-        modelId: 'child',
+        modelId: routeId('local', 'child'),
         toolIds: [],
       },
     ],
@@ -163,7 +172,7 @@ async function fixture(mode: 'spawn' | 'followup') {
     store,
     artifacts: createArtifactStore({ profile, store }),
     permissions: host.permissions!,
-    modelConcurrency: 1,
+    modelConcurrency: 2,
   });
   const identity = {
     expectedStoreId: (await store.getMetadata()).storeId,
@@ -208,10 +217,9 @@ async function fixture(mode: 'spawn' | 'followup') {
         configPath,
         JSON.stringify({
           ...configuration,
-          models: configuration.models.map((model) => ({
-            ...model,
-            baseURL: `${later.url.href}v1`,
-          })),
+          providers: {
+            local: { ...configuration.providers.local, baseURL: `${later.url.href}v1` },
+          },
         }),
       );
       policy.authorize = async () => {
@@ -268,7 +276,10 @@ for (const mode of ['spawn', 'followup'] as const) {
       let carrier = mode === 'spawn' ? first : undefined;
       let followupRunId: string | undefined;
       if (mode === 'followup') {
-        f.followup(first.childSessionId!);
+        const spawn = (await f.store.listExecutions('root')).find(
+          (execution) => execution.kind === 'tool' && execution.definitionId === 'task.spawn',
+        )!;
+        f.followup(JSON.parse((spawn.result as { content: string }).content).target);
         await f.runtime.submitCommand({
           ...f.identity,
           commandId: 'followup-work',
@@ -336,6 +347,7 @@ for (const mode of ['spawn', 'followup'] as const) {
       f.replace();
       f.waiting.release();
       await f.runtime.waitForCommand(carrier!.originCommandId, { timeoutMs: 7000 });
+
       const target = 'root';
       const report = await until(async () =>
         (await f.store.getView(target)).runs.find((run) =>
@@ -383,7 +395,7 @@ for (const mode of ['spawn', 'followup'] as const) {
       expect(originalDirectory.items).toHaveLength(1);
       expect(originalDirectory.items[0]!.agentId).toBe(first.childSessionId!);
       expect(originalDirectory.items[0]!.assignmentSource.content).toBe('initial');
-      expect(f.calls.filter((c) => c.model === 'parent')).toHaveLength(mode === 'spawn' ? 3 : 5);
+      expect(f.calls.filter((c) => c.model === 'parent')).toHaveLength(mode === 'spawn' ? 3 : 6);
       expect(f.calls.filter((c) => c.model === 'child')).toHaveLength(mode === 'spawn' ? 1 : 2);
       expect((await f.store.getExecution(carrier!.id))!.delivery).toBe('consumed');
       for (const run of [
@@ -489,7 +501,7 @@ for (const mode of ['spawn', 'followup'] as const) {
         });
       }
       expect(JSON.stringify(f.calls)).not.toContain('BetaGuide');
-      expect(JSON.stringify(f.calls)).toContain('AlphaGuide');
+      expect(JSON.stringify(f.calls)).not.toContain('beta original knowledge');
       const metadata = await f.store.getMetadata();
       await f.runtime.readModelInput({ ...f.identity, sessionId: target, executionId: model.id });
       expect((await f.store.getMetadata()).lastChangeCursor).toBe(metadata.lastChangeCursor);

@@ -20,6 +20,7 @@ import { startService } from '../../src';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { readContinuedReportOrigin } from '../../src/planning-configuration';
 import { defaultTaskRoles } from '../../src/task-configuration';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 function original(phase: 'request' | 'apply' = 'request'): DefaultAfterTurnInput {
@@ -387,24 +388,26 @@ async function fixture(
   writeFileSync(
     join(profile.profilePath, 'config.jsonc'),
     JSON.stringify({
-      modelId: 'parent',
-      tools: [
-        'task.spawn',
-        ...(planning ? ['planning.write', 'planning.review', 'planning.update'] : []),
-      ].map((id) => ({ id, definitionVersion: '1' })),
-      models: [
-        {
-          id: 'parent',
-          provider: 'compatible',
-          model: 'parent',
+      agent: { model: 'local:parent' },
+      providers: {
+        local: {
+          type: 'openai-compatible',
           baseURL: `${provider.url.href}v1`,
+          models: { parent: {} },
           credentialRef: 'credential:12345678-1234-1234-1234-123456789abc',
         },
-      ],
-      afterTurn: { allowed: true, revision: 'json-forgery' },
+      },
     }),
   );
   const host = createDefaultProcessConfiguration({
+    hostConfiguration: {
+      configuration: {
+        tools: [
+          'task.spawn',
+          ...(planning ? ['planning.write', 'planning.review', 'planning.update'] : []),
+        ].map((id) => ({ id, definitionVersion: '1' })),
+      },
+    },
     userConfigurationPath: profile.profilePath + '/config.jsonc',
     profile,
     ...(injectedAuthority
@@ -449,7 +452,11 @@ async function fixture(
                 workspaceTrust: trusted,
                 revision: currentRevision,
                 allowed: [
-                  { kind: 'model', definitionId: 'parent', definitionVersion: '1' },
+                  {
+                    kind: 'model',
+                    definitionId: routeId('local', 'parent'),
+                    definitionVersion: '1',
+                  },
                   { kind: 'tool', definitionId: 'task.spawn', definitionVersion: '1' },
                   { kind: 'job', definitionId: 'agent/general', definitionVersion: '1' },
                   ...(planning
@@ -1206,7 +1213,7 @@ async function plannedReport(singleSlot: boolean, driftPlan = false, continued =
       const heldModel = (await f.store.getExecution(heldModelId))!;
       expect(heldModel).toMatchObject({
         kind: 'model',
-        definitionId: 'parent',
+        definitionId: routeId('local', 'parent'),
         originCommandId: 'work',
         sessionId: 's',
         status: 'planned',

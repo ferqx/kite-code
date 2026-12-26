@@ -379,8 +379,9 @@ export function ChildBatchSummaryNotice({
   const number = new Intl.NumberFormat(language);
   const counts = Object.entries({
     succeeded: summary.counts.succeeded,
-    failed: summary.counts.failed + summary.counts.outcome_unknown,
+    failed: summary.counts.failed,
     cancelled: summary.counts.cancelled,
+    outcome_unknown: summary.counts.outcome_unknown,
   })
     .filter(([, count]) => count > 0)
     .map(
@@ -493,7 +494,7 @@ export function AgentResultNotice({
   const unconfirmed =
     children?.filter((member) => member.outcome === 'outcome_unknown').length ?? 0;
   const receiptLabel =
-    children && unconfirmed > 0 ? uiText('childBatchTerminalSummary') : uiText('reportReceived');
+    children && unconfirmed > 0 ? uiText('someAgentResultsUnconfirmed') : uiText('reportReceived');
   const openingLabel = children
     ? unconfirmed
       ? receiptLabel

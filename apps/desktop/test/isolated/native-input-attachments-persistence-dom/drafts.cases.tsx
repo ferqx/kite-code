@@ -286,7 +286,7 @@ export function registerDraftsTests() {
     }
   });
 
-  test('CAS write failure retains visible attachments and text, reports failure and blocks sending', async () => {
+  test('CAS write failure retains the draft and permits sending the visible snapshot without a durable revision', async () => {
     const f = await fixture();
     try {
       await act(async () => f.attachments.restore('a', 'session-a'));
@@ -301,9 +301,18 @@ export function registerDraftsTests() {
       expect(document.querySelector('[role="alert"]')?.textContent).toContain(
         '附件草稿尚未确认保存',
       );
-      expect(sendButton().disabled).toBe(true);
+      expect(sendButton().disabled).toBe(false);
+      expect(f.attachments.revisionForSend('a')).toBeUndefined();
       await f.send();
-      expect(f.sends).toEqual([]);
+      await f.settleSend();
+      expect(f.sends).toEqual([
+        {
+          scope: 'a',
+          revision: undefined,
+          ids: [f.attachments.files('a')[0]!.id],
+          text: '不应丢失的文字',
+        },
+      ]);
       expect(f.main.read('session-a').attachments).toEqual([]);
     } finally {
       await f.close();
@@ -531,7 +540,8 @@ export function registerDraftsTests() {
         f.attachments.addFiles('a', [reference('keep.txt')]);
         await expect(f.attachments.flush('a')).rejects.toThrow('attachment_draft_unavailable');
       });
-      expect(f.attachments.blocked('a')).toBe(true);
+      expect(f.attachments.blocked('a')).toBe(false);
+      expect(f.attachments.revisionForSend('a')).toBeUndefined();
       await f.render('b');
       f.main.host.failure = undefined;
       await f.render('a');
@@ -573,7 +583,8 @@ export function registerDraftsTests() {
       });
       expect(f.attachments.files('a').map((item) => item.name)).toEqual(['local.txt']);
       expect(f.main.read('session-a').attachments.map((item) => item.name)).toEqual(['remote.txt']);
-      expect(f.attachments.blocked('a')).toBe(true);
+      expect(f.attachments.blocked('a')).toBe(false);
+      expect(f.attachments.revisionForSend('a')).toBeUndefined();
       expect(f.sends).toEqual([]);
     } finally {
       await f.close();

@@ -26,7 +26,6 @@ import {
   readMcpToolDescriptor,
 } from '@kite-ai/client';
 import { joinPromptReferences } from '@kite-ai/plugins';
-import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { startService } from '../../src';
 import { createAgentPluginStore, resolveMarketplaceApp } from '../../src/agent-plugins';
@@ -46,7 +45,7 @@ async function until<T>(read: () => Promise<T | null>) {
 async function fixture(
   options: {
     ask?: boolean;
-    autoConnectionReview?: 'approve' | 'deny-job' | 'deny-parent';
+    connectionOnly?: boolean;
     changeSourceOnJob?: boolean;
     broken?: boolean;
     disabled?: boolean;
@@ -55,7 +54,6 @@ async function fixture(
     retiredToolConfigured?: boolean;
     register?: boolean;
     registrationMode?: 'accept_edits' | 'auto' | 'full';
-    validRegistrationReview?: boolean;
     registrationProposal?: { name: string; url: string };
   } = {},
 ) {
@@ -143,7 +141,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
     );
   }
   const reviewSocket =
-    options.autoConnectionReview && options.stoppedStdio && process.platform !== 'win32'
+    options.stoppedStdio && process.platform !== 'win32'
       ? join('/tmp', `kite-mcp-review-${crypto.randomUUID().slice(0, 12)}.sock`)
       : undefined;
   const socketServer = reviewSocket ? createServer() : undefined;
@@ -188,20 +186,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
     async fetch(request): Promise<Response> {
       const body = (await request.json()) as Record<string, unknown>;
       bodies.push(body);
-      let review = false;
-      let reviewRequest: ReturnType<typeof fixtureReviewRequest>;
-      if (options.register || options.autoConnectionReview) {
-        try {
-          const messages = body.messages as { role: string; content: string }[];
-          const last = messages
-            .slice()
-            .reverse()
-            .find((message) => message.role === 'user');
-          reviewRequest = fixtureReviewRequest(last?.content);
-          review = reviewRequest?.purpose === 'authorization_check';
-        } catch {}
-      }
-      const actualStep = review ? -1 : step++;
+      const actualStep = step++;
       const tools = (body.tools ?? []) as { function: { name: string; parameters: unknown } }[];
       let call: ToolCall = null;
       if (workId.startsWith('mention-')) {
@@ -259,10 +244,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
         const name = JSON.stringify(body.messages).match(
           /mcp_mcp_[a-z0-9_]+_effect_[a-f0-9]{8}/,
         )?.[0];
-        if (
-          options.autoConnectionReview !== 'deny-job' &&
-          options.autoConnectionReview !== 'deny-parent'
-        ) {
+        if (!options.connectionOnly) {
           expect(name).toBeDefined();
           call = { name: name!, input: { value: 'exact' } };
         }
@@ -299,19 +281,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
                   ],
                 }
               : {
-                  content:
-                    review && (options.validRegistrationReview || options.autoConnectionReview)
-                      ? JSON.stringify({
-                          decision:
-                            (options.autoConnectionReview === 'deny-job' &&
-                              reviewRequest?.target?.definitionId === mcpSourceConnectionJobId) ||
-                            (options.autoConnectionReview === 'deny-parent' &&
-                              reviewRequest?.target?.definitionId === 'mcp.connect')
-                              ? 'reject'
-                              : 'approve_once',
-                          reason: 'Fixture reviewer; exact original request only',
-                        })
-                      : 'done',
+                  content: 'done',
                 },
             finish_reason: null,
           },
@@ -405,9 +375,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
   const runtime = createRuntime({
     store,
     ...(workspaceSerialLocks ? { workspaceSerialLocks } : {}),
-    ...(options.stoppedStdio || options.autoConnectionReview
-      ? { artifacts: createArtifactStore({ profile, store }) }
-      : {}),
+    ...(options.stoppedStdio ? { artifacts: createArtifactStore({ profile, store }) } : {}),
     permissions: host.permissions!,
     extensions: host.extensions,
     supportsExtensionInputs: host.supportsExtensionInputs,
@@ -532,6 +500,14 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
         answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
       });
     },
+    async deny(card: { id: string; revision: string }) {
+      return client.answerInteraction('s', card.id, {
+        expectedStoreId,
+        commandId: `deny-${card.id}`,
+        expectedRevision: card.revision,
+        answer: { kind: 'approval', decision: 'deny' },
+      });
+    },
     async done() {
       await runtime.waitForCommand(workId, { timeoutMs: 8000 });
       return (await store.getView('s')).runs.find((run) => run.originCommandId === workId)!;
@@ -601,6 +577,16 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
     },
   };
   return f;
+}
+
+async function approveOpening(f: Awaited<ReturnType<typeof fixture>>) {
+  const parent = await f.pending();
+  expect(parent.definitionId).toBe('mcp.connect');
+  await f.approve(parent);
+  const job = await f.pending();
+  expect(job.definitionId).toBe(mcpSourceConnectionJobId);
+  await f.approve(job);
+  return { parent, job };
 }
 
 test('MCP connection approvals carry only exact display facts before transport opens', async () => {
@@ -1063,7 +1049,6 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const) {
     const f = await fixture({
       register: true,
       registrationMode: mode,
-      validRegistrationReview: true,
     });
     const file = join(f.workspace, '.kite-code', 'mcp.json');
     try {
@@ -1114,7 +1099,7 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const) {
         );
         return run?.status === 'completed' ? true : null;
       });
-      expect(additionalApprovals).toBe(0);
+      expect(additionalApprovals).toBe(mode === 'auto' ? 1 : 0);
       const rows = await f.store.listExecutions('s');
       expect(
         rows
@@ -1168,19 +1153,21 @@ test('conversation rejection leaves no source or child action', async () => {
   }
 });
 
-test('conversation registration fails closed when the automatic reviewer gives an invalid result', async () => {
+test('Auto registration cannot publish after the original tool approval is denied', async () => {
   const f = await fixture({ register: true, registrationMode: 'auto' });
   try {
     await f.submit('register');
+    const card = await f.pending();
+    expect(card.definitionId).toBe('mcp.source.register');
+    await f.deny(card);
     expect((await f.done()).status).toBe('completed');
     const rows = await f.store.listExecutions('s');
     expect(rows.some((row) => row.definitionId === 'builtin.mcp.sources/mcp.source.add')).toBe(
       false,
     );
-    expect(rows.find((row) => row.definitionId === 'mcp.source.register')?.result).toMatchObject({
-      outcome: 'failed',
-      details: { code: 'authorization_check_unavailable', dispatchCommitted: false },
-    });
+    const registration = rows.find((row) => row.definitionId === 'mcp.source.register')!;
+    expect(registration.authorization?.dispatched).toBe(false);
+    expect(registration.authorization?.check).toBeUndefined();
     expect(existsSync(join(f.workspace, '.kite-code', 'mcp.json'))).toBe(false);
     expect(f.rpc).toEqual([]);
   } finally {
@@ -1573,75 +1560,51 @@ test('plain service mentions only surface selected matches and plugin directory 
   }
 });
 
-test('actual default source Run review obtains nonsecret selected HTTP connection facts before dispatch', async () => {
-  const f = await fixture({ registrationMode: 'auto', autoConnectionReview: 'approve' });
+test('Auto requires distinct HTTP source and remote operation approvals without leaking credentials', async () => {
+  const f = await fixture({ registrationMode: 'auto' });
   try {
     await f.submit();
-    const run = await f.done();
-    expect(run.status).toBe('completed');
-    const reviews = f.bodies.flatMap((body) =>
-      (body.messages as { content: unknown }[])
-        .map((m) => fixtureReviewRequest(m.content))
-        .filter(Boolean),
-    );
-    const connect = reviews.find((r) => r.target?.definitionId === 'mcp.connect');
-    const job = reviews.find((r) => r.target?.definitionId === mcpSourceConnectionJobId);
-    expect(connect).toBeDefined();
-    expect(job).toBeDefined();
-    for (const review of [connect, job]) {
-      const parsed = JSON.stringify(review.policy);
-      expect(parsed).toContain('"kind":"verified_selected_source"');
-      expect(parsed).toContain('"selectionOrigin":"user"');
-      expect(parsed).toContain('"hostname":"127.0.0.1"');
-      expect(parsed).not.toContain('owned-model-secret');
-      expect(parsed).not.toContain('RAW_PRIVATE_TRANSPORT_VALUE');
+    const { parent, job } = await approveOpening(f);
+    for (const card of [parent, job]) {
+      const display = JSON.stringify(card.request);
+      expect(display).toContain('owned');
+      expect(display).not.toContain('owned-model-secret');
+      expect(display).not.toContain('RAW_PRIVATE_TRANSPORT_VALUE');
       if (!('url' in f.source.mcpServers.owned)) throw Error('HTTP fixture required');
-      expect(parsed).not.toContain(f.source.mcpServers.owned.url);
+      expect(display).not.toContain(f.source.mcpServers.owned.url);
     }
+    const remote = await f.pending();
+    expect(remote.definitionId).toMatch(/^mcp\.mcp-/);
+    expect(f.effects).toBe(0);
+    await f.approve(remote);
+    expect((await f.done()).status).toBe('completed');
     expect(f.effects).toBe(1);
+    expect((await f.store.listExecutions('s')).some((e) => e.authorization?.check)).toBe(false);
   } finally {
     await f.close();
   }
 }, 25000);
 
-test('actual local STDIO source parent review exposes verified path facts, rejects without opening and surfaces precise permission denial', async () => {
+test('Auto denial of the local STDIO connection leaves the original process unopened', async () => {
   const f = await fixture({
     registrationMode: 'auto',
-    autoConnectionReview: 'deny-parent',
+    connectionOnly: true,
     stoppedStdio: true,
   });
   try {
     await f.submit();
-    const run = await f.done();
-    expect(run.status).toBe('completed');
-    const reviews = f.bodies.flatMap((body) =>
-      (body.messages as { content: unknown }[])
-        .map((m) => fixtureReviewRequest(m.content))
-        .filter(Boolean),
-    );
-    const review = reviews.find((r) => r.target?.definitionId === 'mcp.connect');
-    expect(review).toBeDefined();
-    const policy = JSON.stringify(review.policy);
-    expect(policy).toContain('"kind":"verified_selected_source"');
-    expect(policy).toContain('"kind":"stdio"');
-    expect(policy).toContain(f.workspace);
-    expect(policy).toContain('owned-stdio.ts');
-    expect(policy).toContain('local_process_network_access_not_established');
-    expect(policy).toContain('"networkAccess":"unknown"');
-    if (f.reviewSocket) {
-      expect(policy).toContain('"kind":"socket"');
-      expect(policy).toContain(f.reviewSocket);
-    }
-    expect(policy).not.toContain('RAW_PRIVATE_TRANSPORT_VALUE');
+    const card = await f.pending();
+    expect(card.definitionId).toBe('mcp.connect');
+    expect(JSON.stringify(card.request)).not.toContain('RAW_PRIVATE_TRANSPORT_VALUE');
+    await f.deny(card);
+    expect((await f.done()).status).toBe('completed');
     const executions = await f.store.listExecutions('s');
     const child = executions.find((e) => e.definitionId === mcpSourceConnectionJobId);
     const parent = executions.find((e) => e.definitionId === 'mcp.connect');
     expect(child).toBeUndefined();
     expect(parent?.authorization?.dispatched).toBe(false);
     expect(parent?.status).toBe('failed');
-    expect((parent?.result as { content: string })?.content).toContain(
-      'Automatic approval did not authorize this tool',
-    );
+    expect(() => f.stdioRpc()).toThrow();
     expect(f.effects).toBe(0);
     expect(f.rpc).toEqual([]);
   } finally {
@@ -1652,33 +1615,20 @@ test('actual local STDIO source parent review exposes verified path facts, rejec
 test('one exact approved dynamic source connection reaches its single original STDIO handshake', async () => {
   const f = await fixture({
     registrationMode: 'auto',
-    autoConnectionReview: 'deny-job',
+    connectionOnly: true,
     stoppedStdio: true,
     successfulStdio: true,
   });
   try {
     await f.submit();
+    const { parent, job } = await approveOpening(f);
     expect((await f.done()).status).toBe('completed');
-    const reviews = f.bodies.flatMap((body) =>
-      (body.messages as { content: unknown }[])
-        .map((m) => fixtureReviewRequest(m.content))
-        .filter(Boolean),
-    );
     const executions = await f.store.listExecutions('s');
-    const child = executions.find((e) => e.definitionId === mcpSourceConnectionJobId);
-    const parent = executions.find((e) => e.definitionId === 'mcp.connect');
-    expect(reviews.filter((r) => r.target?.definitionId === 'mcp.connect')).toHaveLength(1);
-    expect(reviews.filter((r) => r.target?.definitionId === mcpSourceConnectionJobId)).toHaveLength(
-      0,
-    );
-    expect(parent?.status).toBe('succeeded');
+    const child = executions.find((e) => e.id === job.executionId);
+    expect(child?.parentExecutionId).toBe(parent.executionId);
     expect(child?.authorization?.dispatched).toBe(true);
-    expect(parent?.authorization?.check?.decision).toBe('approve_once');
-    expect(child?.authorization?.policy).toMatchObject({
-      reason: 'parent_review',
-      sourceExecutionId: parent?.id,
-      checkExecutionId: parent?.authorization?.check?.executionId,
-    });
+    expect(child?.authorization?.check).toBeUndefined();
+    expect(executions.find((e) => e.id === parent.executionId)?.status).toBe('succeeded');
     expect(f.stdioRpc().filter((r) => r.method === 'initialize')).toHaveLength(1);
     expect(f.stdioRpc().filter((r) => r.method === 'tools/list')).toHaveLength(1);
   } finally {
@@ -1689,19 +1639,26 @@ test('one exact approved dynamic source connection reaches its single original S
 test('a source changed after the parent approval never inherits or starts the old connection', async () => {
   const f = await fixture({
     registrationMode: 'auto',
-    autoConnectionReview: 'deny-job',
+    connectionOnly: true,
     stoppedStdio: true,
     successfulStdio: true,
     changeSourceOnJob: true,
   });
   try {
     await f.submit();
+    const card = await f.pending();
+    expect(card.definitionId).toBe('mcp.connect');
+    await f.approve(card);
+    const job = await f.pending();
+    expect(job.definitionId).toBe(mcpSourceConnectionJobId);
+    await f.approve(job);
     await f.done();
     const executions = await f.store.listExecutions('s');
     const parent = executions.find((e) => e.definitionId === 'mcp.connect');
     const child = executions.find((e) => e.definitionId === mcpSourceConnectionJobId);
     expect(parent?.status).toBe('failed');
-    expect(child?.authorization?.dispatched).not.toBe(true);
+    expect(child?.status).toBe('failed');
+    expect(child?.authorization?.check).toBeUndefined();
     expect(readFileSync(f.sourcePath, 'utf8')).toContain('--changed-after-parent');
     expect(f.rpc).toEqual([]);
     expect(() => f.stdioRpc()).toThrow();
@@ -1713,7 +1670,7 @@ test('a source changed after the parent approval never inherits or starts the ol
 test('independent host connection action is not the same admitted model Tool parent', async () => {
   const f = await fixture({
     registrationMode: 'auto',
-    autoConnectionReview: 'deny-job',
+    connectionOnly: true,
     stoppedStdio: true,
     successfulStdio: true,
   });
@@ -1760,7 +1717,7 @@ test('independent host connection action is not the same admitted model Tool par
 test('temporarily unavailable actual parent review facts cannot become authorization after source facts return', async () => {
   const f = await fixture({
     registrationMode: 'auto',
-    autoConnectionReview: 'deny-job',
+    connectionOnly: true,
     stoppedStdio: true,
     successfulStdio: true,
   });
@@ -1769,8 +1726,7 @@ test('temporarily unavailable actual parent review facts cannot become authoriza
   f.runtime.getExecution = async (...args: Parameters<typeof read>) => {
     const stack = new Error().stack ?? '';
     const execution = await read(...args);
-    // Synthetic fault confined to the second, actual reviewer-material read.
-    // Policy description and later admitted Job reads still see real facts.
+    // Omit only the parent metadata read before the approval card is presented.
     if (
       execution?.definitionId === 'mcp.connect' &&
       !execution.authorization?.dispatched &&
@@ -1784,22 +1740,16 @@ test('temporarily unavailable actual parent review facts cannot become authoriza
   };
   try {
     await f.submit();
-    await f.done();
-    const reviews = f.bodies.flatMap((body) =>
-      (body.messages as { content: unknown }[])
-        .map((m) => fixtureReviewRequest(m.content))
-        .filter(Boolean),
-    );
-    const parentReview = reviews.find((r) => r.target?.definitionId === 'mcp.connect');
-    const jobReview = reviews.find((r) => r.target?.definitionId === mcpSourceConnectionJobId);
+    const parent = await f.pending();
     expect(omitted).toBeGreaterThan(0);
-    expect(parentReview).toBeDefined();
-    expect(JSON.stringify(parentReview)).not.toContain('verified_selected_source');
-    expect(jobReview).toBeDefined();
-    expect(JSON.stringify(jobReview)).toContain('verified_selected_source');
+    expect(parent.definitionId).toBe('mcp.connect');
+    await f.approve(parent);
+    const job = await f.pending();
+    expect(job.definitionId).toBe(mcpSourceConnectionJobId);
+    await f.deny(job);
+    await f.done();
     const executions = await f.store.listExecutions('s');
     const child = executions.find((e) => e.definitionId === mcpSourceConnectionJobId);
-    expect(child?.authorization?.policy).toBeUndefined();
     expect(child?.authorization?.dispatched).toBe(false);
     expect(() => f.stdioRpc()).toThrow();
   } finally {
@@ -1811,13 +1761,15 @@ test('temporarily unavailable actual parent review facts cannot become authoriza
 test('a fresh independent root gets its own approved connect even for the same captured source', async () => {
   const f = await fixture({
     registrationMode: 'auto',
-    autoConnectionReview: 'deny-job',
+    connectionOnly: true,
     stoppedStdio: true,
   });
   try {
     await f.submit('first-connect');
+    await approveOpening(f);
     expect((await f.done()).status).toBe('completed');
     await f.submit('second-connect');
+    await approveOpening(f);
     expect((await f.done()).status).toBe('completed');
     const executions = await f.store.listExecutions('s');
     const parents = executions.filter((e) => e.definitionId === 'mcp.connect');
@@ -1825,17 +1777,14 @@ test('a fresh independent root gets its own approved connect even for the same c
     expect(parents).toHaveLength(2);
     expect(children).toHaveLength(2);
     expect(parents[0]!.rootWorkCommandId).not.toBe(parents[1]!.rootWorkCommandId);
-    expect(parents[0]!.authorization?.check?.executionId).not.toBe(
-      parents[1]!.authorization?.check?.executionId,
-    );
+    expect(parents[0]!.authorization?.human).toBeDefined();
+    expect(parents[1]!.authorization?.human).toBeDefined();
+    expect(parents[0]!.authorization?.human).not.toEqual(parents[1]!.authorization?.human);
     for (const child of children) {
       const parent = parents.find((e) => e.id === child.parentExecutionId);
       expect(parent?.rootWorkCommandId).toBe(child.rootWorkCommandId);
-      expect(child.authorization?.policy).toMatchObject({
-        reason: 'parent_review',
-        sourceExecutionId: parent?.id,
-        checkExecutionId: parent?.authorization?.check?.executionId,
-      });
+      expect(child.authorization?.human).toBeDefined();
+      expect(child.authorization?.check).toBeUndefined();
     }
     expect(f.stdioRpc().filter((rpc) => rpc.method === 'initialize')).toHaveLength(2);
   } finally {
@@ -1846,12 +1795,13 @@ test('a fresh independent root gets its own approved connect even for the same c
 test('legacy exact recovery does not bind the new parent review contract; new Run preserves it', async () => {
   const f = await fixture({
     registrationMode: 'auto',
-    autoConnectionReview: 'deny-job',
+    connectionOnly: true,
     stoppedStdio: true,
     successfulStdio: true,
   });
   try {
     await f.submit();
+    await approveOpening(f);
     const run = await f.done();
     const original = run.configuration as {
       snapshot: Record<string, Json>;
@@ -1895,8 +1845,8 @@ test('legacy exact recovery does not bind the new parent review contract; new Ru
               input: execution.input!,
               signal: AbortSignal.timeout(5000),
             });
-            expect(decision.check).toBeDefined();
-            expect(decision.check?.operationKey).toBeUndefined();
+            expect(decision.approval).toBeDefined();
+            expect(decision.check).toBeUndefined();
           }
         }
       } finally {

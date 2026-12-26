@@ -28,7 +28,7 @@ const provider = Bun.serve({ hostname:'127.0.0.1', port:0, async fetch(request) 
 }});
 const configuration = join(process.env.HOME, '.kite-code');
 mkdirSync(configuration, {recursive:true});
-writeFileSync(join(configuration,'kite-code.jsonc'), JSON.stringify({modelId:'owned',models:[{id:'owned',provider:'compatible',model:'fixture-model',baseURL:provider.url.href+'v1',protocol:'chat-completions'}]}), {mode:0o600});
+writeFileSync(join(configuration,'kite-code.jsonc'), JSON.stringify({providers:{owned:{type:'openai-compatible',models:{'fixture-model':{}},baseURL:provider.url.href+'v1'}},agent:{model:'owned:fixture-model'}}), {mode:0o600});
 const actualFetch = globalThis.fetch;
 globalThis.fetch = Object.assign(async (input, init) => {
   if (!String(input instanceof Request ? input.url : input).startsWith(provider.url.href)) throw Error('nonlocal_provider_forbidden');

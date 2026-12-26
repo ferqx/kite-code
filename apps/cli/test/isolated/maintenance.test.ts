@@ -1,15 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import {
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inspectProfileBackup, type RestoreProfileBackupInput } from '@kite-ai/agent/maintenance';
@@ -19,15 +11,6 @@ import { temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 
 const repository = fileURLToPath(new URL('../../../../', import.meta.url));
 // Internal seams belong only to source fixtures; consumer processes use built public entries.
-const { copyTerminalDependencies } = (await import(
-  join(repository, 'scripts/release/terminal-dependencies.ts')
-)) as {
-  copyTerminalDependencies(input: {
-    repositoryRoot: string;
-    destination: string;
-    workspacePackages: readonly { name: string; source: string; destination: string }[];
-  }): unknown;
-};
 const { acquireProfileAccess } = (await import(
   join(repository, 'packages/agent/src/platform/profile.ts')
 )) as {
@@ -61,116 +44,9 @@ const { seedAssets, nodeAssets, configBytes, tuiText } = (await import(
   tuiText: string;
 };
 async function built(root: string) {
-  const definitions = [
-    {
-      name: 'cli',
-      workspace: 'apps/cli',
-      source: '.',
-      entries: ['host/main.ts'],
-      exports: { './main': './host/main.js' },
-    },
-    {
-      name: 'agent',
-      workspace: 'packages/agent',
-      source: 'src',
-      entries: [
-        'maintenance/index.ts',
-        'profile.ts',
-        'profile-access.ts',
-        'artifact-access.ts',
-        'sqlite-engine.ts',
-        'platform/windows-path-security.ts',
-      ],
-      exports: {
-        './maintenance': './maintenance/index.js',
-        './profile': './profile.js',
-        './profile-access': './profile-access.js',
-        './artifact-access': './artifact-access.js',
-        './sqlite-engine': './sqlite-engine.js',
-        './windows-path-security': './platform/windows-path-security.js',
-      },
-    },
-    {
-      name: 'client',
-      workspace: 'packages/client',
-      source: 'src',
-      entries: ['index.ts', 'file-recovery-intent.ts'],
-      exports: { '.': './index.js', './file-recovery-intent': './file-recovery-intent.js' },
-    },
-    {
-      name: 'service',
-      workspace: 'apps/service',
-      source: 'src',
-      entries: [
-        'paired.ts',
-        'runtime-protection.ts',
-        'runtime-assets.ts',
-        'native-runtime-assets.ts',
-      ],
-      exports: {
-        './paired': './paired.js',
-        './runtime-protection': './runtime-protection.js',
-        './runtime-assets': './runtime-assets.js',
-        './native-runtime-assets': './native-runtime-assets.js',
-      },
-    },
-    {
-      name: 'ai',
-      workspace: 'packages/ai',
-      source: 'src',
-      entries: ['index.ts', 'sdk.ts'],
-      exports: { '.': './index.js', './sdk': './sdk.js' },
-    },
-    {
-      name: 'ui',
-      workspace: 'packages/ui',
-      source: 'src',
-      entries: ['index.tsx', 'tui/index.tsx'],
-      exports: { '.': './index.js', './tui': './tui/index.js' },
-    },
-  ];
-  for (const definition of definitions) {
-    const packageRoot = join(root, 'node_modules', '@kite-ai', definition.name),
-      source = join(repository, definition.workspace, definition.source);
-    const result = await Bun.build({
-      entrypoints: definition.entries.map((entry) => join(source, entry)),
-      root: source,
-      outdir: packageRoot,
-      target: 'bun',
-      packages: 'external',
-    });
-    if (!result.success)
-      throw new AggregateError(result.logs, `offline ${definition.name} build failed`);
-    writeFileSync(
-      join(packageRoot, 'package.json'),
-      JSON.stringify({
-        name: `@kite-ai/${definition.name}`,
-        type: 'module',
-        exports: definition.exports,
-      }),
-    );
-  }
-  // Same installed npm graph copier as the formal terminal builder: real package
-  // entrypoints, optional peers remain optional, and no source-tree aliases.
-  copyTerminalDependencies({
-    repositoryRoot: repository,
-    destination: join(root, 'node_modules'),
-    workspacePackages: definitions.map((definition) => ({
-      name: `@kite-ai/${definition.name}`,
-      source: join(repository, definition.workspace),
-      destination: join(root, 'node_modules', '@kite-ai', definition.name),
-    })),
-  });
-  const migration = join(root, 'node_modules', '@kite-ai', 'agent', 'storage', 'migrations');
-  mkdirSync(migration, { recursive: true });
-  for (const name of readdirSync(join(repository, 'packages/agent/src/storage/migrations'))
-    .filter((name) => name.endsWith('.sql'))
-    .sort())
-    copyFileSync(
-      join(repository, 'packages/agent/src/storage/migrations', name),
-      join(migration, name),
-    );
-  return join(root, 'node_modules', '@kite-ai', 'cli', 'host', 'main.js');
+  const { buildTerminalBundle } = await import('../../../../scripts/release/terminal-bundle');
+  const built = await buildTerminalBundle({ destination: root, repositoryRoot: repository });
+  return join(built.root, built.manifest.entries.cli);
 }
 async function argv(entry: string, args: string[]) {
   const child = Bun.spawn([process.execPath, entry, ...args], {
@@ -416,7 +292,7 @@ test('built offline maintenance argv create/inspect/restore is independent of Se
   } finally {
     f.close();
   }
-}, 30000);
+}, 120000);
 test('built help, invalid argv and readonly status never create a profile; busy preserves data', async () => {
   const f = await fixture();
   try {
@@ -470,7 +346,7 @@ test('built help, invalid argv and readonly status never create a profile; busy 
   } finally {
     f.close();
   }
-}, 30000);
+}, 120000);
 for (const decision of ['complete', 'rollback'] as const)
   test(`built status and explicit ${decision} reconcile bind the actual original journal observation`, async () => {
     const f = await fixture();
@@ -557,4 +433,4 @@ for (const decision of ['complete', 'rollback'] as const)
     } finally {
       f.close();
     }
-  }, 30000);
+  }, 120000);

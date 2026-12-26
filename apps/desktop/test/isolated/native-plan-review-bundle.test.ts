@@ -20,7 +20,10 @@ import type { Json } from '@kite-ai/client';
 import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-assets';
 import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
-import { userConfigurationPath } from '../../../service/test/fixtures/user-configuration-fixture';
+import {
+  localModelConfiguration,
+  userConfigurationPath,
+} from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeCandidate } from '../../scripts/build-native';
 import { buildNativeDriver } from '../native-driver-build.fixture';
 import type { PlanReviewReport } from '../native-plan-review-electron.fixture';
@@ -514,21 +517,20 @@ test.skipIf(process.platform !== 'darwin')(
           );
         },
       });
+      const configuration = localModelConfiguration(`${provider.url.href}v1`, {
+        id: 'fixed',
+        tools: ['files.write', 'planning.write', 'planning.review', 'planning.update'],
+      });
       writeFileSync(
         userConfigurationPath(home),
         JSON.stringify({
-          modelId: 'fixed',
-          models: [
-            {
-              id: 'fixed',
-              provider: 'compatible',
-              model: 'fixed',
-              baseURL: `${provider.url.href}v1`,
-              // This fixed Provider implements Plan/Files and authorization review, not summaries.
-              modelCapabilities: { contextWindowTokens: 1_000_000 },
+          ...configuration,
+          providers: {
+            fixed: {
+              ...configuration.providers.fixed,
+              models: { fixed: { contextWindowTokens: 1_000_000 } },
             },
-          ],
-          tools: [{ id: 'files.write', definitionVersion: '3' }],
+          },
         }),
       );
       await buildNativeDriver(root, 'native-plan-review-electron.fixture.ts');

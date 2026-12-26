@@ -36,17 +36,15 @@ nativeTest(
       const baseEntry = await buildOwnedDaemon(join(root, 'artifact'));
       const output = dirname(baseEntry);
       const built = await Bun.build({
-        entrypoints: [
-          'job-reconcile-paired-child',
-          'job-reconcile-daemon-child',
-          'job-reconcile-driver',
-        ].map((name) => new URL(`../fixtures/${name}.ts`, import.meta.url).pathname),
+        entrypoints: ['job-reconcile-paired-child', 'job-reconcile-daemon-child'].map(
+          (name) => new URL(`../fixtures/${name}.ts`, import.meta.url).pathname,
+        ),
         packages: 'external',
         target: 'bun',
         outdir: output,
       });
       expect(built.success).toBe(true);
-      const driver = join(output, 'job-reconcile-driver.js');
+      const driver = new URL('../fixtures/job-reconcile-driver.ts', import.meta.url).pathname;
       const executable = realpathSync(process.execPath);
       for (const mode of ['paired', 'shared'] as const) {
         const base = join(root, mode);

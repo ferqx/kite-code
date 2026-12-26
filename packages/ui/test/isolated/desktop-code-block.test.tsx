@@ -105,6 +105,7 @@ test('Markdown code blocks retain language, unknown labels, indentation, exact t
 
 test('custom message code copies exact host text, retries failures and rejects paused or obsolete feedback', async () => {
   const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true });
+  Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
   const keys = [
     'window',
     'document',
@@ -219,6 +220,7 @@ test('custom message code copies exact host text, retries failures and rejects p
 
 test('actual Conversation exposes code copy only for its verified final copy and preserves code DOM through admission changes', async () => {
   const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true });
+  Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
   const keys = [
     'window',
     'document',

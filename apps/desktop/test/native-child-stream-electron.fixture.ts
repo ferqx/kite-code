@@ -122,7 +122,19 @@ try {
         process.duplicateFrames++;
     };
     observe();
-    new MutationObserver(observe).observe(document.documentElement, {
+    new MutationObserver((changes) => {
+      // Observe child transcript changes, including mounting and removing a tab.
+      // Unrelated layout and control updates must not rescan the entire transcript.
+      const child = document.querySelector('.session-tab-child .conversation');
+      if (!child) return;
+      if (
+        changes.some(
+          ({ target, addedNodes }) =>
+            child.contains(target) || [...addedNodes].some((node) => node.contains(child)),
+        )
+      )
+        observe();
+    }).observe(document.documentElement, {
       subtree: true,
       childList: true,
       attributes: true,

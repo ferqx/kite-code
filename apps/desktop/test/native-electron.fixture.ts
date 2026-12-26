@@ -336,17 +336,20 @@ try {
   await openConnectionModels(settingsPage, 'OpenAI-compatible');
   await settingsPage
     .getByRole('complementary', { name: 'OpenAI-compatible 的模型管理', exact: true })
-    .getByRole('switch', { name: '启用模型 local', exact: true })
+    .getByRole('group', { name: 'local', exact: true })
+    .getByRole('switch')
     .waitFor();
   expect(
     await settingsPage
       .getByRole('complementary', { name: 'OpenAI-compatible 的模型管理', exact: true })
-      .getByRole('switch', { name: '启用模型 local', exact: true })
+      .getByRole('group', { name: 'local', exact: true })
+      .getByRole('switch')
       .isChecked(),
   ).toBe(true);
   await settingsPage
     .getByRole('complementary', { name: 'OpenAI-compatible 的模型管理', exact: true })
-    .getByRole('switch', { name: '启用模型 local', exact: true })
+    .getByRole('group', { name: 'local', exact: true })
+    .getByRole('switch')
     .waitFor();
   expect(await settings.locator('.settings-model-current').count()).toBe(0);
   expect(await settings.getByRole('button', { name: '默认模型', exact: true }).count()).toBe(0);
@@ -359,7 +362,8 @@ try {
   await openConnectionModels(settingsPage, 'OpenAI-compatible');
   await settingsPage
     .getByRole('complementary', { name: 'OpenAI-compatible 的模型管理', exact: true })
-    .getByRole('switch', { name: '启用模型 local', exact: true })
+    .getByRole('group', { name: 'local', exact: true })
+    .getByRole('switch')
     .waitFor();
   const modelFacts = await page.evaluate(async () =>
     window.kiteNative!.request({
@@ -371,7 +375,7 @@ try {
   assert.ok(modelFacts && 'models' in modelFacts);
   assert.equal(modelFacts.storeId, storeId);
   assert.equal(modelFacts.workspaceId, undefined);
-  const configuredLocal = modelFacts.models.find((model) => model.id === 'local');
+  const configuredLocal = modelFacts.models.find((model) => model.model === 'local');
   assert.equal(configuredLocal?.configured, true);
   assert.equal(configuredLocal?.enabled, true);
   assert.equal(JSON.stringify(modelFacts).includes(endpoint), false);
@@ -538,7 +542,7 @@ try {
         generation,
         sessionId: 's',
         revision: 1,
-        content: 'x'.repeat(1048576),
+        content: 'x'.repeat(1048576 + 1),
       });
       return 'success';
     } catch (error) {

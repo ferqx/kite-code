@@ -442,7 +442,7 @@ async function verifyNativeBinding(selectedModel: string, effort?: 'high', compa
         [selectedModel, 'unqualified-model'].flatMap((model, index) =>
           Array.from({ length: 3 }, () => ({
             model,
-            tools: ['read_file', 'web_search', 'search_tools', 'call_tool'],
+            tools: ['read_file', 'read_mcp_result', 'web_search', 'search_tools', 'call_tool'],
             effort: index === 0 ? 'high' : 'medium',
           })),
         ),

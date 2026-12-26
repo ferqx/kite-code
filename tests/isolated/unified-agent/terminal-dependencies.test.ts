@@ -306,32 +306,27 @@ test('real locked terminal workspace graph copies actual native assets and resol
         readFileSync(join(asset.source, binary!)),
       );
     }
-    // Lexical declares an installed optional production peer. Root dev dependencies
-    // alone do not admit a package; this exact declared edge owns its inclusion.
+    // Verify the installed optional peer via a real production dependency.
     const uiRequire = createRequire(join(repositoryRoot, 'packages/ui/package.json'));
-    const lexicalManifestPath = uiRequire.resolve('lexical/package.json');
-    const lexicalManifest = JSON.parse(readFileSync(lexicalManifestPath, 'utf8'));
-    expect(lexicalManifest.version).toBe('0.52.0');
-    expect(lexicalManifest.peerDependencies.typescript).toBe('>=5.2');
-    expect(lexicalManifest.peerDependenciesMeta.typescript).toEqual({ optional: true });
-    const lexicalRequire = createRequire(lexicalManifestPath);
-    const typescriptSource = realpathSync(
-      dirname(lexicalRequire.resolve('typescript/package.json')),
+    const consumer = realpathSync(dirname(uiRequire.resolve('@radix-ui/react-accordion')));
+    const manifestPath = join(dirname(consumer), 'package.json');
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    expect(manifest.peerDependenciesMeta['@types/react']).toEqual({ optional: true });
+    const peer = realpathSync(
+      dirname(createRequire(manifestPath).resolve('@types/react/package.json')),
     );
-    const typescriptManifest = JSON.parse(
-      readFileSync(join(typescriptSource, 'package.json'), 'utf8'),
+    const copies = report.packages.filter((row) => row.source === peer);
+    expect(copies).toHaveLength(1);
+    const peerCopy = copies[0]!;
+    expect(peerCopy.name).toBe('@types/react');
+    const consumerCopy = report.packages.find((row) => row.source === dirname(consumer));
+    expect(consumerCopy).toBeDefined();
+    expect(peerCopy.version).toBe(
+      JSON.parse(readFileSync(join(peer, 'package.json'), 'utf8')).version,
     );
-    const typescriptCopies = report.packages.filter((p) => p.name === 'typescript');
-    expect(typescriptCopies).toHaveLength(1);
-    expect(typescriptCopies[0]!.source).toBe(typescriptSource);
-    expect(typescriptCopies[0]!.version).toBe(typescriptManifest.version);
-    const lexicalCopy = report.packages.find(
-      (p) => p.source === realpathSync(dirname(lexicalManifestPath)),
-    )!;
-    expect(lexicalCopy).toBeDefined();
     expect(
-      realpathSync(join(destination, lexicalCopy.destination, 'node_modules/typescript')),
-    ).toBe(realpathSync(join(destination, typescriptCopies[0]!.destination)));
+      realpathSync(join(destination, consumerCopy!.destination, 'node_modules/@types/react')),
+    ).toBe(realpathSync(join(destination, peerCopy!.destination)));
     expect(report.packages.some((p) => p.name === 'ink')).toBe(true);
     expect(report.packages.some((p) => p.name === 'react')).toBe(true);
     expect(report.packages.some((p) => p.name === 'punycode')).toBe(true);

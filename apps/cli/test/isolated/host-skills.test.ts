@@ -102,19 +102,17 @@ async function fixture(duplicateNames = false) {
   writeFileSync(
     userConfiguration.path,
     JSON.stringify({
-      modelId: 'configured',
-      tools: [{ id: 'skills.load' }],
-      skills: [
+      providers: {
+        configured: {
+          type: 'openai-compatible',
+          baseURL: `${provider.url.href}v1`,
+          models: { fixture: {} },
+        },
+      },
+      agent: { model: 'configured:fixture', tools: { mode: 'selected', include: ['skills.load'] } },
+      skillSources: [
         { id: 'alpha', path: 'skills/alpha' },
         { id: 'beta', path: 'skills/beta' },
-      ],
-      models: [
-        {
-          id: 'configured',
-          provider: 'compatible',
-          model: 'fixture',
-          baseURL: `${provider.url.href}v1`,
-        },
       ],
     }),
     { mode: 0o600 },
@@ -235,9 +233,10 @@ test('actual argv selects only discovered Skill names/IDs, loads full body throu
     expect(one.stderr).toBe('');
     expect(f.calls()).toBe(2);
     expect(f.titleCalls()).toBe(1);
-    expect(f.observed[0]!.join('\n')).toContain('AlphaSkill');
+    expect(f.observed[0]!.join('\n')).not.toContain('AlphaSkill');
     expect(f.observed[0]!.join('\n')).not.toContain('BetaSkill');
     expect(f.observed[0]!.join('\n')).not.toContain('ALPHA_FULL_BODY_');
+    expect(f.observed[1]!.join('\n')).toContain('AlphaSkill');
     expect(f.observed[1]!.join('\n')).toContain('ALPHA_FULL_BODY_');
     expect(f.observed[1]!.join('\n')).toContain('_TAIL');
     const body = readFileSync(join(f.workspace, 'skills/alpha/SKILL.md'), 'utf8');
@@ -286,7 +285,7 @@ test('actual argv selects only discovered Skill names/IDs, loads full body throu
     expect(two.stderr).toBe('');
     expect(f.calls()).toBe(4);
     expect(f.titleCalls()).toBe(1);
-    expect(f.observed[2]!.join('\n')).toContain('BetaSkill');
+    expect(f.observed[3]!.join('\n')).toContain('BetaSkill');
     expect(f.observed[3]!.join('\n')).toContain('BETA_FULL_BODY_');
     expect(existsSync(join(f.root, 'script-effect'))).toBe(false);
     const secondIntent = JSON.parse(
@@ -423,7 +422,7 @@ test('selecting a known Skill alone does not grant workspace trust or Tool execu
     expect(result.code).toBe(0);
     expect(f.calls()).toBe(2);
     expect(f.titleCalls()).toBe(1);
-    expect(f.observed[0]!.join('\n')).toContain('AlphaSkill');
+    expect(f.observed[0]!.join('\n')).not.toContain('AlphaSkill');
     expect(f.observed[1]!.join('\n')).not.toContain('ALPHA_FULL_BODY_');
     const db = new Database(f.profile.databasePath, { readonly: true });
     try {

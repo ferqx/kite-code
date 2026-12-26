@@ -119,21 +119,15 @@ test(
       writeFileSync(
         userConfiguration.path,
         JSON.stringify({
-          modelId: 'fixed',
-          models: [
-            {
-              id: 'fixed',
-              provider: 'compatible',
-              model: 'fixed',
+          agent: { model: 'local:fixed', tools: { mode: 'selected', include: ['files.read'] } },
+          providers: {
+            local: {
+              type: 'openai-compatible',
               baseURL: `${provider.url.href}v1`,
               // This finite source-capture Provider has no summary protocol.
-              modelCapabilities: { contextWindowTokens: 1_000_000 },
+              models: { fixed: { contextWindowTokens: 1_000_000 } },
             },
-          ],
-          tools: [
-            { id: 'ask_user', enabled: false },
-            { id: 'files.read', definitionVersion: '5' },
-          ],
+          },
         }),
       );
       child = await bounded(
@@ -294,7 +288,7 @@ test(
           ),
         ).toEqual([
           {
-            role: 'user',
+            role: 'system',
             content: `<project-instructions role="workspace-context">\nAGENTS.md\n${agents}\n</project-instructions>`,
           },
         ]);
@@ -310,18 +304,7 @@ test(
                 'Read 257 original instruction lines, then report completion once.',
           ),
         );
-        expect(request.tools.map((tool) => tool.function.name)).toEqual([
-          'edit_file',
-          'read_file',
-          'view_images',
-          'write_file',
-          'follow_up_agent',
-          'interrupt_agent',
-          'list_agents',
-          'send_agent_message',
-          'spawn_agent',
-          'web_fetch',
-        ]);
+        expect(request.tools.map((tool) => tool.function.name)).toEqual(['read_file']);
       }
       for (const execution of models) {
         expect(execution.status).toBe('succeeded');
@@ -332,7 +315,7 @@ test(
           ),
         ).toEqual([
           {
-            role: 'user',
+            role: 'system',
             content: `<project-instructions role="workspace-context">\nAGENTS.md\n${agents}\n</project-instructions>`,
             sourceIds: ['project:w:AGENTS.md'],
           },

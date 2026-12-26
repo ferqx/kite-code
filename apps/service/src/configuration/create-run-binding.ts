@@ -138,7 +138,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
     files,
     askUser,
     web,
-    skillFileReaders,
+    runFileBindings,
     builtinExtensions,
     compressor,
   } = processBindings;
@@ -1203,7 +1203,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         });
       const assembly = await makeAssembly(root, shell, rootSelection?.binding.effectiveRootUri);
       const epochAssemblies = new Set([assembly]);
-      const ownSkillFileReaders = new Map<string, typeof assembly.readSkillFile>();
+      const ownedRuns = new Set<string>();
       let webBinding: ReturnType<typeof web.bind> | undefined;
       let runWeb = web;
       const batchFetch =
@@ -1213,8 +1213,8 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       const dispose = () =>
         (disposal ??= Promise.allSettled([
           Promise.resolve().then(async () => {
-            for (const [runId, read] of ownSkillFileReaders)
-              if (skillFileReaders.get(runId)?.read === read) skillFileReaders.delete(runId);
+            for (const runId of ownedRuns)
+              if (runFileBindings.get(runId)?.scratch === scratch) runFileBindings.delete(runId);
             await Promise.all([...epochAssemblies].map((entry) => entry.dispose()));
           }),
           scratch.dispose(),
@@ -1564,22 +1564,30 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               const catalogues = (sources: readonly ContextSource[]) =>
                 sources.filter(({ kind }) => kind === 'skill_catalogue');
               const sealedCatalogues = catalogues(recovery.sealedSkillSources);
-              const sameCatalogue = isDeepStrictEqual(
-                catalogues(
-                  await assembly.sources.capture({
-                    sessionId: session.id,
-                    workspaceId: workspace.id,
-                    definitionId: 'runtime.workspace_context',
-                    input: null,
-                  }),
-                ),
-                sealedCatalogues,
+              // Skill versions hash the document. The sealed source hashes the rendered
+              // content, including its directory and any mapped resource paths.
+              const skillReads = assembly.projectSkillBindings.flatMap(({ id }) => {
+                const entry = assembly.snapshotFacts.skills.find((skill) => skill.id === id);
+                return entry && sealedSkills.get(skillKnowledgeSourceId(id))?.kind === 'skill'
+                  ? [{ skillId: id, version: entry.version }]
+                  : [];
+              });
+              const currentSources = await assembly.sources.capture(
+                {
+                  sessionId: session.id,
+                  workspaceId: workspace.id,
+                  definitionId: 'runtime.workspace_context',
+                  input: null,
+                },
+                { skillReads, skillResourceIds: new Set() },
               );
-              matchesSealedSkill = (id, version) => {
+              const sameCatalogue = isDeepStrictEqual(catalogues(currentSources), sealedCatalogues);
+              matchesSealedSkill = (id) => {
                 const loaded = sealedSkills.get(skillKnowledgeSourceId(id));
                 if (loaded?.kind !== 'skill') return sameCatalogue;
-                // Project document versions are the SHA-256 of the loaded UTF-8 body.
-                if (loaded.digest !== version) throw new AgentError('run_configuration_mismatch');
+                const current = currentSources.find(({ id }) => id === loaded.id);
+                if (!isDeepStrictEqual(current, loaded))
+                  throw new AgentError('run_configuration_mismatch');
                 return true;
               };
             }
@@ -1693,11 +1701,13 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
                   permissions: runPermissions,
                   role: readOnlyTaskSource,
                 };
-            const readSkillFile = bundle.assembly.readSkillFile;
-            ownSkillFileReaders.set(input.run.id, readSkillFile);
-            skillFileReaders.set(input.run.id, {
+            ownedRuns.add(input.run.id);
+            runFileBindings.set(input.run.id, {
               sessionId: input.session.id,
-              read: readSkillFile,
+              storeId: command.originStoreId,
+              task: command.rootWorkCommandId,
+              scratch,
+              read: bundle.assembly.readSkillFile,
             });
             const step = await selectedMcp.readStepCapabilities({
               ...input,

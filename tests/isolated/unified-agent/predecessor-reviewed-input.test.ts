@@ -27,7 +27,8 @@ const show = (commit: string, path: string) => {
   if (result.exitCode !== 0) throw Error(`reviewed_fixture_blob_missing:${commit}:${path}`);
   return result.stdout;
 };
-const current = (path: string) => readFileSync(resolve(repository, path));
+// The review closed over these blobs before the Bun predecessor retired.
+const reviewed = (path: string) => show('12628a616e7614cbd60666d71896b1db9f74b0f5', path);
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const mutate = (bytes: Uint8Array) => {
   const changed = Buffer.from(bytes);
@@ -35,11 +36,11 @@ const mutate = (bytes: Uint8Array) => {
   return changed;
 };
 
-test('six reviewed raw pairs retain actual predecessor/current hashes and explicit non-identical provenance', () => {
+test('six reviewed raw pairs retain both historical hashes and explicit non-identical provenance', () => {
   for (const [kind, commit] of Object.entries(predecessors)) {
     for (const path of paths) {
       const previous = show(commit, path),
-        actual = current(path);
+        actual = reviewed(path);
       const result = matchReviewedPredecessorInput(
         kind as ReviewedPredecessorKind,
         path,
@@ -82,15 +83,18 @@ test('six reviewed raw pairs retain actual predecessor/current hashes and explic
   }
 });
 
-test('each reviewed path rejects changed current bytes, changed previous bytes, unrelated prior and wrong path', () => {
+test('each reviewed path rejects tampering, unapproved checkout bytes, unrelated prior and wrong path', () => {
   for (const [kind, commit] of Object.entries(predecessors)) {
     for (const path of paths) {
       const previous = show(commit, path),
-        actual = current(path);
+        actual = reviewed(path);
+      const checkout = readFileSync(resolve(repository, path));
+      expect(checkout.equals(actual)).toBe(false);
       for (const [oldBytes, newBytes] of [
         [mutate(previous), actual],
         [previous, mutate(actual)],
         [previous, Buffer.concat([actual, Buffer.from('\n')])],
+        [previous, checkout],
         [actual, actual],
       ] as const)
         expect(
@@ -122,7 +126,7 @@ test('context swaps reject different fixed predecessor blobs rather than admitti
             kind as ReviewedPredecessorKind,
             path,
             swapped,
-            current(path),
+            reviewed(path),
           ),
         ).toBeUndefined();
       }
@@ -133,7 +137,7 @@ test('context swaps reject different fixed predecessor blobs rather than admitti
 test('exact resolved additions and old closure reject version, URL, dependency, integrity, missing and duplicate edits', () => {
   const path = 'bun.lock',
     previous = show(predecessors.compatible, path),
-    text = current(path).toString('utf8');
+    text = reviewed(path).toString('utf8');
   const lines = text.split('\n');
   const openai = lines.find((line) => line.startsWith('    "@ai-sdk/openai": ['))!;
   const utils = lines.find((line) =>
@@ -205,7 +209,7 @@ test('exact live script and build/entry increments cannot be omitted, duplicated
   };
   for (const [path, edits] of Object.entries(changes)) {
     const previous = show(predecessors.compatible, path),
-      text = current(path).toString('utf8');
+      text = reviewed(path).toString('utf8');
     for (const [before, after] of edits) {
       const changed = text.replace(before, after);
       expect(changed).not.toBe(text);
@@ -226,7 +230,7 @@ test('five unchanged inputs, SQL and unknown paths never receive a reviewed exce
     'packages/agent/src/storage/migrations/0001-baseline.sql',
     'packages/agent/src/storage/migrations/0002-recovery-audit.sql',
   ]) {
-    const bytes = current(path);
+    const bytes = reviewed(path);
     expect(matchReviewedPredecessorInput('compatible', path, bytes, bytes)).toBeUndefined();
   }
   expect(
@@ -259,11 +263,11 @@ test('the original October 21 approved pairs remain closed and accepted', () => 
   }
 });
 
-test('the current dependency review preserves every original resolved package, including the relocated CLI highlighter', () => {
+test('the October 26 review preserves every original resolved package, including the relocated CLI highlighter', () => {
   const previous = Bun.JSONC.parse(show('3cf44ed0f', 'bun.lock').toString()) as {
     packages: Record<string, unknown>;
   };
-  const actual = Bun.JSONC.parse(current('bun.lock').toString()) as {
+  const actual = Bun.JSONC.parse(reviewed('bun.lock').toString()) as {
     packages: Record<string, unknown>;
   };
   for (const [name, resolved] of Object.entries(previous.packages))
@@ -279,7 +283,8 @@ test('the current dependency review preserves every original resolved package, i
 
 test('the current-only Radix cleanup patch is independently pinned without inventing an old input', () => {
   const path = 'patches/@radix-ui%2Freact-scroll-area@1.2.18.patch';
-  const bytes = current(path);
+  const bytes = reviewed(path);
+  expect(readFileSync(resolve(repository, path)).equals(bytes)).toBe(true);
   for (const [kind, commit] of Object.entries(predecessors)) {
     const manifest = JSON.parse(show(commit, 'package.json').toString()) as {
       patchedDependencies: Record<string, string>;

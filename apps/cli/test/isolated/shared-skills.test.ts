@@ -147,7 +147,7 @@ async function fixture() {
           human,
           calls.map((call) => ({ id: call.id, name: call.function.name })),
         );
-      const chosen = text.includes('BetaSkill') && !text.includes('AlphaSkill') ? 'beta' : 'alpha';
+      const chosen = human.includes('LOAD_BETA') ? 'beta' : 'alpha';
       const delta = toolReply
         ? { content: 'done' }
         : {
@@ -247,18 +247,19 @@ async function fixture() {
     writeFileSync(
       join(profile.profilePath, 'config.jsonc'),
       JSON.stringify({
-        modelId: 'configured',
-        models: [
-          {
-            id: 'configured',
-            provider: 'compatible',
-            model: 'fixture',
+        providers: {
+          configured: {
+            type: 'openai-compatible',
             baseURL: `${provider.url.href}v1`,
             credentialRef: 'credential:11111111-1111-4111-8111-111111111111',
+            models: { fixture: {} },
           },
-        ],
-        tools: [{ id: 'skills.load' }],
-        skills: skills.map((id) => ({ id, path: `skills/${id}` })),
+        },
+        agent: {
+          model: 'configured:fixture',
+          tools: { mode: 'selected', include: ['skills.load'] },
+        },
+        skillSources: skills.map((id) => ({ id, path: `skills/${id}` })),
       }),
       { mode: 0o600 },
     );
@@ -503,7 +504,7 @@ nativeTest(
           ),
         Boolean,
       );
-      await f.b.startRun('b', f.intent('beta', ['beta']));
+      await f.b.startRun('b', f.intent('beta', ['beta'], 'New task: LOAD_BETA'));
       await f.finished('b', 'beta');
       const snapshot = async (commandId: string) => {
         const command = await f.a.getCommand(commandId);

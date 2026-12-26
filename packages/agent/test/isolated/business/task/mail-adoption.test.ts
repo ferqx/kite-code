@@ -52,6 +52,7 @@ test('explicit follow-up seals the idle mail set: complete private body once, ol
         childReady();
         await childGate;
       }
+      yield { type: 'text_delta', text: 'Child completed.' };
       yield finish;
     },
   };
@@ -353,6 +354,7 @@ test('root stop at the new carrier permission barrier preserves idle mail but ad
   const child: ModelAdapter = {
     async *stream() {
       models++;
+      yield { type: 'text_delta', text: 'Child completed.' };
       yield finish;
     },
   };

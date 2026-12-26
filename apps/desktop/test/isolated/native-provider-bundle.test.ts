@@ -226,7 +226,7 @@ test.skipIf(process.platform !== 'darwin')(
       } finally {
         await seed.close();
       }
-      writeFileSync(userConfigurationPath(home), JSON.stringify({ models: [] }));
+      writeFileSync(userConfigurationPath(home), JSON.stringify({}));
       await buildNativeDriver(root, 'native-provider-electron.fixture.ts');
       driver = Bun.spawn(
         [

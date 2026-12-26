@@ -417,7 +417,7 @@ export const childAgentStatusLabels = {
     return displayText('activity', 'cancelled');
   },
   get outcome_unknown() {
-    return displayText('activity', 'failed');
+    return displayText('activity', 'outcomeUnknown');
   },
 } satisfies Record<NonNullable<ChildAgentActivity['workStatus']>, string>;
 

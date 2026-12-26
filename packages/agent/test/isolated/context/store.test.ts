@@ -194,7 +194,9 @@ test('retained automatic results stay readable across ordinary inputs while Incl
     reason: 'stop' as const,
     usage: { inputTokens: 1, outputTokens: 1 },
   };
-  const model = createFixedModel([[finish], [finish], [finish], [finish]]);
+  const model = createFixedModel(
+    ['one', 'two', 'three', 'four'].map((text) => [{ type: 'text_delta', text }, finish]),
+  );
   const runtime = createRuntime({
     store: f.store,
     artifacts: createArtifactStore({ profile: f.profile, store: f.store }),
@@ -481,7 +483,7 @@ test('active Include of a retained automatic source stays queued until the exact
   }
 });
 
-test('active reuse of an automatic result retires the exact old approval before the next real Model reads its full body', async () => {
+test('active reuse waits for the original approval before the next real Model reads the full result', async () => {
   const f = await fixture();
   let release!: () => void, entered!: () => void;
   const checkpoint = new Promise<void>((resolve) => {
@@ -500,7 +502,7 @@ test('active reuse of an automatic result retires the exact old approval before 
       { type: 'tool_call', id: 'old-call', name: 'fixture.effect', arguments: '{}' },
       { ...finish, reason: 'tool_calls' },
     ],
-    [finish],
+    [{ type: 'text_delta', text: 'Processed the included result.' }, finish],
   ]);
   let effects = 0;
   const runtime = createRuntime({
@@ -592,6 +594,22 @@ test('active reuse of an automatic result retires the exact old approval before 
     const queued = await runtime.includeResult(input);
     expect(queued.command.status).toBe('accepted');
     expect((await f.store.getExecution(job))!.resultAcceptance).toEqual(originalAcceptance);
+    expect(await runtime.getPendingInputQueue(f.base)).toMatchObject({
+      commands: [{ id: input.commandId, status: 'accepted' }],
+    });
+    expect(await f.store.getInteraction({ ...f.base, interactionId: card.id })).toMatchObject({
+      state: 'pending',
+      revision: card.revision,
+    });
+    expect(model.requests).toEqual([original]);
+    await runtime.answerInteraction({
+      ...f.base,
+      presentationSessionId: 's',
+      commandId: 'decline-original',
+      interactionId: card.id,
+      expectedRevision: card.revision,
+      answer: { kind: 'approval', decision: 'deny' },
+    });
     await checkpoint;
     expect((await f.store.getCommand(input.commandId))!.status).toBe('accepted');
     expect((await f.read()).resultSources).toEqual([consumed.source]);
@@ -615,23 +633,18 @@ test('active reuse of an automatic result retires the exact old approval before 
       executionId: job,
       resultRevision: '1',
     });
-    const cancelledMessage = model.requests[1]!.messages.find(
+    const refusedMessage = model.requests[1]!.messages.find(
       (message) => message.toolCallId === 'old-call',
     )!;
-    expect(cancelledMessage.sourceIds).toEqual([card.executionId]);
-    expect(cancelledMessage.content).toContain(
-      'New user input made the earlier decision out of date.',
-    );
-    expect(cancelledMessage.content).toContain(
-      'This request was not executed and produced no effects.',
-    );
-    expect(cancelledMessage.content).not.toContain('superseded_by_user_input');
+    expect(refusedMessage.sourceIds).toEqual([card.executionId]);
+    expect(refusedMessage.content).toContain('The user denied this request. It was not executed.');
+    expect(refusedMessage.content).not.toContain('superseded_by_user_input');
     expect(await f.store.getExecution(card.executionId)).toMatchObject({
-      status: 'cancelled',
+      status: 'failed',
       authorization: { dispatched: false },
       result: {
-        content: 'superseded_by_user_input',
-        details: { code: 'superseded_by_user_input', adapterAttempted: false },
+        content: 'approval_denied',
+        details: { code: 'approval_denied', adapterAttempted: false },
       },
     });
     expect(
@@ -640,7 +653,7 @@ test('active reuse of an automatic result retires the exact old approval before 
         sessionId: 's',
         interactionId: card.id,
       }),
-    ).toMatchObject({ state: 'cancelled' });
+    ).toMatchObject({ state: 'answered', answer: { kind: 'approval', decision: 'deny' } });
     expect((await f.read()).resultSources).toEqual([{ ...consumed.source, inclusion: 'explicit' }]);
     expect(
       (

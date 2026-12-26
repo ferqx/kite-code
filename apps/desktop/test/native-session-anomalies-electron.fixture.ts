@@ -500,6 +500,7 @@ async function select(page: Page, title: string) {
   await page.getByRole('textbox', { name: '当前会话私有草稿', exact: true }).waitFor();
   const mode = page.locator('[data-permission-trigger]');
   await until(async () => (await mode.getAttribute('aria-busy')) !== 'true', 'mode readable');
+  await mode.getByText('完全访问', { exact: true }).waitFor();
   assert.ok((await mode.innerText()).includes('完全访问'), 'actual persisted Full mode');
   assert.equal(await page.getByRole('button', { name: '会话工具', exact: true }).count(), 0);
   await page.evaluate(() => {
@@ -515,7 +516,7 @@ async function send(page: Page, marker: string) {
   await selectNativeFixtureModel(
     page,
     scenario?.model ?? 'local',
-    realCodex ? 'live-native' : 'local',
+    realCodex ? 'live-native' : undefined,
   );
   await page.getByRole('button', { name: '发送明确的新轮次', exact: true }).click();
 }

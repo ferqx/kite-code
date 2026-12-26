@@ -367,9 +367,16 @@ assert.equal(configuration.snapshot.available,true);
 store=await openSqliteStore({dataRoot:join(base,'data'),profile:'probe'});
 const target=join(base,'created');
 const intents=[{action:'list'},{action:'create',path:target,new_branch:'installed-branch',filesystem:'full_access'},{action:'remove',path:target,filesystem:'full_access'}];
-const model=createFixedModel(intents.flatMap(input=>[[{type:'tool_call',id:input.action,name:'git_worktree',arguments:JSON.stringify(input)},{type:'finish',reason:'tool_calls',usage:{inputTokens:1,outputTokens:1}}],[{type:'finish',reason:'stop',usage:{inputTokens:1,outputTokens:1}}]]));
+const model=createFixedModel(intents.flatMap(input=>[[{type:'tool_call',id:input.action,name:'git_worktree',arguments:JSON.stringify(input)},{type:'finish',reason:'tool_calls',usage:{inputTokens:1,outputTokens:1}}],[{type:'text_delta',text:'Installed operation complete.'},{type:'finish',reason:'stop',usage:{inputTokens:1,outputTokens:1}}]]));
 const permissions=createPermissionPolicy({readPolicy:()=>({mode:'full',workspaceTrust:true,revision:'installed-probe',allowed:[{kind:'model',definitionId:'fixed',definitionVersion:'1'},{kind:'tool',definitionId:'git.worktree',definitionVersion:'1'},{kind:'job',definitionId:'shell.command',definitionVersion:'1'}]}),describeCapability:async(request)=>({kind:request.kind,definitionId:request.definitionId,definitionVersion:request.definitionVersion,revision:'installed-probe',hardAllowed:true,...builtinCapability('builtin.shell',request.definitionId,request.kind,'builtin.planning',request.definitionVersion),...await configuration.describeRequest(request)})});
-agent=createRuntime({store,model,modelId:'fixed',permissions,extensions:configuration.extensions,toolIds:['git.worktree']});
+// The packaged probe exercises the historical list/create/remove contract.
+// Use the candidate's own internal schema, including its normal validation.
+const extensions=configuration.extensions.map(extension=>extension.id!=='builtin.shell'?extension:{
+ ...extension,tools:extension.tools.map(tool=>tool.id!=='git.worktree'?tool:{
+  ...tool,model:{...tool.model,inputSchema:tool.inputSchema}
+ })
+});
+agent=createRuntime({store,model,modelId:'fixed',permissions,extensions,toolIds:['git.worktree']});
 assert.equal(facts.cancellationRequested,null,'cancelled before admission');
  const {storeId}=await store.getMetadata();const scope={expectedStoreId:storeId,sessionId:'s',subjectId:'fixture'};
  await agent.createWorkspace({expectedStoreId:storeId,id:'w',rootUri:pathToFileURL(workspace).href,name:'packaged'});
@@ -485,15 +492,14 @@ assert.equal(facts.cancellationRequested,null,'cancelled before admission');
       writeFileSync(
         userConfiguration.path,
         JSON.stringify({
-          modelId: 'fixed',
-          models: [
-            {
-              id: 'fixed',
-              provider: 'compatible',
-              model: 'fixed',
+          providers: {
+            fixed: {
+              type: 'openai-compatible',
               baseURL: `${provider.url.href}v1`,
+              models: { fixed: {} },
             },
-          ],
+          },
+          agent: { model: 'fixed:fixed' },
         }),
         { mode: 0o600 },
       );
@@ -609,7 +615,6 @@ try {
       const titleModel = titleModels[0]!;
       expect(titleModel).toMatchObject({
         sessionId: 'bundle-session',
-        definitionId: 'fixed',
         status: 'succeeded',
         parentExecutionId: generation.id,
         childSessionId: null,
@@ -626,6 +631,7 @@ try {
         (execution) => execution.kind === 'model' && execution.runId !== null,
       );
       expect(mainModels).toHaveLength(1);
+      expect(titleModel.definitionId).toBe(mainModels[0]!.definitionId);
       expect(mainModels[0]).toMatchObject({
         runId: saved.view.runs[0]!.id,
         status: 'succeeded',

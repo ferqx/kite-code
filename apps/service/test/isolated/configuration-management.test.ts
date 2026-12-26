@@ -432,18 +432,20 @@ test('in-flight durable credential receipt is not retried, and another HTTP subj
     release = resolve;
   });
   let puts = 0;
+  const credentials = new Map<string, string>();
   const host = createDefaultProcessConfiguration({
     userConfigurationPath: profile.profilePath + '/config.jsonc',
     profile,
     credentialBackend: {
       kind: 'temporary',
-      async put() {
+      async put(id, secret) {
         puts++;
         entered();
         await barrier;
+        credentials.set(id, secret);
       },
-      async resolve() {
-        return null;
+      async resolve(id) {
+        return credentials.get(id) ?? null;
       },
       async remove() {},
     },

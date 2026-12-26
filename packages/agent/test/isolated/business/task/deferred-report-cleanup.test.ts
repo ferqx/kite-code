@@ -53,7 +53,10 @@ for (const [retainedPolicy, settlement] of [
             type: 'tool_call',
             id: crypto.randomUUID(),
             name: 'spawn_agent',
-            arguments: JSON.stringify({ prompt: 'Complete independently' }),
+            arguments: JSON.stringify({
+              task_name: 'Independent',
+              message: 'Complete independently',
+            }),
           };
           yield { ...finish, reason: 'tool_calls' };
         } else {

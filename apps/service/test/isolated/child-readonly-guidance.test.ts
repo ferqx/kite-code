@@ -18,6 +18,7 @@ import {
 import { startService } from '../../src';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { defaultTaskRoles } from '../../src/task-configuration';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 const sourceId = 'builtin.task:read-only-assignment';
@@ -42,14 +43,17 @@ async function scenario(recoverSource: boolean, legacyParent = false) {
   writeFileSync(join(workspace, 'source.txt'), 'fixture source\n');
   const configPath = join(profile.profilePath, 'config.jsonc');
   const configuration = {
-    modelId: 'original',
-    models: ['original', 'later'].map((id) => ({
-      id,
-      provider: 'compatible',
-      model: 'unused-controlled-model',
-      baseURL: 'http://127.0.0.1:9/v1',
-    })),
-    tools: ['files.read', 'files.write', 'task.spawn'].map((id) => ({ id })),
+    agent: {
+      model: 'local:original',
+      tools: { mode: 'selected', include: ['files.read', 'files.write', 'task.spawn'] },
+    },
+    providers: {
+      local: {
+        type: 'openai-compatible',
+        baseURL: 'http://127.0.0.1:9/v1',
+        models: { original: {}, later: {} },
+      },
+    },
   };
   writeFileSync(configPath, JSON.stringify(configuration));
   const hostOptions = {
@@ -239,7 +243,7 @@ async function scenario(recoverSource: boolean, legacyParent = false) {
       const run = (await store.getRun(model.runId!))!;
       const manifest = object(run.configuration);
       const snapshot = object(object(manifest.snapshot).configuration);
-      expect(snapshot.defaultAutoReview).toBe(legacyParent ? null : 'shell_risk');
+      expect(snapshot.defaultAutoReview).toBe(legacyParent ? null : 'dangerous_shell');
       expect(Object.hasOwn(snapshot, 'readOnlyTaskSource')).toBe(readonly);
       if (role === 'explore') {
         originalSource = snapshot.readOnlyTaskSource as unknown as ContextSource;
@@ -275,7 +279,10 @@ async function scenario(recoverSource: boolean, legacyParent = false) {
     service = undefined;
     runtime = undefined;
     store = undefined;
-    writeFileSync(configPath, JSON.stringify({ ...configuration, modelId: 'later' }));
+    writeFileSync(
+      configPath,
+      JSON.stringify({ ...configuration, agent: { ...configuration.agent, model: 'local:later' } }),
+    );
     const coldHost = createDefaultProcessConfiguration({
       ...hostOptions,
       child: defaultTaskRoles.map((role) => ({
@@ -297,7 +304,7 @@ async function scenario(recoverSource: boolean, legacyParent = false) {
     // Test only host Source reassembly, not the separate outer child-role recovery envelope.
     const rebound = await coldHost.resolveRecoveryRunConfiguration!(saved!);
     try {
-      expect(rebound.modelId).toBe('original');
+      expect(rebound.modelId).toBe(routeId('local', 'original'));
       expect((await rebound.sources!.capture(request)).find((s) => s.id === sourceId)).toEqual(
         originalSource,
       );

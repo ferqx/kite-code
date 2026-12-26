@@ -953,16 +953,16 @@ try {
         await page.getByRole('menuitemradio', { name: /工作区内修改/ }).click();
         await checkPermission('工作区内修改', false, false, false, 2);
         await permission.click();
-        await page.getByRole('menuitemradio', { name: /自动审核/ }).click();
-        await checkPermission('自动审核', true, true, false, 3);
+        await page.getByRole('menuitemradio', { name: /自动执行/ }).click();
+        await checkPermission('自动执行', true, true, false, 3);
         await page.evaluate(() => window.permissionSwitch.release(true));
-        await checkPermission('自动审核', false, false, false, 3);
+        await checkPermission('自动执行', false, false, false, 3);
         const transitionFrames = await page.evaluate(() => window.permissionSwitch.finishTrace());
         assert(transitionFrames.length >= permissionFrames.length);
         for (const frame of transitionFrames) {
           assert(frame.same && !frame.disabled && frame.visible === 'visible');
           assert(frame.permissionVisible, 'the permission button remains painted');
-          assert(frame.label && ['工作区内修改', '自动审核', '完全访问'].includes(frame.label));
+          assert(frame.label && ['工作区内修改', '自动执行', '完全访问'].includes(frame.label));
           assert.equal(frame.summary, beforePermission.summary);
           assert.equal(frame.summaryExpanded, beforePermission.summaryExpanded);
           assert.equal(frame.summaryVisible, beforePermission.summaryVisible);
@@ -981,7 +981,7 @@ try {
             await checkMode(label, false, attempts);
           };
           // A View refresh leaves the current mode visible and opens the menu without a busy state.
-          await refreshPermission('自动审核', 3);
+          await refreshPermission('自动执行', 3);
           await permission.click({ timeout: 2000 });
           await page.getByRole('menuitemradio', { name: /工作区内修改/ }).click();
           await checkMode('工作区内修改', true, 3);
@@ -992,8 +992,8 @@ try {
 
           await refreshPermission('工作区内修改', 4);
           await permission.click({ timeout: 2000 });
-          await page.getByRole('menuitemradio', { name: /自动审核/ }).click();
-          await checkMode('自动审核', true, 4);
+          await page.getByRole('menuitemradio', { name: /自动执行/ }).click();
+          await checkMode('自动执行', true, 4);
           await page.evaluate(() => {
             window.permissionSwitch.advancePermissionRevision();
             window.sessionShellFixture.refresh(false);
@@ -1422,7 +1422,7 @@ try {
         'environmentStop',
       ] as const)
         assert.equal(frame[name].opacity, '1');
-      assert.equal(frame.permission.text, id === 'a' ? '自动审核' : '完全访问');
+      assert.equal(frame.permission.text, id === 'a' ? '自动执行' : '完全访问');
       assert.equal(frame.editor.text, `Draft ${id.toUpperCase()}`);
     }
     // A running empty draft keeps Stop; a normally disabled empty Send stays dim.

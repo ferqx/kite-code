@@ -22,6 +22,8 @@ Planning 先持久保存 publication pending，再发布文件、不可变版本
 
 同一会话切回此前的 Plan ID 时，Planning 分页读取该 ID 的不可变记录，按数字版本选择不晚于当前版本的最新记录，并核对记录身份、正文摘要及来源文件。新版本使用独立文件路径。新 Store 恢复后的同 ID 修订仍在原 Store 的方案目录中创建新的版本文件。旧文件和旧批准保留其原有身份。
 
+若切回旧计划后发布中断，后续明确请求可在新 Run 通过 `write_plan` 核对原 pending 记录。当前指针仍指向另一计划时，只有能核实旧计划记录才沿当前版本继续原 CAS。此前的未知结果仍保留，外部修改仍阻断发布。见[计划文件回归](../../../test/isolated/business/planning-files.test.ts)。
+
 Plan 原记录和历史审阅正文不随当前文件变化；恢复保留实际字节，不从旧记录覆盖新文件或恢复批准。新 Store 经独立权限设置后的实际读取与编辑证据归[维护 owner](../../maintenance/README.md#会话工作文件与-manifest-v20)，客户端与发布范围沿 [Desktop](../../../../../apps/desktop/README.md)及 [Terminal](../../../../../apps/cli/docs/terminal-release.md)分别核对。
 
 2026-10-23，`ba34a2e6d` 加本次会话文件工作树、Windows x64／Bun1.4.3：[默认 Service 隔离回归](../../../../../apps/service/test/isolated/planning-configuration.test.ts)通过真实 SQLite、Artifact、文件工具及受控兼容 Provider 验证：v1 批准后，普通 `read_file`／`edit_file` 形成 v2，旧批准保留为历史，项目写入在 adapter 派发前被 `plan_approval_required` 拒绝；独立批准 v2 后实际写入与 progress 成功，共15断言。

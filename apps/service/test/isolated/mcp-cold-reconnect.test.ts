@@ -245,15 +245,14 @@ test('actual cold Service needs a new explicit MCP connection and independent ap
     writeFileSync(
       configPath,
       JSON.stringify({
-        modelId: 'fixed',
-        models: [
-          {
-            id: 'fixed',
-            provider: 'compatible',
-            model: 'fixed',
+        agent: { model: 'local:fixed' },
+        providers: {
+          local: {
+            type: 'openai-compatible',
             baseURL: `${provider.url.href}v1`,
+            models: { fixed: {} },
           },
-        ],
+        },
       }),
       { mode: 0o600 },
     );
@@ -400,7 +399,7 @@ test('actual cold Service needs a new explicit MCP connection and independent ap
           subjectId: subjectId!,
           sessionId,
           workspaceId: 'w',
-          mode: 'full',
+          mode: 'accept_edits',
           trusted: true,
         });
     } finally {
@@ -518,6 +517,14 @@ test('actual cold Service needs a new explicit MCP connection and independent ap
       expect(application?.run).not.toBeNull();
       const run = await until(commandId, async () => {
         const saved = await client.getRun(application!.run!.id);
+        if (saved.status === 'waiting_interaction') {
+          const cards = await client.listInteractions('s', { storeId, state: 'pending' });
+          const card = cards.interactions[0];
+          if (card) {
+            expect(card.definitionId).toMatch(/^mcp\./);
+            await approve(client, 's', card.executionId);
+          }
+        }
         return saved.isActive ? undefined : saved;
       });
       expect(run.originCommandId).toBe(application!.sourceCommandId);

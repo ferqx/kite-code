@@ -148,6 +148,7 @@ async function observeOwnedQuit(owner: NonNullable<typeof app>, servicePid: numb
 async function preparedWindow(owner: NonNullable<typeof app>) {
   const page = await nativeRootPage(owner, 10000);
   page.setDefaultTimeout(10000);
+  await page.getByRole('button', { name: '新对话', exact: true }).click();
   await page.getByRole('textbox', { name: '新对话草稿', exact: true, disabled: false }).waitFor();
   await page.getByRole('button', { name: '项目', exact: true, disabled: false }).waitFor();
   return page;

@@ -123,7 +123,11 @@ test('precise cancellation while the real scoped Artifact reader is awaited prev
               writes++;
               return files.write(input);
             },
-          }),
+          }).map((tool) =>
+            tool.id === 'files.write'
+              ? { ...tool, model: { name: 'write_file', snakeCase: true } }
+              : tool,
+          ),
           {
             id: 'fixture.source',
             version: '1',

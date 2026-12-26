@@ -32,56 +32,70 @@ test('only configured direct search providers appear once, excluding OpenAI, loc
   });
   const research = {
     type: 'deepseek',
-    apiKey: 'private-research-key',
+    credentialRef: `credential:${crypto.randomUUID()}`,
     name: 'Research',
-    models: ['flash', 'pro'],
+    models: { flash: {}, pro: {} },
   };
   const user = config.normalize({
-    provider: {
+    providers: {
       research,
       empty: { type: 'deepseek' },
-      placeholder: { ...research, apiKey: 'dummy' },
-      dormant: { ...research, enabled: false },
-      disabled: { ...research, models: ['pro'] },
-      lookalike: { ...research, baseURL: 'https://api.deepseek.com.invalid' },
+      placeholder: {
+        ...research,
+        credentialRef: 'credential:00000000-0000-0000-0000-000000000000',
+        searchCredential: {
+          credentialRef: 'credential:00000000-0000-0000-0000-000000000000',
+          kind: 'unavailable',
+        },
+      },
+      dormant: { ...research, credentialRef: `credential:${crypto.randomUUID()}`, enabled: false },
+      disabled: {
+        ...research,
+        credentialRef: `credential:${crypto.randomUUID()}`,
+        models: { pro: { enabled: false } },
+      },
+      lookalike: {
+        ...research,
+        credentialRef: `credential:${crypto.randomUUID()}`,
+        baseURL: 'https://api.deepseek.com.invalid',
+      },
       openai: {
         type: 'openai',
         protocol: 'responses',
-        apiKey: 'private-openai-key',
-        models: ['gpt-5', 'gpt-6.3-astra'],
+        credentialRef: `credential:${crypto.randomUUID()}`,
+        models: { 'gpt-5': {}, 'gpt-6.3-astra': {} },
       },
       compatible: {
         type: 'openai-compatible',
         baseURL: 'https://api.deepseek.com/v1',
-        apiKey: 'private-gateway',
+        credentialRef: `credential:${crypto.randomUUID()}`,
       },
-      ollama: { type: 'ollama', models: ['local'] },
+      ollama: { type: 'ollama', models: { local: {} } },
     },
-    disabledModels: ['disabled:pro'],
-    searchProviders: [dedicated],
-    webSearch: { mode: 'provider', providerId: dedicated.id },
   });
   const choices = registeredSearchBindings(user).map(({ choice }) => choice);
   expect(choices).toEqual([{ id: expect.stringMatching(/^bind-[a-f0-9]{64}$/), name: 'Research' }]);
   expect(webSearchPreference(user)).toEqual({ mode: 'auto' });
   expect(
     webSearchPreference({ webSearch: { mode: 'provider', providerId: choices[0]!.id } }),
-  ).toEqual({ mode: 'auto' });
+  ).toEqual({ mode: 'provider', providerId: choices[0]!.id });
   expect(() =>
     webSearchPreference({ webSearch: { mode: 'provider', bindingId: 'fake' } }),
   ).toThrow();
-  const target = (settings: typeof research) =>
-    registeredSearchBindings(config.normalize({ provider: { research: settings } }))[0]!.choice.id;
-  expect(target({ ...research, name: 'New label', models: ['another-model'] })).toBe(
+  const target = (settings: Record<string, import('@kite-ai/agent/extensions').Json>) =>
+    registeredSearchBindings(config.normalize({ providers: { research: settings } }))[0]!.choice.id;
+  expect(target({ ...research, name: 'New label', models: { 'another-model': {} } })).toBe(
     choices[0]!.id,
   );
-  expect(target({ ...research, apiKey: 'another-account' })).not.toBe(choices[0]!.id);
-  expect(registeredSearchBindings(withoutProjectModels(user))).toEqual([]);
+  expect(target({ ...research, credentialRef: `credential:${crypto.randomUUID()}` })).not.toBe(
+    choices[0]!.id,
+  );
+  expect(() => withoutProjectModels({ providers: { research } })).toThrow('invalid_configuration');
   const sameName = config.normalize({
-    provider: {
+    providers: {
       research,
-      other: { ...research, apiKey: 'another-account' },
-      third: { ...research, name: '自动', apiKey: 'third-account' },
+      other: { ...research, credentialRef: `credential:${crypto.randomUUID()}` },
+      third: { ...research, name: '自动', credentialRef: `credential:${crypto.randomUUID()}` },
     },
   });
   const names = registeredSearchBindings(sameName).map(({ choice }) => choice);
@@ -94,33 +108,33 @@ test('only configured direct search providers appear once, excluding OpenAI, loc
 });
 test('search choices stay distinct after disambiguation and full aliases still bind', () => {
   const config = createUserConfiguration('unused');
-  const account = (key: string, name?: string) => ({
+  const account = (name?: string) => ({
     type: 'deepseek',
-    apiKey: key,
-    models: ['chat'],
+    credentialRef: `credential:${crypto.randomUUID()}`,
+    models: { chat: {} },
     ...(name ? { name } : {}),
   });
-  const prefix = 'a'.repeat(120);
+  const prefix = 'a'.repeat(119);
   const long = `${prefix}12345678`;
   const rows = {
-    a: account('account-a', 'Team'),
-    b: account('account-b', 'Team'),
-    c: account('account-c', 'Team（a）'),
-    [long]: account('account-long'),
-    [`${prefix}87654321`]: account('account-other'),
+    a: account('Team'),
+    b: account('Team'),
+    c: account('Team（a）'),
+    [long]: account(),
+    [`${prefix}87654321`]: account(),
   };
   for (const provider of [rows, Object.fromEntries(Object.entries(rows).reverse())]) {
-    const user = config.normalize({ provider, model: `${long}:chat` });
+    const user = config.normalize({ providers: provider, agent: { model: `${long}:chat` } });
     const bindings = registeredSearchBindings(user);
     expect(new Set(bindings.map(({ choice }) => choice.name)).size).toBe(5);
     expect(bindings.find(({ provider }) => provider.id === 'c')!.choice.name).toBe(
       'Team（a）（c）',
     );
     const selected = bindings.find(({ provider }) => provider.id === long)!;
-    expect(selected.choice.name).toBe(long);
+    expect(selected.choice.name).toBe(long.slice(0, 120));
     expect(automaticWebSearchConfiguration(user).derivedDeepSeek).toEqual({
       status: 'configured',
-      label: prefix,
+      label: long.slice(0, 120),
     });
     expect(freezeWebSearchProvider(selected.provider, { ...owned(), user }).adapter).toBe(
       'deepseek-search',
@@ -185,14 +199,9 @@ test('web search accepts the three user policies and rejects malformed or unboun
         searchProviders: [{ ...dedicated, connection: { ...dedicated.connection, baseURL } }],
       }),
     ).toThrow('web_search_connection_invalid');
-  expect(
-    withoutProjectModels({
-      webSearch: { mode: 'provider' },
-      searchProviders: [dedicated],
-      _providerConnections: [],
-      tools: [],
-    }),
-  ).toEqual({ tools: [] });
+  expect(() => withoutProjectModels({ agent: { webSearch: { mode: 'disabled' } } })).toThrow(
+    'invalid_configuration',
+  );
 });
 
 test('a frozen provider alias reuses only its original, matching API account', async () => {
@@ -275,17 +284,18 @@ test('legacy dedicated credentials stay dormant and are never read or removed', 
 
 test('official normalized DeepSeek account supplies a fallback without a manual search account or credential read', async () => {
   const config = createUserConfiguration('unused-synthetic-config');
+  const { id, ...legacy } = dedicated;
   const source = {
-    provider: {
+    providers: {
       'team-ds': {
         type: 'deepseek',
         name: 'Team account',
-        apiKey: 'test-deepseek-original',
-        models: ['chat'],
+        credentialRef: `credential:${crypto.randomUUID()}`,
+        models: { chat: {} },
       },
     },
-    searchProviders: [dedicated],
-    webSearch: { mode: 'provider', providerId: dedicated.id },
+    searchProviders: { [id]: legacy },
+    agent: { webSearch: { mode: 'provider', providerId: dedicated.id } },
   };
   const user = config.normalize(source);
   const derived = automaticWebSearchConfiguration(user);
@@ -302,12 +312,12 @@ test('official normalized DeepSeek account supplies a fallback without a manual 
     ],
   });
   const noModels = config.normalize({
-    provider: { 'team-ds': { ...source.provider['team-ds'], models: [] } },
+    providers: { 'team-ds': { ...source.providers['team-ds'], models: {} } },
   });
   expect(automaticWebSearchConfiguration(noModels)).toEqual(derived);
-  for (const models of [[], ['chat']]) {
+  for (const models of [{}, { chat: {} }] as Record<string, Record<string, never>>[]) {
     const disabledAccount = config.normalize({
-      provider: { 'team-ds': { ...source.provider['team-ds'], models, enabled: false } },
+      providers: { 'team-ds': { ...source.providers['team-ds'], models, enabled: false } },
     });
     expect(automaticWebSearchConfiguration(disabledAccount)).toEqual({
       webSearch: { mode: 'auto' },
@@ -317,14 +327,21 @@ test('official normalized DeepSeek account supplies a fallback without a manual 
   }
   const disabled = config.normalize({
     ...source,
-    disabledModels: [{ provider: 'team-ds', name: 'chat' }],
+    providers: {
+      'team-ds': { ...source.providers['team-ds'], models: { chat: { enabled: false } } },
+    },
   });
   expect(automaticWebSearchConfiguration(disabled).derivedDeepSeek.status).toBe('unavailable');
   expect(
     automaticWebSearchConfiguration({ ...user, webSearch: { mode: 'disabled' } }).webSearch,
   ).toEqual({ mode: 'disabled' });
   const rotated = config.normalize({
-    provider: { 'team-ds': { ...source.provider['team-ds'], apiKey: 'test-deepseek-next' } },
+    providers: {
+      'team-ds': {
+        ...source.providers['team-ds'],
+        credentialRef: `credential:${crypto.randomUUID()}`,
+      },
+    },
   });
   let reads = 0;
   const vaults = {

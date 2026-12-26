@@ -785,6 +785,9 @@ test('message edits and nested edits recover the original cut and forecast acros
           includeBreakdown: 'true',
         });
         const reply = { role: 'assistant' as const, content: branch.at(-1)!.content };
+        expect(estimate.totalInputTokens).toBe(
+          1 + estimateModelContext({ messages: [reply], tools: [] }).estimate.totalInputTokens,
+        );
         expect(estimate).toMatchObject({
           source: 'reported_baseline',
           measuredInputTokens: 1,
@@ -800,8 +803,7 @@ test('message edits and nested edits recover the original cut and forecast acros
           projectFiles,
         } = estimate.breakdown!;
         expect(mcpTools + systemTools + systemPrompt + skills + textTokens + projectFiles).toBe(
-          estimateModelContext({ ...archived.request, messages: [...messages, reply] }).estimate
-            .totalInputTokens,
+          estimate.totalInputTokens,
         );
       }
       if (

@@ -131,8 +131,7 @@ export function registerObservationTests() {
         },
       };
     };
-    const review = () =>
-      f.dom.window.document.querySelector('section[aria-label="MCP Source Review"]');
+    const review = () => f.dom.window.document.querySelector('section[aria-label="MCP 来源审阅"]');
     const allow = () =>
       [...(review()?.querySelectorAll('button') ?? [])].find(
         (button) => button.textContent === '允许来源',

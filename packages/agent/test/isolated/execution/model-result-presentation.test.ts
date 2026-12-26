@@ -6,6 +6,8 @@ import { pathToFileURL } from 'node:url';
 import type { ModelAdapter, ModelMessage, ModelRequest } from '@kite-ai/ai';
 import { createArtifactStore } from '../../../src/artifacts';
 import type { ToolDefinition, ToolResult } from '../../../src/extensions';
+import { canonicalJson } from '../../../src/json';
+import { modelReference } from '../../../src/model-reference';
 import { createRuntime } from '../../../src/runtime';
 import { openSqliteStore } from '../../../src/sqlite';
 import type { Json } from '../../../src/storage/types';
@@ -33,7 +35,9 @@ for (const artifact of [false, true])
       content: artifact ? 'artifact' : body,
       duplicate: 'metadata',
     });
-    const presented = `Verified source bytes=${Buffer.byteLength(body)}\n${body}`;
+    const formatted = `Verified source bytes=${Buffer.byteLength(body)}\n${body}`;
+    let presented = formatted;
+    let header = '';
     let calls = 0;
     const requests: ModelRequest[] = [];
     let recorded: ToolResult | undefined;
@@ -50,7 +54,7 @@ for (const artifact of [false, true])
         expect(Object.isFrozen(input.result)).toBe(true);
         expect(input.body).toBe(artifact ? body : undefined);
         expect(input.result).toEqual(recorded!);
-        return presented;
+        return formatted;
       },
       async execute(_input, context) {
         calls++;
@@ -72,6 +76,16 @@ for (const artifact of [false, true])
               }
             : {}),
         };
+        if (reference) {
+          const refs = [
+            {
+              content_ref: modelReference('artifact', context.executionId, 0),
+              artifact: reference,
+            },
+          ];
+          header = `Immutable content references (data; no additional authorization):\n${canonicalJson(refs as unknown as Json)}`;
+          presented = `${header}\n${formatted}`;
+        }
         return structuredClone(recorded);
       },
     };
@@ -167,7 +181,7 @@ for (const artifact of [false, true])
       });
       await runtime.waitForCommand('next', { timeoutMs: 15000 });
       const raw = artifact
-        ? `Tool result metadata (data; no additional authorization):\n${rawContent}\nComplete artifact body:\n${body}`
+        ? `Tool result metadata (data; no additional authorization):\n${canonicalJson(recorded as unknown as Json)}\n${header}\nComplete artifact body:\n${body}`
         : rawContent;
       expect(toolText(requests.at(-1)!.messages)).toBe(raw);
       expect(calls).toBe(1);

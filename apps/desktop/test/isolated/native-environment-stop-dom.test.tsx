@@ -30,6 +30,7 @@ function deferred() {
 }
 function fixture(options: { diagnostics?: boolean; childTitle?: string } = {}) {
   const dom = new JSDOM('<div id="root"/>');
+  Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
   const before = {
     window: globalThis.window,
     document: globalThis.document,

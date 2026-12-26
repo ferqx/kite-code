@@ -183,17 +183,15 @@ async function fixture() {
   writeFileSync(
     join(profile.profilePath, 'config.jsonc'),
     JSON.stringify({
-      modelId: 'configured',
-      tools: [],
-      models: [
-        {
-          id: 'configured',
-          provider: 'compatible',
-          model: 'fixture',
+      providers: {
+        configured: {
+          type: 'openai-compatible',
           baseURL: `${provider.url.href}v1`,
           credentialRef: 'nonexistent-status-secret',
+          models: { fixture: {} },
         },
-      ],
+      },
+      agent: { model: 'configured:fixture', tools: { mode: 'selected', include: [] } },
     }),
     { mode: 0o600 },
   );

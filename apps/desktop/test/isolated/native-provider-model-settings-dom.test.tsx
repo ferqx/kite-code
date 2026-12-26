@@ -1112,6 +1112,7 @@ for (const owner of ['provider', 'model'] as const) {
 
 test('a failed peer refresh has no recovery button and reopening settings reads without repeating the save', async () => {
   const state = configuration();
+  const clock = providerSyncClock();
   let modelReads = 0;
   const recovery = deferred<NativeModelSettingsFacts>();
   const f = fixture(async (input) => {
@@ -1147,7 +1148,10 @@ test('a failed peer refresh has no recovery button and reopening settings reads 
     expect(f.saved).toBe(1);
     expect(f.element.querySelector('[aria-label="重新读取提供商与模型配置"]')).toBeNull();
     expect(f.element.querySelector('.provider-read-recovery')).toBeNull();
+    // Reopen before the automatic retry, regardless of how long DOM assertions take.
+    expect(clock.pending).toBe(1);
     await f.hide();
+    expect(clock.pending).toBe(0);
     await f.render();
     expect(modelReads).toBe(3);
     await act(async () => recovery.resolve(structuredClone(state.models)));
@@ -1162,6 +1166,7 @@ test('a failed peer refresh has no recovery button and reopening settings reads 
   } finally {
     recovery.resolve(structuredClone(state.models));
     await f.close();
+    clock.close();
   }
 });
 

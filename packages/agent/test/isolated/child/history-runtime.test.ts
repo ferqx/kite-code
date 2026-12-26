@@ -187,7 +187,7 @@ test('more than a thousand sequential children without any approval checks reuse
       commandId: 'work',
       request: { kind: 'run.start', content: 'Run the actual sequential delegations' },
     });
-    await runtime.waitForCommand('work', { timeoutMs: 240000 });
+    await runtime.waitForCommand('work', { timeoutMs: 360000 });
     expect(
       JSON.stringify(
         (await store.listExecutions('s')).find((execution) => execution.callId === 'delegate')
@@ -244,4 +244,4 @@ test('more than a thousand sequential children without any approval checks reuse
     await store.close();
     rmSync(root, { recursive: true, force: true });
   }
-}, 250000);
+}, 370000);

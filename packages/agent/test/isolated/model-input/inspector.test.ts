@@ -252,7 +252,7 @@ test('exact small Model input survives later steer and source changes; read auth
 
 test('complete seventeen MiB input is verified without a body cap; cancelled reads, corruption, future format and receipt mismatch never return a prefix', async () => {
   const content = `start\n${'x'.repeat(17 * 1024 * 1024)}\nend`;
-  const model = createFixedModel([[finish]]);
+  const model = createFixedModel([[{ type: 'text_delta', text: 'Read.' }, finish]]);
   const f = await setup(model, {
     sources: {
       async capture() {
@@ -600,7 +600,7 @@ test('directory navigates more than two hundred real Store Model intents with a 
 }, 30000);
 
 test('child Model input is readable only under its exact original child identity; failed input is unconfirmed', async () => {
-  const child = createFixedModel([[finish]]);
+  const child = createFixedModel([[{ type: 'text_delta', text: 'Child finished.' }, finish]]);
   const parent = createFixedModel([call('delegate'), [finish]]);
   const f = await setup(parent, {
     childConfigurations: [

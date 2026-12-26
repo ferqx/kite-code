@@ -36,6 +36,14 @@ export class ShellScratch {
     this.owner = owner;
   }
 
+  /** A reader can only borrow the directory already allocated for its exact scope. */
+  existingDirectory(session: string, workspace: string) {
+    const entry = this.entries.get(JSON.stringify([session, workspace]));
+    if (this.closed || !entry) return null;
+    verifyLaunchIdentities([entry.root]);
+    return { ...entry.root };
+  }
+
   directory(session: string, workspace: string, base: string) {
     if (this.closed) throw Error('shell_scratch_closed');
     const key = JSON.stringify([session, workspace]);

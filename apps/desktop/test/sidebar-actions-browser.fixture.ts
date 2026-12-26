@@ -6,7 +6,11 @@ import {
   verifySessionTitleMenu,
   verifyTitleMenuInteraction,
 } from './session-title-browser.fixture';
-import { setupPagedProjects, verifyScrolledFoldReversal } from './sidebar-fold-compositor.fixture';
+import {
+  setupPagedProjects,
+  verifyLiveRowReversal,
+  verifyScrolledFoldReversal,
+} from './sidebar-fold-compositor.fixture';
 import {
   verifyLeftDividerResize,
   verifyReadingColors,
@@ -1106,15 +1110,7 @@ async function verifySessionSidebarOrganization(
       node.scrollTop = 0;
     });
 
-    // Reverse a close while it is still in flight. The same live row must survive.
-    const stableRow = await rows.first().elementHandle();
-    await workspaceToggle.evaluate(async (button: HTMLButtonElement) => {
-      button.click();
-      await new Promise(requestAnimationFrame);
-      button.click();
-    });
-    assert.ok(await stableRow?.evaluate((row) => row.isConnected));
-    await stableRow?.dispose();
+    await verifyLiveRowReversal(workspaceContent, workspaceToggle, rows);
     await expect(workspaceToggle).toHaveAttribute('aria-expanded', 'true');
     await expect(workspaceContent.locator('.sidebar-virtual-session-list')).toBeAttached();
     await expect

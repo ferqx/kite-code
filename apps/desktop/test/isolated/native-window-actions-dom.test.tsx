@@ -185,9 +185,15 @@ test('actual Native page retains window actions and connects Windows menus to th
     expect(calls.length).toBe(before);
     expect(
       calls.every((request) =>
-        ['attach', 'directory', 'conversation.models.read', 'draft.read', 'state'].includes(
-          request.method,
-        ),
+        [
+          'attach',
+          'directory',
+          'conversation.models.read',
+          'draft.read',
+          'state',
+          'settings.general.sandbox.read',
+          'settings.skills.projects',
+        ].includes(request.method),
       ),
     ).toBe(true);
     const menuButtons = host.querySelectorAll<HTMLButtonElement>(

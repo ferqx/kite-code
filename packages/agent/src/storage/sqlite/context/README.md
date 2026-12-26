@@ -64,6 +64,8 @@ An exact registered operation-result completion ref may consume known terminal s
 
 观察返回 `{selection, highWaterSeq}`。selection 来自同 Session 的实际 selection snapshot，核对原 context.select/Fork producer 的请求摘要、闭合回执、边界与 ranges；highWaterSeq 是本次短读事务的 Session 分配水位，不声称冻结旧 Message 正文。历史正文仍由宿主按原 trigger 上界与当前所选分支资格分别验证。producer 曾生成但 snapshot 缺失、未来游标、foreign scope、破坏的 pin/receipt 均拒绝，不用当前选择猜旧选择。
 
+当前 Fork 的创建回执还包含初始权限模式及来源，桌面请求可携带模型设置。读取原选区时与创建端共用桌面设置校验，权限模式及来源只接受协议规定的字符串，并核对设置字段并比对请求中的模型与推理力度，旧回执仍按原结构验证。设置仅记录创建时的选择，历史图片重新检查仍要求原选区和原始来源证明。见[原选区回归](../../../../test/isolated/storage/original-run-selection.test.ts)和[历史图片回归](../../../../test/isolated/artifacts/selected-image-source.test.ts)。
+
 初始 root selection 没有 snapshot；只有原 session.create、原 Run/Command pin 与该 Session 首次 context.select 的实际前序关系能证明 implicit tail0/ranges[]。Fork 初始 selection 必须有实际 Fork receipt 和同 Session snapshot。递归原 selection 证明最多 64 层、1 MiB snapshot metadata、每个 ranges 最多 256；按精确 producer 查询，不设置累计 Session 历史数量额度。方法不写事件、不取得 owner、不启动 Model 或执行工作。
 
 [original-run-selection.test.ts](../../../../test/isolated/storage/original-run-selection.test.ts) 使用实际 SQLite/Worker，验证初始与全保留 select 的历史 pin、Fork 初始 snapshot 缺失、破坏 producer/未来数据/foreign scope，以及真实离线 A→B restore 后 readonly 原身份和零读取游标变化；它不替代默认 Files 恢复端到端资格。

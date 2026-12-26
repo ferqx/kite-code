@@ -75,9 +75,9 @@ async function cold(intent: FileRecoveryIntent) {
     () => {},
     data,
   );
-  const saved = await manager.saved();
+  await manager.saved();
   assert.deepEqual(
-    saved.find((value) => fileRecoveryIntentId(value) === id),
+    manager.submissions.find((value) => fileRecoveryIntentId(value) === id),
     intent,
   );
   assert.equal(posts, before);
@@ -256,12 +256,12 @@ try {
       await manager.lookup(id, 'again-original');
       assert.equal(posts, writes);
     }
-    assert.equal((await manager.saved()).length, input.drift ? 1 : 3);
+    assert.equal(manager.submissions.length, input.drift ? 1 : 3);
     console.log(
       'native-file-recovery-node-qualified',
       JSON.stringify({
         posts,
-        scopes: (await manager.saved()).map((value) => ({
+        scopes: manager.submissions.map((value) => ({
           scope: value.scope,
           code: value.code?.phase,
           fork: value.fork?.phase,

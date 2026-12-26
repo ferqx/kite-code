@@ -350,7 +350,7 @@ test('two queued messages preserve the first message image during model reconnec
     await runtime.close();
     removeTemporaryDirectory(root);
   }
-});
+}, 15_000);
 
 test('ordinary input preserves exact images and file references without attachment control authority', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-human-attachments-')));

@@ -2,9 +2,9 @@
 
 [Execution Runtime](../execution-runtime/README.md)持有活动执行与后端的对应关系。这里的 Job 适配器负责实际进程、操作系统证明和专用资源的释放。
 
-macOS 默认离线 Shell 的[恢复执行](../execution-runtime/grants.ts)只在原进程明确停止后消费一次宿主能力。[原生策略](../../../../native/process-policy/src/seatbelt.rs)保留原保护范围，可单独允许环回外连、本机 IP 监听与环回外连、过滤的公网 HTTPS 代理或一个全新私有目录内的程序执行。监听可能绑定通配地址。共享草稿、旧临时目录和输出目录不获得执行权限。代理模式保留系统工具路径的祖先元数据，以及 macOS 开发工具选择链接与系统级 Xcode 许可配置的只读访问。原输出目录按身份核实并要求为空，已写入交付物时保留第一次结果。宿主检查可解析的字面文件参数，但不承诺追踪动态依赖或回滚副作用。
+macOS 默认离线 Shell 的[恢复执行](../execution-runtime/grants.ts)只在原进程明确停止或宿主确认项目测试副本超限且进程未启动时消费一次宿主能力。[原生策略](../../../../native/process-policy/src/seatbelt.rs)保留原保护范围，可单独允许环回外连、本机 IP 监听与环回外连、过滤的公网 HTTPS 代理或一个全新私有目录内的程序执行。监听可能绑定通配地址。共享草稿、旧临时目录和输出目录不获得执行权限。代理模式保留系统工具路径的祖先元数据，以及 macOS 开发工具选择链接与系统级 Xcode 许可配置的只读访问。原输出目录按身份核实并要求为空，已写入交付物时保留第一次结果。宿主检查可解析的字面文件参数，但不承诺追踪动态依赖或回滚副作用。
 
-无法在当前 Seatbelt 中重新应用 Seatbelt 时，独立审批可允许在原工作目录运行一次受监督的当前用户进程。该路径明确包含工作区外读写和联网，可能从测试副本切换到真实目录。宿主自定义保护路径和只读资源始终阻止原生恢复。仅当批准范围明确包含 Kite 自带资源时，原生进程才可按当前用户权限访问这些资源。原生进程沿用监督、停止和取消链，不取得 GUI 授权。新进程也失败时返回其结果，不再扩权。
+对无法局部补权的嵌套沙箱、系统运行资源拒绝及项目测试副本超限，独立审批可允许在原工作目录运行一次受监督的当前用户进程。该路径明确包含工作区外读写和联网，可能从测试副本切换到真实目录。宿主自定义保护路径和只读资源始终阻止原生恢复。仅当批准范围明确包含 Kite 自带资源时，原生进程才可按当前用户权限访问这些资源。原生进程沿用监督、停止和取消链，不取得 GUI 授权。原生执行使用较短的私有临时目录，避免嵌套工具的 Unix 套接字路径过长。草稿任务复核原目录身份，若原生进程缺少 HOME 则按当前账号补全。新进程也失败时返回其结果，不再扩权。
 
 [Rust Seatbelt 生成](../../../../native/process-policy/src/seatbelt.rs)从已核读写根、程序、保护项、网络类别及可选代理端点编译 macOS 规则。Windows 私有工作目录支持绑定解释器与单结果核验，多连接代理只连接原宿主端点。
 
@@ -66,6 +66,8 @@ Ordinary builtin Shell publishes its stable prefix live and buffers a bounded su
 
 [ShellScratch](shell-scratch.ts) 由一次 Service 命令绑定持有，按会话和规范工作区根惰性分配随机目录。普通受管 Shell 通过 `KITE_SCRATCH_DIR` 复用它。工作目录变化不影响同一工作区的复用。[权限装配](../permissions/shell.ts)将工作区路径注入 `KITE_WORKSPACE_DIR`，支持显式将任务目录选为进程 cwd，避免 here-document 的本地回退文件落在项目中。目录在工作区外，按宿主目录身份复核。macOS 把该目录加入启动身份与写入范围，沿用临时目录的执行限制。Windows 的可写调用单独授予本次运行的临时权限。命令输入不能指定目录。
 
+`existingDirectory` 仅向同一绑定中的图片读取提供已分配目录的身份。按会话与规范工作区根查找并复核原目录，缺失或已释放时不再分配。
+
 任务内单次 Job 失败不影响后续读取。绑定释放时仅清理原身份、无使用者的目录。未确认停止的调用仍持有目录，迟到的停止证明允许最后一个使用者清理。[私有分配记录](scratch-recovery.ts)在派发之前写入当前 Job 身份，收到停止证明后解除。记录在工作目录外。冷恢复重新分配，Service 启动及离线 GC 回收已释放目录，意外中断的分配保留至少 24 小时且需原宿主退出。未解除的使用者还须有原 Store、会话、根任务及 Job 的 SQLite 终态和进程树停止证明。宿主不扫描、不按文件名清理用户工作区。参见[生命周期测试](../../test/isolated/jobs/shell-scratch.test.ts)和[设计取舍](../../../../.agents/notes/implemented/architecture/2026-12-22-shell-scratch.md)。
 
 [容量检查](scratch-capacity.ts)按 Shell 派发边界计量。当前目录只统计普通文件，忽略链接，超过一万项或 64 层停止遍历。其余目录取各自最近的登记值。任务、会话、Profile 的临时文件预算分别为 1、2、8 GiB，保留 64 MiB 可用空间。达到预算时先复查可回收的登记，再拒绝超限调用。已运行的进程可在两次检查之间超过预算。普通忙碌删除短暂重试，失败保留登记。临时空间预算不影响已有 Artifact 的引用和历史保留期。
@@ -77,6 +79,8 @@ Ordinary builtin Shell publishes its stable prefix live and buffers a bounded su
 `host.trustedExecutables` 接收宿主确认的准确可执行文件，加入 macOS 的显式 executable identity 与派发前摘要复核，不以 readonlyAssets 目录替代执行授权，也不开放安装目录写权限。输出准备回调从可序列化配置中分离后才克隆，只有 live Job 持有回调，持久 snapshot 不含函数。
 
 只有登记成功才转移 runtimeTemp 的递归删除责任。macOS 的 guardian 请求不再携带可选 runtimeTemp 清理字段，但仍在 identities 中核验原目录；Windows 保留所有停止、IPC、句柄和监听器收口，仅跳过已移交目录的旧删除。登记后启动失败或取消也不能删除已交给 collector 的资源；失败 producer 的暂存由持久收集状态与恢复负责，不自动交付。登记失败仍先清理原身份目录，清理未知不能伪装成已确认无副作用的启动失败。显式 legacy POSIX 工厂没有 runtimeTemp，因此不自动获得此能力。
+
+Windows 桌面宿主可提供补齐后的 Git 搜索路径。Rust 监督进程只接收启动、用户目录、网络代理和诊断需要的变量。实际命令的开发环境由 Job 请求单独传递，宿主环境条目过多不再阻止监督进程启动。PowerShell 复用已核验的无配置检查进程，使用语法树读取用户配置顶层的单行路径声明，不执行文件。普通 PowerShell 命令沿用宿主 PATHEXT，受管只读操作及可信工作进程仍使用固定扩展名。
 
 ## 默认 Windows Git Bash
 
@@ -221,6 +225,8 @@ macOS 宿主 Shell 给 launchd guardian 的认证保留 10 秒，Job adapter 等
 2026-11-16，macOS arm64／Bun 1.4.4。本地 Agent 构建的 Shell 经过隔离开发 Service 执行，原 Job 以退出码 0 结算，输出接口和后续模型均收到准确 stdout，并核实原进程树停止及原 launchd 登记移除。真实原生 Shell 在隔离夹具施加启动延迟后约 6.8 秒就绪，随后正常返回输出和停止确认。认证前取消的对照核实原登记清理和零命令派发。通道、启动和原资源交接回归共 57 项通过。
 
 [启动文件身份](launch-identity.ts)在同一个no-follow FD上读至真实EOF并计算完整SHA，每次调用只持一个 `max(1,min(fileSize,1MiB))` scratch，按块读取所选运行时等大资产并计算当次摘要。stat／opened／after／当前canonical对象的regular-file、dev／ino／mode／size／mtime／ctime一致性均复核，增长超过原大小提前拒绝，短读继续，所有失败仍关闭原FD。宿主准备与guardian各自执行原新鲜度检查，分块不是省略复核或改变broker／guardian／coalition结构。[定向回归](../../test/isolated/jobs/launch-identity-bounded.test.ts)核空／小／多块短尾、强制短读、单scratch上限、同大小尾篡改、读中增长／截断／替换／mode变化和异常关闭；真实取消／父死亡门禁仍由原Shell测试负责。缓冲区取舍见[完整验证与有界工作内存](../../../../.agents/notes/implemented/architecture/2026-10-16-bounded-verified-file-reads.md)。
+
+[运行目录清理](launch-identity.ts)在 Electron 宿主内通过 original-fs 检查和删除真实目录项，避免把开发制品中的 ASAR 文件当作可遍历的子目录。不改变进程全局归档设置。同步监督器和异步清理均核对原目录身份，不跟随替换的链接。
 
 [host-preparation](host-preparation.ts)捕获真实 canonical Workspace、controlBase、自定义显式保护／只读资产，以及所选运行时、Shell、guardian 和 sandbox-exec 的 dev、ino、mode 与文件摘要。可信 host 可提供 `executionScope`，由[范围 helper](../execution-runtime/sandbox.ts)一次解析独立 filesystem/network tuple；正式 Service 始终从最终接纳的 dispatch snapshot 提供这一 resolver，人工/模型批准不改整场权限。Workspace 仅写授权 Workspace/本次 temp，Full 允许普通宿主写；network=none 拒全部网络，包括 Unix socket，internet 开 IP，Workspace 仍拒 Unix bind/outbound。旧显式低层 `filesystemScope` 工厂保其原联网 ABI，不作为新正式默认权限。所有后代继承 Seatbelt，宿主 HOME 与工具链保留；默认 Service 不再自动增加 Profile、配置、认证、controlBase 或整运行目录遮挡；自定义显式 private roots／只读资产仍拒相应访问与祖先 unlink，Full 不覆盖这些显式宿主上限。temp 在 Workspace 外、0700、拒 native exec/map；注入环境变量仍移除。同 UID 非合作外部替换仍属原可信宿主边界。
 

@@ -109,6 +109,7 @@ test('real Artifact-backed requests and metadata retain actual model identity/co
       },
       async *stream(request) {
         requests.push(structuredClone(request));
+        yield { type: 'text_delta', text: 'Complete.' };
         yield finish;
       },
     };
@@ -171,7 +172,7 @@ test('real Artifact-backed requests and metadata retain actual model identity/co
       expect(metadataBytes > 65536n).toBe(largeMetadata);
       const { outputPresence, ...inputDisplay } = event.attributes.display!;
       expect(inputDisplay as unknown).toEqual(object(saved.metadata ?? null).display);
-      expect(outputPresence).toMatchObject({ hasText: false, toolCallCount: 0, complete: true });
+      expect(outputPresence).toMatchObject({ hasText: true, toolCallCount: 0, complete: true });
       expect(event.attributes.display).toMatchObject({
         kind: 'model',
         modelName: 'actual-provider-model',
@@ -868,4 +869,4 @@ test('original Artifact checkpoints remain incomplete and bound to their own rev
       await f.close();
     }
   }
-});
+}, 15000);

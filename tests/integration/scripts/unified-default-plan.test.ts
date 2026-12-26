@@ -50,6 +50,10 @@ test('default selection covers current public safety and formal lifecycle files 
   expect(UNIFIED_EXCLUSIVE_TEST_FILES).toEqual([
     'apps/cli/test/isolated/cli-caller-host.test.ts',
     'apps/cli/test/isolated/tui-export-host.test.ts',
+    'apps/desktop/test/isolated/native-background-bundle.test.ts',
+    'apps/desktop/test/isolated/native-child-stream-electron.test.ts',
+    'apps/desktop/test/isolated/native-multi-session-stream-electron.test.ts',
+    'packages/agent/test/isolated/browser/executor.test.ts',
     'tests/isolated/unified-agent/cli-registration-lifecycle.test.ts',
     'tests/isolated/unified-agent/native-install-lifecycle.test.ts',
     'tests/isolated/unified-agent/native-restore-interruption.test.ts',
@@ -63,7 +67,9 @@ test('default selection covers current public safety and formal lifecycle files 
       { label: `exclusive:${file}`, files: [absolute], maxConcurrency: 1 },
     ]);
   }
-  expect(UNIFIED_RUNTIME_WORKSPACES).toHaveLength(10);
+  expect(UNIFIED_RUNTIME_WORKSPACES).toHaveLength(12);
+  expect(UNIFIED_RUNTIME_WORKSPACES).toContain('packages/trace-extension-sdk');
+  expect(UNIFIED_RUNTIME_WORKSPACES).toContain('packages/i18n');
   expect(
     files.some((file) => file.startsWith('apps/kite-') || file.startsWith('packages/runtime-')),
   ).toBe(false);

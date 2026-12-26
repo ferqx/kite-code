@@ -156,7 +156,11 @@ test('retained startup hides the entire product until admitted attach and the co
     expect(f.host.querySelector('.desktop-startup [data-slot="spinner"]')).toBeNull();
     expect(f.host.querySelector('.shell')).toBeNull();
     expect(f.host.querySelector('.native-window-titlebar')).toBeNull();
-    expect(f.calls.map((request) => request.method)).toEqual(['attach', 'directory']);
+    expect(f.calls.map((request) => request.method)).toEqual([
+      'attach',
+      'settings.general.sandbox.read',
+      'directory',
+    ]);
     await act(async () => directory(observed));
     expect(f.host.querySelector('.shell')).toBeNull();
     expect(f.host.querySelector('.native-window-titlebar')).toBeNull();
@@ -213,7 +217,14 @@ test('retained startup hides the entire product until admitted attach and the co
     expect(f.calls).toEqual(ordinaryCalls);
     expect(
       f.calls.every((request) =>
-        ['attach', 'directory', 'state', 'conversation.models.read'].includes(request.method),
+        [
+          'attach',
+          'directory',
+          'state',
+          'conversation.models.read',
+          'settings.general.sandbox.read',
+          'settings.skills.projects',
+        ].includes(request.method),
       ),
     ).toBe(true);
   } finally {
@@ -304,9 +315,15 @@ test('startup failures retry explicitly once; a late previous observation and po
       f.calls.every((request) =>
         request.method === 'draft.read'
           ? request.sessionId === 'new-conversation' && request.generation === generation
-          : ['attach', 'directory', 'state', 'detach', 'conversation.models.read'].includes(
-              request.method,
-            ),
+          : [
+              'attach',
+              'directory',
+              'state',
+              'detach',
+              'conversation.models.read',
+              'settings.general.sandbox.read',
+              'settings.skills.projects',
+            ].includes(request.method),
       ),
     ).toBe(true);
   } finally {

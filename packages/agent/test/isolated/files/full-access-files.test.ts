@@ -609,10 +609,8 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const) {
         if (mode === 'full') expect(decision.allowed).toBe(true);
         else {
           expect(decision.allowed).toBe(false);
-          expect(decision.reason).toBe(
-            mode === 'auto' ? 'auto_check_required' : 'approval_required',
-          );
-          expect(!!decision.check).toBe(mode === 'auto');
+          expect(decision.reason).toBe('approval_required');
+          expect(decision.check).toBeUndefined();
           expect(decision.approval).toBeDefined();
         }
         expect(existsSync(path)).toBe(false);
@@ -663,7 +661,6 @@ async function prepareAutoRead(f: ReturnType<typeof fixture>, path: string, extr
   const prepared = await f.api.prepareRead(request, {
     allowed: false,
     revision: 'before-preparation',
-    check: { request: {} },
     snapshot: f.proof('auto', capability),
   });
   expect(prepared).not.toBeNull();

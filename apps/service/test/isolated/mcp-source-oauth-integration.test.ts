@@ -1074,7 +1074,7 @@ test('approval-time Source drift and mismatched trusted observer/Store cause no 
     expect(f.counts().vault.write).toBe(0);
     const d = await host.directory(),
       item = object((d.items as Json[])[0]);
-    await expect(
+    expect(() =>
       host.client.invokeExtension('s', {
         expectedStoreId: 'foreign',
         commandId: 'foreign-store',
@@ -1084,7 +1084,7 @@ test('approval-time Source drift and mismatched trusted observer/Store cause no 
         definitionVersion: '1',
         input: { serverId: item.id!, expectedReadSet: d.readSet! },
       }),
-    ).rejects.toBeDefined();
+    ).toThrow('Invalid ExtensionCommandRequest request.');
     expect(f.counts().browser).toBe(0);
   } finally {
     await f.close();

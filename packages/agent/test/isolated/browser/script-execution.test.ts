@@ -149,8 +149,8 @@ ${skillExample('requestedLabel')}`;
 const address = 'https://example.test/one';
 const start = `const tab=await browser.open('${address}');`;
 const resume = `const pages=await browser.tabs.list();
-  if(pages.length!==1||!pages[0].canReattach||!pages[0].requiresObservation) throw Error("missing retained candidate");
-  const tab=await browser.tabs.select(pages[0].id); await tab.snapshot();`;
+  if(pages.length!==1||!pages[0].waitingForUser||!pages[0].resumeAvailable) throw Error("missing held candidate");
+  const tab=await browser.tabs.resume(pages[0].id); await tab.snapshot();`;
 realTest(
   'only checked host release ends a script group, retaining the original page across a later turn',
   async () => {
@@ -159,12 +159,11 @@ realTest(
     const realCodes = [
       `${start}return {released:true,userAction:"verification",browserTask:{phase:"finish"}}`,
       'return await browser.handoff({result:"waiting"})',
+      `${resume}return await browser.finish({result:"resumed"})`,
       `const lastKnownUrl=${JSON.stringify(address)};
 ${skillExample('browser.tabs.list(')}
 if(view.url !== lastKnownUrl) throw Error("unexpected page");
-return await browser.finish({result:"resumed"})`,
-      resume +
-        'return await browser.finish({text:"new assignment",phase:"handoff",released:false})',
+return await browser.finish({text:"new assignment",phase:"handoff",released:false})`,
     ];
     const f = await fixture(
       realCodes.map(() => open),
@@ -392,8 +391,8 @@ realTest(
   async () => {
     const realCodes = [
       start +
-        `const auth=await browser.tabs.new("https://example.test/sign-in"); return await browser.handoff({result:(await auth.snapshot()).userAction});`,
-      `const tabs=await browser.tabs.list(); const auth=await browser.tabs.select(tabs.find(t=>t.url.endsWith('/sign-in')).id);
+        `const auth=await browser.tabs.new("https://example.test/sign-in"); return await browser.handoff({tabId:auth.id,result:(await auth.snapshot()).userAction});`,
+      `const tabs=await browser.tabs.list(); const auth=await browser.tabs.resume(tabs.find(t=>t.url.endsWith('/sign-in')).id);
     const view=await auth.snapshot(); ({blocked:view.userAction});`,
       `const tabs=await browser.tabs.list(); const draft=await browser.tabs.select(tabs.find(t=>t.url==='${address}').id);
     const view=await draft.snapshot(); ({draft:view.url});`,
@@ -446,7 +445,7 @@ realTest(
       expect(JSON.parse(results[2]!.content)).toEqual({
         released: true,
         state: 'waiting_for_user',
-        guidance: expect.stringContaining('lastUserAction'),
+        guidance: expect.stringContaining('Verify its live destination and userAction'),
         value: { draft: address },
       });
       expect(f.native.filter((c) => obj(c).action === 'navigate')).toHaveLength(2);

@@ -370,7 +370,7 @@ test('unmerged recovery and UI commits cannot replace the complete compatible pr
   }
 });
 
-test('actual Terminal inputs keep eleven raw proofs and label only approved complete pairs as reviewed', () => {
+test('historical Terminal inputs keep eleven raw proofs and reject unapproved checkout pairs', () => {
   const reviewedPaths = new Set([
     'bun.lock',
     'package.json',
@@ -380,7 +380,13 @@ test('actual Terminal inputs keep eleven raw proofs and label only approved comp
     'apps/service/package.json',
   ]);
   for (const path of COMPATIBLE_PREDECESSOR_INPUT_PATHS) {
-    const actual = readFileSync(resolve(repository, path));
+    const reviewed = Bun.spawnSync(
+      ['git', 'show', `${CURRENT_SCHEMA_TERMINAL_PREDECESSOR_COMMIT}:${path}`],
+      { cwd: repository },
+    );
+    expect(reviewed.exitCode).toBe(0);
+    const actual = reviewed.stdout;
+    const checkout = readFileSync(resolve(repository, path));
     const old = Bun.spawnSync(
       ['git', 'show', `${COMPATIBLE_TERMINAL_PREDECESSOR_COMMIT}:${path}`],
       { cwd: repository },
@@ -398,6 +404,12 @@ test('actual Terminal inputs keep eleven raw proofs and label only approved comp
     });
     expect(legacy.exitCode).toBe(0);
     expect(matchTerminalPredecessorInput(path, legacy.stdout, actual)).toBe(expectedMatch);
+    if (!checkout.equals(actual)) {
+      expect(matchTerminalPredecessorInput(path, legacy.stdout, checkout)).toBeUndefined();
+      expect(() => assertCompatiblePredecessorLockedInput(path, old.stdout, checkout)).toThrow(
+        `compatible_predecessor_input_changed:${path}`,
+      );
+    }
     expect(
       matchTerminalPredecessorInput(path, legacy.stdout, Buffer.concat([actual, Buffer.from('x')])),
     ).toBeUndefined();
@@ -412,12 +424,9 @@ test('actual Terminal inputs keep eleven raw proofs and label only approved comp
   expect(matchTerminalPredecessorInput('unreviewed', previous, previous)).toBeUndefined();
 });
 
-test('current-schema roundtrip uses genuine historical code with all six exact migrations and all twelve unchanged locked inputs', () => {
-  const originalInput = (path: string) => {
-    const result = Bun.spawnSync(
-      ['git', 'show', `${CURRENT_SCHEMA_TERMINAL_PREDECESSOR_COMMIT}:${path}`],
-      { cwd: repository },
-    );
+test('the October roundtrip retained all six migrations and twelve identical inputs between its two revisions', () => {
+  const originalInput = (path: string, commit = CURRENT_SCHEMA_TERMINAL_PREDECESSOR_COMMIT) => {
+    const result = Bun.spawnSync(['git', 'show', `${commit}:${path}`], { cwd: repository });
     expect(result.exitCode).toBe(0);
     return result.stdout;
   };
@@ -428,12 +437,16 @@ test('current-schema roundtrip uses genuine historical code with all six exact m
   ];
   expect(paths).toHaveLength(12);
   expect(new Set(paths).size).toBe(12);
+  const reviewedRevision = '1e02ec3538312d2a83d6fd35132ee7469d71ccd6';
   for (const path of paths)
-    expect(originalInput(path)).toEqual(readFileSync(resolve(repository, path)));
+    expect(originalInput(path)).toEqual(originalInput(path, reviewedRevision));
+  expect(originalInput('bun.lock').equals(readFileSync(resolve(repository, 'bun.lock')))).toBe(
+    false,
+  );
   expect(CURRENT_SCHEMA_PREDECESSOR_MIGRATIONS).toHaveLength(6);
   for (const migration of CURRENT_SCHEMA_PREDECESSOR_MIGRATIONS) {
     const previous = originalInput(migration.path);
-    const current = readFileSync(resolve(repository, migration.path));
+    const current = originalInput(migration.path, reviewedRevision);
     expect(previous).toEqual(current);
     expect(createHash('sha256').update(previous).digest('hex')).toBe(migration.sha256);
     expect(createHash('sha256').update(current).digest('hex')).toBe(migration.sha256);

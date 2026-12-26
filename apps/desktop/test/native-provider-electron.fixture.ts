@@ -1,7 +1,8 @@
 import { strict as assert } from 'node:assert';
+import { createHash } from 'node:crypto';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { EffectiveConfiguration, ModelConfiguration } from '@kite-ai/agent/config';
+import type { ModelConfiguration } from '@kite-ai/agent/config';
 import type { Page } from 'playwright';
 import { _electron } from 'playwright';
 import { loopbackModelEnvironment } from '../../../tests/fixtures/loopback-model-environment';
@@ -22,6 +23,7 @@ type PhysicalRequest = { path: string; method: string };
 type OwnedTransport = { base: string; headers: RequestInit['headers'] };
 type ProviderFixtureGlobal = typeof globalThis & {
   providerPhysical: PhysicalRequest[];
+  providerCommands: string[];
   dropProviderSave: boolean;
   ownedTransport?: OwnedTransport;
   cleanupTransport: () => OwnedTransport | undefined;
@@ -51,11 +53,19 @@ async function setDefaultModel(root: Page, page: Page, modelId: string, label: s
     .locator('.settings-model-options[aria-busy="false"]')
     .waitFor();
   await closeNativeSettingsPage(app!);
-  const config = readConfiguration();
-  const model = config.models?.find((value) => value.id === modelId);
+  const document = readDocument();
+  const model = readConfiguration(document).models.find((value) => value.id === modelId);
   assert.ok(model && model.enabled !== false);
   const nextPath = `${configPath}.next`;
-  writeFileSync(nextPath, JSON.stringify({ ...config, modelId }), { mode: 0o600, flag: 'wx' });
+  const route = `${model.providerName}:${model.model}`;
+  writeFileSync(
+    nextPath,
+    JSON.stringify({ ...document, agent: { ...document.agent, model: route } }),
+    {
+      mode: 0o600,
+      flag: 'wx',
+    },
+  );
   renameSync(nextPath, configPath);
   page = await openNativeSettingsPage(app!, root);
   await root.evaluate(
@@ -101,8 +111,42 @@ async function openSessionTools(page: import('playwright').Page) {
 const [candidate, home, control, storeId, configPath, electron, serviceEntry] = process.argv.slice(
   2,
 ) as [string, string, string, string, string, string, string];
-const readConfiguration = (): EffectiveConfiguration =>
-  JSON.parse(readFileSync(configPath, 'utf8'));
+type ProviderDocument = {
+  agent?: { model?: string };
+  providers?: Record<
+    string,
+    {
+      type: string;
+      protocol: NonNullable<ModelConfiguration['protocol']>;
+      baseURL: string;
+      credentialRef?: string;
+      enabled?: boolean;
+      models: Record<string, { enabled?: boolean }>;
+    }
+  >;
+};
+const readDocument = (): ProviderDocument => JSON.parse(readFileSync(configPath, 'utf8'));
+function readConfiguration(document = readDocument()) {
+  const models = Object.entries(document.providers ?? {}).flatMap(([providerName, provider]) =>
+    Object.entries(provider.models).map(([model, settings]) => ({
+      id: `model-${createHash('sha256')
+        .update(JSON.stringify([providerName, model]))
+        .digest('hex')
+        .slice(0, 40)}`,
+      provider: provider.type === 'openai-compatible' ? 'compatible' : provider.type,
+      providerName,
+      model,
+      protocol: provider.protocol,
+      baseURL: provider.baseURL,
+      ...(provider.credentialRef ? { credentialRef: provider.credentialRef } : {}),
+      enabled: provider.enabled !== false && settings.enabled !== false,
+    })),
+  );
+  const selected = models.find(
+    (model) => `${model.providerName}:${model.model}` === document.agent?.model,
+  );
+  return { models, modelId: selected?.id };
+}
 const started = Date.now();
 const stage = (name: string, facts = {}) =>
   console.log(JSON.stringify({ stage: name, elapsedMs: Date.now() - started, ...facts }));
@@ -137,6 +181,7 @@ async function launch() {
   await app.evaluate(() => {
     const t = globalThis as ProviderFixtureGlobal;
     t.providerPhysical = [];
+    t.providerCommands = [];
     t.dropProviderSave = false;
     t.ownedTransport = undefined;
     const original = globalThis.fetch;
@@ -152,6 +197,7 @@ async function launch() {
         if (url.pathname === '/v1/config/user/providers')
           t.ownedTransport = { base: url.origin, headers: args[1]?.headers };
         if (url.pathname === '/v1/config/user/providers' && method === 'POST') {
+          t.providerCommands.push(JSON.parse(String(args[1]?.body)).commandId);
           const response = await original(...args);
           if (t.dropProviderSave) {
             t.dropProviderSave = false;
@@ -258,15 +304,24 @@ try {
       await settingsUi.getByRole('switch', { name: `启用模型 ${name}`, exact: true }).waitFor();
     }
     await settingsUi.getByRole('button', { name: '保存提供商配置', exact: true }).click();
-    const saved = await until(
-      state,
-      (v) =>
-        !!v.providerSettingsSubmissions?.some(
-          (s) => s.operation.provider === alias && ['applied', 'failed'].includes(s.phase),
-        ),
-      `${alias} save not terminal`,
+    const commandId = await until(
+      () => app!.evaluate(() => (globalThis as ProviderFixtureGlobal).providerCommands.at(-1)),
+      (id) => !!id && !originals.some((entry) => entry.commandId === id),
+      `${alias} save not sent`,
     );
-    const row = saved.providerSettingsSubmissions!.find((s) => s.operation.provider === alias)!;
+    const row = await page.evaluate(
+      (id) =>
+        window.kiteNative!.request({
+          method: 'settings.providers.lookup',
+          generation: 1,
+          commandId: id,
+        }),
+      commandId!,
+    );
+    assert.ok(row && 'operation' in row && row.kind === 'settings.providers.submission');
+    assert.equal(row.commandId, commandId);
+    assert.equal(row.storeId, storeId);
+    assert.equal(row.operation.provider, alias);
     originals.push(row);
     stage('provider_save', {
       alias,
@@ -299,8 +354,7 @@ try {
       0,
     );
   }
-  const config = readConfiguration();
-  const models = config.models!;
+  const { models } = readConfiguration();
   assert.equal(models.length, 4);
   assert.ok(models.every((m) => m.enabled === false && m.protocol === 'responses'));
   const id = (alias: string) => models.find((m) => m.provider === alias)!.id;
@@ -310,7 +364,10 @@ try {
   await settingsUi.getByRole('button', { name: '模型提供商', exact: true }).click();
   for (const m of models) {
     await openConnectionModels(settingsUi, aliases.find(([alias]) => alias === m.provider)![1]);
-    await settingsUi.getByRole('switch', { name: `启用模型 ${m.id}`, exact: true }).waitFor();
+    const toggle = settingsUi
+      .getByRole('group', { name: m.model, exact: true })
+      .getByRole('switch');
+    await toggle.waitFor();
     assert.equal(
       await settingsUi.getByRole('button', { name: '默认模型', exact: true }).count(),
       0,
@@ -321,12 +378,11 @@ try {
         .count(),
       0,
     );
-    const toggle = settingsUi.getByRole('switch', { name: `启用模型 ${m.id}`, exact: true });
     await toggle.check();
     await settingsUi.getByRole('button', { name: '保存提供商配置' }).click();
     await until(
       async () =>
-        readConfiguration().models?.find((entry) => entry.id === m.id)?.enabled === true &&
+        readConfiguration().models.find((entry) => entry.id === m.id)?.enabled === true &&
         (await toggle.isEnabled()) &&
         (await toggle.isChecked()),
       (ready) => ready,
@@ -339,10 +395,12 @@ try {
     (v) => v === id('compatible'),
     'default A absent',
   );
-  const defaultToggle = settingsUi.getByRole('switch', {
-    name: `启用模型 ${id('compatible')}`,
-    exact: true,
-  });
+  const defaultToggle = settingsUi
+    .getByRole('group', {
+      name: models.find((model) => model.provider === 'compatible')!.model,
+      exact: true,
+    })
+    .getByRole('switch');
   assert.equal(await defaultToggle.isDisabled(), false);
   for (const enabled of [false, true]) {
     await defaultToggle.setChecked(enabled);
@@ -352,7 +410,7 @@ try {
         const current = readConfiguration();
         return {
           modelId: current.modelId,
-          enabled: current.models?.find((model) => model.id === id('compatible'))?.enabled ?? true,
+          enabled: current.models.find((model) => model.id === id('compatible'))?.enabled ?? true,
         };
       },
       (value) => value.modelId === id('compatible') && value.enabled === enabled,
@@ -370,7 +428,16 @@ try {
       .getByRole('tablist', { name: '模型提供商', exact: true })
       .getByRole('tab', { name: aliases.find(([id]) => id === alias)![1], exact: true })
       .click();
-    await popup.getByRole('option', { name: `选择模型 ${id(alias)}`, exact: true }).click();
+    const model = models.find((entry) => entry.provider === alias)!;
+    await popup.getByRole('option').getByText(model.model, { exact: true }).click();
+    await popup.press('Escape');
+    await popup.waitFor({ state: 'hidden' });
+    assert.equal(
+      (await page.locator('[data-model-picker] [data-model-trigger]').innerText())
+        .trim()
+        .split('\n')[0],
+      model.model,
+    );
   }
   async function effort(value: string) {
     const picker = page.getByRole('region', { name: '下一轮模型选择', exact: true });
@@ -705,15 +772,17 @@ try {
   );
   stage('complete', {
     runs: runs.length,
-    physicalSavePosts: 5,
-    explicitColdGets: 1,
+    physicalSavePosts: counts[0]!.filter((request) => request.method === 'POST').length,
+    explicitColdGets: counts[1]!.filter(
+      (request) => request.path === `/v1/host-mutations/${original.commandId}`,
+    ).length,
     refsRevoked: refs.length,
   });
 } catch (error) {
   if (app)
     try {
       const configuration = readConfiguration();
-      const refs = configuration.models!.flatMap((m) => (m.credentialRef ? [m.credentialRef] : []));
+      const refs = configuration.models.flatMap((m) => (m.credentialRef ? [m.credentialRef] : []));
       const root = await nativeRootPage(app, 3000);
       await root.evaluate(
         async () =>

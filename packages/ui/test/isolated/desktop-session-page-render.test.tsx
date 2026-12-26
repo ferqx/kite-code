@@ -1468,7 +1468,7 @@ test('the summary reconciles docking with each committed right-sidebar split', a
     await f.notify(true);
     expect(mode()).toBe('docked');
     await f.notify(false);
-    expect(mode()).toBe('closed');
+    expect(mode()).toBe('overlay');
     await f.notify(true);
     expect(mode()).toBe('docked');
     f.setWidth(2280);

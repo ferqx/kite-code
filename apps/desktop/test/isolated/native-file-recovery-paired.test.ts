@@ -19,7 +19,10 @@ import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import type { Store } from '@kite-ai/agent/storage';
 import { launchPairedService } from '@kite-ai/service/paired';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
-import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
+import {
+  localModelConfiguration,
+  ownedUserConfiguration,
+} from '../../../service/test/fixtures/user-configuration-fixture';
 import { assertNativeFileRead } from '../native-file-result.fixture';
 
 const hash = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
@@ -128,24 +131,20 @@ async function qualify(scenario: 'normal' | 'drift' | 'kill') {
       );
     },
   });
+  const configuration = localModelConfiguration(`${provider.url.href}v1`, {
+    id: 'fixed',
+    tools: ['files.read', 'files.write'],
+  });
   writeFileSync(
     userConfiguration.path,
     JSON.stringify({
-      modelId: 'fixed',
-      models: [
-        {
-          id: 'fixed',
-          provider: 'compatible',
-          model: 'fixed',
-          baseURL: `${provider.url.href}v1`,
-          // This finite Files Provider does not implement the summary algorithm.
-          modelCapabilities: { contextWindowTokens: 1_000_000 },
+      ...configuration,
+      providers: {
+        fixed: {
+          ...configuration.providers.fixed,
+          models: { fixed: { contextWindowTokens: 1_000_000 } },
         },
-      ],
-      tools: [
-        { id: 'files.read', definitionVersion: '5' },
-        { id: 'files.write', definitionVersion: '3' },
-      ],
+      },
     }),
   );
   const launch = (id: string) =>

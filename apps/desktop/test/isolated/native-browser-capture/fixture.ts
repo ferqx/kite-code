@@ -399,6 +399,7 @@ export function fixture(
   const scope = { storeId: 'store', sessionId: 'session', generation: 1, viewSelection: 1 };
   const controlStates = new Map([['page', state]]);
   const automation = {
+    documentCommitted() {},
     configureGrantContext: () => () => {},
     state: (id: string) => (ports.has(id) ? { ...controlStates.get(id)! } : undefined),
     arm(id: string) {

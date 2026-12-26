@@ -11,7 +11,10 @@ import type { Store } from '@kite-ai/agent/storage';
 import type { AgentClient, Message } from '@kite-ai/client';
 import { launchPairedService } from '@kite-ai/service/paired';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
-import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
+import {
+  localModelConfiguration,
+  ownedUserConfiguration,
+} from '../../../service/test/fixtures/user-configuration-fixture';
 import { assertNativeFileRead } from '../native-file-result.fixture';
 
 async function until<T>(read: () => Promise<T>, matches: (value: T) => boolean) {
@@ -121,17 +124,12 @@ test('restored Native Files read original write/edit previews and read/write/edi
   });
   writeFileSync(
     userConfiguration.path,
-    JSON.stringify({
-      modelId: 'fixed',
-      models: [
-        { id: 'fixed', provider: 'compatible', model: 'fixed', baseURL: `${provider.url.href}v1` },
-      ],
-      tools: [
-        { id: 'files.read', definitionVersion: '5' },
-        { id: 'files.write', definitionVersion: '3' },
-        { id: 'files.edit', definitionVersion: '2' },
-      ],
-    }),
+    JSON.stringify(
+      localModelConfiguration(`${provider.url.href}v1`, {
+        id: 'fixed',
+        tools: ['files.read', 'files.write', 'files.edit'],
+      }),
+    ),
     { mode: 0o600 },
   );
   const launch = (instanceId: string) =>

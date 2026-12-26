@@ -14,6 +14,7 @@ import {
 import { join, resolve } from 'node:path';
 import { privateDirectory } from '@kite-ai/agent/windows-path-security';
 import { buildDesktopAssets, desktopBin } from '../../apps/service/scripts/build-desktop-assets';
+import { nodeFfiAsset } from '../../packages/agent/src/platform/native-ffi';
 import { buildStorageAssets } from '../../packages/agent/src/storage/worker/build-assets';
 import { buildGitWorktreeAssets } from '../../packages/agent/src/tools/git-worktree/build-assets';
 import { initializeDesktopBuildEnvironment } from './windows-desktop-environment';
@@ -200,6 +201,13 @@ export async function prepareDevelopmentAssets(cache: string, destination: strin
     prepare(files, (out) => builder('scripts/build-native-files.ts', out)),
     prepare(shell, async (out) => {
       await builder('src/jobs/build-assets.ts', out);
+      // launchd starts the isolated Electron supervisor without the Service's
+      // workspace loader. Supply the pinned native binding beside that entry.
+      if (process.platform === 'darwin') {
+        const binding = join(out, 'platform/process/node_modules/koffi');
+        mkdirSync(binding, { recursive: true });
+        copyFileSync(nodeFfiAsset(), join(binding, 'index.node'), constants.COPYFILE_EXCL);
+      }
       await builder('src/tools/documents/build-assets.ts', out);
     }),
     prepare(workers, async (out) => {

@@ -385,8 +385,7 @@ for (const boundary of ['reply', 'lost-reply', 'native-ready'] as const)
   for (const mode of ['close', 'cancel', 'deadline'] as const)
     test(`late resume is drained before final cleanup: ${mode}/${boundary}`, async () => {
       const originalFetch = globalThis.fetch,
-        originalServe = Bun.serve,
-        originalTimer = globalThis.setTimeout;
+        originalServe = Bun.serve;
       try {
         const host = new NativeBrowserPageHost(),
           scope = { storeId: 's', sessionId: 'a' };
@@ -431,8 +430,7 @@ for (const boundary of ['reply', 'lost-reply', 'native-ready'] as const)
           }
         }) as unknown as typeof fetch;
         let servers = 0,
-          stops = 0,
-          deadline: (() => void) | undefined;
+          stops = 0;
         Bun.serve = (() => {
           servers++;
           return {
@@ -442,11 +440,7 @@ for (const boundary of ['reply', 'lost-reply', 'native-ready'] as const)
             },
           };
         }) as unknown as typeof Bun.serve;
-        globalThis.setTimeout = ((...args: Parameters<typeof setTimeout>) => {
-          const [handler, timeout] = args;
-          if (timeout === 600000 && typeof handler === 'function') deadline = handler as () => void;
-          return originalTimer(...args);
-        }) as typeof setTimeout;
+        const resumeOwner = new AbortController();
         const context = new AbortController(),
           before = natives.length;
         const transport = createDesktopBrowserTransport(
@@ -470,12 +464,13 @@ for (const boundary of ['reply', 'lost-reply', 'native-ready'] as const)
             nextNativeReady = gate;
             onNativeCreated = notifyResume;
           }
-          resume = transport.resume!(new AbortController().signal).then(
+          resume = transport.resume!(resumeOwner.signal).then(
             () => undefined,
             (error) => error,
           );
           await entered;
-          if (mode === 'deadline') deadline!();
+          if (mode === 'deadline')
+            resumeOwner.abort(new DOMException('Resume timed out', 'TimeoutError'));
           if (mode === 'cancel') context.abort();
           const closing = transport.close();
           let settled = false;
@@ -516,7 +511,6 @@ for (const boundary of ['reply', 'lost-reply', 'native-ready'] as const)
       } finally {
         globalThis.fetch = originalFetch;
         Bun.serve = originalServe;
-        globalThis.setTimeout = originalTimer;
       }
     });
 

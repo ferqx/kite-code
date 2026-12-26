@@ -32,21 +32,33 @@ function partialModel(requests: ModelRequest[]): ModelAdapter {
   return {
     async *stream(request) {
       requests.push(structuredClone(request));
-      const user =
-        [...request.messages].reverse().find((message) => message.role === 'user')?.content ?? '';
+      const userIndex = request.messages
+        .map(
+          (message) =>
+            message.role === 'user' &&
+            /^(New task:|Continue A|[AB]_ROLE_|READER_ROLE_|WRITER_ROLE_|新任务：)/.test(
+              message.content,
+            ),
+        )
+        .lastIndexOf(true);
+      const user = request.messages[userIndex]?.content ?? '';
       const all = request.messages.map((message) => message.content).join('\n');
       const calls: { name: string; arguments: Record<string, unknown> }[] = [];
       const tools = request.messages.flatMap((message) => message.toolCalls ?? []);
-      const sinceUser = request.messages.slice(
-        request.messages.map((message) => message.role).lastIndexOf('user') + 1,
-      );
+      const sinceUser = request.messages.slice(userIndex + 1);
       const recentCalls = sinceUser.flatMap((message) => message.toolCalls ?? []);
       if (user.startsWith('New task: A.') && !tools.some((call) => call.name === 'spawn_agent')) {
         for (const prefix of [
           'First collaborator assignment content ',
           'Second collaborator assignment content ',
         ])
-          calls.push({ name: 'spawn_agent', arguments: { prompt: quotedAfter(user, prefix) } });
+          calls.push({
+            name: 'spawn_agent',
+            arguments: {
+              task_name: prefix.split(' ')[0]!.toLowerCase(),
+              message: quotedAfter(user, prefix),
+            },
+          });
       } else if (
         user.startsWith('Continue A and call follow_up_agent') &&
         !recentCalls.some((call) => call.name === 'follow_up_agent')
@@ -54,8 +66,8 @@ function partialModel(requests: ModelRequest[]): ModelAdapter {
         calls.push({
           name: 'follow_up_agent',
           arguments: {
-            agent_id: /agent_id ([^,]+),/.exec(user)![1],
-            content: quotedAfter(user, 'with content '),
+            target: /agent_id ([^,]+),/.exec(user)![1],
+            message: quotedAfter(user, 'with content '),
           },
         });
       } else if (/^[AB]_ROLE_/.test(user)) {
@@ -70,22 +82,26 @@ function partialModel(requests: ModelRequest[]): ModelAdapter {
           for (const path of paths) calls.push({ name: 'read_file', arguments: { path } });
         } else {
           const edited = recentCalls
-            .filter((call) => call.name === 'edit_file')
+            .filter((call) => ['edit_file', 'write_file'].includes(call.name))
             .map((call) => JSON.parse(call.arguments).path);
           const next = paths.find((path) => !edited.includes(path));
           if (next) {
             const read = [...currentReads].reverse().find((read) => read.path === next);
             if (!read) throw Error('current_read_reference_missing');
-            calls.push({
-              name: 'edit_file',
-              arguments: {
-                path: next,
-                base_ref: read.baseRef,
-                old_text: `${role}=0`,
-                new_text: `${role}=1`,
-                expected_matches: 1,
-              },
-            });
+            if (role === 'A' && !fresh && next.endsWith('/Y.ini')) {
+              calls.push({
+                name: 'write_file',
+                arguments: { path: next, content: read.content.replace('A=0', 'A=1') },
+              });
+            } else
+              calls.push({
+                name: 'edit_file',
+                arguments: {
+                  path: next,
+                  old_string: `${role}=0`,
+                  new_string: `${role}=1`,
+                },
+              });
           }
         }
       }
@@ -147,12 +163,18 @@ function untrustedModel(requests: ModelRequest[]): ModelAdapter {
   return {
     async *stream(request) {
       requests.push(structuredClone(request));
-      const user =
-        [...request.messages].reverse().find((message) => message.role === 'user')?.content ?? '';
+      const userIndex = request.messages
+        .map(
+          (message) =>
+            message.role === 'user' &&
+            /^(New task:|Continue A|[AB]_ROLE_|READER_ROLE_|WRITER_ROLE_|新任务：)/.test(
+              message.content,
+            ),
+        )
+        .lastIndexOf(true);
+      const user = request.messages[userIndex]?.content ?? '';
       const all = request.messages.map((message) => message.content).join('\n');
-      const recent = request.messages.slice(
-        request.messages.map((message) => message.role).lastIndexOf('user') + 1,
-      );
+      const recent = request.messages.slice(userIndex + 1);
       const calls = recent.flatMap((message) => message.toolCalls ?? []);
       let call: { name: string; arguments: Record<string, unknown> } | undefined;
       let text =
@@ -166,7 +188,10 @@ function untrustedModel(requests: ModelRequest[]): ModelAdapter {
             type: 'tool_call',
             id: `controlled-${request.requestId}-${prefix[0]}`,
             name: 'spawn_agent',
-            arguments: JSON.stringify({ prompt: quotedAfter(user, prefix) }),
+            arguments: JSON.stringify({
+              task_name: prefix.split(' ')[0]!.toLowerCase(),
+              message: quotedAfter(user, prefix),
+            }),
           };
         yield { type: 'finish', reason: 'tool_calls', usage: { inputTokens: 1, outputTokens: 1 } };
         return;

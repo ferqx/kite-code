@@ -31,11 +31,12 @@ const call = (name: string, input: unknown): ModelEvent[] => [
 const stop = (text: string): ModelEvent[] => [{ type: 'text_delta', text }, finish];
 function feedback(request: ModelRequest) {
   const content = request.messages.filter((m) => m.role === 'tool').at(-1)!.content;
+  if (content.startsWith('Delivery [')) return { directory: content };
   if (!content.startsWith('Read ')) return JSON.parse(content);
   const match = /\nContent \((\d+) UTF-8 bytes; starts on next line\):\n/.exec(content)!;
   const body = content.slice(match.index + match[0].length);
   expect(Buffer.byteLength(body)).toBe(Number(match[1]));
-  return { content: body, baseline: JSON.parse(/^baseline=(.*)$/m.exec(content)![1]!) };
+  return { content: body, baseRef: JSON.parse(/^base_ref=(.*)$/m.exec(content)![1]!) };
 }
 
 // The Provider decisions below are controlled. Actual Runtime, SQLite, native Files,
@@ -74,6 +75,8 @@ for (const scenario of ['correctable', 'complete', 'denied', 'unknown'] as const
     const parentRequests: ModelRequest[] = [],
       childRequests: ModelRequest[] = [];
     let childId = '',
+      targetAlias = '',
+      correctionDispatch = '',
       firstCarrierId = '',
       firstRun = '';
     let getCalls = 0,
@@ -125,7 +128,6 @@ for (const scenario of ['correctable', 'complete', 'denied', 'unknown'] as const
             expect(feedback(request).body).toBe(response);
             events = call('write_file', {
               path: 'delivery.json',
-              base: null,
               content: scenario === 'complete' ? expected : wrong,
             });
             break;
@@ -155,9 +157,9 @@ for (const scenario of ['correctable', 'complete', 'denied', 'unknown'] as const
             break;
           case 5:
             expect(feedback(request).content).toBe(wrong);
+            expect(feedback(request).baseRef).toMatch(/^file\./);
             events = call('write_file', {
               path: 'delivery.json',
-              base: feedback(request).baseline,
               content: expected,
             });
             break;
@@ -180,11 +182,12 @@ for (const scenario of ['correctable', 'complete', 'denied', 'unknown'] as const
         const body = parentStep ? feedback(request) : null;
         switch (parentStep++) {
           case 0:
-            events = call('spawn_agent', { prompt: assignment });
+            events = call('spawn_agent', { task_name: 'Delivery', message: assignment });
             break;
           case 1:
-            childId = body.agent_id;
-            events = call('wait_agent_events', { wait_ms: 10000 });
+            targetAlias = body.target;
+            childId = (await store.getExecution(body.dispatch_id))!.childSessionId!;
+            events = call('wait_agent', { dispatch_ids: [body.dispatch_id] });
             break;
           case 2: {
             const first = (await store.listExecutions('root')).find(
@@ -218,8 +221,8 @@ for (const scenario of ['correctable', 'complete', 'denied', 'unknown'] as const
               expect(feedback(request).content).toBe(wrong);
               // A message to an idle child does not initiate correction.
               events = call('send_agent_message', {
-                agent_id: childId,
-                content: 'A correction is needed; wait for the explicit follow-up.',
+                target: targetAlias,
+                message: 'A correction is needed; wait for the explicit follow-up.',
               });
             }
             break;
@@ -228,26 +231,36 @@ for (const scenario of ['correctable', 'complete', 'denied', 'unknown'] as const
               (await store.listExecutions('root')).filter((e) => e.childSessionId),
             ).toHaveLength(1);
             expect(childRequests).toHaveLength(4);
-            events = call('follow_up_agent', { agent_id: childId, content: correction });
+            events = call('follow_up_agent', { target: targetAlias, message: correction });
             break;
           case 5:
-            expect(body).toMatchObject({ accepted: true, agent_id: childId, mode: 'new_turn' });
-            events = call('list_agents', { agent_ids: [childId] });
+            expect(body).toMatchObject({ accepted: true, target: targetAlias, mode: 'new_turn' });
+            correctionDispatch = body.dispatch_id;
+            events = call('list_agents', {});
             break;
-          case 6:
-            expect(body.items[0]).toMatchObject({
-              agent_id: childId,
-              current_work_source: { content: correction },
+          case 6: {
+            expect(body.directory).toContain(`Delivery [${targetAlias}]`);
+            const { items } = await store.listStableAgents({
+              expectedStoreId: storeId,
+              sessionId: 'root',
+              extensionId: 'builtin.task',
+              subjectId: 'owner',
+              agentIds: [childId],
             });
-            expect(body.items[0].state).not.toBe('idle');
-            expect(body.items[0].last_result_source.content).toBe(
-              'The requested delivery is complete.',
-            );
+            expect(items[0]!.agentId).toBe(childId);
+            expect(items[0]!.currentWorkSource.content).toBe(correction);
+            expect(items[0]!.lastResultRef?.executionId).toBe(firstCarrierId);
+            expect(JSON.parse(items[0]!.lastResultSource!.content)).toMatchObject({
+              outcome: 'succeeded',
+              details: { runId: firstRun },
+            });
+            expect(items[0]!.state).not.toBe('idle');
             // The earlier successful carrier is still an old result, not this pending correction.
             expect((await store.getExecution(firstCarrierId))?.status).toBe('succeeded');
             releaseCorrection();
-            events = call('wait_agent_events', { wait_ms: 10000 });
+            events = call('wait_agent', { dispatch_ids: [correctionDispatch] });
             break;
+          }
           case 7: {
             const carriers = (await store.listExecutions('root')).filter((e) => e.childSessionId);
             expect(carriers).toHaveLength(2);

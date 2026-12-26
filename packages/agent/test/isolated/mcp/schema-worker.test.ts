@@ -134,7 +134,9 @@ test('postwire output schema validation yields and preserves the actual invalid 
     expect(result.content).toContain('did not match the declared output schema');
     expect(result.content).toContain('Do not repeat the operation');
     expect(result.details).toMatchObject({
-      actualResult: { structuredContent: { text: `${'a'.repeat(26)}!` } },
+      content: [{ type: 'text', text: 'owned response' }],
+      structuredContent: { text: `${'a'.repeat(26)}!` },
+      remoteStopConfirmed: false,
     });
     expect(f.calls()).toBe(1);
   } finally {

@@ -15,6 +15,7 @@ export interface ConfinedPaths {
   readonly temporaryRoot?: string;
 }
 export interface PreparedMacosShellLaunch {
+  installations?: ReadonlyMap<string, string>;
   executable: string;
   argv: string[];
   cwd: string;

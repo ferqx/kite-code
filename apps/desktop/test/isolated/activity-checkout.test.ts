@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { inspectGitCheckoutObservation } from '@kite-ai/agent/shell';
 import { persistentWorktreeDirectory } from '../../../../tests/fixtures/worktree-filesystem';
 import { NativeCaller } from '../../electron/native-caller';
 import { attachAndSelectSession, client } from '../native-caller/fixture';
@@ -36,14 +37,18 @@ test('verified file receipt selects a detached checkout for Git worker, detail a
   f.add('edit', 'succeeded', 'edit', 'files.edit');
   f.messages.get('call-edit')!.toolCalls![0]!.arguments = JSON.stringify({ path });
   const original = f.executions.get('execution-edit')!;
+  const checkoutIdentity = inspectGitCheckoutObservation(source, target)?.checkoutIdentity;
+  if (!checkoutIdentity) throw Error('missing_test_checkout_identity');
   f.executions.set(original.id, {
     ...original,
     definitionVersion: '2',
+    toolCallId: 'repeated',
     toolInput: { path },
     authorization: { dispatched: true },
     result: {
       outcome: 'succeeded',
       content: 'original-edit',
+      worktreeObservation: checkoutIdentity,
       details: { fileChange: { version: 1, path } },
     },
   });

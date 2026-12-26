@@ -251,11 +251,10 @@ async function fixture(options: { mode?: 'full' | 'auto' | 'deny'; observer?: st
           })
         ).interactions[0] ?? null,
     );
-    // This ordinary Action fixture has no Model or reviewer registered. Keep
-    // the real Auto fallback challenge without introducing Model I/O.
+    // Source mutations require direct confirmation in Auto.
     if (options.mode === 'auto')
       expect(interaction.request).toMatchObject({
-        policy: { mode: 'auto', reason: 'auto_check_unavailable' },
+        policy: { mode: 'auto', reason: 'approval_required' },
       });
     return interaction;
   }

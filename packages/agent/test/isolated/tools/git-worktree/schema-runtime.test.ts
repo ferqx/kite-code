@@ -115,6 +115,29 @@ test('Runtime rejects action-invalid worktree calls before authorization or reco
     async dispose() {},
   };
   const extension = createShellExtension({ job, gitWorktree: { configuration } });
+  const published = extension.tools!.find((tool) => tool.id === 'git.worktree')!;
+  expect(published.model).toMatchObject({
+    name: 'git_worktree',
+    snakeCase: true,
+    inputSchema: {
+      additionalProperties: false,
+      required: ['action'],
+      properties: { action: { enum: ['create', 'exit'] } },
+      oneOf: [
+        { properties: { action: { const: 'create' } } },
+        { properties: { action: { const: 'exit' } }, maxProperties: 1 },
+      ],
+    },
+  });
+  for (const rule of [
+    'without deleting anything',
+    'cannot be inside operating-system temporary directories',
+    'the only tool call',
+    'Filesystem scope is requested, not granted',
+    'network is off',
+    'do not repeat creation',
+  ])
+    expect(published.description).toContain(rule);
   const runtime = createRuntime({
     store,
     modelId: 'fixed',
@@ -146,7 +169,17 @@ test('Runtime rejects action-invalid worktree calls before authorization or reco
       },
     },
     extensions: [
-      { ...extension, tools: extension.tools!.filter((tool) => tool.id === 'git.worktree') },
+      {
+        ...extension,
+        tools: extension
+          .tools!.filter((tool) => tool.id === 'git.worktree')
+          .map((tool) => ({
+            ...tool,
+            // The fixture exercises the full internal schema. The model catalogue
+            // normally exposes only create and exit.
+            model: { name: 'git_worktree' },
+          })),
+      },
     ],
   });
   try {
@@ -211,12 +244,7 @@ test('Runtime rejects action-invalid worktree calls before authorization or reco
     expect(view.executions.filter((entry) => entry.kind === 'job')).toHaveLength(1);
     expect(checkpoints[2]).toEqual({ jobs: 1, records: 1, authorizedTools: 1 });
     const declared = model.requests[1]!.tools.find((tool) => tool.id === 'git_worktree');
-    expect(declared?.description).toContain('list accepts only action');
-    expect(declared?.description).toContain('outside operating-system temporary directories');
-    expect(declared?.description).toContain('the only tool call in their model response');
-    expect(declared?.description).toContain('only when the user explicitly requests deletion');
-    expect(declared?.description).toContain('never retries an unknown mutation');
-    expect(declared?.description).toContain('filesystem requests existing scope');
+    expect(declared?.description).toContain('Create and enter a Git worktree');
     expect(declared?.inputSchema.type).toBe('object');
     expect(declared?.inputSchema.additionalProperties).toBe(false);
   } finally {

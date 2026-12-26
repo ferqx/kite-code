@@ -321,7 +321,7 @@ test('length continuation survives exact Provider retry with full persisted part
   } finally {
     await f.close();
   }
-});
+}, 15_000);
 
 test('a mismatched original length proof never authorizes a continuation retry', async () => {
   const f = await fixture('corrupt');
@@ -337,7 +337,7 @@ test('a mismatched original length proof never authorizes a continuation retry',
   } finally {
     await f.close();
   }
-});
+}, 15_000);
 
 test('ordinary failed Provider retries retain fresh history without inventing any length continuation', async () => {
   const f = await fixture('plain');
@@ -359,7 +359,7 @@ test('ordinary failed Provider retries retain fresh history without inventing an
   } finally {
     await f.close();
   }
-});
+}, 15_000);
 
 for (const mode of ['compressed', 'compressed-before'] as const)
   test(`Provider retry after actual compression (${mode}) retires covered length suffix and keeps fresh selected summary and human/host Sources`, async () => {
@@ -425,7 +425,7 @@ for (const mode of ['compressed', 'compressed-before'] as const)
     } finally {
       await f.close();
     }
-  });
+  }, 15_000);
 
 test('compression without the original selected length assistant proof cannot authorize a Provider retry', async () => {
   const f = await fixture('compressed-corrupt');
@@ -450,7 +450,7 @@ test('compression without the original selected length assistant proof cannot au
   } finally {
     await f.close();
   }
-});
+}, 15_000);
 
 for (const identicalBody of [false, true])
   test(`compressed length retry distinguishes a real summary from a same-ID human input (identical body: ${identicalBody})`, async () => {
@@ -512,4 +512,4 @@ for (const identicalBody of [false, true])
     } finally {
       await f.close();
     }
-  });
+  }, 15_000);

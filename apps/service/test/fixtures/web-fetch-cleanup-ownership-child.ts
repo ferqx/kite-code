@@ -7,6 +7,7 @@ import { createClient } from '@kite-ai/client';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { assembleProcessService } from '../../src/process-service';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from './live-permission-fixture';
 
 // Only this parent's explicit protocol retires the deliberately retained real Worker.
@@ -100,16 +101,14 @@ privateDirectory(profile.profilePath);
 writeFileSync(
   join(profile.profilePath, 'config.jsonc'),
   JSON.stringify({
-    modelId: 'local',
-    models: [
-      {
-        id: 'local',
-        provider: 'compatible',
-        model: 'local',
+    agent: { model: 'local:local', tools: { mode: 'selected', include: ['web_fetch'] } },
+    providers: {
+      local: {
+        type: 'openai-compatible',
         baseURL: `http://127.0.0.1:${provider.port}/v1`,
+        models: { local: {} },
       },
-    ],
-    tools: [{ id: 'web_fetch', definitionVersion: '1' }],
+    },
   }),
   { mode: 0o600 },
 );
@@ -140,7 +139,7 @@ try {
               workspaceTrust: true,
               revision: 'trusted-fixture-full',
               allowed: [
-                { kind: 'model', definitionId: 'local', definitionVersion: '1' },
+                { kind: 'model', definitionId: routeId('local', 'local'), definitionVersion: '1' },
                 { kind: 'tool', definitionId: 'web_fetch', definitionVersion: '1' },
               ],
             }),

@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { inflateRawSync } from 'node:zlib';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { ClientError, createClient } from '@kite-ai/client';
@@ -54,11 +55,14 @@ const provider = Bun.serve({
 writeFileSync(
   userConfiguration.path,
   JSON.stringify({
-    modelId: 'fixed',
-    tools: [],
-    models: [
-      { id: 'fixed', provider: 'compatible', model: 'fixed', baseURL: `${provider.url.href}v1` },
-    ],
+    providers: {
+      fixed: {
+        type: 'openai-compatible',
+        baseURL: `${provider.url.href}v1`,
+        models: { fixed: {} },
+      },
+    },
+    agent: { model: 'fixed:fixed' },
   }),
   { mode: 0o600 },
 );
@@ -178,31 +182,24 @@ try {
   assert.equal(model.runId, run.id);
   assert.equal(requests.length, 1);
   const shellAvailable = process.platform === 'darwin';
-  const toolNames: [string, string][] = [
-    ['ask_user', 'ask_user'],
-    ['files.edit', 'edit_file'],
-    ['files.read', 'read_file'],
-    ['files.write', 'write_file'],
-    ...(shellAvailable
-      ? ([
-          ['shell.execute', 'shell_execute'],
-          ['shell.read', 'shell_read'],
-          ['shell.stop', 'shell_stop'],
-          ['shell.wait', 'shell_wait'],
-        ] satisfies [string, string][])
-      : []),
-    ['task.events', 'wait_agent_events'],
-    ['task.follow_up', 'follow_up_agent'],
-    ['task.interrupt', 'interrupt_agent'],
-    ['task.list', 'list_agents'],
-    ['task.message', 'send_agent_message'],
-    ['task.spawn', 'spawn_agent'],
-    ['web_fetch', 'web_fetch'],
+  const wireToolNames = [
+    'ask_user',
+    'edit_file',
+    'read_file',
+    'view_images',
+    'write_file',
+    'read_mcp_result',
+    ...(shellAvailable ? ['exec_command', 'poll_command', 'terminate_session', 'load_skill'] : []),
+    'follow_up_agent',
+    'interrupt_agent',
+    'list_agents',
+    'send_agent_message',
+    'spawn_agent',
+    'web_fetch',
+    'search_tools',
+    'call_tool',
   ];
-  assert.deepEqual(
-    requests[0]!.tools?.map((tool) => tool.function.name) ?? [],
-    toolNames.map(([, wireName]) => wireName),
-  );
+  assert.deepEqual(requests[0]!.tools?.map((tool) => tool.function.name) ?? [], wireToolNames);
   assert(
     requests[0]!.messages.some(
       (message) => message.role === 'user' && message.content === original,
@@ -227,14 +224,16 @@ try {
   assert(ref && typeof ref === 'object' && !Array.isArray(ref));
   assert.equal(ref.storeId, storeId);
   assert.equal(ref.sessionId, 's');
-  assert.equal(typeof ref.id, 'string');
-  assert.equal(typeof ref.hash, 'string');
-  assert.equal(typeof ref.size, 'string');
+  const { id: refId, hash: refHash, size: refSize, subjectId } = ref;
+  assert(typeof refId === 'string');
+  assert(typeof refHash === 'string');
+  assert(typeof refSize === 'string');
+  assert(typeof subjectId === 'string');
   assert.equal(ref.mediaType, 'application/json');
   assert(ref.scope && typeof ref.scope === 'object' && !Array.isArray(ref.scope));
   assert.equal(ref.scope.kind, 'session');
   assert.equal(ref.scope.id, 's');
-  assert(BigInt(ref.size as string) > 65536n);
+  assert(BigInt(refSize) > 65536n);
   db = new Database(profile.databasePath, { readonly: true });
   const before = counts(),
     metadata = await store.getMetadata();
@@ -245,10 +244,10 @@ try {
   assert.equal(snapshot.executionId, model.id);
   assert.equal(snapshot.originCommandId, 'work');
   assert.equal(snapshot.confirmation, 'succeeded');
-  assert.notEqual(snapshot.bodyHash, ref.hash);
+  assert.notEqual(snapshot.bodyHash, refHash);
   assert.deepEqual(
     snapshot.request.tools.map((tool) => tool.id),
-    toolNames.map(([, modelName]) => modelName),
+    wireToolNames,
   );
   const complete = Buffer.from(canonical(snapshot.request));
   assert.equal(hash(complete), snapshot.bodyHash);
@@ -264,7 +263,7 @@ try {
     ),
     [
       {
-        role: 'user',
+        role: 'system',
         content: `<project-instructions role="workspace-context">\nAGENTS.md\n${source}\n</project-instructions>`,
         sourceIds: ['project:w:AGENTS.md'],
       },
@@ -283,13 +282,13 @@ try {
           's',
           {
             expectedStoreId: storeId,
-            refId: ref.id as string,
+            refId,
             scope: { kind: 'session', id: 's' },
           },
           {
             expectedReference: {
-              size: ref.size as string,
-              hash: ref.hash as string,
+              size: refSize,
+              hash: refHash,
               mediaType: 'application/json',
               storeId,
             },
@@ -302,19 +301,74 @@ try {
     );
   };
   await denyPrivateBody(client);
-  const modelBlob = join(
-    profile.profilePath,
-    'blobs',
-    (ref.hash as string).slice(0, 2),
-    ref.hash as string,
-  );
-  const media = { content: Uint8Array.from(readFileSync(modelBlob)) };
-  assert.equal(hash(media.content), ref.hash);
-  assert.equal(String(media.content.length), ref.size);
+  // Verify the owned archive independently of the public Inspector projection.
+  const parts = await store.getModelBodyParts({
+    expectedStoreId: storeId,
+    sessionId: 's',
+    subjectId,
+    scope: { kind: 'session', id: 's' },
+    refId,
+    hash: refHash,
+  });
+  const readBlob = (digest: string) => {
+    const content = readFileSync(join(profile.profilePath, 'blobs', digest.slice(0, 2), digest));
+    assert.equal(hash(content), digest);
+    return content;
+  };
+  const readMedia = () => {
+    if (!parts.length) return Uint8Array.from(readBlob(refHash));
+    const content = parts.map((part) => {
+      const bytes = readBlob(part.hash);
+      assert.equal(bytes.length, part.size);
+      if (part.rawSize !== undefined) {
+        const raw = inflateRawSync(bytes, { maxOutputLength: part.rawSize });
+        assert.equal(raw.length, part.rawSize);
+        return raw;
+      }
+      return part.base64 ? Buffer.from(bytes.toString('base64'), 'ascii') : bytes;
+    });
+    return Uint8Array.from(Buffer.concat(content));
+  };
+  const media = { content: readMedia() };
+  assert.equal(hash(media.content), refHash);
+  assert.equal(String(media.content.length), refSize);
   const originalRequest = JSON.parse(new TextDecoder().decode(media.content));
   assert.deepEqual(
     originalRequest.tools.map((tool: { id: string }) => tool.id),
-    toolNames.map(([originalId]) => originalId),
+    [
+      'ask_user',
+      'files.edit',
+      'files.read',
+      'files.view_images',
+      'files.write',
+      ...(shellAvailable ? ['git.worktree'] : []),
+      'mcp.connect',
+      'mcp.prompts.get',
+      'mcp.prompts.list',
+      'mcp.resources.list',
+      'mcp.resources.read',
+      'mcp.result.read',
+      'mcp.sources.list',
+      'mcp.tools.search',
+      ...(shellAvailable
+        ? [
+            'shell.execute',
+            'shell.launch',
+            'shell.read',
+            'shell.stop',
+            'shell.wait',
+            'skills.load',
+            'skills.search',
+          ]
+        : []),
+      'task.events',
+      'task.follow_up',
+      'task.interrupt',
+      'task.list',
+      'task.message',
+      'task.spawn',
+      'web_fetch',
+    ],
   );
   assert.deepEqual(originalRequest.messages, snapshot.request.messages);
   assert.equal(originalRequest.requestId, snapshot.request.requestId);
@@ -335,14 +389,7 @@ try {
   service = undefined;
   // Complete close is the real drain boundary; every original blob remains intact before cold reopen.
   assert.deepEqual(counts(), before);
-  assert.equal(
-    hash(
-      readFileSync(
-        join(profile.profilePath, 'blobs', (ref.hash as string).slice(0, 2), ref.hash as string),
-      ),
-    ),
-    ref.hash,
-  );
+  assert.equal(hash(readMedia()), refHash);
   writeFileSync(join(workspace, 'AGENTS.md'), 'CURRENT_SOURCE_MUST_NOT_REPLACE_ORIGINAL');
   service = await launch('cold');
   const cold = await service.client.getModelInput('s', model.id);
@@ -351,7 +398,7 @@ try {
   assert.equal(cold.bodyHash, snapshot.bodyHash);
   assert.deepEqual(await service.client.getCommand('work'), command);
   await denyPrivateBody(service.client);
-  const coldMedia = { content: Uint8Array.from(readFileSync(modelBlob)) };
+  const coldMedia = { content: readMedia() };
   assert.deepEqual(coldMedia.content, media.content);
   assert.deepEqual(counts(), before);
   assert.deepEqual(await store.getMetadata(), metadata);
@@ -380,7 +427,7 @@ try {
       workspaceId: storedSession.workspaceId,
       runId: snapshot.runId,
       executionId: snapshot.executionId,
-      refId: ref.id,
+      refId,
       originalCommand: command.status,
       completeClose: true,
       coldNoNewRecords: true,

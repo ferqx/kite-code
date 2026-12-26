@@ -311,7 +311,9 @@ export async function fixture(
             (item) => item.id,
           );
           pendingSend = (async () => {
-            const revision = await attachments.flush(scope);
+            const revision = attachments.error(scope)
+              ? attachments.revisionForSend(scope)
+              : await attachments.flush(scope);
             sends.push({ scope, revision, ids, text: texts[scope] ?? '' });
           })();
         }}

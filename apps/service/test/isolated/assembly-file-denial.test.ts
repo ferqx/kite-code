@@ -86,18 +86,20 @@ test('an outside Files target reaches the ordinary denial result and the origina
       outcome: 'failed',
       details: { code: 'file_path_invalid' },
     });
-    expect(JSON.stringify(requests[1])).toContain('file_path_invalid');
+    expect(JSON.stringify(requests[1])).toContain('The path is invalid for this file tool.');
     expect(JSON.stringify(requests)).toContain('Workspace instruction marker');
     expect(JSON.stringify(requests)).not.toContain('Outside instruction must never be read');
     expect(JSON.stringify(requests)).not.toContain('Outside bytes must never be read');
-    await expect(
-      assembly.sources.capture({
-        workspaceId: 'workspace',
-        sessionId: 'session',
-        definitionId: 'files.read',
-        input: { path: '../outside/secret.txt' },
-      }),
-    ).resolves.toHaveLength(2);
+    const workspaceSources = await assembly.sources.capture({
+      workspaceId: 'workspace',
+      sessionId: 'session',
+      definitionId: 'files.read',
+      input: { path: '../outside/secret.txt' },
+    });
+    expect(JSON.stringify(workspaceSources)).toContain('Workspace instruction marker');
+    expect(JSON.stringify(workspaceSources)).not.toContain(
+      'Outside instruction must never be read',
+    );
     if (process.platform === 'win32') {
       await expect(
         assembly.sources.capture({
@@ -108,13 +110,14 @@ test('an outside Files target reaches the ordinary denial result and the origina
             path: workspace.toUpperCase().startsWith('Z:') ? 'Y:/outside.txt' : 'Z:/outside.txt',
           },
         }),
-      ).resolves.toHaveLength(2);
+      ).resolves.toEqual(workspaceSources);
     }
     writeFileSync(join(workspace, 'AGENTS.md'), '\0invalid instructions');
+    // A fresh session must read the current root, while the original uses its frozen source.
     await expect(
       assembly.sources.capture({
         workspaceId: 'workspace',
-        sessionId: 'session',
+        sessionId: 'fresh-session',
         definitionId: 'files.read',
         input: { path: join(outside, 'secret.txt') },
       }),

@@ -268,6 +268,7 @@ nativeTest(
       hostBoundary: true,
       persistentPermissions: true,
       review: pending.review,
+      historicalScope: true,
       command: 'node task.cjs',
     });
     const outside = temporaryDirectory('kite-text-broker-');

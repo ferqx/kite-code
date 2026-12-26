@@ -161,17 +161,21 @@ try {
   await page.getByText(/^工作区：w；信任状态：trusted；版本：/).waitFor();
   // Observe actual HTTP submissions without changing their responses or authority.
   await app.evaluate(() => {
-    const target = globalThis as typeof globalThis & { questionnairePosts: number };
+    const target = globalThis as typeof globalThis & {
+      questionnairePosts: number;
+      answerIds: Record<string, string>;
+    };
     target.questionnairePosts = 0;
+    target.answerIds = {};
     const original = target.fetch;
     target.fetch = Object.assign(
       (...args: Parameters<typeof original>) => {
         const [input, init] = args;
-        if (
-          init?.method === 'POST' &&
-          /\/interactions\/[^/]+\/answer$/.test(new URL(String(input)).pathname)
-        )
+        const match = /\/interactions\/([^/]+)\/answer$/.exec(new URL(String(input)).pathname);
+        if (init?.method === 'POST' && match) {
           target.questionnairePosts++;
+          target.answerIds[decodeURIComponent(match[1]!)] = JSON.parse(String(init.body)).commandId;
+        }
         return original(...args);
       },
       { preconnect: original.preconnect },
@@ -245,7 +249,7 @@ try {
       await page.waitForTimeout(20);
     }
     assert.equal((await fetch(`${control}/continue?request=${modelRequest}`)).status, 200);
-    await page.getByRole('form', { name: 'Questionnaire' }).waitFor();
+    await page.getByRole('form', { name: '问题表单' }).waitFor();
     const card = (await state()).selection!.interactions.find(
       (value) => value.kind === 'question' && value.state === 'pending',
     )!;
@@ -313,8 +317,8 @@ try {
   const text = '  q3-o1🙂é\n保持 空格  ';
   await custom.fill(text);
   await select('Question B');
-  await page.getByRole('form', { name: 'Questionnaire' }).waitFor({ state: 'detached' });
-  assert.equal(await page.getByRole('form', { name: 'Questionnaire' }).count(), 0);
+  await page.getByRole('form', { name: '问题表单' }).waitFor({ state: 'detached' });
+  assert.equal(await page.getByRole('form', { name: '问题表单' }).count(), 0);
   await select('Question A');
   assert.equal(
     await page.getByRole('textbox', { name: '自定义输入', exact: true }).inputValue(),
@@ -331,7 +335,7 @@ try {
   await questionProgress.getByText('3/3', { exact: true }).waitFor();
   assert.equal(await posts(), 0);
   await page.getByRole('button', { name: '提交回答', exact: true }).click();
-  await page.getByRole('form', { name: 'Questionnaire' }).waitFor({ state: 'detached' });
+  await page.getByRole('form', { name: '问题表单' }).waitFor({ state: 'detached' });
   await page.getByText('轮次：completed', { exact: true }).waitFor();
   await completed(first.runId!);
   assert.equal(
@@ -353,7 +357,7 @@ try {
   );
   assert.notEqual(second.runId, first.runId);
   await page.getByRole('button', { name: '跳过', exact: true }).click();
-  await page.getByRole('form', { name: 'Questionnaire' }).waitFor({ state: 'detached' });
+  await page.getByRole('form', { name: '问题表单' }).waitFor({ state: 'detached' });
   await completed(second.runId!);
   await page.getByRole('textbox', { name: '当前会话私有草稿' }).waitFor();
   assert.equal(
@@ -362,17 +366,17 @@ try {
   );
   assert.equal(await posts(), 2);
   assert.equal(await (await fetch(`${control}/count`)).text(), '4');
-  const current = await state();
+  const answerIds = await app.evaluate(
+    () => (globalThis as typeof globalThis & { answerIds: Record<string, string> }).answerIds,
+  );
   const cards = [first, second].map((card) => {
-    const receipt = current.interactionSubmissions.find(
-      (value) => value.interaction.id === card.id,
-    )!;
-    assert.equal(receipt.phase, 'accepted');
+    const commandId = answerIds[card.id];
+    assert.ok(commandId);
     return {
       id: card.id,
       runId: card.runId,
       executionId: card.executionId,
-      commandId: receipt.intent.commandId,
+      commandId,
     };
   });
   await select('Question B');

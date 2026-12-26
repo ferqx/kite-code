@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test';
 import { appendFileSync, existsSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { browserToolIds } from '@kite-ai/agent/browser';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { connectSharedService } from '../../../apps/cli/host/shared-service';
 import { buildNativeCandidate } from '../../../apps/desktop/scripts/build-native';
@@ -161,16 +160,14 @@ test.skipIf(process.platform !== 'darwin')(
       writeFileSync(
         userConfiguration.path,
         JSON.stringify({
-          modelId: 'fixed',
-          tools: [],
-          models: [
-            {
-              id: 'fixed',
-              provider: 'compatible',
-              model: 'fixed',
+          providers: {
+            fixed: {
+              type: 'openai-compatible',
               baseURL: `${provider.url.href}v1`,
+              models: { fixed: {} },
             },
-          ],
+          },
+          agent: { model: 'fixed:fixed' },
         }),
         { mode: 0o600 },
       );
@@ -250,10 +247,11 @@ test.skipIf(process.platform !== 'darwin')(
         'ask_user',
         'read_file',
         'view_images',
-        'reinspect_images',
+        'read_mcp_result',
+        'search_tools',
+        'call_tool',
         'write_file',
         'edit_file',
-        'git_worktree',
         'exec_command',
         'poll_command',
         'terminate_session',
@@ -264,7 +262,6 @@ test.skipIf(process.platform !== 'darwin')(
         'send_agent_message',
         'spawn_agent',
         'web_fetch',
-        ...(browserViews.length ? [] : browserToolIds.map((id) => id.replace('.', '_'))),
       ];
       const names = requests[0]!.tools.map((tool) => tool.function.name);
       expect([...names].sort()).toEqual([...expectedNames].sort());

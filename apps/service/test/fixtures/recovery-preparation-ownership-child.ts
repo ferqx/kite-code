@@ -355,7 +355,7 @@ if (mode === 'seed-run') {
         mode === 'report'
           ? new Proxy(warmStore, {
               get(target, key) {
-                if (key === 'applyJobReport')
+                if (key === 'applyJobReport' || key === 'receiveAgentMessages')
                   return async () => {
                     throw new AgentError('report_recovery_required');
                   };
@@ -372,7 +372,9 @@ if (mode === 'seed-run') {
             id: 'original-launch',
             name: mode === 'report' ? 'spawn_agent' : 'ledger.launch',
             arguments:
-              mode === 'report' ? JSON.stringify({ prompt: '原实际子结果 中🙂\r\n' }) : '{}',
+              mode === 'report'
+                ? JSON.stringify({ task_name: 'Original child', message: '原实际子结果 中🙂\r\n' })
+                : '{}',
           },
           { ...finish, reason: 'tool_calls' },
         ],

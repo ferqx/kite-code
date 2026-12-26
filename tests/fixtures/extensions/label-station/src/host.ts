@@ -81,6 +81,7 @@ const dom = new JSDOM('<div id="app"></div>', { url: 'http://owned-ui.invalid' }
 Object.assign(globalThis, {
   window: dom.window,
   document: dom.window.document,
+  DOMParser: dom.window.DOMParser,
   HTMLElement: dom.window.HTMLElement,
 });
 const { PublicViewCard } = await import('@kite-ai/ui');

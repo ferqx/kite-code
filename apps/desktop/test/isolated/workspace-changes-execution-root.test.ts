@@ -639,7 +639,7 @@ test('a root change replayed after disconnect still resets the previous displaye
   const f = await fixture();
   await f.list();
   f.owner.release();
-  f.select(f.target, '1');
+  f.select(f.target, '1', false);
   await expect(f.list('reconnected')).rejects.toThrow('workspace_changes_stale');
   expect(f.events.at(-1)).toMatchObject({ reset: true, readId: 'reconnected' });
   const page = await f.list('after-reset');

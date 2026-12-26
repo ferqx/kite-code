@@ -84,7 +84,7 @@ test('one display-only terminal batch survives repeated and cold reads with no i
       expect(receipts[0]?.textContent).toContain('First result <b>raw text</b>');
       expect(receipts[0]?.querySelector('b')).toBeNull();
       expect(receipts[0]?.textContent).toContain('结果节选');
-      expect(receipts[0]?.textContent).toContain('已完成 1 · 失败 2 · 已取消 1');
+      expect(receipts[0]?.textContent).toContain('已完成 1 · 失败 1 · 已取消 1 · 结果未知 1');
       expect(receipts[0]?.textContent).toContain('子 Agent 执行超时');
       expect(receipts[0]?.textContent).toContain('未记录失败原因');
       expect(receipts[0]?.textContent).not.toContain('child_deadline_exceeded');
@@ -100,7 +100,7 @@ test('one display-only terminal batch survives repeated and cold reads with no i
         ),
       ).toEqual([
         ['查看子 Agent 详情：Alpha', '已完成'],
-        ['查看子 Agent 详情：Beta', '失败'],
+        ['查看子 Agent 详情：Beta', '结果未知'],
         ['查看子 Agent 详情：Gamma', '已取消'],
         ['查看子 Agent 详情：Delta', '失败'],
       ]);
@@ -263,7 +263,7 @@ test('child detail reports inability to confirm only for its verified terminal t
     await render(child, 'other-execution');
     expect(status()).toBeUndefined();
     await render(child);
-    expect(status()).toBe('失败');
+    expect(status()).toBe('结果未知');
     expect(item.execution.status).toBe('outcome_unknown');
     await render({
       ...child,

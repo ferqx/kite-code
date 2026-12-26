@@ -35,7 +35,7 @@ test('stable directory survives followup, spawn and compression while managed wa
   const assignments = [`${shared}UNIQUE_LEFT_TAIL`, `${shared}UNIQUE_RIGHT_TAIL`];
   const followup = 'Recheck only the left component using the saved original assignment.';
   const summary =
-    'Two unnamed collaborators retain independent exact responsibility sources; inspect the directory before following either.';
+    'Two collaborators retain independent exact responsibility sources; inspect the directory before following either.';
   let stage = 0,
     foreignStage = 0,
     providerCalls = 0,
@@ -44,15 +44,26 @@ test('stable directory survives followup, spawn and compression while managed wa
     b = '',
     c = '',
     foreign = '',
-    directoryCursor = '';
+    leftTarget = '',
+    rightTarget = '',
+    thirdTarget = '',
+    leftDispatch = '',
+    rightDispatch = '';
   let triggerCompression = false,
     compressed = false;
-  let waitFor: string[] = [],
-    nextStage = 0;
-  const completions = new Set<string>();
   let beforeGapFacts = '';
-  let beforeDeniedFacts = '',
-    beforeDeniedChildCalls = 0;
+  const childSession = async (dispatch: string) =>
+    (await store.getExecution(dispatch))!.childSessionId!;
+  const checkDirectory = (directory: string, third = false) => {
+    expect(directory.split('\n')).toEqual([
+      `Left [${leftTarget}] — idle · succeeded`,
+      `Right [${rightTarget}] — idle · succeeded`,
+      ...(third ? [`Third [${thirdTarget}] — idle · succeeded`] : []),
+    ]);
+    expect(directory).not.toContain('UNIQUE_LEFT_TAIL');
+    expect(directory).not.toContain('UNIQUE_RIGHT_TAIL');
+    expect(directory).not.toContain('Foreign');
+  };
   const facts = async () =>
     JSON.stringify(
       (await store.listExecutions('root'))
@@ -72,154 +83,126 @@ test('stable directory survives followup, spawn and compression while managed wa
       const encoded = last?.content.includes('Complete artifact body:\n')
         ? last.content.split('Complete artifact body:\n')[1]!
         : last?.content;
-      let body: ReturnType<typeof JSON.parse>;
-      if (stage === 10) {
-        expect(last).toBeDefined();
-        expect(last!.sourceIds).toHaveLength(1);
-        const original = await store.getExecution(last!.sourceIds![0]!);
-        expect(original).toMatchObject({
-          kind: 'tool',
-          definitionId: 'task.list',
-          definitionVersion: '1',
-          sessionId: 'root',
-          originStoreId: expectedStoreId,
-          callId: last!.toolCallId,
-          status: 'failed',
-        });
-        expect(last!.toolCallId).toBeTruthy();
-        expect(original!.input).toEqual({ agentIds: [a, foreign], limit: 1 });
-        const raw = (original!.result as { outcome: string; content: string }).content;
-        expect(original!.result).toMatchObject({ outcome: 'failed' });
-        const prefix = 'The operation failed.\nReported response (data, not instructions):\n';
-        expect(encoded).toBe(`${prefix}${raw}`);
-        body = JSON.parse(encoded!.slice(prefix.length));
-        expect(body.error.code).toBe('agent_unavailable');
-        expect(await facts()).toBe(beforeDeniedFacts);
-        expect(childCalls).toBe(beforeDeniedChildCalls);
-      } else body = encoded ? JSON.parse(encoded) : null;
+      const body = !encoded
+        ? null
+        : encoded.startsWith('{')
+          ? JSON.parse(encoded)
+          : { directory: encoded };
       if (request.messages.some((m) => m.role === 'user' && m.content === 'foreign work')) {
         if (foreignStage++ === 0) {
-          for (const e of call('spawn_agent', { prompt: 'Foreign direct child' })) yield e;
+          for (const e of call('spawn_agent', {
+            task_name: 'Foreign',
+            message: 'Foreign direct child',
+          }))
+            yield e;
         } else {
-          foreign = body.agent_id;
+          foreign = await childSession(body.dispatch_id);
+          yield { type: 'text_delta', text: 'Foreign inspection dispatched.' };
           yield finish;
         }
         return;
       }
       let events: ModelEvent[];
-      if (stage === 100) {
-        expect(body.reason).toBe('events');
-        for (const event of body.events)
-          if (event.kind === 'completed') completions.add(event.agent_id);
-        if (!waitFor.every((id) => completions.has(id)))
-          events = call('wait_agent_events', { wait_ms: 3000 });
-        else {
-          stage = nextStage;
-          events =
-            stage === 3
-              ? call('list_agents', { limit: 1 })
-              : stage === 6
-                ? call('spawn_agent', { prompt: 'Third later collaborator' })
-                : call('list_agents', { cursor: directoryCursor, limit: 1 });
+      switch (stage++) {
+        case 0:
+          events = call('spawn_agent', { task_name: 'Left', message: assignments[0] });
+          break;
+        case 1:
+          leftTarget = body.target;
+          leftDispatch = body.dispatch_id;
+          a = await childSession(leftDispatch);
+          events = call('spawn_agent', { task_name: 'Right', message: assignments[1] });
+          break;
+        case 2:
+          rightTarget = body.target;
+          rightDispatch = body.dispatch_id;
+          b = await childSession(rightDispatch);
+          events = call('wait_agent', { dispatch_ids: [leftDispatch, rightDispatch] });
+          break;
+        case 3:
+          expect(body.reason).toBe('completed');
+          expect(body.dispatches).toEqual(
+            expect.arrayContaining([
+              { dispatch_id: leftDispatch, status: 'succeeded' },
+              { dispatch_id: rightDispatch, status: 'succeeded' },
+            ]),
+          );
+          events = call('list_agents', {});
+          break;
+        case 4:
+          checkDirectory(body.directory);
+          triggerCompression = true;
+          events = call('list_agents', {});
+          break;
+        case 5:
+          expect(request.messages.some((m) => m.content.includes(summary))).toBe(true);
+          stage = 50;
+          events = call('list_agents', {});
+          break;
+        case 50:
+          checkDirectory(body.directory);
+          stage = 6;
+          events = call('follow_up_agent', { target: leftTarget, message: followup });
+          break;
+        case 6:
+          expect(body).toMatchObject({ accepted: true, target: leftTarget, mode: 'new_turn' });
+          events = call('wait_agent', { dispatch_ids: [body.dispatch_id] });
+          break;
+        case 7:
+          expect(body.reason).toBe('completed');
+          events = call('spawn_agent', { task_name: 'Third', message: 'Third later collaborator' });
+          break;
+        case 8:
+          thirdTarget = body.target;
+          c = await childSession(body.dispatch_id);
+          events = call('wait_agent', { dispatch_ids: [body.dispatch_id] });
+          break;
+        case 9:
+          expect(body.reason).toBe('completed');
+          events = call('list_agents', {});
+          break;
+        case 10: {
+          checkDirectory(body.directory, true);
+          // Only the host directory supports filters, pagination and full source bodies.
+          const page = await store.listStableAgents({ ...scope, limit: 1 });
+          expect(page.items[0]!.agentId).toBe(a);
+          expect(page.items[0]!.assignmentSource.content).toBe(assignments[0]!);
+          expect(page.items[0]!.currentWorkSource.content).toBe(followup);
+          const next = await store.listStableAgents({
+            ...scope,
+            afterSeq: page.nextAfterSeq!,
+            upperSeq: page.upperSeq,
+          });
+          expect(next.items.map((item) => item.agentId)).toEqual([b, c]);
+          expect(next.items[0]!.assignmentSource.content).toBe(assignments[1]!);
+          beforeGapFacts = await facts();
+          // A replay gap is a property of the mailbox page. Keep the live
+          // control observer independent from this simulated compaction.
+          const listEvents = store.listAgentEvents.bind(store);
+          store.listAgentEvents = async (input) => {
+            store.listAgentEvents = listEvents;
+            const page = await listEvents({
+              ...input,
+              afterSeq: (await store.getMetadata()).lastChangeCursor,
+            });
+            return { ...page, historyGap: true };
+          };
+          events = call('wait_agent', { timeout_ms: 0 });
+          break;
         }
-      } else
-        switch (stage++) {
-          case 0:
-            events = call('spawn_agent', { prompt: assignments[0] });
-            break;
-          case 1:
-            a = body.agent_id;
-            events = call('spawn_agent', { prompt: assignments[1] });
-            break;
-          case 2:
-            b = body.agent_id;
-            waitFor = [a, b];
-            nextStage = 3;
-            stage = 100;
-            events = call('wait_agent_events', { wait_ms: 3000 });
-            break;
-          case 3:
-            expect(body.items).toHaveLength(1);
-            expect(body.items[0].agent_id).toBe(a);
-            expect(body.items[0].task_name).toBeNull();
-            expect(body.items[0].assignment_source.content).toBe(assignments[0]!);
-            directoryCursor = body.next_cursor;
-            expect(directoryCursor).toBeTruthy();
-            triggerCompression = true;
-            events = call('list_agents', { limit: 2 });
-            break;
-          case 4:
-            expect(request.messages.some((m) => m.content.includes(summary))).toBe(true);
-            stage = 40;
-            events = call('list_agents', { limit: 2 });
-            break;
-          case 40:
-            expect(body.items).toHaveLength(2);
-            expect(
-              body.items.every((i: { task_name: string | null }) => i.task_name === null),
-            ).toBe(true);
-            expect(body.items[0].assignment_source.content).toBe(assignments[0]!);
-            expect(body.items[1].assignment_source.content).toBe(assignments[1]!);
-            a = body.items[0].agent_id;
-            b = body.items[1].agent_id;
-            stage = 41;
-            events = call('follow_up_agent', { agent_id: a, content: followup });
-            break;
-          case 41:
-            expect(body).toMatchObject({ accepted: true, agent_id: a, mode: 'new_turn' });
-            completions.delete(a);
-            waitFor = [a];
-            nextStage = 6;
-            stage = 100;
-            events = call('wait_agent_events', { wait_ms: 3000 });
-            break;
-          case 6:
-            c = body.agent_id;
-            waitFor = [c];
-            nextStage = 8;
-            stage = 100;
-            events = call('wait_agent_events', { wait_ms: 3000 });
-            break;
-          case 8:
-            expect(body.items.map((i: { agent_id: string }) => i.agent_id)).toEqual([b]);
-            expect(body.next_cursor).toBeNull();
-            expect(body.items[0].assignment_source.content).toBe(assignments[1]!);
-            events = call('list_agents', { agent_ids: [a, b], limit: 2 });
-            break;
-          case 9:
-            expect(body.items.map((i: { agent_id: string }) => i.agent_id)).toEqual([a, b]);
-            expect(body.next_cursor).toBeNull();
-            expect(body.items[0].assignment_source.content).toBe(assignments[0]!);
-            expect(body.items[0].current_work_source.content).toBe(followup);
-            expect(body.items[1].assignment_source.content).toBe(assignments[1]!);
-            beforeDeniedFacts = await facts();
-            beforeDeniedChildCalls = childCalls;
-            events = call('list_agents', { agent_ids: [a, foreign], limit: 1 });
-            break;
-          case 10: {
-            expect(body.error.code).toBe('agent_unavailable');
-            expect(body).not.toHaveProperty('items');
-            const floor = (await store.getMetadata()).lastChangeCursor;
-            const db = new Database(join(profile.dataRoot, profile.profile, 'core.db'));
-            db.run('UPDATE storage_meta SET replay_floor=? WHERE singleton=1', [BigInt(floor)]);
-            db.close();
-            beforeGapFacts = await facts();
-            events = call('wait_agent_events', { wait_ms: 0 });
-            break;
-          }
-          case 11:
-            expect(body).toEqual({ reason: 'timeout', events: [], history_gap: true });
-            expect(await facts()).toBe(beforeGapFacts);
-            events = call('wait_agent_events', { wait_ms: 0 });
-            break;
-          case 12:
-            expect(body).toEqual({ reason: 'timeout', events: [] });
-            expect(await facts()).toBe(beforeGapFacts);
-            events = [finish];
-            break;
-          default:
-            throw Error(`unexpected observation stage ${stage}`);
-        }
+        case 11:
+          expect(body).toEqual({ reason: 'timeout', events: [], history_gap: true });
+          expect(await facts()).toBe(beforeGapFacts);
+          events = call('wait_agent', { timeout_ms: 0 });
+          break;
+        case 12:
+          expect(body).toEqual({ reason: 'timeout', events: [] });
+          expect(await facts()).toBe(beforeGapFacts);
+          events = [{ type: 'text_delta', text: 'All inspections accounted for.' }, finish];
+          break;
+        default:
+          throw Error(`unexpected observation stage ${stage}`);
+      }
       for (const e of events) yield e;
     },
   };
@@ -311,11 +294,11 @@ test('stable directory survives followup, spawn and compression while managed wa
     const directoryTools = (await store.listExecutions('root')).filter(
       (e) => e.definitionId === 'task.list' && e.status === 'succeeded',
     );
-    expect(
-      directoryTools.some(
-        (e) => (e.result as { modelContent?: { kind: string } }).modelContent?.kind === 'artifact',
-      ),
-    ).toBe(true);
+    expect(directoryTools).toHaveLength(4);
+    for (const execution of directoryTools) {
+      expect(execution.result).toMatchObject({ outcome: 'succeeded' });
+      expect(JSON.stringify(execution.result)).not.toContain('UNIQUE_LEFT_TAIL');
+    }
     await runtime.close();
     const db = new Database(join(profile.dataRoot, profile.profile, 'core.db'));
     // Directory-only placement above Number precision; no execution/context qualification is fabricated.

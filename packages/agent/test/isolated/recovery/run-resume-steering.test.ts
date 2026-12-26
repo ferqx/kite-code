@@ -308,7 +308,7 @@ for (const source of ['valid', 'damaged', 'both-missing', 'parent-cancelled'] as
         return;
       }
       await runtime.resumeRun(input);
-      await runtime.waitForCommand('work', { timeoutMs: 5000 });
+      await runtime.waitForCommand('work', { timeoutMs: 10_000 });
       const deadline = Date.now() + 5000;
       while ((await store.getRun(ready.childRunId))?.isActive) {
         if (Date.now() > deadline) throw Error('child_resume_timeout');

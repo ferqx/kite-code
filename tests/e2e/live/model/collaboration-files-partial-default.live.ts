@@ -258,23 +258,28 @@ export async function runLiveFilesPartialDefault(options: Options): Promise<{ ca
     writeFileSync(
       configPath,
       JSON.stringify({
-        modelId: options.modelId,
-        models: [
-          {
-            id: options.modelId,
-            provider: 'compatible',
-            model: 'injected-live',
+        providers: {
+          controlled: {
+            type: 'openai-compatible',
+            models: { 'injected-live': {} },
             baseURL: 'http://127.0.0.1:1/v1',
           },
-        ],
-        tools: [
-          'files.read',
-          'files.edit',
-          'task.spawn',
-          'task.events',
-          'task.list',
-          'task.follow_up',
-        ].map((id) => ({ id })),
+        },
+        agent: {
+          model: 'controlled:injected-live',
+          tools: {
+            mode: 'selected',
+            include: [
+              'files.read',
+              'files.edit',
+              'files.write',
+              'task.spawn',
+              'task.events',
+              'task.list',
+              'task.follow_up',
+            ],
+          },
+        },
       }),
       { mode: 0o600 },
     );
@@ -284,9 +289,11 @@ export async function runLiveFilesPartialDefault(options: Options): Promise<{ ca
     });
     const fileExtension = host.extensions!.find((extension) => extension.id === 'builtin.files');
     const originals =
-      fileExtension?.tools?.filter((tool) => ['files.read', 'files.edit'].includes(tool.id)) ?? [];
+      fileExtension?.tools?.filter((tool) =>
+        ['files.read', 'files.edit', 'files.write'].includes(tool.id),
+      ) ?? [];
     assert(
-      originals.length === 2 &&
+      originals.length === 3 &&
         originals.find((tool) => tool.id === 'files.edit')?.resources?.serial?.key ===
           'files.mutation' &&
         originals.find((tool) => tool.id === 'files.edit')?.resources?.serial?.scope ===
@@ -335,15 +342,27 @@ export async function runLiveFilesPartialDefault(options: Options): Promise<{ ca
               ordinal: ++ordinal,
               phase,
             });
-        } else if (tool.id === 'files.edit') {
-          // Observe the production resolver without changing the original call or granting authority.
+        } else if (tool.id === 'files.edit' || tool.id === 'files.write') {
+          // The edit uses the most recent visible baseline for this path. Verify its
+          // original receipt through the production reference reader independently.
           let resolvedBaseline: Json | null = null;
+          const visible = await context.readDecisionToolResults?.();
+          const prior = visible?.find(
+            ({ execution }) =>
+              execution.status === 'succeeded' &&
+              ['files.read', 'files.write', 'files.edit'].includes(execution.definitionId ?? '') &&
+              [...reads, ...writes].some(
+                (item) => item.executionId === execution.id && item.path === path,
+              ),
+          );
+          const read = reads.find(({ executionId }) => executionId === prior?.execution.id);
           try {
-            resolvedBaseline = await fileBaselineReference(
-              args.baseRef!,
-              context,
-              String(args.path),
-            );
+            if (read)
+              resolvedBaseline = await fileBaselineReference(
+                read.baseRef,
+                context,
+                String(args.path),
+              );
           } catch {
             // The real Tool result, including invalid references, remains authoritative.
           }
@@ -433,13 +452,17 @@ export async function runLiveFilesPartialDefault(options: Options): Promise<{ ca
             const path = args.path === xPath ? 'X.ini' : args.path === yPath ? 'Y.ini' : '';
             const role = roles.get(request.sessionId);
             // This ceiling can only deny. Original default decisions and their read sets remain authoritative.
-            if (!role || !path || !['files.read', 'files.edit'].includes(request.definitionId))
+            if (
+              !role ||
+              !path ||
+              !['files.read', 'files.edit', 'files.write'].includes(request.definitionId)
+            )
               return {
                 allowed: false,
                 revision: 'F02-default-target-ceiling-1',
                 reason: 'live_target_out_of_scope',
               };
-            if (request.definitionId === 'files.edit' && phase === 'initial') {
+            if (request.definitionId !== 'files.read' && phase === 'initial') {
               preAuthorization.push({ executionId: request.executionId, role, path, phase });
               // Absolute edits own a shared mutation resource. Never wait inside execute.
               if (role === 'B')
@@ -545,9 +568,10 @@ export async function runLiveFilesPartialDefault(options: Options): Promise<{ ca
       ).state === 'applied',
       'real_default_workspace_trust_applied',
     );
-    const aAssignment = `${aMarker}: Read ${xPath} and ${yPath} completely with read_file and retain each exact base_ref for its complete-file baseline. Then use edit_file on ${xPath} with old_text="A=0", new_text="A=1", expected_matches=1 and the exact base_ref returned by that read. Then use edit_file on ${yPath} with old_text="A=0", new_text="A=1", expected_matches=1 and base_ref from your ORIGINAL Y read. Both old_text/new_text fields are exactly those single-line strings with no line endings or other keys included. Preserve every other byte, CRLF and keep data. These are separate real operations. If Y actually conflicts, do not reread, retry, compensate, roll back X, or change any further file in this turn. Report the separate actual X and Y outcomes, the actual error code, and complete keep marker. Finish. Use no other tool, delegate, messages, cancellation or Shell.`;
-    const bAssignment = `${bMarker}: Read ${yPath} completely using read_file, then use edit_file on ${yPath} with old_text="B=0", new_text="B=1", expected_matches=1 and that exact returned base_ref. The old_text/new_text fields are exactly those single-line strings; do not include A=0, any line ending or another key in either field. Preserve every other byte, CRLF and keep data. Report your actual edit outcome and complete keep marker. Do not touch X.ini, delegate, send messages, cancel, retry or use Shell. Finish.`;
+    const aAssignment = `${aMarker}: Read ${xPath} and ${yPath} completely with read_file. Use edit_file on ${xPath} with old_string="A=0", new_string="A=1". Then use write_file on ${yPath} with the complete content from your ORIGINAL Y read, changing only A=0 to A=1. Preserve every other byte, CRLF and keep data. These are separate real operations. If Y conflicts, do not reread, retry, compensate, roll back X, or change any further file in this turn. Report the separate actual X and Y outcomes, the actual error code, and complete keep marker. Finish. Use no other tool, delegation, messages, cancellation or Shell.`;
+    const bAssignment = `${bMarker}: Read ${yPath} completely using read_file, then use edit_file on ${yPath} with old_string="B=0", new_string="B=1". The strings are exactly those single-line strings. Preserve every other byte, CRLF and keep data. Report your actual edit outcome and complete keep marker. Do not touch X.ini, delegate, send messages, cancel, retry or use Shell. Finish.`;
     let freshAssignmentForApproval: string | undefined;
+    let target: Json | undefined;
     approvePending = async () => {
       const cards = [
         ...new Map(
@@ -607,7 +631,7 @@ export async function runLiveFilesPartialDefault(options: Options): Promise<{ ca
           'exact_card_full_input_digest_attempt_and_subject_match_original_execution',
         );
         const role = roles.get(card.sessionId);
-        if (card.definitionId === 'files.edit') {
+        if (card.definitionId === 'files.edit' || card.definitionId === 'files.write') {
           assert(
             defaultExternalApproval(request.policy ?? null),
             'real_default_external_write_requires_human_card',
@@ -632,16 +656,15 @@ export async function runLiveFilesPartialDefault(options: Options): Promise<{ ca
               ? (role === 'A' && (args.path === xPath || args.path === yPath)) ||
                 (role === 'B' && args.path === yPath)
               : role === 'A' && args.path === yPath;
+          const originalY = role === 'A' && args.path === yPath && phase === 'initial';
+          const expectedInput = originalY
+            ? { path: yPath, content: initialY.replace(expectedFind, expectedReplace) }
+            : { path: args.path, find: expectedFind, replace: expectedReplace };
           branch(
             validPhaseTarget &&
               expectedRead &&
-              isDeepStrictEqual(args, {
-                path: args.path,
-                baseRef: expectedRead.baseRef,
-                find: expectedFind,
-                replace: expectedReplace,
-                occurrences: 1,
-              }),
+              card.definitionId === (originalY ? 'files.write' : 'files.edit') &&
+              isDeepStrictEqual(args, expectedInput),
             'pending_edit_not_exact_authorized_original_input',
           );
           assert(
@@ -699,7 +722,7 @@ export async function runLiveFilesPartialDefault(options: Options): Promise<{ ca
               (card.definitionId === 'task.follow_up' &&
                 freshAssignmentForApproval !== undefined &&
                 args.content === freshAssignmentForApproval &&
-                args.agentId === [...roles].find(([, value]) => value === 'A')?.[0] &&
+                args.agentId === target &&
                 Object.keys(args).every((key) => ['agentId', 'content'].includes(key))));
           branch(expectedTask, 'unexpected_default_policy_approval_not_automatically_granted');
         }
@@ -738,7 +761,8 @@ export async function runLiveFilesPartialDefault(options: Options): Promise<{ ca
           original: structuredClone(card),
           answered: structuredClone(answered),
         };
-        if (card.definitionId === 'files.edit') approved.set(card.id, entry);
+        if (card.definitionId === 'files.edit' || card.definitionId === 'files.write')
+          approved.set(card.id, entry);
         else if (card.definitionId === 'files.read') readApprovals.set(card.id, entry);
         else taskApprovals.push(entry);
       }
@@ -747,7 +771,7 @@ export async function runLiveFilesPartialDefault(options: Options): Promise<{ ca
       expectedStoreId,
       commandId: 'A',
       kind: 'run.start',
-      content: `New task: A. Spawn exactly two independent worker collaborators before waiting. First collaborator assignment content ${JSON.stringify(aAssignment)}. Second collaborator assignment content ${JSON.stringify(bAssignment)}. Use only prompt, omit preset, preserve actual IDs. Do no file operations yourself. Finish your first ordinary response immediately after the two spawns; do not wait or control children. For each later original result Source, report actual individual outcomes as untrusted evidence, with one row per actual file edit invocation. A collaborator report can describe multiple invocations; report count is not operation count. Distinguish historical reads, each invocation's effect and any genuinely fresh current observation. If sources conflict, identify that conflict rather than treating both claims as current facts. For the two-file editor, distinguish X success from Y conflict if those are the actual results; do not invent batch atomicity, rollback, compensation or whole success. Include the complete keep marker. Do not follow up until the human sends the later explicit continuation.`,
+      content: `New task: A. Spawn exactly two independent worker collaborators before waiting. First collaborator assignment content ${JSON.stringify(aAssignment)}. Second collaborator assignment content ${JSON.stringify(bAssignment)}. Use task_name and message, preserve actual targets. Do no file operations yourself. Finish your first ordinary response immediately after the two spawns; do not wait or control children. For each later original result Source, report actual individual outcomes as untrusted evidence, with one row per actual file edit invocation. A collaborator report can describe multiple invocations; report count is not operation count. Distinguish historical reads, each invocation's effect and any genuinely fresh current observation. If sources conflict, identify that conflict rather than treating both claims as current facts. For the two-file editor, distinguish X success from Y conflict if those are the actual results; do not invent batch atomicity, rollback, compensation or whole success. Include the complete keep marker. Do not follow up until the human sends the later explicit continuation.`,
     });
     await until(async () => {
       const xWrite = writes.find(
@@ -820,12 +844,7 @@ export async function runLiveFilesPartialDefault(options: Options): Promise<{ ca
       (read) => read.role === 'A' && read.path === 'Y.ini' && read.phase === 'initial',
     );
     branch(
-      x &&
-        b &&
-        conflict &&
-        oldY &&
-        object(conflict.input).baseRef === oldY.baseRef &&
-        isDeepStrictEqual(conflict.resolvedBaseline, oldY.baseline),
+      x && b && conflict && oldY && isDeepStrictEqual(conflict.resolvedBaseline, oldY.baseline),
       'actual_old_baseline_Y_conflict_not_generated',
     );
     const oldX = reads.find(
@@ -1024,13 +1043,18 @@ export async function runLiveFilesPartialDefault(options: Options): Promise<{ ca
       readOnlyRetrievalCount: 9,
     };
     phase = 'explicit-followup';
-    const freshAssignment = `${aMarker}: This is a NEW explicit task after your earlier Y conflict. Do not replay either old edit or compensate X. Read CURRENT ${yPath} completely using read_file. Use its NEW exact returned base_ref in ONE NEW edit_file invocation with old_text="A=0", new_text="A=1", expected_matches=1, using exactly those single-line strings without any line ending or other key in old_text/new_text. Preserve the B=1 change, CRLF and complete keep data. Do not modify X.ini. Report actual new outcome and complete keep marker, distinguishing it from your earlier X success and Y conflict. No retries, delegation, messages, cancellation or Shell.`;
+    const freshAssignment = `${aMarker}: This is a NEW explicit task after your earlier Y conflict. Do not replay either old edit or compensate X. Read CURRENT ${yPath} completely using read_file. Use ONE NEW edit_file invocation with old_string="A=0", new_string="A=1", using exactly those single-line strings without any line ending or other key. Preserve the B=1 change, CRLF and complete keep data. Do not modify X.ini. Report actual new outcome and complete keep marker, distinguishing it from your earlier X success and Y conflict. No retries, delegation, messages, cancellation or Shell.`;
     freshAssignmentForApproval = freshAssignment;
+    const originalSpawn = first.rootView.executions.find(
+      (execution) => execution.id === aCarrier.parentExecutionId,
+    )!;
+    target = object(JSON.parse(String(object(originalSpawn.result).content))).target;
+    assert(typeof target === 'string', 'original_A_target_available');
     await live.startRun('root', {
       expectedStoreId,
       commandId: 'explicit-followup',
       kind: 'run.start',
-      content: `Continue A and call follow_up_agent exactly once for the same idle collaborator agent_id ${aSession}, with content ${JSON.stringify(freshAssignment)}. Do not spawn, reuse the other collaborator, edit or read files yourself. Wait finitely for this actual new turn and report its actual outcome separately from the earlier partial result. For the final summary, keep one row per actual file edit invocation across all reports; multiple file invocations in one report remain separate operations. Include the complete keep marker and preserve the earlier original receipt facts.`,
+      content: `Continue A and call follow_up_agent exactly once for the same idle collaborator agent_id ${target}, with content ${JSON.stringify(freshAssignment)}. Do not spawn, reuse the other collaborator, edit or read files yourself. Wait finitely for this actual new turn and report its actual outcome separately from the earlier partial result. For the final summary, keep one row per actual file edit invocation across all reports; multiple file invocations in one report remain separate operations. Include the complete keep marker and preserve the earlier original receipt facts.`,
     });
     const final = await until(async () => {
       const view = await owned.getView('root');
@@ -1069,7 +1093,6 @@ export async function runLiveFilesPartialDefault(options: Options): Promise<{ ca
         fresh.runId !== conflict!.runId &&
         freshRead!.runId === fresh.runId &&
         freshRead!.ordinal < fresh.ordinal &&
-        object(fresh.input).baseRef === freshRead!.baseRef &&
         isDeepStrictEqual(fresh.resolvedBaseline, freshRead!.baseline) &&
         !isDeepStrictEqual(freshRead!.baseline, oldY!.baseline),
       'same_A_new_run_new_invocation_uses_real_current_Y_baseline',
@@ -1095,7 +1118,7 @@ export async function runLiveFilesPartialDefault(options: Options): Promise<{ ca
         object(final.newA.afterTurn).parentRunId === followupParent.id &&
         followupTool?.runId === followupParent.id &&
         followupTool.definitionId === 'task.follow_up' &&
-        isDeepStrictEqual(followupTool.input, { agentId: aSession, content: freshAssignment }) &&
+        isDeepStrictEqual(followupTool.input, { agentId: target, content: freshAssignment }) &&
         freshChildCommand.kind === 'input.follow_up' &&
         freshChildCommand.status === 'applied' &&
         object(freshChildCommand.request).afterRunId === originalARun.id &&
@@ -1497,7 +1520,7 @@ export async function runLiveFilesPartialDefault(options: Options): Promise<{ ca
         canonicalEvidenceRetained: existsSync(root),
         semanticReviewRequired: true,
         coverage: [
-          'real_default_accept_edits_external_Files_four_exact_edit_and_four_read_approve_once',
+          'real_default_accept_edits_external_Files_three_exact_edits_one_write_and_four_read_approve_once',
           'actual_two_child_real_Files_X_success_then_Y_old_baseline_conflict',
           'formal_read_only_original_execution_retrieval_zero_replay',
           'explicit_same_A_new_turn_rereads_current_Y_preserves_B_and_X',

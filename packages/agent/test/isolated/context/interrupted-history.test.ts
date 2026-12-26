@@ -366,13 +366,15 @@ test('explicit original Run resume keeps its own input current after genuine SIG
       status: 'interrupted',
       isActive: false,
     });
-    await runtime.resumeRun({
+    const resumed = await runtime.resumeRun({
       ...input,
       commandId: 'resume',
       runId: ready.runId,
       expectedOwnerGeneration: reconciled.report!.generation,
     });
-    await until(async () => (await store!.getRun(ready.runId))!.status === 'completed');
+    expect(resumed).toMatchObject({ status: 'applied' });
+    await runtime.waitForCommand('original', { timeoutMs: 10_000 });
+    expect(await store.getRun(ready.runId)).toMatchObject({ status: 'completed' });
     expect(requests).toHaveLength(1);
     const original = requests[0]!.messages.find((message) =>
       message.sourceIds?.includes('original'),
@@ -406,4 +408,4 @@ test('explicit original Run resume keeps its own input current after genuine SIG
     await store?.close();
     rmSync(directory, { recursive: true, force: true });
   }
-});
+}, 12_000);

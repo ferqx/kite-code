@@ -442,8 +442,9 @@ test('a Store-side execution cancellation retries a failed control read without 
     [call, [finish]],
   );
   const getExecution = data.store.getExecution.bind(data.store);
-  data.store.getExecution = async (id) => {
-    if (id === executionId && executionId) {
+  const readCancellationRequests = data.store.readCancellationRequests.bind(data.store);
+  data.store.readCancellationRequests = async (input) => {
+    if (executionId && input.executions.includes(executionId)) {
       if (!armed) initiallyObserved.release();
       else {
         readsAfterCancellation++;
@@ -456,7 +457,7 @@ test('a Store-side execution cancellation retries a failed control read without 
         cursorAtRetry = (await data.store.getMetadata()).lastChangeCursor;
       }
     }
-    return getExecution(id);
+    return readCancellationRequests(input);
   };
   let timeout: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_resolve, reject) => {
@@ -496,7 +497,7 @@ test('a Store-side execution cancellation retries a failed control read without 
     expect(data.model.requests).toHaveLength(2);
   } finally {
     if (timeout) clearTimeout(timeout);
-    data.store.getExecution = getExecution;
+    data.store.readCancellationRequests = readCancellationRequests;
     proceed.release();
     await data.close();
   }

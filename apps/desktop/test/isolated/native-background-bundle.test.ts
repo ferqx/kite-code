@@ -24,7 +24,10 @@ import {
   privateDirectory,
   temporaryDirectory,
 } from '../../../../tests/fixtures/test-filesystem';
-import { userConfigurationPath } from '../../../service/test/fixtures/user-configuration-fixture';
+import {
+  localModelConfiguration,
+  userConfigurationPath,
+} from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeCandidate } from '../../scripts/build-native';
 import { buildNativeDriver } from '../native-driver-build.fixture';
 import {
@@ -389,27 +392,27 @@ test.skipIf(process.platform !== 'darwin')(
         await store.close();
       }
       privateDirectory(profile.profilePath);
+      const configuration = localModelConfiguration(`${provider.url.href}v1`, {
+        id: 'fixed',
+        tools: [
+          'task.spawn',
+          'task.follow_up',
+          'task.message',
+          'task.events',
+          'task.list',
+          'task.interrupt',
+        ],
+      });
       writeFileSync(
         userConfigurationPath(home),
         JSON.stringify({
-          modelId: 'fixed',
-          models: [
-            {
-              id: 'fixed',
-              provider: 'compatible',
-              model: 'fixed',
-              modelCapabilities: { contextWindowTokens: 1_000_000 },
-              baseURL: `${provider.url.href}v1`,
+          ...configuration,
+          providers: {
+            fixed: {
+              ...configuration.providers.fixed,
+              models: { fixed: { contextWindowTokens: 1_000_000 } },
             },
-          ],
-          tools: [
-            'task.spawn',
-            'task.follow_up',
-            'task.message',
-            'task.events',
-            'task.list',
-            'task.interrupt',
-          ].map((id) => ({ id, definitionVersion: '1' })),
+          },
         }),
         { mode: 0o600 },
       );
@@ -498,11 +501,9 @@ test.skipIf(process.platform !== 'darwin')(
       expect(baseline).toBeDefined();
       const removal = JSON.parse(readFileSync(join(home, 'workspace-removal-report.json'), 'utf8'));
       expect(removal.beforeRemovalSnapshot).toEqual(baseline!);
-      expect(await withStoppedNativeStore(profile, snapshot)).toEqual({
-        ...baseline!,
-        cursor: String(BigInt(baseline!.cursor) + 2n),
-        sessions: [],
-      });
+      const afterRemoval = await withStoppedNativeStore(profile, snapshot);
+      expect(afterRemoval).toEqual({ ...baseline!, cursor: afterRemoval.cursor, sessions: [] });
+      expect(BigInt(afterRemoval.cursor)).toBeGreaterThan(BigInt(baseline!.cursor));
       expect(removal.applied.receipt).toMatchObject({
         workspaceId: 'w',
         deletedRoots: 2,

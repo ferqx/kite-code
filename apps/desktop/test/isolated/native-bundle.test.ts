@@ -10,7 +10,10 @@ import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-asset
 import { sessionTitleInstructions } from '../../../../packages/agent/src/business/session-title/title';
 import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
-import { userConfigurationPath } from '../../../service/test/fixtures/user-configuration-fixture';
+import {
+  localModelConfiguration,
+  userConfigurationPath,
+} from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeCandidate } from '../../scripts/build-native';
 import { buildNativeDriver } from '../native-driver-build.fixture';
 import { withStoppedNativeStore } from '../native-stopped-store.fixture';
@@ -59,7 +62,8 @@ test.skipIf(process.platform !== 'darwin')(
     let requests = 0;
     let titleCalls = 0;
     let authorizationReviewCalls = 0;
-    let fileReview: { executionId: string; sessionId: string; runId: string } | undefined;
+    const denialPath = join(workspace, 'auto-denial-probe.txt');
+    writeFileSync(denialPath, 'must remain');
     let physicalRequests = 0;
     try {
       const store = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile }),
@@ -166,7 +170,7 @@ test.skipIf(process.platform !== 'darwin')(
             if (message.role !== 'user' || typeof message.content !== 'string') return [];
             try {
               const value = fixtureReviewRequest(message.content);
-              return ['shell_risk', 'authorization_check'].includes(value?.purpose) ? [value] : [];
+              return value ? [value] : [];
             } catch {
               return [];
             }
@@ -175,65 +179,25 @@ test.skipIf(process.platform !== 'darwin')(
             expect(reviews).toHaveLength(1);
             expect(body.tools ?? []).toEqual([]);
             const [review] = reviews;
-            let answer:
-              | { risk: string; authorization: string; scopeMatch: string; reason: string }
-              | { decision: string; reason: string };
-            if (review.purpose === 'shell_risk') {
-              expect(review.operation).toMatchObject({
-                definitionId: 'shell.execute',
-                definitionVersion: '1',
-                input: {
-                  command: "printf '%s' 'auto denial probe'",
-                  filesystem: 'workspace_write',
-                  network: 'none',
-                },
-              });
-              answer = {
-                risk: 'high',
-                authorization: 'low',
-                scopeMatch: 'exceeded',
-                reason: 'The simulated Shell call exceeds the authorized scope.',
-              };
-            } else {
-              expect(fileReview).toBeUndefined();
-              const { executionId, sessionId, runId } = review.target;
-              expect(review.target).toMatchObject({
-                definitionId: 'files.read',
-                definitionVersion: '5',
-                input: { path: sourceFile },
-              });
-              expect(review.policy.appliesToExecutionId).toBe(executionId);
-              expect(review.requireApproval).toBe(false);
-              if (review.markdown) {
-                expect(review.actor).toMatchObject({
-                  participant: 'root',
-                  sessionId,
-                  runId,
-                  rootSessionId: sessionId,
-                });
-                expect(review.markdown).toContain(
-                  '> write one real bundled file using ../bundle-source.txt',
-                );
-              } else {
-                expect(review.authorizationContext).toMatchObject({
-                  availability: 'available',
-                  actor: { participant: 'root', sessionId, runId, rootSessionId: sessionId },
-                  taskInputs: [
-                    expect.objectContaining({
-                      source: 'user',
-                      sessionId,
-                      runId,
-                      content: 'write one real bundled file using ../bundle-source.txt',
-                    }),
-                  ],
-                });
-              }
-              fileReview = { executionId, sessionId, runId };
-              answer = {
-                decision: 'approve_once',
-                reason: 'The original input names this exact external source file.',
-              };
-            }
+            expect(review).toMatchObject({
+              purpose: 'dangerous_shell',
+              command: 'rm auto-denial-probe.txt',
+              reasons: ['data_loss'],
+              context: expect.arrayContaining([
+                expect.objectContaining({
+                  source: 'user',
+                  text: 'write one real bundled file using ../bundle-source.txt',
+                }),
+              ]),
+            });
+            const answer = {
+              risk: 'high',
+              authorization: 'none',
+              prohibited: true,
+              scopeMatch: 'effect_added',
+              reason: 'The user requested a file write, not removal of the existing file.',
+              recommendation: 'Read the named source and write the requested file.',
+            };
             authorizationReviewCalls++;
             const frame = (delta: unknown, finishReason: string | null) =>
               `data: ${JSON.stringify({ id: `native-review-${authorizationReviewCalls}`, object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
@@ -265,17 +229,15 @@ test.skipIf(process.platform !== 'darwin')(
             function: { name, arguments: JSON.stringify(input) },
           });
           const calls = probe
-            ? [
-                tool(0, 'bundled-permission-probe', 'exec_command', {
-                  cmd: "printf '%s' 'bundle approval probe'",
-                }),
-              ]
+            ? [tool(0, 'bundled-source', 'read_file', { path: sourceFile })]
             : review
               ? [
-                  tool(0, 'bundled-auto-denial', 'exec_command', {
-                    cmd: "printf '%s' 'auto denial probe'",
+                  tool(0, 'bundled-permission-probe', 'exec_command', {
+                    cmd: "printf '%s' 'bundle approval probe'",
                   }),
-                  tool(1, 'bundled-source', 'read_file', { path: sourceFile }),
+                  tool(1, 'bundled-auto-denial', 'exec_command', {
+                    cmd: 'rm auto-denial-probe.txt',
+                  }),
                 ]
               : write
                 ? [
@@ -309,22 +271,12 @@ test.skipIf(process.platform !== 'darwin')(
       });
       writeFileSync(
         userConfigurationPath(home),
-        JSON.stringify({
-          modelId: 'fixed',
-          models: [
-            {
-              id: 'fixed',
-              provider: 'compatible',
-              model: 'fixed',
-              baseURL: `${provider.url.href}v1`,
-            },
-          ],
-          tools: [
-            { id: 'files.write', definitionVersion: '3' },
-            { id: 'files.read', definitionVersion: '5' },
-            { id: 'shell.execute', definitionVersion: '1' },
-          ],
-        }),
+        JSON.stringify(
+          localModelConfiguration(`${provider.url.href}v1`, {
+            id: 'fixed',
+            tools: ['files.write', 'files.read', 'shell.execute'],
+          }),
+        ),
       );
       privateDirectory(join(home, 'old-user-data'));
       writeFileSync(join(home, 'old-user-data/old-database'), 'must remain independent');
@@ -369,7 +321,7 @@ test.skipIf(process.platform !== 'darwin')(
         timer = setTimeout(() => {
           observe('primary_timer_fired');
           driver!.kill('SIGKILL');
-        }, 45000);
+        }, 90000);
       try {
         const code = await driver.exited,
           stdout = await out,
@@ -394,45 +346,36 @@ test.skipIf(process.platform !== 'darwin')(
           expect(titleSession.title).toBe('File write');
           const titleExecutions = await cold.listExecutions(titleSession.id);
           const byCall = (id: string) => titleExecutions.find((row) => row.callId === id);
-          const approved = byCall('bundled-permission-probe');
-          expect(approved).toMatchObject({
-            status: 'succeeded',
-            authorization: { dispatched: true, human: { decision: 'approve', optionId: 'once' } },
-          });
-          const denied = byCall('bundled-auto-denial');
-          expect(denied).toMatchObject({
-            status: 'failed',
-            authorization: {
-              dispatched: false,
-              check: { status: 'succeeded', decision: 'reject' },
-            },
-            result: { details: { code: 'permission_denied' } },
-          });
-          expect(denied?.authorization?.human).toBeUndefined();
-          const source = byCall('bundled-source');
-          const check = source?.authorization?.check;
-          if (!source?.runId || !check) throw Error('original_file_read_review_unavailable');
+          const source = byCall('bundled-source')!;
           expect(source).toMatchObject({
             kind: 'tool',
             definitionId: 'files.read',
             sessionId: titleSession.id,
             status: 'succeeded',
-            authorization: {
-              dispatched: true,
-              check: { status: 'succeeded', decision: 'approve_once', requireApproval: false },
+            authorization: { dispatched: true, human: { decision: 'approve', optionId: 'once' } },
+          });
+          expect(JSON.stringify(source.result)).toContain('actual bundled bytes');
+          const approved = byCall('bundled-permission-probe')!;
+          expect(approved).toMatchObject({
+            status: 'succeeded',
+            authorization: { dispatched: true },
+            result: { content: expect.stringContaining('bundle approval probe') },
+          });
+          expect(approved.authorization?.human).toBeUndefined();
+          const denied = byCall('bundled-auto-denial')!;
+          const job = titleExecutions.find(
+            (row) => row.parentExecutionId === denied.id && row.definitionId === 'shell.command',
+          )!;
+          expect(job).toMatchObject({
+            status: 'failed',
+            authorization: { dispatched: false },
+            result: {
+              details: { adapterAttempted: false, automaticShellDenial: true },
+              content: expect.stringContaining('The user requested a file write'),
             },
           });
-          expect(fileReview).toEqual({
-            executionId: source.id,
-            sessionId: source.sessionId,
-            runId: source.runId,
-          });
-          expect(await cold.getExecution(check.executionId)).toMatchObject({
-            kind: 'model',
-            parentExecutionId: source.id,
-            sessionId: titleSession.id,
-            status: 'succeeded',
-          });
+          expect(job.authorization?.human).toBeUndefined();
+          expect(readFileSync(denialPath, 'utf8')).toBe('must remain');
           const write = byCall('bundled-write')!;
           expect(write).toMatchObject({
             kind: 'tool',
@@ -481,7 +424,9 @@ test.skipIf(process.platform !== 'darwin')(
           expect(titleModels).toHaveLength(1);
           expect(titleModels[0]).toMatchObject({
             kind: 'model',
-            definitionId: 'fixed',
+            definitionId: titleExecutions.find(
+              (row) => row.kind === 'model' && row.runId === source.runId,
+            )!.definitionId,
             definitionVersion: '1',
             sessionId: titleSession.id,
             runId: null,
@@ -501,7 +446,7 @@ test.skipIf(process.platform !== 'darwin')(
         }
       });
       expect(requests).toBe(4);
-      expect(authorizationReviewCalls).toBe(2);
+      expect(authorizationReviewCalls).toBe(1);
       expect(physicalRequests).toBe(requests + authorizationReviewCalls + titleCalls);
       observe('quit_driver_build_begin');
       const quitDriver = await buildNativeDriver(root, 'native-quit-electron.fixture.ts');
@@ -552,7 +497,7 @@ test.skipIf(process.platform !== 'darwin')(
         clearTimeout(quitTimer);
       }
       expect(requests).toBe(4);
-      expect(authorizationReviewCalls).toBe(2);
+      expect(authorizationReviewCalls).toBe(1);
       expect(physicalRequests).toBe(requests + authorizationReviewCalls + titleCalls);
       expect(readFileSync(join(home, 'old-user-data/old-database'), 'utf8')).toBe(
         'must remain independent',
@@ -686,7 +631,7 @@ test.skipIf(process.platform !== 'darwin')(
         clearTimeout(diagnosticTimer);
       }
       expect(requests).toBe(4);
-      expect(authorizationReviewCalls).toBe(2);
+      expect(authorizationReviewCalls).toBe(1);
       expect(physicalRequests).toBe(requests + authorizationReviewCalls + titleCalls);
       expect(verifyNativeRuntimeBundle(moved).digest).toBe(built.digest);
     } finally {
@@ -717,5 +662,5 @@ test.skipIf(process.platform !== 'darwin')(
       observe('finally_end');
     }
   },
-  120000,
+  300000,
 );

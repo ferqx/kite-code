@@ -767,14 +767,21 @@ test('Cookie background directory preserves exact Job metadata and scopes withou
 test('Cookie Browser opts into actual parent Tool metadata without changing the default projection or executing work', async () => {
   const f = await fixture(32768, true);
   try {
-    f.release();
     await f.client.startRun('s', {
       kind: 'run.start',
       expectedStoreId: f.storeId,
       commandId: 'launch-via-tool',
       content: 'Launch one output Job',
     });
-    await f.runtime.waitForCommand('launch-via-tool', { timeoutMs: 4000 });
+    // Hold the follow-up response after the Tool and Job finish. This keeps
+    // the same live session owner across all three read-only projections.
+    const deadline = Date.now() + 5000;
+    while (
+      !(await f.client.getView('s')).messages.some((message) => message.content === f.partial)
+    ) {
+      if (Date.now() >= deadline) throw Error('actual_model_barrier_timeout');
+      await Bun.sleep(5);
+    }
     const before = await f.store.getMetadata(),
       models = f.models,
       jobs = f.jobs;
@@ -802,6 +809,8 @@ test('Cookie Browser opts into actual parent Tool metadata without changing the 
     expect(f.models).toBe(models);
     expect(f.jobs).toBe(jobs);
     expect(f.jobs).toBe(1);
+    f.release();
+    await f.runtime.waitForCommand('launch-via-tool', { timeoutMs: 4000 });
   } finally {
     await f.close();
   }

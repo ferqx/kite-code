@@ -9,6 +9,7 @@ import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 function gate() {
@@ -84,14 +85,14 @@ async function fixture(mode: 'allow' | 'deny' | 'json_only') {
   });
   const configurationPath = join(profile.profilePath, 'config.jsonc');
   const configuration = {
-    modelId: 'parent',
-    tools: [{ id: 'task.spawn', definitionVersion: '1' }],
-    models: [
-      { id: 'parent', provider: 'compatible', model: 'parent', baseURL: `${provider.url.href}v1` },
-      { id: 'child', provider: 'compatible', model: 'child', baseURL: `${provider.url.href}v1` },
-    ],
-    // Preserved unknown config data is never a trusted callback or continuation authority.
-    afterTurn: { enabled: true, allowed: true, revision: 'forged-json' },
+    agent: { model: 'local:parent', tools: { mode: 'selected', include: ['task.spawn'] } },
+    providers: {
+      local: {
+        type: 'openai-compatible',
+        baseURL: `${provider.url.href}v1`,
+        models: { parent: {}, child: {} },
+      },
+    },
   };
   writeFileSync(configurationPath, JSON.stringify(configuration), { mode: 0o600 });
   const policy: AfterTurnPolicy = {
@@ -110,7 +111,7 @@ async function fixture(mode: 'allow' | 'deny' | 'json_only') {
   const host = createDefaultProcessConfiguration({
     userConfigurationPath: profile.profilePath + '/config.jsonc',
     profile,
-    child: [{ id: 'worker', version: '7', modelId: 'child', toolIds: [] }],
+    child: [{ id: 'worker', version: '7', modelId: routeId('local', 'child'), toolIds: [] }],
     permissions: {
       async authorize() {
         return { allowed: true, revision: 'actual-tool-policy' };
@@ -165,10 +166,9 @@ async function fixture(mode: 'allow' | 'deny' | 'json_only') {
         configurationPath,
         JSON.stringify({
           ...configuration,
-          models: configuration.models.map((model) => ({
-            ...model,
-            baseURL: `${later.url.href}v1`,
-          })),
+          providers: {
+            local: { ...configuration.providers.local, baseURL: `${later.url.href}v1` },
+          },
         }),
       );
     },

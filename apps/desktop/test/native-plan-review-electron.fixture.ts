@@ -21,7 +21,12 @@ type ReviewPolicy = {
     executionId: string;
   };
 };
-export type PlanRequest = { version: string; digest: string; policy?: ReviewPolicy };
+export type PlanRequest = {
+  planId: string;
+  version: string;
+  digest: string;
+  policy?: ReviewPolicy;
+};
 export type ApprovalRequest = {
   definitionId: string;
   definitionVersion: string;
@@ -803,13 +808,15 @@ try {
   assert.equal(await skip.count(), 0);
   assert.equal(await posts(), management.length);
   await livePlan.getByRole('button', { name: '读取完整计划', exact: true }).click();
+  const hideSummary = page.getByRole('button', { name: '隐藏会话摘要', exact: true });
+  if (await hideSummary.isVisible()) await hideSummary.click();
   await livePlan.getByText('展开完整计划', { exact: true }).click();
   await livePlan.getByLabel('完整计划正文', { exact: true }).waitFor();
   const completePlan = JSON.parse(
     (await page.locator('[data-complete-attachment="verified"]').textContent())!,
   );
   assert.equal(completePlan.body, metadata.bodyText);
-  assert.equal(completePlan.planId, 'p-a');
+  assert.equal(completePlan.planId, firstRequest.planId);
   assert.equal(completePlan.version, 1);
   assert.equal(completePlan.digest, firstRequest.digest);
   assert.deepEqual(completePlan.steps, [

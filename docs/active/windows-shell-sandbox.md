@@ -84,6 +84,8 @@ Windows x64 桌面设置只提供 Git Shell 与 PowerShell，默认优先完整 
 
 Windows Shell 的共用 Runner 现把实际退出码、原 Job 终止前后的活动数、双流 EOF 或读取错误、直接关闭的句柄结果和 ACL 清理记录到同一个 Job 的私有详情。退出状态或清理无法确认时保留结果未知。诊断使用原 Runner 的独立 stderr，V7 的握手、授权范围和原 Job 终态证明继续适用。 [Shell owner](../../packages/agent/src/jobs/README.md#默认-windows-git-bash) [退出状态决策](../../.agents/notes/implemented/architecture/2026-11-16-supervised-shell-exit-status.md)
 
+桌面启动在选择 Git 之前按当前令牌补充系统和用户路径。随后各解释器仅补充自己的静态目录，不运行启动脚本。账户环境和配置读取失败时沿用已有路径，不改变原生运行授权。[桌面环境测试](../../apps/service/test/isolated/windows-desktop-paths.test.ts)核对账户、配对继承和两个真实 Job。另由[默认 Service 启动夹具](../../apps/service/test/fixtures/windows-desktop-startup.ts)从缺少 Git 且环境变量超过监督进程上限的宿主启动，以固定模型派发真实命令，核对 Git Bash 和静态 SDK 工具的输出。
+
 Windows 的通用命令查找使用原 Job 中可核实的查找结果，候选记录与脚本最终退出码独立。从本次 PATH、用户／系统 App Paths 及显式工具目录查询本地文件属性。Windows paired 启动沿显式白名单传递工具目录。候选保存于原 Job，后续启动由普通 Shell 授权与生命周期管理。原生回归覆盖系统 PowerShell、本机最高 PowerShell 与 Git Shell 的 PATH 命中、便携目录、应用登记、缺失命令、已处理的非 127 状态和显式退出码。 [查找回归](../../packages/agent/test/isolated/jobs/windows-command-lookup.test.ts) [Service 启动](../../apps/service/src/paired.ts)
 
 本机隔离 Service 用编译后的 Agent 和受控模型响应核实了实际交接。PowerShell 7.6.9 的首次命令返回 127，模型在下一轮输入中收到精确候选及来源，随后显式提交的绝对路径调用返回 0。原 Git 文件替换失败命令在等字节的重建副本上经 Kite Runner、直接 Git Shell 和提前保存的直接对照都返回 0，原故障瞬间的文件操作仍待取证。

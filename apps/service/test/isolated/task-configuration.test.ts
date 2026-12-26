@@ -1123,7 +1123,7 @@ test('selected collaboration tools expose closed SDK schemas and omit long repor
     expect(
       tools.find((tool) => tool.function.name === 'send_agent_message')?.function.description,
     ).toBe(
-      'Relay information for later to a direct child or parent. An idle recipient stays idle. Success confirms that the message was queued. When the user wants a child to do work now, use follow_up_agent with the work and the new facts. Send mail to the parent only for a real blocker, an unfinished handoff, or an explicitly requested interim update. Your final reply automatically delivers the completed work to the parent. Use that reply for the completion report.',
+      'Queue a factual update, handoff, or blocking question. A child can provide just message to reach its direct parent. A main agent specifies the direct child as target. Queueing does not start a new turn or confirm that the recipient has read the message. Use follow_up_agent to assign work, not to relay information. A child’s final reply delivers its completed work separately.',
     );
     expect(tools.find((tool) => tool.function.name === 'follow_up_agent')?.function).toMatchObject({
       description: expect.stringContaining('Pass only target and message.'),

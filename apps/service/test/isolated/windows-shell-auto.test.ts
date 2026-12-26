@@ -21,6 +21,7 @@ import type { ModelAdapter, ModelEvent } from '@kite-ai/ai';
 import { discoverWindowsPowerShell } from '../../../../packages/agent/src/jobs/windows-powershell';
 import { defaultWindowsPathSecurity } from '../../../../packages/agent/src/platform/windows-path-security';
 import { windowsShellFixture } from '../../../../packages/agent/test/fixtures/windows-shell-runtime';
+import { historicalShellTool } from '../../../../tests/fixtures/historical-shell-tool';
 import {
   createPrivateText,
   privateDirectory,
@@ -61,6 +62,20 @@ test('Windows host bounds excessive inherited settings before dispatch without t
       SystemRoot: ordinary.SystemRoot,
       https_proxy: ordinary.https_proxy,
     });
+  }
+  const root = temporaryDirectory('kite-custom-sdk-');
+  try {
+    const bin = join(root, 'commands');
+    privateDirectory(bin);
+    const selected = boundWindowsEnvironment({
+      PATH: bin,
+      OTHER_SDK_ROOT: root,
+      EXAMPLE_TOKEN_ROOT: root,
+      noise: 'x'.repeat(17000),
+    });
+    expect(selected).toEqual({ PATH: bin, OTHER_SDK_ROOT: root });
+  } finally {
+    removeTemporaryDirectory(root);
   }
   const path = 'p'.repeat(17000);
   expect(boundWindowsEnvironment({ Path: path }).Path).toBe(path);
@@ -411,7 +426,6 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           create,
           ...scripts.map((step) => step.command),
           ...generic,
-          ...tunnels,
           'node project.cjs',
           'kite run local.py',
           'kite run report.cjs ' + external + ' > ' + outputPath,
@@ -443,7 +457,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
             expect(proposal.command).toContain(outputPath);
             expect(existsSync(outputPath)).toBeFalse();
           }
-          expect(hits).toBe(0);
+          expect(hits).toBe(tunnels.includes(proposal.command) ? 1 : 0);
           reviews.push(proposal.command);
 
           return !script || script.name === 'ordinary';
@@ -614,7 +628,44 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               reasoningEffort: 'high',
             });
             expect(selected.permissions?.shellReviewer).toBeDefined();
-            return { ...selected, model: business };
+            if (input.command.id !== 'public-probes') return { ...selected, model: business };
+            // A session retains its original tool catalogue. Replay explicit
+            // public grants independently from the live four-field contract.
+            const read = selected.readStepCapabilities!;
+            let probeIndex = 0;
+            const probes: ModelAdapter = {
+              async *stream(request) {
+                const tool = request.tools?.find((t) => t.id === 'exec_command');
+                expect(tool?.inputSchema.properties).toHaveProperty('network');
+                const cmd = tunnels[probeIndex++];
+                if (!cmd) {
+                  yield finish;
+                  return;
+                }
+                yield {
+                  type: 'tool_call',
+                  id: crypto.randomUUID(),
+                  name: 'exec_command',
+                  arguments: JSON.stringify({ cmd, network: 'public' }),
+                };
+                yield { ...finish, reason: 'tool_calls' };
+              },
+            };
+            return {
+              ...selected,
+              model: probes,
+              async readStepCapabilities(step) {
+                const current = await read(step);
+                return {
+                  ...current,
+                  extensions: current.extensions?.map((extension) =>
+                    extension.id === 'builtin.shell'
+                      ? { ...extension, tools: extension.tools!.map(historicalShellTool) }
+                      : extension,
+                  ),
+                };
+              },
+            };
           },
         });
         host.permissionManagement?.(runtime);
@@ -670,10 +721,43 @@ for (const backend of ['powershell', 'git-bash'] as const) {
             completed.every((run) => !run.isActive),
             backend + ' commands issued ' + index + ' approvals ' + reviews.length,
           ).toBeTrue();
+          expect(index, JSON.stringify(completed).slice(-1400)).toBeGreaterThan(commands.length);
+          const historical = { ...identity, sessionId: 'legacy-proxy' };
+          if (tunnels.length) {
+            await runtime.createSession({
+              ...historical,
+              commandId: 'create-probes',
+              workspaceId: 'w',
+              title: 'Explicit proxy grants',
+            });
+            await initializeLivePermissionFixture({
+              ...historical,
+              runtime,
+              profile,
+              workspaceId: 'w',
+              mode: 'auto',
+            });
+            await runtime.submitCommand({
+              ...historical,
+              commandId: 'public-probes',
+              request: {
+                kind: 'run.start',
+                content: 'Validate the two scoped proxy probes, public and private.',
+              },
+            });
+            const finished = await runtime.waitForCommand('public-probes', { timeoutMs: 30000 });
+            expect(finished.status).toBe('applied');
+            expect(
+              (await store.listInteractions({ expectedStoreId, sessionId: historical.sessionId }))
+                .interactions,
+            ).toHaveLength(0);
+          }
           renameSync(parked, data);
-          const observations = (await store.listExecutions(sessionId)).filter(
-            (e) => e.definitionId === 'shell.command',
-          );
+          const executions = [
+            ...(await store.listExecutions(sessionId)),
+            ...(tunnels.length ? await store.listExecutions(historical.sessionId) : []),
+          ];
+          const observations = executions.filter((e) => e.definitionId === 'shell.command');
           console.info(
             backend,
             'Shell dispatch',
@@ -707,7 +791,6 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           expect(existsSync(join(workspace, 'denied.txt'))).toBeFalse();
           expect(existsSync(join(workspace, 'another.txt'))).toBeFalse();
           expect(existsSync(join(workspace, 'repeated.txt'))).toBeFalse();
-          const executions = await store.listExecutions(sessionId);
           const polls = executions.filter((e) => e.definitionId === 'shell.read');
           expect(polls).toHaveLength(1);
           expect(polls[0]!.result).toMatchObject({
@@ -722,9 +805,12 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               (e) => e.definitionId === 'authorization.check' || e.authorization?.check,
             ),
           ).toBeFalse();
-          const dispatched = executions.filter(
+          const allJobs = executions.filter(
             (e) => e.definitionId === 'shell.command' && e.authorization?.dispatched,
           );
+          const probes = allJobs.filter((e) => e.sessionId === historical.sessionId);
+          const dispatched = allJobs.filter((e) => e.sessionId === sessionId);
+          expect(probes.map((job) => job.status)).toEqual(tunnels.map(() => 'succeeded'));
           const ownedGet = dispatched.at(-1)!;
           expect(ownedGet.status).toBe('succeeded');
           expect(ownedGet.reference).toMatchObject({
@@ -743,9 +829,9 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           ).toBeTrue();
           expect(reviews).toEqual([
             ...scripts.map((s) => s.command),
-            ...tunnels,
             'kite run report.cjs ' + external + ' > ' + outputPath,
             localGet,
+            ...tunnels,
           ]);
           expect(
             (await store.listInteractions({ expectedStoreId, sessionId })).interactions,
@@ -885,7 +971,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           });
           expect(existsSync(join(data, 'another'))).toBeFalse();
           for (const [offset, cmd] of tunnels.entries()) {
-            const task = jobs[reads.length + 2 + generic.length + offset]!;
+            const task = probes[offset]!;
             expect(task.reference).toMatchObject({ executor: 'original_console' });
             expect(task.result).toMatchObject({
               details: { networkGuard: true, cleanupConfirmed: true, mappedBytes: 0 },
@@ -903,7 +989,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
             ).toBe(offset === 0 ? 'CONNECT 200' : 'CONNECT 403');
           }
           expect(jobs.map((execution) => execution.status)).toEqual([
-            ...Array(reads.length + 9 + generic.length + tunnels.length).fill('succeeded'),
+            ...Array(reads.length + 9 + generic.length).fill('succeeded'),
             'cancelled',
           ]);
           expect(
@@ -1199,13 +1285,11 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
             sessionId,
             runId: null,
             cancelWithParent: true,
-            input: {
-              command,
-              permissions: { filesystem: 'workspace_write', network: 'none' },
-            },
+            input: { command },
             interactionBinding: { interactionId: card.id },
             authorization: { dispatched: false },
           });
+          expect(input).toEqual({ command });
           expect(await store.getCommand(job.originCommandId)).toMatchObject({
             rootWorkCommandId: commandId,
             sessionId,

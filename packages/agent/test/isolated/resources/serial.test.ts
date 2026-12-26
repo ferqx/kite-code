@@ -423,8 +423,8 @@ for (const transport of ['static-stdio', 'scoped-source'] as const)
         AbortSignal.timeout(250),
       );
       fifthConnection();
-      // Four independent ordinary Shell permits are still available while every connection stays idle.
-      for (let index = 0; index < 4; index++)
+      // Exhaust the host's actual process capacity while every connection stays idle.
+      for (let index = 0; index < hostResourceBudget().process; index++)
         held.push(await resources.acquire(shell.resources, scope, AbortSignal.timeout(250)));
       const cancelled = new AbortController();
       const queued = resources.acquire(shell.resources, scope, cancelled.signal);

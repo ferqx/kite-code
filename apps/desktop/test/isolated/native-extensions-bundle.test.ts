@@ -8,7 +8,10 @@ import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-assets';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
-import { userConfigurationPath } from '../../../service/test/fixtures/user-configuration-fixture';
+import {
+  localModelConfiguration,
+  userConfigurationPath,
+} from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeCandidate } from '../../scripts/build-native';
 import { withStoppedNativeStore } from '../native-stopped-store.fixture';
 
@@ -97,18 +100,12 @@ test.skipIf(process.platform !== 'darwin')(
       });
       writeFileSync(
         userConfigurationPath(home),
-        JSON.stringify({
-          modelId: 'fixed',
-          models: [
-            {
-              id: 'fixed',
-              provider: 'compatible',
-              model: 'fixed',
-              baseURL: `${provider.url.href}v1`,
-            },
-          ],
-          tools: [],
-        }),
+        JSON.stringify(
+          localModelConfiguration(`${provider.url.href}v1`, {
+            id: 'fixed',
+            tools: [],
+          }),
+        ),
         { mode: 0o600 },
       );
       const fixture = join(root, 'driver.ts');

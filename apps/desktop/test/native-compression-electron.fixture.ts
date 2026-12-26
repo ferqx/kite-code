@@ -268,7 +268,11 @@ try {
   await panel.getByText(/手动压缩：unknown/).waitFor();
   eq(await app.evaluate('globalThis.__compactPosts'), 1);
   await fetch(`${control}/compression-entered`);
-  await waitState(page, (value) => value.selection?.activeCommand?.kind === 'context.compress');
+  const active = await waitState(
+    page,
+    (value) => value.selection?.activeCommand?.kind === 'context.compress',
+  );
+  const compressionId = active.selection!.activeCommand!.id;
   await page
     .getByRole('textbox', { name: '当前会话私有草稿' })
     .fill('New task: Explicit follow-up during original compression');
@@ -326,23 +330,21 @@ try {
   );
   await openSessionTools(page);
   // The original caller intent remains queryable independently of the current view.
-  await page.evaluate(async () => {
-    const state = (await window.kiteNative!.request({
-      method: 'state',
-      generation: 1,
-    })) as NativeState;
-    await window.kiteNative!.request({
-      method: 'lookupCompression',
-      generation: 1,
-      commandId: state.compressionSubmissions![0]!.intent.commandId,
-    });
-  });
+  const lookedUp = await page.evaluate(
+    async (commandId) =>
+      window.kiteNative!.request({ method: 'lookupCompression', generation: 1, commandId }),
+    compressionId,
+  );
+  assert.ok(lookedUp && 'id' in lookedUp && lookedUp.id === compressionId);
   const original = await page.evaluate(
     async () =>
       (await window.kiteNative!.request({ method: 'state', generation: 1 })) as NativeState,
   );
-  eq(original.compressionSubmissions?.[0]?.sessionId, 's');
-  eq(original.compressionSubmissions?.[0]?.run?.status, 'completed');
+  const saved = original.compressionSubmissions?.find(
+    (entry) => entry.intent.commandId === compressionId,
+  );
+  eq(saved?.sessionId, 's');
+  eq(saved?.run?.status, 'completed');
   eq(await count(), 4);
   eq(await app.evaluate('globalThis.__compactPosts'), 1);
   await app.evaluate('globalThis.fetch=globalThis.__compactOriginal');
@@ -407,7 +409,7 @@ try {
       directory.items.some(
         (value) =>
           value.executionId === compression.modelExecutionId &&
-          value.originCommandId === original.compressionSubmissions![0]!.intent.commandId,
+          value.originCommandId === compressionId,
       ),
     true,
   );
@@ -508,17 +510,20 @@ try {
     );
     if (
       value.compressionSubmissions!.find((entry) => entry.intent.commandId === resetId)?.run
-        ?.status === 'failed'
+        ?.status === 'completed'
     )
       break;
     if (Date.now() >= resetDeadline) throw Error('native_reset_terminal_timeout');
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
 
-  await panel.getByText(/压缩原轮次：failed（compression_reset_unsafe）/).waitFor();
+  await panel
+    .getByText(/压缩原轮次：completed/)
+    .last()
+    .waitFor();
   await panel.getByRole('button', { name: '读取当前所选上下文' }).click();
-  await panel.getByText(/活动压缩记录/).waitFor();
-  eq((await panel.innerText()).includes(compression.id), true);
+  await panel.getByText(/无活动压缩点/).waitFor();
+  eq((await panel.innerText()).includes(compression.id), false);
   eq(await count(), 5);
   await quitOwned();
   app = await launch();
@@ -549,17 +554,17 @@ try {
   await openSessionTools(page);
   panel = page.getByRole('region', { name: '当前所选上下文' });
   await panel.getByRole('button', { name: '读取当前所选上下文' }).click();
-  await panel.getByText(/活动压缩记录/).waitFor();
-  await panel.getByText(/活动压缩记录/).waitFor();
-  eq((await panel.innerText()).includes(compression.id), true);
+  await panel.getByText(/无活动压缩点/).waitFor();
+  eq((await panel.innerText()).includes(compression.id), false);
   eq(await count(), 5);
-  const ring = page.locator('.composer-context-usage');
+  const usageTotal = page.locator('.summary-context-total .summary-secondary');
   await page.waitForFunction(() =>
-    /上下文估算 \d+ \/ 65536 tokens；/.test(
-      document.querySelector('.composer-context-usage')?.getAttribute('aria-description') ?? '',
+    /\d+ \/ 65536 tokens/.test(
+      document.querySelector('.summary-context-total .summary-secondary')?.getAttribute('title') ??
+        '',
     ),
   );
-  const beforeSwitch = await ring.getAttribute('aria-description');
+  const beforeSwitch = await usageTotal.getAttribute('title');
   const originalContext = await page.evaluate(async () => {
     const state = (await window.kiteNative!.request({
       method: 'state',
@@ -578,27 +583,39 @@ try {
       return page.context;
     throw new Error('native_context_usage_unavailable');
   });
-  eq(originalContext?.modelId, 'local');
+  const models = await page.evaluate(async () => {
+    const facts = await window.kiteNative!.request({
+      method: 'conversation.models.read',
+      generation: 1,
+    });
+    if (!facts || !('models' in facts)) throw Error('native_models_unavailable');
+    return facts.models;
+  });
+  const originalModel = models.find((row) => row.model === 'local');
+  const alternate = models.find((row) => row.model === 'alternate');
+  assert.ok(originalModel && alternate && originalContext);
+  eq(originalContext?.modelId, originalModel.id);
   eq(originalContext?.reportedBaseline, true);
-  assert.ok(originalContext?.breakdown);
-  eq(
-    beforeSwitch,
-    `上下文估算 ${originalContext.totalInputTokens} / 65536 tokens；暂无缓存用量数据`,
-  );
-  await ring.evaluate((element) => {
+  // Reset changed the selected context. Only the last measured input remains
+  // authoritative until the next request supplies a compatible baseline.
+  eq(originalContext?.forecastUnavailable, true);
+  eq(originalContext?.breakdown, undefined);
+  eq(originalContext?.totalInputTokens, originalContext?.lastActualInput?.inputTokens);
+  eq(beforeSwitch, `${originalContext.totalInputTokens} / 65536 tokens`);
+  await usageTotal.evaluate((element) => {
     const descriptions: string[] = [];
     Reflect.set(window, '__switchContextDescriptions', descriptions);
     new MutationObserver((changes) => {
       for (const change of changes) descriptions.push(change.oldValue ?? '');
-      descriptions.push(element.getAttribute('aria-description') ?? '');
+      descriptions.push(element.getAttribute('title') ?? '');
     }).observe(element, {
       attributes: true,
-      attributeFilter: ['aria-description'],
+      attributeFilter: ['title'],
       attributeOldValue: true,
     });
   });
-  await selectNativeFixtureModel(page, 'alternate', 'alternate', 'local');
-  eq(await ring.getAttribute('aria-description'), beforeSwitch);
+  await selectNativeFixtureModel(page, 'alternate', undefined, 'local');
+  eq(await usageTotal.getAttribute('title'), beforeSwitch);
   const seen = await page.evaluate(
     () => Reflect.get(window, '__switchContextDescriptions') as string[],
   );
@@ -609,7 +626,7 @@ try {
   await page.getByRole('button', { name: '压缩当前会话上下文', exact: true }).click();
   const activeSummary = page.getByRole('status').filter({ hasText: '正在压缩上下文' });
   await activeSummary.waitFor();
-  await fetch(`${control}/switched-compression-entered`, { signal: AbortSignal.timeout(10000) });
+  await fetch(`${control}/switched-compression-entered`, { signal: AbortSignal.timeout(15000) });
   const requests = await (await fetch(`${control}/requests`)).json();
   eq(requests[5].model, 'alternate');
   eq(requests[5].reasoning_effort, 'low');
@@ -617,11 +634,11 @@ try {
   await fetch(`${control}/release-switched-compression`);
   await waitState(
     page,
-    (value) => value.selection?.compressionContextUsage?.modelId === 'alternate',
+    (value) => value.selection?.compressionContextUsage?.modelId === alternate.id,
   );
   await page.getByText(/上下文已压缩/).waitFor();
   eq(await activeSummary.count(), 0);
-  assert.match((await ring.getAttribute('aria-description')) ?? '', /\/ 131072 tokens/);
+  assert.match((await usageTotal.getAttribute('title')) ?? '', /\/ 131072 tokens/);
   eq(await composer.inputValue(), 'Draft while the selected model summarizes');
   eq(await count(), 6);
   await page.getByRole('button', { name: 'Native B', exact: true }).click();

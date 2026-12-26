@@ -21,8 +21,10 @@ import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-asset
 import { modelIdentifier } from '../../../../packages/agent/src/model-identifier';
 import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
-import { ordinaryHostConfigurationDefaults } from '../../../service/src/configuration-defaults';
-import { userConfigurationPath } from '../../../service/test/fixtures/user-configuration-fixture';
+import {
+  localModelConfiguration,
+  userConfigurationPath,
+} from '../../../service/test/fixtures/user-configuration-fixture';
 import { withStoppedNativeStore } from '../native-stopped-store.fixture';
 import { cleanupOwnedNativeCandidate } from '../owned-native-cleanup.fixture';
 
@@ -775,24 +777,20 @@ test.skipIf(process.platform !== 'darwin' || !historicalCandidate)(
         'task.list',
         'task.interrupt',
       ]);
+      const configuration = localModelConfiguration(`${provider.url.href}v1`, {
+        id: 'fixed',
+        tools: [...enabled],
+      });
       writeFileSync(
         userConfigurationPath(home),
         JSON.stringify({
-          modelId: 'fixed',
-          models: [
-            {
-              id: 'fixed',
-              provider: 'compatible',
-              model: 'fixed',
-              modelCapabilities: { contextWindowTokens: 1000000 },
-              baseURL: `${provider.url.href}v1`,
+          ...configuration,
+          providers: {
+            fixed: {
+              ...configuration.providers.fixed,
+              models: { fixed: { contextWindowTokens: 1_000_000 } },
             },
-          ],
-          tools: ordinaryHostConfigurationDefaults(true, true, true, true).tools.map(({ id }) => ({
-            id,
-            enabled: enabled.has(id),
-            ...(id === 'files.write' ? { definitionVersion: '3' } : {}),
-          })),
+          },
         }),
       );
       const fixture = join(root, 'driver.ts');

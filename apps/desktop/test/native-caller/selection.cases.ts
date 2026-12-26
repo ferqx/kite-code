@@ -39,6 +39,42 @@ import {
 } from './fixture';
 
 export function registerSelectionTests() {
+  test('restored selection joins a refresh started while the initial Git branch is loading', async () => {
+    const connection = client();
+    connection.serverInfo!.capabilities.push('session_state');
+    connection.getSessionState = (id) => connection.getView(id);
+    const branch = Promise.withResolvers<void>();
+    const entered = Promise.withResolvers<void>();
+    const ready = Promise.withResolvers<void>();
+    const caller = new NativeCaller(connection, () => {});
+    try {
+      await caller.invoke({ method: 'attach' });
+      const original = connection.getView.bind(connection);
+      caller.prepareWorkspaceBranch = async () => {
+        connection.getView = async (id) => {
+          entered.resolve();
+          await ready.promise;
+          return original(id);
+        };
+        await branch.promise;
+      };
+      const selection = caller.invoke({ method: 'select', generation: 1, sessionId: 's' });
+      await waitForCallerState(caller, (state) => state.selection?.session.id === 's');
+      caller.scheduleSelectionRefresh(caller.observer!.signal);
+      await entered.promise;
+      branch.resolve();
+      await Bun.sleep(0);
+      ready.resolve();
+      const selected = (await selection) as NativeState;
+      expect(selected.selection?.session.id).toBe('s');
+      expect(selected.selection?.viewLoading).toBe(false);
+    } finally {
+      branch.resolve();
+      ready.resolve();
+      await caller.close();
+    }
+  });
+
   test('prompt references include available skills and preserve verified sources when filtering', async () => {
     const connection = client();
     const skills = [

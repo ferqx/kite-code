@@ -28,7 +28,7 @@ for (const fault of ['preparation', 'store'] as const)
           type: 'tool_call',
           id: 'original-spawn',
           name: 'spawn_agent',
-          arguments: '{"prompt":"Inspect the source once."}',
+          arguments: '{"task_name":"Inspect","message":"Inspect the source once."}',
         },
         { ...finish, reason: 'tool_calls' },
       ],

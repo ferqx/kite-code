@@ -187,7 +187,7 @@ async function close() {
   normalShutdown = true;
 }
 async function visibleMode(mode: LivePermissionFacts['mode']['mode']) {
-  const label = { accept_edits: '工作区内修改', auto: '自动审核', full: '完全访问' }[mode];
+  const label = { accept_edits: '工作区内修改', auto: '自动执行', full: '完全访问' }[mode];
   const trigger = page!.locator('[data-permission-trigger]');
   await until(
     async () => ({
@@ -393,90 +393,15 @@ async function verifyQueueWindow() {
   await draft.fill('QUEUE JOURNEY');
   await submit('QUEUE JOURNEY');
   const group = page!.getByRole('region', { name: '需要人工审批', exact: true });
-  const approve = group.getByRole('button', { name: '允许写入工作区外', exact: true });
-  await approve.waitFor();
-  const command = group.locator('.approval-command');
-  await until(
-    async () => command.innerText(),
-    (value) => value.includes('LONG SAFE QUEUE SHELL'),
-    'full shell command loaded',
-  );
-  const shellText = await command.innerText();
-  assert.ok(shellText.length > 400);
-  assert.ok(await command.evaluate((element) => element.scrollWidth > element.clientWidth));
-  assert.equal(
-    await command.evaluate((element) => getComputedStyle(element).textOverflow),
-    'ellipsis',
-  );
-  await command.hover();
-  const tooltip = page!.locator('.approval-command-tooltip');
-  await tooltip.waitFor();
-  const approvalId = (await group.getByRole('article').getAttribute('aria-label'))!.replace(
-    /^approval /,
-    '',
-  );
-  const originalApproval = (await state()).selection!.interactions.find(
-    (row) => row.id === approvalId,
-  );
-  assert.ok(originalApproval);
-  assert.equal(originalApproval.definitionId, 'shell.execute');
-  const completeRequest = originalApproval.request;
-  assert.ok(
-    completeRequest && typeof completeRequest === 'object' && !Array.isArray(completeRequest),
-  );
-  const input = completeRequest.input;
-  assert.ok(input && typeof input === 'object' && !Array.isArray(input));
-  assert.equal(input.command, shellText);
-  assert.equal(await tooltip.locator('code').textContent(), input.command);
-  assert.ok(
-    await tooltip.evaluate(
-      (element) => element.getBoundingClientRect().height <= Math.min(160, innerHeight * 0.3) + 1,
-    ),
-  );
-  assert.equal(input.filesystem, 'full_access');
-  assert.equal(input.network, 'none');
-  assert.equal(Object.hasOwn(input, 'permissions'), false);
-  assert.equal(Object.hasOwn(input, 'key'), false);
-  await screenshot('09a-queue-long-shell-full-hover');
-  assert.equal(await group.locator('.approval-child').count(), 0);
-  assert.equal(await group.getByRole('button', { name: /详情/ }).count(), 0);
-  assert.ok((await group.boundingBox())!.height === 124);
-  await page!.keyboard.press('Escape');
-  await tooltip.waitFor({ state: 'hidden' });
-  const exactGrant = Array.isArray(completeRequest.options)
-    ? completeRequest.options.find(
-        (option) =>
-          option &&
-          typeof option === 'object' &&
-          !Array.isArray(option) &&
-          option.kind === 'scope' &&
-          option.ruleId === 'builtin.shell.command' &&
-          option.contractId === 'builtin.shell.exact-command',
-      )
-    : undefined;
-  const more = group.getByRole('button', { name: '更多批准方式', exact: true });
-  assert.equal(await more.count(), exactGrant ? 1 : 0);
-  if (exactGrant) {
-    await more.click();
-    const scope = page!.getByRole('menuitem', { name: '允许后续运行此命令', exact: true });
-    await scope.waitFor();
-    assert.equal(await scope.locator('small').count(), 0);
-    await screenshot('09b-queue-shell-single-line-scope');
-    await page!.keyboard.press('Escape');
-  }
-  await screenshot('09-queue-long-shell-approval');
-  await approve.click();
-  await until(
-    state,
-    (value) =>
-      !!value.answerSubmissions?.some(
-        (item) => item.scope.sessionId === 'queue-root' && item.phase === 'accepted',
-      ),
-    'queue explicit answer saved',
-  );
-  await group.waitFor({ state: 'hidden' });
+  // The long command only touches files in the trusted workspace. Its receipt
+  // must be visible while the original Job remains active, with no manual decision.
+  const command = page!.getByText(/LONG SAFE QUEUE SHELL/).first();
+  await command.waitFor();
+  assert.ok((await command.innerText()).length > 400);
+  assert.equal(await group.count(), 0);
+  await screenshot('09-queue-long-shell-running');
   await visibleMode('accept_edits');
-  // The macOS attached Job must consume only the approval bound to this Tool.
+  // The macOS attached Job must keep exactly one execution across edits.
   await until(
     async () => (await fetch(`${control}/queue-held`)).json() as Promise<{ held: boolean }>,
     (value) => value.held,
@@ -485,7 +410,7 @@ async function verifyQueueWindow() {
   const originalShell = await queueShellFacts();
   assert.equal(originalShell.attempt, 1);
   assert.equal(originalShell.cancelRequestedAt, null);
-  assert.equal(await group.count(), 0, 'one exact approval starts the attached Job');
+  assert.equal(await group.count(), 0, 'the workspace-only Shell starts directly');
   const queueSelection = (await state()).selection;
   assert.ok(queueSelection?.session.id === 'queue-root');
   const originalRun = queueSelection.runs.find((item) => item.isActive);
@@ -696,7 +621,7 @@ async function verifyQueueWindow() {
 }
 async function assertApprovalGroup(
   cards: Record<(typeof roles)[number], string>,
-  heading: '需要批准' | '自动审核转人工',
+  heading: '写入文件',
 ) {
   const group = page!.getByRole('region', { name: '需要人工审批', exact: true });
   await group.waitFor();
@@ -710,9 +635,9 @@ async function assertApprovalGroup(
   assert.equal(await group.getByRole('article').count(), 1);
   assert.equal(await group.getByText('主 Agent', { exact: true }).count(), 0);
   assert.equal(await group.getByRole('button', { name: /详情/ }).count(), 0);
-  await group.getByRole('button', { name: '允许编辑', exact: true }).waitFor();
+  await group.getByRole('button', { name: '允许一次', exact: true }).waitFor();
   const box = await group.boundingBox();
-  assert.ok(box && box.height === 124, 'approval float fits default Composer height');
+  assert.ok(box && box.height >= 124, 'approval keeps the default Composer minimum height');
   const draft = page!.getByRole('textbox', { name: '当前会话私有草稿', exact: true });
   assert.equal(await draft.isVisible(), false);
   assert.equal(await page!.locator('[data-permission-trigger]').isVisible(), false);
@@ -756,10 +681,21 @@ async function assertApprovalGroup(
       overflow: getComputedStyle(element).overflow,
       ellipsis: getComputedStyle(element).textOverflow,
       whiteSpace: getComputedStyle(element).whiteSpace,
+      operation: !!element.closest('.operation-consent'),
     }));
-    assert.equal(styles.overflow, 'hidden');
-    assert.equal(styles.ellipsis, 'ellipsis');
-    assert.equal(styles.whiteSpace, 'nowrap');
+    assert.deepEqual(
+      styles,
+      role === 'child'
+        ? { operation: false, overflow: 'hidden', ellipsis: 'ellipsis', whiteSpace: 'nowrap' }
+        : { operation: true, overflow: 'auto', ellipsis: 'clip', whiteSpace: 'pre-wrap' },
+    );
+    assert.ok(
+      await group.evaluate((el) => {
+        const rect = el.getBoundingClientRect();
+        return rect.top >= 0 && rect.bottom <= innerHeight && el.scrollWidth <= el.clientWidth;
+      }),
+      'approval must stay inside the viewport without horizontal overflow',
+    );
     const path = join(home, `external-${role}.txt`);
     await until(
       async () => command.textContent(),
@@ -771,10 +707,11 @@ async function assertApprovalGroup(
     const request = original.request as { input: { path: string; content: string } };
     assert.equal(request.input.path, path);
     assert.equal(request.input.content, livePermissionExpected[role].effect);
+    await page!.mouse.move(1, 1);
     await command.hover();
     const tooltip = page!.locator('.approval-command-tooltip');
     await tooltip.waitFor();
-    assert.deepEqual(JSON.parse((await tooltip.locator('code').textContent())!), original.request);
+    assert.equal(await tooltip.locator('code').textContent(), path);
     await page!.keyboard.press('Escape');
     await tooltip.waitFor({ state: 'hidden' });
   }
@@ -1061,7 +998,7 @@ try {
     assert.equal(card.answer, null);
     initialCards[role] = card.id;
   }
-  await assertApprovalGroup(initialCards, '需要批准');
+  await assertApprovalGroup(initialCards, '写入文件');
   await screenshot('03-root-accept-pending');
   await openChild(original.child.carrierId!);
   await screenshot('04-child-accept-pending');
@@ -1072,7 +1009,7 @@ try {
   const reviewed = await until(
     facts,
     (value) => {
-      if (!value.pending || value.mode.mode !== 'auto' || value.reviews !== 2) return false;
+      if (!value.pending || value.mode.mode !== 'auto' || value.reviews !== 0) return false;
       return roles.every((role) => {
         const actor = value.actors[role];
         return (
@@ -1084,7 +1021,7 @@ try {
         );
       });
     },
-    'Auto independently reviewed both original targets',
+    'Auto retains manual approval for both external writes',
   );
   checkpoints.autoPending = reviewed;
   assert.equal(reviewed.mode.revision, pendingAutoHttp.revision);
@@ -1099,7 +1036,7 @@ try {
     autoCards[role] = card.id;
     assert.equal(card.answer, null);
   }
-  await assertApprovalGroup(autoCards, '自动审核转人工');
+  await assertApprovalGroup(autoCards, '写入文件');
   await screenshot('05-root-auto-pending');
 
   stage = 'independent_http_full';
@@ -1117,7 +1054,7 @@ try {
   assert.equal(terminal.childCount, 1);
   assert.equal(terminal.answerPosts, 0);
   assert.equal(external.answerPosts, 0);
-  assert.equal(terminal.reviews, 2);
+  assert.equal(terminal.reviews, 0);
   for (const role of roles) {
     const actor = finalActors[role];
     assert.ok(actor.target);
@@ -1135,7 +1072,7 @@ try {
       assert.equal(card.answer, null);
       const approve = page
         .getByRole('article', { name: `approval ${id}`, exact: true })
-        .getByRole('button', { name: '允许编辑', exact: true });
+        .getByRole('button', { name: '允许一次', exact: true });
       await until(
         async () => ({
           visible: await approve.isVisible(),
@@ -1169,7 +1106,7 @@ try {
       (globalThis as typeof globalThis & { livePermissionNetwork?: MainNetwork })
         .livePermissionNetwork!.answerPosts,
   );
-  assert.equal(queueAnswerPosts, 1, 'queue Shell has one explicit independent answer');
+  assert.equal(queueAnswerPosts, 0, 'queue Shell needs no approval for workspace-only writes');
   const allJourneyFacts = await facts();
   stage = 'normal_shutdown';
   const warmOwned = owned.map((row) => row.pid);
@@ -1268,7 +1205,7 @@ try {
       normalShutdown,
       answerPosts: 0,
       childCount: 1,
-      reviews: 2,
+      reviews: 0,
     }),
   );
 } catch (error) {

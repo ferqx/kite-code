@@ -240,7 +240,7 @@ export function createSqliteReadLane(
     return current;
   }
 
-  const store = new Proxy(
+  const store = new Proxy<Pick<Store, 'close'>>(
     {
       async close() {
         closed = true;

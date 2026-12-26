@@ -10,7 +10,7 @@ await runServiceProcess({
     ...fixedNativeModel(
       createFixedModel([
         [
-          { type: 'tool_call', id: 'question', name: 'fixture.question', arguments: '{}' },
+          { type: 'tool_call', id: 'question', name: 'ask_user', arguments: '{}' },
           { type: 'finish', reason: 'tool_calls', usage: { inputTokens: 1, outputTokens: 1 } },
         ],
         [
@@ -31,7 +31,7 @@ await runServiceProcess({
         apiMajor: 1,
         tools: [
           {
-            id: 'fixture.question',
+            id: 'ask_user',
             version: '1',
             description: 'Owned original answer effect',
             inputSchema: { type: 'object' },

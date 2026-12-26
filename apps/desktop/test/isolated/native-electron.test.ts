@@ -246,15 +246,15 @@ test.skipIf(process.platform !== 'darwin')(
     writeFileSync(
       userConfiguration.path,
       JSON.stringify({
-        modelId: 'local',
-        models: [
-          {
-            id: 'local',
-            provider: 'compatible',
-            model: 'local',
+        providers: {
+          local: {
+            type: 'openai-compatible',
+            name: 'OpenAI-compatible',
             baseURL: `http://127.0.0.1:${provider.port}/v1`,
+            models: { local: {} },
           },
-        ],
+        },
+        agent: { model: 'local:local' },
       }),
     );
     stage('spawn-driver');

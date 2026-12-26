@@ -34,6 +34,8 @@ const [outdir, root, electronExecutable, requestJson, corePath, workspace, packa
 const { _electron } = createRequire(packagePath!)('playwright') as typeof import('playwright');
 const input = JSON.parse(readFileSync(requestJson!, 'utf8')),
   base = `${root}-native-caller-window-${input.kind}`;
+const selectionNeedsOriginalCommand =
+  input.kind === 'run.start' || input.kind === 'input.follow_up';
 let application: Awaited<ReturnType<typeof _electron.launch>> | undefined;
 let renderer: import('playwright').Page | undefined;
 async function launch(cold = false) {
@@ -92,9 +94,9 @@ async function launch(cold = false) {
   const page = await nativeRootPage(app, 15000);
   renderer = page;
   page.setDefaultTimeout(15000);
-  // The active follow-up needs this command GET to load its view. Observe the lost
+  // An active Run needs this command GET to load its view. Observe the lost
   // first lookup in Main before selecting it, or the held second GET blocks selection.
-  if (cold && input.kind === 'input.follow_up') {
+  if (cold && selectionNeedsOriginalCommand) {
     await page.getByRole('button', { name: 'Original recovery', exact: true }).waitFor();
     return { app, page };
   }
@@ -103,7 +105,10 @@ async function launch(cold = false) {
 }
 async function openOriginalSession(page: import('playwright').Page) {
   await selectNativeFixtureSession(page, 'Original recovery', 's');
-  await page.locator('[role="textbox"][aria-label="当前会话私有草稿"]').waitFor();
+  await page
+    .locator('.session-header .breadcrumb')
+    .getByText('Original recovery', { exact: true })
+    .waitFor();
   await openSessionTools(page);
   // Assert the same complete Main snapshot that satisfied the readiness check.
   const ready = await observedState(
@@ -152,6 +157,11 @@ function assertStartupResume(facts: ReturnType<typeof rows>, runId: string) {
 async function verifyColdExecutions(before: ReturnType<typeof rows>) {
   const expected = new Set(before.executions.map((row) => row.id));
   let after = rows();
+  if (input.kind === 'run.start') {
+    const run = before.runs.find((row) => row.origin_command_id === input.commandId);
+    assert.ok(run && typeof run.id === 'string');
+    assertStartupResume(after, run.id);
+  }
   if (input.kind === 'input.follow_up') {
     // The interrupted model may resume once. The already completed tool must not run again.
     const run = before.runs.find((row) => row.origin_command_id === input.commandId);
@@ -280,12 +290,40 @@ try {
     input.executionId = jobs[0]!.id;
     siblingId = jobs[1]!.id;
   }
-  // Hold warm automatic lookups for both inputs until this process is killed. The
-  // original batch may finish, but this case must retain an unknown caller row
-  // so the cold original-ID lookup, rather than a warm GET, resolves the loss.
-  await app.evaluate(
-    `(()=>{const original=globalThis.fetch,http=process.getBuiltinModule('node:http');globalThis.__callerPosts=0;globalThis.__callerGets=[];globalThis.fetch=async(url,init)=>{const path=new URL(String(url)).pathname;if(${JSON.stringify(input.kind === 'input.steer' || input.kind === 'input.follow_up')}&&(init?.method??'GET')==='GET'&&path===${JSON.stringify(`/v1/commands/${input.commandId}`)})return new Promise(()=>{});if(init?.method!=='POST'||path!=='/v1/sessions/s/commands'||JSON.parse(init.body).commandId!==${JSON.stringify(input.commandId)})return original(url,init);globalThis.__callerPosts++;return new Promise((resolve,reject)=>{const request=http.request(String(url),{method:'POST',headers:init.headers},response=>{const socket=response.socket;const body=new ReadableStream({start(controller){response.on('data',()=>{socket.destroy();controller.error(Error('owned_physical_response_loss'));});response.on('error',error=>controller.error(error));}});resolve(new Response(body,{status:response.statusCode,headers:{'content-type':'application/json'}}));});request.on('error',reject);request.end(init.body);});};})()`,
-  );
+  // Keep the warm caller unresolved until the crash. The active run.start view
+  // also reads its original command, so that read must settle without a receipt.
+  await app.evaluate(`(() => {
+    const original = globalThis.fetch, http = process.getBuiltinModule('node:http');
+    const commandId = ${JSON.stringify(input.commandId)};
+    globalThis.__callerPosts = 0;
+    globalThis.__callerGets = [];
+    globalThis.fetch = async (url, init) => {
+      const path = new URL(String(url)).pathname;
+      if ((init?.method ?? 'GET') === 'GET' && path === '/v1/commands/' + commandId) {
+        if (${JSON.stringify(input.kind === 'run.start')}) throw Error('warm_original_lookup_held');
+        if (${JSON.stringify(input.kind === 'input.steer' || input.kind === 'input.follow_up')})
+          return new Promise(() => {});
+      }
+      if (init?.method !== 'POST' || path !== '/v1/sessions/s/commands' ||
+          JSON.parse(init.body).commandId !== commandId) return original(url, init);
+      globalThis.__callerPosts++;
+      return new Promise((resolve, reject) => {
+        const request = http.request(String(url), { method: 'POST', headers: init.headers }, response => {
+          const socket = response.socket;
+          const body = new ReadableStream({ start(controller) {
+            response.on('data', () => {
+              socket.destroy();
+              controller.error(Error('owned_physical_response_loss'));
+            });
+            response.on('error', error => controller.error(error));
+          }});
+          resolve(new Response(body, { status: response.statusCode, headers: { 'content-type': 'application/json' } }));
+        });
+        request.on('error', reject);
+        request.end(init.body);
+      });
+    };
+  })()`);
   let draft: { id: string; revision: string; textDigest: string } | undefined;
   if (input.kind === 'input.steer') {
     const saved = (await page.evaluate(async (input) => {
@@ -340,6 +378,18 @@ try {
   assert.equal(await app.evaluate('globalThis.__callerPosts'), 1);
   assert.deepEqual(await readNativeCallerRequest(page, 1, input.commandId), input);
   assert.equal(rows().commands.length, 1);
+  if (input.kind === 'run.start') {
+    // Crash at a durable pending approval so cold recovery cannot be confused
+    // with the first dispatch of a Run that was still starting.
+    const deadline = Date.now() + 15000;
+    for (;;) {
+      const facts = rows();
+      const run = facts.runs.find((row) => row.origin_command_id === input.commandId);
+      if (facts.commands[0]?.status === 'applied' && run?.status === 'waiting_interaction') break;
+      if (Date.now() >= deadline) throw Error('original_run_approval_not_ready');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  }
   if (originalApproval) {
     // Both inputs wait behind the original Tool batch. Answer its original
     // Files approval; the new input must not retire, bypass or replay that Tool.
@@ -460,7 +510,7 @@ try {
     'unknown',
   );
   if (!(await app.evaluate('globalThis.__callerFirstGetLost'))) {
-    if (input.kind === 'input.follow_up') {
+    if (selectionNeedsOriginalCommand) {
       const lost = await page.evaluate(
         async (commandId) =>
           window.kiteNative!.request({ method: 'caller.lookup', generation: 1, commandId }),
@@ -482,7 +532,7 @@ try {
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
   });
-  if (input.kind !== 'input.follow_up')
+  if (!selectionNeedsOriginalCommand)
     await page.getByText(new RegExp(`原申请\\s*${input.commandId}.*unknown`)).waitFor();
   await observedState(
     page,
@@ -493,11 +543,13 @@ try {
   assert.equal(await app.evaluate('globalThis.__callerFirstGetLost'), true);
   assert.equal(await app.evaluate('globalThis.__callerPosts'), 0);
   await app.evaluate('globalThis.__releaseColdLookups()');
-  if (input.kind === 'input.follow_up') await openOriginalSession(page);
+  if (selectionNeedsOriginalCommand) await openOriginalSession(page);
   const status = page.getByText(
     new RegExp(`原申请\\s*${input.commandId}.*(applied|accepted|rejected)`),
   );
-  if (input.kind !== 'input.follow_up' || !(await status.isVisible())) {
+  // Selection triggers the automatic original-ID lookup. Clicking again while its
+  // receipt is pending would create an extra manual GET.
+  if (!selectionNeedsOriginalCommand) {
     console.error('caller checkpoint original GET click');
     await page
       .getByRole('button', { name: `只查原申请 · ${input.commandId}`, exact: true })
@@ -531,7 +583,8 @@ try {
   }
   // The renderer may also reconcile the saved unknown row after its cold
   // selection completes. Every read must still query this one original ID.
-  assert.ok(gets.length >= 2 && gets.length <= 3);
+  // An active Run also reads its original command while opening the session.
+  assert.ok(gets.length >= 2 && gets.length <= (selectionNeedsOriginalCommand ? 4 : 3));
   assert.ok(gets.every((path) => path === `/v1/commands/${input.commandId}`));
   await verifyColdExecutions(beforeFacts);
   await page.getByRole('button', { name: `原完整请求 · ${input.commandId}`, exact: true }).click();

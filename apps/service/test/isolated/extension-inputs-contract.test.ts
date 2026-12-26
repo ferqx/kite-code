@@ -24,6 +24,7 @@ test('actual HTTP forwards independent original start/followup intents and publi
   });
   const model = createFixedModel(
     Array.from({ length: 4 }, () => [
+      { type: 'text_delta' as const, text: 'Confirmed.' },
       {
         type: 'finish' as const,
         reason: 'stop' as const,
@@ -185,7 +186,12 @@ test('custom Service capability cannot advertise extension input support for uns
       'run_resume',
       'session_recovery',
       'session_reconciliation',
+      'session_state',
+      'conversation_window',
+      'conversation_window_latest',
+      'conversation_window_anchor',
       'pending_input_queue',
+      'web_search_evidence',
     ]);
     expect(service.bootstrap.capabilities).not.toContain('run_extension_inputs');
   } finally {

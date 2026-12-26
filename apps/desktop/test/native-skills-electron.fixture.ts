@@ -39,6 +39,10 @@ async function launch() {
   });
   const page = await nativeRootPage(app, 15000);
   page.setDefaultTimeout(15000);
+  observedPage = page;
+  const firstProject = page.getByRole('button', { name: 'Skills', exact: true }).first();
+  await firstProject.waitFor();
+  if ((await firstProject.getAttribute('aria-expanded')) === 'false') await firstProject.click();
   await page.getByRole('button', { name: 'Skills Window', exact: true }).waitFor();
   const children = nativeServicePids(app.process().pid!, electronExecutable, serviceEntry);
   assert.equal(children.length, 1);
@@ -128,17 +132,19 @@ try {
     assert.equal(observed.selection?.executions.length, 0);
   }
   const builtinSource = '内置技能';
-  const builtinRows = () => panel().locator('li').filter({ hasText: builtinSource });
-  const userRows = () => panel().locator('li').filter({ hasNotText: builtinSource });
+  const builtinRows = () =>
+    panel().locator('.kite-marketplace-card-meta').filter({ hasText: builtinSource });
+  const userRows = () =>
+    panel().locator('.kite-marketplace-card-meta').filter({ hasText: '个人技能' });
   async function complete(count: number) {
     await page.waitForFunction(
       ({ expected, builtinSource }) => {
         const catalogue = document.querySelector('[aria-label="Skills 目录"]');
-        const rows = [...(catalogue?.querySelectorAll('li') ?? [])];
+        const rows = [...(catalogue?.querySelectorAll('.kite-marketplace-card-meta') ?? [])];
         return (
           catalogue?.getAttribute('aria-busy') !== 'true' &&
           rows.some((row) => row.textContent?.includes(builtinSource)) &&
-          rows.filter((row) => !row.textContent?.includes(builtinSource)).length === expected
+          rows.filter((row) => row.textContent?.includes('个人技能')).length === expected
         );
       },
       { expected: count, builtinSource },
@@ -263,10 +269,13 @@ try {
   await skills();
   await complete(306);
   await details('Refreshed metadata', ['OWNED_FILE_REFRESH_TAIL']);
-  assert.equal(
-    await panel().getByRole('button', { name: '查看 Second workspace 详情', exact: true }).count(),
-    0,
-  );
+  const secondSkill = () =>
+    panel().getByRole('button', {
+      name: '查看 Second workspace 详情，来源：Second Skills 项目',
+      exact: true,
+    });
+  await secondSkill().waitFor();
+  assert.equal(await secondSkill().count(), 1);
   await select('Skills Window', 'skills-window', 'w');
   await skills();
   await complete(306);
@@ -277,6 +286,7 @@ try {
   assert.equal(await panel().count(), 0);
   await skills();
   await complete(306);
+  assert.equal(await secondSkill().count(), 1, 'project attribution survives a workspace switch');
   stage('user_scope_survives_session_and_workspace_switches');
   physical.push(...(await app!.evaluate(() => (globalThis as FixtureGlobals).skillsPhysical)));
   assert.deepEqual(
@@ -288,6 +298,7 @@ try {
   );
   await page.context().tracing.stop({ path: join(home!, 'window-trace.zip') });
   await close();
+  writeFileSync(join(workspace, '.kite-code', 'kite-code.jsonc'), originalProject);
   page = await launch();
   await skills();
   await complete(306);
@@ -329,7 +340,7 @@ try {
     runs: 0,
     executions: 0,
   });
-  assert.deepEqual(JSON.parse(readFileSync(userConfiguration, 'utf8')).models, []);
+  assert.deepEqual(JSON.parse(readFileSync(userConfiguration, 'utf8')), JSON.parse(originalUser));
   await page.context().tracing.stop({ path: join(home!, 'cold-trace.zip') });
   await close();
   writeFileSync(

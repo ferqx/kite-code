@@ -20,8 +20,10 @@ import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-assets';
 import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
-import { ordinaryHostConfigurationDefaults } from '../../../service/src/configuration-defaults';
-import { userConfigurationPath } from '../../../service/test/fixtures/user-configuration-fixture';
+import {
+  localModelConfiguration,
+  userConfigurationPath,
+} from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeCandidate } from '../../scripts/build-native';
 import { buildNativeDriver } from '../native-driver-build.fixture';
 import { readLivePermissionFacts } from '../native-live-permission-facts.fixture';
@@ -333,23 +335,20 @@ test.skipIf(process.platform !== 'darwin')(
         },
       });
       const enabled = new Set(['shell.execute', 'files.write', 'task.spawn', 'task.events']);
+      const configuration = localModelConfiguration(`${provider.url.href}v1`, {
+        id: 'fixed',
+        tools: [...enabled],
+      });
       writeFileSync(
         userConfigurationPath(home),
         JSON.stringify({
-          modelId: 'fixed',
-          models: [
-            {
-              id: 'fixed',
-              provider: 'compatible',
-              model: 'fixed',
-              modelCapabilities: { contextWindowTokens: 1000000 },
-              baseURL: `${provider.url.href}v1`,
+          ...configuration,
+          providers: {
+            fixed: {
+              ...configuration.providers.fixed,
+              models: { fixed: { contextWindowTokens: 1_000_000 } },
             },
-          ],
-          tools: ordinaryHostConfigurationDefaults(true, true, true, true).tools.map(({ id }) => ({
-            id,
-            enabled: enabled.has(id),
-          })),
+          },
         }),
       );
       await buildNativeDriver(root, 'native-live-permissions-electron.fixture.ts');
@@ -406,12 +405,12 @@ test.skipIf(process.platform !== 'darwin')(
       expect(report.electronExitCode).toBe(0);
       expect(report.rendererVisibleModeSynchronized).toBe(true);
       expect(report.answerPosts).toBe(0);
-      expect(report.reviews).toBe(2);
+      expect(report.reviews).toBe(0);
       expect(report.childCount).toBe(1);
       expect(childReports).toBe(1);
       expect(report.queueWindowVerified).toBe(true);
       expect(report.queueColdWindowVerified).toBe(true);
-      expect(report.queueAnswerPosts).toBe(1);
+      expect(report.queueAnswerPosts).toBe(0);
       expect(report.queueEvidence.hoverOpened).toBe(true);
       expect(readFileSync(mainEffectPath, 'utf8')).toBe('MAIN EFFECT\n');
       expect(readFileSync(childEffectPath, 'utf8')).toBe('CHILD EFFECT\n');

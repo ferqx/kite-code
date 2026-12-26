@@ -34,7 +34,6 @@ beforeAll(async () => {
   const result = await Bun.build({
     entrypoints: [
       fileURLToPath(new URL('../fixtures/shared-management-daemon-child.ts', import.meta.url)),
-      fileURLToPath(new URL('../fixtures/shared-management-driver.ts', import.meta.url)),
     ],
     target: 'bun',
     packages: 'external',
@@ -42,7 +41,8 @@ beforeAll(async () => {
   });
   expect(result.success).toBe(true);
   entry = join(dirname(old), 'shared-management-daemon-child.js');
-  driver = join(dirname(old), 'shared-management-driver.js');
+  // Run the driver as its own module so importing host/main cannot also start the default CLI.
+  driver = fileURLToPath(new URL('../fixtures/shared-management-driver.ts', import.meta.url));
 }, 60000);
 afterAll(() => {
   if (root) rmSync(root, { recursive: true, force: true });

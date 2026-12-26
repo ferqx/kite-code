@@ -167,7 +167,7 @@ async function fixture(scenario: Scenario) {
           type: 'http',
           url: remote.url.href,
           auth: { type: 'none' },
-          unknown: 'PRIVATE_SOURCE_MARKER',
+          name: 'PRIVATE_SOURCE_MARKER',
         },
       },
     }),
@@ -273,18 +273,28 @@ async function fixture(scenario: Scenario) {
   writeFileSync(
     join(profile.profilePath, 'config.jsonc'),
     JSON.stringify({
-      modelId: 'fixed',
-      models: [
-        { id: 'fixed', provider: 'compatible', model: 'fixed', baseURL: `${provider.url.href}v1` },
-      ],
-      tools: [
-        { id: 'task.spawn', definitionVersion: '1' },
-        ...(scenario === 'followup' ? [{ id: 'task.follow_up', definitionVersion: '1' }] : []),
-      ],
+      agent: { model: 'local:fixed' },
+      providers: {
+        local: {
+          type: 'openai-compatible',
+          baseURL: `${provider.url.href}v1`,
+          models: { fixed: {} },
+        },
+      },
     }),
   );
   // Default role resolver and durable permission manager; only owned HTTP transport opt-in is supplied.
   const host = createDefaultProcessConfiguration({
+    hostConfiguration: {
+      configuration: {
+        tools: [
+          { id: 'task.spawn', definitionVersion: '1' },
+          { id: 'mcp.sources.list', definitionVersion: '1' },
+          { id: 'mcp.connect', definitionVersion: '1' },
+          ...(scenario === 'followup' ? [{ id: 'task.follow_up', definitionVersion: '1' }] : []),
+        ],
+      },
+    },
     userConfigurationPath: profile.profilePath + '/config.jsonc',
     profile,
     mcpSources: { http: { allowLoopbackForTests: true } },

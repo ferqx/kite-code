@@ -926,7 +926,16 @@ export function createPlanTools(
         const match = /^plan\/([^/]+)\/(\d+)$/.exec(key);
         if (!match) throw new AgentError('plan_file_recovery_required');
         planId = decodeURIComponent(match[1]!);
-        expectedVersion = plan?.planId === planId && plan.key !== key ? plan.version! : null;
+        // A pending publication can reuse an older plan ID while another plan
+        // remains current. Its original pointer CAS still targets that current version.
+        if (
+          plan &&
+          plan.key !== key &&
+          (plan.planId === planId ||
+            (await latestPlanDocument(context, planId, Number(plan.version))))
+        )
+          expectedVersion = plan.version!;
+        else expectedVersion = null;
       }
       return { ...value, planId, expectedVersion, pointerRevision: record?.revision ?? null };
     }

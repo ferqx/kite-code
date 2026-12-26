@@ -3,6 +3,7 @@ import {
   cpSync,
   existsSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -12,7 +13,10 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
-import { ownedUserConfiguration } from '../../../apps/service/test/fixtures/user-configuration-fixture';
+import {
+  localModelConfiguration,
+  ownedUserConfiguration,
+} from '../../../apps/service/test/fixtures/user-configuration-fixture';
 import { privateDirectory } from '../../fixtures/test-filesystem';
 
 const repositoryRoot = resolve(import.meta.dir, '../../..');
@@ -97,16 +101,17 @@ test('actual single-file default Service protects loader companions without prot
     for (const path of [
       'storage/worker/main.js',
       'storage/worker/observer-preload.js',
-      'storage/migrations/0001-baseline.sql',
-      'storage/migrations/0002-recovery-audit.sql',
-      'storage/migrations/0003-session-reconciliation.sql',
-      'storage/migrations/0004-pending-input-order.sql',
-      'storage/migrations/0005-authorization-check.sql',
-      'storage/migrations/0006-input-file-imports.sql',
+      ...readdirSync(join(agent, 'storage/migrations'))
+        .filter((name) => name.endsWith('.sql'))
+        .map((name) => 'storage/migrations/' + name),
     ]) {
       privateDirectory(join(root, path.substring(0, path.lastIndexOf('/'))));
       cpSync(join(agent, path), join(root, path));
     }
+    cpSync(join(agent, 'platform/process/tools'), join(root, 'platform/process/tools'), {
+      recursive: true,
+    });
+    cpSync(join(agent, 'skills/office'), join(root, 'skills/office'), { recursive: true });
     privateDirectory(join(root, 'native/files'));
     cpSync(join(agent, 'native/files'), join(root, 'native/files'), { recursive: true });
     const filesNativeBytes = ['files.node', 'manifest.json'].map((name) => ({
@@ -125,7 +130,8 @@ test('actual single-file default Service protects loader companions without prot
 
     // The workspace contains the candidate, so denial cannot be explained by outside-workspace access.
     const workspace = root;
-    const dataRoot = join(home, '.kite-code', 'unified-agent');
+    // A separately deployed profile is protected even when nested inside the workspace.
+    const dataRoot = join(root, 'isolated-data');
     const setup = join(root, 'setup.mjs');
     writeFileSync(
       setup,
@@ -140,8 +146,8 @@ test('actual single-file default Service protects loader companions without prot
       'storage/worker/main.js',
       'storage/worker/observer-preload.js',
       'storage/migrations/0001-baseline.sql',
-      'storage/migrations/0005-authorization-check.sql',
-      'storage/migrations/0006-input-file-imports.sql',
+      'storage/migrations/0005-startup-worktrees.sql',
+      'storage/migrations/0006-startup-worktree-failure-retry.sql',
       'extractor-worker.js',
       'extractor-worker.sha256',
       'stdio-guardian.js',
@@ -152,11 +158,11 @@ test('actual single-file default Service protects loader companions without prot
     ];
     expect([normalPath, ...protectedPaths].every((path) => !path.startsWith('../'))).toBe(true);
     const calls = [
-      { name: 'write_file', input: { path: normalPath, content: '邻近 UTF8 😀\r\n', base: null } },
+      { name: 'write_file', input: { path: normalPath, content: '邻近 UTF8 😀\r\n' } },
       { name: 'read_file', input: { path: normalPath } },
       ...protectedPaths.flatMap((path) => [
         { name: 'read_file', input: { path } },
-        { name: 'write_file', input: { path, content: 'MUST NEVER WRITE', base: null } },
+        { name: 'write_file', input: { path, content: 'MUST NEVER WRITE' } },
       ]),
     ];
     const messages: unknown[][] = [];
@@ -188,16 +194,12 @@ test('actual single-file default Service protects loader companions without prot
       },
     });
     const configPath = join(profile.profilePath, 'config.jsonc');
-    const configBytes = JSON.stringify({
-      modelId: 'fixed',
-      tools: [
-        { id: 'files.read', definitionVersion: '5' },
-        { id: 'files.write', definitionVersion: '3' },
-      ],
-      models: [
-        { id: 'fixed', provider: 'compatible', model: 'fixed', baseURL: `${provider.url.href}v1` },
-      ],
-    });
+    const configBytes = JSON.stringify(
+      localModelConfiguration(`${provider.url.href}v1`, {
+        id: 'fixed',
+        tools: ['files.read', 'files.write'],
+      }),
+    );
     writeFileSync(configPath, configBytes, { mode: 0o600 });
     // Retain the original Profile file as a protected target; models use the user source.
     writeFileSync(userConfiguration.path, configBytes, { mode: 0o600 });
@@ -258,10 +260,12 @@ try {
     expect(toolMessages).toHaveLength(calls.length);
     expect(
       toolMessages.filter((message) =>
-        JSON.stringify(message.content).includes('file_path_protected'),
+        /This path is protected\.|file_path_protected/.test(JSON.stringify(message.content)),
       ),
     ).toHaveLength(protectedPaths.length * 2);
-    expect(JSON.stringify(toolMessages.slice(0, 2))).not.toContain('file_path_protected');
+    expect(JSON.stringify(toolMessages.slice(0, 2))).not.toMatch(
+      /This path is protected\.|file_path_protected/,
+    );
     expect(JSON.stringify(toolMessages[1])).toContain('邻近 UTF8');
     expect(readFileSync(join(root, 'neighbor.txt'), 'utf8')).toBe('邻近 UTF8 😀\r\n');
     expect(readFileSync(configPath, 'utf8')).toBe(configBytes);
@@ -324,12 +328,12 @@ await runServiceProcess({async configure(startup){const extractor=createPassiveW
       calls.length,
       {
         name: 'write_file',
-        input: { path: 'neighbor-custom.txt', content: '邻近 UTF8 😀\r\n', base: null },
+        input: { path: 'neighbor-custom.txt', content: '邻近 UTF8 😀\r\n' },
       },
       { name: 'read_file', input: { path: 'neighbor-custom.txt' } },
       ...customProtected.flatMap((path) => [
         { name: 'read_file', input: { path } },
-        { name: 'write_file', input: { path, content: 'MUST NEVER WRITE', base: null } },
+        { name: 'write_file', input: { path, content: 'MUST NEVER WRITE' } },
       ]),
     );
     messages.length = 0;
@@ -358,7 +362,7 @@ await runServiceProcess({async configure(startup){const extractor=createPassiveW
     );
     expect(
       customTools.filter((message) =>
-        JSON.stringify(message.content).includes('file_path_protected'),
+        /This path is protected\.|file_path_protected/.test(JSON.stringify(message.content)),
       ),
     ).toHaveLength(customProtected.length * 2);
     expect(readFileSync(join(root, 'neighbor-custom.txt'), 'utf8')).toBe('邻近 UTF8 😀\r\n');

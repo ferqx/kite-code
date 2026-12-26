@@ -5,7 +5,10 @@ import { pathToFileURL } from 'node:url';
 import { selectProfile } from '@kite-ai/agent/profile';
 import type { CLIServiceArtifact } from '@kite-ai/cli/host';
 import { launchPairedService } from '@kite-ai/service/paired';
-import { ownedUserConfiguration } from '../../../../apps/service/test/fixtures/user-configuration-fixture';
+import {
+  localModelConfiguration,
+  ownedUserConfiguration,
+} from '../../../../apps/service/test/fixtures/user-configuration-fixture';
 import type {
   CaseEvidence,
   ResourceObservation,
@@ -64,18 +67,11 @@ export async function runTuiCase(
   Object.assign(userConfiguration.homeEnvironment, loopbackModelEnvironment(server.url));
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'soak-tui' });
   privateDirectory(profile.profilePath);
-  privateDirectory(join(profile.profilePath, 'ui'));
-  writeFileSync(join(profile.profilePath, 'ui/preferences.jsonc'), '{"language":"en-US"}', {
-    mode: 0o600,
-  });
   writeFileSync(
     userConfiguration.path,
     JSON.stringify({
-      modelId: 'fixed',
-      tools: [],
-      models: [
-        { id: 'fixed', provider: 'compatible', model: 'fixed', baseURL: `${server.url.href}v1` },
-      ],
+      ...localModelConfiguration(`${server.url.href}v1`, { id: 'fixed', tools: [] }),
+      ui: { language: 'en-US' },
     }),
     { mode: 0o600 },
   );

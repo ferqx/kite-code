@@ -155,7 +155,7 @@ test('real UnifiedExecution dispatches paged and full reads; denied requests hav
     },
   };
   const model = createFixedModel([
-    call('read_file', { path: 'root.ts', start_line: 2, max_lines: 1 }),
+    call('read_file', { path: 'root.ts', offset: 2, limit: 1 }),
     [finish],
     call('read_file', { path: 'root.ts' }),
     [finish],
@@ -270,15 +270,15 @@ test('glob traverses formerly capped directory count; paged large read keeps ful
   const f = fixture();
   try {
     const content = 'short line\n'.repeat(200000);
-    writeFileSync(join(f.root, 'large'), content);
+    writeFileSync(join(f.root, 'large.txt'), content);
     const tool = createFileTools(f.files).find((value) => value.id === 'files.read')!;
     const context = { signal: new AbortController().signal } as Parameters<typeof tool.execute>[1];
-    const full = await tool.execute({ path: 'large', limit: 200000 }, context);
+    const full = await tool.execute({ path: 'large.txt', limit: 200000 }, context);
     expect(full).toMatchObject({
       outcome: 'failed',
       details: { code: 'artifact_publication_unavailable' },
     });
-    const page = await tool.execute({ path: 'large', offset: 2, limit: 2 }, context);
+    const page = await tool.execute({ path: 'large.txt', offset: 2, limit: 2 }, context);
     expect(page.outcome).toBe('succeeded');
     const result = JSON.parse(page.content);
     expect(result.content).toBe('short line\nshort line\n');

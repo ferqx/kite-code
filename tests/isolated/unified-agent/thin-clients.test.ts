@@ -101,6 +101,7 @@ test('CLI acceptance stays pending until real Run terminal; Ctrl+C targets origi
         started.release();
         await held.wait;
         signal.throwIfAborted();
+        yield { type: 'text_delta', text: 'completed' } as const;
         yield finish;
       },
     },
@@ -184,6 +185,7 @@ test('Desktop selection generations reject old response; switching/network dispo
         started.release();
         await held.wait;
         modelAborted = signal.aborted;
+        yield { type: 'text_delta', text: 'completed' } as const;
         yield finish;
       },
     },

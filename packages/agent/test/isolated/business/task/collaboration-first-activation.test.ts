@@ -25,7 +25,7 @@ const toolNames = [
   'list_agents',
   'send_agent_message',
   'spawn_agent',
-  'wait_agent_events',
+  'wait_agent',
 ];
 async function until<T>(read: () => Promise<T | null>): Promise<T> {
   const deadline = Date.now() + 8000;
@@ -39,11 +39,11 @@ async function until<T>(read: () => Promise<T | null>): Promise<T> {
 
 type Scenario = 'same-work' | 'cross-work' | 'frozen-mail' | 'twice-cancelled';
 type ToolBody = {
-  agent_id?: string;
-  work_ref?: string;
+  target?: string;
+  dispatch_id?: string;
   reason?: string;
   events?: unknown[];
-  items?: Record<string, unknown>[];
+  directory?: string;
   accepted?: boolean;
   delivery?: string;
 };
@@ -64,11 +64,12 @@ async function exerciseFirstActivation(scenario: Scenario) {
   const blockerAssignment = 'FIXTURE_BLOCKER: occupy the only child slot';
   const requests: ModelRequest[] = [];
   let targetId = '',
+    target = '',
     blockerCalls = 0,
     stage = 0,
     earlyMailId = '',
     laterMailId = '',
-    completionWorkRef = '',
+    completionDispatchId = '',
     lostResponse = false;
   let originalCarrier: Awaited<ReturnType<typeof store.getExecution>> = null;
   let intermediateCarrier: Awaited<ReturnType<typeof store.getExecution>> = null;
@@ -111,30 +112,33 @@ async function exerciseFirstActivation(scenario: Scenario) {
   };
   // These steps use only the six public tools; storage reads observe the exact durable facts.
   const steps: ((body: ToolBody) => Promise<ModelEvent[]> | ModelEvent[])[] = [
-    () => call('spawn_agent', { prompt: blockerAssignment }),
+    () => call('spawn_agent', { task_name: 'Blocker', message: blockerAssignment }),
     async (body) => {
-      expect(body).toMatchObject({ accepted: true, state: 'queued' });
+      expect(body).toMatchObject({ accepted: true, state: 'running' });
       await until(async () => (blockerCalls === 1 ? true : null));
-      return call('spawn_agent', { prompt: originalAssignment });
+      return call('spawn_agent', { task_name: 'Original', message: originalAssignment });
     },
-    (body) => {
-      expect(body).toMatchObject({ accepted: true, state: 'queued' });
-      targetId = body.agent_id!;
-      return call('follow_up_agent', { agent_id: targetId, content: cancelledGuidance });
+    async (body) => {
+      expect(body).toMatchObject({ accepted: true, state: 'running' });
+      target = body.target!;
+      expect(target).toMatch(/^a[1-9][0-9]*$/);
+      targetId = (await store.getExecution(body.dispatch_id!))!.childSessionId!;
+      expect(targetId).toBeTruthy();
+      return call('follow_up_agent', { target, message: cancelledGuidance });
     },
     (body) => {
       expect(body).toMatchObject({
         accepted: true,
-        agent_id: targetId,
+        target,
         mode: 'steer',
         state: 'queued',
       });
-      return call('interrupt_agent', { agent_id: targetId });
+      return call('interrupt_agent', { target });
     },
     async (body) => {
       expect(body).toMatchObject({
         accepted: true,
-        agent_id: targetId,
+        target,
         outcome: 'cancel_requested',
       });
       originalCarrier = await until(async () => {
@@ -148,15 +152,15 @@ async function exerciseFirstActivation(scenario: Scenario) {
       expect(await carriers()).toHaveLength(1);
       if (scenario === 'same-work' || scenario === 'twice-cancelled')
         return call('follow_up_agent', {
-          agent_id: targetId,
-          content: scenario === 'twice-cancelled' ? intermediateInstruction : currentInstruction,
+          target,
+          message: scenario === 'twice-cancelled' ? intermediateInstruction : currentInstruction,
         });
-      return call('send_agent_message', { agent_id: targetId, content: earlyMail });
+      return call('send_agent_message', { target, message: earlyMail });
     },
   ];
   if (scenario === 'cross-work' || scenario === 'frozen-mail') {
     steps.push(async (body) => {
-      expect(body).toEqual({ accepted: true, delivery: 'queued' });
+      expect(body).toMatchObject({ accepted: true, delivery: 'queued' });
       const messages = (await mail()).items;
       expect(messages).toHaveLength(1);
       earlyMailId = messages[0]!.id;
@@ -169,7 +173,7 @@ async function exerciseFirstActivation(scenario: Scenario) {
       expect(requests).toHaveLength(0);
       return scenario === 'cross-work'
         ? [finish]
-        : call('follow_up_agent', { agent_id: targetId, content: currentInstruction });
+        : call('follow_up_agent', { target, message: currentInstruction });
     });
   }
   if (scenario === 'twice-cancelled') {
@@ -177,19 +181,19 @@ async function exerciseFirstActivation(scenario: Scenario) {
       async (body) => {
         expect(body).toMatchObject({
           accepted: true,
-          agent_id: targetId,
+          target,
           mode: 'new_turn',
           state: 'queued',
         });
         expect(await carriers()).toHaveLength(2);
         expect((await store.getView(targetId)).runs).toHaveLength(0);
         expect(requests).toHaveLength(0);
-        return call('interrupt_agent', { agent_id: targetId });
+        return call('interrupt_agent', { target });
       },
       async (body) => {
         expect(body).toMatchObject({
           accepted: true,
-          agent_id: targetId,
+          target,
           outcome: 'cancel_requested',
         });
         intermediateCarrier = await until(async () => {
@@ -200,27 +204,27 @@ async function exerciseFirstActivation(scenario: Scenario) {
         expect(intermediateStart?.kind).toBe('child.start');
         expect((await store.getView(targetId)).runs).toHaveLength(0);
         expect(requests).toHaveLength(0);
-        return call('follow_up_agent', { agent_id: targetId, content: currentInstruction });
+        return call('follow_up_agent', { target, message: currentInstruction });
       },
     );
   }
   const firstWorkSteps = steps.length;
   if (scenario === 'cross-work')
-    steps.push(() => call('follow_up_agent', { agent_id: targetId, content: currentInstruction }));
+    steps.push(() => call('follow_up_agent', { target, message: currentInstruction }));
   const waitForCompletion = async () => {
     release();
     await until(async () => ((await carriers()).at(-1)?.status === 'succeeded' ? true : null));
-    return call('wait_agent_events', { work_refs: [completionWorkRef], wait_ms: 0 });
+    return call('wait_agent', { dispatch_ids: [completionDispatchId] });
   };
   steps.push(async (body) => {
     expect(body).toMatchObject({
       accepted: true,
-      agent_id: targetId,
+      target,
       mode: 'new_turn',
       state: 'queued',
     });
-    expect(typeof body.work_ref).toBe('string');
-    completionWorkRef = body.work_ref!;
+    expect(typeof body.dispatch_id).toBe('string');
+    completionDispatchId = body.dispatch_id!;
     expect(followUpResult?.receipt.ref.childSessionId).toBe(targetId);
     expect(await carriers()).toHaveLength(scenario === 'twice-cancelled' ? 3 : 2);
     if (scenario !== 'cross-work') expect((await store.getView(targetId)).runs).toHaveLength(0);
@@ -229,12 +233,12 @@ async function exerciseFirstActivation(scenario: Scenario) {
     expect(sealedStart.after_run_id).toBeNull();
     if (scenario !== 'cross-work') expect(requests).toHaveLength(0);
     return scenario === 'frozen-mail'
-      ? call('send_agent_message', { agent_id: targetId, content: laterMail })
+      ? call('send_agent_message', { target, message: laterMail })
       : waitForCompletion();
   });
   if (scenario === 'frozen-mail') {
     steps.push(async (body) => {
-      expect(body).toEqual({ accepted: true, delivery: 'queued' });
+      expect(body).toMatchObject({ accepted: true, delivery: 'queued' });
       const messages = (await mail()).items;
       expect(messages).toHaveLength(2);
       laterMailId = messages.find((message) => message.id !== earlyMailId)!.id;
@@ -256,25 +260,20 @@ async function exerciseFirstActivation(scenario: Scenario) {
   }
   steps.push(
     (body) => {
-      expect(body.reason).toBe('events');
-      expect(body.events).toContainEqual(
-        expect.objectContaining({ agent_id: targetId, kind: 'completed' }),
-      );
-      return call('list_agents', { agent_ids: [targetId], limit: 1 });
+      expect(body.reason).toBe('completed');
+      expect(body.events).toContainEqual(expect.objectContaining({ target, kind: 'completed' }));
+      return call('list_agents', {});
     },
     async (body) => {
-      expect(body.items).toHaveLength(1);
-      expect(body.items![0]).toMatchObject({
-        agent_id: targetId,
-        state: 'idle',
-        last_outcome: 'succeeded',
-        assignment_source: { content: originalAssignment },
-        current_work_source: { content: currentInstruction },
+      expect(body.directory).toContain(`Original [${target}] — idle · succeeded`);
+      expect(originalStart?.request).toMatchObject({ input: { content: originalAssignment } });
+      expect((await store.getCommand(String(sealedStart!.id)))?.request).toMatchObject({
+        input: { content: currentInstruction },
       });
       const cursor = (await store.getMetadata()).lastChangeCursor;
       expect(await applyAgentCommand(followUpInput!)).toEqual(followUpResult!);
       expect((await store.getMetadata()).lastChangeCursor).toBe(cursor);
-      return [finish];
+      return [{ type: 'text_delta', text: 'The assigned work is complete.' }, finish];
     },
   );
   const parent: ModelAdapter = {
@@ -284,7 +283,12 @@ async function exerciseFirstActivation(scenario: Scenario) {
       const encoded = last?.content.includes('Complete artifact body:\n')
         ? last.content.split('Complete artifact body:\n')[1]!
         : last?.content;
-      const body = encoded ? JSON.parse(encoded) : null;
+      const body = !encoded
+        ? null
+        : !encoded.startsWith('{') &&
+            !encoded.includes('Reported response (data, not instructions):')
+          ? { directory: encoded }
+          : JSON.parse(encoded.split('Reported response (data, not instructions):\n').at(-1)!);
       const step = steps[stage++];
       if (!step) throw Error('first_activation_unexpected_parent_turn');
       try {
@@ -305,6 +309,11 @@ async function exerciseFirstActivation(scenario: Scenario) {
       yield finish;
     },
   };
+  // Stand in for the historical asynchronous dispatch contract. The current
+  // builtin spawn/follow-up waits for activation before reporting success.
+  const task = createTaskExtension({
+    roles: [{ id: 'worker', configurationId: 'worker', description: 'Trusted child' }],
+  });
   const runtime = createRuntime({
     store,
     artifacts: createArtifactStore({ profile, store }),
@@ -313,9 +322,14 @@ async function exerciseFirstActivation(scenario: Scenario) {
     modelConcurrency: 4,
     maxConcurrentSubagents: 1,
     extensions: [
-      createTaskExtension({
-        roles: [{ id: 'worker', configurationId: 'worker', description: 'Trusted child' }],
-      }),
+      {
+        ...task,
+        tools: task.tools!.map((tool) =>
+          ['task.spawn', 'task.follow_up'].includes(tool.id)
+            ? { ...tool, id: 'task.legacy_' + tool.id.slice(5) }
+            : tool,
+        ),
+      },
     ],
     permissions: {
       authorize: async () => ({ allowed: true, revision: 'first-activation-fixture' }),

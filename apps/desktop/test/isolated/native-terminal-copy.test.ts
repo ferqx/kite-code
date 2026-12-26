@@ -18,7 +18,7 @@ const runtime=await import('@kite-ai/service/runtime-assets');
 const verify=runtime.readTerminalRuntimeBundleContent;
 const security=await import('@kite-ai/agent/windows-path-security');
 let copied=0,missingRejected=0,failCopy=false;
-mock.module('@kite-ai/agent/windows-path-security',()=>({...security,privateDirectory(path){mkdirSync(path,{recursive:true,mode:0o700});},defaultWindowsPathSecurity(){return {copyPrivateArtifactFiles(source,target,files){
+mock.module('@kite-ai/agent/windows-path-security',()=>({...security,privateDirectory(path){mkdirSync(path,{recursive:true,mode:0o700});},defaultWindowsPathSecurity(){return {createFile(path){writeFileSync(path,'',{flag:'wx',mode:0o600});},copyPrivateArtifactFiles(source,target,files){
  copied++;if(failCopy)throw Error('test_copy_rejected');
  for(const file of files){const destination=join(target,file);mkdirSync(dirname(destination),{recursive:true});copyFileSync(join(source,file),destination);}
  // Exercise the real verifier at the exact file-only copy boundary, before

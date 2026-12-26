@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import type { ModelAdapter } from '@kite-ai/ai';
 import type { TrajectoryEvent } from '@kite-ai/trajectory';
 import { temporaryDirectory } from '../../../../../tests/fixtures/test-filesystem';
@@ -81,7 +82,7 @@ test('actual streaming Model Evidence keeps sealed public views while private tr
     await runtime.createWorkspace({
       expectedStoreId: storeId,
       id: 'w',
-      rootUri: `file://${join(dataRoot, 'workspace')}`,
+      rootUri: pathToFileURL(join(dataRoot, 'workspace')).href,
       name: 'fixture',
     });
     await runtime.createSession({

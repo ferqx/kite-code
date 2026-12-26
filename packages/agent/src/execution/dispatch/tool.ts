@@ -310,7 +310,9 @@ export async function performTool(
   };
   const label = !planned && definition && mcpLabel(definition);
   if (label) source = { ...(source as Record<string, Json>), mcpLabel: label };
-  if (!planned && definition?.recovery && definition.resume)
+  // A runless nested operation is bound to its parent's exact decision source.
+  // Only a model Run can recover a planned tool using its own recovery version.
+  if (!planned && 'run' in scope && definition?.recovery && definition.resume)
     source = {
       ...(source as Record<string, Json>),
       toolRecoveryVersion: definition.recovery.version,

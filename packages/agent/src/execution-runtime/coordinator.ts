@@ -29,8 +29,8 @@ export class ExecutionCoordinator {
     const evidence = host ? new DenialEvidence(first) : undefined;
     const result = await lifecycle.observe(evidence);
     if (!host || lifecycle.cancelled()) return;
-    const proposal = evidence?.proposal(host, result);
-    if (!proposal) return;
+    const proposal = await evidence?.diagnose(host, result);
+    if (!proposal || lifecycle.cancelled()) return;
     const { summary, launch, record } = await lifecycle.review(host, proposal, result);
     if (!launch || !record) {
       this.summary = summary;

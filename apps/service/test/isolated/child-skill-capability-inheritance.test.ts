@@ -101,15 +101,14 @@ async function defaultScenario(selectedSkills?: string[], childBrowserAvailable 
   writeFileSync(
     configPath,
     JSON.stringify({
-      modelId: 'fixture',
-      models: [
-        {
-          id: 'fixture',
-          provider: 'compatible',
-          model: 'unused',
+      agent: { model: 'local:unused' },
+      providers: {
+        local: {
+          type: 'openai-compatible',
           baseURL: 'http://127.0.0.1:9/v1',
+          models: { unused: {} },
         },
-      ],
+      },
     }),
   );
   let browserRequests = 0;

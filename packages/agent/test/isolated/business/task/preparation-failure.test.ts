@@ -32,7 +32,7 @@ for (const entry of cases)
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-child-preparation-')));
     const store = await openSqliteStore({ dataRoot: join(root, 'data'), profile: 'fixture' });
     const expectedStoreId = (await store.getMetadata()).storeId;
-    const child = createFixedModel([[finish]]);
+    const child = createFixedModel([[{ type: 'text_delta', text: 'Inspected.' }, finish]]);
     const childCanFinish = Promise.withResolvers<void>();
     const gatedChild = {
       async *stream(...args: Parameters<typeof child.stream>) {
@@ -265,7 +265,10 @@ for (const entry of cases)
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-followup-preparation-')));
     const store = await openSqliteStore({ dataRoot: join(root, 'data'), profile: 'fixture' });
     const expectedStoreId = (await store.getMetadata()).storeId;
-    const child = createFixedModel([[finish], [finish]]);
+    const child = createFixedModel([
+      [{ type: 'text_delta', text: 'Inspected.' }, finish],
+      [{ type: 'text_delta', text: 'Follow-up complete.' }, finish],
+    ]);
     const requests: ModelRequest[] = [];
     let assigned = false;
     let prepares = 0,

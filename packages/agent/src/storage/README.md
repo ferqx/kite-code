@@ -2,7 +2,7 @@ Shell交付的原子终态、私有索引、collector恢复与Fork只读来源�
 
 # Store 边界
 
-[0026](migrations/0026-shell-recovery.sql)给运行中的内置 Shell Job 单独保存一次恢复记录，执行 ID 唯一。旧派发、准入审批和进程引用均不改写。[事务](sqlite/shell-review.ts)核对原执行、所有者、权限修订、任务上下文、输出序号及停止事实，保留初次失败、输出分界和第二次启动的独立引用。取消和终结封闭尚未完成的记录。持久化批准不能重建启动能力，冷恢复不会重跑命令。
+[0026](migrations/0026-shell-recovery.sql)给运行中的内置 Shell Job 单独保存一次恢复记录，执行 ID 唯一。旧派发、准入审批和进程引用均不改写。[事务](sqlite/shell-review.ts)核对原执行、所有者、权限修订、任务上下文、输出序号及停止事实或项目测试副本超限的未启动证据，保留初次失败、输出分界和第二次启动的独立引用。取消和终结封闭尚未完成的记录。持久化批准不能重建启动能力，冷恢复不会重跑命令。
 
 [0025](migrations/0025-shell-assessment.sql)为单次审批保存分级、范围、授权、禁止标记、原因和建议。核对同意原文后不另存引文。[授权来源](sqlite/shell-authority.ts)核对同一任务、会话链、内置提问执行及用户回执。问题和实际回答分开，未选选项不进入审批材料。审批期间有效输入改变会使旧决定失效。旧转人工记录可读，不能据此启动新进程。
 
@@ -471,6 +471,8 @@ Host 自动封存 prepare 中 session namespace 的 `records.get/list` 完整原
 普通空读集不扩大 authority，子 operation 保留父 provenance，但不继承原 Action collector 或 guard 授权。Action 已通过最终原读集核验并进入 adapter 后，合法业务写入可以消费自己的 prepared missing-record；后继 Job 仍核原外部 source 和自身独立权限/read-set，不重新用父的旧 absence 否定父刚完成的合法写入。外部 source 在 Job Ask 后漂移仍在 adapter 前拒绝。普通 Query 缺省绑定实际当前 Store，显式 expectedStoreId 不被替换，缺 subject 的私有读取仍拒绝。
 
 `inheritsActionSource` 沿实际 parent Execution 与 Operation Command 证明同 Store/Session/rootWork/主体的 runless 来源，最多 64 个节点（含当前与原 Action），核每个真实请求、取消边、已派发祖先及原 prepared input。多跳 Tool→Job 仍只继承 provenance，不获得父 collector/guard。准确 `authorizationCheckSourceTarget` 与 `internalModelSourceTarget` 核实的内部 Model 只继承原来源，不批准 target，也不取得父 collector／guard；不再为旧审核 child 放宽未派发祖先校验。链断裂、循环、漂移、65 节点或注入父读集均拒绝，原权限、Ask、freshness、requirements 与控制 revision 继续核验。实际 [来源链回归](../../test/isolated/storage/action-source-inheritance.test.ts)与 [Runtime 审阅回归](../../test/isolated/execution/authorization-check.test.ts)分别负责 Store 负例和真实 Model＋独立人类批准。
+
+runless Tool 操作沿用父执行的完整决策来源；只有实际 Run 中的 Tool 记录自己的恢复版本。子 Agent 通过嵌套操作尝试调用根专用的邮箱观察工具，仍由原权限检查拒绝，普通工作可继续。见[子 Agent 作用域回归](../../test/isolated/child/single-level.test.ts)。
 
 原 Action `decision_source_json` 中闭合、宿主创建的 `execution_group_quiescence@1` guard 与原 Store/Command/definition/prepared input 绑定。已提交 dispatching/running carrier 是持久的同 root fence：新 Run、普通 Execution/operation、child 激活、压缩与恢复派发不得跨越；已接受申请仍可留在原队列。Job report 原结果仍可落定，只有实际后继 Run 创建被挡并保留 deferred 申请。取消请求不释放 fence；已知实际终态释放，crash/unknown 和冷读不自动解除。其他 root 独立继续。该边界防止受监督的新效果进入正在执行的 guarded Action 窗口；它不把 SQLite 与外部文件或不合作进程的 I/O 变成原子事务。
 

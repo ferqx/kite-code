@@ -13,8 +13,7 @@ const url = 'https://dashscope.aliyuncs.com/api/v1/mcps/WebSearch/mcp';
 const secret = 'sk-standard-test-only';
 const account = {
   type: 'openai-compatible',
-  models: ['qwen-a', 'qwen-b'],
-  apiKey: secret,
+  models: { 'qwen-a': {}, 'qwen-b': {} },
   baseURL,
 };
 const config = createUserConfiguration('unused');
@@ -94,18 +93,40 @@ for (const stream of [false, true]) {
           })
         : Response.json(result);
     });
+    const planRef = `credential:${crypto.randomUUID()}`;
     const user = config.normalize({
-      provider: {
-        line: account,
+      providers: {
+        line: { ...account, credentialRef: `credential:${crypto.randomUUID()}` },
         plan: {
           ...account,
+          credentialRef: `credential:${crypto.randomUUID()}`,
           baseURL: 'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
         },
-        coding: { ...account, baseURL: 'https://coding.dashscope.aliyuncs.com/v1' },
-        overseas: { ...account, baseURL: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1' },
-        foreignPlanKey: { ...account, apiKey: 'sk-sp-subscription-only' },
-        lookalike: { ...account, baseURL: `${baseURL}/other` },
-        another: { type: 'deepseek', apiKey: 'other-fixture-key', models: ['chat'] },
+        coding: {
+          ...account,
+          credentialRef: `credential:${crypto.randomUUID()}`,
+          baseURL: 'https://coding.dashscope.aliyuncs.com/v1',
+        },
+        overseas: {
+          ...account,
+          credentialRef: `credential:${crypto.randomUUID()}`,
+          baseURL: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
+        },
+        foreignPlanKey: {
+          ...account,
+          credentialRef: planRef,
+          searchCredential: { credentialRef: planRef, kind: 'unavailable' },
+        },
+        lookalike: {
+          ...account,
+          credentialRef: `credential:${crypto.randomUUID()}`,
+          baseURL: `${baseURL}/other`,
+        },
+        another: {
+          type: 'deepseek',
+          credentialRef: `credential:${crypto.randomUUID()}`,
+          models: { chat: {} },
+        },
       },
     });
     const choices = registeredSearchBindings(user).map(({ choice }) => choice);

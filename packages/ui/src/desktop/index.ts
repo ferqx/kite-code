@@ -152,6 +152,7 @@ export {
   useLanguagePicker,
   useTranslation,
 } from './i18n';
+export { MarkdownText } from './incremental-markdown';
 export { MessageAttachments } from './MessageAttachments';
 export { MessageContent, WebLinkContext } from './MessageContent';
 export { MessageCopyButton, MessageEditButton, MessageForkButton } from './MessageCopyButton';

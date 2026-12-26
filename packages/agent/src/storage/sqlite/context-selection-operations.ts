@@ -15,6 +15,7 @@ import {
   compressionAtHistoryCut,
   messageOriginRow,
   projectCompressionAtSelection,
+  validForkDesktop,
 } from './context-lineage';
 import { decimal, filter, has, selected } from './context-ranges';
 import { readHumanInputPage } from './human-input-display';
@@ -587,6 +588,7 @@ function originalRunSelection(
               'sourceSessionId',
               'sourceSelectionId',
               'sourceUpperSeq',
+              'settings',
               'omittedExtensionState',
               'namespaceReport',
             ].includes(key),
@@ -620,15 +622,44 @@ function originalRunSelection(
       )
         return deny();
       const fork = request.fork as Record<string, Json> | null;
+      // Modern Forks also persist the initial model and permission settings.
+      // These are metadata, not a substitute for the original selection proof.
       if (
         Object.keys(request).sort().join(',') !== 'fork,kind,title' ||
         !fork ||
+        !validForkDesktop(fork.desktop) ||
         Object.keys(fork).sort().join(',') !==
-          'boundary,expectedContextSelectionId,sourceSessionId' ||
+          (fork.desktop === undefined
+            ? 'boundary,expectedContextSelectionId,sourceSessionId'
+            : 'boundary,desktop,expectedContextSelectionId,sourceSessionId') ||
         fork.sourceSessionId !== receipt.sourceSessionId ||
         fork.expectedContextSelectionId !== receipt.sourceSelectionId
       )
         return deny();
+      const settings = receipt.settings as Record<string, Json> | undefined;
+      if (settings !== undefined) {
+        const desktop = fork.desktop;
+        if (
+          !settings ||
+          typeof settings !== 'object' ||
+          Array.isArray(settings) ||
+          Object.keys(settings).some(
+            (key) =>
+              !['mode', 'modeSource', 'modeSourceRevision', 'modelId', 'reasoningEffort'].includes(
+                key,
+              ),
+          ) ||
+          typeof settings.mode !== 'string' ||
+          !['accept_edits', 'auto', 'full'].includes(settings.mode) ||
+          typeof settings.modeSource !== 'string' ||
+          !['session', 'default', 'product'].includes(settings.modeSource) ||
+          typeof settings.modeSourceRevision !== 'string' ||
+          !/^(0|[1-9][0-9]*)$/.test(settings.modeSourceRevision) ||
+          settings.modelId !== desktop?.model?.modelId ||
+          settings.reasoningEffort !== desktop?.model?.reasoningEffort
+        )
+          return deny();
+      } else if (fork.desktop !== undefined) return deny();
     }
     return value;
   };

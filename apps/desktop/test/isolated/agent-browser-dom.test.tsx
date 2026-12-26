@@ -256,7 +256,7 @@ test('unsupported platform is a clear unavailable state, not a generic read erro
   };
   try {
     await x.render();
-    await x.until(() => x.host.body.textContent?.includes('当前平台尚未支持') === true);
+    await x.until(() => x.host.body.textContent?.includes('当前平台不支持 Agent 浏览器') === true);
     expect(x.host.body.textContent).toContain('浏览器不可用');
     expect(x.host.body.textContent).not.toContain('browser_platform_unsupported');
     expect(x.host.body.textContent).not.toContain('正在重新核实');

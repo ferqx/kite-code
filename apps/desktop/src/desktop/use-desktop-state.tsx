@@ -95,7 +95,7 @@ import {
   type StateReadIntent,
 } from './shared';
 
-type FirstSendOrder = {
+export type FirstSendOrder = {
   sentAt: number;
   activeRuns: ReadonlyMap<string, string>;
   unpublished: ReadonlyMap<string, string>;

@@ -57,7 +57,7 @@ for (const outcome of ['resumed', 'deferred'] as const) {
           type: 'tool_call',
           id: 'delegate',
           name: 'spawn_agent',
-          arguments: JSON.stringify({ prompt: 'original child' }),
+          arguments: JSON.stringify({ task_name: 'Original child', message: 'original child' }),
         },
         { ...finish, reason: 'tool_calls' },
       ],

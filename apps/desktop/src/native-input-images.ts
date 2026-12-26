@@ -657,6 +657,7 @@ export function useNativeInputImages(
     return (
       !scope.ready ||
       !!scope.moving ||
+      !!scope.migrationUnknown ||
       !!scope.recoveryErrors?.size ||
       !!scope.recoveryPending?.size
     );

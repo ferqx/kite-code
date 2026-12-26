@@ -90,7 +90,6 @@ export async function fixture(
     waitForCompletion?: boolean;
     earlyBrowserOutcome?: 'failed' | 'outcome_unknown';
     finalContent?: string;
-    internalAuthorizationCheck?: boolean;
     additionalSession?: boolean;
     parallelSessions?: readonly string[];
     unconfirmedExecutorClose?: boolean;
@@ -727,7 +726,7 @@ export async function fixture(
       }
     },
   };
-  const authorizationMarker = 'INTERNAL_BROWSER_AUTHORIZATION_RESULT_ONLY';
+  const authorizationMarker = 'INTERNAL_BROWSER_HOST_POLICY_REVISION_ONLY';
   const checker = createFixedModel([
     [
       {
@@ -749,16 +748,12 @@ export async function fixture(
     store,
     model,
     modelId: 'fixture',
-    ...(options.internalAuthorizationCheck
-      ? {
-          authorizationCheck: {
-            id: 'browser-fixture-checker',
-            version: '1',
-            modelId: 'browser-checker',
-            model: checker,
-          },
-        }
-      : {}),
+    authorizationCheck: {
+      id: 'browser-fixture-checker',
+      version: '1',
+      modelId: 'browser-checker',
+      model: checker,
+    },
     ...(options.processConcurrency ? { processConcurrency: options.processConcurrency } : {}),
     extensions: [extension],
     ...(options.archivedDecisionSource
@@ -829,13 +824,8 @@ export async function fixture(
             request.signal.removeEventListener('abort', abort);
           }
         }
-        if (request.definitionId === 'browser.session' && options.internalAuthorizationCheck)
-          return {
-            allowed: false,
-            revision: 'browser-check-required',
-            snapshot: { namespace: 'fixture.permissions', version: '1', data: { mode: 'auto' } },
-            check: { request: { task: 'Authorize this exact fixture Browser Job' } },
-          };
+        if (request.definitionId === 'browser.session')
+          return { allowed: true, revision: authorizationMarker };
         return request.definitionId === 'browser.fill' && options.denyFill
           ? { allowed: false, revision: 'denied', reason: 'fixture_fill_denied' }
           : { allowed: true, revision: 'allowed' };

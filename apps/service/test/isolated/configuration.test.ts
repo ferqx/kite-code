@@ -195,6 +195,25 @@ function fixture() {
   };
 }
 
+async function approveFileRead(
+  client: Awaited<ReturnType<typeof launch>>['handle']['client'],
+  storeId: string,
+) {
+  const cards = await until(
+    () => client.listInteractions('session', { storeId, state: 'pending' }),
+    (result) => result.interactions.length > 0,
+  );
+  const card = cards.interactions[0]!;
+  expect(card.kind).toBe('approval');
+  expect(card.definitionId).toBe('files.read');
+  await client.answerInteraction('session', card.id, {
+    commandId: 'approve-read',
+    expectedStoreId: storeId,
+    expectedRevision: card.revision,
+    answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
+  });
+}
+
 test('paired host streams saved attachments through scoped read_file and rejects foreign/private targets', async () => {
   const f = fixture();
   const bytes = Buffer.from('\ufeff中文附件\r\nSAVED_ATTACHMENT_BYTES\r\n');
@@ -282,6 +301,7 @@ test('paired host streams saved attachments through scoped read_file and rejects
       content: 'Read attachment',
       files: [file],
     });
+    await approveFileRead(client, expectedStoreId);
     const view = await child.finished('saved-read');
     expect(view.commandRun.status).toBe('completed');
     expect(requests).toHaveLength(2);
@@ -307,9 +327,7 @@ test('paired host streams saved attachments through scoped read_file and rejects
       (view) => view.runs.some((run) => run.originCommandId === 'foreign-read' && !run.isActive),
     );
     expect(requests).toHaveLength(4);
-    expect(reviews).toEqual([
-      expect.objectContaining({ definitionId: 'files.read', input: { path } }),
-    ]);
+    expect(reviews).toEqual([]);
     expect(JSON.stringify(requests[3]!.messages)).not.toContain('SAVED_ATTACHMENT_BYTES');
     const foreignFeedback = (
       requests[3]!.messages as { role: string; tool_call_id?: string; content?: string }[]
@@ -523,7 +541,7 @@ async function pairedReadEdit(sameBatch: boolean) {
         ((await reader.getView('session')).runs[0]!.configuration as Record<string, unknown>)
           .snapshot as Record<string, unknown>
       ).defaultAutoReview,
-    ).toBe('shell_risk');
+    ).toBe('dangerous_shell');
     const read = executions.find((row) => row.definitionId === 'files.read')!;
     const edit = executions.find((row) => row.definitionId === 'files.edit')!;
     expect(read.input).toEqual({ path: 'source.txt', offset: 1, limit: 200 });
@@ -617,6 +635,7 @@ async function pairedReadEdit(sameBatch: boolean) {
       'interrupt_agent',
       'search_tools',
       'call_tool',
+      'read_mcp_result',
     ];
     expect(names).not.toContain('read_execution_evidence');
 
@@ -1625,17 +1644,13 @@ test('ordinary paired host reads an external user-file reference through the uni
       ifRevision: trust.revision,
     });
     await child.run('read-external');
+    await approveFileRead(client, storeId);
     const view = await child.finished('read-external');
     expect(view.runs.find((run) => run.originCommandId === 'read-external')?.status).toBe(
       'completed',
     );
     expect(requests).toHaveLength(2);
-    expect(reviews).toEqual([
-      expect.objectContaining({
-        purpose: 'authorization_check',
-        target: expect.objectContaining({ definitionId: 'files.read', input: { path } }),
-      }),
-    ]);
+    expect(reviews).toEqual([]);
     const names = (requests[0]!.tools as { function: { name: string } }[]).map(
       (tool) => tool.function.name,
     );

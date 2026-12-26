@@ -170,16 +170,14 @@ export async function nativeCallerJobsProfile() {
     writeFileSync(
       f.userConfiguration.path,
       JSON.stringify({
-        modelId: 'fixed',
-        models: [
-          {
-            id: 'fixed',
-            provider: 'compatible',
-            model: 'fixed',
+        providers: {
+          fixed: {
+            type: 'openai-compatible',
             baseURL: `${provider.url.href}v1`,
+            models: { fixed: {} },
           },
-        ],
-        tools: [{ id: 'shell.execute', definitionVersion: '1' }],
+        },
+        agent: { model: 'fixed:fixed', tools: { mode: 'selected', include: ['shell.execute'] } },
       }),
       { mode: 0o600 },
     );

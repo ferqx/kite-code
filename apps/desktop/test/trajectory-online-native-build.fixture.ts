@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { buildNativeDesktop } from '../scripts/build-native';
 
@@ -16,7 +17,7 @@ const store = await openSqliteStore(profile),
 await store.createWorkspace({
   expectedStoreId: storeId,
   id: 'w',
-  rootUri: `file://${join(directory, 'workspace')}`,
+  rootUri: pathToFileURL(join(directory, 'workspace')).href,
   name: '轨迹隔离空间',
 });
 for (const [sessionId, title] of [

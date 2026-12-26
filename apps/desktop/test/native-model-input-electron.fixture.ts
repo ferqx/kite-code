@@ -234,7 +234,7 @@ try {
         generation,
         sessionId: 's',
         revision: 1,
-        content: 'x'.repeat(1048576),
+        content: 'x'.repeat(1048576 + 1),
       });
       return 'success';
     } catch (error) {
@@ -332,7 +332,10 @@ try {
   assert.equal(await application.evaluate('globalThis.__inputReads'), 0);
   await page.getByRole('button', { name: '确认读取原始输入', exact: true }).press('Enter');
   const inspector = page.getByRole('region', { name: '模型调用' });
-  await inspector.getByRole('heading', { name: '概览', exact: true }).waitFor();
+  await inspector
+    .getByText(/harmless local model/)
+    .first()
+    .waitFor();
   assert.ok((await inspector.innerText()).includes('harmless local model'));
   assert.ok((await inspector.innerText()).includes('适配器 kite.sdk / 1'));
   assert.ok((await inspector.innerText()).includes('提供商 openai-compatible / local'));

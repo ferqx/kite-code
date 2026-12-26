@@ -1,5 +1,5 @@
 import type { ShellConfigurationOptions } from '../permissions/shell-options';
-import { dlopen } from '../platform/native-ffi';
+import { dlopen, ptr } from '../platform/native-ffi';
 
 export type Capability = 'available' | 'blocked' | 'unknown';
 let sandbox: ReturnType<typeof loadSandbox> | undefined;
@@ -21,6 +21,29 @@ export function seatbeltAvailability(): Capability {
     return 'unknown';
   }
 }
+// A supervisor launched in the per-user background domain cannot use the
+// login session's system services. Only inherit a session the host actually has.
+function hasLoginSession() {
+  if (process.platform !== 'darwin') return false;
+  try {
+    const security = dlopen('/System/Library/Frameworks/Security.framework/Security', {
+      SessionGetInfo: { args: ['u32', 'ptr', 'ptr'], returns: 'i32' },
+    });
+    try {
+      const session = new Uint32Array(1);
+      const attributes = new Uint32Array(1);
+      // callerSecuritySession / sessionHasGraphicAccess
+      return (
+        security.symbols.SessionGetInfo(0xffffffff, ptr(session), ptr(attributes)) === 0 &&
+        (attributes[0]! & 0x10) !== 0
+      );
+    } finally {
+      security.close();
+    }
+  } catch {
+    return false;
+  }
+}
 export function detectCapabilities(
   options: Pick<ShellConfigurationOptions, 'platform' | 'host' | 'windows'>,
 ) {
@@ -38,6 +61,7 @@ export function detectCapabilities(
     backend,
     desktop: !!host && !protectedPaths,
     recovery: seatbelt,
+    loginSession: seatbelt && !protectedPaths && hasLoginSession(),
     hasBundledRuntime: !!(
       host?.bundledRuntime?.assets.length || host?.bundledRuntime?.roots.length
     ),

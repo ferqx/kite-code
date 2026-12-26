@@ -128,6 +128,7 @@ async function distribution() {
   mkdirSync(modules, { recursive: true });
   const dependencyOwners = new Map<string, string[]>();
   for (const [name, source] of [
+    ['trajectory', 'packages/trajectory'],
     ['ai', 'packages/ai'],
     ['agent', 'packages/agent'],
     ['client', 'packages/client'],

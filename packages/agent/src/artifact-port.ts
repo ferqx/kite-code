@@ -40,7 +40,7 @@ export interface ArtifactContentStore {
     input: ArtifactReferenceReadInput,
     reader?: Pick<Store, 'getArtifactReference'>,
   ): Promise<Uint8Array>;
-  /** A bounded registry batch for an already verified, complete output descriptor. */
+  /** A bounded registry batch for an already verified output descriptor, including a live prefix. */
   readModelOutputChain?(
     input: {
       expectedStoreId: string;

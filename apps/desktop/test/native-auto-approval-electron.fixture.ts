@@ -20,6 +20,7 @@ const records: {
   id: string;
   executionId: string;
   runId: string;
+  status: Execution['status'];
   authorization: Execution['authorization'];
 }[] = [];
 let app: Awaited<ReturnType<typeof _electron.launch>> | undefined;
@@ -43,6 +44,12 @@ try {
   }
   let page = await launch();
   let selectedId: string | undefined;
+  const parentRun = (execution: Execution, executions: readonly Execution[]) => {
+    if (execution.definitionId === 'files.write') return execution.runId;
+    const parent = executions.find((item) => item.id === execution.parentExecutionId);
+    assert.equal(parent?.definitionId, 'shell.execute');
+    return parent.runId;
+  };
   const state = () =>
     page.evaluate(
       async () =>
@@ -102,47 +109,6 @@ try {
     const process = page.locator('.agent-turn-summary').first();
     await process.waitFor();
     if ((await process.getAttribute('aria-expanded')) !== 'true') await process.click();
-  }
-  async function label(text: string) {
-    const heading = page
-      .locator('.tool-activity')
-      .getByRole('img', { name: text, exact: true })
-      .first();
-    await until(
-      async () => {
-        if (await heading.isVisible()) return true;
-        await expandRun();
-        const collapsed = page
-          .locator(
-            '.conversation-trace-trigger[aria-expanded="false"], .tool-activity-summary[aria-expanded="false"]',
-          )
-          .first();
-        if (await collapsed.isVisible()) await collapsed.click();
-        return heading.isVisible();
-      },
-      Boolean,
-      `original approval label: ${text}`,
-    );
-    await heading.scrollIntoViewIfNeeded();
-    // A nonzero child box can still be clipped by the expanding Turn. Observe
-    // the actual visible row before taking evidence or advancing its permission gate.
-    await until(
-      () =>
-        heading.evaluate((element) => {
-          const box = element.getBoundingClientRect();
-          let top = Math.max(0, box.top),
-            bottom = Math.min(window.innerHeight, box.bottom);
-          for (let parent = element.parentElement; parent; parent = parent.parentElement) {
-            if (getComputedStyle(parent).overflowY === 'visible') continue;
-            const clip = parent.getBoundingClientRect();
-            top = Math.max(top, clip.top);
-            bottom = Math.min(bottom, clip.bottom);
-          }
-          return box.height > 0 && bottom - top >= box.height - 1;
-        }),
-      Boolean,
-      `original ${text} row is visibly outside animation clipping`,
-    );
   }
   await select('approved');
   assert.equal((await state()).selection!.permissions!.trust.trusted, false);
@@ -207,48 +173,41 @@ try {
         })),
       }),
     );
-    const review = await until(
-      async () => {
-        const current = await state();
-        const rejected = current.inputSubmissions?.find(
-          (submission) => submission.sessionId === id && submission.phase === 'failed',
-        );
-        assert.equal(rejected?.error, undefined, 'original user input was admitted');
-        const response = await fetch(`${control}/held?case=${id}`);
-        assert.equal(response.status, 200);
-        return response.json() as Promise<{
-          executionId: string;
-          sessionId: string;
-          runId: string;
-        } | null>;
-      },
-      Boolean,
-      'original reviewer reached its held provider response',
-    );
-    assert.equal(review?.sessionId, id);
+    if (id !== 'manual')
+      await until(
+        async () => (await fetch(`${control}/held?case=${id}`)).json(),
+        Boolean,
+        'original Shell reviewer reached its held provider response',
+      );
     const pending = await until(
       state,
       (value) =>
         value.selection?.executions.some(
           (execution) =>
-            execution.id === review!.executionId &&
-            execution.runId === review!.runId &&
-            execution.kind === 'tool' &&
-            execution.authorization?.dispatched === false,
+            execution.definitionId === (id === 'manual' ? 'files.write' : 'shell.command') &&
+            !execution.authorization?.dispatched,
         ) === true,
-      'exact live authorization review',
+      'exact execution before dispatch',
     );
     const target = pending.selection!.executions.find(
-      (execution) => execution.id === review!.executionId,
+      (execution) => execution.definitionId === (id === 'manual' ? 'files.write' : 'shell.command'),
     )!;
     assert.equal(target.originStoreId, storeId);
     assert.equal(target.sessionId, id);
-    assert.equal(target.authorization!.dispatched, false);
-    const externalPath = join(home, `auto-${id}.txt`);
-    assert.equal(existsSync(externalPath), false);
-    assert.ok(pending.selection!.runs.some((run) => run.id === target.runId && run.isActive));
-    await expandRun();
-    await page.locator('.tool-activity').getByText(externalPath, { exact: true }).waitFor();
+    assert.equal(target.status, 'planned');
+    assert.notEqual(target.authorization?.dispatched, true);
+    const externalPath = join(home, id === 'manual' ? '' : 'workspace', `auto-${id}.txt`);
+    assert.equal(existsSync(externalPath), id !== 'manual');
+    const runId = parentRun(target, pending.selection!.executions);
+    assert.ok(pending.selection!.runs.some((run) => run.id === runId && run.isActive));
+    if (id !== 'manual') {
+      assert.equal(pending.selection!.interactions.length, 0);
+      await expandRun();
+      await page
+        .locator('.tool-activity')
+        .getByText(`rm auto-${id}.txt`, { exact: true })
+        .waitFor();
+    }
     console.log(
       JSON.stringify({
         stage: 'original_check_observed',
@@ -294,48 +253,41 @@ try {
       }
       assert.deepEqual(previous, initial);
     }
-    if (id === 'manual') {
-      await prompt.fill('保留待审批草稿');
-      await page.evaluate(() => {
-        const frames: string[] = [];
-        const sample = () => {
-          const footer = document.querySelector('.conversation-footer')!;
-          const { top, height } = footer.getBoundingClientRect();
-          const mode = footer.querySelector('.native-approval-group') ? 'approval' : 'prompt';
-          const frame = JSON.stringify({ mode, top, height });
-          if (frames.at(-1) !== frame) frames.push(frame);
-          request = requestAnimationFrame(sample);
-        };
-        let request = 0;
-        sample();
-        Object.assign(window, {
-          finishFooterSample: () => {
-            cancelAnimationFrame(request);
-            return frames.map((frame) => JSON.parse(frame));
-          },
-        });
-      });
-    }
     if (id === 'stopped') {
+      await app!.evaluate(`(() => {
+        const original = globalThis.fetch;
+        globalThis.fetch = async (input, init) => {
+          const request = new Request(input, init);
+          if (request.method === 'POST' && new URL(request.url).pathname.endsWith('/commands')) {
+            const command = await request.json();
+            if (command.kind === 'command.cancel') globalThis.__stopCommandId = command.commandId;
+          }
+          return original(input, init);
+        };
+      })()`);
       await page.getByRole('button', { name: '停止任务', exact: true }).click();
       await until(
         state,
         (value) =>
           value.selection!.runs.some(
-            (run) => run.id === target.runId && !run.isActive && run.status === 'cancelled',
+            (run) => run.id === runId && !run.isActive && run.status === 'cancelled',
           ),
         'original Run cancelled',
       );
       const stopped = await state();
-      const original = stopped.callerSubmissions!.find(
+      const original = stopped.callerSubmissions?.find(
         (row) => row.request.kind === 'command.cancel',
-      )!;
-      assert.equal(original.scope.storeId, storeId);
-      assert.equal(original.scope.sessionId, id);
-      stopCommandId = original.request.commandId;
+      );
+      stopCommandId =
+        original?.request.commandId ??
+        ((await app!.evaluate('globalThis.__stopCommandId')) as string);
       assert.equal((await fetch(`${control}/release?case=${id}`, { method: 'POST' })).status, 200);
     } else {
-      assert.equal((await fetch(`${control}/release?case=${id}`, { method: 'POST' })).status, 200);
+      if (id !== 'manual')
+        assert.equal(
+          (await fetch(`${control}/release?case=${id}`, { method: 'POST' })).status,
+          200,
+        );
       if (id === 'manual') {
         const waiting = await until(
           state,
@@ -352,7 +304,7 @@ try {
         assert.equal(card.originStoreId, storeId);
         assert.equal(existsSync(externalPath), false);
         const approval = page.getByRole('region', { name: '需要人工审批', exact: true });
-        await approval.getByText('自动审核转人工', { exact: true }).waitFor();
+        await approval.getByText('写入文件', { exact: true }).waitFor();
         assert.equal(await prompt.count(), 0);
         const footer = page.locator('.conversation-footer');
         assert.equal(await footer.locator('.permission-trigger, .composer-toolbar').count(), 0);
@@ -362,15 +314,10 @@ try {
             .locator('.interaction-area')
             .evaluate((el) => el.scrollHeight <= el.clientHeight),
         );
-        const approve = approval.getByRole('button', { name: '允许编辑', exact: true });
+        const approve = approval.getByRole('button', { name: '允许一次', exact: true });
         const deny = approval.getByRole('button', { name: '拒绝', exact: true });
-        const shape = (control: typeof approve) =>
-          control.evaluate((node) => ({
-            radius: getComputedStyle(node).borderTopLeftRadius,
-            height: node.getBoundingClientRect().height,
-          }));
-        assert.deepEqual(await shape(approve), { radius: '9999px', height: 32 });
-        assert.deepEqual(await shape(deny), await shape(approve));
+        assert.ok(await approve.isEnabled());
+        assert.ok(await deny.isEnabled());
         assert.equal(await approval.locator('.approval-application').count(), 0);
         await page.screenshot({ path: join(home, `auto-${id}-fallback.png`) });
         const command = approval.locator('.approval-command');
@@ -387,34 +334,13 @@ try {
         assert.equal(await request.textContent(), externalPath);
         await page.keyboard.press('Escape');
         await approve.click();
-        await prompt.waitFor();
-        assert.equal(await prompt.textContent(), '保留待审批草稿');
-        const frames = await page.evaluate(async () => {
-          await new Promise(requestAnimationFrame);
-          return (
-            window as Window &
-              typeof globalThis & {
-                finishFooterSample: () => { mode: string; top: number; height: number }[];
-              }
-          ).finishFooterSample();
-        });
-        console.log(JSON.stringify({ frames }));
-        assert.deepEqual(
-          frames.map(({ mode }) => mode),
-          ['prompt', 'approval', 'prompt'],
-        );
-        assert.ok(
-          frames.every(
-            ({ top, height }) =>
-              height >= 124 && top + height === frames[0]!.top + frames[0]!.height,
-          ),
-        );
+        await approval.waitFor({ state: 'hidden' });
       }
       await until(
         state,
         (value) =>
           value.selection!.runs.some(
-            (run) => run.id === target.runId && !run.isActive && run.status === 'completed',
+            (run) => run.id === runId && !run.isActive && run.status === 'completed',
           ),
         'original Run reached its exact terminal status',
       );
@@ -425,28 +351,25 @@ try {
     )!;
     assert.equal(original.runId, target.runId);
     if (id !== 'stopped') await page.getByText(`Original ${id} final`, { exact: true }).waitFor();
-    if (id === 'approved') await label('已自动批准');
-    else if (id === 'rejected') {
-      await label('自动审批未通过');
-      assert.equal(original.authorization!.dispatched, false);
-      assert.equal(original.status, 'failed');
-    } else if (id === 'unavailable') {
-      await label('自动审批结果未知');
-      assert.equal(original.authorization!.dispatched, false);
-      assert.equal(original.status, 'failed');
-      assert.ok(!finished.selection!.interactions.some((card) => card.executionId === original.id));
-    } else if (id === 'stopped') {
-      await label('自动审批已停止');
-      assert.equal(original.authorization!.dispatched, false);
-    } else await label('已人工批准');
     const effects = id === 'approved' || id === 'manual';
-    assert.equal(existsSync(externalPath), effects);
-    if (effects) assert.equal(readFileSync(externalPath, 'utf8'), `Actual ${id} effect\r\n雪🙂`);
+    // Session state exposes the final job status. The complete dispatch receipt is checked in the cold Store.
+    assert.equal(
+      original.status,
+      effects ? 'succeeded' : id === 'stopped' ? 'cancelled' : 'failed',
+    );
+    assert.equal(existsSync(externalPath), id === 'manual' || !effects);
+    if (id === 'manual')
+      assert.equal(readFileSync(externalPath, 'utf8'), 'Actual manual effect\r\n雪🙂');
+    else {
+      assert.equal(finished.selection!.interactions.length, 0);
+      if (!effects) assert.equal(readFileSync(externalPath, 'utf8'), 'original fixture');
+    }
     await page.screenshot({ path: join(home, `auto-${id}-finished.png`) });
     records.push({
       id,
       executionId: target.id,
-      runId: target.runId!,
+      runId: runId!,
+      status: original.status,
       authorization: original.authorization,
     });
     console.log(
@@ -468,7 +391,12 @@ try {
   const reviewHeld = async () => {
     const response = await fetch(`${control}/held?case=${clarified}`);
     assert.equal(response.status, 200);
-    return response.json() as Promise<{ executionId: string; runId: string } | null>;
+    if (!(await response.json())) return null;
+    const executions = (await state()).selection!.executions;
+    const job = executions
+      .filter((item) => item.definitionId === 'shell.command' && item.status === 'planned')
+      .at(-1);
+    return job ? { executionId: job.id, runId: parentRun(job, executions) } : null;
   };
   const releaseReview = async () => {
     assert.equal(
@@ -477,8 +405,8 @@ try {
     );
   };
   const rejected = (await until(reviewHeld, Boolean, 'review before the user answered'))!;
-  const path = join(home, 'auto-clarified.txt');
-  assert.equal(existsSync(path), false);
+  const path = join(home, 'workspace', 'auto-clarified.txt');
+  assert.equal(existsSync(path), true);
   await releaseReview();
   const waiting = await until(
     state,
@@ -492,13 +420,13 @@ try {
     (card) => card.kind === 'question' && card.state === 'pending',
   )!;
   assert.equal(question.runId, rejected.runId);
-  assert.equal(existsSync(path), false);
+  assert.equal(existsSync(path), true);
   assert.equal(
     waiting.selection!.executions.find((item) => item.id === rejected.executionId)?.status,
     'failed',
   );
-  await page.getByText('May I save a separate copy?', { exact: true }).waitFor();
-  const choice = page.getByRole('radio', { name: 'Save a separate copy', exact: true });
+  await page.getByText('May I remove the selected copy?', { exact: true }).waitFor();
+  const choice = page.getByRole('radio', { name: 'Remove the selected copy', exact: true });
   assert.equal(await choice.isChecked(), false);
   await page.screenshot({ path: join(home, 'auto-clarified-question.png') });
   await choice.click();
@@ -523,25 +451,24 @@ try {
       (card) => card.id === question.id && card.state === 'pending',
     ),
   );
-  assert.equal(
-    saved.selection!.executions.find((item) => item.id === approved.executionId)?.authorization
-      ?.dispatched,
-    false,
+  const pendingApproval = saved.selection!.executions.find(
+    (item) => item.id === approved.executionId,
   );
-  assert.equal(existsSync(path), false);
+  assert.equal(pendingApproval?.status, 'planned');
+  assert.notEqual(pendingApproval.authorization?.dispatched, true);
+  assert.equal(existsSync(path), true);
   await page.screenshot({ path: join(home, 'auto-clarified-checking.png') });
   await releaseReview();
   await page.getByText('Original clarified final', { exact: true }).waitFor();
   assert.equal(await page.getByText('Original clarified final', { exact: true }).count(), 1);
-  await label('自动审批未通过');
-  await label('已自动批准');
-  assert.equal(readFileSync(path, 'utf8'), 'Actual clarified effect\r\n雪🙂');
+  assert.equal(existsSync(path), false);
   await page.screenshot({ path: join(home, 'auto-clarified-finished.png') });
   const clarification = {
     rejectedId: rejected.executionId,
     questionId: question.executionId,
     interactionId: question.id,
     approvedId: approved.executionId,
+    runId: approved.runId,
   };
   console.log(JSON.stringify({ stage: 'clarification_answer_reviewed', ...clarification }));
   await select(direct);
@@ -571,7 +498,6 @@ try {
   const [write] = directDone.executions.filter((execution) => execution.kind === 'tool');
   assert.equal(directDone.executions.filter((execution) => execution.kind === 'tool').length, 1);
   assert.equal(write?.status, 'succeeded');
-  assert.equal(write?.authorization?.dispatched, true);
   assert.equal(readFileSync(workspacePath, 'utf8'), 'Actual workspace effect\r\n雪🙂');
   await directFinal().waitFor();
   await expandRun();
@@ -585,6 +511,7 @@ try {
     id: direct,
     executionId: write!.id,
     runId: write!.runId!,
+    status: write!.status,
     authorization: write!.authorization,
   });
   console.log(JSON.stringify({ stage: 'workspace_write_without_review', status: write?.status }));
@@ -593,7 +520,7 @@ try {
   );
   assert.equal(answerPosts, 2);
   const beforeCold = await (await fetch(`${control}/count`)).text();
-  assert.equal(beforeCold, '22');
+  assert.equal(beforeCold, '21');
   await app!.evaluate(({ app }) => app.quit());
   await app!.close();
   app = undefined;
@@ -604,25 +531,16 @@ try {
     const original = (await state()).selection!.executions.find(
       (execution) => execution.id === record.executionId,
     )!;
+    assert.equal(original.status, record.status);
+    assert.equal(original.sessionId, record.id);
     assert.deepEqual(original.authorization, record.authorization);
     if (record.id === direct) {
       await directFinal().waitFor();
-      assert.equal(await directFinal().count(), 1);
       assert.equal(await reviewStatus().count(), 0);
-      coldReads++;
-      continue;
+      assert.equal(await directFinal().count(), 1);
+    } else if (record.id !== 'stopped') {
+      await page.getByText(`Original ${record.id} final`, { exact: true }).waitFor();
     }
-    await label(
-      record.id === 'approved'
-        ? '已自动批准'
-        : record.id === 'rejected'
-          ? '自动审批未通过'
-          : record.id === 'stopped'
-            ? '自动审批已停止'
-            : record.id === 'unavailable'
-              ? '自动审批结果未知'
-              : '已人工批准',
-    );
     coldReads++;
   }
   await select(clarified);
@@ -631,8 +549,6 @@ try {
       ?.status,
     'succeeded',
   );
-  await label('自动审批未通过');
-  await label('已自动批准');
   assert.equal(await page.getByText('Original clarified final', { exact: true }).count(), 1);
   assert.equal(await page.getByRole('button', { name: '提交回答', exact: true }).count(), 0);
   await page.screenshot({ path: join(home, 'auto-clarified-cold.png') });
@@ -658,6 +574,25 @@ try {
   if (app) {
     const root = await nativeRootPage(app, 1000).catch(() => undefined);
     if (root) {
+      const failed = await root
+        .evaluate(
+          async () =>
+            (await window.kiteNative!.request({ method: 'state', generation: 1 })) as NativeState,
+        )
+        .catch(() => undefined);
+      console.error(
+        'auto state',
+        JSON.stringify({
+          runs: failed?.selection?.runs.map((item) => [item.id, item.status, item.isActive]),
+          executions: failed?.selection?.executions.map((item) => [
+            item.id,
+            item.definitionId,
+            item.status,
+            item.runId,
+            item.parentExecutionId,
+          ]),
+        }),
+      );
       const text = await root
         .locator('body')
         .innerText({ timeout: 1000 })

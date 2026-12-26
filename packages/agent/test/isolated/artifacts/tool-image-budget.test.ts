@@ -18,15 +18,14 @@ import { createRuntime } from '../../../src';
 import { createArtifactStore } from '../../../src/artifacts';
 import { createViewImagesTool } from '../../../src/files';
 import { openSqliteStore } from '../../../src/sqlite';
-import { processImage } from '../../../src/tools/images/processor';
 
 for (const scenario of ['window', 'provider-413', 'observer-reconnect', 'unknown'] as const)
   test('local-image history over 32 MiB: ' + scenario, async () => {
     const root = temporaryDirectory('kite-tool-image-budget-'),
       profile = { dataRoot: join(root, 'data'), profile: 'test' };
-    const canvas = createCanvas(2048, 2048),
+    const canvas = createCanvas(1440, 1440),
       ctx = canvas.getContext('2d'),
-      pixels = ctx.createImageData(2048, 2048);
+      pixels = ctx.createImageData(1440, 1440);
     let state = 12345;
     for (let at = 0; at < pixels.data.length; at++) {
       state ^= state << 13;
@@ -35,12 +34,8 @@ for (const scenario of ['window', 'provider-413', 'observer-reconnect', 'unknown
       pixels.data[at] = at % 4 === 3 ? 255 : state & 255;
     }
     ctx.putImageData(pixels, 0, 0);
-    const sample = await canvas.encode('webp', 90);
-    const prepared = await processImage(
-      async () => ({ bytes: sample }),
-      new AbortController().signal,
-    );
-    const count = Math.floor((32 * 1024 * 1024) / prepared.png.length) + 1;
+    const sample = await canvas.encode('png');
+    const count = Math.floor((32 * 1024 * 1024) / sample.length) + 1;
     expect(count).toBeLessThanOrEqual(10);
     const finish: ModelEvent = {
       type: 'finish',
@@ -180,7 +175,7 @@ for (const scenario of ['window', 'provider-413', 'observer-reconnect', 'unknown
           imgs.reduce((n, i) => n + Buffer.byteLength(i.data, 'base64'), 0),
         ).toBeLessThanOrEqual(32 * 1024 * 1024);
         for (const image of imgs)
-          expect(Buffer.from(image.data, 'base64').equals(prepared.png)).toBe(true);
+          expect(Buffer.from(image.data, 'base64').equals(sample)).toBe(true);
       }
       expect(imageReads).toBeGreaterThanOrEqual(count);
       expect(requests.filter((r) => !r.tools.length)).not.toHaveLength(0);
@@ -388,7 +383,7 @@ test('mislabeled historical PNG with exact recorded hash and size rejects whole 
   let forged: { id: string; hash: string; size: string } | undefined;
   // Mimic an old publisher with a mislabelled second member. Byte identity and all
   // registration, original tool call and authorization checks remain genuine.
-  const source = await createCanvas(12, 12).encode('webp');
+  const source = await createCanvas(12, 12).encode('png');
   const wrapped = {
     ...artifacts,
     async publish(input: Parameters<typeof artifacts.publish>[0]) {
@@ -423,7 +418,7 @@ test('mislabeled historical PNG with exact recorded hash and size rejects whole 
             type: 'tool_call',
             id: 'two',
             name: 'view_images',
-            arguments: JSON.stringify({ paths: ['one.webp', 'two.webp'] }),
+            arguments: JSON.stringify({ paths: ['one.png', 'two.png'] }),
           };
           yield {
             type: 'finish',

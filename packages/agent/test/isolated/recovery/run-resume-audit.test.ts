@@ -323,7 +323,7 @@ for (const mutation of [
   });
 
 for (const replace of [false, true])
-  test(`current-format admission rejects a historical ${replace ? 'replacement' : 'move'} to a nonexistent Run without mutating the database`, async () => {
+  test(`current-format recovery rejects a historical ${replace ? 'replacement' : 'move'} to a nonexistent Run without mutating the database`, async () => {
     const f = await auditFixture();
     try {
       const db = new Database(f.path);
@@ -342,13 +342,17 @@ for (const replace of [false, true])
         .all();
       expect(db.query('PRAGMA foreign_key_check').get()).not.toBeNull();
       db.close(true);
-      const original = readFileSync(f.path);
-      await expect(openSqliteStore(f.profile)).rejects.toMatchObject({
-        code: 'store_incompatible',
-      });
-      expect(readFileSync(f.path)).toEqual(original);
+      // Opening the current schema does not scan the full historical foreign-key graph.
+      await (await openSqliteStore(f.profile)).close();
+      const audit = trackedAudit(f.path);
+      try {
+        expect(() => audit.verify(f.input)).toThrow('run_resume_checkpoint_unavailable');
+      } finally {
+        audit.close();
+      }
       const reader = new Database(f.path, { readonly: true });
       try {
+        expect(reader.query('PRAGMA foreign_key_check').get()).not.toBeNull();
         expect(
           reader
             .query('SELECT id,state,attempt,dispatched,result_json FROM execution ORDER BY id')

@@ -8,7 +8,11 @@ import { nativeRootPage } from './native-root-page.fixture';
 import { reopenPluginTab } from './native-settings-page.fixture';
 
 type Physical = { path: string; method: string };
-type FixtureGlobals = typeof globalThis & { mcpPhysical: Physical[]; mcpDropNext?: boolean };
+type FixtureGlobals = typeof globalThis & {
+  mcpPhysical: Physical[];
+  mcpDropNext?: boolean;
+  mcpCommands: string[];
+};
 const [candidate, home, control, storeId] = process.argv.slice(2) as [
   string,
   string,
@@ -48,11 +52,15 @@ async function launch() {
     const t = globalThis as FixtureGlobals,
       original = globalThis.fetch;
     t.mcpPhysical = [];
+    t.mcpCommands = [];
     globalThis.fetch = Object.assign(
       async (...args: Parameters<typeof fetch>) => {
         const url = new URL(String(args[0])),
           method = args[1]?.method ?? 'GET';
         t.mcpPhysical.push({ path: url.pathname, method });
+        if (method === 'POST' && url.pathname === '/v1/config/user/mcp') {
+          t.mcpCommands.push(JSON.parse(String(args[1]?.body)).commandId);
+        }
         const response = await original(...args);
         if (t.mcpDropNext && method === 'POST' && url.pathname === '/v1/config/user/mcp') {
           t.mcpDropNext = false;
@@ -110,7 +118,7 @@ try {
   async function refresh() {
     await returnToList();
     await ready();
-    await reopenPluginTab(page, '应用');
+    await reopenPluginTab(page, 'MCP');
     await ready();
   }
   async function manage(name: string) {
@@ -122,13 +130,29 @@ try {
   async function settle(kind: NativeUserMcpSubmission['operation']['kind'], phase = 'completed') {
     const deadline = Date.now() + 20000;
     for (;;) {
-      const row = (await state()).userMcpSubmissions
+      let row = (await state()).userMcpSubmissions
         ?.filter(
           (value) =>
             value.operation.kind === kind &&
             !submissions.some((old) => old.commandId === value.commandId),
         )
         .at(-1);
+      if (!row) {
+        const id = await app!.evaluate(() => (globalThis as FixtureGlobals).mcpCommands.at(-1));
+        if (id && !submissions.some((old) => old.commandId === id)) {
+          const result = await page.evaluate(
+            (commandId) =>
+              window.kiteNative!.request({
+                method: 'settings.userMcp.lookup',
+                generation: 1,
+                commandId,
+              }),
+            id,
+          );
+          if (result && 'operation' in result && result.kind === 'settings.userMcp.submission')
+            row = result;
+        }
+      }
       if (row && !['pending', 'submitting', 'outcome_unknown'].includes(row.phase)) {
         assert.equal(row.phase, phase, JSON.stringify(row));
         submissions.push(row);

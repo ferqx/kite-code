@@ -51,6 +51,7 @@ test.skipIf(process.platform !== 'darwin')(
       processes = new Map<number, NativeShellProcessIdentity>(),
       calls: { marker: string; content: string; tools: number }[] = [],
       controlEvidence: unknown[] = [];
+    let outputReader: Awaited<ReturnType<typeof openSqliteStore>> | undefined;
     let driver: Bun.Subprocess<'ignore', 'pipe', 'pipe'> | undefined,
       stdout: Promise<string> | undefined,
       stderr: Promise<string> | undefined,
@@ -134,49 +135,31 @@ test.skipIf(process.platform !== 'darwin')(
                 bytes = Number(url.searchParams.get('bytes'));
               expect(labels.includes(label) && ['stdout', 'stderr'].includes(stream!)).toBe(true);
               expect(Number.isSafeInteger(bytes) && bytes > 0 && bytes <= 198000).toBe(true);
+              // The producer waits for a durable receipt after every block. Reuse a
+              // read-only connection so pacing measures commits, not worker startup.
+              const store = outputReader;
+              if (!store) throw Error('native_shell_output_reader_unavailable');
+              const execution = (await store.listExecutions('native-shell')).find(
+                (entry) =>
+                  entry.definitionId === 'shell.command' &&
+                  (entry.input as { command?: string }).command?.endsWith(
+                    `${quote(label)} ${quote(provider.url.port)}`,
+                  ),
+              );
+              if (!execution) throw Error('native_shell_flush_execution_missing');
+              let afterSeq = '0';
+              let savedBytes = 0;
               await until(async () => {
-                const store = await openSqliteStore({
-                  dataRoot: profile.dataRoot,
-                  profile: profile.profile,
-                  mode: 'readonly',
+                const output = await store.listExecutionOutput({
+                  executionId: execution.id,
+                  afterSeq,
+                  limit: 200,
                 });
-                try {
-                  const execution = (await store.listExecutions('native-shell')).find(
-                    (entry) =>
-                      entry.definitionId === 'shell.command' &&
-                      (entry.input as { command?: string }).command?.endsWith(
-                        `${quote(label)} ${quote(provider.url.port)}`,
-                      ),
-                  );
-                  if (!execution) return false;
-                  let afterSeq = '0',
-                    upperSeq: string | undefined,
-                    savedBytes = 0;
-                  for (;;) {
-                    const output = await store.listExecutionOutput({
-                      executionId: execution.id,
-                      afterSeq,
-                      limit: 200,
-                      ...(upperSeq ? { upperSeq } : {}),
-                    });
-                    upperSeq ??= output.highWaterSeq;
-                    savedBytes += output.items
-                      .filter((item) => item.stream === stream)
-                      .reduce((total, item) => total + Buffer.byteLength(item.content), 0);
-                    afterSeq = String(
-                      output.items.reduce(
-                        (maximum, item) =>
-                          BigInt(item.throughSeq) > maximum ? BigInt(item.throughSeq) : maximum,
-                        BigInt(afterSeq),
-                      ),
-                    );
-                    if (savedBytes >= bytes) return true;
-                    if (afterSeq === upperSeq) return false;
-                    if (!output.items.length) throw Error('native_shell_flush_output_incomplete');
-                  }
-                } finally {
-                  await store.close();
+                for (const item of output.items) {
+                  if (item.stream === stream) savedBytes += Buffer.byteLength(item.content);
+                  if (BigInt(item.throughSeq) > BigInt(afterSeq)) afterSeq = item.throughSeq;
                 }
+                return savedBytes >= bytes;
               });
               return Response.json({ saved: true, label, stream, bytes });
             }
@@ -366,6 +349,11 @@ test.skipIf(process.platform !== 'darwin')(
       } finally {
         await store.close();
       }
+      outputReader = await openSqliteStore({
+        dataRoot: profile.dataRoot,
+        profile: profile.profile,
+        mode: 'readonly',
+      });
       writeFileSync(
         userConfigurationPath(home),
         JSON.stringify(
@@ -577,6 +565,11 @@ test.skipIf(process.platform !== 'darwin')(
         );
       }
       provider.stop(true);
+      try {
+        await outputReader?.close();
+      } catch (cause) {
+        cleanupFailures.push(cause);
+      }
       for (const path of [candidateRoot, join(candidateRoot, 'terminal')].filter(
         (path) => candidateRoot && existsSync(path),
       )) {
@@ -671,3 +664,65 @@ async function snapshot(profile: ReturnType<typeof selectProfile>, sessionId = '
     await store.close();
   }
 }
+
+test.skipIf(process.platform !== 'darwin')(
+  'Electron cleanup treats nested ASAR files as physical files without changing global ASAR behavior',
+  async () => {
+    const root = realpathSync(temporaryDirectory('kite-electron-archive-'));
+    try {
+      const repository = resolve(import.meta.dir, '../../../..');
+      const { installedElectronDist } = await import(
+        resolve(repository, 'scripts/release/terminal-bundle.ts')
+      );
+      const contents = join(installedElectronDist(repository), 'Electron.app/Contents');
+      const entry = join(root, 'cleanup.ts');
+      const identity = join(repository, 'packages/agent/src/jobs/launch-identity.ts');
+      writeFileSync(
+        entry,
+        `
+        import { strict as assert } from 'node:assert';
+        import { createRequire } from 'node:module';
+        import { lstatSync } from 'node:fs';
+        import { join } from 'node:path';
+        import {launchIdentity, removeRuntimeTemp, removeRuntimeTempAsync} from ${JSON.stringify(identity)};
+        const fs = createRequire(import.meta.url)('original-fs');
+        const before = process.noAsar;
+        for (const cleanup of [removeRuntimeTemp, removeRuntimeTempAsync]) {
+          const owned = fs.mkdtempSync(join(process.cwd(), 'job-'));
+          const archive = join(owned, 'dependency.asar');
+          fs.copyFileSync(process.argv[2], archive);
+          assert.equal(fs.lstatSync(archive).isFile(), true);
+          assert.equal(lstatSync(archive).isDirectory(), true);
+          await cleanup(launchIdentity(owned));
+          assert.equal(fs.existsSync(owned), false);
+          assert.equal(process.noAsar, before);
+        }
+      `,
+      );
+      const build = await Bun.build({
+        entrypoints: [entry],
+        target: 'node',
+        format: 'esm',
+        outdir: root,
+        naming: 'cleanup.mjs',
+      });
+      if (!build.success) throw new AggregateError(build.logs);
+      const result = Bun.spawnSync(
+        [
+          join(contents, 'MacOS/Electron'),
+          join(root, 'cleanup.mjs'),
+          join(contents, 'Resources/default_app.asar'),
+        ],
+        {
+          cwd: root,
+          env: { HOME: root, PATH: '/usr/bin:/bin', ELECTRON_RUN_AS_NODE: '1' },
+          timeout: 10000,
+        },
+      );
+      expect(result.exitCode, result.stderr.toString()).toBe(0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+  15000,
+);

@@ -335,22 +335,21 @@ async function fixture(
       await store.acceptCommand(input);
       await runtime.submitCommand(input);
     },
-    async page() {
-      return runtime.queryOutputFiles(base);
-    },
-    async wait(predicate: (p: Awaited<ReturnType<AgentRuntime['queryOutputFiles']>>) => boolean) {
+    page: () => runtime.queryOutputFiles(base),
+    async wait(
+      predicate: (
+        p: Awaited<ReturnType<AgentRuntime['queryOutputFiles']>>,
+      ) => boolean | Promise<boolean>,
+    ) {
       const until = Date.now() + 10000;
       while (Date.now() < until) {
         const page = await runtime.queryOutputFiles(base);
-        if (predicate(page)) return page;
+        if (await predicate(page)) return page;
         await Bun.sleep(10);
       }
-      throw Error(
-        JSON.stringify({
-          page: await runtime.queryOutputFiles(base),
-          commands: await store.listAcceptedCommands('s'),
-        }),
-      );
+      const page = await runtime.queryOutputFiles(base);
+      const commands = await store.listAcceptedCommands('s');
+      throw Error(JSON.stringify({ page, commands }));
     },
     async close() {
       await runtime.close();
@@ -653,9 +652,13 @@ test('empty out produces no visible collection or files', async () => {
   const f = await fixture('true');
   try {
     await f.run();
-    await Bun.sleep(300);
-    expect((await f.page()).items).toEqual([]);
-    expect((await f.page()).collections).toEqual([]);
+    await f.runtime.waitForCommand('work', { timeoutMs: 10000 });
+    await f.wait(async () =>
+      (await f.store.listExecutions('s')).some(
+        (e) => e.definitionId === 'builtin.files/collect' && e.status === 'succeeded',
+      ),
+    );
+    expect(await f.page()).toMatchObject({ items: [], collections: [] });
   } finally {
     await f.close();
   }
@@ -815,7 +818,7 @@ for (const cancelled of [false, true])
   }, 20000);
 
 test('native directory scans enforce the remaining global entry budget and yield for cancellation', async () => {
-  const f = await fixture('for i in {1..1100}; do mkdir "$KITE_OUTPUT_DIR/d$i"; done; exit 7');
+  const f = await fixture('mkdir "$KITE_OUTPUT_DIR"/d{1..1100} && exit 7');
   try {
     await f.run();
     const page = await f.wait((p) => p.collections[0]?.state === 'failed');

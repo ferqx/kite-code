@@ -73,6 +73,17 @@ async function fixture(injectAfterUnknown = false) {
       return;
     }
     let result: unknown;
+    if (rpc.method === 'server/discover') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: rpc.id,
+          error: { code: -32601, message: 'Method not found' },
+        }),
+      );
+      return;
+    }
     if (rpc.method === 'initialize')
       result = {
         protocolVersion: '2024-11-05',
@@ -84,6 +95,7 @@ async function fixture(injectAfterUnknown = false) {
         tools: [{ name: 'effect', inputSchema: { type: 'object', additionalProperties: false } }],
       };
     else {
+      expect(rpc.method).toBe('tools/call');
       calls++;
       const hold = requestGate;
       if (hold) {

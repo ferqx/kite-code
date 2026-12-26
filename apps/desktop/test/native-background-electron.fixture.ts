@@ -29,6 +29,7 @@ type Physical = ObservedNativeRequest & {
     runId: string;
     executionId: string;
     contentBytes: number;
+    matchesOriginal: boolean;
     complete: boolean;
   };
 };
@@ -74,8 +75,9 @@ async function launch(removalPending = false) {
   assert.ok(childPid);
   pids.push(childPid);
   await page.context().tracing.start({ screenshots: true, snapshots: true });
-  await app.evaluate(() => {
+  await app.evaluate((_, originalText) => {
     const global = globalThis as Globals;
+    const expected = Buffer.from(originalText);
     global.backgroundPhysical = [];
     const original = globalThis.fetch;
     globalThis.fetch = Object.assign(
@@ -112,6 +114,7 @@ async function launch(removalPending = false) {
               runId: value.runId,
               executionId: value.executionId,
               contentBytes: Buffer.byteLength(value.output.content),
+              matchesOriginal: Buffer.from(value.output.content).equals(expected),
               complete: value.output.complete,
             };
         }
@@ -119,7 +122,7 @@ async function launch(removalPending = false) {
       },
       { preconnect: original.preconnect },
     );
-  });
+  }, unicode);
   stage('owned_service', { childPid, electronPid: app.process().pid });
   return page;
 }
@@ -358,7 +361,10 @@ try {
   await environment.locator(`[data-execution-id="${completed.id}"]`).getByRole('button').click();
   const childPane = await nativeRootWithChild(page);
   await childPane.getByRole('region', { name: '子 Agent 详情', exact: true }).waitFor();
-  await childPane.getByText(/^已完整读取子日志至固定序号 /).waitFor();
+  await childPane
+    .locator('.session-tab-child .model-output-message .message-markdown')
+    .first()
+    .waitFor();
   assert.equal(
     (await state()).selection!.session.id,
     'original-root',
@@ -386,12 +392,54 @@ try {
     await childDetail.getByRole('button', { name: '收起完整回复', exact: true }).count(),
     0,
   );
-  assert.ok(
-    (await childDetail.locator('.model-output-message').allTextContents()).some((text) =>
-      text.includes(unicode.trimEnd()),
-    ),
+  // The first visible paragraph is a preview. Markdown removes only the final
+  // paragraph newline. Compare every byte of the settled text, including the
+  // offscreen nodes, against the fixture's original UTF-8 payload.
+  const rendered = Buffer.from(unicode.slice(0, -1));
+  const body = childDetail.locator(
+    '.model-output-message:not([aria-busy="true"]) .message-markdown',
+  );
+  const readComplete = async () =>
+    (await body.allTextContents()).filter((text) => Buffer.from(text).equals(rendered));
+  await until(
+    readComplete,
+    (matches) => matches.length === 1,
     'retained child conversation renders the complete original Unicode body',
   );
+  const viewport = childDetail.locator('.conversation-viewport');
+  const initialScroll = await viewport.evaluate((element) => element.scrollTop);
+  for (const edge of ['start', 'end'] as const) {
+    await viewport.evaluate((element, position) => {
+      element.scrollTop = position === 'start' ? 0 : element.scrollHeight;
+    }, edge);
+    const visible = await body.evaluate((element, position) => {
+      const viewport = element.closest('.conversation-viewport')!;
+      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+      const nodes: Text[] = [];
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) nodes.push(node as Text);
+      const node = position === 'start' ? nodes[0]! : nodes.at(-1)!;
+      const offset = position === 'start' ? 0 : node.length - 1;
+      const range = document.createRange();
+      range.setStart(node, offset);
+      range.setEnd(node, offset + 1);
+      const rect = range.getBoundingClientRect();
+      const bounds = viewport.getBoundingClientRect();
+      return rect.height > 0 && rect.top < bounds.bottom && rect.bottom > bounds.top;
+    }, edge);
+    assert.ok(visible, `child body ${edge} is in view`);
+    assert.equal(
+      (await readComplete()).length,
+      1,
+      'scrolling preserves the complete original body',
+    );
+  }
+  await viewport.evaluate((element, top) => {
+    element.scrollTop = top;
+  }, initialScroll);
+  stage('child_unicode_body_verified', {
+    originalBytes: Buffer.byteLength(unicode),
+    renderedBytes: rendered.length,
+  });
   await page.getByRole('button', { name: '浏览面板', exact: true }).click();
   await page.getByText('ORIGINAL_PARENT_DONE', { exact: true }).first().waitFor();
   assert.equal(
@@ -565,6 +613,15 @@ try {
   await overview().getByRole('button', { name: '关闭后台总览', exact: true }).click();
   assert.equal(await overview().getByRole('article').count(), 0);
   const physical = await app!.evaluate(() => (globalThis as Globals).backgroundPhysical);
+  assert.ok(
+    physical.some(
+      (row) =>
+        row.model &&
+        row.model.sessionId === completed.childSessionId &&
+        row.model.complete &&
+        row.model.matchesOriginal,
+    ),
+  );
   assert.deepEqual(
     sessionWrites(physical.slice(stopPhysical.length)),
     [],
@@ -677,6 +734,7 @@ try {
     assert.equal(row.responseStoreId, storeId);
     assert.equal(row.model!.sessionId, completed.childSessionId);
     assert.equal(row.model!.contentBytes, Buffer.byteLength(unicode));
+    assert.equal(row.model!.matchesOriginal, true);
     assert.equal(row.model!.complete, true);
   }
   assert.ok(

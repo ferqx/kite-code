@@ -303,6 +303,7 @@ test('Native Context finds and explicitly includes a real suppressed Job beyond 
       },
     };
     dom = new JSDOM('<div id="root"></div>');
+    Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
     Object.assign(globalThis, {
       window: dom.window,
       document: dom.window.document,

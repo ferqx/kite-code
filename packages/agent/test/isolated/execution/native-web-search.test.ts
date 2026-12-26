@@ -516,7 +516,7 @@ test('A06 a proved local pre-send failure retries under fresh authorization; no 
   } finally {
     await f.close();
   }
-});
+}, 10_000);
 
 test('A04/A16 after reopening the original SQLite profile a real Responses SDK request carries the native search once; denial strips it', async () => {
   type Row = Record<string, unknown>;

@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import type { Execution, Message, ModelOutputSnapshot } from '@kite-ai/client';
 import {
   Conversation,
+  ConversationActivityContext,
   type Message as DesktopMessage,
   MessageContent,
   SessionPage,
@@ -11,7 +12,12 @@ import { act, useState } from 'react';
 import { nativeToolMessageFact } from '../../../electron/tool-message-fact';
 import type { NativeAgentActivity } from '../../../src/native-agent-activity';
 import { projectNativeAgentGroups } from '../../../src/native-agent-groups';
-import type { NativeBridge, NativeRequest, NativeSelection } from '../../../src/native-bridge';
+import type {
+  NativeBridge,
+  NativeRequest,
+  NativeResult,
+  NativeSelection,
+} from '../../../src/native-bridge';
 import { NativeModelOutputMessage } from '../../../src/native-model-output-message';
 import { desktopToolMessage, groupNativeToolMessages } from '../../../src/native-tool-messages';
 import { renderNativeToolGroup } from '../../../src/native-tool-renderer';
@@ -819,6 +825,65 @@ export function registerToolsTests() {
         expect(reader?.textContent).toContain(content);
         expect(f.host.querySelectorAll('.tool-activity-aggregate')).toHaveLength(2);
       }
+    } finally {
+      await f.close();
+    }
+  });
+
+  test('pausing the previous page keeps its live prefix without reading more, and a new owner drops it', async () => {
+    const f = fixture();
+    const pending = Promise.withResolvers<NativeResult>();
+    const original = {
+      ...message('stream', 'assistant', '2', 'base'),
+      status: 'incomplete' as const,
+    };
+    const offsets: number[] = [];
+    const bridge: Pick<NativeBridge, 'request'> = {
+      async request(input) {
+        if (input.method !== 'reply.preview') throw Error('unexpected request');
+        offsets.push(input.offset);
+        if (input.offset === 0) return { kind: 'reply.preview', done: false, text: 'base live' };
+        return pending.promise;
+      },
+    };
+    const render = (readActive: boolean, viewSelection = 1) =>
+      act(async () => {
+        f.root.render(
+          <ConversationActivityContext value={{ readActive, resume: 0 }}>
+            <NativeModelOutputMessage
+              message={original}
+              storeId="store"
+              replyPreview={{
+                bridge,
+                scope: {
+                  generation: 1,
+                  viewSelection,
+                  historyEpoch: 0,
+                  expectedStoreId: 'store',
+                  sessionId: 's',
+                  messageId: 'stream',
+                  executionId: 'model',
+                  runId: 'r',
+                },
+              }}
+            />
+          </ConversationActivityContext>,
+        );
+      });
+    try {
+      await render(true);
+      await act(async () => {
+        await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+      });
+      expect(f.host.textContent).toContain('base live');
+      await render(false);
+      expect(f.host.textContent).toContain('base live');
+      await act(async () => pending.resolve({ kind: 'reply.preview', done: false, text: ' late' }));
+      expect(f.host.textContent).not.toContain('late');
+      expect(offsets).toEqual([0, 9]);
+      await render(false, 2);
+      expect(f.host.textContent).not.toContain('base live');
+      expect(offsets).toEqual([0, 9]);
     } finally {
       await f.close();
     }

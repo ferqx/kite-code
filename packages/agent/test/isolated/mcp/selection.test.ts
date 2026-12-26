@@ -75,7 +75,8 @@ test('MCP selection checks full registry and other source again inside original 
     });
     expect(saved.value).toMatchObject({
       unknown: { exact: 7 },
-      mcp: [{ id: 'one', unknown: true, enabled: false }],
+      mcp: [{ id: 'one', unknown: true, enabled: true }],
+      agent: { mcp: { mode: 'all', exclude: ['one'] } },
     });
     expect(readFileSync(userPath, 'utf8')).toContain('// KEEP');
   } finally {

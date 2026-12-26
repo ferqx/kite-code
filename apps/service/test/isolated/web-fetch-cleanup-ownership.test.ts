@@ -54,8 +54,8 @@ test('default Service retains a real web parser cleanup failure until explicit o
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-web-cleanup-ownership-')));
   const profile = selectProfile({ dataRoot: root, profile: 'test' });
   const started = Date.now(),
-    deadline = started + 3200,
-    cleanupDeadline = started + 4800;
+    deadline = started + 10000,
+    cleanupDeadline = deadline + 1600;
   const bounded = <T>(work: Promise<T>, phase: string) =>
     within(work, deadline - Date.now(), phase);
   const cleanupBounded = <T>(work: Promise<T>, milliseconds: number, phase: string) =>

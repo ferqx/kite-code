@@ -22,8 +22,8 @@ import {
 import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
-async function until<T>(read: () => Promise<T>, done: (value: T) => boolean) {
-  const deadline = Date.now() + 5000;
+async function until<T>(read: () => Promise<T>, done: (value: T) => boolean, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs;
   for (;;) {
     const value = await read();
     if (done(value)) return value;
@@ -1006,6 +1006,7 @@ test('real default Run and direct child keep 301 resolved Skills while unselecte
       async () => Promise.all(['s', ...f.children].map((id) => f.store.getView(id))),
       (views) =>
         views.length === 2 && views.every((v) => v.runs.some((r) => r.status === 'completed')),
+      15000,
     );
     const run = (await f.store.getView('s')).runs.at(-1)!;
     const expected = [
@@ -1037,7 +1038,7 @@ test('real default Run and direct child keep 301 resolved Skills while unselecte
   } finally {
     await f.close();
   }
-}, 15000);
+}, 30000);
 
 test('live skill switches preserve the built-in catalogue and reject new reads in an existing session', async () => {
   const f = await fixture(false, true);

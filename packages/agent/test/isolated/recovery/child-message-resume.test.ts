@@ -89,7 +89,9 @@ for (const drift of ['none', 'description', 'schema', 'snapshot'] as const)
       expect(childRequest.tools.some((tool) => tool.id === 'wait_agent')).toBe(false);
       expect(
         childRequest.tools.find((tool) => tool.id === 'send_agent_message')?.description,
-      ).toContain('Success confirms that the message was queued.');
+      ).toContain(
+        'Queueing does not start a new turn or confirm that the recipient has read the message.',
+      );
       const originalModel = ready.child.executions.find((row) => row.kind === 'model')!;
       expect(originalModel.status).toBe('succeeded');
       process_.kill('SIGKILL');

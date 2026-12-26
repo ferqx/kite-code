@@ -384,11 +384,14 @@ test('default paired main exposes actual Model logs and complete original >64KiB
   writeFileSync(
     userConfiguration.path,
     JSON.stringify({
-      modelId: 'fixed',
-      tools: [],
-      models: [
-        { id: 'fixed', provider: 'compatible', model: 'fixed', baseURL: `${provider.url.href}v1` },
-      ],
+      agent: { model: 'local:fixed' },
+      providers: {
+        local: {
+          type: 'openai-compatible',
+          baseURL: `${provider.url.href}v1`,
+          models: { fixed: {} },
+        },
+      },
     }),
   );
   const launch = (id: string) =>
@@ -469,12 +472,15 @@ test('default paired main exposes actual Model logs and complete original >64KiB
       { id: 'read_file', definitionVersion: '5' },
       { id: 'view_images', definitionVersion: '1' },
       { id: 'write_file', definitionVersion: '3' },
+      { id: 'read_mcp_result', definitionVersion: '1' },
       { id: 'follow_up_agent', definitionVersion: '1' },
       { id: 'interrupt_agent', definitionVersion: '1' },
       { id: 'list_agents', definitionVersion: '1' },
       { id: 'send_agent_message', definitionVersion: '1' },
       { id: 'spawn_agent', definitionVersion: '1' },
       { id: 'web_fetch', definitionVersion: '1' },
+      { id: 'search_tools', definitionVersion: '1' },
+      { id: 'call_tool', definitionVersion: '1' },
     ];
     expect(tools.map((tool) => tool.function.name).sort()).toEqual(
       expectedTools.map((tool) => tool.id).sort(),
@@ -531,7 +537,7 @@ test('default paired main exposes actual Model logs and complete original >64KiB
       ),
     ).toEqual([
       {
-        role: 'user',
+        role: 'system',
         content: `<project-instructions role="workspace-context">\nAGENTS.md\n${originalSource}\n</project-instructions>`,
         sourceIds: ['project:w:AGENTS.md'],
       },

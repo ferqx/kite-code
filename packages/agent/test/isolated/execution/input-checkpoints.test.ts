@@ -268,7 +268,7 @@ test('guidance preserves the original pending approval and executes its tool bef
 test('queued B model refreshes accepted input before first dispatch when shared model slot frees', async () => {
   const held = gate();
   const a = createFixedModel([[finish]]);
-  const b = createFixedModel([[finish]]);
+  const b = createFixedModel([[{ type: 'text_delta', text: 'B completed' }, finish]]);
   const gated: ModelAdapter = {
     async *stream(request, { signal }) {
       await held.wait(signal);
@@ -328,7 +328,10 @@ test('real finish transaction rejects intervening steer and continues same Run i
   const held = gate();
   let first = true;
   const failures: string[] = [];
-  const model = createFixedModel([[finish], [finish]]);
+  const model = createFixedModel([
+    [{ type: 'text_delta', text: 'First answer' }, finish],
+    [{ type: 'text_delta', text: 'Updated answer' }, finish],
+  ]);
   const f = await fixture(
     model,
     {},

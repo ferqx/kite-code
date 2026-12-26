@@ -27,7 +27,7 @@ async function fixture(
     | 'completion'
     | 'length'
     | 'follow_up' = 'planned',
-  keepOwner = false,
+  { keepOwner = false, dispatchTool = false } = {},
 ) {
   const directory = mkdtempSync(join(tmpdir(), 'kite-run-resume-store-')),
     dataRoot = join(directory, 'data'),
@@ -190,6 +190,24 @@ async function fixture(
         })
       : null;
   const original = await store.getExecution('model');
+  if (dispatchTool) {
+    await store.markDispatching({
+      expectedStoreId,
+      owner: originalOwner,
+      executionId: 'tool',
+      authorization: {
+        allowed: true,
+        revision: 'fixed',
+        definitionVersion: '1',
+        inputDigest: await semanticDigest({}),
+      },
+      requirements: [],
+      freshness: {
+        checked: true,
+        source: { kind: 'model_decision', modelExecutionId: 'model', sources: [] },
+      },
+    });
+  }
   if (!keepOwner) {
     await store.close();
     store = await openSqliteStore(profile);
@@ -938,7 +956,7 @@ for (const damage of [
   });
 
 test('session reconciliation checks actual same-process and peer locks, stale generations, cold readers and missing lock', async () => {
-  const f = await fixture('planned', true);
+  const f = await fixture('planned', { keepOwner: true });
   const peer = await openSqliteStore(f.profile);
   try {
     const input = { ...f.input, commandId: 'reconcile-lock' };
@@ -1044,7 +1062,7 @@ test('owner-loss settles original unanswered presentation but retains accepted d
 
 for (const preaccepted of [false, true]) {
   test(`ordinary work (preaccepted=${preaccepted}) runs once without replaying a reconciled unknown Tool`, async () => {
-    const f = await fixture('tool');
+    const f = await fixture('tool', { dispatchTool: true });
     let calls = 0;
     const runtime = createRuntime({
       store: f.store,
@@ -1071,7 +1089,7 @@ for (const preaccepted of [false, true]) {
         request: { kind: 'run.start' as const, content: 'New independent task' },
       };
       if (preaccepted) await f.store.acceptCommand(input);
-      f.db.run("UPDATE execution SET state='running',dispatched=1 WHERE id='tool'");
+      f.db.run("UPDATE execution SET state='running' WHERE id='tool'");
       await f.store.reconcileSession({ ...f.input, commandId: 'reconcile' });
       const original = await f.store.getExecution('tool');
       expect(original?.status).toBe('outcome_unknown');

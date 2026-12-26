@@ -52,7 +52,20 @@ pub fn compile(
     if temp.is_empty() || groups.iter().map(Vec::len).sum::<usize>() > 8192 {
         return Err("invalid_profile");
     }
+    // The host creates a fresh temporary directory per attempt. Tag default
+    // denials (also inherited by descendants) without exposing the path.
     let mut p = String::from(BASE);
+    if let Some(tag) = Path::new(&temp[0]).file_name().and_then(|s| s.to_str()) {
+        if tag.starts_with("kite-host-job-")
+            && tag.len() <= 64
+            && tag.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        {
+            p = p.replace(
+                "(deny default)",
+                &format!(r#"(deny default (with message "{tag}"))"#),
+            );
+        }
+    }
     p.push_str(if fork {
         "(allow process-fork)\n"
     } else {

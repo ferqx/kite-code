@@ -121,12 +121,12 @@ const {createFixedModel}=await import('@kite-ai/ai');
 const working=join(base,'working');mkdirSync(working);
 const files=createWorkspaceFiles({root:working});
 const body='start\\n'+'x'.repeat(9*1024*1024)+'\\nend\\n';
-const written=await files.write({path:'large',content:body,base:null});assert.equal(written.content,body);assert.equal(written.baseline.hash,createHash('sha256').update(body).digest('hex'));
+const written=await files.write({path:'large.txt',content:body,base:null});assert.equal(written.content,body);assert.equal(written.baseline.hash,createHash('sha256').update(body).digest('hex'));
 const store=await openSqliteStore({dataRoot:join(base,'data'),profile:'new'});const storeId=(await store.getMetadata()).storeId;
 await store.createWorkspace({expectedStoreId:storeId,id:'w',name:'w',rootUri:pathToFileURL(working).href});await store.createSession({expectedStoreId:storeId,sessionId:'s',commandId:'create',workspaceId:'w',title:'s',subjectId:'owner'});
 const artifacts=createArtifactStore({profile:{dataRoot:join(base,'data'),profile:'new'},store});
 const finish={type:'finish',reason:'stop',usage:{inputTokens:1,outputTokens:1}};
-const model=createFixedModel([[{type:'tool_call',id:'call',name:'read_file',arguments:'{"path":"large"}'},{...finish,reason:'tool_calls'}],[finish]]);
+const model=createFixedModel([[{type:'tool_call',id:'call',name:'read_file',arguments:'{"path":"large.txt"}'},{...finish,reason:'tool_calls'}],[finish]]);
 const runtime=createRuntime({store,artifacts,model,modelId:'fixed',permissions:{async authorize(){return {allowed:true,revision:'p1'}}},extensions:[{id:'files',version:'2',apiMajor:1,tools:createFileTools(files)}]});
 try{
  await runtime.submitCommand({expectedStoreId:storeId,commandId:'read',sessionId:'s',subjectId:'owner',request:{kind:'run.start',content:'complete large read'}});await runtime.waitForCommand('read');

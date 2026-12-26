@@ -25,14 +25,15 @@ import {
 } from '@kite-ai/service/configuration';
 import { startService } from '../../src';
 
-for (const { guardedReset, rejectedSummary, knownWindow, missingWorkspace } of [
+for (const { guardedReset, rejectedSummary, knownWindow, missingWorkspace, unsafeReset } of [
   { guardedReset: false, rejectedSummary: false },
   { guardedReset: false, rejectedSummary: false, knownWindow: true },
   { guardedReset: true, rejectedSummary: false },
+  { guardedReset: true, rejectedSummary: false, unsafeReset: true },
   { guardedReset: false, rejectedSummary: true },
   { guardedReset: false, rejectedSummary: false, missingWorkspace: true },
 ])
-  test(`default compatible SDK manual compression is recorded and source-bound; ${missingWorkspace ? 'the original workspace directory is missing' : rejectedSummary ? 'trusted summary validation rejects publication without changing context' : guardedReset ? 'trusted window preflight permits safe reset' : knownWindow ? 'the configured model budget permits safe reset' : 'unknown window preserves the active summary without a Provider call'}`, async () => {
+  test(`default compatible SDK manual compression is recorded and source-bound; ${unsafeReset ? 'unsafe reset preserves the published summary' : missingWorkspace ? 'the original workspace directory is missing' : rejectedSummary ? 'trusted summary validation rejects publication without changing context' : guardedReset ? 'trusted window preflight permits safe reset' : knownWindow ? 'the configured model budget permits safe reset' : 'the default window permits safe reset without a Provider call'}`, async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-default-compression-'))),
       workspace = join(root, 'workspace');
     mkdirSync(workspace);
@@ -103,8 +104,9 @@ for (const { guardedReset, rejectedSummary, knownWindow, missingWorkspace } of [
               requestMaxOutputTokens: 3072,
             },
           });
-          expect(await bounded.validateExpanded?.(input)).toBe(false);
-          return true;
+          const safe = await bounded.validateExpanded?.(input);
+          expect(safe).toBe(false);
+          return !unsafeReset || safe === true;
         },
       }),
     };
@@ -454,6 +456,10 @@ for (const { guardedReset, rejectedSummary, knownWindow, missingWorkspace } of [
         expect(existsSync(workspace)).toBe(false);
         return;
       }
+      const storedBeforeReset = (
+        await store.getSelectedContext({ expectedStoreId, sessionId: 's' })
+      ).compression;
+      expect(storedBeforeReset?.id).toBe(compression.id);
       const reset = {
         expectedStoreId,
         commandId: 'reset',
@@ -474,23 +480,23 @@ for (const { guardedReset, rejectedSummary, knownWindow, missingWorkspace } of [
       )!;
       const resetContext = await client.getContext('s', { storeId: expectedStoreId });
       expect(requests).toHaveLength(4);
-      if (guardedReset || knownWindow) {
-        expect(preflights).toBe(guardedReset ? 1 : 0);
+      expect(preflights).toBe(guardedReset ? 1 : 0);
+      if (unsafeReset) {
+        expect(resetRun.status).toBe('failed');
+        expect(resetRun.reason).toBe('compression_reset_unsafe');
+        expect(resetContext.compression).toEqual(compression);
+      } else {
         expect(resetRun.reason).toBeNull();
         expect(resetRun.status).toBe('completed');
         expect(resetContext.compression).toBeUndefined();
         expect(
           resetContext.messages.some((message) => message.content === 'Original actual answer'),
         ).toBe(true);
-      } else {
-        expect(preflights).toBe(0);
-        expect(resetRun.status).toBe('failed');
-        expect(resetRun.reason).toBe('compression_reset_unsafe');
-        expect(resetContext.compression).toEqual(compression);
       }
       const storedResetCompression = (
         await store.getSelectedContext({ expectedStoreId, sessionId: 's' })
       ).compression;
+      expect(storedResetCompression).toEqual(unsafeReset ? storedBeforeReset : undefined);
       await service.close();
       closed = true;
       const cold = await openSqliteStore({

@@ -15,7 +15,7 @@ export function fileRecoveryProvider(secondMutation = false) {
         if (
           original?.path !== 'original.txt' ||
           !original.whole ||
-          original.content !== (n === 1 ? 'original bytes\r\n' : 'actual changed bytes\r\n')
+          original.content !== 'original bytes\r\n'
         ) {
           throw Error('actual_file_read_result_invalid');
         }

@@ -36,7 +36,7 @@ const MarkdownElement = memo(
   (previous, next) => sameMarkup(previous.node, next.node),
 );
 
-const MarkdownText = memo(
+export const MarkdownText = memo(
   function MarkdownText({
     children,
     revealFrom,

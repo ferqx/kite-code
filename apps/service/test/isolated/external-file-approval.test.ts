@@ -81,15 +81,17 @@ test('a durable exact file grant covers a later batch after reopening; once stay
   writeFileSync(
     settings,
     JSON.stringify({
-      modelId: 'local',
-      models: [
-        { id: 'local', provider: 'compatible', model: 'local', baseURL: `${provider.url.href}v1` },
-      ],
-      tools: [
-        { id: 'files.read', definitionVersion: '5' },
-        { id: 'files.write', definitionVersion: '3' },
-        { id: 'files.edit', definitionVersion: '2' },
-      ],
+      agent: {
+        model: 'local:local',
+        tools: { mode: 'selected', include: ['files.read', 'files.write', 'files.edit'] },
+      },
+      providers: {
+        local: {
+          type: 'openai-compatible',
+          baseURL: `${provider.url.href}v1`,
+          models: { local: {} },
+        },
+      },
     }),
   );
   let store = await openSqliteStore(profile);

@@ -8,7 +8,10 @@ import { pathToFileURL } from 'node:url';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { directoryLink, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
-import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
+import {
+  localModelConfiguration,
+  ownedUserConfiguration,
+} from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeDesktop } from '../../scripts/build-native';
 
 const require = createRequire(import.meta.url);
@@ -79,17 +82,7 @@ test.skipIf(process.platform !== 'darwin')(
     });
     writeFileSync(
       configuration.path,
-      JSON.stringify({
-        modelId: 'local',
-        models: [
-          {
-            id: 'local',
-            provider: 'compatible',
-            model: 'local',
-            baseURL: `http://127.0.0.1:${provider.port}/v1`,
-          },
-        ],
-      }),
+      JSON.stringify(localModelConfiguration(`http://127.0.0.1:${provider.port}/v1`)),
     );
     const serviceOutdir = join(root, 'apps/service/dist');
     mkdirSync(serviceOutdir, { recursive: true });

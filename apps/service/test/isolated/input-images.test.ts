@@ -15,8 +15,14 @@ test('authenticated Client uploads image bytes and submits only immutable metada
   const store = await openSqliteStore(profile),
     paths = resolveProfile(profile);
   const model = createFixedModel([
-    [{ type: 'finish', reason: 'stop', usage: { inputTokens: 10, outputTokens: 1 } }],
-    [{ type: 'finish', reason: 'stop', usage: { inputTokens: 10, outputTokens: 1 } }],
+    [
+      { type: 'text_delta', text: 'received' },
+      { type: 'finish', reason: 'stop', usage: { inputTokens: 10, outputTokens: 1 } },
+    ],
+    [
+      { type: 'text_delta', text: 'received' },
+      { type: 'finish', reason: 'stop', usage: { inputTokens: 10, outputTokens: 1 } },
+    ],
   ]);
   const runtime = createRuntime({
     store,

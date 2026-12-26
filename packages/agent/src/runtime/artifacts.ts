@@ -17,7 +17,7 @@ import {
   listSelectedImageSources as listStoredImageSources,
   readSelectedImageMembers as readStoredSelectedImageMembers,
 } from '../model-body/selected-image-source';
-import { readModelOutput as readStoredModelOutput } from '../model-output';
+import { assertModelOutputScope, readModelOutput as readStoredModelOutput } from '../model-output';
 import type { InputFileImport } from '../storage/input-file-imports';
 import type { Store, TurnContextEstimate } from '../storage/port';
 import { AgentError, type Json, type MessageRecord } from '../storage/types';
@@ -59,24 +59,38 @@ export async function readSealedModelOutput(
   signal?.throwIfAborted();
   if (snapshot.output && snapshot.output.complete !== snapshot.complete)
     throw new AgentError('model_output_invalid');
-  const fullOutput = snapshot.output
-    ? await readStoredModelOutput(
-        snapshot.output,
-        {
-          storeId: snapshot.originStoreId,
-          sessionId: snapshot.identity.sessionId,
-          subjectId: snapshot.subjectId,
-          executionId: snapshot.identity.executionId,
-        },
-        (reference) => this.readBody(reference, signal, snapshot.storeId),
-        signal,
-      )
-    : {
-        content: snapshot.content,
-        reasoning: snapshot.reasoning,
-        toolCalls: snapshot.toolCalls,
-        complete: snapshot.complete,
-      };
+  const scope = {
+    storeId: snapshot.originStoreId,
+    sessionId: snapshot.identity.sessionId,
+    subjectId: snapshot.subjectId,
+    executionId: snapshot.identity.executionId,
+  };
+  // The index verifies the chain against its head. Bind that head to the
+  // caller's snapshot before handing it to the optional batch reader.
+  if (snapshot.output && !snapshot.complete) assertModelOutputScope(snapshot.output.head, scope);
+  const prefix =
+    snapshot.output && !snapshot.complete
+      ? await this.options.artifacts?.readModelOutputChain?.({
+          expectedStoreId: snapshot.storeId,
+          output: snapshot.output,
+          signal,
+        })
+      : null;
+  const fullOutput =
+    prefix ??
+    (snapshot.output
+      ? await readStoredModelOutput(
+          snapshot.output,
+          scope,
+          (reference) => this.readBody(reference, signal, snapshot.storeId),
+          signal,
+        )
+      : {
+          content: snapshot.content,
+          reasoning: snapshot.reasoning,
+          toolCalls: snapshot.toolCalls,
+          complete: snapshot.complete,
+        });
   signal?.throwIfAborted();
   // Hash the public projection itself; private replay metadata must not make
   // the HTTP schema change the body after its digest has been computed.

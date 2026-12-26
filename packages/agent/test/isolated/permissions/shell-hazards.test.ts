@@ -309,3 +309,29 @@ test('a here document is code only when consumed as interpreter source', async (
   ])
     expect((await policy.classify(cmd)).hazards, cmd).toBeUndefined();
 });
+
+test('managed relative writes bind to scratch without widening the project root', async () => {
+  const scratch = temporaryDirectory('kite-scratch-facts-');
+  try {
+    createPrivateText(join(scratch, 'build.log'), 'revision');
+    const facts = (target: string, managed = true) =>
+      shellRiskFacts(
+        [{ reason: 'data_loss', program: 'redirect', targets: [target] }],
+        scratch,
+        process.cwd(),
+        undefined,
+        new AbortController().signal,
+        undefined,
+        true,
+        undefined,
+        managed,
+      );
+    expect((await facts('build.log', false))?.incomplete).toBe(true);
+    const bound = await facts('build.log');
+    expect(bound?.incomplete).toBe(false);
+    expect(JSON.parse(bound!.evidence)).toEqual([['build.log', 'file']]);
+    expect((await facts('../escape.log'))?.incomplete).toBe(true);
+  } finally {
+    removeTemporaryDirectory(scratch);
+  }
+});

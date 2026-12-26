@@ -546,6 +546,10 @@ nativeTest(
       const calls = readFileSync(join(f.base, 'models'), 'utf8');
       process.kill(f.bootstrap.pid, 'SIGKILL');
       expect(await limit(running)).toBe(2);
+      // The socket can close before macOS finishes reaping the original daemon.
+      await until(
+        () => inspectProcess(f.bootstrap.pid, f.bootstrap.processStartIdentity) === 'dead',
+      );
       expect(
         f.lines.some((line) => line.includes('network-lost') && line.startsWith('work intent ')),
       ).toBe(true);

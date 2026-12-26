@@ -82,8 +82,7 @@ test.skipIf(process.platform !== 'darwin')(
         acquireArtifactAccess({ root: candidate.terminal.root, mode: 'shared' }),
       );
       candidatePaths.push(moved, candidate.terminal.root);
-      // Match launchPairedService's finite environment. The isolated parent HOME
-      // has no default OS keychain; neither parent nor Native driver HOME changes.
+      // Use the same isolated HOME and owned keychain link as the Native driver.
       const credentialHelper = join(root, 'owned-credential-host.mjs');
       writeFileSync(
         credentialHelper,
@@ -106,7 +105,7 @@ else throw Error('owned_credential_operation_invalid');
               [credentialHelper, operation],
               {
                 cwd: home,
-                env: { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' },
+                env: { HOME: home, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' },
                 timeout: 30000,
                 encoding: 'utf8',
               },

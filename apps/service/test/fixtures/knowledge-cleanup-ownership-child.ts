@@ -203,17 +203,15 @@ const provider = Bun.serve({
 realFs.writeFileSync(
   join(profile.profilePath, 'config.jsonc'),
   JSON.stringify({
-    modelId: 'local',
-    models: [
-      {
-        id: 'local',
-        provider: 'compatible',
-        model: 'local',
+    agent: { model: 'local:local', tools: { mode: 'selected', include: ['skills.load'] } },
+    providers: {
+      local: {
+        type: 'openai-compatible',
         baseURL: `http://127.0.0.1:${provider.port}/v1`,
+        models: { local: {} },
       },
-    ],
-    tools: [{ id: 'skills.load', definitionVersion: '1' }],
-    skills: [{ id: 'original', path: 'original' }],
+    },
+    skillSources: [{ id: 'original', path: 'original' }],
   }),
   { mode: 0o600 },
 );

@@ -1103,7 +1103,6 @@ export function registerRuntimeTests() {
     const f = await fixture([open], {
       earlyBrowserOutcome: 'failed',
       finalContent: explanation,
-      internalAuthorizationCheck: true,
     });
     try {
       const executions = await f.store.listExecutions('session');
@@ -1114,9 +1113,9 @@ export function registerRuntimeTests() {
       )!;
       expect(outer.status).toBe('failed');
       expect(original.status).toBe('failed');
-      expect(internal.status).toBe('succeeded');
-      expect(JSON.stringify(internal.result)).toContain(f.authorizationMarker);
-      expect(f.checker.requests).toHaveLength(1);
+      expect(internal).toBeUndefined();
+      expect(original.authorization).toMatchObject({ dispatched: true });
+      expect(f.checker.requests).toHaveLength(0);
       expect(f.model.requests).toHaveLength(2);
       const request = f.model.requests[1]!;
       const paired = request.messages.filter(
@@ -1158,7 +1157,6 @@ export function registerRuntimeTests() {
     const f = await fixture([open], {
       earlyBrowserOutcome: 'outcome_unknown',
       finalContent: explanation,
-      internalAuthorizationCheck: true,
     });
     try {
       const executions = await f.store.listExecutions('session');
@@ -1172,9 +1170,9 @@ export function registerRuntimeTests() {
       expect((outer.result as unknown as ToolResult).content).toContain(
         (original.result as unknown as ToolResult).content,
       );
-      expect(internal.status).toBe('succeeded');
-      expect(JSON.stringify(internal.result)).toContain(f.authorizationMarker);
-      expect(f.checker.requests).toHaveLength(1);
+      expect(internal).toBeUndefined();
+      expect(original.authorization).toMatchObject({ dispatched: true });
+      expect(f.checker.requests).toHaveLength(0);
       expect(f.model.requests).toHaveLength(2);
       expect(original.runId).toBeNull();
       expect((await f.store.getRun(outer.runId!))?.status).toBe('completed');

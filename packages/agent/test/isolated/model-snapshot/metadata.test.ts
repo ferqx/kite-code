@@ -424,7 +424,7 @@ test('metadata larger than 64KiB keeps complete source identities in original Ar
 });
 
 test('real child final metadata preserves parent and child policy intersection without granting child tools', async () => {
-  const child = createFixedModel([[finish]]);
+  const child = createFixedModel([[{ type: 'text_delta', text: 'Completed.' }, finish]]);
   const parent = createFixedModel([
     [
       { type: 'tool_call', id: 'delegate', name: 'metadata.work', arguments: '{}' },

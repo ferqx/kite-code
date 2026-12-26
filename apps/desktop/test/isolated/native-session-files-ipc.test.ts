@@ -17,6 +17,7 @@ import type { BrowserWindow, IpcMain, IpcMainInvokeEvent } from 'electron';
 import * as windowsArtifacts from '../../../../packages/agent/src/platform/windows-artifact-files';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { initializeLivePermissionFixture } from '../../../service/test/fixtures/live-permission-fixture';
+import { localModelConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
 import { NativeCaller } from '../../electron/native-caller';
 import { registerNativeIpc } from '../../electron/native-ipc';
 import type { NativeBridge, NativeReply, NativeState } from '../../src/native-bridge';
@@ -58,20 +59,7 @@ test('built preload and Main file IPC retry failed Artifact writes and preserve 
     },
   });
   const config = join(profile.profilePath, 'config.jsonc');
-  writeFileSync(
-    config,
-    JSON.stringify({
-      modelId: 'local',
-      models: [
-        {
-          id: 'local',
-          provider: 'compatible',
-          model: 'local',
-          baseURL: `${provider.url.origin}/v1`,
-        },
-      ],
-    }),
-  );
+  writeFileSync(config, JSON.stringify(localModelConfiguration(`${provider.url.origin}/v1`)));
   const host = createDefaultProcessConfiguration({ profile, userConfigurationPath: config });
   const store = await openSqliteStore(profile),
     storeId = (await store.getMetadata()).storeId;

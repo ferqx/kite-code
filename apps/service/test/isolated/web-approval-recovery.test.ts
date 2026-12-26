@@ -115,11 +115,11 @@ async function resumeWebApproval(
   writeFileSync(
     join(profile.profilePath, 'config.jsonc'),
     JSON.stringify({
-      model: 'local:fixture',
-      provider: {
+      agent: { model: 'local:fixture' },
+      providers: {
         local: {
           type: 'openai-compatible',
-          models: ['fixture'],
+          models: { fixture: {} },
           baseURL: `http://127.0.0.1:${model.port}/v1`,
         },
         ...(search

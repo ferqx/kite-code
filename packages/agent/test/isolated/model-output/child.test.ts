@@ -31,7 +31,7 @@ test('an actual same-Loop child seals its seventeen MiB final output in its orig
       { type: 'tool_call', id: 'delegate', name: 'fixture.delegate', arguments: '{}' },
       { ...finish, reason: 'tool_calls' },
     ],
-    [finish],
+    [{ type: 'text_delta', text: 'Original report received.' }, finish],
   ]);
   let ref: OperationRef | undefined;
   const runtime = createRuntime({
@@ -178,7 +178,9 @@ test('an actual same-Loop child seals its seventeen MiB final output in its orig
       intent: 'replace_with_selected_backup',
     });
     const restoredStore = await openSqliteStore(profile);
-    const restoredModel = createFixedModel([[finish]]);
+    const restoredModel = createFixedModel([
+      [{ type: 'text_delta', text: 'Restored report received.' }, finish],
+    ]);
     const restoredRuntime = createRuntime({
       store: restoredStore,
       artifacts: createArtifactStore({ profile, store: restoredStore }),

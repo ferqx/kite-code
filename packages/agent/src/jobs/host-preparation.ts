@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, mkdtempSync, readdirSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
@@ -10,6 +10,7 @@ import {
   resolveHostShellExecutionScope,
 } from '../execution-runtime/sandbox';
 import { compileProfile, confinedProfile } from '../execution-runtime/seatbelt';
+import { installationFile, toolchainRoots } from '../execution-runtime/toolchain';
 import { type JobContext, JobStartError } from '../extensions';
 import type { FileSelection } from '../permissions/direct-process';
 import { packageTask, projectScript, projectTest } from '../permissions/shell-invocation';
@@ -81,7 +82,10 @@ function ancestors(path: string) {
   }
 }
 
-export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readonly string[]) {
+export function captureMacosHostLaunch(
+  options: MacosHostPaths & { env?: Readonly<Record<string, string>> },
+  binaries: readonly string[],
+) {
   if (process.platform !== 'darwin') throw Error('host_shell_platform_unsupported');
   const runtimeAssets = [
     ...(options.readonlyAssets ?? []),
@@ -137,7 +141,21 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
   // writes to their paths; ordinary Full does not seal their parent directories.
   const readonlyAssetPaths = new Set(runtimeAssets.map((path) => realpathSync.native(path)));
   const readonlyAssets = assets.filter((asset) => readonlyAssetPaths.has(asset.canonical));
+  const installations = new Map<string, string>();
+  const toolchains = toolchainRoots(
+    options.env?.PATH,
+    [
+      workspace.canonical,
+      ...writable.map((root) => root.canonical),
+      control.canonical,
+      ...protectedRoots.map((root) => root.canonical),
+      ...privateFiles.deniedPaths,
+    ],
+    options.env,
+    installations,
+  ).map((path) => launchIdentity(path));
   const bindings = [
+    ...toolchains,
     cwd,
     workspace,
     ...writable,
@@ -149,7 +167,7 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
     ...privateFiles.files.map((file) => file.parent),
     ...(sourceProjection ? [sourceProjection.source, ...sourceProjection.ancestors] : []),
   ];
-  if (bindings.length > 190) throw Error('host_shell_paths_invalid');
+  if (bindings.length - toolchains.length > 190) throw Error('host_shell_paths_invalid');
   // A protected child can live inside the Workspace. Protect its actual ancestor
   // identities from rename/unlink as well, without denying writes to siblings.
   const renameProtected = [
@@ -175,6 +193,10 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
     '/usr/lib',
     '/usr/libexec',
     '/Library/Developer',
+    '/Library/Fonts',
+    '/usr/local/bin',
+    '/usr/local/lib',
+    '/usr/local/share',
     '/Applications/Xcode.app',
     '/opt/homebrew/bin',
     '/opt/homebrew/sbin',
@@ -187,6 +209,7 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
   ]
     .filter(existsSync)
     .map((path) => realpathSync.native(path));
+  system.push(...toolchains.map((root) => root.canonical));
   return (command: string, shell: string, context: JobContext): PreparedMacosShellLaunch => {
     verifyLaunchIdentities(bindings);
     privateFiles.verify();
@@ -214,7 +237,6 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
         accepted.filesystem !== 'workspace_write' ||
         accepted.network !== 'none' ||
         options.workspaceReadOnly ||
-        options.scratchOnly ||
         options.publicationTarget ||
         options.operands ||
         !acceptedScopeLeaves(context, 'shell.command').every((l) => l.mode === 'auto'))
@@ -295,7 +317,8 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
         cwd.canonical !== workspace.canonical)
     )
       throw Error('project_view_invalid');
-    const isolated = testView || readOnly || publication !== undefined || options.scratchOnly;
+    const isolated =
+      testView || readOnly || publication !== undefined || (options.scratchOnly && !native);
     if (isolated && (scope.gui || scope.network !== 'none' || filesystem !== 'workspace_write'))
       throw Error('scratch_scope_unavailable');
     const broker = options.publicNetworkOnly || access?.network === 'public';
@@ -317,7 +340,15 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
         sourceProjection)
     )
       throw Error('macos_gui_shell_unavailable');
-    const temp = realpathSync.native(mkdtempSync(join(tempBase.canonical, 'kite-host-job-')));
+    // Keep a short private TMPDIR for native SDKs and nested test runners:
+    // Unix socket names may not fit under a deep profile staging directory.
+    const temp = realpathSync.native(
+      mkdtempSync(
+        native
+          ? '/private/tmp/kite-native-'
+          : join(tempBase.canonical, `kite-host-job-${randomBytes(10).toString('hex')}-`),
+      ),
+    );
     chmodSync(temp, 0o700);
     const runtimeTemp = launchIdentity(temp);
     // A persistent staging base may already be inside the Workspace. Only the
@@ -342,24 +373,27 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
           cleanup,
         };
       }
+      const scratch =
+        testView || readOnly
+          ? undefined
+          : options.scratch?.directory(context.sessionId, workspace.canonical, tempBase.canonical);
+      if (options.scratchOnly && (!scratch || scratch.root.canonical !== cwd.canonical))
+        throw Error('scratch_scope_unavailable');
       if (native)
         return {
+          scratch,
           recoveryGrant: recovery,
           recoveryOutput,
           executable: realpathSync.native(shell),
           argv: ['-c', command],
           cwd: cwd.canonical,
           temp,
-          identities: [...launchBindings, runtimeTemp],
+          identities: [...launchBindings, runtimeTemp, ...(scratch ? [scratch.root] : [])],
           runtimeTemp,
           preserveHostHome: true,
           hostScope: scope,
           cleanup,
         };
-      const scratch =
-        testView || readOnly
-          ? undefined
-          : options.scratch?.directory(context.sessionId, workspace.canonical, tempBase.canonical);
       const scratchRoots = scratch ? [scratch.root.canonical] : [];
       const sourceAncestors =
         sourceProjection?.ancestors
@@ -380,6 +414,22 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
       const privateRoots = protectedRoots.map((r) => r.canonical);
       const files = assets.filter((a) => a.digest !== null).map((a) => a.canonical);
       const dirs = assets.filter((a) => a.digest === null).map((a) => a.canonical);
+      const read = local?.installationRead;
+      let extra: ReturnType<typeof launchIdentity> | undefined;
+      if (read) {
+        const root = [...installations].find(([, selector]) => selector === read.selector)?.[0];
+        if (!root || !options.scratchOnly || local.network !== 'none' || local.executableTemp)
+          throw Error('installation_scope_changed');
+        const target = join(root, read.name);
+        if (installationFile(installations, target)?.identity !== read.identity)
+          throw Error('installation_scope_changed');
+        extra = launchIdentity(target, true);
+        if (
+          extra.canonical !== target ||
+          installationFile(installations, target)?.identity !== read.identity
+        )
+          throw Error('installation_scope_changed');
+      }
       const publish = publication ? join(workspace.canonical, publication) : undefined;
       const compile = (port = 0) =>
         isolated
@@ -393,6 +443,7 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
               privateFiles.missingParents,
               {
                 maps: [...system, ...roots],
+                ...(extra ? { readFiles: [extra.canonical] } : {}),
                 loopback: local?.network === 'local_ip',
                 localConnect: local?.network === 'localhost',
                 executableTemp: local?.executableTemp,
@@ -496,6 +547,7 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
       const profile = compile();
       if (Buffer.byteLength(profile) > 128 * 1024) throw Error('host_shell_profile_too_large');
       const launch: PreparedMacosShellLaunch = {
+        installations: options.scratchOnly ? installations : undefined,
         executable: '/usr/bin/sandbox-exec',
         argv: ['-p', profile, realpathSync.native(shell), '-c', command],
         cwd: testView ? join(temp, 'project') : publication ? temp : cwd.canonical,
@@ -503,6 +555,7 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
         scratch,
         identities: [
           ...launchBindings,
+          ...(extra ? [extra] : []),
           ...parents,
           runtimeTemp,
           ...(scratch ? [scratch.root] : []),
@@ -582,6 +635,8 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
     } catch (error) {
       cleanup();
       // No supervisor exists yet. A failed integrity check is a confirmed non-start.
+      if (local?.installationRead)
+        throw new JobStartError(undefined, 'shell_review_target_changed', { cause: error });
       if (desktop) throw new JobStartError(undefined, 'desktop_launch_verification_failed');
       throw error;
     }

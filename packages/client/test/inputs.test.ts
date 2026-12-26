@@ -94,7 +94,7 @@ test('additional input SDK keeps explicit original intent, rejects authority/con
     ).toThrow('Invalid SteerCommandRequest');
     expect(() => client.steer('s', { ...steer, content: '   ' })).toThrow('Invalid input content');
     expect(() => client.followUp('s', { ...follow, content: '界'.repeat(400000) })).toThrow(
-      'Invalid input content',
+      'invalid_request',
     );
     expect(() =>
       client.listPendingInputs('s', { storeId: 'original-store', afterSeq: '9223372036854775808' }),

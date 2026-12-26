@@ -8,6 +8,7 @@ import { NativeExecutionResult } from '../../src/native-result';
 
 test('ordinary caller UI hides machine identities and ended diagnostics while unknown lookup/cancel retain exact commands', async () => {
   const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true });
+  Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
   const before = {
     window: globalThis.window,
     document: globalThis.document,

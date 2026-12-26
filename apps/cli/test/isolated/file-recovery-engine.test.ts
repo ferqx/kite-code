@@ -33,14 +33,17 @@ test('actual default file recovery engine seals both legs before POST and cold l
   writeFileSync(
     userConfiguration.path,
     JSON.stringify({
-      modelId: 'fixed',
-      models: [
-        { id: 'fixed', provider: 'compatible', model: 'fixed', baseURL: `${provider.url.href}v1` },
-      ],
-      tools: [
-        { id: 'files.read', definitionVersion: '5' },
-        { id: 'files.write', definitionVersion: '3' },
-      ],
+      providers: {
+        fixed: {
+          type: 'openai-compatible',
+          baseURL: `${provider.url.href}v1`,
+          models: { fixed: {} },
+        },
+      },
+      agent: {
+        model: 'fixed:fixed',
+        tools: { mode: 'selected', include: ['files.read', 'files.write'] },
+      },
     }),
   );
   const service = await launchPairedService({

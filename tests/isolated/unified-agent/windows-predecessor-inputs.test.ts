@@ -22,14 +22,13 @@ import {
 } from '../../fixtures/unified-agent/windows-predecessor';
 
 const root = resolve(import.meta.dir, '../../..');
-function historicalInput(path: string) {
-  const result = Bun.spawnSync(
-    ['git', 'show', `${COMPATIBLE_WINDOWS_PREDECESSOR_COMMIT}:${path}`],
-    { cwd: root },
-  );
+function historicalInput(path: string, commit = COMPATIBLE_WINDOWS_PREDECESSOR_COMMIT) {
+  const result = Bun.spawnSync(['git', 'show', `${commit}:${path}`], { cwd: root });
   if (result.exitCode !== 0) throw Error(`historical_windows_input_missing:${path}`);
   return result.stdout;
 }
+const reviewedInput = (path: string) =>
+  historicalInput(path, '12628a616e7614cbd60666d71896b1db9f74b0f5');
 // Read-only audit of actual commit 837a2b8c; these are dependency inputs, not fabricated old source.
 const previousInputs = {
   'bun.lock': 'abad6bbc5cad8a0b2ac5e7c53edb15c5ae2e4d1b5167e75be24de028ba1a4d8f',
@@ -131,6 +130,8 @@ test('historical Windows inputs retain all original bytes except the exact revie
                 'scripts/development/unified-desktop.ts',
                 'scripts/development/unified-desktop.ts && echo injected',
               ),
+              text.replace(' packages/agent/test/isolated/mcp/linux-stdio-port.test.ts', ''),
+              text.replace(' packages/agent/test/isolated/mcp/linux-owned-program.test.ts', ''),
             ]
           : [
               text.replace('"ink-text-input": "^6.0.0"', '"ink-text-input": "^6.0.1"'),
@@ -262,7 +263,7 @@ test('Windows compatible predecessor retains original identical raw inputs and p
     ).toThrow(`compatible_predecessor_input_changed:${path}`);
   }
   const path = 'packages/agent/package.json',
-    current = readFileSync(resolve(root, path));
+    current = historicalInput(path);
   for (const changed of [
     current
       .toString()
@@ -291,7 +292,7 @@ test.skipIf(process.platform === 'win32' && process.arch === 'x64')(
   },
 );
 
-test('actual Windows inputs preserve raw proofs and use context-bound reviewed pairs without POSIX source exceptions', () => {
+test('Windows guards accept reviewed historical pairs and reject changed checkout bytes and POSIX source exceptions', () => {
   const reviewedPaths = new Set([
     'bun.lock',
     'package.json',
@@ -301,7 +302,8 @@ test('actual Windows inputs preserve raw proofs and use context-bound reviewed p
     'apps/service/package.json',
   ]);
   for (const path of COMPATIBLE_PREDECESSOR_INPUT_PATHS) {
-    const actual = readFileSync(resolve(root, path));
+    const actual = reviewedInput(path);
+    const checkout = readFileSync(resolve(root, path));
     const expectedMatch = reviewedPaths.has(path) ? 'reviewed_locked_input_increment' : 'identical';
     for (const [commit, guard] of [
       [WINDOWS_PREDECESSOR_COMMIT, assertWindowsPredecessorLockedInput],
@@ -315,7 +317,15 @@ test('actual Windows inputs preserve raw proofs and use context-bound reviewed p
         currentSha256: createHash('sha256').update(actual).digest('hex'),
         match: expectedMatch,
       });
-      expect(() => guard(path, old.stdout, Buffer.concat([actual, Buffer.from('x')]))).toThrow();
+      const reason =
+        guard === assertWindowsPredecessorLockedInput
+          ? `windows_predecessor_dependency_input_changed:${path}`
+          : `compatible_predecessor_input_changed:${path}`;
+      expect(() => guard(path, old.stdout, Buffer.concat([actual, Buffer.from('x')]))).toThrow(
+        reason,
+      );
+      if (reviewedPaths.has(path)) expect(checkout.equals(actual)).toBe(false);
+      if (!checkout.equals(actual)) expect(() => guard(path, old.stdout, checkout)).toThrow(reason);
     }
   }
   expect(() =>
@@ -335,14 +345,19 @@ test('actual Windows inputs preserve raw proofs and use context-bound reviewed p
   ).toThrow('windows_predecessor_dependency_input_changed:packages/agent/package.json');
 });
 
-test('current Bun namespace patch names are accepted as literal file names, never decoded paths', () => {
-  const current = windowsPredecessorLockedInputPaths(
-    JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')),
+test('reviewed Bun namespace patch names are literal file names and new patch layouts are rejected', () => {
+  const approved = windowsPredecessorLockedInputPaths(
+    JSON.parse(reviewedInput('package.json').toString()),
   );
-  expect(current).toEqual([
+  expect(approved).toEqual([
     ...COMPATIBLE_PREDECESSOR_INPUT_PATHS,
     'patches/@radix-ui%2Freact-scroll-area@1.2.18.patch',
   ]);
+  expect(() =>
+    windowsPredecessorLockedInputPaths(
+      JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')),
+    ),
+  ).toThrow('windows_predecessor_patch_path_invalid');
   for (const path of [
     'patches/../escape.patch',
     'patches/%2e%2e%2fescape.patch',

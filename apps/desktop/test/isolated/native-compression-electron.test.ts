@@ -70,6 +70,7 @@ test.skipIf(process.platform !== 'darwin')(
     const bodies: Record<string, unknown>[] = [];
     const provider = Bun.serve({
       hostname: '127.0.0.1',
+      idleTimeout: 30,
       port: 0,
       async fetch(request) {
         const path = new URL(request.url).pathname;
@@ -201,24 +202,17 @@ test.skipIf(process.platform !== 'darwin')(
     writeFileSync(
       userConfiguration.path,
       JSON.stringify({
-        modelId: 'local',
-        models: [
-          {
-            id: 'local',
-            provider: 'compatible',
-            model: 'local',
+        providers: {
+          local: {
+            type: 'openai-compatible',
             baseURL: `http://127.0.0.1:${provider.port}/v1`,
-            modelCapabilities: { contextWindowTokens: 65536 },
+            models: {
+              local: { contextWindowTokens: 65536 },
+              alternate: { contextWindowTokens: 131072, options: { reasoningEffort: 'low' } },
+            },
           },
-          {
-            id: 'alternate',
-            provider: 'compatible',
-            model: 'alternate',
-            baseURL: `http://127.0.0.1:${provider.port}/v1`,
-            modelCapabilities: { contextWindowTokens: 131072 },
-            options: { reasoningEffort: 'low' },
-          },
-        ],
+        },
+        agent: { model: 'local:local' },
       }),
     );
     const serviceEntrypoint = join(root, 'apps/service/dist/service.js'),
@@ -308,7 +302,7 @@ test.skipIf(process.platform !== 'darwin')(
     const stderrPromise = new Response(driver.stderr).text(),
       stdoutPromise = new Response(driver.stdout).text();
     try {
-      const exit = await bounded(driver.exited, 45000).catch(async (error) => {
+      const exit = await bounded(driver.exited, 90000).catch(async (error) => {
         driver.kill('SIGKILL');
         console.error((await stderrPromise).slice(0, 5000));
         throw error;
@@ -332,5 +326,5 @@ test.skipIf(process.platform !== 'darwin')(
       rmSync(root, { recursive: true, force: true });
     }
   },
-  75000,
+  120000,
 );

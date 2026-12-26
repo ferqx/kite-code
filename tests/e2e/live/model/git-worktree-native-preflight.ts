@@ -268,7 +268,8 @@ export async function runGitWorktreeNativePreflight(options: GitWorktreeNativePr
       assert.equal(object(execution.input).command, command);
     }
     assert.equal(dispatches.length, 1);
-    assert.deepEqual(object(job.input).permissions, scope);
+    assert.equal(dispatches[0]!.executionId, job.id);
+    assert.deepEqual(dispatches[0]!.scope, scope);
     const ref = object(object(tool.result).details).ref;
     assert.equal(captured.references.length, 2);
     for (const record of captured.references) assert.deepEqual(object(record.value).ref, ref);

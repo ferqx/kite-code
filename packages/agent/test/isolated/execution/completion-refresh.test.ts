@@ -361,6 +361,12 @@ async function fixture(
     permissions: {
       async authorize(request) {
         if (
+          mode === 'foreground-resource-steer' &&
+          request.definitionId === 'fixture.seed' &&
+          (await store.getCommand('resource-steer'))?.status === 'accepted'
+        )
+          resourceInputObserved.release();
+        if (
           request.definitionId !==
           (mode === 'foreground-resource-steer' ? 'fixture.seed' : 'fixture.complete')
         )

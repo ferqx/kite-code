@@ -50,6 +50,7 @@ import {
 import { createWorktreeHost } from '../../src/worktree-host';
 import { legacyWorktreeModel } from '../fixtures/legacy-worktree-model';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
+import { nativeWithDefaultHome } from './worktree-home.fixture';
 
 test('same-epoch execution root reuses the snapshot but rejects a concurrent change', async () => {
   const physical = await inspectExecutionRoot(pathToFileURL(process.cwd()).href);
@@ -699,7 +700,7 @@ async function exerciseRootSwitch(
       },
     });
     const receipt = await runtime.waitForCommand('switch-run', {
-      timeoutMs: onWindows ? 70000 : 30000,
+      timeoutMs: onWindows ? 70000 : 50000,
     });
     const rows = await store.listExecutions('s');
     const tools = rows.filter((row) => row.kind === 'tool');
@@ -1268,13 +1269,15 @@ native(
   60000,
 );
 
-native(
+nativeWithDefaultHome(
+  import.meta.path,
   'public create auto-enters in Auto, next Files and Shell use the checkout, and exit preserves it',
   () => exerciseRootSwitch(false, 'auto', false, true),
   60000,
 );
 
-native(
+nativeWithDefaultHome(
+  import.meta.path,
   'a prepared Git checkout is preserved and reported when its activation cannot be confirmed',
   () => exerciseRootSwitch(false, 'auto', false, 'activation-unconfirmed'),
   60000,

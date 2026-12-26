@@ -178,7 +178,7 @@ try {
       stream: item.stream,
       content: item.droppedBytes === '0' && item.seq === item.throughSeq ? item.content : undefined,
       paragraphs: [
-        `${item.stream} · 输出序号 ${item.seq}${item.seq !== item.throughSeq ? `–${item.throughSeq}` : ''}`,
+        `${item.stream} · 输出序号${item.seq}${item.seq !== item.throughSeq ? `–${item.throughSeq}` : ''}`,
         ...(item.droppedBytes !== '0' || item.seq !== item.throughSeq
           ? [
               `输出缺口：${item.droppedBytes === null ? '此区间丢失字节数无法确定' : `丢失 ${item.droppedBytes} 字节`}。`,

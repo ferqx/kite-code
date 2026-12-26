@@ -67,11 +67,11 @@ for (const scenario of ['bounded', 'failure'] as const)
     const root = temporaryDirectory('kite-async-temp-slots-'),
       module = pathToFileURL(join(import.meta.dir, '../../../src/jobs/launch-identity.ts')).href;
     const code = `
- import assert from 'node:assert/strict';import * as fs from 'node:fs';import * as io from 'node:fs/promises';import {mock}from'bun:test';
- const root=${JSON.stringify(root)},scenario=${JSON.stringify(scenario)},original={...io};let active=0,peak=0,started=0,release;
+ import assert from 'node:assert/strict';import * as fs from 'node:fs';
+ const root=${JSON.stringify(root)},scenario=${JSON.stringify(scenario)},original={...fs.promises};let active=0,peak=0,started=0,release;
  const held=new Promise(r=>release=r);const seen=[];
- mock.module('node:fs/promises',()=>({...original,async rmdir(path,...args){active++;peak=Math.max(peak,active);started++;seen.push(path);
- try{if(scenario==='bounded')await held;else throw Error('fixture_remove_failure');return await original.rmdir(path,...args);}finally{active--;}}}));
+ fs.promises.rmdir=async(path,...args)=>{active++;peak=Math.max(peak,active);started++;seen.push(path);
+ try{if(scenario==='bounded')await held;else throw Error('fixture_remove_failure');return await original.rmdir(path,...args);}finally{active--;}};
  const{launchIdentity,removeRuntimeTempAsync}=await import(${JSON.stringify(module)});
  const facts=Array.from({length:7},(_,i)=>{const p=root+'/'+i;fs.mkdirSync(p);return launchIdentity(p);});
  if(scenario==='bounded'){
@@ -116,13 +116,13 @@ for (const scenario of ['cancel-during-cleanup', 'cleanup-unknown'] as const)
         join(import.meta.dir, '../../../src/platform/process/windows-owned-child.ts'),
       ).href;
       const code = `
- import assert from 'node:assert/strict';import * as fs from'node:fs';import * as io from'node:fs/promises';import{dirname,join}from'node:path';import{mock}from'bun:test';
- const root=${JSON.stringify(root)},scenario=${JSON.stringify(scenario)},original={...io},control=join(root,'control'),cwd=join(root,'workspace'),stateRoot=join(root,'state');
+ import assert from 'node:assert/strict';import * as fs from'node:fs';import{dirname,join}from'node:path';
+ const root=${JSON.stringify(root)},scenario=${JSON.stringify(scenario)},original={...fs.promises},control=join(root,'control'),cwd=join(root,'workspace'),stateRoot=join(root,'state');
  for(const path of[control,cwd,stateRoot])fs.mkdirSync(path);
  let armed=false,heldPath,release;const held=new Promise(r=>release=r);
- mock.module('node:fs/promises',()=>({...original,async rmdir(path,...args){
+ fs.promises.rmdir=async(path,...args)=>{
  if(armed&&!heldPath&&dirname(path)===control){heldPath=path;if(scenario==='cleanup-unknown')throw Error('fixture_cleanup_unknown');await held;}
- return await original.rmdir(path,...args);}}));
+ return await original.rmdir(path,...args);};
  const{createWindowsShellJob}=await import(${JSON.stringify(jobModule)}),{windowsShellFixture}=await import(${JSON.stringify(runtimeModule)}),{retainWindowsOwnedProcessObservation}=await import(${JSON.stringify(processModule)});
  const assets=await windowsShellFixture();const job=await createWindowsShellJob({cwd,controlBase:control,stateRoot,env:{SystemRoot:process.env.SystemRoot,PATH:''},supervisorPath:assets.runner,shellExecutable:assets.shell,fullShellExecutable:assets.fullShell,executionScope:()=>({filesystem:'workspace_write',network:'none'})});
  const abort=new AbortController();const handle=await job.start({command:'printf owned > "$TMPDIR/owned"; sleep 0.2; printf completed'},{executionId:crypto.randomUUID(),sessionId:'cleanup',signal:abort.signal});

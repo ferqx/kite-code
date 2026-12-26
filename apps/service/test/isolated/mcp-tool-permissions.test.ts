@@ -74,7 +74,7 @@ test('only registered local discovery skips review in all modes and respects har
       { definitionVersion: '2' },
       { safeRead: false },
     ]) {
-      expect((await authorize('auto', { ...local, ...changed })).check).toBeDefined();
+      expect((await authorize('auto', { ...local, ...changed })).approval).toBeDefined();
     }
   }
 });
@@ -103,11 +103,11 @@ test('remote and unverified catalogue tools require human in workspace mode', as
     expect(decision.check).toBeUndefined();
   }
 });
-test('Auto ignores safe-read/default-host exemption and requests fail-closed bounded model review', async () => {
+test('Auto ignores remote safe-read hints and requires an explicit approval', async () => {
   const decision = await policy('auto').authorize(request);
   expect(decision.allowed).toBe(false);
-  expect(decision.check).toMatchObject({ stopOnTimeout: true });
-  expect(decision.check?.timeoutScope).toBeUndefined();
+  expect(decision.approval).toBeDefined();
+  expect(decision.check).toBeUndefined();
 });
 test('Full allows only the effective trusted capability; parent workspace mode still asks', async () => {
   expect((await policy('full').authorize(request)).allowed).toBe(true);
@@ -133,14 +133,15 @@ test('MCP policy leaves connection jobs/settings untouched and rejects cancelled
   ).rejects.toBeDefined();
 });
 
-test('parent Auto review cannot be erased by a Full child and stale target revision changes authorization', async () => {
+test('parent Auto approval cannot be erased by a Full child and stale target revision changes authorization', async () => {
   for (const policies of [
     [policy('auto'), policy('full')],
     [policy('full'), policy('auto')],
   ] as const) {
     const decision = await intersectPermissionPolicies(...policies).authorize(request);
     expect(decision.allowed).toBe(false);
-    expect(decision.check?.stopOnTimeout).toBe(true);
+    expect(decision.approval).toBeDefined();
+    expect(decision.check).toBeUndefined();
   }
   const before = await policy('auto').authorize(request);
   const after = await policy('auto', {

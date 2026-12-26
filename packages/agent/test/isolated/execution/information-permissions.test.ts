@@ -276,7 +276,8 @@ for (const change of [
       await f.answer(question, { kind: 'question', answers: { waive: true } });
       await f.runtime.waitForCommand('work');
       const stored = await f.read(question);
-      const mayAcceptInformation = change !== 'deny_same_revision';
+      const mayAcceptInformation =
+        change !== 'deny_same_revision' && change !== 'check_same_revision';
       expect(stored?.acceptedDecisionRevision).toBe(mayAcceptInformation ? '2' : null);
       expect(proofs).toBe(mayAcceptInformation ? 1 : 0);
       expect(stored?.informationPermission).toEqual(question.informationPermission);

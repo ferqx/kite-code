@@ -426,7 +426,25 @@ export class SessionPrefix {
     assembled = [...this.system, ...assembled.filter((message) => message.role !== 'system')];
     const previous = this.previous;
     if (!previous) return projectAssembledToolHistory(assembled, history);
-    if (summary && !previous.some((message) => key(message) === key(summary)))
+    // A reset expands selected history. As on publication, the previous
+    // summary window cannot be used as the prefix of the new one.
+    // A normal command ID can also start with "compression-". A reset removes
+    // an actual summary identifier, including a projected Fork summary.
+    const changedWindow = summary
+      ? !previous.some((message) => key(message) === key(summary))
+      : previous.some((message) => {
+          const id = message.sourceIds?.[0];
+          return (
+            message.role === 'user' &&
+            message.sourceIds?.length === 1 &&
+            id !== undefined &&
+            /^(?:compression-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}|fork-compression-[a-f0-9]{64})$/.test(
+              id,
+            ) &&
+            !history.some((item) => key(item) === key(message))
+          );
+        });
+    if (changedWindow && (summary || history.length))
       return projectAssembledToolHistory(assembled, history);
     if (!history.length) throw new AgentError('session_prefix_mismatch');
     const start = assembled.length - history.length;

@@ -46,6 +46,9 @@ export async function buildNativeRenderer(root: string, outdir: string, testDiag
         entry,
         plugins,
         output: {
+          // The Markdown Worker runs as a module. Keep its parser in the entry
+          // script rather than using a classic worker's importScripts loader.
+          workerChunkLoading: false,
           publicPath: './',
           path: outdir,
           filename: (d) => (d.chunk?.name === 'main' ? 'renderer.js' : '[name]-renderer.js'),
@@ -55,7 +58,7 @@ export async function buildNativeRenderer(root: string, outdir: string, testDiag
           extensions: ['.tsx', '.ts', '.js', '.mjs', '.json'],
           alias: { 'decode-named-character-reference$': desktopMarkdownDecoderAlias().replacement },
         },
-        optimization: { splitChunks: { chunks: 'all' } },
+        optimization: { splitChunks: { chunks: 'initial' } },
         performance: false,
         module: {
           parser: { javascript: { importExportsPresence: 'error' } },

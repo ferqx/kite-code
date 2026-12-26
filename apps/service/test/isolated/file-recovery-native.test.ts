@@ -57,12 +57,18 @@ test('Native fixed checkpoint GETs preserve two-Fork aliases, original media sco
   writeFileSync(
     userConfiguration.path,
     JSON.stringify({
-      modelId: 'fixed',
-      models: [model],
-      tools: [
-        { id: 'files.read', definitionVersion: '5' },
-        { id: 'files.write', definitionVersion: '3' },
-      ],
+      agent: {
+        model: 'local:fixed',
+        tools: { mode: 'selected', include: ['files.read', 'files.write'] },
+      },
+      providers: {
+        local: {
+          type: 'openai-compatible',
+          protocol: 'chat-completions',
+          baseURL: model.baseURL,
+          models: { fixed: model.modelCapabilities },
+        },
+      },
     }),
   );
   const launch = (id: string) =>

@@ -507,7 +507,9 @@ for (const openingWindow of ['active', 'completed'] as const)
         f.prepareUpdatedWindow(updated, nextStatus);
         await f.select('Original');
         await f.until(() => f.pendingHistoryReads() === 1);
-        expect(history()?.hasAttribute('inert')).toBe(true);
+        expect(history()?.closest('[inert]')).not.toBeNull();
+        expect(history()?.textContent).toContain('Other ready');
+        expect(history()?.textContent).not.toContain(final);
         await f.releaseHistoryRead();
         await f.until(() => history()?.hasAttribute('inert') === false);
         expect(history()?.textContent).toContain(updated);
@@ -1064,7 +1066,7 @@ test('repeatedly opening the current conversation preserves its nodes and readin
     );
     expect(
       f.requests.filter((request) => request.method === 'outputs.query' && !request.runId),
-    ).toEqual([]);
+    ).toMatchObject([{ scope: { storeId: 'store', sessionId: 'root' } }]);
     const viewport = f.host.querySelector<HTMLElement>('.conversation-viewport')!,
       reply = f.host.querySelector('.message.assistant[data-final-reply="true"]'),
       compression = f.host.querySelector('.context-compacted'),

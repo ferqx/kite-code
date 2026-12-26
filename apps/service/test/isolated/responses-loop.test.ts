@@ -666,6 +666,7 @@ test('Responses real Client-Service loop: 3 tool rounds, parallel fragmented cal
       raw: {
         input_tokens: inputTokens,
         output_tokens: (index + 1) * 4,
+        total_tokens: (index + 1) * 14,
         input_tokens_details: { cached_tokens: 2 },
         output_tokens_details: { reasoning_tokens: 1 },
       },

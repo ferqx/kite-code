@@ -96,6 +96,7 @@ test.each([
 ] as const)('paired child inherits only supported %s proxy inputs and honors NO_PROXY without publishing credentials', async (casing) => {
   const root = mkdtempSync(join(tmpdir(), 'kite-paired-proxy-'));
   const codexHome = join(root, 'explicit codex home');
+  const bin = mkdtempSync(join(root, 'launchers-'));
   const toolDirectories = `"${join(root, '便携 工具')}";${join(root, 'more tools')}`;
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'disposable' });
   const requests: { url: string; authorization?: string }[] = [];
@@ -146,8 +147,13 @@ test.each([
         ALL_PROXY: 'http://fixture-unused-all-proxy.invalid',
         all_proxy: 'http://fixture-unused-lower-all-proxy.invalid',
         ...selected,
+        PATH: bin,
+        SAMPLE_ROOT: root,
+        SAMPLE_SECRET_ROOT: root,
         CODEX_HOME: codexHome,
         KITE_SHELL_TOOL_DIRS: toolDirectories,
+        RUSTUP_HOME: join(root, 'rustup'),
+        CARGO_HOME: join(root, 'cargo'),
       },
       async () => {
         // Windows may expose both spellings for one case-insensitive host key.
@@ -230,12 +236,19 @@ test.each([
           ...(process.platform === 'win32' ? ['USERPROFILE'] : []),
           ...Object.keys(expectedProxies),
           'CODEX_HOME',
+          'SAMPLE_ROOT',
+          'RUSTUP_HOME',
+          'CARGO_HOME',
           ...Object.keys(mirrorEnvironment),
           ...(process.platform === 'win32' ? ['KITE_SHELL_TOOL_DIRS'] : []),
         ].sort(),
       );
       for (const [key, value] of Object.entries(expectedProxies)) expect(captured[key]).toBe(value);
+      expect(captured.SAMPLE_ROOT).toBe(root);
+      expect(captured.SAMPLE_SECRET_ROOT).toBeUndefined();
       expect(captured.CODEX_HOME).toBe(codexHome);
+      expect(captured.RUSTUP_HOME).toBe(join(root, 'rustup'));
+      expect(captured.CARGO_HOME).toBe(join(root, 'cargo'));
       expect(captured.KITE_SHELL_TOOL_DIRS).toBe(
         process.platform === 'win32' ? toolDirectories : undefined,
       );

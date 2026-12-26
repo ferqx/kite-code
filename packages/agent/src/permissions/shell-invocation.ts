@@ -1,7 +1,4 @@
 import { createHash } from 'node:crypto';
-import { existsSync, realpathSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { acceptedScopeLeaves } from '../execution-runtime/authority';
 import type { AuthorizationRequest, JobContext } from '../extensions';
 import { sandboxRoute } from '../files-native-binding';
@@ -29,60 +26,12 @@ export function commandRequest(request: AuthorizationRequest, scoped: boolean) {
   );
 }
 
-export function managedShellEnvironment(
-  options: ShellConfigurationOptions,
-  cwd: string,
-  hasScratch: boolean,
-  omitDesktop: boolean,
-  scratchOnly: boolean,
-  publicationTarget: string | undefined,
-  bunDigest: string,
+export function isolatedProject(
+  value: NonNullable<ReturnType<typeof commandRequest>>,
+  atRoot = false,
 ) {
-  const windows = options.windows;
-  const env = { ...options.env };
-  if (publicationTarget) {
-    for (const key of Object.keys(env))
-      if (!['KITE_DOCUMENTS_BUN', 'KITE_DOCUMENTS_HELPER', 'KITE_DOCUMENTS_NODE'].includes(key))
-        delete env[key];
-    env.PATH = '/usr/bin:/bin';
-    env.KITE_WORKSPACE_DIR = cwd;
-  } else if (scratchOnly) {
-    for (const key of Object.keys(env))
-      if (
-        ![
-          'PATH',
-          'LANG',
-          'LC_ALL',
-          'LC_CTYPE',
-          'KITE_OFFICE_CLI',
-          'KITE_OFFICE_SKILLS_DIR',
-          'OFFICECLI_SKIP_UPDATE',
-        ].includes(key)
-      )
-        delete env[key];
-    // /usr/bin/python3 is an xcrun shim. Resolve only an installed, already
-    // readable developer runtime ahead of the shim in isolated scratch Jobs.
-    const locations = [
-      '/Applications/Xcode.app/Contents/Developer',
-      '/Library/Developer/CommandLineTools',
-    ];
-    const developer = locations.find((path) => existsSync(path + '/usr/bin/python3'));
-    if (developer && env.PATH)
-      env.PATH = env.PATH.split(':')
-        .flatMap((entry) => (entry === '/usr/bin' ? [developer + '/usr/bin', entry] : [entry]))
-        .join(':');
-  } else if (hasScratch) env.KITE_WORKSPACE_DIR = cwd;
-  if (windows && env.KITE_DOCUMENTS_NODE === options.bunExecutable)
-    env.KITE_DOCUMENTS_NODE_SHA256 = bunDigest;
-  if (windows || omitDesktop)
-    for (const key of Object.keys(env))
-      if (key.toUpperCase() === 'KITE_AGENT_DESKTOP') delete env[key];
-  return env;
-}
-
-export function isolatedProject(value: NonNullable<ReturnType<typeof commandRequest>>) {
   return (
-    (value.workdir === undefined || value.workdir === '.') &&
+    (atRoot || value.workdir === undefined || value.workdir === '.') &&
     !value.gui &&
     value.executionScope.filesystem === 'workspace_write' &&
     value.executionScope.network === 'none' &&
@@ -175,27 +124,22 @@ export function managedEffects(value: Parsed, job: boolean, full: boolean, sameT
 // These select an isolated execution environment, never direct host access.
 // A test can change its private tree but nothing is published. Scripts use
 // the same OS boundary and only the bounded, validated diff can leave it.
-// Homebrew is covered by system runtime grants. For nvm, expose only
-// the selected tool directory and npm package from the host PATH.
-export function projectRuntimeRoots(path: string | undefined, workspace: string) {
-  const parent = join(homedir(), '.nvm/versions/node') + '/';
-  const bin = path
-    ?.split(':')
-    .find((p) => p.startsWith(parent) && /^v\d+\.\d+\.\d+\/bin$/u.test(p.slice(parent.length)));
-  if (!bin) return [];
-  return [bin, join(bin, '../lib/node_modules/npm')].filter(
-    (p) => !p.startsWith(workspace + '/') && existsSync(p) && realpathSync.native(p) === p,
-  );
+// Match only simple literal environment assignments. Classification, review and
+// dispatch always use the full original command, including all assignments.
+function taskCommand(command: string) {
+  return command.replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=[a-zA-Z0-9_.-]+[ \t]+)+/u, '');
 }
 
-export function packageTask(command: string) {
+export function packageTask(input: string) {
+  const command = taskCommand(input);
   const match = /^(?:npm|bun|pnpm|yarn) (?:run (build|format|test|lint|typecheck)|(test))$/u.exec(
     command,
   );
   return match?.[0] === command ? (match[1] ?? match[2]) : undefined;
 }
 
-export function projectTest(command: string) {
+export function projectTest(input: string) {
+  const command = taskCommand(input);
   if (['test', 'lint', 'typecheck'].includes(packageTask(command) ?? '')) return true;
   return (
     /^(?:python3 -m (?:unittest(?: discover)?|pytest)|bun test)(?: [\w./-]+)*$/u.test(command) &&

@@ -1,5 +1,10 @@
 import type { Message, ModelOutputSnapshot } from '@kite-ai/client';
-import { Button, useConversationReadActive, useTranslation } from '@kite-ai/ui/desktop';
+import {
+  Button,
+  MarkdownText,
+  useConversationReadActive,
+  useTranslation,
+} from '@kite-ai/ui/desktop';
 import { startTransition, useEffect, useRef, useState } from 'react';
 import { NativeDisplayCache } from './native-display-cache';
 
@@ -309,7 +314,12 @@ export function NativeReasoning({
     return () => clearTimeout(timer);
   }, [feedbackKey]);
 
-  if (bodyText) return <div className="typeset typeset-chat reasoning-text">{bodyText}</div>;
+  if (bodyText)
+    return (
+      <div className="typeset typeset-chat reasoning-text">
+        <MarkdownText>{bodyText}</MarkdownText>
+      </div>
+    );
   if (!open || (showDelay && slowRead !== feedbackKey)) return null;
   return (
     <div

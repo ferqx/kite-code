@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
@@ -13,6 +13,7 @@ import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { startService } from '../../src/index';
 import { hasCompressionArchiveTools } from '../../src/session-compression-model';
 import { runModelProtocol } from '../../src/session-model-protocol';
+import { routeId } from '../../src/user-configuration';
 import { encodeFrames, responseFrames } from '../fixtures/responses-wire';
 
 async function until<T>(read: () => Promise<T>, ready: (value: T) => boolean) {
@@ -97,23 +98,46 @@ async function fixture(existingRoot?: string, hostModelId?: string, imageTools =
     ],
     tools: imageTools ? [{ id: 'files.view_images' }, { id: 'files.reinspect_images' }] : [],
   };
-  // Cold fixtures keep the first Run's model/protocol, but use the new local mock transport.
-  if (existingRoot) {
-    const previous = JSON.parse(readFileSync(file, 'utf8')) as typeof config;
-    config.modelId = previous.modelId;
-    config.models = previous.models.map((model) => ({
-      ...model,
-      baseURL: model.baseURL.replace(/http:\/\/127\.0\.0\.1:\d+/, url),
-    }));
+  const route = (id: string) => routeId(id, config.models.find((m) => m.id === id)?.model ?? id);
+  function save() {
+    const providers = Object.fromEntries(
+      config.models.map((m) => [
+        m.id,
+        {
+          type: m.provider === 'compatible' ? 'openai-compatible' : m.provider,
+          baseURL: m.baseURL,
+          protocol: m.protocol,
+          ...(m.provider === 'openai'
+            ? { credentialRef: 'credential:12345678-1234-1234-1234-123456789abc' }
+            : {}),
+          models: { [m.model]: {} },
+        },
+      ]),
+    );
+    const selected = config.models.find((m) => m.id === config.modelId)!;
+    writeFileSync(
+      file,
+      JSON.stringify({
+        providers,
+        agent: {
+          model: selected.id + ':' + selected.model,
+          ...(config.tools.length
+            ? { tools: { mode: 'selected', include: config.tools.map((t) => t.id) } }
+            : {}),
+        },
+      }),
+    );
   }
-  writeFileSync(file, JSON.stringify(config));
+  save();
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'owned' });
   privateDirectory(profile.profilePath);
   let credentialReads = 0;
   const host = createDefaultProcessConfiguration({
     profile,
     userConfigurationPath: file,
-    ...(hostModelId ? { hostConfiguration: { configuration: { modelId: hostModelId } } } : {}),
+    ...(hostModelId
+      ? { hostConfiguration: { configuration: { modelId: route(hostModelId) } } }
+      : {}),
     credentialBackend: {
       kind: 'temporary',
       put: async () => {},
@@ -186,6 +210,8 @@ async function fixture(existingRoot?: string, hostModelId?: string, imageTools =
     file,
     compressionTargets,
     config,
+    route,
+    save,
     host,
     runtime,
     store,
@@ -203,6 +229,7 @@ async function fixture(existingRoot?: string, hostModelId?: string, imageTools =
         commandId,
         expectedContextSelectionId: session.contextSelectionId,
         ...choice,
+        ...(choice?.modelId ? { modelId: route(choice.modelId) } : {}),
       });
       return until(
         async () => ({
@@ -231,7 +258,7 @@ async function fixture(existingRoot?: string, hostModelId?: string, imageTools =
         expectedStoreId: storeId,
         commandId,
         content: `New task ${commandId}`,
-        ...(modelId ? { modelId } : {}),
+        ...(modelId ? { modelId: route(modelId) } : {}),
         ...(options.reasoningEffort ? { reasoningEffort: options.reasoningEffort } : {}),
       };
       if (options.followUp) {
@@ -279,10 +306,11 @@ test('the first actual Run fixes only the protocol: same-family model, connectio
       body: { model: 'chat-second', reasoning_effort: 'high' },
     });
     f.config.modelId = 'chat-b';
-    writeFileSync(f.file, JSON.stringify(f.config));
+    f.save();
     expect((await f.run('chat-default')).view.runs.at(-1)?.status).toBe('completed');
     expect(f.requests.at(-1)!.body.model).toBe('chat-second');
     const before = f.requests.length;
+    const credentialReadsBefore = f.credentialReads;
     for (const followUp of [false, true]) {
       const rejected = await f.run(`wrong-protocol-${followUp}`, 'response-a', { followUp });
       expect(rejected.command).toMatchObject({
@@ -292,7 +320,7 @@ test('the first actual Run fixes only the protocol: same-family model, connectio
       expect(rejected.view.runs).toHaveLength(3);
       expect(f.requests).toHaveLength(before);
     }
-    expect(f.credentialReads).toBe(0);
+    expect(f.credentialReads).toBe(credentialReadsBefore);
     await f.createSession('responses');
     expect(
       (await f.run('responses-first', 'response-a', { sessionId: 'responses' })).view.runs.at(-1)
@@ -329,7 +357,7 @@ test('preparation rejection creates no protocol lock and cold SQLite history pre
     await f.close(false);
     f = await fixture(root);
     f.config.modelId = 'chat-a';
-    writeFileSync(f.file, JSON.stringify(f.config));
+    f.save();
     expect((await f.run('cold-default')).command).toMatchObject({
       status: 'rejected',
       receipt: { reason: 'session_model_protocol_locked' },
@@ -340,7 +368,7 @@ test('preparation rejection creates no protocol lock and cold SQLite history pre
     expect(f.requests).toHaveLength(1);
     const selected = f.config.models.find((model) => model.id === 'response-a')!;
     selected.protocol = 'chat-completions';
-    writeFileSync(f.file, JSON.stringify(f.config));
+    f.save();
     expect((await f.run('same-id-new-protocol', 'response-a')).command).toMatchObject({
       status: 'rejected',
       receipt: { reason: 'session_model_protocol_locked' },
@@ -450,7 +478,7 @@ for (const change of ['endpoint', 'provider', 'protocol', 'model', 'missing'] as
       if (change === 'model') target.model = 'other';
       if (change === 'missing')
         f.config.models = f.config.models.filter((model) => model.id !== target.id);
-      writeFileSync(f.file, JSON.stringify(f.config));
+      f.save();
       const before = f.requests.length;
       const result = await f.compress('compact-changed').then(
         (value) => value,
@@ -489,7 +517,7 @@ test('manual compression dispatches the selected model and effort before any bus
       reasoningEffort: 'low',
     });
     expect((await f.store.getCommand(command.id))?.request).toMatchObject({
-      modelId: 'chat-b',
+      modelId: f.route('chat-b'),
       reasoningEffort: 'low',
     });
     expect(f.requests).toHaveLength(before + 1);
@@ -543,7 +571,7 @@ test('removing archive reinspection from current assembly withholds compression 
   try {
     await f.run('business-before-removal', 'response-b', { reasoningEffort: 'xhigh' });
     f.config.tools = [{ id: 'files.view_images' }];
-    writeFileSync(f.file, JSON.stringify(f.config));
+    f.save();
     await f.compress('without-reinspection');
     expect(f.compressionTargets).toEqual([undefined]);
   } finally {

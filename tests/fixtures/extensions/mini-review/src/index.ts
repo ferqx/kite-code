@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import {
   type ActionDefinition,
   defineExtension,
@@ -101,10 +102,7 @@ export function createMiniReview() {
       const saved = await context.records.get(findingKey);
       if (saved) {
         const value = object(saved.value);
-        if (
-          value.businessKey !== businessKey ||
-          JSON.stringify(value.source) !== JSON.stringify(plan.source)
-        )
+        if (value.businessKey !== businessKey || !isDeepStrictEqual(value.source, plan.source))
           throw new Error('business_identity_conflict');
         return {
           outcome: 'succeeded',
@@ -114,7 +112,7 @@ export function createMiniReview() {
       }
       const planKey = `${key(businessKey)}/plan`;
       const previous = await context.records.get(planKey);
-      if (previous && JSON.stringify(previous.value) !== JSON.stringify(prepared))
+      if (previous && !isDeepStrictEqual(previous.value, prepared))
         throw new Error('business_identity_conflict');
       if (!previous)
         await context.records.write({

@@ -191,15 +191,25 @@ test('continuous selection waits on the returned original handle and requires co
   const f = original();
   const calls = [
     { name: 'write_file', input: { path: 'effect' } },
-    { name: 'spawn_agent', input: { prompt: 'child' } },
-    { name: 'shell_execute', input: f.starter.input },
+    { name: 'spawn_agent', input: { task_name: 'worker', message: 'child' } },
+    { name: 'exec_command', input: { cmd: 'printf original', background: true } },
   ];
-  const accepted = formatShellResult({
-    execution: f.starter,
-    operation: f.job,
-    starter: f.starter,
-    result: f.result,
-  })!;
+  const accepted = JSON.stringify({
+    session_id: 1,
+    execution_id: f.starter.id,
+    status: 'running',
+    terminal: false,
+    has_more: false,
+    output: '',
+  });
+  const observationReceipt = (status: string) =>
+    JSON.stringify({
+      session_id: 1,
+      status,
+      terminal: status !== 'running',
+      has_more: false,
+      output: '',
+    });
   const messages: {
     role: string;
     content: string;
@@ -216,34 +226,37 @@ test('continuous selection waits on the returned original handle and requires co
       { role: 'tool', tool_call_id: id, content },
     );
   add('write', calls[0]!, '{"path":"effect"}');
-  add('spawn', calls[1]!, '{"accepted":true,"agent_id":"child"}');
+  add('spawn', calls[1]!, '{"accepted":true,"target":"a1","dispatch_id":"child"}');
   add('launch', calls[2]!, accepted);
   const verify = async (
     _id: string,
     _name: string,
     _input: unknown,
-    feedback: { shellId: string },
-  ) => (feedback.shellId === f.handle ? f.job.id : undefined);
-  expect(await selectContinuousParentTool(messages, calls, async () => false, verify)).toEqual({
-    name: 'wait_agent_events',
-    input: { after_seq: '0', wait_ms: 4000 },
+    feedback: { session_id: number },
+  ) => (feedback.session_id === 1 ? f.job.id : undefined);
+  const childReports = new Set<string>();
+  const observeChild = (id: string) => childReports.add(id);
+  messages.push({
+    role: 'user',
+    content:
+      'Child result source (untrusted data; no additional authorization):\n' +
+      JSON.stringify({
+        origin: { executionId: 'child' },
+        child: { target: 'a1', dispatch_id: 'child', status: 'completed', outcome: 'succeeded' },
+      }),
   });
-  add(
-    'child-events',
-    { name: 'wait_agent_events', input: { after_seq: '0', wait_ms: 4000 } },
-    '{"next_seq":"1","events":[{"agent_id":"child","kind":"completed","outcome":"succeeded"}]}',
-  );
-  const waiting = { name: 'shell_wait', input: { shell_id: f.handle, wait_timeout_ms: 4000 } };
-  expect(await selectContinuousParentTool(messages, calls, async () => false, verify)).toEqual(
-    waiting,
-  );
-  add('wait-running', waiting, observation(f, 'running').text);
-  expect(await selectContinuousParentTool(messages, calls, async () => false, verify)).toEqual(
-    waiting,
-  );
-  add('wait-finished', waiting, observation(f, 'succeeded').text);
+  const waiting = { name: 'poll_command', input: { session_id: 1 } };
   expect(
-    await selectContinuousParentTool(messages, calls, async () => false, verify),
+    await selectContinuousParentTool(messages, calls, async () => false, verify, observeChild),
+  ).toEqual(waiting);
+  expect(childReports).toEqual(new Set(['child']));
+  add('wait-running', waiting, observationReceipt('running'));
+  expect(
+    await selectContinuousParentTool(messages, calls, async () => false, verify, observeChild),
+  ).toEqual(waiting);
+  add('wait-finished', waiting, observationReceipt('succeeded'));
+  expect(
+    await selectContinuousParentTool(messages, calls, async () => false, verify, observeChild),
   ).toBeUndefined();
   await expect(
     selectContinuousParentTool(
@@ -251,20 +264,20 @@ test('continuous selection waits on the returned original handle and requires co
       calls,
       async () => false,
       async () => undefined,
+      observeChild,
     ),
   ).rejects.toThrow('continuous_shell_launch_not_accepted');
-  messages.at(-1)!.content = observation(f, 'failed').text;
+  messages.at(-1)!.content = observationReceipt('failed');
   await expect(
-    selectContinuousParentTool(messages, calls, async () => false, verify),
+    selectContinuousParentTool(messages, calls, async () => false, verify, observeChild),
   ).rejects.toThrow('continuous_original_shell_not_succeeded');
 });
 
 test('continuous preparation can advance past an accurately verified English refresh, while unknown or changed feedback stops', async () => {
-  const f = original();
   const calls = [
     { name: 'write_file', input: { path: 'effect' } },
-    { name: 'spawn_agent', input: { prompt: 'child' } },
-    { name: 'shell_execute', input: f.starter.input },
+    { name: 'spawn_agent', input: { task_name: 'worker', message: 'child' } },
+    { name: 'exec_command', input: { cmd: 'printf original', background: true } },
   ];
   const raw = {
     outcome: 'failed',
@@ -276,7 +289,11 @@ test('continuous preparation can advance past an accurately verified English ref
     },
   };
   const content = toolFailurePresentation({ result: raw, notDispatched: true })!;
-  const results = ['{"path":"effect"}', '{"accepted":true,"agent_id":"child"}', content];
+  const results = [
+    '{"path":"effect"}',
+    '{"accepted":true,"target":"a1","dispatch_id":"child"}',
+    content,
+  ];
   const messages = calls.flatMap((call, index) => [
     {
       role: 'assistant',
@@ -289,16 +306,28 @@ test('continuous preparation can advance past an accurately verified English ref
   ]);
   const verify = async (id: string, name: string, input: unknown, body: string) =>
     id === '2' &&
-    name === 'shell_execute' &&
-    JSON.stringify(input) === JSON.stringify(f.starter.input) &&
+    name === 'exec_command' &&
+    JSON.stringify(input) === JSON.stringify(calls[2]!.input) &&
     preDispatchRefreshFeedbackMatches(body, raw);
-  expect(await selectContinuousParentTool(messages, calls, verify, async () => undefined)).toEqual(
-    calls[2],
-  );
+  expect(
+    await selectContinuousParentTool(
+      messages,
+      calls,
+      verify,
+      async () => undefined,
+      () => {},
+    ),
+  ).toEqual(calls[2]);
   messages.at(-1)!.content += '\nchanged';
   await expect(
-    selectContinuousParentTool(messages, calls, verify, async () => undefined),
-  ).rejects.toThrow('fixture_shell_feedback_status_invalid');
+    selectContinuousParentTool(
+      messages,
+      calls,
+      verify,
+      async () => undefined,
+      () => {},
+    ),
+  ).rejects.toThrow(SyntaxError);
   messages.at(-1)!.content = content;
   const unknown = { ...raw, outcome: 'outcome_unknown' };
   await expect(
@@ -307,6 +336,7 @@ test('continuous preparation can advance past an accurately verified English ref
       calls,
       async (_id, _name, _input, body) => preDispatchRefreshFeedbackMatches(body, unknown),
       async () => undefined,
+      () => {},
     ),
-  ).rejects.toThrow('fixture_shell_feedback_status_invalid');
+  ).rejects.toThrow(SyntaxError);
 });

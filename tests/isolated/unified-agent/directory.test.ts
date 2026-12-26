@@ -863,7 +863,10 @@ test('worktree navigation provenance requires a unique visible original create a
         input: request as unknown as Json,
         decisionSource: {},
       });
-      db.run("UPDATE execution SET state='running',dispatched=1 WHERE id=?", [toolId]);
+      db.run(
+        'UPDATE execution SET state=\'running\',dispatched=1,dispatch_authorization_json=\'{"authority":"host"}\' WHERE id=?',
+        [toolId],
+      );
       const operationKey = `git-worktree-${digest({ token, kind: 'mutation' })}`;
       const ref = await store.ensureOperation({
         expectedStoreId: storeId,
@@ -935,14 +938,17 @@ test('worktree navigation provenance requires a unique visible original create a
         },
         stableResult,
       };
-      db.run("UPDATE execution SET state='succeeded',dispatched=1,result_json=? WHERE id=?", [
+      db.run("UPDATE execution SET state='succeeded',result_json=? WHERE id=?", [
         JSON.stringify(stableResult),
         toolId,
       ]);
-      db.run("UPDATE execution SET state='succeeded',dispatched=1,result_json=? WHERE id=?", [
-        JSON.stringify({ outcome: 'succeeded', content: 'original Job completion' }),
-        ref.executionId!,
-      ]);
+      db.run(
+        'UPDATE execution SET state=\'succeeded\',dispatched=1,dispatch_authorization_json=\'{"authority":"host","shellPolicy":"classified"}\',result_json=? WHERE id=?',
+        [
+          JSON.stringify({ outcome: 'succeeded', content: 'original Job completion' }),
+          ref.executionId!,
+        ],
+      );
       db.run("UPDATE run SET status='completed',is_active=0 WHERE id=?", [run.id]);
       db.run(
         "INSERT INTO extension_record(extension_id,scope_kind,scope_id,key,revision,content_type,content_version,origin_store_id,json) VALUES('builtin.shell','session',?,?,1,?,1,?,?)",

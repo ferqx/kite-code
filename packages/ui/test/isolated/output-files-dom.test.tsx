@@ -4,6 +4,7 @@ import { act } from 'react';
 import type { OutputFileSummary } from '../../src/desktop/OutputFiles';
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost' });
+Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
 const globals = {
   window: dom.window,
   document: dom.window.document,

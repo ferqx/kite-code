@@ -10,6 +10,7 @@ import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import type { ExecutionRecord, Store } from '@kite-ai/agent/storage';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from './live-permission-fixture';
 
 const [directory, baseURL, phase, runId, expectedOwnerGeneration] = process.argv.slice(2);
@@ -22,11 +23,10 @@ if (phase === 'seed') {
   writeFileSync(
     settings,
     JSON.stringify({
-      modelId: 'local',
-      models: [
-        { id: 'local', model: 'fixture', provider: 'compatible', baseURL },
-        { id: 'next', model: 'fixture-next', provider: 'compatible', baseURL },
-      ],
+      agent: { model: 'local:fixture' },
+      providers: {
+        local: { type: 'openai-compatible', baseURL, models: { fixture: {}, 'fixture-next': {} } },
+      },
     }),
     { mode: 0o600 },
   );
@@ -188,7 +188,12 @@ try {
       expectedOwnerGeneration,
       commandId: `resume-${phase}`,
       ...(phase === 'model-switch'
-        ? { modelSelection: { modelId: 'next', reasoningEffort: 'high' as const } }
+        ? {
+            modelSelection: {
+              modelId: routeId('local', 'fixture-next'),
+              reasoningEffort: 'high' as const,
+            },
+          }
         : {}),
     });
     if (phase === 'reject') {

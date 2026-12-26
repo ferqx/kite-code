@@ -76,12 +76,20 @@ async function fixture() {
       input,
       decisionSource: { kind: 'fixture' },
     });
+    await store.markDispatching({
+      ...write,
+      executionId: id,
+      authorization: {
+        allowed: true,
+        revision: 'fixture',
+        definitionVersion: execution.definitionVersion,
+        inputDigest: await semanticDigest(input),
+      },
+      requirements: [],
+      freshness: { checked: true, source: { kind: 'fixture' } },
+    });
     db.query("UPDATE execution SET state='succeeded',result_json=? WHERE id=?").run(
       JSON.stringify({ outcome: 'succeeded', content: `original result ${id}` }),
-      id,
-    );
-    db.query('UPDATE execution SET owner_generation=?,dispatched=1 WHERE id=?').run(
-      owner.generation,
       id,
     );
     if (kind === 'job') db.query("UPDATE execution SET kind='job' WHERE id=?").run(id);

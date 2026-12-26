@@ -17,6 +17,7 @@ import { createClient } from '@kite-ai/client';
 import { startService } from '@kite-ai/service';
 import { createDefaultProcessConfiguration } from '@kite-ai/service/configuration';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { routeId } from '../../../service/src/user-configuration';
 import { initializeLivePermissionFixture } from '../../../service/test/fixtures/live-permission-fixture';
 
 const questions: Json = {
@@ -82,15 +83,14 @@ async function fixture() {
     },
   });
   const config = {
-    modelId: 'fixed',
-    models: [
-      {
-        id: 'fixed',
-        provider: 'compatible',
-        model: 'fixed',
+    providers: {
+      fixed: {
+        type: 'openai-compatible',
         baseURL: `${provider.url.href}v1`,
+        models: { fixed: {} },
       },
-    ],
+    },
+    agent: { model: 'fixed:fixed' },
   };
   writeFileSync(join(profile.profilePath, 'config.jsonc'), JSON.stringify(config));
   const host = createDefaultProcessConfiguration({
@@ -104,7 +104,7 @@ async function fixture() {
         workspaceTrust: true,
         revision: 'owned',
         allowed: [
-          { kind: 'model', definitionId: 'fixed', definitionVersion: '1' },
+          { kind: 'model', definitionId: routeId('fixed', 'fixed'), definitionVersion: '1' },
           { kind: 'model', definitionId: 'child', definitionVersion: '1' },
           ...['ask_user', 'task'].map((id) => ({
             kind: 'tool' as const,

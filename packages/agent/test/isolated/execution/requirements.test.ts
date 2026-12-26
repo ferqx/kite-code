@@ -435,7 +435,7 @@ test('trusted initializer receives readonly actual Run before first Model; missi
         },
       ],
     };
-    const selected = createFixedModel([[finish]]);
+    const selected = createFixedModel([[{ type: 'text_delta', text: 'Initialized.' }, finish]]);
     const f = await fixture(ext, [[finish]], () => ({
       async resolveRunConfiguration() {
         return {

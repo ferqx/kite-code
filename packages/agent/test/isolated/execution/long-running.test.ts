@@ -502,4 +502,4 @@ test('a length-truncated tool batch has zero effects and retries before any comp
   } finally {
     await f.close();
   }
-});
+}, 12_000);

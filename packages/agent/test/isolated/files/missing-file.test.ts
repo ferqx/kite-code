@@ -165,7 +165,7 @@ test('external missing preflight remains readable but protected missing paths an
     });
     expect(
       await f.reads.describeRequest(request(join(f.external, 'missing', 'file.txt'))),
-    ).toMatchObject({ hardAllowed: true, safeRead: true, effects: ['read'] });
+    ).toMatchObject({ hardAllowed: true, safeRead: false, effects: ['read', 'external'] });
     const alias = join(f.root, 'private-alias');
     symlinkSync(f.protectedRoot, alias, process.platform === 'win32' ? 'junction' : 'dir');
     for (const path of [join(f.protectedRoot, 'missing.txt'), join(alias, 'missing.txt')]) {
@@ -175,7 +175,7 @@ test('external missing preflight remains readable but protected missing paths an
       });
       const result = await f.read(path, 'auto');
       expect(result.outcome).toBe('failed');
-      expect(result.details).toMatchObject({ code: 'file_path_protected' });
+      expect(result.details).toMatchObject({ code: 'file_dispatch_scope_unavailable' });
     }
     const protectedWorkspace = await f.read('protected/missing.txt');
     expect(protectedWorkspace.outcome).toBe('failed');

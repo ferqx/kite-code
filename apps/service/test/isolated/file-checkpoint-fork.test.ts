@@ -85,12 +85,18 @@ for (const scenario of ['fork', 'combined', 'selector'] as const) {
     writeFileSync(
       userConfiguration.path,
       JSON.stringify({
-        modelId: 'fixed',
-        models: [model],
-        tools: [
-          { id: 'files.read', definitionVersion: '5' },
-          { id: 'files.write', definitionVersion: '3' },
-        ],
+        agent: {
+          model: 'local:fixed',
+          tools: { mode: 'selected', include: ['files.read', 'files.write'] },
+        },
+        providers: {
+          local: {
+            type: 'openai-compatible',
+            protocol: 'chat-completions',
+            baseURL: model.baseURL,
+            models: { fixed: model.modelCapabilities },
+          },
+        },
       }),
     );
     const launch = (id: string) =>
@@ -270,18 +276,7 @@ for (const scenario of ['fork', 'combined', 'selector'] as const) {
       expect(steps.get('second')).toBe(4);
       for (const request of requests)
         expect(request.tools.map((tool) => tool.function.name).sort()).toEqual([
-          'ask_user',
-          'call_tool',
-          'edit_file',
-          'follow_up_agent',
-          'interrupt_agent',
-          'list_agents',
           'read_file',
-          'search_tools',
-          'send_agent_message',
-          'spawn_agent',
-          'view_images',
-          'web_fetch',
           'write_file',
         ]);
       expect(readFileSync(originalPath, 'utf8')).toBe('second actual modified UTF8\r\n');
@@ -591,8 +586,12 @@ for (const scenario of ['fork', 'combined', 'selector'] as const) {
         ).toBe(false);
         expect(stamp(originalPath)).toEqual(bytesBefore);
         expect(requests).toHaveLength(8);
-        const coldCursor = (await reader!.getMetadata()).lastChangeCursor,
-          coldView = await reader!.getView('s');
+        // The rejection is durable before the command owner releases its lease.
+        const coldView = await until(
+          () => reader!.getView('s'),
+          (view) => view.session.ownerInstanceId === null,
+        );
+        const coldCursor = (await reader!.getMetadata()).lastChangeCursor;
         await reader!.close();
         reader = undefined;
         await child!.close();

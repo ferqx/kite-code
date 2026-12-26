@@ -93,15 +93,17 @@ export async function largeInteractionFixture() {
         return {
           allowed: false,
           revision: 'p1',
-          check: {
+          approval: {
             request: {
-              kind: 'artifact',
-              complete: true,
-              reference: {
-                id: reference.id,
-                mediaType: reference.mediaType,
-                size: reference.size,
-                scope: reference.scope,
+              check: {
+                kind: 'artifact',
+                complete: true,
+                reference: {
+                  id: reference.id,
+                  mediaType: reference.mediaType,
+                  size: reference.size,
+                  scope: reference.scope,
+                },
               },
             },
           },

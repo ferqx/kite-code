@@ -136,6 +136,9 @@ try {
     request({
       method: 'interaction.answer',
       generation: 1,
+      expectedStoreId: shown.selection!.storeId,
+      sessionId: shown.selection!.session.id,
+      commandId: crypto.randomUUID(),
       interactionId: card.id,
       revision: card.revision,
       answer: { kind: 'question', answers: { full } },

@@ -10,6 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
+import { inputEnvelopeBytes } from '@kite-ai/trajectory';
 import {
   privateDirectory,
   temporaryDirectory,
@@ -198,7 +199,7 @@ test('caller structure rejects duplicate IDs, authority extras, wrong target/sco
         r.phase = 'future';
       },
       (r) => {
-        r.intent.request.content = 'x'.repeat(262145);
+        r.intent.request.content = 'x'.repeat(inputEnvelopeBytes + 1);
       },
       (r) => {
         r.intent.request.selectedSkills = Array(257).fill('x');

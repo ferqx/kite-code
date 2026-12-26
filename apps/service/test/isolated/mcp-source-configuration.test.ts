@@ -1444,8 +1444,11 @@ test('owned stdio source uses qualified guardian asset and original scoped ordin
       'source-prompts-get',
     );
     expect(fetched.status).toBe('succeeded');
-    expect(object(object(fetched.result).modelContent).kind).toBe('artifact');
-    const reference = object(object(object(fetched.result).modelContent).reference);
+    const result = object(fetched.result);
+    expect(result.modelContent).toBeUndefined();
+    expect(result.content).toContain('read_mcp_result');
+    const reference = object((result.artifactRefs as Json[])[0]);
+    expect(object(result.details).bodyArtifactId).toBe(reference.id);
     const artifact = await f.client.readArtifact(
       'a',
       {

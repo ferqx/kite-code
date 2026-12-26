@@ -132,7 +132,6 @@ test('context breakdown follows saved Skill bodies and resources through loading
   try {
     run = fixture.start(runtime, 'Read the guide and its note.');
     const first = await stages[0]!.entered.promise;
-    const catalogueTokens = count(first.messages.filter(catalogue));
     stages[0]!.resume.resolve();
 
     const second = await stages[1]!.entered.promise;
@@ -144,20 +143,35 @@ test('context breakdown follows saved Skill bodies and resources through loading
     expect(delivered.content).toContain(`Skill directory: ${JSON.stringify(skill)}\n`);
     expect(delivered.content).toContain(body.trim());
     const loaded = await runtime.readContextEstimate(query(first.requestId));
-    expect(loaded.breakdown?.skills).toBe(
-      catalogueTokens + count([{ role: 'tool', content: rawBody.content, toolCallId: 'load' }]),
+    // Calibration scales all groups together. Infer the scale from the unrelated
+    // tools and prompt group, allowing a single token for boundary rounding.
+    const stableWeight =
+      estimateModelContext({ ...first, messages: [] }).estimate.totalInputTokens +
+      count(
+        first.messages.filter(
+          (m) => m.role === 'system' || m.sourceIds?.[0] === 'agent:environment',
+        ),
+      );
+    const checkShare = (sample: typeof loaded, weight: number) => {
+      const { skills, systemTools, systemPrompt } = sample.breakdown!;
+      const proportional = Math.round((weight * (systemTools + systemPrompt)) / stableWeight);
+      expect(weight).toBeGreaterThan(0);
+      expect(Math.abs(skills - proportional)).toBeLessThanOrEqual(1);
+    };
+    checkShare(
+      loaded,
+      count(first.messages.filter(catalogue)) +
+        count([{ role: 'tool', content: rawBody.content, toolCallId: 'load' }]),
     );
     stages[1]!.resume.resolve();
 
     const third = await stages[2]!.entered.promise;
-    const expected = count(third.messages.filter(knowledge));
+    const captured = await runtime.readContextEstimate(query(second.requestId));
     expect(third.messages.find(({ toolCallId }) => toolCallId === 'read')?.content).toContain(
       'Resource reference.',
     );
-    expect(expected).toBeGreaterThan(loaded.breakdown!.skills);
-    expect((await runtime.readContextEstimate(query(second.requestId))).breakdown?.skills).toBe(
-      expected,
-    );
+    checkShare(captured, count(second.messages.filter(knowledge)));
+    expect(captured.breakdown!.skills).toBeGreaterThan(loaded.breakdown!.skills);
     stages[2]!.resume.resolve();
 
     const fourth = await stages[3]!.entered.promise;
@@ -173,13 +187,17 @@ test('context breakdown follows saved Skill bodies and resources through loading
     expect(tools.get('repeat-read')?.status).toBe('succeeded');
     expect(JSON.stringify(tools.get('missing')?.result)).not.toContain('Resource reference.');
     expect(tools.get('missing')?.definitionId).toBe('files.read');
-    expect((await runtime.readContextEstimate(query(third.requestId))).breakdown?.skills).toBe(
-      expected,
-    );
+    const repeated = await runtime.readContextEstimate(query(third.requestId));
+    checkShare(repeated, count(third.messages.filter(knowledge)));
+    expect(fourth.messages.filter(knowledge)).toEqual(third.messages.filter(knowledge));
     stages[3]!.resume.resolve();
     await run;
     const estimate = await runtime.readContextEstimate(query(fourth.requestId));
-    expect(estimate.breakdown?.skills).toBe(expected);
+    checkShare(estimate, count(fourth.messages.filter(knowledge)));
+    // The final usage sample recalibrates the integer shares of the same request.
+    expect(Math.abs(estimate.breakdown!.skills - repeated.breakdown!.skills)).toBeLessThanOrEqual(
+      1,
+    );
     expect(estimate.totalInputTokens).toBe(
       (await runtime.readContextEstimate({ ...scope, executionId: fourth.requestId }))
         .totalInputTokens,
@@ -443,9 +461,9 @@ test('the published minimum compression window keeps optional covered Skill reso
   const { profile, scope, skill, store } = fixture;
   // Leave space for the current contract and loaded directory while keeping
   // the optional resource over the 6,000-token replacement budget.
-  const original = `Keep my exact original request.${' working'.repeat(2400)}`;
+  const original = `Keep my exact original request.${' working'.repeat(900)}`;
   const correction = `Keep the latest correction exactly.${' correct'.repeat(400)}`;
-  const resource = `OPTIONAL_GUIDE_REFERENCE${' memo'.repeat(320)}`;
+  const resource = `OPTIONAL_GUIDE_REFERENCE${' memo'.repeat(1300)}`;
   writeFileSync(
     join(skill, 'SKILL.md'),
     '---\nname: Guide\ndescription: A guide\n---\nGuide body.\n[Note](note.txt)\n',
@@ -555,7 +573,17 @@ test('the published minimum compression window keeps optional covered Skill reso
   try {
     try {
       await fixture.start(runtime, original);
-      expect((await store.getView('s')).runs[0]?.status).toBe('completed');
+      const run = (await store.getView('s')).runs[0]!;
+      expect(
+        run.status,
+        JSON.stringify({
+          reason: run.reason,
+          summaries,
+          business: business.length,
+          afterTokens,
+          withOptionalResourceTokens,
+        }),
+      ).toBe('completed');
       expect(summaries).toBe(1);
       expect(business).toHaveLength(3);
       expect(business[1]!.messages.some(({ content }) => content.includes(resource))).toBe(true);
@@ -590,11 +618,11 @@ test('the published minimum compression window keeps optional covered Skill reso
     const reopened = await openSqliteStore(profile);
     try {
       const compression = (await reopened.getModelContext(scope)).compression;
-      expect(compression?.recentHistoryTokens).toBe(0);
+      expect(compression?.recentHistoryTokens).toBe(compressor.windowBudget!.recentHistoryTokens);
       expect(
         (await reopened.getCompressionOrigin({ ...scope, compressionId: compression!.id }))
           .recentHistoryTokens,
-      ).toBe(0);
+      ).toBe(compressor.windowBudget!.recentHistoryTokens);
     } finally {
       await reopened.close();
     }

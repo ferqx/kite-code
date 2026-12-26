@@ -53,7 +53,7 @@ export async function runOwnedMcpStdio(root: string, e: CaseEvidence, assets: Mc
   const script = join(directory, 'server.js');
   writeFileSync(
     script,
-    `import {writeFileSync} from 'node:fs';let buffer='';process.stdin.on('data',data=>{buffer+=data;for(;;){const at=buffer.indexOf('\\n');if(at<0)break;const line=buffer.slice(0,at);buffer=buffer.slice(at+1);const rpc=JSON.parse(line);if(rpc.id===undefined)continue;let result;if(rpc.method==='initialize')result={protocolVersion:'2024-11-05',serverInfo:{name:'owned',version:'1'},capabilities:{tools:{}}};else if(rpc.method==='tools/list')result={tools:[{name:'exit',description:'owned crash before reply',inputSchema:{type:'object'}}]};else{writeFileSync(${JSON.stringify(marker)},'one actual call',{mode:0o600});process.exit(7);}process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}});`,
+    `import {writeFileSync} from 'node:fs';let buffer='';process.stdin.on('data',data=>{buffer+=data;for(;;){const at=buffer.indexOf('\\n');if(at<0)break;const line=buffer.slice(0,at);buffer=buffer.slice(at+1);const rpc=JSON.parse(line);if(rpc.id===undefined)continue;let result;if(rpc.method==='server/discover'){process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,error:{code:-32601,message:'Method not found'}})+'\\n');continue;}if(rpc.method==='initialize')result={protocolVersion:'2024-11-05',serverInfo:{name:'owned',version:'1'},capabilities:{tools:{}}};else if(rpc.method==='tools/list')result={tools:[{name:'exit',description:'owned crash before reply',inputSchema:{type:'object'}}]};else{writeFileSync(${JSON.stringify(marker)},'one actual call',{mode:0o600});process.exit(7);}process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}});`,
     { mode: 0o600 },
   );
   const profile = selectProfile({ dataRoot: join(directory, 'data'), profile: 'soak' });
@@ -68,7 +68,6 @@ export async function runOwnedMcpStdio(root: string, e: CaseEvidence, assets: Mc
           args: [script],
           cwd: directory,
           env: {},
-          auth: { type: 'none' },
         },
       },
     }),
@@ -90,7 +89,7 @@ export async function runOwnedMcpStdio(root: string, e: CaseEvidence, assets: Mc
       else if (step === 1) {
         const serverId = JSON.stringify(body.messages).match(/mcp-[a-f0-9]{64}/)?.[0];
         if (!serverId) throw Error('mcp_stdio_source_missing');
-        call = { name: 'search_tools', input: { server_id: serverId, query: 'crash' } };
+        call = { name: 'search_tools', input: { server_name: 'owned', query: 'crash' } };
       } else if (step === 2) {
         await callGate;
         const last = (body.messages as { role: string; content: string }[])
@@ -150,15 +149,14 @@ export async function runOwnedMcpStdio(root: string, e: CaseEvidence, assets: Mc
     writeFileSync(
       join(profile.profilePath, 'config.jsonc'),
       JSON.stringify({
-        modelId: 'fixed',
-        models: [
-          {
-            id: 'fixed',
-            provider: 'compatible',
-            model: 'fixed',
+        providers: {
+          fixed: {
+            type: 'openai-compatible',
             baseURL: `${provider.url.href}v1`,
+            models: { fixed: {} },
           },
-        ],
+        },
+        agent: { model: 'fixed:fixed' },
       }),
       { mode: 0o600 },
     );

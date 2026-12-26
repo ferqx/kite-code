@@ -341,14 +341,6 @@ test('a lost file worker fences only its owner and never replays an unconfirmed 
   const entered = Promise.withResolvers<void>();
   const original = Worker.prototype.postMessage;
   let attempts = 0;
-  Worker.prototype.postMessage = function (message, options) {
-    if (message?.kind === 'file-effect') {
-      attempts++;
-      this.terminate();
-      return;
-    }
-    return original.call(this, message, Array.isArray(options) ? { transfer: options } : options);
-  };
   const run = owner
     .run(
       context({
@@ -365,6 +357,24 @@ test('a lost file worker fences only its owner and never replays an unconfirmed 
     .catch((error) => error);
   try {
     await entered.promise;
+    // A completed request proves the idle worker has handed over its thread
+    // identity. Lose the next effect after admission, rather than during startup.
+    await expect(
+      peer.fileWork({
+        kind: 'read-artifact',
+        profilePath: 'unused',
+        hash: '0'.repeat(64),
+        size: '1',
+      }),
+    ).rejects.toBeInstanceOf(Error);
+    Worker.prototype.postMessage = function (message, options) {
+      if (message?.kind === 'file-effect') {
+        attempts++;
+        this.terminate();
+        return;
+      }
+      return original.call(this, message, Array.isArray(options) ? { transfer: options } : options);
+    };
     const file = owner.fileWork({
       kind: 'read-artifact',
       profilePath: 'unused',

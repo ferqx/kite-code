@@ -144,21 +144,18 @@ test('actual packaged default SDK three scopes seal durable raw digests, indepen
   writeFileSync(
     userConfiguration.path,
     JSON.stringify({
-      modelId: 'fixed',
-      models: [
-        {
-          id: 'fixed',
-          provider: 'compatible',
-          model: 'fixed',
+      providers: {
+        fixed: {
+          type: 'openai-compatible',
           baseURL: `${provider.url.href}v1`,
-          // This finite recovery fixture retains its full file history without requesting summaries.
-          modelCapabilities: { contextWindowTokens: 1000000 },
+          // Retain the full file history without requesting summaries.
+          models: { fixed: { contextWindowTokens: 1000000 } },
         },
-      ],
-      tools: [
-        { id: 'files.read', definitionVersion: '5' },
-        { id: 'files.write', definitionVersion: '3' },
-      ],
+      },
+      agent: {
+        model: 'fixed:fixed',
+        tools: { mode: 'selected', include: ['files.read', 'files.write'] },
+      },
     }),
   );
   const { buildTerminalBundle } = (await import(

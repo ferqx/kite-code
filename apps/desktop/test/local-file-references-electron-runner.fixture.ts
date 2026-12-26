@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { _electron } from 'playwright';
@@ -130,7 +131,7 @@ try {
       data: { items: [], files: [one], dragOperationsMask: 1 },
     });
   value = await waitFiles(1);
-  assert.equal(value.files[0].uri, new URL(`file://${one}`).href);
+  assert.equal(value.files[0].uri, pathToFileURL(one).href);
   assert(!value.files[0].prepared);
   await page.screenshot({ path: join(root, 'dropped.png') });
   await page.getByText('Synthetic', { exact: true }).click();

@@ -29,11 +29,16 @@ export const UNIFIED_TEST_SUITES = [
   ...FINITE_ROOT_SCRIPT_TESTS,
 ] as const;
 
-// These tests perform full artifact verification, installation or text I/O within their original budgets.
+// These tests use full artifact verification, installation, text I/O or native
+// process ownership with fixed timing budgets.
 // Run their complete files after the other default jobs have drained.
 export const UNIFIED_EXCLUSIVE_TEST_FILES = [
   'apps/cli/test/isolated/cli-caller-host.test.ts',
   'apps/cli/test/isolated/tui-export-host.test.ts',
+  'apps/desktop/test/isolated/native-background-bundle.test.ts',
+  'apps/desktop/test/isolated/native-child-stream-electron.test.ts',
+  'apps/desktop/test/isolated/native-multi-session-stream-electron.test.ts',
+  'packages/agent/test/isolated/browser/executor.test.ts',
   'tests/isolated/unified-agent/cli-registration-lifecycle.test.ts',
   'tests/isolated/unified-agent/native-install-lifecycle.test.ts',
   'tests/isolated/unified-agent/native-restore-interruption.test.ts',

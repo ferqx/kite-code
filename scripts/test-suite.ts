@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
-import { join, relative, resolve, sep } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import ts from 'typescript';
 import {
   privateDirectory,
@@ -147,7 +147,7 @@ function testEnvironment(prefix: string): { env: Record<string, string>; dispose
       KITE_CODE_HOME: codeRoot,
       ...(process.platform === 'win32'
         ? { USERPROFILE: home, TEMP: temporary, TMP: temporary }
-        : {}),
+        : { TMPDIR: dirname(home) }),
     } as Record<string, string>,
     dispose: () => removeTemporaryDirectory(home),
   };

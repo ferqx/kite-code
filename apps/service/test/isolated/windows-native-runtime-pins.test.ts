@@ -83,7 +83,7 @@ const parent=realpathSync(mkdtempSync(join(tmpdir(),'kite-node-native-content-')
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const actualSecurity=await import(${JSON.stringify(security)});
 // Only these inert Windows fixture assets use host mkdir; no native ACL claim is made.
-mock.module(${JSON.stringify(security)},()=>({...actualSecurity,privateDirectory(path){assert.equal(process.platform,'win32');mkdirSync(path,{recursive:true,mode:0o700});}}));
+mock.module(${JSON.stringify(security)},()=>({...actualSecurity,defaultWindowsPathSecurity:()=>undefined,privateDirectory(path){assert.equal(process.platform,'win32');mkdirSync(path,{recursive:true,mode:0o700});}}));
 Object.defineProperty(process,'platform',{value:'win32'});Object.defineProperty(process,'arch',{value:'x64'});
 try {
  const innerRoot=join(root,'terminal'),innerFiles=[],innerEntries=terminalBundleEntries('win32');

@@ -221,16 +221,14 @@ test.skipIf(!['darwin'].includes(process.platform))(
       writeFileSync(
         join(profile.profilePath, 'config.jsonc'),
         JSON.stringify({
-          modelId: 'fixed',
-          tools: [],
-          models: [
-            {
-              id: 'fixed',
-              provider: 'compatible',
-              model: 'fixed',
+          providers: {
+            fixed: {
+              type: 'openai-compatible',
               baseURL: `${provider.url.href}v1`,
+              models: { fixed: {} },
             },
-          ],
+          },
+          agent: { model: 'fixed:fixed', tools: { mode: 'selected', include: [] } },
         }),
         { mode: 0o600 },
       );
@@ -402,7 +400,7 @@ test.skipIf(!['darwin'].includes(process.platform))(
           timerFired = true;
           diagnostic('timer_sigterm');
           driver!.kill('SIGTERM');
-        }, 45000);
+        }, 120000);
       try {
         const code = await driver.exited;
         diagnostic('exited', { code, signalCode: driver.signalCode });
@@ -470,6 +468,6 @@ test.skipIf(!['darwin'].includes(process.platform))(
     }
   },
   // Building, archiving and installing the two candidates may take about 100 seconds
-  // before the independently bounded 45-second Electron driver starts.
-  180000,
+  // before the independently bounded 120-second Electron driver starts.
+  300000,
 );

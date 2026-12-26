@@ -1420,19 +1420,23 @@ test('live environment child coalesces revisions, closes held reads and immediat
       </>
     );
   }
-  const settle = () =>
-    act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    });
+  const settle = async (ready: () => boolean) => {
+    const deadline = Date.now() + 2000;
+    do {
+      await act(async () => {
+        await Bun.sleep(1);
+      });
+    } while (!ready() && Date.now() < deadline);
+  };
   await fixture(
     async (host, render) => {
       await render(port);
       await click(host, 'open child');
-      await settle();
+      await settle(() => displayedChild?.error === 'background_child_unavailable');
       expect(host.querySelector('[data-child]')!.textContent).toBe('');
       expect(host.querySelector('[data-error]')!.textContent).toBe('background_child_unavailable');
       await click(host, 'revision');
-      await settle();
+      await settle(() => displayedChild?.facts?.messages[0]?.content === 'first prefix');
       expect(calls.filter((call) => call.method === 'background.child.open')).toHaveLength(2);
       expect(
         calls
@@ -1472,7 +1476,7 @@ test('live environment child coalesces revisions, closes held reads and immediat
       await act(async () => {
         release!();
       });
-      await settle();
+      await settle(() => displayedChild?.facts?.messages[0]?.content === 'latest prefix');
       expect(count()).toBe(4);
       expect(directoryReads()).toBe(beforeStream);
       expect(host.querySelector('[data-child]')!.textContent).toBe('latest prefix');
@@ -1486,12 +1490,12 @@ test('live environment child coalesces revisions, closes held reads and immediat
       const originalSnapshot = verified?.facts?.modelOutputs[0]?.snapshot;
       expect(originalSnapshot?.output.content).toBe('latest prefix');
       await click(host, 'revision');
-      await settle();
+      await settle(() => count() === 5 && bodies.size === 0);
       expect(count()).toBe(5);
       expect(displayedChild === verified).toBe(true);
       item.childSession!.title = 'Renamed while replying';
       await click(host, 'revision');
-      await settle();
+      await settle(() => displayedChild?.facts?.session.title === 'Renamed while replying');
       expect(displayedChild?.facts?.session.title).toBe('Renamed while replying');
       expect(displayedChild?.facts?.messages === verified?.facts?.messages).toBe(true);
       expect(displayedChild?.facts?.modelOutputs[0]?.snapshot === originalSnapshot).toBe(true);
@@ -1499,7 +1503,7 @@ test('live environment child coalesces revisions, closes held reads and immediat
       hold = true;
       prefix = 'late prefix';
       await click(host, 'open child');
-      await settle();
+      await settle(() => bodies.size === 1 && displayedChild?.loading === true);
       expect(host.querySelector('[data-child]')!.textContent).toBe('latest prefix');
       expect(host.querySelector('[data-loading]')!.textContent).toBe('true');
       const lastOpen = calls.filter((call) => call.method === 'background.child.open').at(-1)!;
@@ -1520,11 +1524,11 @@ test('live environment child coalesces revisions, closes held reads and immediat
         hold = false;
         release!();
       });
-      await settle();
+      await settle(() => bodies.size === 0 && displayedChild?.loading === false);
       expect(host.querySelector('[data-child]')!.textContent).toBe('latest prefix');
       prefix = 'recovered prefix';
       await click(host, 'availability');
-      await settle();
+      await settle(() => displayedChild?.facts?.messages[0]?.content === 'recovered prefix');
       expect(host.querySelector('[data-child]')!.textContent).toBe('recovered prefix');
       await click(host, 'close child');
       const beforeCachedRetry = calls.filter(
@@ -1532,12 +1536,12 @@ test('live environment child coalesces revisions, closes held reads and immediat
       ).length;
       failNextChildOpen = true;
       await click(host, 'open child');
-      await settle();
+      await settle(() => displayedChild?.error === 'background_child_unavailable');
       expect(host.querySelector('[data-child]')!.textContent).toBe('recovered prefix');
       expect(host.querySelector('[data-error]')!.textContent).toBe('background_child_unavailable');
       prefix = 'cache full calibration recovered';
       await click(host, 'revision');
-      await settle();
+      await settle(() => displayedChild?.facts?.messages[0]?.content === prefix);
       const cachedRetries = calls
         .filter((call) => call.method === 'background.child.open')
         .slice(beforeCachedRetry);

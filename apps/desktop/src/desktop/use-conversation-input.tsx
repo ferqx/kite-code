@@ -2,7 +2,7 @@ import type { Message } from '@kite-ai/client';
 import { fallbackSessionTitle } from '@kite-ai/trajectory';
 import { isMcpSourceReview, questionDraftKey } from '@kite-ai/ui';
 import { displayText, useLanguage } from '@kite-ai/ui/desktop/messages';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   type BrowserDraftDocument,
   composeBrowserDraft,
@@ -13,7 +13,7 @@ import { referenceImageCount } from '../content-references';
 import { inputImageCount } from '../input-images-bridge';
 import { NativeAgentCreationHistory, nativeAgentCreationBatches } from '../native-agent-groups';
 import { hasPendingToolApproval } from '../native-approval-priority';
-import type { NativeConversationResult, NativeResult } from '../native-bridge';
+import type { NativeConversationResult, NativeDirectory, NativeResult } from '../native-bridge';
 import { manualCompressionFailure } from '../native-compression-status';
 import { nativeInputErrorText, nativeTextIntent } from '../native-input';
 import { nativeInputFileIntent } from '../native-input-file-intent';
@@ -41,10 +41,34 @@ import {
 } from './shared';
 import type { useConversationSummary } from './use-conversation-summary';
 import type { useDesktopNavigation } from './use-desktop-navigation';
-import type { useDesktopState } from './use-desktop-state';
+import type { FirstSendOrder, useDesktopState } from './use-desktop-state';
 import type { useDesktopWorkspace } from './use-desktop-workspace';
 import type { useFirstSubmission } from './use-first-submission';
 import type { useSessionSelection } from './use-session-selection';
+
+// A memoized selector must retain only its inputs. Closing over the entire desktop
+// render also keeps the previous render's memoized callbacks alive on each switch.
+function sortFirstSubmission(
+  directory: NativeDirectory | undefined,
+  latestInputCommands: RefObject<ReadonlyMap<string, string>>,
+  order: FirstSendOrder,
+) {
+  // A new turn in the same session must be free to move ahead.
+  const earlierSessions = new Set<string>();
+  for (const session of directory?.sessions ?? []) {
+    const run = session.activity?.run;
+    if (!run) continue;
+    const pendingCommand = order.unpublished.get(session.id);
+    if (
+      order.activeRuns.get(session.id) === run.id ||
+      (pendingCommand &&
+        latestInputCommands.current.get(imageScope(directory!.storeId, session.id)) ===
+          pendingCommand)
+    )
+      earlierSessions.add(session.id);
+  }
+  return { sentAt: order.sentAt, earlierSessions };
+}
 
 export function useConversationInput(
   desktopState: ReturnType<typeof useDesktopState>,
@@ -879,24 +903,8 @@ export function useConversationInput(
     localFirstProgress?.creation && localFirstProgress.creation === firstTitleScope
       ? localFirstProgress.firstSendOrder
       : firstSubmission?.firstSendOrder;
-  const firstSortFor = useCallback(
-    (order: NonNullable<typeof firstSendOrder>) => {
-      // A new turn in the same session must be free to move ahead.
-      const earlierSessions = new Set<string>();
-      for (const session of directory?.sessions ?? []) {
-        const run = session.activity?.run;
-        if (!run) continue;
-        const pendingCommand = order.unpublished.get(session.id);
-        if (
-          order.activeRuns.get(session.id) === run.id ||
-          (pendingCommand &&
-            latestInputCommands.current.get(imageScope(directory!.storeId, session.id)) ===
-              pendingCommand)
-        )
-          earlierSessions.add(session.id);
-      }
-      return { sentAt: order.sentAt, earlierSessions };
-    },
+  const firstSortFor = useMemo(
+    () => sortFirstSubmission.bind(undefined, directory, latestInputCommands),
     [directory, latestInputCommands],
   );
   const localFirstSort = useMemo(

@@ -11,19 +11,18 @@ export function largeOutputBody() {
   return `${block.repeat(blocks)}\n\n${outputTail}`;
 }
 
-/** Large output may render both markers and the body in a single text node. */
+// Chromium omits offscreen content-visibility:auto paragraphs from innerText.
+// Check the mounted answer, including every deferred paragraph, without scrolling.
 export async function assertCompleteOutput(page: Page) {
-  const complete = await page.locator('main').evaluate(
-    (element, { prefix, tail, size }) => {
-      if (!(element instanceof HTMLElement)) return false;
-      const text = element.innerText;
-      const first = text.indexOf(prefix);
-      const last = text.indexOf(tail, first);
-      return (
-        first >= 0 &&
-        last > first &&
-        text.slice(first + prefix.length, last).replaceAll('\n', '') === 'x'.repeat(size)
-      );
+  const complete = await page.locator('main article.message.assistant .typeset-chat').evaluateAll(
+    (replies, { prefix, tail, size }) => {
+      const matches = replies.filter((reply) => reply.textContent?.includes(tail));
+      const reply = matches[0];
+      if (matches.length !== 1 || !(reply instanceof HTMLElement)) return false;
+      const visible = (node: Element) => node.checkVisibility({ visibilityProperty: true });
+      if (!visible(reply) || ![...reply.children].every(visible)) return false;
+      const text = reply.textContent?.replaceAll('\n', '');
+      return text === prefix + 'x'.repeat(size) + tail;
     },
     { prefix: outputPrefix, tail: outputTail, size: blockLength * blocks },
   );
