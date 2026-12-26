@@ -426,7 +426,6 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           create,
           ...scripts.map((step) => step.command),
           ...generic,
-          ...tunnels,
           'node project.cjs',
           'kite run local.py',
           'kite run report.cjs ' + external + ' > ' + outputPath,
@@ -458,7 +457,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
             expect(proposal.command).toContain(outputPath);
             expect(existsSync(outputPath)).toBeFalse();
           }
-          expect(hits).toBe(0);
+          expect(hits).toBe(tunnels.includes(proposal.command) ? 1 : 0);
           reviews.push(proposal.command);
 
           return !script || script.name === 'ordinary';
@@ -495,15 +494,12 @@ for (const backend of ['powershell', 'git-bash'] as const) {
             expect(shellTool?.inputSchema.properties).toMatchObject({
               cmd: { type: 'string', minLength: 1, maxLength: 262144 },
             });
-            if (tunnels.includes(commands[index] ?? '')) {
-              expect(shellTool!.inputSchema.properties).toHaveProperty('network');
-            } else
-              expect(Object.keys(shellTool!.inputSchema.properties!).sort()).toEqual([
-                'background',
-                'cmd',
-                'description',
-                'workdir',
-              ]);
+            expect(Object.keys(shellTool!.inputSchema.properties!).sort()).toEqual([
+              'background',
+              'cmd',
+              'description',
+              'workdir',
+            ]);
             if (pollOrdinary) {
               pollOrdinary = false;
               const reply = [...request.messages].reverse().find((m) => m.role === 'tool');
@@ -548,13 +544,11 @@ for (const backend of ['powershell', 'git-bash'] as const) {
                 id: crypto.randomUUID(),
                 name: 'exec_command',
                 arguments: JSON.stringify(
-                  tunnels.includes(command)
-                    ? { cmd: command, network: 'public' }
-                    : command === local
-                      ? { cmd: command, workdir: subdir }
-                      : command === preview || pollOrdinary
-                        ? { cmd: command, background: true }
-                        : { cmd: command },
+                  command === local
+                    ? { cmd: command, workdir: subdir }
+                    : command === preview || pollOrdinary
+                      ? { cmd: command, background: true }
+                      : { cmd: command },
                 ),
               };
               yield { ...finish, reason: 'tool_calls' };
@@ -634,17 +628,34 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               reasoningEffort: 'high',
             });
             expect(selected.permissions?.shellReviewer).toBeDefined();
-            // These two stored public-network calls require their original
-            // declaration. All other steps exercise the current four fields.
+            if (input.command.id !== 'public-probes') return { ...selected, model: business };
+            // A tool catalogue belongs to an entire Run. Replay explicit
+            // public grants independently from the live four-field contract.
             const read = selected.readStepCapabilities!;
-            let scoped = false;
+            let probeIndex = 0;
+            const probes: ModelAdapter = {
+              async *stream(request) {
+                const tool = request.tools?.find((t) => t.id === 'exec_command');
+                expect(tool?.inputSchema.properties).toHaveProperty('network');
+                const cmd = tunnels[probeIndex++];
+                if (!cmd) {
+                  yield finish;
+                  return;
+                }
+                yield {
+                  type: 'tool_call',
+                  id: crypto.randomUUID(),
+                  name: 'exec_command',
+                  arguments: JSON.stringify({ cmd, network: 'public' }),
+                };
+                yield { ...finish, reason: 'tool_calls' };
+              },
+            };
             return {
               ...selected,
-              model: business,
+              model: probes,
               async readStepCapabilities(step) {
                 const current = await read(step);
-                if (!step.revalidateOnly) scoped = tunnels.includes(commands[index] ?? '');
-                if (!scoped) return current;
                 return {
                   ...current,
                   extensions: current.extensions?.map((extension) =>
@@ -710,6 +721,18 @@ for (const backend of ['powershell', 'git-bash'] as const) {
             completed.every((run) => !run.isActive),
             backend + ' commands issued ' + index + ' approvals ' + reviews.length,
           ).toBeTrue();
+          expect(index, JSON.stringify(completed).slice(-1400)).toBeGreaterThan(commands.length);
+          if (tunnels.length) {
+            await runtime.submitCommand({
+              ...identity,
+              commandId: 'public-probes',
+              request: {
+                kind: 'run.start',
+                content: 'Validate the two scoped proxy probes, public and private.',
+              },
+            });
+            await runtime.waitForCommand('public-probes', { timeoutMs: 30000 });
+          }
           renameSync(parked, data);
           const observations = (await store.listExecutions(sessionId)).filter(
             (e) => e.definitionId === 'shell.command',
@@ -762,9 +785,12 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               (e) => e.definitionId === 'authorization.check' || e.authorization?.check,
             ),
           ).toBeFalse();
-          const dispatched = executions.filter(
+          const allJobs = executions.filter(
             (e) => e.definitionId === 'shell.command' && e.authorization?.dispatched,
           );
+          const probes = allJobs.filter((e) => e.originCommandId === 'public-probes');
+          const dispatched = allJobs.filter((e) => e.originCommandId !== 'public-probes');
+          expect(probes.map((job) => job.status)).toEqual(tunnels.map(() => 'succeeded'));
           const ownedGet = dispatched.at(-1)!;
           expect(ownedGet.status).toBe('succeeded');
           expect(ownedGet.reference).toMatchObject({
@@ -783,9 +809,9 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           ).toBeTrue();
           expect(reviews).toEqual([
             ...scripts.map((s) => s.command),
-            ...tunnels,
             'kite run report.cjs ' + external + ' > ' + outputPath,
             localGet,
+            ...tunnels,
           ]);
           expect(
             (await store.listInteractions({ expectedStoreId, sessionId })).interactions,
@@ -925,7 +951,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           });
           expect(existsSync(join(data, 'another'))).toBeFalse();
           for (const [offset, cmd] of tunnels.entries()) {
-            const task = jobs[reads.length + 2 + generic.length + offset]!;
+            const task = probes[offset]!;
             expect(task.reference).toMatchObject({ executor: 'original_console' });
             expect(task.result).toMatchObject({
               details: { networkGuard: true, cleanupConfirmed: true, mappedBytes: 0 },
@@ -943,7 +969,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
             ).toBe(offset === 0 ? 'CONNECT 200' : 'CONNECT 403');
           }
           expect(jobs.map((execution) => execution.status)).toEqual([
-            ...Array(reads.length + 9 + generic.length + tunnels.length).fill('succeeded'),
+            ...Array(reads.length + 9 + generic.length).fill('succeeded'),
             'cancelled',
           ]);
           expect(
