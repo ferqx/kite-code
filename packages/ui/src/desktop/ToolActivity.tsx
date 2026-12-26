@@ -733,7 +733,11 @@ export function ToolActivity({
             mcpSearch ||
             missingFile
           ? null
-          : (renderChildren(message.id.slice(5), !shell || open, message.id) ?? null);
+          : (renderChildren(
+              message.id.slice(5),
+              !shell || (open && parentDisclosureOpen),
+              message.id,
+            ) ?? null);
     return projectedChildren;
   };
   const reviewing = messages.find(

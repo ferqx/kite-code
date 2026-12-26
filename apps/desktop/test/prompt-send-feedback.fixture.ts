@@ -548,12 +548,14 @@ async function verifySendFeedback(theme: 'light' | 'dark', width: number) {
     await loading.waitFor();
     assert.equal(await alert.count(), 0);
     const pending = page.locator('.session-row[aria-current="page"]');
-    assert.equal(await pending.count(), 0);
-    assert.deepEqual(await sessionTitles(), originalTitles);
-    await page.evaluate(() => window.promptSendFixture.publishFirstPreparation());
     await page.locator('.message.user.sending').waitFor();
-    assert.equal(await pending.count(), 0);
-    assert.deepEqual(await sessionTitles(), originalTitles);
+    const title = Array.from(firstDraft).slice(0, 10).join('');
+    assert.equal(await pending.isDisabled(), true);
+    assert.equal(await pending.getAttribute('aria-label'), title);
+    assert.deepEqual(await sessionTitles(), [...originalTitles, title].sort());
+    await page.evaluate(() => window.promptSendFixture.publishFirstPreparation());
+    assert.equal(await pending.isDisabled(), true);
+    assert.equal(await page.locator('.breadcrumb strong').textContent(), title);
     assert.equal(await input.getAttribute('aria-label'), '新对话草稿');
     await page.evaluate(() => window.promptSendFixture.rejectFirst());
     await alert.waitFor();
@@ -632,6 +634,10 @@ async function verifySendingInput(theme: 'light' | 'dark', width: number, summar
         const original = document.querySelector<HTMLTextAreaElement>('textarea.prompt-editor')!;
         const state = { observing: true, frames: [] as unknown[] };
         Object.assign(window, { inputSendingObservation: state });
+        const model = document.querySelector('[data-model-trigger]');
+        const permission = document.querySelector('[data-permission-trigger]');
+        let firstHeader: Element | null | undefined;
+        let firstRow: Element | null | undefined;
         const frame = () => {
           const input = document.querySelector<HTMLTextAreaElement>('textarea.prompt-editor')!;
           const form = input.closest('form')!,
@@ -639,13 +645,21 @@ async function verifySendingInput(theme: 'light' | 'dark', width: number, summar
             formStyle = getComputedStyle(form);
           const header = document.querySelector<HTMLElement>('.session-header');
           const title = header?.querySelector('.breadcrumb strong');
+          const selected = document.querySelector('.session-row[aria-current="page"]');
+          const action = form.querySelector<HTMLButtonElement>('.composer-action');
+          firstHeader ??= title;
+          firstRow ??= selected;
           const rect = (element: Element | null | undefined) => {
             const bounds = element?.getBoundingClientRect();
             return bounds && [bounds.x, bounds.y, bounds.width, bounds.height];
           };
           state.frames.push({
             same: input === original,
+            sameControls:
+              model === form.querySelector('[data-model-trigger]') &&
+              permission === form.querySelector('[data-permission-trigger]'),
             preparationPage: !!form.closest('.new-conversation-page'),
+            firstComposer: input.getAttribute('aria-label') === '新对话草稿',
             header: !!header,
             thinkingVisible: Array.from(document.querySelectorAll('.conversation-trace-line')).some(
               (node) =>
@@ -674,13 +688,16 @@ async function verifySendingInput(theme: 'light' | 'dark', width: number, summar
               }),
             ),
 
-            selectedTitle: document
-              .querySelector('.session-row[aria-current="page"]')
-              ?.getAttribute('aria-label'),
+            sameTitle: firstHeader === title && firstRow === selected,
+            selectedTitle: selected?.getAttribute('aria-label'),
+            pendingRow: selected?.matches(':disabled'),
+            model: form.querySelector('[data-model-trigger]')?.textContent,
+            permission: form.querySelector('[data-permission-trigger]')?.textContent,
             headerTitle: (title?.querySelector('.sr-only') ?? title)?.textContent,
             value: input.value,
             submittedVisible: !!document.querySelector('.message.user.sending'),
-            sendBusy: form.querySelector('.composer-action')?.getAttribute('aria-busy') === 'true',
+            sendBusy: action?.getAttribute('aria-busy') === 'true',
+            sendDisabled: action?.disabled,
             userMessages: document.querySelectorAll('.message.user').length,
             composerAttachments: form.querySelectorAll('.composer-attachment-name').length,
             attachmentMessages: [...document.querySelectorAll('.message.user')].filter((message) =>
@@ -703,7 +720,8 @@ async function verifySendingInput(theme: 'light' | 'dark', width: number, summar
       });
       const beforePosts = await page.evaluate(() => window.promptSendFixture.posts.length);
       if (firstHeader) await page.evaluate(() => window.promptSendFixture.holdFirstDraft());
-      await input.press('Enter');
+      if (firstHeader && summaryHidden) await page.locator('.composer-action').click();
+      else await input.press('Enter');
       if (firstHeader) {
         await page.waitForFunction(() => window.promptSendFixture.firstDraftHeld());
         await page.evaluate(
@@ -744,8 +762,9 @@ async function verifySendingInput(theme: 'light' | 'dark', width: number, summar
         await page.evaluate(() => window.promptSendFixture.publishFirstPreparation());
         assert.equal(await page.locator('.composer-action').getAttribute('aria-busy'), 'true');
         await page.evaluate(() => window.promptSendFixture.publishFirstInput());
-        await page.locator('.composer-action:not([aria-busy])').waitFor();
-        assert.equal(await page.locator('.message.user.sending').count(), 0);
+        await page.locator('.message.user.sending').waitFor({ state: 'detached' });
+        assert.equal(await page.locator('.composer-action').getAttribute('aria-busy'), 'true');
+        assert.equal(await page.locator('.composer-action').isDisabled(), true);
         assert.equal(await page.locator('.message.user').count(), 1);
         assert.equal(await page.evaluate(() => window.promptSendFixture.phase()), 'sending');
         assert.equal(await promptText(input), next);
@@ -804,7 +823,9 @@ async function verifySendingInput(theme: 'light' | 'dark', width: number, summar
               observing: boolean;
               frames: {
                 same: boolean;
+                sameControls: boolean;
                 preparationPage: boolean;
+                firstComposer: boolean;
                 header: boolean;
                 thinkingVisible: boolean;
                 headerBounds?: number[];
@@ -815,8 +836,13 @@ async function verifySendingInput(theme: 'light' | 'dark', width: number, summar
                 panelBounds?: number[];
                 turnRows: { label: string; bounds: number[]; visible: boolean; entry?: string }[];
 
+                sameTitle: boolean;
+                pendingRow?: boolean;
                 selectedTitle?: string;
                 headerTitle?: string;
+                model?: string;
+                permission?: string;
+                sendDisabled: boolean;
                 value: string;
                 submittedVisible: boolean;
                 sendBusy: boolean;
@@ -901,9 +927,7 @@ async function verifySendingInput(theme: 'light' | 'dark', width: number, summar
           (frame) => frame.preparationPage && frame.userMessages === 1 && !frame.submittedVisible,
         );
         assert.ok(observed >= 0);
-        assert.ok(
-          frames.slice(observed).every((frame) => !frame.sendBusy && frame.userMessages === 1),
-        );
+        assert.ok(frames.slice(observed).every((frame) => frame.userMessages === 1));
       }
       assert.deepEqual(
         [...new Set(frames.map((frame) => frame.preparationPage))],
@@ -916,16 +940,26 @@ async function verifySendingInput(theme: 'light' | 'dark', width: number, summar
       }
       if (first) {
         assert.equal(frames[0]!.header, false);
+        const sent = frames.findIndex((frame) => frame.userMessages === 1);
+        assert.ok(sent > 0);
+        assert.equal(frames[sent]!.pendingRow, true);
+        assert.equal(frames[sent]!.selectedTitle, source);
         assert.ok(
-          frames.some(
-            (frame) => frame.preparationPage && frame.submittedVisible && !frame.selectedTitle,
-          ),
-          'the first send shows progress in preparation without selecting an unpublished row',
+          frames
+            .slice(0, sent)
+            .every((frame) => !frame.header && !frame.selectedTitle && frame.value === source),
         );
-        assert.ok(frames.some((frame) => frame.preparationPage && frame.header));
-        assert.ok(
-          frames.slice(frames.findIndex((frame) => frame.header)).every((frame) => frame.header),
-        );
+        for (const frame of frames.slice(sent)) {
+          assert.ok(frame.header && frame.selectedTitle && frame.sameTitle);
+          assert.equal(frame.headerTitle, frame.selectedTitle);
+          if (frame.firstComposer) assert.ok(frame.sendBusy && frame.sendDisabled);
+          assert.ok(frame.sameControls);
+          assert.ok(frame.model && frame.model !== '选择模型');
+          assert.ok(frame.permission && frame.permission !== '审核方式');
+        }
+        assert.equal(frames.at(-1)!.pendingRow, false);
+        const ready = frames.findIndex((frame, index) => index >= sent && !frame.sendBusy);
+        assert.ok(ready > sent && frames.slice(ready).every((frame) => !frame.sendBusy));
       }
       const firstVisibleFrame = frames.find((frame) => frame.submittedVisible);
       assert.equal(
@@ -956,7 +990,7 @@ async function verifySendingInput(theme: 'light' | 'dark', width: number, summar
       );
       assert.ok(
         frames.every((frame) => frame.focused),
-        'keyboard sending retains input focus through acknowledgement and history',
+        'sending from the focused editor retains focus through acknowledgement and history',
       );
       assert.equal(new Set(frames.map((frame) => frame.border)).size, 1, 'no focus-border flash');
       assert.ok(

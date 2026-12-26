@@ -1156,6 +1156,56 @@ export function registerAttachmentsTests() {
     }
   });
 
+  for (const editing of [
+    'before selection',
+    'during selection',
+    'after handoff',
+    'failed save',
+  ] as const)
+    test(`quit reconciles a delayed first-session draft transfer (${editing})`, async () => {
+      const f = fixture(false, true, 'accept_edits', { withoutSelection: true });
+      const bridge = f.dom.window.kiteNative! as NativeBridge;
+      const request = bridge.request;
+      let release: (() => void) | undefined;
+      bridge.request = async (input) => {
+        if (input.method === 'draft.write' && input.sessionId !== 'new-conversation' && !release) {
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+          if (editing === 'failed save') throw Error('draft_storage_unavailable');
+        }
+        return request(input);
+      };
+      try {
+        await act(async () => f.root.render(<NativeDesktop />));
+        await f.edit('first input');
+        await f.chooseModel();
+        await f.click('发送首条消息');
+        f.holdSelection();
+        if (editing !== 'during selection') await f.edit('draft during first send');
+        const sent = await f.resolve('accepted');
+        await f.until(() => f.selected() === sent.creation.sessionId);
+        if (editing === 'during selection') await f.edit('draft during first send');
+        await f.releaseSelection();
+        await f.until(() => !!release && !!f.input('当前会话私有草稿'));
+        expect(promptValue(f.input('当前会话私有草稿'))).toBe('draft during first send');
+        if (editing === 'after handoff') await f.edit('later private edit', '当前会话私有草稿');
+        await act(async () => release?.());
+        if (editing === 'failed save')
+          expect(f.drafts.get('new-conversation')).toBe('draft during first send');
+        await act(async () => f.flushDrafts());
+        expect(f.drafts.get(sent.creation.sessionId)).toBe(
+          editing === 'after handoff' ? 'later private edit' : 'draft during first send',
+        );
+        expect(f.drafts.get('new-conversation')).toBe('');
+        expect(f.calls.filter((call) => call.method === 'conversation.send')).toHaveLength(1);
+      } finally {
+        release?.();
+        await f.releaseSelection();
+        await f.close();
+      }
+    });
+
   test('clearing a newly typed empty-baseline draft before debounce does not permanently block quit', async () => {
     const f = fixture(true);
     f.drafts.set('a', '');

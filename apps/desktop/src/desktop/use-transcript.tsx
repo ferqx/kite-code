@@ -1719,16 +1719,36 @@ export function useTranscript(
     const rows = firstSendRows.filter(
       ({ creation }) => creation.expectedStoreId === directory.storeId,
     );
-    return workspaceModels.map((workspace) => {
+    // The first projectless send can precede the projectless directory itself.
+    const workspaces = [...workspaceModels];
+    for (const { creation, pendingTitle } of rows) {
+      const id = creation.workspaceId;
+      if (
+        isProjectlessWorkspace(id) &&
+        pendingTitle &&
+        !published.has(creation.sessionId) &&
+        !workspaces.some((workspace) => workspace.id === id)
+      )
+        workspaces.push({ id, label: '', sessions: [], sessionCount: 0, state: 'idle' });
+    }
+    return workspaces.map((workspace) => {
       const sends = rows.filter(({ creation }) => creation.workspaceId === workspace.id);
       if (!sends.length) return workspace;
       const sessions = [...workspace.sessions];
-      // Optimistic sends only decorate a directory-backed row; the preparation
-      // composer owns progress until the Service actually publishes the session.
-      for (const { creation, order, runId } of sends) {
+      for (const { creation, order, pendingTitle, runId } of sends) {
         const id = creation.sessionId;
         const saved = published.get(id);
-        if (!saved) continue;
+        if (!saved) {
+          if (pendingTitle && !sessions.some((row) => row.sessionId === id))
+            sessions.unshift({
+              sessionId: id,
+              displayName: pendingTitle,
+              status: 'idle',
+              pendingFirstSend: true,
+              localFirstSort: firstSortFor(order),
+            });
+          continue;
+        }
         const run = saved.activity?.run;
         if (!run?.isActive || (runId && run.id !== runId)) continue;
         const index = sessions.findIndex((row) => row.sessionId === id);

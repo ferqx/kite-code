@@ -97,6 +97,7 @@ export function useMessagePresentation(
     boundDraftScope,
     firstWorktreeOwnsPreparation,
     firstInputAwaitingApplication,
+    ordinaryFirstHandoff,
     ordinaryFirstUnresolved,
     newDraftOwner,
     newTextScope,
@@ -1003,6 +1004,7 @@ export function useMessagePresentation(
     !newModelReady.choice?.modelId ||
     firstWorktreePending ||
     ordinaryFirstUnresolved ||
+    ordinaryFirstHandoff() ||
     firstInputAwaitingApplication;
   const worktreeRetryCommand =
     preparing &&
@@ -1220,7 +1222,7 @@ export function useMessagePresentation(
       },
       readAgentMessageBody,
       renderOriginal: renderNativeMessage,
-      renderShellOutput: (model, fact) => {
+      renderShellOutput: (model, fact, active) => {
         const executionId = fact?.shellJobExecutionId;
         const message = messagesById.get(model.id);
         if (
@@ -1248,7 +1250,10 @@ export function useMessagePresentation(
               executionId,
               fact.resultRevision,
             ])}
-            paused={!!(model.executionUnconfirmed || executionUnconfirmed || selection.viewLoading)}
+            paused={
+              !active ||
+              !!(model.executionUnconfirmed || executionUnconfirmed || selection.viewLoading)
+            }
             bridge={bridge}
             scope={{
               generation: state.generation,

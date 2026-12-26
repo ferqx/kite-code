@@ -976,7 +976,7 @@ export function useConversationProjection(
                   : tools.length
                     ? browserSummary
                       ? usedBrowserLabel()
-                      : completedToolActions(tools) || uiText('toolExecution')
+                      : completedToolActions(tools, completedSummary) || uiText('toolExecution')
                     : uiText('thought')));
           const boundary = precedingMessage(index);
           const id = computer

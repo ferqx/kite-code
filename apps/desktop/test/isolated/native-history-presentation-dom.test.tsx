@@ -334,7 +334,9 @@ for (const first of ['runs', 'tools'] as const) {
       await act(async () => f.host.querySelector<HTMLButtonElement>(elapsedTrigger)!.click());
       expect(f.host.querySelector('.agent-turn-final')).toBe(reply);
       expect(f.host.querySelector('.context-compacted')?.textContent).toBe('已压缩上下文');
-      expect(f.host.querySelector('.conversation-trace-trigger')?.textContent).toBe('读取了文件');
+      expect(f.host.querySelector('.conversation-trace-trigger')?.textContent).toBe(
+        '已读取 2 个文件',
+      );
       await act(async () =>
         f.host.querySelector<HTMLButtonElement>('.conversation-trace-trigger')!.click(),
       );
@@ -458,7 +460,7 @@ for (const openingWindow of ['completed', 'active'] as const) {
         await act(async () => elapsed?.click());
       }
       const tools = history()?.querySelector<HTMLButtonElement>('.conversation-trace-trigger');
-      expect(tools?.textContent).toBe('读取了文件');
+      expect(tools?.textContent).toBe('已读取 2 个文件');
       await act(async () => tools?.click());
       expect(
         [...history()!.querySelectorAll('.tool-step-target')].map(({ textContent }) => textContent),
@@ -615,7 +617,7 @@ test('a readable cold baseline expands its saved trace and fills in the original
     expect(elapsed.getAttribute('aria-expanded')).toBe('true');
     expect(f.host.querySelector('.agent-turn-content')?.getAttribute('aria-busy')).toBe('true');
     expect(f.host.querySelector('.conversation-trace-trigger')?.textContent ?? '').not.toContain(
-      '读取了文件',
+      '已读取 2 个文件',
     );
 
     await f.release('tools');
@@ -623,7 +625,9 @@ test('a readable cold baseline expands its saved trace and fills in the original
     expect(elapsed.disabled).toBe(false);
     expect(elapsed.getAttribute('aria-expanded')).toBe('true');
     expect(f.host.querySelector('.agent-turn-content')?.hasAttribute('aria-busy')).toBe(false);
-    expect(f.host.querySelector('.conversation-trace-trigger')?.textContent).toBe('读取了文件');
+    expect(f.host.querySelector('.conversation-trace-trigger')?.textContent).toBe(
+      '已读取 2 个文件',
+    );
     expect(f.host.querySelector('.agent-turn-final')).toBe(reply);
   } finally {
     await f.close();
@@ -839,7 +843,9 @@ test('a failed cold historical tool check keeps history readable and publishes e
     expect(f.host.querySelector('.conversation-loading')).toBeNull();
     await f.release('tools');
     await f.until(() => !!f.host.querySelector('.conversation-trace-trigger'));
-    expect(f.host.querySelector('.conversation-trace-trigger')?.textContent).toBe('读取了文件');
+    expect(f.host.querySelector('.conversation-trace-trigger')?.textContent).toBe(
+      '已读取 2 个文件',
+    );
     await act(async () =>
       f.host.querySelector<HTMLButtonElement>('.conversation-trace-trigger')!.click(),
     );
@@ -1446,7 +1452,7 @@ test('closed saved reads wait for the process and retain their verified facts wh
     await act(async () => header.click());
     expect(requests()).toHaveLength(1);
     expect(f.host.querySelector('.conversation-trace-trigger')?.textContent).toContain(
-      '读取了文件',
+      '已读取 2 个文件',
     );
   } finally {
     await f.close();
@@ -1471,7 +1477,7 @@ test('a delayed saved tool cannot reopen a closed process or replace its reply',
     expect(f.host.querySelector('[data-message-id="final"]')).toBe(reply);
     await act(async () => header.click());
     expect(f.host.querySelector('.conversation-trace-trigger')?.textContent).toContain(
-      '读取了文件',
+      '已读取 2 个文件',
     );
     expect(f.requests.filter((r) => r.method === 'toolMessages.list')).toHaveLength(1);
   } finally {

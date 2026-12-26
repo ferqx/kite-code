@@ -1329,7 +1329,7 @@ export function renderSessionPage(
               planActive: planModes.current.has(composerPreviewScope),
               onPermissionChange: cachedComposer?.permission ? () => {} : undefined,
               options: (
-                <>
+                <Fragment key={newModelRevision}>
                   <NativeModelPicker
                     bridge={bridge}
                     generation={state?.generation ?? 0}
@@ -1339,7 +1339,7 @@ export function renderSessionPage(
                     onReady={() => {}}
                     snapshots={modelSnapshots.current}
                   />
-                </>
+                </Fragment>
               ),
             }
           : (worktreeInSession || (frame.preparation && !pendingReading)) && state && directory
@@ -1402,7 +1402,6 @@ export function renderSessionPage(
                 sessionLoading: !preparing,
                 sending: sending && !worktreeStopCommand,
                 sendLoading,
-
                 sendDisabled: preparationSendDisabled || worktreeSendBlocked,
                 inputLabel: worktreeInSession ? copy('draft') : copy('newDraft'),
                 inputPlaceholder: worktreeInSession
@@ -1417,24 +1416,24 @@ export function renderSessionPage(
                 onPermissionChange: setNewPermission,
                 permissionDisabled: pending,
                 options: (
-                  <NativeModelPicker
-                    key={JSON.stringify([directory.storeId, newModelRevision])}
-                    disabled={!preparing || !preparationReadsReady}
-                    snapshots={modelSnapshots.current}
-                    bridge={bridge}
-                    generation={state.generation}
-                    preparing={{ storeId: directory.storeId }}
-                    revision={String(settingsRevision)}
-                    value={newChoice}
-                    onChange={setNewChoice}
-                    onReady={(ready, choice) =>
-                      setNewModelReady((previous) =>
-                        JSON.stringify(previous) === JSON.stringify({ ready, choice })
-                          ? previous
-                          : { ready, choice },
-                      )
-                    }
-                  />
+                  <Fragment key={newModelRevision}>
+                    <NativeModelPicker
+                      disabled={!preparing || !preparationReadsReady}
+                      snapshots={modelSnapshots.current}
+                      bridge={bridge}
+                      generation={state.generation}
+                      preparing={{ storeId: directory.storeId }}
+                      revision={String(settingsRevision)}
+                      value={newChoice}
+                      onChange={setNewChoice}
+                      onReady={(ready, choice, presentation) => {
+                        const next = { ready, choice, display: presentation?.display };
+                        setNewModelReady((previous) =>
+                          JSON.stringify(previous) === JSON.stringify(next) ? previous : next,
+                        );
+                      }}
+                    />
+                  </Fragment>
                 ),
               }
             : !selectionHandoff && canCompose && selection && state
@@ -1650,7 +1649,9 @@ export function renderSessionPage(
                     waitingForAskUser ||
                     (selection.workspaceUnavailable && hasPendingRootInteraction),
                   cancelDisabled: cancelCurrentRunBusinessDisabled || !scopedActiveRun,
-                  cancelUnconfirmed: stopUnconfirmed,
+                  cancelUnconfirmed:
+                    stopUnconfirmed &&
+                    !(firstVisible && pendingReplyId === firstSubmission.commandId && draft.trim()),
                   disabled: pending || inputQueue.busy,
                   readOnly: selected.current !== selection.session.id,
                   readGate: {
@@ -1696,10 +1697,11 @@ export function renderSessionPage(
                       ? displayText('activity', 'compactingContext')
                       : currentSendLabel,
                   options: (
-                    <>
+                    <Fragment key={newModelRevision}>
                       <NativeModelPicker
                         snapshots={modelSnapshots.current}
                         prepared={preparedModels}
+                        handoffDisplay={conversationInput.firstModelDisplay}
                         onError={showOperationMessage}
                         bridge={bridge}
                         generation={state.generation}
@@ -1842,7 +1844,7 @@ export function renderSessionPage(
                           {displayText('activity', 'keepDraft')}
                         </NativeButton>
                       </NativeDiagnostic>
-                    </>
+                    </Fragment>
                   ),
                 }
               : undefined

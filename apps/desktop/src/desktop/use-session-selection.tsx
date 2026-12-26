@@ -71,7 +71,11 @@ export function useSessionSelection(
   >,
   getFirstSubmissionFlow: () => Pick<
     ReturnType<typeof useFirstSubmission>,
-    'persistPreparationDraft' | 'persistNoteDraft' | 'isPendingFirstDraft' | 'saveBrowserDraft'
+    | 'persistPreparationDraft'
+    | 'persistNoteDraft'
+    | 'isPendingFirstDraft'
+    | 'saveBrowserDraft'
+    | 'clearTransferredDraft'
   >,
 ) {
   const {
@@ -1045,23 +1049,14 @@ export function useSessionSelection(
               }),
             );
           if (!owns()) continue;
-          await opportunisticSave(
-            getFirstSubmissionFlow().saveBrowserDraft(
-              sourceKey,
-              'new-conversation',
-              {
-                content: '',
-                browserAnnotations: [],
-                annotationImageOffset: 0,
-                outputFiles: [],
-              },
-              first.creation.workspaceId,
-              owns,
-            ),
-          );
-          if (!owns()) continue;
-          preparationDrafts.current.set(sourceKey, { content: '' });
+          // Queue the clear against the new empty snapshot. Capturing the old
+          // draft would invalidate the clear as soon as this handoff returns.
+          preparationDrafts.current.set(sourceKey, {
+            content: '',
+            transfer: { targetKey, workspaceId: first.creation.workspaceId },
+          });
           setDraft(target?.content ?? '');
+          await opportunisticSave(getFirstSubmissionFlow().clearTransferredDraft(targetKey));
           break;
         }
       } finally {

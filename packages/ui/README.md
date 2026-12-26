@@ -138,7 +138,7 @@ Shell 工具行与当前工具的思维链摘要使用原命令或已核实的�
 
 [Sidebar](src/desktop/Sidebar.tsx) 通过可选的 `renameWorkspace` 动作在更多菜单中提供「编辑名称」，并将项目 ID 和焦点触发器传给宿主。项目行的「新对话」是「更多」右侧的独立图标按钮。名称编辑、保存与展示值由 [Desktop owner](../../apps/desktop/docs/session-controls.md#native-项目会话目录) 负责。
 
-[SessionPage](src/desktop/SessionPage.tsx)接受可选 `sidebarSelected`，让首发行在正文准备期间取得唯一导航高亮，同时显示宿主提供的会话标题。宿主提供 `SessionSummary.pendingFirstSend` 时，侧栏展开所属项目并将临时行放在顶部，导航和管理动作在正式目录接管后才可用。两阶段用同一 Session ID 保留原行。正文的 `selected`、输入节点和操作准入继续由原链路控制。首次目录与回执的过程验证见[Desktop owner](../../apps/desktop/docs/trajectory.md#执行观察与操作准入)。
+[SessionPage](src/desktop/SessionPage.tsx)接受可选 `sidebarSelected`，让首发行在正文准备期间取得唯一导航高亮，同时显示宿主提供的会话标题。宿主提供 `SessionSummary.pendingFirstSend` 时，侧栏展开所属项目并将临时行放在顶部，导航和管理动作在正式目录接管后才可用。两阶段用同一 Session ID 保留原行和顶栏标题节点。临时标题的菜单按钮禁用，正式记录接管后才展示下拉箭头。标题使用固定行高，切换中英文时保持位置。正文的 `selected`、输入节点和操作准入继续由原链路控制。首次目录与回执的过程验证见[Desktop owner](../../apps/desktop/docs/trajectory.md#执行观察与操作准入)。
 
 宿主可以通过 `pendingSessionMutationIds` 标记当前目录内有待确认写入的会话。侧栏按会话行禁用管理菜单，导航仍可用。可见运行中的会话行通过同一个文档动画时间轴同步转圈。[侧栏](src/desktop/Sidebar.tsx)在图标挂载、会话重排和指针移出时同步圆环。[侧栏浏览器回归](../../apps/desktop/test/isolated/sidebar-actions-browser.test.ts)检查列表顺序不变时新图标的首帧、重排后连续六帧及结束悬停后的动画。减少动效设置沿原样式。
 
@@ -408,7 +408,7 @@ Composer 的图片卡片保持固定预览区域，接受宿主交付的小尺�
 
 2026-10-22，Windows x64／Bun1.4.3：Markdown、语法缓存、代码块、提示词编辑与阅读滚动五个测试文件19项／913断言通过；原[浏览器夹具](../../apps/desktop/test/ai-elements-browser-runner.fixture.ts)在Chrome155的深浅主题、1280／390px四组检查通过，保持代码滚动、过程展开和回复状态转换。另用实际 `MessageContent`、`PromptEditor` 与生产编译CSS逐步观察引用嵌套、代码复制回执、表格键盘横向阅读、输入编辑，以及追加开始／中间／结束时的布局；760／342px阅读列的深浅样式均可读。此为隔离组件验证，未运行本轮完整安装版Electron窗口；编译仍有既有嵌套 `@keyframes` 提示。
 
-[PromptEditor](src/desktop/PromptEditor.tsx)保留`Composer`的`draft/onChange`字符串接口。`onInput`同步发布完整源文，父级同值回传不重设选区和撤销；延迟回传不覆盖本地最新输入。选区、撤销和输入法沿原生文本控件；scope切换在绘制前重置原生撤销，即使两边文本相同也不会撤销出其他会话内容。只有跨scope的未结束组合输入会替换旧控件，迟到候选不能进入新草稿。读取暂停时只读并阻止发送和附件动作，普通页面切换保留控件。Enter发送、Shift+Enter换行，中文输入法确认和229按键不发送；文本粘贴保留原文，文件粘贴／拖放沿原附件入口，handle保留focus/caret操作。Composer发送等待时保留PromptEditor可编辑、原节点、透明度和焦点，仅用sending与原提交门禁挡住Enter、按钮及form重复提交；真正的业务禁用、读取失格和scope切换仍沿原规则阻止动作。
+[PromptEditor](src/desktop/PromptEditor.tsx)保留`Composer`的`draft/onChange`字符串接口。输入框已有焦点时，用鼠标点击发送和按回车都会保留编辑焦点。键盘仍可单独聚焦和操作发送按钮。`onInput`同步发布完整源文，父级同值回传不重设选区和撤销；延迟回传不覆盖本地最新输入。选区、撤销和输入法沿原生文本控件；scope切换在绘制前重置原生撤销，即使两边文本相同也不会撤销出其他会话内容。只有跨scope的未结束组合输入会替换旧控件，迟到候选不能进入新草稿。读取暂停时只读并阻止发送和附件动作，普通页面切换保留控件。Enter发送、Shift+Enter换行，中文输入法确认和229按键不发送；文本粘贴保留原文，文件粘贴／拖放沿原附件入口，handle保留focus/caret操作。Composer发送等待时保留PromptEditor可编辑、原节点、透明度和焦点，仅用sending与原提交门禁挡住Enter、按钮及form重复提交；真正的业务禁用、读取失格和scope切换仍沿原规则阻止动作。
 桌面会话页从现有「新对话」入口向 Composer 提供 `/new`，沿侧栏入口的可用条件和焦点回交处理。PromptEditor 复用原候选列表处理筛选与选取，仅为已关联的 `@` 引用绘制高亮层。技能名称旁的来源标签使用紧凑的中性色样式，窄列中标签保持完整，简介按可用宽度省略。Composer 按引用类型与 ID 去重，允许同名条目共存。再次键入已引用的名称时，当前输入位置仍保留候选菜单，选取后高亮新引用。引用边缘的文字沿原生编辑事务保留独立的引用边界。输入法组词期间，高亮层在原生文本框上方保留引用的主题文字色和底色，普通文字、组词下划线和光标由原生文本框绘制。取消组词后清理准备的分隔空格。 [输入回归](../../apps/desktop/test/isolated/conversation-interactions-browser.test.ts)
 
 [Composer](src/desktop/Composer.tsx)按宿主提供的会话作用域和筛选词复用内存快照。缓存按最近使用顺序保留最多 64 份查询结果。仅同一来源版本可立即复用。来源版本变化后立即撤下旧候选，在原菜单位置等待当前结果。部分成功只显示当次返回的候选且不缓存，读取失败不还原旧项。关闭菜单后重新打开同一查询，可接回当前在途读取。迟到结果只影响原作用域和版本。
@@ -720,7 +720,7 @@ ToolActivity／ToolRow 用 TraceLine、Title、Icon、Description 和受控 Coll
 
 原工具组件允许宿主给 `Message.target` 传展示文本，不从文本取得文件或执行权限。Native 的已知工具行沿准确执行结果与当前视图适配；未来定义／版本不借旧同名分类解释，原文仍可展开。Shell 操作继续复用原工具图标，实际身份、目标、状态与限定证据归 [Desktop owner](../../apps/desktop/docs/conversation.md#原工具过程与结果阅读)。
 
-`ToolActivity.renderChildren` 同时提供工具调用 ID、展开状态和原消息 ID。Shell 的延迟输出沿原详情区挂载，关闭时宿主可撤销在途读取，输出核验由 Native 负责。
+`ToolActivity.renderChildren` 同时提供工具调用 ID、展开状态和原消息 ID。Shell 的延迟输出沿原详情区挂载。工具或上层分组收起时即向宿主传递关闭状态，宿主可暂停读取并在收起动画期间保留原输出布局。输出核验由 Native 负责。
 
 SessionPage／Conversation 的 `renderMessageContent` 和 `renderToolActivity` 让宿主复用原消息外层、轮次折叠、最终回复复制和分组阅读状态，工具 slot 接完整分组与原展开控制；原 `renderMessage` 及未传新 slot 的缺省行为保持。已结束的子 Agent 汇总按最终回复身份显示操作栏，正文读取进度不影响操作栏挂载。`copyText=null` 表示当前为可读预览，最终回复的复制按钮此时写入空字符串；`TurnActivity.cancelling/unavailable` 只表达宿主确认的停止中／上次确认状态。ToolActivity 的 `unverified` 不推断缺少的执行状态，“状态待核对”仅在显式测试诊断中显示，已提供的真实执行状态仍优先；独立的 `Message.executionUnconfirmed` 使未结算的活动工具停止执行／审批／等待提示，保留原 status、settled 和已保存输出，普通界面不追加“执行状态待核实”。已结算成功、失败、取消及未知结果不被覆盖；混合聚合与空 Shell 输出由[工具回归](test/isolated/desktop-tool-aggregation.test.tsx)核对。这些标记仅控制展示，不建立执行结果。`openFileForMessage` 保每项独立回调，`ask.cancelled` 表达取消信息回答，与工具／Run 终态分开。准确公共 Run、原问答结果和完整正文资格归 [Desktop owner](../../apps/desktop/docs/conversation.md#原轮次阅读聚合与问答回执)，纯 UI 不建立来源或业务 authority。
 
@@ -869,7 +869,7 @@ P3 的 `InteractionCard` 直接消费生成的 Interaction：真实来源 Sessio
 
 Native 主会话启用 [ConversationTrace](src/desktop/ConversationTrace.tsx)，共享 Trace 的折叠根、标题和内容。宿主提供准确的轮次、流式正文、公开思考来源和工具事实。单个工具可在原工具行显示活动标题或完成短语，沿原控件读取目标和结果。只有排除项的已结束段从「工具执行」展开原步骤。单条思考有可读正文时可直接展开。单条与多步组内的思考行共用「思考中」和「已思考」，只有当前已确认的活动思考显示流光。多步思维链的标题控制步骤列表，各项详情独立保存开合状态。已打开的单步思考在新步骤加入后沿原 key 保留正文和阅读位置。[思考轮次回归](test/desktop-reasoning-turns.test.tsx)核对打开多步列表时首条思考保持收起，并核对手动打开单条思考后工具加入时的正文节点。工具标题复用 `ToolActivity` 的图标映射，思考行使用思考图标，含工具的摘要使用首个工具的图标。展开后的 `TraceLine` 共用行内缩进、图标宽度和图文间距。多步列表与各项展开详情分别绘制左侧竖线，详情竖线位于原折叠内容内，随原展开与收起过渡裁切。首次展开前不构造步骤内容。整条思维链与思考正文随会话滚动，单项工具沿各自输出组件处理溢出。[Native 工具回归](../../apps/desktop/test/isolated/native-live-tool-aggregation-dom.test.tsx)覆盖并行顺序、元数据延迟和回执接管。
 
-[ToolActivity](src/desktop/ToolActivity.tsx) 按原步骤首现顺序去重并直接拼接允许的完成短语。主会话的[行为规则](../../docs/handbook/clients/desktop/README.md)定义收录范围。工具身份和回执决定分类，工具名以外的标题、目标、命令与输出不参与识别。Shell 只汇总具备原 Job 结算证据的前台／后台执行，已核实非零退出仍可写「运行了命令」，展开的原 Shell 行状态写「已执行 · 非零退出」及退出码，不改写原启动回执。MCP 仅原远端工具调用进入摘要。单项直接展开仍保留原具体工具、问题、命令和结果阅读。含工具且无可汇总动作的段使用「工具执行」，结束后的纯思考段以「已思考」提供阅读入口。[聚合回归](test/isolated/desktop-tool-aggregation.test.tsx)覆盖顺序、去重、类型排除、图像结果、Shell 受理与真实退出及原结果保留。
+[会话投影](src/desktop/conversation/use-conversation-projection.tsx)确认当前段已结束后，[工具摘要](src/desktop/tool-activity-labels.tsx)才在原组标题按首次出现顺序汇总已核实的动作。主会话的[行为规则](../../docs/handbook/clients/desktop/README.md)定义收录范围。工具身份和回执决定分类。文件读取、修改和创建各自按完整目标路径去重，写入已有文件与编辑合并计数，路径不完整时保留该类的普通动作短语。Shell 只计具备原 Job 结算证据的前台／后台执行，按 Job 身份去重，缺少 Job 身份时使用原步骤身份。命令文本和输出不参与分类或计数。已核实的非零退出计入执行次数，展开的原 Shell 行状态写「已执行 · 非零退出」及退出码，不改写原启动回执。MCP 仅原远端工具调用进入摘要。单项直接展开仍保留原具体工具、问题、命令和结果阅读。含工具且无可汇总动作的段使用「工具执行」，结束后的纯思考段以「已思考」提供阅读入口。[聚合回归](test/isolated/desktop-tool-aggregation.test.tsx)覆盖顺序、去重、类型排除、图像结果、Shell 受理与真实退出及原结果保留。
 
 [Conversation](src/desktop/Conversation.tsx)按本段的宿主事实依次选择待回答／人工审批、最近开始且仍在执行的工具、当前「思考中」、交接期末条工具或结束摘要。两个可操作等待可以共存。已提交待确认、未派发、自动审核及已失去观察资格分别呈现。原等待／工具在可读边界出现后继续保有自己的状态。创建子 Agent、计划审阅及实际子 Agent 来信／结果沿原位置独立呈现，其他子 Agent 工具留在思维链内。思考行原位更新活动状态，模型／工具交接标记本身不生成步骤。原消息和阅读身份随回执接管。[思考轮次回归](test/desktop-reasoning-turns.test.tsx)覆盖等待优先级、消息归属、精确思考、跨段活动及详情收展。
 
@@ -1058,7 +1058,7 @@ Desktop `MessageContent` 的 `WebLinkContext` 由Native宿主注入，仅在当�
 
 `Conversation` 的当前活跃思维链显示最近仍在执行的工具。两次工具之间保留最后一条具体工具消息，思维链结束后显示本段已执行的动作汇总。`ConversationTrace` 中每条 reasoning 始终使用独立的思考 disclosure，不再将首条正文直接平铺到总过程下。首条从单步开始即保留嵌套标题、缩进与稳定展示键，工具加入不改布局；单步思考沿用旧的父级展开记录，已有的逐步开合选择优先。恢复展开也作用于思考正文，避免重播开启动画。只消费宿主提供的 `reasoningSource`，不按正文语义改分类。[思考轮次回归](test/desktop-reasoning-turns.test.tsx)覆盖流式、多个思考／工具、同身份重连、完成统计、冷读、独立折叠与 ARIA 关联；DOM 保持和状态断言不代表实际动画全过程验收。
 
-Trace 沿原提交身份显示首条输入的「正在创建会话…」和创建确认后的「正在准备回复…」。每轮确认 Run 后，从等待首个模型输出到正文和工具执行都使用同一个「进行中」计时。状态不可用或执行未确认时沿用原观察门禁。排队、等待、恢复和停止由各自状态决定。[思考轮次回归](test/desktop-reasoning-turns.test.tsx)核阶段与观察边界，[Native 首条发送回归](../../apps/desktop/test/isolated/native-new-conversation-dom.test.tsx)核原提交、持久输入、模型派发、正文与结束间的状态接管。
+Trace 按宿主的状态显示轮次提示。普通 Desktop 首发从消息派发起沿原提交身份显示「正在准备回复…」。每轮确认 Run 后，从等待首个模型输出到正文和工具执行都使用同一个「进行中」计时。状态不可用或执行未确认时沿用原观察门禁。排队、等待、恢复和停止由各自状态决定。[思考轮次回归](test/desktop-reasoning-turns.test.tsx)核阶段与观察边界，[Native 首条发送回归](../../apps/desktop/test/isolated/native-new-conversation-dom.test.tsx)核原提交、持久输入、模型派发、正文与结束间的状态接管。
 
 退役工具的旧 ID 和旧模型显示别名不再进入工具行的专属图标、参数预览或完成动作统计；历史结果仍可用通用工具行展开，原内容和状态不变。现役 `read_file`、`write_file`、`edit_file`、`view_images`、Shell 与 Skills 的展示保持。[共享回归](test/isolated/desktop-tool-aggregation.test.tsx)核通用回退与现役分类；Native 的准确原调用和文件资格由 [Desktop owner](../../apps/desktop/README.md)负责。
 

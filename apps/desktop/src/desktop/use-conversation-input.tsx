@@ -106,6 +106,8 @@ export function useConversationInput(
     utilityView,
     firstWorktreeCreation,
     firstSendProgress,
+    firstSendRows,
+    ordinaryFirstHandoff,
     newWorkspace,
     messages,
     firstClearedDraft,
@@ -142,6 +144,8 @@ export function useConversationInput(
     activeInputRun,
     executionUnconfirmed,
     sessionUnavailable,
+    sessionLoading,
+    activeExecutionRun,
     composerPermission,
     waitingForAskUser,
     waitingForPlanReview,
@@ -760,13 +764,28 @@ export function useConversationInput(
   const retainedComposer =
     selection && composerSnapshots.current.get(imageScope(selection.storeId, selection.session.id));
   const hasPermissionDisplay = retainedComposer?.sourceId === composerSource.current!.id;
+  // Only carry the labels of this exact submission through its initial read.
+  // Selection facts and read gates still own every action.
+  const firstComposer =
+    !utilityView &&
+    !sessionUnavailable &&
+    firstSubmission?.presentation?.sourceId === composerSource.current!.id &&
+    firstOpenPage.current === pageIntent.current &&
+    selection?.storeId === firstSubmission.creation.expectedStoreId &&
+    selection.session.id === firstSubmission.creation.sessionId &&
+    selection.session.workspaceId === firstSubmission.creation.workspaceId &&
+    selected.current === selection.session.id
+      ? firstSubmission
+      : undefined;
   const displayedPermission =
     (!sessionUnavailable
       ? (permissionRequest.pendingMode ?? pendingPermissionChoice?.mode)
       : undefined) ??
     composerPermission ??
-    (!sessionUnavailable && selection?.viewLoading && hasPermissionDisplay
-      ? retainedComposer?.permission
+    (!sessionUnavailable && selection?.viewLoading
+      ? hasPermissionDisplay
+        ? retainedComposer?.permission
+        : firstComposer?.permissionMode
       : undefined);
   const cancelCurrentRunBusinessDisabled =
     pending ||
@@ -889,7 +908,16 @@ export function useConversationInput(
     pendingFirstCreation && pendingFirstCreation.expectedStoreId === directory?.storeId
       ? pendingFirstCreation
       : undefined;
-  const firstSidebarSelection = firstDirectorySession?.id;
+  const pendingFirstRow =
+    firstVisible &&
+    !utilityView &&
+    ordinaryFirstHandoff() &&
+    pendingFirstTitleScope?.sessionId === firstSubmission.creation.sessionId
+      ? firstSendRows.find(
+          (row) => row.order === firstSubmission.firstSendOrder && row.pendingTitle,
+        )
+      : undefined;
+  const firstSidebarSelection = firstDirectorySession?.id ?? pendingFirstRow?.creation.sessionId;
   const firstTitleScope =
     pendingFirstTitleScope ??
     (firstVisible && !firstSubmission.worktree ? firstSubmission.creation : undefined);
@@ -1426,9 +1454,7 @@ export function useConversationInput(
       setObservedInputDelivery(displayedInputCommand);
   }, [displayedInputCommand, observedInputDelivery]);
   const firstInputConfirmed = firstPublished || firstSaved || !!firstRun;
-  // Keep the write and draft ownership until the IPC result. The spinner follows the
-  // same observed input as the transcript and queue, even when that result is still pending.
-  const sendLoading =
+  const inputSending =
     sending &&
     !displayedInputDelivery &&
     !firstSendProgress?.created &&
@@ -1554,6 +1580,24 @@ export function useConversationInput(
     (!firstRun || firstRun.isActive)
       ? firstSubmission.commandId
       : undefined;
+  // The selected view can still be empty between acceptance and the first Run.
+  // In that gap a second draft has no follow-up target and would start a new turn.
+  const awaitingFirstRun =
+    !!pendingFirstReply &&
+    firstResult?.phase === 'accepted' &&
+    firstResult.input?.intent.commandId === pendingFirstReply &&
+    !sessionUnavailable &&
+    !selection?.runs.length &&
+    !runMessages.runs.length;
+  const sendLoading =
+    inputSending ||
+    awaitingFirstRun ||
+    (!sessionUnavailable &&
+      !directory?.unavailable &&
+      ((frame.preparation && ordinaryFirstHandoff()) ||
+        (!!pendingFirstReply &&
+          (!activeExecutionRun || executionUnconfirmed) &&
+          (sessionLoading || !!selection?.viewLoading))));
   const ordinaryReplyId =
     replyPreparation?.scope === inputScopeKey && replyPreparation?.generation === state?.generation
       ? replyPreparation?.commandId
@@ -1815,6 +1859,7 @@ export function useConversationInput(
     firstWorktreeVisible,
     canCompose,
     pendingReplyId,
+    awaitingFirstRun,
     approvalReadEpoch,
     approvalReadIntent,
     worktreeExitTarget,
@@ -1828,6 +1873,7 @@ export function useConversationInput(
     localWorktreeExit,
     hasPendingRootBusinessInteraction,
     displayedPermission,
+    firstModelDisplay: firstComposer?.presentation?.model,
     hasPermissionDisplay,
     currentSendLabel,
   };

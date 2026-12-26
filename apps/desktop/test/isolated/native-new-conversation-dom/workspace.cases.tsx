@@ -737,10 +737,12 @@ export function registerWorkspaceTests() {
       await f.chooseModel();
       const initialCount = f.host.querySelectorAll('.session-row').length;
       await f.click('发送首条消息');
-      expect(f.host.querySelectorAll('.session-row')).toHaveLength(initialCount);
+      expect(f.host.querySelectorAll('.session-row')).toHaveLength(initialCount + 1);
+      const temporary = f.host.querySelector('.session-row[aria-current="page"]:disabled');
       const send = await f.publishFirstCreation(true, false, 'Published conversation');
       await f.until(() => !!published());
       const row = published();
+      expect(row === temporary).toBe(true);
       expect(row?.disabled).toBe(false);
       expect(f.host.querySelectorAll('.session-row')).toHaveLength(initialCount + 1);
       await f.resolve('failed', true, 'native_asset_unavailable');
@@ -756,7 +758,7 @@ export function registerWorkspaceTests() {
     }
   });
 
-  test('an observed terminal first-input rejection never creates an unpublished sidebar row', async () => {
+  test('an observed terminal first-input rejection removes the temporary sidebar row', async () => {
     const f = fixture(false, true, 'accept_edits', { provisionalFirst: true });
     try {
       await act(async () => f.root.render(<NativeDesktop />));
@@ -764,11 +766,13 @@ export function registerWorkspaceTests() {
       const text = 'first input rejected after acceptance';
       await f.edit(text);
       await f.chooseModel();
-      await f.click('发送首条消息');
       const sidebarRows = f.host.querySelectorAll('.session-row').length;
-      expect(f.host.querySelector('.session-row[aria-current="page"]')).toBeNull();
+      await f.click('发送首条消息');
+      const row = f.host.querySelector('.session-row[aria-current="page"]:disabled');
+      expect(row).not.toBeNull();
       const send = await f.resolve('accepted', true, undefined, false);
-      expect(f.host.querySelectorAll('.session-row')).toHaveLength(sidebarRows);
+      expect(f.host.querySelectorAll('.session-row')).toHaveLength(sidebarRows + 1);
+      expect(f.host.querySelector('.session-row[aria-current="page"]') === row).toBe(true);
       await f.observeFirstRejection(send);
       await f.until(() => !!f.host.querySelector('.native-toast-card'));
       expect(f.host.querySelectorAll('.session-row')).toHaveLength(sidebarRows);
@@ -836,7 +840,7 @@ export function registerWorkspaceTests() {
       await f.click('发送首条消息');
       await f.resolve('accepted', true, undefined, false);
       await f.until(() => !!gate);
-      expect(rows()).toHaveLength(0);
+      expect(rows()).toHaveLength(1);
       await act(async () => gate?.());
       await f.until(() => !!f.host.querySelector('.native-toast-card'));
       expect(contacted).toBeGreaterThan(0);
@@ -881,9 +885,10 @@ export function registerWorkspaceTests() {
       await f.edit('retryable provisional input');
       await f.chooseModel();
       await f.click('发送首条消息');
-      expect(f.host.querySelector('.session-row[aria-current="page"]')).toBeNull();
+      const pending = f.host.querySelector('.session-row[aria-current="page"]:disabled');
+      expect(pending).not.toBeNull();
       const original = await f.publishFirstCreation(true);
-      expect(f.host.querySelector('.session-row[aria-current="page"]')).toBeNull();
+      expect(f.host.querySelector('.session-row[aria-current="page"]') === pending).toBe(true);
       expect(f.input('新对话草稿')).toBeDefined();
       expect(f.host.querySelectorAll('.message.user')).toHaveLength(1);
       await f.resolve('failed', true, 'caller_capacity_exceeded', false, 'main-retry-token');
@@ -1003,7 +1008,7 @@ export function registerWorkspaceTests() {
       await f.click('定时任务');
       await f.click('新对话');
       expect(f.input('新对话草稿')).toBeDefined();
-      expect(f.host.querySelectorAll('.session-row[aria-current="page"]')).toHaveLength(0);
+      expect(f.host.querySelectorAll('.session-row[aria-current="page"]:disabled')).toHaveLength(1);
       expect(
         f.calls.some(
           (call) => call.method === 'select' && call.sessionId === first.creation.sessionId,

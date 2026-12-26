@@ -2,6 +2,10 @@ import type { PluralForms } from '../../resources';
 
 // The base translation is used for "other". Each override identifies its count argument.
 export default {
+  'activity.filesReadCount': { count: 'count', one: 'Read {count} file' },
+  'activity.filesModifiedCount': { count: 'count', one: 'Modified {count} file' },
+  'activity.filesCreatedCount': { count: 'count', one: 'Created {count} file' },
+  'activity.commandsRunCount': { count: 'count', one: 'Ran {count} command' },
   'content.toolRequestCount': { count: 'count', one: '{count} tool request in this message' },
   'content.retryCount': { count: 'count', one: 'Reconnects: {retries} · {count} saved request' },
   'activity.queuedCount': { count: 'count', one: '{count} message queued' },

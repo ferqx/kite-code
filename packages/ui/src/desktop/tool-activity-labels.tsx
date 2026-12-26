@@ -887,10 +887,13 @@ function activityAction(message: Message, trace = false): string {
   }
 }
 
-function actionList(actions: Set<string>): string {
+function actionList(
+  actions: Iterable<string>,
+  pair: 'actionPair' | 'completedActionPair' = 'actionPair',
+): string {
   let result = '';
   for (const action of actions) {
-    result = result ? displayText('activity', 'actionPair', [result, action]) : action;
+    result = result ? displayText('activity', pair, [result, action]) : action;
   }
   return result;
 }
@@ -948,8 +951,19 @@ export function toolTextFailed(message: Message): boolean {
   return traceStatus(message) === 'error' || message.shell?.jobStatus === 'failed';
 }
 
+type CountedAction =
+  | 'filesReadCount'
+  | 'filesModifiedCount'
+  | 'filesCreatedCount'
+  | 'commandsRunCount';
+type CompletedAction = { label: string; countKey?: CountedAction };
+
+function phrase(key: TranslationKey<'activity'>, countKey?: CountedAction): CompletedAction {
+  return { label: displayText('activity', key), countKey };
+}
+
 /** Only verified operations on the summary allowlist contribute a phrase. */
-export function completedToolSummary(message: Message): string | undefined {
+function completedAction(message: Message): CompletedAction | undefined {
   if (
     (message.dispatchCommitted === false && !message.fileEditBatchAppliedMember) ||
     !canDisplayToolOutcome(message) ||
@@ -969,76 +983,107 @@ export function completedToolSummary(message: Message): string | undefined {
         Number.isSafeInteger(shell.exitCode) &&
         shell.exitCode !== 0)
     )
-      return displayText('activity', 'toolActivityLabelsRanCommand');
+      return phrase('toolActivityLabelsRanCommand', 'commandsRunCount');
     return;
   }
   if (!confirmedToolSuccess(message)) return;
   if (message.toolSummaryCategory === 'mcp' || message.toolName === 'mcp_tool')
-    return displayText('activity', 'calledMcpTool');
-  if (message.toolName === 'search_skills') return displayText('activity', 'searchedSkillsTitle');
+    return phrase('calledMcpTool');
+  if (message.toolName === 'search_skills') return phrase('searchedSkillsTitle');
   if (message.toolSummaryCategory === 'skill' || message.toolName === 'load_skill')
-    return displayText('activity', 'loadedSkill');
+    return phrase('loadedSkill');
   switch (message.toolName) {
     case 'read_file':
       return message.fileMissing
-        ? displayText('activity', 'inspectedFile')
-        : displayText('activity', 'toolActivityLabelsReadFile');
+        ? phrase('inspectedFile')
+        : phrase('toolActivityLabelsReadFile', 'filesReadCount');
     case 'write_file':
       return message.fileCreated
-        ? displayText('activity', 'createdFile')
-        : displayText('activity', 'wroteFile');
+        ? phrase('createdFile', 'filesCreatedCount')
+        : phrase('wroteFile', 'filesModifiedCount');
     case 'edit_file':
-      return displayText('activity', 'editedFile');
+      return phrase('editedFile', 'filesModifiedCount');
     case 'view_images':
     case 'reinspect_images':
-      if ((message.toolImageCount ?? 0) > 0) return displayText('activity', 'viewedImage');
-      return message.imageSourcesListed ? displayText('activity', 'viewedImageSource') : undefined;
+      if ((message.toolImageCount ?? 0) > 0) return phrase('viewedImage');
+      return message.imageSourcesListed ? phrase('viewedImageSource') : undefined;
     case 'web_fetch': {
       const batch = webFetchBatchDisplay(message);
-      if (batch && batch.succeeded < batch.pages.length) return batch.label;
-      return displayText('activity', 'toolActivityLabelsReadWebPage');
+      if (batch && batch.succeeded < batch.pages.length) return { label: batch.label };
+      return phrase('toolActivityLabelsReadWebPage');
     }
     case 'web_search':
-      return displayText('activity', 'searchedTheWeb');
+      return phrase('searchedTheWeb');
     case 'ask_user':
-      return displayText('activity', 'askedUser');
+      return phrase('askedUser');
     default:
       return undefined;
   }
 }
 
+export function completedToolSummary(message: Message): string | undefined {
+  return completedAction(message)?.label;
+}
+
 // Scope to one conversation and language. Facts are immutable, including corrections.
 // Never cache a renderer, disclosure state or a capability with the display string.
 export function traceActionSummaries() {
-  const labels = new WeakMap<Message, string | undefined>();
-  const groups = new WeakMap<Message, { members: readonly Message[]; label: string }>();
-  return (tools: readonly Message[]) => {
+  const actions = new WeakMap<Message, CompletedAction | undefined>();
+  const groups = new WeakMap<
+    Message,
+    { members: readonly Message[]; ended: boolean; label: string }
+  >();
+  return (tools: readonly Message[], ended = true) => {
     const first = tools[0];
     if (!first) return '';
     const prior = groups.get(first);
     if (
-      prior &&
+      prior?.ended === ended &&
       prior.members.length === tools.length &&
       tools.every((item, i) => item === prior.members[i])
     )
       return prior.label;
-    const label = completedToolActions(tools, labels);
-    groups.set(first, { members: tools, label });
+    const label = completedToolActions(tools, ended, actions);
+    groups.set(first, { members: tools, ended, label });
     return label;
   };
 }
 
 export function completedToolActions(
   messages: readonly Message[],
-  labels?: WeakMap<Message, string | undefined>,
+  ended = true,
+  cache?: WeakMap<Message, CompletedAction | undefined>,
 ): string {
-  const actions = new Set<string>();
+  const actions = new Map<string, CountedAction | undefined>();
+  const counts = new Map<CountedAction, Set<string> | null>();
   for (const message of messages) {
-    const action = labels?.has(message) ? labels.get(message) : completedToolSummary(message);
-    labels?.set(message, action);
-    if (action) actions.add(action);
+    if (ended && !message.settled) continue;
+    const action = cache?.has(message) ? cache.get(message) : completedAction(message);
+    cache?.set(message, action);
+    if (!action) continue;
+    const { label, countKey } = action;
+    actions.set(label, countKey);
+    if (!ended || !countKey) continue;
+    const identities = counts.get(countKey);
+    if (identities === null) continue;
+    const command = countKey === 'commandsRunCount';
+    const id = command
+      ? (message.shell?.jobExecutionId ?? message.presentationKey ?? message.id)
+      : toolTarget(message);
+    // Missing or clipped paths make even a partial file total misleading.
+    if (!id?.trim() || (!command && id.endsWith('…'))) {
+      counts.set(countKey, null);
+      continue;
+    }
+    counts.set(countKey, (identities ?? new Set<string>()).add(id));
   }
-  return actionList(actions);
+
+  const labels = new Set<string>();
+  for (const [label, key] of actions) {
+    const count = key && counts.get(key)?.size;
+    labels.add(key && count ? displayText('activity', key, { count }) : label);
+  }
+  return actionList(labels, ended ? 'completedActionPair' : 'actionPair');
 }
 
 /** New adapters emit checking; saved UI snapshots may still carry reviewing. */

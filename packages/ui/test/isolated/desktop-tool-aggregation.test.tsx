@@ -65,11 +65,11 @@ test('tool summaries separate localized actions and keep distinct completed titl
       target: 'webapp-testing',
     };
     for (const [locale, expected] of [
-      ['zh-CN', '读取了文件加载了技能'],
-      ['zh-TW', '讀取了檔案載入了技能'],
-      ['ja-JP', 'ファイルを読みました、スキルを読み込みました'],
-      ['ko-KR', '파일 읽음 · 스킬 불러옴'],
-      ['en-US', 'Read file · Loaded skill'],
+      ['zh-CN', '已读取 1 个文件 · 加载了技能'],
+      ['zh-TW', '已讀取 1 個檔案 · 載入了技能'],
+      ['ja-JP', 'ファイルを1件読み込みました、スキルを読み込みました'],
+      ['ko-KR', '파일 1개 읽음 · 스킬 불러옴'],
+      ['en-US', 'Read 1 file · Loaded skill'],
     ] as const) {
       window.localStorage.setItem('kite.ui.language', locale);
       window.dispatchEvent(new window.Event('kite:languagechange'));
@@ -81,7 +81,10 @@ test('tool summaries separate localized actions and keep distinct completed titl
       toolName: 'shell_execute',
       shell: { operation: 'execute', jobStatus: 'succeeded' },
     };
-    expect(completedToolActions([read, shell])).toBe('Read file · Ran command');
+    expect(completedToolActions([read, shell])).toBe('Read 1 file · Ran 1 command');
+    expect(
+      completedToolActions([read, tool('more', 'completed'), shell, { ...shell, id: 'another' }]),
+    ).toBe('Read 2 files · Ran 2 commands');
     expect(toolTraceTitle({ ...skill, status: 'running' })).toBe('Load skill webapp-testing');
   });
 });
@@ -706,8 +709,8 @@ test('completed Trace categories deduplicate in first-action order without borro
       skill,
       { ...skill, id: 'skill-2' },
     ]),
-  ).toBe('调用了 MCP 工具读取了文件加载了技能');
-  expect(completedToolActions([skill, mcp, skill])).toBe('加载了技能调用了 MCP 工具');
+  ).toBe('调用了 MCP 工具 · 已读取 1 个文件 · 加载了技能');
+  expect(completedToolActions([skill, mcp, skill])).toBe('加载了技能 · 调用了 MCP 工具');
   for (const category of [mcp, skill]) {
     for (const status of [
       'failed',
@@ -769,7 +772,7 @@ test('completed Trace categories deduplicate in first-action order without borro
         shell: { operation: 'execute', jobStatus: 'failed', exitCode: 7 },
       },
     ]),
-  ).toBe('运行了命令');
+  ).toBe('已运行 1 条命令');
 });
 
 test('retired tools retain original titles, targets, states and results through generic presentation', () => {
@@ -961,7 +964,7 @@ test('completed action summaries include only allowlisted actions without rewrit
   expect(completedToolSummary(read)).toBe('读取了文件');
   expect(completedToolSummary({ ...read, fileMissing: true })).toBe('检查了文件');
   expect(completedToolActions([read, { ...read, toolName: 'edit_file' }, read])).toBe(
-    '读取了文件编辑了文件',
+    '已读取 1 个文件 · 已修改 1 个文件',
   );
   expect(completedToolSummary({ ...read, toolName: 'write_file', fileCreated: true })).toBe(
     '创建了文件',
@@ -991,7 +994,7 @@ test('completed action summaries include only allowlisted actions without rewrit
       target: undefined,
       shell: { operation, jobStatus: 'succeeded', command: 'printf 已完成' },
     };
-    expect(completedToolActions([shell])).toBe(expected);
+    expect(completedToolActions([shell])).toBe(expected ? '已运行 1 条命令' : '');
     expect(completedToolSummary(shell)).toBe(expected || undefined);
   }
   const failed: Message = {
@@ -1037,10 +1040,10 @@ test('simple Trace summaries group by first occurrence, not command or remote co
   ];
   const original = structuredClone(messages);
   expect(completedToolActions(messages)).toBe(
-    '读取了文件查看了图片运行了命令调用了 MCP 工具加载了技能',
+    '已读取 1 个文件 · 查看了图片 · 已运行 1 条命令 · 调用了 MCP 工具 · 加载了技能',
   );
   expect(completedToolActions([...messages].reverse())).toBe(
-    '加载了技能调用了 MCP 工具运行了命令查看了图片读取了文件',
+    '加载了技能 · 调用了 MCP 工具 · 已运行 1 条命令 · 查看了图片 · 已读取 1 个文件',
   );
   expect(messages).toEqual(original);
   for (const message of messages) {
@@ -1201,13 +1204,51 @@ test('unverified, dispatched, unknown and automatic tool failures keep independe
   }
 });
 
+test('finished traces count distinct paths per action and distinct executions of the same command', () => {
+  const read = tool('a', 'completed');
+  const edit = { ...read, id: 'edit', toolName: 'edit_file' };
+  const write = { ...edit, id: 'write', toolName: 'write_file' };
+  const command = (id: string, jobExecutionId: string): Message => ({
+    ...tool(id, 'completed'),
+    toolName: 'shell_execute',
+    shell: { operation: 'execute', command: 'bun test', jobStatus: 'succeeded', jobExecutionId },
+  });
+  const messages = [
+    read,
+    edit,
+    command('first', 'job-1'),
+    { ...read, id: 'read-again' },
+    tool('b', 'completed'),
+    tool('c', 'completed'),
+    write,
+    command('receipt', 'job-1'),
+    command('rerun', 'job-2'),
+    { ...tool('unfinished', 'completed'), settled: false },
+    { ...tool('unknown', 'completed'), executionUnconfirmed: true },
+    tool('failed', 'failed'),
+  ];
+  expect(completedToolActions(messages)).toBe(
+    '已读取 3 个文件 · 已修改 1 个文件 · 已运行 2 条命令',
+  );
+  const created = { ...write, id: 'new', target: 'new.ts', fileCreated: true as const };
+  expect(completedToolActions([created, edit, write, created])).toBe(
+    '已创建 1 个文件 · 已修改 1 个文件',
+  );
+  for (const target of [undefined, 'long-path…']) {
+    expect(completedToolActions([read, { ...read, id: 'incomplete', target }, edit])).toBe(
+      '读取了文件 · 已修改 1 个文件',
+    );
+  }
+});
+
 test('a correction under the same tool id invalidates the group label', async () => {
   await withConversation(async () => {
     const summarize = traceActionSummaries();
     const a = { ...tool('a', 'completed'), toolName: 'read_file' };
     const b = { ...tool('b', 'completed'), toolName: 'write_file' };
     const first = summarize([a, b]);
-    expect(first).toBeTruthy();
+    expect(first).toBe('已读取 1 个文件 · 已修改 1 个文件');
+    expect(summarize([a, b], false)).toBe('读取了文件写入了文件');
     expect(summarize([a, b])).toBe(first);
     expect(summarize([a, { ...b, executionUnconfirmed: true }])).toBe(completedToolActions([a]));
     expect(summarize([a, { ...b, status: 'failed' }])).not.toBe(first);

@@ -588,7 +588,9 @@ export function SessionTitleMenu({
   projectless?: boolean;
 }) {
   const busy =
-    actions.sessionMutationBusy || actions.pendingSessionMutationIds?.has(session.sessionId);
+    session.pendingFirstSend ||
+    actions.sessionMutationBusy ||
+    actions.pendingSessionMutationIds?.has(session.sessionId);
   const { row, hasMenu, open, changeOpen, entries, menuLabel, openingDialog } = useSessionActions({
     session,
     selected: true,
@@ -608,12 +610,14 @@ export function SessionTitleMenu({
         <button
           type="button"
           className="session-title-menu"
-          aria-label={menuLabel}
+          aria-label={session.pendingFirstSend ? undefined : menuLabel}
           disabled={busy}
           ref={row}
         >
           {children}
-          <HugeiconsIcon icon={ArrowDown01Icon} size={14} aria-hidden="true" />
+          {!session.pendingFirstSend && (
+            <HugeiconsIcon icon={ArrowDown01Icon} size={14} aria-hidden="true" />
+          )}
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent

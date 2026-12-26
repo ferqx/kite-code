@@ -88,6 +88,8 @@ export function useFirstSubmission(
     boundWorktreeDraft,
     loadedPlanModes,
     newModelReady,
+    composerSource,
+    ordinaryFirstHandoff,
     preparationAttachmentsBlocked,
     worktreeSendBlocked,
     firstWorktreePending,
@@ -154,6 +156,16 @@ export function useFirstSubmission(
     changeDraft,
   } = navigationActions;
 
+  function retireFirstRow(original: NonNullable<typeof firstSubmission>) {
+    if (original.worktree) return;
+    setFirstSendRows((rows) => {
+      const remaining = rows.filter(
+        (row) => row.commandId !== original.commandId || row.order !== original.firstSendOrder,
+      );
+      return remaining.length === rows.length ? rows : remaining;
+    });
+  }
+
   async function acceptFirstResult(
     value: NativeConversationResult,
     original: NonNullable<typeof firstSubmission>,
@@ -183,7 +195,10 @@ export function useFirstSubmission(
         command.id === original.commandId &&
         command.originStoreId === original.creation.expectedStoreId &&
         command.sessionId === original.creation.sessionId;
-      if (!applied && value.phase !== 'failed') return;
+      if (!applied && value.phase !== 'failed') {
+        if (value.phase === 'unknown') retireFirstRow(original);
+        return;
+      }
       if (
         !applied &&
         parked.page === pageIntent.current &&
@@ -203,11 +218,7 @@ export function useFirstSubmission(
         parkedFirstSubmissions.current.delete(original.commandId);
       }
       refreshParkedFirstSubmissions((revision) => revision + 1);
-      setFirstSendRows((rows) =>
-        rows.filter(
-          (row) => row.commandId !== original.commandId || row.order !== original.firstSendOrder,
-        ),
-      );
+      retireFirstRow(original);
       const saved =
         original.preparationScope && noteDraftStates.current.get(original.preparationScope);
       if (saved && !applied && saved.consumedCommand === original.commandId)
@@ -231,12 +242,7 @@ export function useFirstSubmission(
       void readDirectory().catch(() => {});
       return;
     }
-    if (!original.worktree && value.phase === 'failed')
-      setFirstSendRows((rows) =>
-        rows.filter(
-          (row) => row.commandId !== original.commandId || row.order !== original.firstSendOrder,
-        ),
-      );
+    if (value.phase === 'failed' || value.phase === 'unknown') retireFirstRow(original);
     const previous = firstRef.current;
     if (
       previous?.commandId !== original.commandId ||
@@ -522,11 +528,17 @@ export function useFirstSubmission(
         if (!sessions) return [row];
         if (expectedStoreId !== directory?.storeId) return [];
         const session = sessions.get(sessionId);
-        const run = session?.activity?.run;
-        if (session?.deletedAt || (row.runId && row.runId !== run?.id)) return [];
-        if (!run) return session?.activity?.updatedAt != null ? [] : [row];
-        if (!run.isActive) return [];
-        return [row.runId ? row : { ...row, runId: run.id }];
+        if (!session) return row.pendingTitle ? [row] : [];
+        const run = session.activity?.run;
+        if (session.deletedAt || (row.runId && row.runId !== run?.id)) return [];
+        if (run ? !run.isActive : session.activity?.updatedAt != null) return [];
+        // After publication keep only the ordering hint. A later directory
+        // eviction or deletion must not bring back the temporary row.
+        return [
+          row.pendingTitle || run?.id !== row.runId
+            ? { ...row, pendingTitle: undefined, runId: run?.id }
+            : row,
+        ];
       });
       return keep.length !== previous.length || keep.some((row, i) => row !== previous[i])
         ? keep
@@ -558,6 +570,7 @@ export function useFirstSubmission(
       (!continueFromWorktreeFailure && worktreeSendBlocked) ||
       firstWorktreePending ||
       ordinaryFirstUnresolved ||
+      ordinaryFirstHandoff() ||
       firstInputAwaitingApplication
     )
       return;
@@ -660,6 +673,9 @@ export function useFirstSubmission(
       images: images.map(({ name }) => ({ name })),
       files,
       choice: newModelReady.choice ?? newChoice,
+      presentation: newWorktree
+        ? undefined
+        : { sourceId: composerSource.current!.id, model: newModelReady.display },
       plan: { scope: newImageScope, token: plan },
       permissionMode: preparedPermission,
       worktree: newWorktree
@@ -788,7 +804,7 @@ export function useFirstSubmission(
           const row = {
             creation: original.creation,
             commandId: original.commandId,
-            title: fallbackSessionTitle(original.text),
+            pendingTitle: fallbackSessionTitle(original.text),
             order: original.firstSendOrder,
           };
           setFirstSendRows((previous) => [...previous, row]);
@@ -821,20 +837,9 @@ export function useFirstSubmission(
         });
         if (!value || !('kind' in value) || value.kind !== 'conversation' || !('stage' in value))
           throw Error('conversation_response_unknown');
-        if (value.phase === 'unknown')
-          setFirstSendRows((previous) =>
-            previous.filter(
-              (row) =>
-                row.commandId !== original.commandId || row.order !== original.firstSendOrder,
-            ),
-          );
         await acceptFirstResult(value, original, current, page, true);
       } catch (cause) {
-        setFirstSendRows((previous) =>
-          previous.filter(
-            (row) => row.commandId !== original.commandId || row.order !== original.firstSendOrder,
-          ),
-        );
+        retireFirstRow(original);
         // No command exists when the local durable draft barrier failed. Do not query or label it unknown.
         if (!dispatched) {
           // An explicit send that never left the local draft barrier still needs
@@ -1132,6 +1137,20 @@ export function useFirstSubmission(
     });
     return pendingSave;
   }
+  // This write is serialized behind the target save. If it failed or the
+  // user edited again, only a later successful save may retire the copy.
+  async function clearTransferredDraft(targetKey: string) {
+    const empty = preparationDrafts.current.get(preparationTextScope);
+    if (empty?.transfer?.targetKey !== targetKey) return;
+    await saveBrowserDraft(
+      preparationTextScope,
+      'new-conversation',
+      { content: '', browserAnnotations: [], annotationImageOffset: 0, outputFiles: [] },
+      empty.transfer.workspaceId,
+      () => !dirtyDrafts.current.has(targetKey),
+    );
+    if (!dirtyDrafts.current.has(targetKey)) empty.transfer = undefined;
+  }
   const persistNoteDraft = useRef<(notify?: boolean) => Promise<void>>(() => Promise.resolve());
   persistNoteDraft.current = (notify = true) => {
     if (!selection || !bridge || selection.session.parentSessionId) return noteSaveQueue.current;
@@ -1166,7 +1185,10 @@ export function useFirstSubmission(
         () => !isPendingFirstDraft(key),
         notify,
       ).then(
-        () => clearDraftPersistenceError(key),
+        () => {
+          clearDraftPersistenceError(key);
+          return clearTransferredDraft(key);
+        },
         (error) => {
           const code = (error as { code?: string })?.code ?? (error as Error)?.message;
           if (code !== 'native_selection_changed')
@@ -1583,6 +1605,7 @@ export function useFirstSubmission(
   return {
     persistPreparationDraft,
     persistNoteDraft,
+    clearTransferredDraft,
     isPendingFirstDraft,
     saveBrowserDraft,
     acceptFirstResult,

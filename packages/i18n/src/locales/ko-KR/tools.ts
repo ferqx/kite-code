@@ -359,6 +359,7 @@ export default {
   'searched': '검색함',
   'browserActionCompleted': '브라우저 작업 완료',
   'actionPair': '{0} · {1}',
+  'completedActionPair': '{0} · {1}',
   'skillLoadedTitle': '스킬 불러옴',
   'fileReadTitle': '파일 읽음',
   'fileWrittenTitle': '파일 작성함',

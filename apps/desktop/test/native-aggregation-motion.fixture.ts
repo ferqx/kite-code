@@ -182,8 +182,21 @@ export async function verifyMotion(sample: {
       const summary = trace?.querySelector(':scope > button');
       const marker = summary?.querySelector('[data-slot="trace-icon"]:first-child');
       const title = summary?.querySelector('[data-slot="trace-title"]');
+      const shell = trace?.querySelector('.shell-output');
+      const output = shell?.querySelector('pre');
+      const range = document.createRange();
+      if (output) range.selectNodeContents(output);
       return {
         phase: window.liveAggregationPhase,
+        title: title?.textContent,
+        heading: summary && identity(summary),
+        shell: output &&
+          shell && {
+            node: identity(output),
+            cardX: shell.getBoundingClientRect().x,
+            textX: range.getClientRects()[0]?.x,
+            text: output.textContent,
+          },
         top: viewport?.scrollTop,
         height: panel?.getBoundingClientRect().height,
         progress: summary?.getAttribute('aria-description') === '进行中',
@@ -244,7 +257,7 @@ export async function verifyMotion(sample: {
   });
   await clickToolRow(shell);
   await stage('motion-shell-expanded');
-  await page.getByText('Native execute-live 原输出', { exact: false }).waitFor();
+  await page.locator('.shell-original-record pre').filter({ hasText: 'check 10:' }).waitFor();
   await page.evaluate(() => {
     window.liveAggregationPhase = 'motion-shell-collapsed';
   });
@@ -275,6 +288,16 @@ export async function verifyMotion(sample: {
   assert.equal(await sparkles.count(), 0);
   assert.equal(await runningLabel.count(), 0);
   await checkShimmer(traceTitle);
+  await page.setViewportSize({ width, height: 960 });
+  await shell.click();
+  await page.locator('.shell-original-record pre').filter({ hasText: 'check 10:' }).waitFor();
+  await stage('finished-shell-expanded');
+  await page.evaluate(() => {
+    window.liveAggregationPhase = 'finished-shell-collapsed';
+  });
+  await shell.click();
+  await stage('finished-shell-collapsed');
+  assert.equal(await page.locator('.shell-output').count(), 0);
   const measured = await probe.evaluate((state) => {
     state.running = false;
     return state.frames;
@@ -293,11 +316,19 @@ export async function verifyMotion(sample: {
   const toolsSettled = measured.filter((frame) => frame.phase === 'motion-tools-settled').at(-1)!;
   const finished = measured.filter((frame) => frame.phase === 'motion-finished').at(-1)!;
   assert.equal(toolsSettled.progress, true);
+  assert.equal(toolsSettled.title, '已编辑 src/entry.ts');
   assert.equal(finished.progress, false);
+  assert.equal(finished.title, '已运行 1 条命令 · 已修改 2 个文件 · 已读取 1 个文件');
+  for (const frame of measured.filter((frame) => frame.progress)) {
+    assert.equal(frame.heading, before.heading);
+    assert.doesNotMatch(frame.title ?? '', /\d+ (?:个文件|条命令)/);
+  }
   assert.ok(before.rows[0]?.shape);
   for (const frame of measured.filter(
     (frame) => frame.phase === 'motion-finished' && !frame.progress,
   )) {
+    assert.equal(frame.heading, before.heading);
+    assert.equal(frame.title, finished.title);
     assert.equal(frame.markerShape, before.rows[0]?.shape);
   }
   for (const frame of [before, toolsSettled, finished]) {
@@ -342,6 +373,15 @@ export async function verifyMotion(sample: {
     'the read icon changed glyph when the tool failure took over',
   );
   assert.equal(await page.locator('.native-toast-card').count(), 0);
+  for (const phase of ['motion-shell', 'finished-shell']) {
+    const expanded = measured.filter((frame) => frame.phase === `${phase}-expanded`).at(-1)!.shell;
+    const closing = measured.filter(
+      (frame) =>
+        frame.phase === `${phase}-collapsed` && frame.shell && frame.rows[1]?.open === 'false',
+    );
+    assert.ok(expanded?.textX && closing.length > 2);
+    for (const frame of closing) assert.deepEqual(frame.shell, expanded);
+  }
   for (const [phase, direction] of [
     ['motion-shell-expanded', 1],
     ['motion-shell-collapsed', -1],
@@ -356,6 +396,7 @@ export async function verifyMotion(sample: {
     );
   }
 
+  await page.setViewportSize({ width, height: 560 });
   await page.reload();
   await page.getByRole('button', { name: 'Session A', exact: true }).click();
   await dismissSummary();
@@ -368,7 +409,7 @@ export async function verifyMotion(sample: {
   const standalone = page.locator('.conversation-trace .shell-activity > button').first();
   await standalone.getByText('已运行', { exact: true }).waitFor();
   await standalone.click();
-  const output = page.locator('.shell-output').filter({ hasText: 'Native execute-live 原输出' });
+  const output = page.locator('.shell-output').filter({ hasText: 'check 10:' });
   await output.waitFor({ state: 'visible' });
   const continuity = await page.evaluateHandle(
     (toolBody) => {

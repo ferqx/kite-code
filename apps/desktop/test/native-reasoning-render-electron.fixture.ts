@@ -177,6 +177,7 @@ try {
         mutations: number;
         frames: number;
         phase: string;
+        expectedToolTitle?: string;
         samples: Sample[];
         closedFrames: Closed[];
         protectedFrames: number;
@@ -444,7 +445,8 @@ try {
       if (
         ['tools-complete', 'tools-complete-open'].includes(probe.phase) &&
         (segments.length !== 2 ||
-          segments[1]?.text !== '已读取文件 read-only.txt' ||
+          !segments[1] ||
+          segments[1].text !== probe.expectedToolTitle ||
           segments[1].running)
       )
         probe.violations.push(`${kind}:${probe.phase}:unfinished_trace_lost_latest_tool`);
@@ -452,7 +454,8 @@ try {
         probe.phase === 'body' &&
         visible.includes('PUBLIC_LIVE_PREFIX') &&
         (segments.length !== 2 ||
-          segments[1]?.text !== '检查了文件读取了文件' ||
+          !segments[1] ||
+          segments[1].text !== probe.expectedToolTitle ||
           segments[1].running)
       )
         probe.violations.push(`${kind}:${probe.phase}:finished_trace_missing_tool_summary`);
@@ -528,14 +531,18 @@ try {
   };
   await page.addInitScript(installProbe);
   await page.evaluate(installProbe);
-  const setPhase = async (value: string) => {
+  const setPhase = async (value: string, expectedToolTitle?: string) => {
     phase = value;
     console.log('native_reasoning_phase', value);
-    await page.evaluate((value) => {
-      (
-        globalThis as unknown as { reasoningRenderProbe: { phase: string } }
-      ).reasoningRenderProbe.phase = value;
-    }, value);
+    await page.evaluate(
+      (next) => {
+        Object.assign(
+          (globalThis as unknown as { reasoningRenderProbe: object }).reasoningRenderProbe,
+          next,
+        );
+      },
+      { phase: value, expectedToolTitle },
+    );
   };
   const openWithMotion = async (button: Locator) => {
     await button.evaluate((element) => {
@@ -894,23 +901,26 @@ try {
     '.conversation-trace-trigger:not(.conversation-trace-steps *)',
   );
   const toolHeading = traceHeadings.nth(1);
-  const latestReadTitle = '已读取文件 read-only.txt';
-  await until(
+  // The two parallel reads can settle in either order. Check their actual
+  // positions below before using that order for the completed summary.
+  const [, latestReadTitle] = await until(
     () => traceHeadings.allTextContents(),
-    (labels) => labels.length === 2 && labels[1] === latestReadTitle,
+    (labels) =>
+      labels.length === 2 &&
+      (labels[1] === '已读取文件 read-only.txt' || labels[1] === '文件不存在 missing-read.txt'),
     'the unfinished Trace shows the latest settled read while the next Model is held',
   );
   const originalToolHeading = await toolHeading.elementHandle();
   assert.equal(await toolHeading.getAttribute('aria-expanded'), 'false');
   assert.equal(await toolHeading.locator('[data-status="running"]').count(), 0);
   assert.deepEqual(await traceHeadings.allTextContents(), ['已思考', latestReadTitle]);
-  await setPhase('tools-complete');
+  await setPhase('tools-complete', latestReadTitle);
   const toolTiming = await readTimer();
   await until(readTimer, (value) => value !== toolTiming, 'Run keeps ticking over the latest read');
   assert.deepEqual(await counts(), { calls: 2, active: true, toolObserved: true });
   await checkBeforeReply('completed-tools', 1);
   assert.deepEqual((await probe()).closedFrames, [], 'closed tools have not painted their details');
-  await setPhase('tools-complete-open');
+  await setPhase('tools-complete-open', latestReadTitle);
   await toolHeading.click();
   const activeToolSteps = page.locator('.conversation-trace-steps > .tool-activity');
   await until(
@@ -919,6 +929,17 @@ try {
     'read results open in live Run',
   );
   assert.equal(await toolHeading.textContent(), latestReadTitle);
+  const [firstRead, lastRead] = await activeToolSteps.allTextContents();
+  const missingFirst = firstRead!.includes('missing-read.txt');
+  assert.ok(firstRead!.includes(missingFirst ? 'missing-read.txt' : 'read-only.txt'));
+  assert.ok(lastRead!.includes(missingFirst ? 'read-only.txt' : 'missing-read.txt'));
+  assert.equal(
+    latestReadTitle,
+    missingFirst ? '已读取文件 read-only.txt' : '文件不存在 missing-read.txt',
+  );
+  const readSummary = missingFirst
+    ? '检查了文件 · 已读取 1 个文件'
+    : '已读取 1 个文件 · 检查了文件';
   const liveTrace = page.locator('.conversation-trace').nth(1);
   const missingTool = activeToolSteps.filter({ hasText: 'missing-read.txt' });
   const missingDisclosure = missingTool.locator('button.tool-activity-summary');
@@ -1065,7 +1086,7 @@ try {
   const secondMessage = (await messages())
     .filter((message) => message.role === 'assistant')
     .at(-1)!;
-  await setPhase('body');
+  await setPhase('body', readSummary);
   await step('body');
   await until(
     content,
@@ -1074,7 +1095,7 @@ try {
   );
   assert.deepEqual(
     await traceHeadings.allTextContents(),
-    ['已思考', '检查了文件读取了文件'],
+    ['已思考', readSummary],
     'actual prose ends the Trace and summary distinguishes missing files from reads',
   );
   assert.equal(
@@ -1103,7 +1124,7 @@ try {
   );
   await step('later-reasoning');
   await page.waitForTimeout(400);
-  assert.equal(await toolHeading.textContent(), '检查了文件读取了文件');
+  assert.equal(await toolHeading.textContent(), readSummary);
   assert.equal(
     await toolHeading.getAttribute('aria-expanded'),
     'false',
@@ -1166,7 +1187,7 @@ try {
   const finishedTiming = await elapsed.innerText();
   assert.equal(await page.locator('.conversation .conversation-trace').count(), 0);
   await elapsed.click();
-  const readTrace = page.locator('.conversation-trace').filter({ hasText: '读取了文件' });
+  const readTrace = page.locator('.conversation-trace').filter({ hasText: readSummary });
   const trigger = readTrace.locator(':scope > .conversation-trace-trigger');
   await openWithMotion(trigger);
   await until(
@@ -1227,7 +1248,7 @@ try {
     (value) => value.includes('PRIVATE_REASONING_SENTINEL_SECOND_MODEL'),
     'the reasoning from the third Model is readable in its own step',
   );
-  assert.equal(await trigger.textContent(), '检查了文件读取了文件');
+  assert.equal(await trigger.textContent(), readSummary);
   await readThought.click();
   await until(
     () => readTrace.innerText(),

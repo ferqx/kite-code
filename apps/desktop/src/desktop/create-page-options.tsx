@@ -34,6 +34,7 @@ export function createPageOptions(
 
   const sendContentBlocked =
     !selection ||
+    conversationInput.awaitingFirstRun ||
     pendingInputModels.some((input) => input.delivery === 'unknown') ||
     browserNotes.blocked(imageScope(selection.storeId, selection.session.id)) ||
     browserNotes

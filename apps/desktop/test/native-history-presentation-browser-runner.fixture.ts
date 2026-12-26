@@ -802,13 +802,16 @@ try {
     const select = (id: string) =>
       page.getByRole('button', { name: `Session ${id}`, exact: true }).click();
     const ready = () =>
-      page.waitForFunction(
-        (turns) =>
-          document.querySelectorAll('.agent-turn').length === turns &&
-          document.querySelectorAll('.message.assistant[data-final-reply="true"]').length ===
-            turns - 1,
-        variant.turns,
-      );
+      page.waitForFunction((turns) => {
+        const mounted = document.querySelectorAll('.agent-turn').length;
+        const complete = document.querySelectorAll('.message.assistant[data-final-reply="true"]');
+        return (
+          (turns === 40
+            ? document.querySelectorAll('.conversation-marker-list button').length === turns &&
+              mounted > 1
+            : mounted === turns) && complete.length === mounted - 1
+        );
+      }, variant.turns);
     await page.getByRole('button', { name: 'Session A', exact: true }).waitFor();
     let cachedOriginal: number[] | undefined;
     if (variant.mode === 'switch') {
@@ -835,6 +838,18 @@ try {
     }
     await ready();
     await page.waitForTimeout(180);
+    // Check the virtualized first paint separately from all the loaded messages.
+    const mountedTurns = await page.locator('.agent-turn').count();
+    if (variant.turns === 40) {
+      await page.evaluate(() => {
+        window.historyPresentationPhase = 'select-all';
+      });
+      await page.locator('.conversation-viewport').press('Control+a');
+      await page.waitForFunction((turns) => {
+        const frame = window.historyPresentationFrames.at(-1);
+        return frame?.phase === 'select-all' && frame.turns.length === turns;
+      }, variant.turns);
+    }
     const finalTurns = await page.locator('.agent-turn').count();
     const finalReplies = await page.locator('.message.assistant[data-final-reply="true"]').count();
     let cachedReturned: number[] | undefined;
@@ -881,43 +896,65 @@ try {
     assert.ok(first >= 0, `${label}: target never became visible`);
     const presented = targetFrames.slice(first);
     const initial = presented[0]!;
-    assert.equal(
-      initial.turns.filter(
-        (turn) =>
-          turn.summaryTag === 'BUTTON' &&
-          turn.expanded === 'false' &&
-          !turn.staticSummary &&
-          turn.processToggles === 1,
-      ).length,
-      variant.turns - 1,
-      `${label}: completed processes were not initially folded`,
-    );
-    assert.equal(
-      initial.turns.filter(
-        (turn) =>
-          turn.summaryTag === 'BUTTON' &&
-          turn.expanded === 'true' &&
-          !turn.staticSummary &&
-          turn.processToggles === 1,
-      ).length,
-      1,
-      `${label}: active process did not initialize expanded with a disclosure`,
-    );
-    assert.equal(
-      initial.messages.filter((message) => message.text.includes(marker)).length,
-      variant.turns,
-      `${label}: incomplete human history`,
-    );
-    assert.ok(
-      initial.messages.some((message) => message.text === '读取了文件'),
-      `${label}: file reads were not aggregated`,
-    );
-    for (let index = 0; index < variant.turns; index++)
-      assert.ok(
-        initial.messages.some((message) =>
-          message.text.startsWith(`REPLY-${target.toLowerCase()}-${index}\n`),
+    const checkTrace = (frame: Frame, count: number) => {
+      assert.equal(frame.turns.length, count);
+      assert.equal(
+        frame.turns.filter(
+          (turn) =>
+            turn.summaryTag === 'BUTTON' &&
+            turn.expanded === 'false' &&
+            !turn.staticSummary &&
+            turn.processToggles === 1,
+        ).length,
+        count - 1,
+        `${label}: completed processes were not initially folded`,
+      );
+      assert.equal(
+        frame.turns.filter(
+          (turn) =>
+            turn.summaryTag === 'BUTTON' &&
+            turn.expanded === 'true' &&
+            !turn.staticSummary &&
+            turn.processToggles === 1,
+        ).length,
+        1,
+        `${label}: active process did not initialize expanded with a disclosure`,
+      );
+      // The virtual window can begin at a process row just below its user row.
+      const first = variant.turns - count;
+      const startsAtProcess =
+        first > 0 &&
+        frame.messages[0]?.text.startsWith(`PROCESS-${target.toLowerCase()}-${first}：`);
+      const firstUser = startsAtProcess ? first + 1 : first;
+      assert.deepEqual(
+        frame.messages
+          .filter((message) => message.text.includes(marker))
+          .map((message) => message.text.split('：')[0]),
+        Array.from(
+          { length: variant.turns - firstUser },
+          (_, i) => `${marker} 第 ${firstUser + i + 1} 轮`,
         ),
-        `${label}: missing reply ${index}`,
+        `${label}: incomplete human history`,
+      );
+      assert.ok(
+        frame.messages.some((message) => message.text === '已读取 2 个文件'),
+        `${label}: file reads were not aggregated`,
+      );
+      for (let index = first; index < variant.turns; index++)
+        assert.ok(
+          frame.messages.some((message) =>
+            message.text.startsWith(`REPLY-${target.toLowerCase()}-${index}\n`),
+          ),
+          `${label}: missing reply ${index}`,
+        );
+    };
+    checkTrace(initial, mountedTurns);
+    if (variant.turns === 40)
+      checkTrace(
+        data.frames.find(
+          (frame) => frame.phase === 'select-all' && frame.turns.length === variant.turns,
+        )!,
+        variant.turns,
       );
 
     assert.ok(presented.length >= 5, `${label}: insufficient visible frame coverage`);

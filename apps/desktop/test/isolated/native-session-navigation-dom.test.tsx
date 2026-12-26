@@ -952,7 +952,7 @@ test('a completed child uses the shared collapsed process, concise exploration a
     expect(f.host.textContent).toContain('Child process explanation');
     const exploration = child.querySelector<HTMLButtonElement>('.conversation-trace-trigger')!;
     expect(exploration).not.toBeNull();
-    expect(exploration.textContent).toBe('读取了文件');
+    expect(exploration.textContent).toBe('已读取 2 个文件');
     expect(exploration.textContent).not.toContain('已搜索内容');
     expect(exploration.textContent).not.toContain('已完成 2 项');
     expect(child.textContent).not.toContain('files.read · 5');

@@ -837,6 +837,20 @@ function fixture(mode: Mode, testDiagnostics = false) {
     bindShellJob() {
       shellSession = true;
     },
+    notifyShellOutput: (cursor: string) =>
+      act(async () => {
+        for (const listener of listeners)
+          listener({
+            kind: 'shellOutput.changed',
+            generation: 1,
+            storeId: 'store',
+            sessionId: selected,
+            viewSelection,
+            historyEpoch: 0,
+            executionId: 'job',
+            cursor,
+          });
+      }),
     pageCommand() {
       pagedCommand = true;
     },
@@ -1569,7 +1583,7 @@ test('a permanently unverified mixed tool preserves its verified sibling file ac
     await f.flush();
     await f.openTurn();
     const aggregate = f.host.querySelector<HTMLButtonElement>('.conversation-trace-trigger')!;
-    expect(aggregate.textContent).toBe('写入了文件');
+    expect(aggregate.textContent).toBe('已修改 1 个文件');
     await act(async () => aggregate.click());
     await f.flushTargets();
     expect(f.host.querySelector('.conversation-trace-trigger') === aggregate).toBe(true);
@@ -1710,7 +1724,7 @@ test('Native grouped edits on the same path retain one file row per verified rec
     await f.flush();
     await f.openTurn();
     const trace = f.host.querySelector<HTMLButtonElement>('.conversation-trace > button')!;
-    expect(trace.textContent).toBe('编辑了文件');
+    expect(trace.textContent).toBe('已修改 1 个文件');
     await act(async () => trace.click());
     const files = [
       ...f.host.querySelectorAll<HTMLButtonElement>(
@@ -1832,6 +1846,46 @@ test('a returning Shell keeps its complete command throughout paged revalidation
     ).toHaveLength(2);
     await f.flush();
     expect(command() === originalCommand).toBe(true);
+  } finally {
+    await f.close();
+  }
+});
+
+test('a closing Shell pauses reads and keeps the original output through a reversed collapse', async () => {
+  const f = fixture('shell-saved-preview');
+  try {
+    f.bindShellJob();
+    await f.render();
+    await f.flush();
+    await f.toggle();
+    const output = () => f.host.querySelector('.shell-output-viewport pre');
+    const reads = () => f.requests.filter((r) => r.method === 'jobOutput.open').length;
+    await f.until(() => output()?.textContent === 'Saved Job output');
+    const original = output()!;
+    const panel = original.closest<HTMLElement>('.tool-activity-content')!;
+    const exit = Promise.withResolvers<void>();
+    panel.getAnimations = () => [
+      {
+        animationName: 'collapsible-motion-collapse',
+        finished: exit.promise,
+      } as unknown as Animation,
+    ];
+    const opened = reads();
+    await f.toggle();
+    await f.notifyShellOutput('1');
+    expect(reads()).toBe(opened);
+    expect(output() === original).toBe(true);
+    expect(original.textContent).toBe('Saved Job output');
+    await f.toggle();
+    await act(async () => exit.resolve());
+    await f.until(() => reads() > opened);
+    expect(output() === original).toBe(true);
+    const resumed = reads();
+    await f.notifyShellOutput('2');
+    await f.until(() => reads() > resumed);
+    panel.getAnimations = () => [];
+    await f.toggle();
+    expect(output()).toBeNull();
   } finally {
     await f.close();
   }

@@ -698,7 +698,7 @@ export function useSessionPage(
             <UtilityBackLink {...pluginBackLink} href="#plugin-directory" />
           ) : props.scheduledTasks ? null : props.workbench ? (
             <strong>{copy('workbench')}</strong>
-          ) : titleSession && !titleSession.pendingFirstSend ? (
+          ) : titleSession ? (
             <SessionTitleMenu
               key={titleSession.sessionId}
               session={titleSession}
