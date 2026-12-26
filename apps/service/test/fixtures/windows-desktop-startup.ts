@@ -137,8 +137,23 @@ try {
     if (run && !run.isActive) break;
     await Bun.sleep(60);
   }
-  if (!result)
-    console.error((await runtime.getView('desktop')).runs.map((r) => [r.status, r.isActive]));
+  const view = await runtime.getView('desktop');
+  const jobs = [];
+  for (const row of view.executions) {
+    const execution = await runtime.getExecution(row.id);
+    if (execution?.definitionId !== 'shell.command') continue;
+    jobs.push({ status: execution.status, result: execution.result });
+  }
+  // Preserve the first failure even if shutdown independently rejects cleanup.
+  console.error(
+    'desktop probe',
+    JSON.stringify({ result, jobs }, (key, value) =>
+      ['env', 'environment', 'command', 'request'].includes(key) ? undefined : value,
+    ),
+  );
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0]?.status, 'succeeded');
+  assert(!view.runs.some((run) => run.isActive));
   assert.match(result, /git-bash-\d/);
   assert.match(result, /git version /);
   assert(result.toLowerCase().includes(hostname().toLowerCase()), result);
