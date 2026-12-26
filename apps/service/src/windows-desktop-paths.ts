@@ -175,14 +175,17 @@ export async function withWindowsProfile(
   account: Env = {},
 ) {
   const backend = base?.windows;
-  if (!backend || !base || signal.aborted) return base;
+  if (!backend || !base) return base;
   const env = base.env;
+  // Apply the same dispatch limit on success, empty profiles and timeout.
+  const finish = (result = env) => ({ ...base, env: boundWindowsEnvironment(result) });
+  if (signal.aborted) return finish();
   const ps = backend.kind === 'powershell';
   const home = (ps ? env.USERPROFILE : (env.HOME ?? env.USERPROFILE)) ?? '';
   const lines = ps
     ? await readPowerShellPathAssignments(backend.powerShell, documents, signal)
     : await optionalDiscovery(signal, () => bashSettings(home).catch(() => []), []);
-  if (!lines.length || signal.aborted) return base;
+  if (!lines.length || signal.aborted) return finish();
   const { additions, selectors } = profileLocations(lines, home, ps, { ...account, ...env });
   const dirs = fixedDrivePaths(append('', additions).split(';').filter(Boolean));
   const existing = await optionalDiscovery(
@@ -198,7 +201,7 @@ export async function withWindowsProfile(
       ),
     [],
   );
-  if (signal.aborted) return base;
+  if (signal.aborted) return finish();
   const PATH = append(
     env.PATH ?? '',
     dirs.filter((_, i) => existing[i]),
@@ -206,5 +209,5 @@ export async function withWindowsProfile(
   const keys = new Set(Object.keys(env).map((k) => k.toUpperCase()));
   const locations = windowsToolLocations({ ...account, ...selectors }, PATH);
   for (const key of Object.keys(locations)) if (keys.has(key.toUpperCase())) delete locations[key];
-  return { ...base, env: boundWindowsEnvironment({ ...env, ...locations, PATH }) };
+  return finish({ ...env, ...locations, PATH });
 }

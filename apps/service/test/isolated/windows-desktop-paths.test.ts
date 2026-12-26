@@ -276,7 +276,16 @@ test.skipIf(!windows || process.env.KITE_TEST_STANDARD_USER !== '1')(
     const child = Bun.spawnSync(
       [process.execPath, join(import.meta.dir, '../fixtures/windows-desktop-startup.ts')],
       {
-        env: { ...env, HOME: home, USERPROFILE: home, PATH: system, ACME_SDK_ROOT: kit },
+        env: {
+          ...env,
+          ...Object.fromEntries(
+            Array.from({ length: 130 }, (_, i) => ['DISCOVERY_NOISE_' + i, 'unused']),
+          ),
+          HOME: home,
+          USERPROFILE: home,
+          PATH: system,
+          ACME_SDK_ROOT: kit,
+        },
         timeout: 70000,
       },
     );
@@ -285,3 +294,20 @@ test.skipIf(!windows || process.env.KITE_TEST_STANDARD_USER !== '1')(
   },
   80000,
 );
+
+test('expired discovery still bounds the desktop dispatch environment', async () => {
+  const config = await withWindowsProfile(
+    {
+      platform: 'win32',
+      configurationId: 'expired',
+      env: { PATH: 'C:/Windows', payload: 'x'.repeat(17000) },
+      supervisorPath: 'fixture',
+      bunExecutable: 'bun',
+      shellExecutable: 'bash',
+      windows: { kind: 'native-git-bash', stateRoot: 'fixture', fullShellExecutable: 'bash' },
+    },
+    undefined,
+    AbortSignal.abort(),
+  );
+  expect(config?.env).toEqual({ PATH: 'C:/Windows' });
+});

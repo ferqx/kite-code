@@ -994,7 +994,8 @@ async function packagedShellAssets(
         ? 'default.windows-powershell'
         : 'default.windows-host-shell-v1'
       : 'default.macos-host-shell-v1',
-    env: windows ? boundWindowsEnvironment(env) : env,
+    // Desktop profile expansion still needs SDK roots absent from the initial PATH.
+    env: windows && !windowsDesktop ? boundWindowsEnvironment(env) : env,
     supervisorPath,
     bunExecutable: process.execPath,
     shellExecutable: windows?.shell ?? '/bin/sh',

@@ -60,7 +60,7 @@ const model: ModelAdapter = {
         id: 'probe',
         name: 'exec_command',
         arguments: JSON.stringify({
-          cmd: 'echo "git-bash-$BASH_VERSION" && git --version && kiteprobe.exe',
+          cmd: 'echo "git-bash-$BASH_VERSION" && git --version && test -n "$ACME_SDK_ROOT" && test -z "$DISCOVERY_NOISE_0" && kiteprobe.exe',
         }),
       };
     else {
