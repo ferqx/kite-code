@@ -21,6 +21,7 @@ import type { ModelAdapter, ModelEvent } from '@kite-ai/ai';
 import { discoverWindowsPowerShell } from '../../../../packages/agent/src/jobs/windows-powershell';
 import { defaultWindowsPathSecurity } from '../../../../packages/agent/src/platform/windows-path-security';
 import { windowsShellFixture } from '../../../../packages/agent/test/fixtures/windows-shell-runtime';
+import { historicalShellTool } from '../../../../tests/fixtures/historical-shell-tool';
 import {
   createPrivateText,
   privateDirectory,
@@ -494,12 +495,15 @@ for (const backend of ['powershell', 'git-bash'] as const) {
             expect(shellTool?.inputSchema.properties).toMatchObject({
               cmd: { type: 'string', minLength: 1, maxLength: 262144 },
             });
-            expect(Object.keys(shellTool!.inputSchema.properties!).sort()).toEqual([
-              'background',
-              'cmd',
-              'description',
-              'workdir',
-            ]);
+            if (tunnels.includes(commands[index] ?? '')) {
+              expect(shellTool!.inputSchema.properties).toHaveProperty('network');
+            } else
+              expect(Object.keys(shellTool!.inputSchema.properties!).sort()).toEqual([
+                'background',
+                'cmd',
+                'description',
+                'workdir',
+              ]);
             if (pollOrdinary) {
               pollOrdinary = false;
               const reply = [...request.messages].reverse().find((m) => m.role === 'tool');
@@ -544,11 +548,13 @@ for (const backend of ['powershell', 'git-bash'] as const) {
                 id: crypto.randomUUID(),
                 name: 'exec_command',
                 arguments: JSON.stringify(
-                  command === local
-                    ? { cmd: command, workdir: subdir }
-                    : command === preview || pollOrdinary
-                      ? { cmd: command, background: true }
-                      : { cmd: command },
+                  tunnels.includes(command)
+                    ? { cmd: command, network: 'public' }
+                    : command === local
+                      ? { cmd: command, workdir: subdir }
+                      : command === preview || pollOrdinary
+                        ? { cmd: command, background: true }
+                        : { cmd: command },
                 ),
               };
               yield { ...finish, reason: 'tool_calls' };
@@ -628,7 +634,27 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               reasoningEffort: 'high',
             });
             expect(selected.permissions?.shellReviewer).toBeDefined();
-            return { ...selected, model: business };
+            // These two stored public-network calls require their original
+            // declaration. All other steps exercise the current four fields.
+            const read = selected.readStepCapabilities!;
+            let scoped = false;
+            return {
+              ...selected,
+              model: business,
+              async readStepCapabilities(step) {
+                const current = await read(step);
+                if (!step.revalidateOnly) scoped = tunnels.includes(commands[index] ?? '');
+                if (!scoped) return current;
+                return {
+                  ...current,
+                  extensions: current.extensions?.map((extension) =>
+                    extension.id === 'builtin.shell'
+                      ? { ...extension, tools: extension.tools!.map(historicalShellTool) }
+                      : extension,
+                  ),
+                };
+              },
+            };
           },
         });
         host.permissionManagement?.(runtime);
@@ -1213,13 +1239,11 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
             sessionId,
             runId: null,
             cancelWithParent: true,
-            input: {
-              command,
-              permissions: { filesystem: 'workspace_write', network: 'none' },
-            },
+            input: { command },
             interactionBinding: { interactionId: card.id },
             authorization: { dispatched: false },
           });
+          expect(input).toEqual({ command });
           expect(await store.getCommand(job.originCommandId)).toMatchObject({
             rootWorkCommandId: commandId,
             sessionId,
