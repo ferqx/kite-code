@@ -629,7 +629,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
             });
             expect(selected.permissions?.shellReviewer).toBeDefined();
             if (input.command.id !== 'public-probes') return { ...selected, model: business };
-            // A tool catalogue belongs to an entire Run. Replay explicit
+            // A session retains its original tool catalogue. Replay explicit
             // public grants independently from the live four-field contract.
             const read = selected.readStepCapabilities!;
             let probeIndex = 0;
@@ -722,21 +722,42 @@ for (const backend of ['powershell', 'git-bash'] as const) {
             backend + ' commands issued ' + index + ' approvals ' + reviews.length,
           ).toBeTrue();
           expect(index, JSON.stringify(completed).slice(-1400)).toBeGreaterThan(commands.length);
+          const historical = { ...identity, sessionId: 'legacy-proxy' };
           if (tunnels.length) {
+            await runtime.createSession({
+              ...historical,
+              commandId: 'create-probes',
+              workspaceId: 'w',
+              title: 'Explicit proxy grants',
+            });
+            await initializeLivePermissionFixture({
+              ...historical,
+              runtime,
+              profile,
+              workspaceId: 'w',
+              mode: 'auto',
+            });
             await runtime.submitCommand({
-              ...identity,
+              ...historical,
               commandId: 'public-probes',
               request: {
                 kind: 'run.start',
                 content: 'Validate the two scoped proxy probes, public and private.',
               },
             });
-            await runtime.waitForCommand('public-probes', { timeoutMs: 30000 });
+            const finished = await runtime.waitForCommand('public-probes', { timeoutMs: 30000 });
+            expect(finished.status).toBe('applied');
+            expect(
+              (await store.listInteractions({ expectedStoreId, sessionId: historical.sessionId }))
+                .interactions,
+            ).toHaveLength(0);
           }
           renameSync(parked, data);
-          const observations = (await store.listExecutions(sessionId)).filter(
-            (e) => e.definitionId === 'shell.command',
-          );
+          const executions = [
+            ...(await store.listExecutions(sessionId)),
+            ...(tunnels.length ? await store.listExecutions(historical.sessionId) : []),
+          ];
+          const observations = executions.filter((e) => e.definitionId === 'shell.command');
           console.info(
             backend,
             'Shell dispatch',
@@ -770,7 +791,6 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           expect(existsSync(join(workspace, 'denied.txt'))).toBeFalse();
           expect(existsSync(join(workspace, 'another.txt'))).toBeFalse();
           expect(existsSync(join(workspace, 'repeated.txt'))).toBeFalse();
-          const executions = await store.listExecutions(sessionId);
           const polls = executions.filter((e) => e.definitionId === 'shell.read');
           expect(polls).toHaveLength(1);
           expect(polls[0]!.result).toMatchObject({
@@ -788,8 +808,8 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           const allJobs = executions.filter(
             (e) => e.definitionId === 'shell.command' && e.authorization?.dispatched,
           );
-          const probes = allJobs.filter((e) => e.originCommandId === 'public-probes');
-          const dispatched = allJobs.filter((e) => e.originCommandId !== 'public-probes');
+          const probes = allJobs.filter((e) => e.sessionId === historical.sessionId);
+          const dispatched = allJobs.filter((e) => e.sessionId === sessionId);
           expect(probes.map((job) => job.status)).toEqual(tunnels.map(() => 'succeeded'));
           const ownedGet = dispatched.at(-1)!;
           expect(ownedGet.status).toBe('succeeded');
