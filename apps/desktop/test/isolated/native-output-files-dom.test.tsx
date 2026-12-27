@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import type { OutputFilesPage } from '@kite-ai/client';
 import { JSDOM } from 'jsdom';
 import { act } from 'react';
@@ -276,9 +277,11 @@ test('file references show only files across reads, pagination, and scope change
   function Harness({
     sessionId = 'session',
     revision = 1,
+    finalReplyText,
   }: {
     sessionId?: string;
     revision?: number;
+    finalReplyText?: string;
   }) {
     const feedback = useNativeErrorFeedback(sessionId);
     const output = useNativeOutputFiles({
@@ -308,6 +311,7 @@ test('file references show only files across reads, pagination, and scope change
         <div data-testid="turn-outputs">
           {output.renderTurnOutputs({
             turnId: JSON.stringify(['native-run', 'store', sessionId, 'run']),
+            finalReplyText,
           })}
         </div>
       </>
@@ -569,6 +573,55 @@ test('file references show only files across reads, pagination, and scope change
     expect(document.querySelector('[aria-label="本次产出"]')?.querySelectorAll('li')).toHaveLength(
       2,
     );
+    const names = () =>
+      [...turnOutputs().querySelectorAll('.output-file-name')].map((node) => node.textContent);
+    const first = file(1010, 'ordered'),
+      second = file(1011, 'ordered');
+    let arrived = false;
+    queryPage = ({ scope, runId }) => ({
+      scope,
+      revision: arrived ? '1004' : '1003',
+      collections: [],
+      items: arrived
+        ? [first, second].map((item) => ({
+            ...item,
+            ...(runId
+              ? {
+                  replyKeys: [item.name, `/work/${item.name}`].map((path) =>
+                    createHash('sha256')
+                      .update(JSON.stringify(['store', 'ordered', path]))
+                      .digest('hex'),
+                  ),
+                }
+              : {}),
+          }))
+        : [],
+    });
+    const finalReplyText = `[交付](<${second.name}>)`;
+    await act(async () =>
+      root.render(<Harness sessionId="ordered" revision={43} finalReplyText={finalReplyText} />),
+    );
+    await settle();
+    expect(names()).toEqual([]);
+    arrived = true;
+    await act(async () =>
+      root.render(<Harness sessionId="ordered" revision={44} finalReplyText={finalReplyText} />),
+    );
+    await settle();
+    expect(names()).toEqual([second.name, first.name]);
+    expect(references()?.querySelector('li')?.textContent).toContain(first.name);
+    const reads = calls.filter((call) => call.method === 'outputs.query').length;
+    const previewButton = turnOutputs().querySelector<HTMLButtonElement>(
+      `button[aria-label="预览 ${second.name}"]`,
+    )!;
+    await act(() => previewButton.click());
+    expect(document.querySelector('[data-testid="opened-file"]')?.textContent).toBe(second.fileId);
+    await act(async () => root.render(<Harness sessionId="ordered" revision={44} />));
+    expect(names()).toEqual([first.name, second.name]);
+    expect(turnOutputs().querySelector(`button[aria-label="预览 ${second.name}"]`)).toBe(
+      previewButton,
+    );
+    expect(calls.filter((call) => call.method === 'outputs.query')).toHaveLength(reads);
     queryPage = (request) => ({
       ...page,
       scope: request.scope,

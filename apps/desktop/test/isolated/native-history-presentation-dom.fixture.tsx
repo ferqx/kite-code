@@ -528,6 +528,8 @@ export function fixture(
         }
         case 'messageFile.open':
           return options.openMessageFile?.() ?? null;
+        case 'outputs.openInApp':
+          return null;
         case 'localPreview.open':
         case 'localPreview.check':
         case 'localPreview.release':

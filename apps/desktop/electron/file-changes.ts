@@ -8,6 +8,7 @@ import {
   ClientError,
   type Execution,
   type Message,
+  type OutputFileSummary,
   type Run,
   type Workspace,
 } from '@kite-ai/client';
@@ -677,6 +678,87 @@ export class NativeFileChanges {
         throw new ClientError('file_editor_target_unavailable');
       this.check(lease);
       await perform(editor, target, undefined, () => this.checkOpenTarget(lease, root, target));
+    } finally {
+      this.close(lease.readId);
+    }
+  }
+  /** A link can select a visible delivery, but never grant filesystem access.
+   * Match the decoded Markdown target once, within the observed assistant Run. */
+  async replyDelivery(input: {
+    messageId: string;
+    path: string;
+    viewSelection: number;
+    historyEpoch: number;
+  }) {
+    const scope = this.current();
+    if (
+      !scope ||
+      scope.viewSelection !== input.viewSelection ||
+      scope.historyEpoch !== input.historyEpoch
+    )
+      throw new ClientError('native_selection_changed');
+    const message = this.message(input.messageId);
+    if (
+      message?.role !== 'assistant' ||
+      !message.runId ||
+      message.originMessage ||
+      message.sessionId !== scope.sessionId ||
+      message.contentFormat === 'unsupported'
+    )
+      return;
+    const { storeId, sessionId } = scope;
+    const runId = message.runId;
+    const path = (
+      process.platform === 'win32' ? input.path.replaceAll('\\', '/') : input.path
+    ).replace(/^\.\//, '');
+    if (path.split('/').includes('..') || path.includes('//')) return;
+    const key = createHash('sha256')
+      .update(JSON.stringify([storeId, sessionId, path]))
+      .digest('hex');
+    const lease = this.begin(randomUUID(), scope);
+    try {
+      const signal = AbortSignal.any([lease.abort.signal, AbortSignal.timeout(5000)]);
+      let matched: OutputFileSummary | undefined;
+      let beforeKey: string | undefined;
+      let revision: string | undefined;
+      const cursors = new Set<string>();
+      do {
+        const page = await this.client.queryOutputFiles(
+          { scope: { storeId, sessionId }, runId, beforeKey, limit: 50 },
+          { signal, includeStagingKey: true },
+        );
+        this.check(lease);
+        if (revision !== undefined && revision !== page.revision)
+          throw new ClientError('output_source_observation_changed');
+        revision = page.revision;
+        for (const file of page.items) {
+          if (
+            file.locator.kind !== 'delivery' ||
+            (file.stagingKey !== key && !file.replyKeys?.includes(key))
+          )
+            continue;
+          if (
+            matched ||
+            file.storeId !== storeId ||
+            file.sessionId !== sessionId ||
+            file.ownerRunId !== runId ||
+            path.split('/').at(-1) !== file.name
+          )
+            throw new ClientError('file_editor_target_unavailable');
+          matched = file;
+        }
+        beforeKey = page.nextCursor;
+        if (beforeKey?.startsWith('legacy-run/')) break;
+        if (beforeKey && cursors.has(beforeKey))
+          throw new ClientError('output_source_observation_changed');
+        if (beforeKey) cursors.add(beforeKey);
+      } while (beforeKey);
+      if (!matched) return;
+      const run = await this.client.getRun(runId, { signal });
+      this.check(lease);
+      if (run.id !== runId || run.sessionId !== sessionId || run.originStoreId !== storeId)
+        throw new ClientError('file_change_message_unavailable');
+      return matched;
     } finally {
       this.close(lease.readId);
     }

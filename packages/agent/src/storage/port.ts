@@ -1218,6 +1218,7 @@ export interface Store {
       childDispatchId?: string;
       parentSessionId?: string;
       outputSubjectId?: string;
+      includeReplyKeys?: boolean;
       messageSubjectId?: string;
     },
     signal?: AbortSignal,
@@ -1488,6 +1489,9 @@ export interface Store {
   getOutputCollection(
     input: import('../output-files').OutputScope & { collectionId: string },
   ): Promise<import('../output-files').OutputCollection | null>;
+  requiredProjectRevision(
+    input: import('../output-files').OutputScope & { producerExecutionId: string; source: string },
+  ): Promise<string | null>;
   /** Host-only, read-only proof of the current collector's durable origin chain. */
   getOutputCollectorAuthorization(
     input: import('../output-files').OutputScope & { executionId: string; input: Json },

@@ -721,7 +721,7 @@ export function registerNativeIpc(options: {
             : {}),
           window,
           check,
-          materialize: async (path) =>
+          materialize: async (path, signal) =>
             edited
               ? {
                   ...edited.summary,
@@ -732,7 +732,7 @@ export function registerNativeIpc(options: {
                     check,
                   )),
                 }
-              : caller.materializeOutput(request.generation, request.target, path, check),
+              : caller.materializeOutput(request.generation, request.target, path, check, signal),
         });
       } else if (request.method === 'outputs.office.save') {
         value = await caller.saveOfficeRevision(
@@ -1087,25 +1087,36 @@ export function registerNativeIpc(options: {
         else if (openInEditor) await caller.openMessageFile(request, perform);
         else {
           const scope = caller.messagePreviewScope(request.generation, request);
-          const file = await LocalFilePreview.create(
-            (consume) => caller.openMessageFile(request, async (_editor, path) => consume(path)),
-            () => {
-              assertNativeSender(event, options.window(), options.rendererUrl);
-              const current = caller.messagePreviewScope(request.generation, request);
-              if (current.storeId !== scope.storeId || current.sessionId !== scope.sessionId)
-                throw Error('local_preview_replaced');
-            },
-          );
-          verifyPreviewSource(file, request.expectedSourceIdentity);
-          registerLocalFile(file);
-          value = {
-            kind: 'messageFile.preview',
-            handleId: file.id,
-            sourceIdentity: file.sourceIdentity,
-            name: file.name,
-            mediaType: file.mediaType,
-            ...scope,
+          const check = () => {
+            checkSender();
+            const current = caller.messagePreviewScope(request.generation, request);
+            if (current.storeId !== scope.storeId || current.sessionId !== scope.sessionId)
+              throw Error('local_preview_replaced');
           };
+          // Restoring an existing local tab must never trigger an external open.
+          const delivery =
+            caller.localFileReferences && !request.expectedSourceIdentity
+              ? await caller.fileChanges.replyDelivery(request)
+              : undefined;
+          check();
+          if (delivery) {
+            value = { kind: 'messageFile.delivery', file: delivery };
+          } else {
+            const file = await LocalFilePreview.create(
+              (consume) => caller.openMessageFile(request, async (_editor, path) => consume(path)),
+              check,
+            );
+            verifyPreviewSource(file, request.expectedSourceIdentity);
+            registerLocalFile(file);
+            value = {
+              kind: 'messageFile.preview',
+              handleId: file.id,
+              sourceIdentity: file.sourceIdentity,
+              name: file.name,
+              mediaType: file.mediaType,
+              ...scope,
+            };
+          }
         }
         value ??= null;
       } else value = await caller.invoke(request);

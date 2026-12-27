@@ -14,6 +14,8 @@
 
 ## 同任务同路径的当前产物
 
+独立 `stage` 会把工作区子目录中的文件放到各自交付目录的顶层。两次交付都有已确认的工作区路径时，[可见集合](../storage/sqlite/output-file-projection.ts)还要核对原相对路径摘要。不同目录下的同名文件即使字节相同也分别保留。同一路径仍按下述串行关系处理。来源摘要只随成功生产者的准确结果版本和预期单文件登记。列表中的显示键与正文顺序都不能改变快照的读取身份。[同名交付与恢复回归](../../../../apps/service/test/isolated/shell-document-delivery.test.ts)
+
 仅原轮次 Run 已 completed／failed／cancelled 且不再 active 时，列表在分页前按原 Store／Session／Run 与完整相对路径投影当前产物，不按 basename、发布时间或 UUID 推断版本。只有两份产物均来自成功 producer、collection 完整 ready、producer result revision 匹配，且后续根 Tool 的 `execution.planned` cursor 晚于旧 producer 的 `completed_cursor`，才用后续产物替代旧卡。同一 Tool 内并发子任务、重叠执行、缺少原始顺序证明、不同 Run／目录以及 legacy／Fork 不据名称猜测替代。轮次运行中、等待、取消中或 interrupted 尚可恢复时保留全部产物；单次模型调用结束不等于轮次结束。失败、unknown 和未完整收集不能替代既有成功交付；旧 collector 迟到或重试不改变 producer 因果顺序。三产物偏序中只隐藏有明确成功后继的记录，仍保留互相并发的后继。
 
 历史 Files 会话输出目录已登记的交付也使用原成功工具的 planned／completed cursor 判断串行后继；须匹配原 Store／Session／Run、saved output-operation 与快照引用，普通工作区写入不参与。Files 与 Shell 两种入口之间，除完整相对交付路径相同及可证串行外，还须权威快照 hash 相同才折叠；跨入口同名不同内容不自动推断为修订。原 Shell 串行同路径修订规则不变。
@@ -46,7 +48,7 @@ Shell 向模型说明 `KITE_OUTPUT_DIR` 归本次 Job。跨调用复用的中间
 
 交付列表在原分页和来源校验后直接返回已登记元数据，不解析每一项的 locator 或打开归档正文。单文件解析和下载继续使用原准确 Artifact 引用。Desktop 实际打开预览时重新准入并校验完整字节，再由已核验快照识别类型。 [HTTP 回归](../../../../apps/service/test/isolated/output-files.test.ts)
 
-[SQLite owner](../storage/sqlite/output-collection.ts)只使用原 extension_record，按 `collection/<seq20>/<producer>` 与 `delivery/<seq20>/<producer>/<fileId>` 键范围查询。`OutputFileTarget` 持久保留 locator；resolve 为准确点查，不靠文件名、后缀扫描或内存映射授权。公开 summary 不含路径、hash或ArtifactReference，读取事务 revision 为原 lastChangeCursor。
+[SQLite owner](../storage/sqlite/output-collection.ts)只使用原 extension_record，按 `collection/<seq20>/<producer>` 与 `delivery/<seq20>/<producer>/<fileId>` 键范围查询。`OutputFileTarget` 持久保留 locator；resolve 为准确点查，不靠文件名、后缀扫描或内存映射授权。公开 summary 不含原始路径或 ArtifactReference。路径分组和内容摘要按请求提供，指定 Run 或首窗还可按[客户端请求](../../../client/README.md#精确办公文件交付)附带正文链接的匹配键。指定 Run 的点击查询还可用 `includeStagingKey` 从原收集记录的 `allocation.outputIdentity.path` 与交付的 `relativePath` 派生完整路径摘要。只核对同一主体、Store、Session、Run 和生产 Job 的非继承记录，不读临时文件或将路径写入新记录。读取事务 revision 为原 lastChangeCursor。
 
 可见集合的 output-index 只保存原 delivery locator，不复制文件正文、不改变 OutputFileTarget、公开分页／revision 或工具版本。delivery、collection 和 Run 状态事实的事务提交前按受影响原 Run 更新索引；collection 晚于 Run 结束、部分交付及明确重试仍更新原轮，不把“轮次结束”当成永久冻结。原文件名、媒体类型、大小及 scope 继续从准确 delivery 读取，权限门禁在索引读取之前执行。派生索引不产生新的业务事件，原事件与索引同时可见。读取原交付和收集变更时，Store 核对原 Session、触发产物的 Execution 和 Run 的本地起始命令序号。三者相符时，公开通知可带原 Run ID 供列表定向校准，文件读取资格仍以原范围核验为准。
 

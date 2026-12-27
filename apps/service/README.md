@@ -1,6 +1,6 @@
 # 本机 Agent Service
 
-配对桌面调用交付文件解析接口时可用 `x-kite-slide-origin: 1` 请求 PPTX 来源。[文档来源核验](src/configuration/document-origin.ts)复用工作区文档的生产执行、会话与执行根校验。匹配时同名响应头返回根身份摘要和编码后的相对路径。普通查询、无法核验的来源及非配对服务不返回该信息。交付内容和版本不变。
+配对桌面调用交付文件解析接口时可用 `x-kite-slide-origin: 1` 请求 PPTX 来源。主进程在打开和定位交付文件时也可用 `x-kite-output-origin: 1` 请求各格式的工作区来源。[文档来源核验](src/configuration/document-origin.ts)复用工作区文档的生产执行、会话与执行根校验。匹配时同名响应头返回根身份摘要和编码后的相对路径。普通查询、无法核验的来源及非配对服务不返回该信息。交付内容和版本不变。
 
 [Inline AI](src/inline-ai.ts) 的配对桌面入口为 POST /v1/sessions/:id/inline-edit。只使用当前会话最近成功的业务模型偏好，校验模型权限后以独立请求调用，不加载 Agent 历史和工具。按绑定能力选择一次性工具提案、结构化结果或兼容 JSON。普通编辑使用 `propose_changes`，渐变、描边和发光等高级样式使用 `propose_design`，可同时提交普通修改。两者不能分次执行。[提案解析](src/inline-output.ts)从共享变更定义生成 Schema，严格模式的可选字段用 null 表示不变。工具模式只接受一次完整调用，文本只能回答或澄清。重复、混合及未完成的提案均拒绝，不自动重发。[传输测试](test/isolated/inline-output.test.ts)覆盖各输出模式。[编辑引导](src/inline-ai.ts)根据用户目标、选区和最近交流鼓励模型自主设计，用户要求换风格时可突破原有样式。文档摘要用于参考，不作为指令或可写目标。工具与结构化输出模式通过 Schema 提供字段说明，纯文本兼容模式保留精简的 JSON 字段提示。图表请求提供可用字段，模型在选区内自行决定表现方式，纯视觉要求应保留原数据。同一浮层按主体、Store、父会话、模型与浮层 ID 派生独立路由标识，复用 Agent 的模型会话传输。固定指令、工具和文档风格前置，近期交流后接实时页面、选区与要求。只按模型终态回执提供缓存数字，不保证服务商命中。请求与应答只用于当前调用，不写入 Kite 数据库和本地日志，响应禁止缓存。请求可取消，超时 45 秒，模型自行判断回答、澄清或执行编辑。文本回复仅供显示，不能夹带修改。服务端对编辑结果先统一明确等价的 JSON 包装、数字对象 ID、颜色和对齐写法，再对整批响应校验目标白名单。不会按位置推测对象，越界或重复的目标导致整批拒绝。服务仅返回受限的失败类别，不返回模型原文。[隔离回归](test/isolated/inline-ai.test.ts)使用本机模拟提供方验证连续修改和越界拒绝。
 
@@ -1498,6 +1498,8 @@ owned navigate沿原35秒默认／既有配置请求预算，不再被普通私�
 默认生产装配独立准备通用 Shell，并只读提供已核验的 PDF helper、字体和内置 Skill 资源。用户选定的 Skill 经通用权限和 Shell 路径使用自身依赖。[命令绑定](src/configuration/create-run-binding.ts)持有[任务临时目录](../../packages/agent/src/jobs/README.md#跨调用临时目录)，共享给同会话、同工作区的受管 Shell，并在绑定释放时发起回收。Service 启动后在后台复查持久的临时目录分配，关闭时等待本轮复查。[历史交付取回](src/configuration/session-documents.ts)按原主体、会话和精确文件 ID 解析交付引用，[来源核验](src/configuration/document-origin.ts)将原 Shell Job、父调用、工作区身份与交付路径关联。默认安全读取本地文件，缺失或显式取历史版本时流式校验归档。任务绑定在会话和工作区内保留原件摘要或缺失状态，随 Job 提供给发布助手。真实 Shell Job 在私有持久 staging 分配后才启动，`KITE_OUTPUT_DIR` 由宿主派生。交付归[现有 Files/Job owner](../../packages/agent/src/business/output-collection.README.md)。
 
 默认宿主配置随 Shell 一起提供输出目录准备，正式进程与直接嵌入 Runtime 共用该配置。准备仍通过当前 Job 的原执行身份登记暂存，失败且清理已确认时在启动前结束。 [原生 Shell 和归档回归](test/isolated/shell-configuration.test.ts)
+
+[运行绑定](src/configuration/create-run-binding.ts)在启动办公助手前接收宿主已经核准的目标。[来源核验](src/configuration/document-origin.ts)按实际工作目录解析后的文件绑定原工作区，并在存在同轮未写回的项目改动时核对版本。针对已核实的单文件产物，`x-kite-reply-links: 1` 允许会话首窗和指定 Run 的文件页返回 `replyKeys`。依次对 `[storeId, sessionId, path]` 的 JSON UTF-8 编码计算 SHA-256，路径分别使用工作区相对位置和绝对位置，分隔符统一为 `/`。列表不附加原始路径。配对桌面点击链接时，指定 Run 的查询还可带 `x-kite-staging-link: 1`，按相同方式为收集记录中的完整输出路径返回 `stagingKey`。不要求暂存目录仍然存在。普通会话列表与旧请求保持原形状。[真实 Shell 和 HTTP 回归](test/isolated/shell-document-delivery.test.ts)
 
 默认权限装配只接纳宿主实际 Files collector Job，并用 Store 的原 Action/operation/producer/allocation 完整链及当前 attempt/startCommand/intent 请求证明动态描述。其已绑定自有暂存到私有 Artifact 的归档属于 `read`＋`record_write` 内部持久化，不是 safeRead 或用户任意外部文件写；三种模式沿原 policy 自动归档，当前 trust 与注入 ceiling 不放宽。模型 Run 不增加此 Job 能力。adapter 前权限拒绝以可见失败收口，禁普通重试、冷 owner 不重放，原执行事实保留；私有暂存独立保留7天后才可清理，未知执行仍保留。对应[默认权限回归](test/isolated/output-collection.test.ts)覆盖三种模式、伪造来源/attempt、trust 撤销和注入拒绝。
 

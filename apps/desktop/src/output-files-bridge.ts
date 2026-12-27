@@ -314,6 +314,7 @@ export type NativeOutputRequest =
       context?: OfficeEditContext;
     };
 export type NativeOutputResult =
+  | { kind: 'messageFile.delivery'; file: OutputFileSummary }
   | { kind: 'preview.applications'; applications?: PreviewAssociatedApplication[] }
   | { kind: 'outputs.library'; page: OutputLibraryPage }
   | { kind: 'outputs.library.thumbnail'; src: string }

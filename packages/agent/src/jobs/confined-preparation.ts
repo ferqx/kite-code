@@ -25,7 +25,10 @@ export interface PreparedMacosShellLaunch {
   runtimeTemp: import('./launch-identity').LaunchIdentity;
   profileDigest?: string;
   bindEgress?: (port: number) => void;
-  commitView?: () => Promise<void>;
+  settleView?: (
+    mode: 'inspect' | 'commit',
+    observeRevisions: (versions: Record<string, string>) => void,
+  ) => Promise<void>;
   prepareView?: (signal: AbortSignal) => Promise<void>;
   preserveHostHome?: boolean;
   desktopEnv?: Record<string, string>;

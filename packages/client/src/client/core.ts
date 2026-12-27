@@ -233,6 +233,8 @@ export class AgentClient {
       signal?: AbortSignal;
       committedChild?: true;
       slideOrigin?: (proof: string) => void;
+      outputOrigin?: (proof: string) => void;
+      includeStagingKey?: boolean;
     } = {},
   ): Promise<Responses[K]> {
     const controller = new AbortController();
@@ -250,8 +252,17 @@ export class AgentClient {
             authorization: `Bearer ${options.token ?? this.token}`,
             accept: 'application/json',
             ...(shape === 'ConversationWindow' ? { 'x-kite-conversation-output-files': '1' } : {}),
+            ...(shape === 'ConversationWindow' || shape === 'OutputFilesPage'
+              ? { 'x-kite-reply-links': '1' }
+              : {}),
+            ...(shape === 'OutputFilesPage' && options.includeStagingKey
+              ? { 'x-kite-staging-link': '1' }
+              : {}),
             ...(shape === 'OutputFileResolution' && options.slideOrigin
               ? { 'x-kite-slide-origin': '1' }
+              : {}),
+            ...(shape === 'OutputFileResolution' && options.outputOrigin
+              ? { 'x-kite-output-origin': '1' }
               : {}),
             ...(options.body === undefined ? {} : { 'content-type': 'application/json' }),
             ...(options.rawBody === undefined
@@ -304,9 +315,14 @@ export class AgentClient {
         throw new ClientError(problem.code, problem.message, response.status, problem);
       }
       const result = decodeResponse(shape, value);
-      if (shape === 'OutputFileResolution' && options.slideOrigin) {
-        const proof = response.headers.get('x-kite-slide-origin');
-        if (proof && proof.length <= 4161) options.slideOrigin(proof);
+      if (shape === 'OutputFileResolution') {
+        const receive = options.outputOrigin ?? options.slideOrigin;
+        const proof =
+          receive &&
+          response.headers.get(
+            options.outputOrigin ? 'x-kite-output-origin' : 'x-kite-slide-origin',
+          );
+        if (proof && proof.length <= 4161) receive(proof);
       }
       return result;
     } catch (error) {

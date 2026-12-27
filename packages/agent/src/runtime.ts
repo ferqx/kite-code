@@ -16,6 +16,7 @@ export type AgentRuntime = Pick<
   | 'resolveOutputFile'
   | 'retryOutputCollection'
   | 'prepareOutputCollection'
+  | 'requiredProjectRevision'
   | 'allocateShellOutput'
   | 'mutateShellOutput'
   | 'getOutputCollectorAuthorization'

@@ -178,8 +178,13 @@ function outputPathKey(
 ): Pick<OutputFileSummary, 'pathKey'> {
   if (!input.includePathKey) return {};
   const scope = [input.expectedStoreId, input.sessionId];
-  if (output.collectionId && output.relativePath)
+  if (output.collectionId && output.relativePath) {
+    // Keep the established key for a root file across older and newer Jobs.
+    const source = output.replyKeys?.[0];
+    if (source && source !== hash([...scope, output.relativePath]))
+      return { pathKey: hash([...scope, 'workspace-source', source]) };
     return { pathKey: hash([...scope, 'collection', output.relativePath]) };
+  }
 
   const row = get(
     db,
@@ -397,12 +402,39 @@ function resolveOutputRecord(
   return record;
 }
 
+// The shell directory can be gone long before a historical message is clicked.
+// Derive the link from the collector's own allocation, never from stdout or a basename.
+function stagingLinkKey(db: SqliteOperations, input: OutputFilesQuery, record: OutputFileRecord) {
+  if (!input.includeStagingKey || !record.collectionId || input.runId !== record.sourceRunId)
+    return;
+  const row = db.row(
+    `SELECT json_extract(json,'$.allocation.outputIdentity.path') AS directory
+       FROM extension_record WHERE extension_id=? AND scope_kind='session' AND scope_id=?
+        AND key=? AND origin_store_id=? AND fork_provenance_json IS NULL
+        AND json_extract(json,'$.source.producerExecutionId')=?
+        AND json_extract(json,'$.source.runId')=? AND json_extract(json,'$.source.subjectId')=?
+        AND json_extract(json,'$.source.sessionId')=scope_id
+        AND json_extract(json,'$.source.storeId')=origin_store_id`,
+    namespace,
+    input.sessionId,
+    record.collectionId,
+    input.expectedStoreId,
+    record.sourceExecutionId,
+    record.sourceRunId,
+    input.subjectId,
+  );
+  if (typeof row?.directory !== 'string' || !row.directory) return;
+  const folder = row.directory.replaceAll('\\', '/');
+  return hash([input.expectedStoreId, input.sessionId, `${folder}/${record.relativePath}`]);
+}
+
 function deliverySummary(
   db: SqliteOperations,
   input: OutputFilesQuery,
   key: string,
   record: OutputFileRecord,
 ): OutputFileSummary {
+  const stagingKey = stagingLinkKey(db, input, record);
   return {
     storeId: input.expectedStoreId,
     sessionId: input.sessionId,
@@ -413,6 +445,10 @@ function deliverySummary(
     mediaType: record.mediaType,
     size: record.size,
     publishedAt: record.publishedAt,
+    ...(stagingKey ? { stagingKey } : {}),
+    ...(input.includeReplyKeys && input.runId === record.sourceRunId && record.replyKeys
+      ? { replyKeys: record.replyKeys }
+      : {}),
     ...outputDisplayKeys(db, input, record),
   };
 }
@@ -455,7 +491,7 @@ function appendLegacyRunOutputs(
 /** File metadata in the caller's transaction. Collection controls and bytes use their own routes. */
 export function readOpeningOutputPage(
   db: SqliteOperations,
-  input: OutputScope & { runId: string },
+  input: OutputScope & { runId: string; includeReplyKeys?: boolean },
   limit: number,
 ): Pick<OutputFilesPage, 'items' | 'nextCursor'> | undefined {
   scope(db, input);
@@ -506,6 +542,7 @@ export function outputCollectionOperation(
 ): unknown {
   // Private Store dispatch has already selected one method; use its combined host-only shape.
   const input = raw as Parameters<Store['allocateOutputCollection']>[0] &
+    Parameters<Store['requiredProjectRevision']>[0] &
     Parameters<Store['mutateOutputCollection']>[0] &
     Parameters<Store['queryOutputFiles']>[0] &
     Parameters<Store['resolveOutputFile']>[0] &
@@ -513,8 +550,8 @@ export function outputCollectionOperation(
     Parameters<Store['getOutputCollectorAuthorization']>[0];
   const work = () => {
     scope(db, input);
-    if (method === 'allocateOutputCollection') {
-      db.owner(input.owner, input.sessionId);
+    if (method === 'allocateOutputCollection' || method === 'requiredProjectRevision') {
+      if (method === 'allocateOutputCollection') db.owner(input.owner, input.sessionId);
       const e = db.row(
         'SELECT e.*,c.subject_id FROM execution e JOIN command c ON c.id=e.origin_command_id WHERE e.id=?',
         input.producerExecutionId,
@@ -531,6 +568,27 @@ export function outputCollectionOperation(
       const source = outputProducerRun(db, e);
       if (!source) throw new AgentError('output_source_invalid');
       const { run, toolId } = source;
+      if (method === 'requiredProjectRevision') {
+        // Only a host observation from a stopped project copy in the same Run
+        // can constrain this source. stdout, receipts and file names cannot.
+        const key = `$.details.projectRevisions."${hash([input.source])}"`;
+        const prior = db.row(
+          `SELECT j.state,json_extract(j.result_json,?) AS revision
+             FROM execution t JOIN execution j ON j.parent_execution_id=t.id
+            WHERE t.run_id=? AND t.kind='tool' AND t.adapter_id='shell.execute'
+              AND t.session_id=? AND t.origin_store_id=?
+              AND j.kind='job' AND j.adapter_id='shell.command'
+              AND j.session_id=t.session_id AND j.origin_store_id=t.origin_store_id
+              AND j.completed_cursor IS NOT NULL AND json_type(j.result_json,?)='text'
+            ORDER BY j.completed_cursor DESC LIMIT 1`,
+          key,
+          run.id!,
+          input.sessionId,
+          input.expectedStoreId,
+          key,
+        );
+        return prior && prior.state !== 'succeeded' ? String(prior.revision) : null;
+      }
       const key = `collection/${seq(String(run.origin_seq))}/${e.id}`;
       const prior = readCollection(db, input.sessionId, key);
       if (prior) {
@@ -748,8 +806,13 @@ export function outputCollectionOperation(
           return c;
         }
         const ref = m.reference;
+        const replyKeys =
+          c.expectedFiles.length === 1 && !m.relativePath.includes('/')
+            ? documentReplyKeys(db, c, m.relativePath)
+            : undefined;
         const record: OutputFileRecord = {
           fileId,
+          ...(replyKeys ? { replyKeys } : {}),
           collectionId: c.id,
           sourceRunId: c.source.runId,
           sourceExecutionId: c.source.producerExecutionId,
@@ -1004,6 +1067,7 @@ export function outputCollectionOperation(
       'queryOutputFiles',
       'resolveOutputFile',
       'getOutputCollection',
+      'requiredProjectRevision',
       'getOutputCollectorAuthorization',
     ].includes(method)
   ) {
@@ -1017,6 +1081,31 @@ export function outputCollectionOperation(
     }
   }
   return db.tx(work);
+}
+
+function documentReplyKeys(db: SqliteOperations, collection: OutputCollection, name: string) {
+  const source = collection.source;
+  const row = db.row(
+    `SELECT json_extract(reference_json,'$.documentOrigin') AS origin
+       FROM execution WHERE id=? AND session_id=? AND origin_store_id=?
+       AND kind='job' AND adapter_id='shell.command' AND state='succeeded' AND result_revision=?
+       AND json_type(reference_json,'$.documentOrigin')='object'`,
+    source.producerExecutionId,
+    source.sessionId,
+    source.storeId,
+    source.producerResultRevision,
+  );
+  if (!row?.origin) return;
+  const origin = JSON.parse(String(row.origin));
+  if (
+    typeof origin?.path !== 'string' ||
+    origin.path.split(/[/\\]/).at(-1) !== name ||
+    !Array.isArray(origin.replyKeys) ||
+    origin.replyKeys.length !== 2 ||
+    !origin.replyKeys.every((key: unknown) => typeof key === 'string' && /^[a-f0-9]{64}$/.test(key))
+  )
+    return;
+  return origin.replyKeys as string[];
 }
 
 /** Full original command/operation/allocation proof, not a Job-name exemption. */

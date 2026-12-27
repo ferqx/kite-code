@@ -141,6 +141,7 @@ export function useConversationState({
   renderTurnOutputs?: (target: {
     turnId: string;
     finalMessageId?: string;
+    finalReplyText?: string;
     terminalStatus?: Message['turnTerminalStatus'];
   }) => ReactNode;
   renderTurnDetails?: (target: {

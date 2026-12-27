@@ -787,6 +787,14 @@ export class AgentRuntime {
     return outputsAndTitlesOps.shellOutputScope.call(this, ...args);
   }
 
+  requiredProjectRevision(producerExecutionId: string, source: string) {
+    return this.options.store.requiredProjectRevision({
+      ...this.shellOutputScope(producerExecutionId),
+      producerExecutionId,
+      source,
+    });
+  }
+
   allocateShellOutput(...args: Parameters<typeof outputsAndTitlesOps.allocateShellOutput>) {
     return outputsAndTitlesOps.allocateShellOutput.call(this, ...args);
   }

@@ -255,6 +255,7 @@ export function call(this: SqliteOperations, method: string, args: unknown[]): u
     case 'allocateOutputCollection':
     case 'mutateOutputCollection':
     case 'getOutputCollection':
+    case 'requiredProjectRevision':
     case 'getOutputCollectorAuthorization':
     case 'queryOutputFiles':
     case 'resolveOutputFile':

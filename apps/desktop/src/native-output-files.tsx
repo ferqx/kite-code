@@ -25,6 +25,7 @@ import {
 import type { NativeBridge } from './native-bridge';
 import { NativeFilePreview } from './native-file-preview';
 import { NativeOutputReadCache } from './native-output-read-cache';
+import { useReplyFiles } from './native-reply-files';
 import {
   type LocalOfficeRequest,
   type NativeOpeningOutputs,
@@ -409,6 +410,8 @@ export function useNativeOutputFiles(input: {
     },
     onOpenInApp: async (file: OutputFileSummary) => {
       if (!canOperate()) return;
+      // SVGs can contain active content. Use Kite's offline renderer on both entry points.
+      if (/\.svg$/i.test(file.name)) return actions.onOpen(file);
       try {
         await input.bridge?.request({
           method: 'outputs.openInApp',
@@ -491,6 +494,7 @@ export function useNativeOutputFiles(input: {
   };
   return {
     turnOutputFacts,
+    openDelivery: actions.onOpenInApp,
     // Without related child sources, all ordinary turns share these output invalidations.
     plainTurnFacts: sourcesByParent.size
       ? undefined
@@ -685,7 +689,13 @@ export function useNativeOutputFiles(input: {
         readEnabled={input.referencesVisible}
       />
     ),
-    renderTurnOutputs: ({ turnId }: { turnId: string }) => {
+    renderTurnOutputs: ({
+      turnId,
+      finalReplyText,
+    }: {
+      turnId: string;
+      finalReplyText?: string;
+    }) => {
       const runId = nativeOutputRunId(turnId, displayStoreId, displaySessionId);
       if (!runId) return null;
       const childSources = sourcesByParent.get(runId) ?? [];
@@ -710,6 +720,7 @@ export function useNativeOutputFiles(input: {
             {...reader}
             sessionId={displaySessionId}
             runId={runId}
+            finalReplyText={finalReplyText}
             opening={opening}
             openingPage={openingPages.get(openingPageKey(displaySessionId, runId))}
             fileRevision={fileRevision(displaySessionId, runId)}
@@ -737,7 +748,7 @@ export function useNativeOutputFiles(input: {
     },
     renderChildTurnOutputs: (
       sessionId: string,
-      { turnId }: { turnId: string },
+      { turnId, finalReplyText }: { turnId: string; finalReplyText?: string },
       childOpening?: NativeOpeningOutputs,
     ) => {
       const runId = nativeOutputRunId(turnId, displayStoreId, sessionId);
@@ -763,6 +774,7 @@ export function useNativeOutputFiles(input: {
               {...reader}
               sessionId={sessionId}
               runId={runId}
+              finalReplyText={finalReplyText}
               sourceKey={sourceKey}
               opening={opening}
               openingPage={openingPage}
@@ -914,6 +926,7 @@ type OutputReadState = {
   more: () => void;
 };
 type OutputReaderInput = {
+  finalReplyText?: string;
   cache: NativeOutputReadCache;
   rootKey: string;
   available?: boolean;
@@ -1185,10 +1198,11 @@ function OutputFileReader(input: OutputReaderInput) {
   useLayoutEffect(() => {
     onState?.(windowKey, { page, loading, more });
   }, [onState, windowKey, page, loading, more]);
+  const ordered = useReplyFiles(input, page);
   if (input.onState) return null;
   const items = input.sourceLabel
-    ? (page?.items ?? []).map((file) => ({ ...file, sourceLabel: input.sourceLabel }))
-    : (page?.items ?? []);
+    ? ordered.map((file) => ({ ...file, sourceLabel: input.sourceLabel }))
+    : ordered;
   return (
     <OutputFiles
       items={items}

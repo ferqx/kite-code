@@ -54,6 +54,7 @@ if (!Number.isInteger(count) || count < 2 || count > 40) throw Error('invalid_fi
 const target = params.get('mode') === 'initial' ? 'a' : 'b';
 const viewAll = params.get('viewAll') === 'true';
 const turnOutputs = params.has('turnOutputs');
+const replyLinks = params.has('replyLinks');
 const holdHistoryCatchup = params.has('holdHistoryCatchup');
 const control = sessionSwitchBridge({
   active: true,
@@ -67,8 +68,9 @@ const tools = new Map<string, NativeToolMessageFact>();
 for (const sessionId of ['a', 'b']) {
   const messages: Message[] = [];
   const runs: Run[] = [];
-  const outputSummary =
-    sessionId === 'b'
+  const outputSummary = replyLinks
+    ? '[成品](<reports/Report 2026.xlsx>) 和 [演示](<Output-a.pptx>)'
+    : sessionId === 'b'
       ? '| 文件 | 格式 |\n| --- | --- |\n| 演示文稿示例 | PPT |'
       : '- 表格示例\n- 演示文稿示例\n- 文档示例';
   for (let index = 0; index < count; index++) {
@@ -195,6 +197,18 @@ const bridge: NativeBridge = {
         else if (sessionId === target) await gate(sessionId, 'outputs');
         else await new Promise((resolve) => setTimeout(resolve, 30));
       }
+      const replyKeys = async (path: string) =>
+        Promise.all(
+          [path, '/work/' + path].map(async (target) => {
+            const bytes = new TextEncoder().encode(
+              JSON.stringify([scope.storeId, sessionId, target]),
+            );
+            const digest = await crypto.subtle.digest('SHA-256', bytes);
+            return Array.from(new Uint8Array(digest), (v) => v.toString(16).padStart(2, '0')).join(
+              '',
+            );
+          }),
+        );
       return {
         kind: 'outputs.page',
         page: {
@@ -212,11 +226,28 @@ const bridge: NativeBridge = {
                     key: live ? 'delivery/2/job/presentation' : 'delivery/1/job/presentation',
                   },
                   name: live ? 'Output-live.pptx' : `Output-${sessionId}.pptx`,
+                  ...(replyLinks ? { replyKeys: await replyKeys('Output-a.pptx') } : {}),
                   size: '12',
                   mediaType:
                     'application/vnd.openxmlformats-officedocument.presentationml.presentation',
                   publishedAt: '2026-11-24T00:00:00Z',
                 },
+                ...(replyLinks
+                  ? [
+                      {
+                        ...scope,
+                        ownerRunId,
+                        fileId: 'workbook',
+                        locator: { kind: 'delivery' as const, key: 'delivery/1/job/workbook' },
+                        name: 'Report 2026.xlsx',
+                        size: '27',
+                        mediaType:
+                          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                        publishedAt: '2026-11-24T00:00:00Z',
+                        replyKeys: await replyKeys('reports/Report 2026.xlsx'),
+                      },
+                    ]
+                  : []),
               ]
             : [],
         },

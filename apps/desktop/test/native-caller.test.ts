@@ -2,7 +2,17 @@ import { expect, spyOn, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, realpath, rm, rmdir, writeFile } from 'node:fs/promises';
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  realpath,
+  rm,
+  rmdir,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -257,7 +267,7 @@ test('parent output IPC preserves child identity, refreshes late files and rejec
   }
 });
 
-test('desktop output operations hand off only verified copies and preserve earlier copies', async () => {
+test('output actions prefer a verified workspace original and preserve independent historical copies', async () => {
   const auth = authority();
   const port = client();
   const downloads = await realpath(await mkdtemp(join(tmpdir(), 'kite-reveal-output-')));
@@ -272,7 +282,36 @@ test('desktop output operations hand off only verified copies and preserve earli
   const name = '验收附件.txt';
   let resolvedName = name;
   const size = String(bytes.length);
-  port.resolveOutputFile = async (request) => {
+  const workspace = join(downloads, 'workspace');
+  await mkdir(join(workspace, 'reports'), { recursive: true });
+  const original = join(workspace, 'reports', name);
+  const root = join(downloads, 'Kite Outputs');
+  const edited = Buffer.from('edited local content');
+  await writeFile(original, edited);
+  await writeFile(join(workspace, name), 'wrong file');
+  const info = await lstat(workspace, { bigint: true });
+  const key = createHash('sha256')
+    .update(JSON.stringify([workspace, String(info.dev), String(info.ino)]))
+    .digest('hex');
+  let proof: string | undefined = key + '.' + encodeURIComponent('reports/' + name);
+  const newer = {
+    ...target,
+    fileId: 'newer',
+    locator: { ...target.locator, key: 'delivery/newer' },
+  };
+  let historical = false;
+  port.getSessionExecutionRoot = async () =>
+    ({ rootUri: pathToFileURL(workspace).href, revision: '1' }) as never;
+  port.queryOutputFiles = async () =>
+    ({
+      items: [...(historical ? [{ ...newer, name }] : []), { ...target, name: resolvedName }],
+    }) as never;
+  port.resolveOutputFile = async (request, options) => {
+    if (request.fileId === newer.fileId) {
+      if (proof) options?.outputOrigin?.(proof);
+      return {} as never;
+    }
+    if (proof) options?.outputOrigin?.(proof);
     expect(request).toEqual(target);
     return {
       summary: {
@@ -301,7 +340,18 @@ test('desktop output operations hand off only verified copies and preserve earli
       },
     } as never;
   };
-  const caller = new NativeCaller(port, () => {}, memoryPrivateData());
+  const caller = new NativeCaller(
+    port,
+    () => {},
+    memoryPrivateData(),
+    [],
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    true,
+  );
   const revealed: string[] = [];
   const opened: string[] = [];
   let openFailure = false;
@@ -309,11 +359,11 @@ test('desktop output operations hand off only verified copies and preserve earli
   const fileHost = {
     downloadsDirectory: () => downloads,
     showItemInFolder(path: string) {
-      expect(readFileSync(path)).toEqual(bytes);
+      expect(readFileSync(path)).toEqual(path === original ? edited : bytes);
       revealed.push(path);
     },
     async openPath(path: string) {
-      expect(readFileSync(path)).toEqual(bytes);
+      expect(readFileSync(path)).toEqual(path === original ? edited : bytes);
       if (openFailure) return 'no default application';
       opened.push(path);
       return '';
@@ -350,7 +400,53 @@ test('desktop output operations hand off only verified copies and preserve earli
       handlers.get(nativeChannel)!(auth.event, { ...request, method: 'outputs.openInApp' });
     const fromPreview = (action: 'reveal' | 'default') =>
       handlers.get(nativeChannel)!(auth.event, { ...request, method: 'outputs.openWith', action });
-    const root = join(downloads, 'Kite Outputs');
+    for (const run of [
+      reveal,
+      openInApp,
+      () => fromPreview('default'),
+      () => fromPreview('reveal'),
+    ])
+      expect(await run()).toEqual({ ok: true, value: null });
+    expect(opened).toEqual([original, original]);
+    expect(revealed).toEqual([original, original]);
+    // SVG opens in the isolated image viewer. Use the same original and fallback
+    // rules without launching a browser or creating a download.
+    const priorProof = proof;
+    resolvedName = '图表.svg';
+    proof = key + '.' + encodeURIComponent('reports/' + resolvedName);
+    const chart = join(workspace, 'reports', resolvedName);
+    await writeFile(chart, edited);
+    const display = join(workspace, 'preview');
+    const render = () => caller.materializeOutput(generation, target, display, () => {});
+    const local = await render();
+    expect(local.sourceHash).toBe(createHash('sha256').update(edited).digest('hex'));
+    expect(readFileSync(display)).toEqual(edited);
+    await rm(display);
+    await rm(chart);
+    const saved = await render();
+    expect(saved.sourceHash).toBe(hash);
+    expect(readFileSync(display)).toEqual(bytes);
+    resolvedName = name;
+    proof = priorProof;
+    openFailure = true;
+    expect(await openInApp()).toEqual({ ok: false, code: 'output_open_in_app_failed' });
+    openFailure = false;
+    expect(readFileSync(original)).toEqual(edited);
+    expect(await readdir(downloads)).toEqual(['workspace']);
+    historical = true;
+    expect(await reveal()).toEqual({ ok: true, value: null });
+    expect(dirname(dirname(revealed.at(-1)!))).toBe(root);
+    historical = false;
+    await rm(original);
+    expect(await openInApp()).toEqual({ ok: true, value: null });
+    expect(dirname(dirname(opened.at(-1)!))).toBe(root);
+    if (process.platform !== 'win32') {
+      await symlink(join(workspace, name), original);
+      expect(await reveal()).toEqual({ ok: true, value: null });
+      expect(dirname(dirname(revealed.at(-1)!))).toBe(root);
+    }
+    proof = undefined;
+    revealed.length = opened.length = 0;
     expect(await fromPreview('reveal')).toEqual({ ok: true, value: null });
     expect(revealed).toHaveLength(1);
     const first = revealed[0]!;

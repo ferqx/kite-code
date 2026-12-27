@@ -32,7 +32,7 @@ MP4 播放只为当前隔离预览登记准确的私有快照资源，播放器�
 
 Native父会话展示子 Agent 导出时，只从原授权后台目录的 carrier／Run 链派生显示关系，不创建父 delivery、不改原 child Artifact 或读取 scope。Main把子文件读取准入绑定当前父选择、主体、Store、原 child Session／Run和准确target，不能以相同主体、名字、路径、结果邮件或缓存成员集合代替子树授权。目录更新与连接／选择变化撤销旧准入；保存、预览、整理重试和明确输入导入分别核原来源，不把只读展示等同于执行权限。实现及受控验证归[Desktop产物来源](../../apps/desktop/docs/window-and-navigation.md#子-agent-文件归属与父会话呈现)。
 
-预览工具栏的外部打开、定位与终端交接使用按原授权来源导出的下载目录独立副本。预览或外部应用均不接收 Artifact 私有存储路径。另存仍使用宿主选定的目的地。见 [Desktop 预览工具栏](../../apps/desktop/docs/preview-and-plugins.md#预览工具栏与修改请求)。
+助手正文链接经[同轮路径核验](../../apps/desktop/docs/conversation.md#原消息文件路径与常规摘要)唯一命中交付文件时，与文件卡共用准确的 `OutputFileTarget`。暂存路径摘要仅用于匹配，不能授权读取私有目录。交付文件的默认打开和定位优先使用当前主会话核实的最新工作区原件，外部编辑作用于原件。历史版本、无法核实来源的交付、上传附件及终端交接继续使用按原授权来源导出的下载目录独立副本。SVG 通过离线预览读取已核实原件或归档。预览或外部应用均不接收 Artifact 私有存储路径。另存仍使用宿主选定的目的地。见 [Desktop 预览工具栏](../../apps/desktop/docs/preview-and-plugins.md#预览工具栏与修改请求)。
 
 继续修改必须经合法 input import 与[工作副本端口](../../packages/agent/src/tools/input-working-files.ts)，持久映射绑定原 command/import，命令受理后不覆盖用户编辑；不能直接写历史Blob或把私有Blob目录加入普通Shell写范围。Preview只消费原不可变快照，外部HTML/脚本不进入主Renderer。桌面隔离、导航和缓存限制归[Desktop owner](../../apps/desktop/README.md)。这不改变既有私有模型正文的下载禁令或Artifact GC授权。
 

@@ -41,6 +41,29 @@ test('document delivery identifies only a standalone bundled stage and exact cur
     expect(positive).toMatchObject({ source, sourceRoot: root, outputName: '发布 初稿.pptx' });
     expect(inspect(`${ps}'发布 初稿.pptx'`, true)).toEqual(positive);
     expect(inspect(`${posix}"$PWD/发布 初稿.pptx"`)).toEqual(positive);
+    const workspaceInput = (input: string, boundWorkspace = false) =>
+      describeDocumentDelivery({
+        command: posix + input,
+        root,
+        cwd: protectedDir,
+        powershell: false,
+        enabled: true,
+        boundWorkspace,
+        protectedPaths: [protectedDir],
+      });
+    expect(workspaceInput('"$KITE_WORKSPACE_DIR/发布 初稿.pptx"')).toBeUndefined();
+    expect(workspaceInput('"$KITE_WORKSPACE_DIR/发布 初稿.pptx"', true)).toEqual(positive);
+    expect(workspaceInput('"$KITE_WORKSPACE_DIR/../external.pptx"', true)).toBe('invalid-source');
+    expect(workspaceInput('"$KITE_WORKSPACE_DIR/protected/report.pptx"', true)).toBe(
+      'invalid-source',
+    );
+    for (const value of [
+      '"$KITE_WORKSPACE_DIR/$FILE"',
+      '"$KITE_WORKSPACE_DIR/$(pwd)"',
+      '"$KITE_WORKSPACE_DIR/发布 初稿.pptx" && true',
+      '"$OTHER/发布 初稿.pptx"',
+    ])
+      expect(workspaceInput(value, true)).toBeUndefined();
     for (const name of [
       outside,
       '../external.pptx',

@@ -530,6 +530,14 @@ export function useConversationProjection(
         renderTurnOutputs?.({
           turnId: entry.turnId,
           finalMessageId: finalGroup?.[0]?.id,
+          finalReplyText:
+            terminalStatus === 'completed' &&
+            !entry.intermediateReply &&
+            finalGroup?.[0]?.role === 'assistant' &&
+            finalGroup[0].settled &&
+            finalGroup[0].finalReply
+              ? (finalGroup[0].copyText ?? undefined)
+              : undefined,
           terminalStatus,
         });
       const snapshotOnly = Boolean(

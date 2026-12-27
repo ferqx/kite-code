@@ -9,7 +9,7 @@ export const prefixes = [
   '& $env:KITE_DOCUMENTS_BUN --no-install $env:KITE_DOCUMENTS_HELPER ',
 ];
 
-type Origin = { root: string; path: string };
+type Origin = { root: string; path: string; replyKeys?: string[] };
 type Base = Origin & { hash: string | null };
 type Version = {
   fileId: string;
@@ -69,9 +69,47 @@ export interface DocumentScope {
 export async function documentOrigin(
   script: string,
   workspace: string,
+  publication?: { kind: 'stage'; source: string } | { kind: 'publish'; name: string },
+  scope?: { storeId: string; sessionId: string },
 ): Promise<Origin | undefined> {
-  const path = deliveryPath(script, workspace);
-  return path ? { path, root: await rootKey(workspace) } : undefined;
+  // The approved argv may have replaced the original command completely.
+  // In particular, a relative stage input was resolved in the Job's actual cwd.
+  const path =
+    publication?.kind === 'stage'
+      ? relative(workspace, publication.source)
+      : (publication?.name ?? deliveryPath(script, workspace));
+  if (!path || isAbsolute(path) || !path.split(sep).every(isSessionOutputName)) return;
+  const root = await rootKey(workspace);
+  if (!scope) return { path, root };
+  // Do not put either spelling of the workspace path in the file list.
+  const replyKeys = [path, join(workspace, path)].map((target) =>
+    createHash('sha256')
+      .update(JSON.stringify([scope.storeId, scope.sessionId, target.split(sep).join('/')]))
+      .digest('hex'),
+  );
+  return { path, root, replyKeys };
+}
+
+export async function verifyProjectRevision(
+  runtime: Pick<AgentRuntime, 'requiredProjectRevision'>,
+  executionId: string,
+  workspace: string,
+  source: string,
+  signal: AbortSignal,
+) {
+  const expected = await runtime.requiredProjectRevision(executionId, source);
+  if (!expected) return;
+  if (expected === 'removed') throw Error('document_version_conflict');
+  // Only reached for a scoped stage whose prior project write did not commit.
+  // The helper also checks the original device/inode/size/timestamps on its open file.
+  const files = createWorkspaceFiles({ root: workspace, strictReads: true, protectReads: true });
+  try {
+    const path = relative(workspace, source).split(sep).join('/');
+    const snapshot = await files.readBytes(path, { maxBytes: 8 * 1024 * 1024, signal });
+    if (snapshot.baseline.hash !== expected) throw Error('document_version_conflict');
+  } finally {
+    await files.close();
+  }
 }
 
 async function originalPath(
@@ -134,13 +172,12 @@ async function originalPath(
 
 // The desktop independently checks its session root and the actual file. Never
 // expose the workspace path or infer provenance from a matching display name.
-export async function slideOriginHeader(
+export async function outputOriginHeader(
   runtime: Provenance,
   scope: Pick<DocumentScope, 'workspace' | 'expectedStoreId'>,
   sessionId: string,
   item: Version,
 ) {
-  if (!/\.pptx$/i.test(item.name)) return;
   const { path, root } = await originalPath(runtime, scope, sessionId, item);
   const encoded = encodeURIComponent(path.split(sep).join('/'));
   return encoded.length <= 4096 ? root + '.' + encoded : undefined;

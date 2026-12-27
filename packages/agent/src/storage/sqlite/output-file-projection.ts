@@ -15,6 +15,7 @@ export function projectOutputDeliveries(
                 SELECT d.key,d.json,
                   json_extract(d.json,'$.sourceRunId') AS run_id,
                   json_extract(d.json,'$.relativePath') AS path,
+                  json_extract(d.json,'$.replyKeys[0]') AS source_path_key,
                   json_extract(d.json,'$.reference.hash') AS content_hash,
                   CASE WHEN json_extract(d.json,'$.collectionId') IS NULL THEN 'files' ELSE 'shell' END AS producer_kind,
                   CASE WHEN c.fork_provenance_json IS NULL AND d.fork_provenance_json IS NULL
@@ -67,6 +68,10 @@ export function projectOutputDeliveries(
                 WHERE old.tool_order IS NOT NULL AND old.producer_order IS NOT NULL
                   AND newer.tool_order IS NOT NULL AND newer.producer_order IS NOT NULL
                   AND newer.run_id=old.run_id AND newer.path=old.path
+                  -- A standalone stage flattens the source into a Job-local
+                  -- file name. Never merge two proven distinct original paths.
+                  AND (old.source_path_key IS NULL OR newer.source_path_key IS NULL
+                    OR old.source_path_key=newer.source_path_key)
                   AND (newer.producer_kind=old.producer_kind OR
                     (old.content_hash IS NOT NULL AND newer.content_hash=old.content_hash))
                   AND old.completed_order IS NOT NULL AND newer.tool_order>old.completed_order

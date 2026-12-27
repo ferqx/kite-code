@@ -829,7 +829,7 @@ export async function queryOutputFiles(
     collectionBeforeKey?: string;
     limit?: number;
   },
-  options: { signal?: AbortSignal } = {},
+  options: { signal?: AbortSignal; includeStagingKey?: boolean } = {},
 ) {
   this.requireCapability('output_files');
   if (input.generatedImagesOnly) this.requireCapability('generated_image_outputs');

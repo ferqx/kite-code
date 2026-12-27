@@ -48,7 +48,9 @@ Windows x64／Electron 44.3.0 隔离实窗使用 H.264／AAC 合成 MP4 验证�
 
 Office、Microsoft 365 和 PDF 的文件图标由 UI 的[文件格式映射](../../../packages/ui/src/desktop/output-file-format.ts)统一选择。待发送、发送占位和历史消息共用同一文件卡。2026-11-24 在 Windows x64／Chrome 158 使用[附件浏览器夹具](../test/image-previews-browser-runner.fixture.ts)的 `--office-attachments` 验证 15 种图标，覆盖 1280／390px 深浅主题下的添加、移除、投递占位、保存接管、横向浏览、切回、重开和失败。另通过正文文件引用与轮次产物浏览器回归。验证使用隔离的桌面渲染组件和受控回执。该夹具旧的 `--attachments` 图片场景缺少当前原生预览桥接，等待读取图片超时。
 
-正文可以引用 Shell 交付回执提供的本机绝对路径。共享 Markdown 识别盘符路径和以斜杠开头的本机路径，保留模型给出的标签。Windows 的准确盘符路径由 `messageFile.open` 识别，再校验原会话、工作区、实际文件与当前读取权限。链接使用实际保存位置，指向项目外可读文件时也能在输出归档前打开。文件卡读取固定快照，提供预览和另存。普通网页与明确的绝对文件链接有下划线，历史虚拟路径保留为文字。 [交付回执](../../../packages/agent/src/tools/documents/README.md#成品路径与交付) · [浏览器回归](../test/markdown-content-browser-runner.fixture.ts) · [桌面入口回归](../test/native-file-changes.test.ts)
+正文可以引用 Shell 交付回执提供的本机绝对路径。共享 Markdown 识别盘符路径和以斜杠开头的本机路径，保留模型给出的标签。Windows 的准确盘符路径由 `messageFile.open` 识别，再校验原会话、工作区、实际文件与当前读取权限。已归档的同轮交付按[正文链接身份](conversation.md#原消息文件路径与常规摘要)转到文件卡的打开动作。未匹配到交付时仍检查实际保存位置，项目外可读文件在归档前也能打开。文件卡另存保留交付时的内容。普通网页与明确的绝对文件链接有下划线，历史虚拟路径保留为文字。 [交付回执](../../../packages/agent/src/tools/documents/README.md#成品路径与交付) · [浏览器回归](../test/markdown-content-browser-runner.fixture.ts) · [桌面入口回归](../test/native-file-changes.test.ts)
+
+[轮次文件卡](../src/native-output-files.tsx)只用已完成轮次的可核实最终正文做[显示排序](../src/native-reply-files.ts)。沿用桌面 Markdown 解析器，忽略引用块、代码、图片、删除线、外部地址和路径回退。相对地址按工作区根目录理解，路径只解码一次。Store、Session、Run 和交付来源必须一致。只在非分页的完整集合中按唯一命中的第一次出现排序。缺少证明、超出 65,536 个代码单元或超过 100 个不同候选时保留原顺序。链接标题不代表授权。父轮正文不排序子来源，选择、另存和打开仍用准确 target。缓存只保留本轮链接顺序，重读时使用当前已准入的文件。[路径回归](../test/native-reply-files.test.ts) · [交互回归](../test/isolated/native-output-files-dom.test.tsx) · [明暗主题逐帧验证](../test/native-history-presentation-browser-runner.fixture.ts)
 
 同会话收尾刷新期间，正文链接和预览复核沿用已验证的消息读取身份。预览仍绑定原选择和历史代际，按原消息和实际磁盘文件校验每次读取。连接重置、切换会话、工作区失效和实际文件变更继续使旧句柄失效。 [收尾刷新回归](../test/native-caller.test.ts)
 

@@ -59,13 +59,21 @@ export function describeDocumentDelivery(input: {
   cwd: string;
   powershell: boolean;
   enabled: boolean;
+  boundWorkspace?: boolean;
   protectedPaths: readonly string[];
 }): DocumentDelivery | 'invalid-source' | undefined {
   if (!input.enabled) return;
   const prefix = input.powershell ? powershellPrefix : posixPrefix;
   const command = input.command.trim();
   if (!command.startsWith(prefix)) return;
-  const value = literal(command.slice(prefix.length), input.powershell);
+  const token = command.slice(prefix.length);
+  // Only the host-bound root has this meaning. Never expand arbitrary shell
+  // expressions or read an environment variable supplied by the command.
+  const workspacePath =
+    input.boundWorkspace && !input.powershell
+      ? /^"\$KITE_WORKSPACE_DIR\/([^"$`\\\r\n“”]+)"$/u.exec(token)?.[1]
+      : undefined;
+  const value = workspacePath ?? literal(token, input.powershell);
   if (value === undefined) return;
   if (
     !value ||
@@ -75,7 +83,8 @@ export function describeDocumentDelivery(input: {
     value.split(/[\\/]/u).some((part) => part === '..')
   )
     return 'invalid-source';
-  const path = resolve(input.cwd, value);
+  if (workspacePath && isAbsolute(workspacePath)) return 'invalid-source';
+  const path = resolve(workspacePath ? input.root : input.cwd, value);
   const sourceRoot = input.root;
   if (
     !contained(sourceRoot, path) ||
@@ -217,6 +226,7 @@ export async function createDocumentDelivery(
     return describeDocumentDelivery({
       ...input,
       root: input.workspaceRoot,
+      boundWorkspace: options.platform === 'darwin' && !!options.scratch,
       powershell,
       command: value.command,
       cwd,

@@ -49,7 +49,11 @@ export async function renderOutputPdfPage(
 export async function resolveOutputFile(
   this: AgentClient,
   target: import('../generated/api').OutputFileTarget,
-  options: { signal?: AbortSignal; slideOrigin?: (proof: string) => void } = {},
+  options: {
+    signal?: AbortSignal;
+    slideOrigin?: (proof: string) => void;
+    outputOrigin?: (proof: string) => void;
+  } = {},
 ) {
   this.requireCapability('output_files');
   target = {
@@ -69,11 +73,17 @@ export async function resolveOutputFile(
       method: 'POST',
       body: { expectedStoreId: target.storeId, target },
       signal: options.signal,
-      slideOrigin: options.slideOrigin
+      outputOrigin: options.outputOrigin
         ? (value) => {
             origin = value;
           }
         : undefined,
+      slideOrigin:
+        !options.outputOrigin && options.slideOrigin
+          ? (value) => {
+              origin = value;
+            }
+          : undefined,
     },
   );
   if (generation !== this.connectionGeneration) throw new ClientError('connection_superseded');
@@ -86,7 +96,7 @@ export async function resolveOutputFile(
     result.reference.mediaType !== result.summary.mediaType
   )
     throw new ClientError('output_file_scope_mismatch');
-  if (origin) options.slideOrigin?.(origin);
+  if (origin) (options.outputOrigin ?? options.slideOrigin)?.(origin);
   return result;
 }
 

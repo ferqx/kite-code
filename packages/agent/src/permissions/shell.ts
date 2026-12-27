@@ -300,7 +300,11 @@ export async function createShellConfiguration(input: {
       git,
       nativeWorker ? hashShellObject(powerShellLaunchIdentities(nativeWorker)) : undefined,
     );
-    const documents = await createDocumentDelivery(riskOptions, { ...options, outputCollection });
+    const documents = await createDocumentDelivery(riskOptions, {
+      ...options,
+      outputCollection,
+      scratch,
+    });
     type BoundReadLaunch = ReadLaunch & Partial<OfficeCliReadLaunch>;
     const readPlan = (
       ...args: Parameters<typeof workspaceReadPlan>
@@ -1017,6 +1021,8 @@ export async function createShellConfiguration(input: {
             const testView = direct && 'operands' in direct ? direct.operands : projectCopy;
             const scratchOnly = !!auto && usesManagedScratch(parsed);
             const publication = auto ? documents.publication(parsed) : undefined;
+            const staged =
+              delivery.proof && delivery.proof !== 'invalid-source' ? delivery.proof : undefined;
             const readOnly =
               !!host &&
               !windows &&
@@ -1044,6 +1050,7 @@ export async function createShellConfiguration(input: {
               testView ||
               readOnly ||
               publication ||
+              staged ||
               roots ||
               parsed.workdir !== undefined ||
               omitDesktop
@@ -1054,6 +1061,11 @@ export async function createShellConfiguration(input: {
                     worktreeRoots: roots,
                     scratchOnly,
                     publicationTarget: publication?.target,
+                    document: publication
+                      ? { kind: 'publish', name: publication.target }
+                      : staged
+                        ? { kind: 'stage', source: staged.source }
+                        : undefined,
                     workspaceReadOnly: readOnly,
                     testView,
                     publicNetworkOnly: broker,

@@ -207,7 +207,14 @@ function* observe(this: SqliteOperations, method: string, args: unknown[]): Read
         const outputs =
           read.outputSubjectId === undefined
             ? undefined
-            : readConversationOutputs(this, selected, storeId, read.outputSubjectId, runs);
+            : readConversationOutputs(
+                this,
+                selected,
+                storeId,
+                read.outputSubjectId,
+                runs,
+                read.includeReplyKeys,
+              );
         this.db.run('COMMIT');
         return {
           storeId,

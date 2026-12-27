@@ -608,8 +608,10 @@ export function captureMacosHostLaunch(
             const protectedPaths = excluded
               .filter((path) => within(workspace.canonical, path))
               .map((path) => relative(workspace.canonical, path));
-            launch.commitView = () =>
+            launch.settleView = (mode, observeRevisions) =>
               commitProject({
+                inspectOnly: mode === 'inspect',
+                observeRevisions,
                 root: workspace,
                 control,
                 before,

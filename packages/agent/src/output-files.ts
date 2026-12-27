@@ -14,7 +14,7 @@ export interface PreparedShellOutputDirectory {
   cleanupTransferred: true;
   /** Existing allocation for another process of this same live Shell Job. */
   outputIdentity?: OutputDirectoryIdentity;
-  documentOrigin?: { root: string; path: string };
+  documentOrigin?: { root: string; path: string; replyKeys?: string[] };
   /** Call after the original producer's process and durable terminal result are confirmed. */
   discardAfterFailedProducer?: () => Promise<void>;
 }
@@ -36,6 +36,10 @@ export interface OutputFileSummary extends OutputFileTarget {
   publishedAt: string;
   /** Display grouping for a proven session-relative delivery path. */
   pathKey?: string;
+  /** Scoped workspace link hints. Neither a filesystem path nor an access grant. */
+  replyKeys?: string[];
+  /** Exact Job output link, scoped like replyKeys and derived only on desktop click. */
+  stagingKey?: string;
   /** SHA-256 of the saved artifact, included on request. */
   contentHash?: string;
 }
@@ -67,6 +71,7 @@ export interface ConversationOutputPage {
 }
 export interface OutputFileRecord {
   fileId: string;
+  replyKeys?: string[];
   /** Original image-tool delivery, displayed in the transcript instead of file lists. */
   generatedImage?: true;
   collectionId: string | null;
@@ -132,6 +137,8 @@ export interface OutputFilesQuery extends OutputScope {
   /** Dedicated export listing. The ordinary output list excludes inline images. */
   generatedImagesOnly?: boolean;
   includePathKey?: boolean;
+  includeReplyKeys?: boolean;
+  includeStagingKey?: boolean;
   includeContentHash?: boolean;
   runId?: string;
   beforeKey?: string;

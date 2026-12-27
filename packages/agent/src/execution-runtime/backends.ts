@@ -4,6 +4,7 @@ import {
   createWindowsShellJob,
 } from '@kite-ai/agent/jobs/shell';
 import type { MacosHostPaths } from '../jobs/host-preparation';
+import type { DocumentPublication } from '../jobs/output-collection';
 import type { WindowsShellOptions } from '../jobs/windows-shell';
 import type { FileSelection } from '../permissions/direct-process';
 import type { ShellAsset } from '../permissions/shell-assets';
@@ -48,6 +49,7 @@ interface BackendRequest {
   slotProof?: string;
   scratchOnly?: boolean;
   publicationTarget?: string;
+  document?: DocumentPublication;
   workspaceReadOnly?: boolean;
   testView?: boolean | FileSelection;
   publicNetworkOnly?: boolean;
@@ -82,6 +84,7 @@ export function createBackendFactory(binding: BackendBinding) {
     slotProof,
     scratchOnly = false,
     publicationTarget,
+    document,
     workspaceReadOnly = false,
     testView = false,
     publicNetworkOnly = false,
@@ -95,6 +98,14 @@ export function createBackendFactory(binding: BackendBinding) {
     );
     const launchOptions = {
       ...jobOptions,
+      ...(document && jobOptions.outputCollection
+        ? {
+            outputCollection: {
+              prepare: (context, identity, command) =>
+                jobOptions.outputCollection!.prepare(context, identity, command, document),
+            } satisfies NonNullable<ShellConfigurationOptions['outputCollection']>,
+          }
+        : {}),
       env,
       trustedWorkerLaunch: (command: string) => {
         const worker = jobOptions.trustedWorkerLaunch?.(command);

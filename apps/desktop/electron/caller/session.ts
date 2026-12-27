@@ -20,8 +20,10 @@ import type { OutputDraftFile } from '../../src/output-files-bridge';
 import { callerMetadata as buildCallerMetadata, callerCanonical } from '../caller-journal';
 import type { DesktopFileApplicationHost } from '../desktop-file-applications';
 import { openPreviewFile, type PreviewFileHost } from '../file-preview-actions';
+import { LocalFilePreview } from '../local-file-preview';
 import { NativeOfficeEditor } from '../office-editor';
 import { canOpenOutputInApp, createOutputCopyPath, saveOutputFile } from '../output-files';
+import { workspaceDelivery } from '../pptx-delivery-source';
 import type { DraftScope } from '../private-data';
 import { registerProjectlessWorkspace } from '../projectless-workspace';
 import { NativeUploadedFilePreview } from '../uploaded-file-preview';
@@ -454,15 +456,43 @@ export async function materializeOutput(
   target: OutputFileTarget,
   path: string,
   check: () => void,
+  signal?: AbortSignal,
 ) {
   const resolved = await this.admitOutputTarget(generation, target);
   const access = this.outputTargetCheck(generation, target);
-  access();
-  check();
-  await saveOutputFile(this.client, target, path, () => {
+  const current = () => {
+    signal?.throwIfAborted();
     access();
     check();
-  });
+  };
+  current();
+  if (/\.svg$/i.test(resolved.summary.name)) {
+    const original = await workspaceDelivery(
+      this,
+      generation,
+      target,
+      resolved.reference.hash,
+      resolved.summary.name,
+      current,
+    ).catch(() => undefined);
+    current();
+    if (original) {
+      const handle = await LocalFilePreview.create(async (use) => {
+        original.validate();
+        await use(original.path);
+      }, current).catch(() => undefined);
+      current();
+      if (handle) {
+        try {
+          const snapshot = await handle.materialize(path, signal);
+          return { ...resolved.summary, ...snapshot };
+        } finally {
+          handle.release();
+        }
+      }
+    }
+  }
+  await saveOutputFile(this.client, target, path, current, signal);
   return { ...resolved.summary, sourceHash: resolved.reference.hash };
 }
 
@@ -569,25 +599,41 @@ export async function operateOutputCopy(
   action: FilePreviewCopyAction,
   checkSender: () => void,
 ) {
+  const { generation, target } = request;
+  const file = await this.admitOutputTarget(generation, target);
+  const access = this.outputTargetCheck(generation, target);
+  const current = () => {
+    access();
+    checkSender();
+  };
+  current();
+  const name = file.summary.name;
+  if (action === 'default' && !canOpenOutputInApp(name))
+    throw Error('output_open_in_app_unsupported');
+  if (action === 'default' || action === 'reveal') {
+    const original = await workspaceDelivery(
+      this,
+      generation,
+      target,
+      file.reference.hash,
+      name,
+      current,
+    ).catch(() => undefined);
+    current();
+    if (original)
+      return this.openPreviewApplication(action, original.path, host, original.validate);
+  }
+  if (isDesktopApplicationId(action)) {
+    await this.checkPreviewApplication(action, name);
+    current();
+  }
   let destination: string | undefined;
   try {
-    await this.saveOutput(
-      request,
-      async (name) => {
-        if (action === 'default' && !canOpenOutputInApp(name)) {
-          throw Error('output_open_in_app_unsupported');
-        }
-        if (isDesktopApplicationId(action)) {
-          await this.checkPreviewApplication(action, name);
-          this.outputTargetCheck(request.generation, request.target)();
-          checkSender();
-        }
-        destination = await createOutputCopyPath(host.downloadsDirectory(), name);
-        return destination;
-      },
-      checkSender,
-      (path, current) => this.openPreviewApplication(action, path, host, current),
-    );
+    destination = await createOutputCopyPath(host.downloadsDirectory(), name);
+    current();
+    await saveOutputFile(this.client, target, destination, current);
+    current();
+    await this.openPreviewApplication(action, destination, host, current);
   } catch (error) {
     if (destination) {
       await rm(destination, { force: true }).catch(() => {});

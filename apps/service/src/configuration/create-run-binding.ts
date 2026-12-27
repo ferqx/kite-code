@@ -94,7 +94,12 @@ import {
   shellSnapshotForHistory,
 } from '../worktree-host';
 import type { createBindings } from './create-bindings';
-import { type DocumentScope, documentOrigin, writeDocumentBases } from './document-origin';
+import {
+  type DocumentScope,
+  documentOrigin,
+  verifyProjectRevision,
+  writeDocumentBases,
+} from './document-origin';
 import { resolveSettings } from './resolve-settings';
 import { prepareSessionDocument } from './session-documents';
 import {
@@ -991,10 +996,18 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
                   },
                   scratch,
                   outputCollection: {
-                    async prepare(context, identity, script) {
+                    async prepare(context, identity, script, publication) {
                       if (!processBindings.policyRuntime)
                         throw new AgentError('execution_scope_unavailable');
                       let origin: Awaited<ReturnType<typeof documentOrigin>>;
+                      if (publication?.kind === 'stage')
+                        await verifyProjectRevision(
+                          processBindings.policyRuntime,
+                          context.executionId,
+                          workspaceRoot,
+                          publication.source,
+                          context.signal,
+                        );
                       if (script) {
                         const key = JSON.stringify([context.sessionId, workspaceRoot]);
                         let bases = documentBases.get(key);
@@ -1022,7 +1035,12 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
                           script,
                         );
                         await writeDocumentBases(scope, identity.canonical);
-                        origin = await documentOrigin(script, workspaceRoot);
+                      }
+                      if (script || publication) {
+                        origin = await documentOrigin(script ?? '', workspaceRoot, publication, {
+                          storeId: command.originStoreId,
+                          sessionId: context.sessionId,
+                        });
                       }
                       const allocation =
                         await processBindings.policyRuntime.prepareOutputCollection(

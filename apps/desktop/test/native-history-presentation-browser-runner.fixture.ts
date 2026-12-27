@@ -180,6 +180,7 @@ const report = {
     historicalFrames: HistoricalOutputFrame[];
     failedReadFrames: OutputFrame[];
     catchupFrames: OutputFrame[];
+    replyFrames: OutputFrame[];
   }[],
 };
 const outputsOnly = process.argv.includes('--turn-outputs');
@@ -681,6 +682,27 @@ try {
         ),
       );
       assert.equal(catchupRequests.length, 1);
+      await page.goto(
+        new URL('?mode=switch&turns=2&viewAll=true&turnOutputs=1&replyLinks=1', server.url).href,
+      );
+      await page.waitForFunction(
+        () =>
+          window.outputFrames.filter((frame) => frame.visible && frame.files.length === 2).length >=
+          10,
+      );
+      const replyFrames = await page.evaluate(() =>
+        window.outputFrames.filter((frame) => frame.visible && frame.files.length > 0),
+      );
+      for (const frame of replyFrames)
+        assert.deepEqual(frame.files, ['Report 2026.xlsx', 'Output-a.pptx']);
+      assert.equal(new Set(replyFrames.map((frame) => frame.node)).size, 1);
+      await first.locator('.output-file-open').first().click();
+      assert.equal(
+        await page.evaluate(() => window.historyPresentationFixture.openInAppTargets[0]?.fileId),
+        'workbook',
+      );
+      await page.evaluate(() => window.historyPresentationFixture.finishOpenInApp());
+      await page.screenshot({ path: path.join(artifact, `outputs-${theme}-reply-order.png`) });
       assert.deepEqual(errors, []);
       report.outputPresentation.push({
         theme,
@@ -689,6 +711,7 @@ try {
         historicalFrames,
         failedReadFrames,
         catchupFrames,
+        replyFrames,
       });
       await Bun.write(path.join(artifact, 'report.json'), JSON.stringify(report, null, 2));
       console.log(

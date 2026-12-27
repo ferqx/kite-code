@@ -11,6 +11,7 @@ export function readConversationOutputs(
   storeId: string,
   subjectId: string,
   runs: readonly RunRecord[],
+  includeReplyKeys = false,
 ): ConversationOutputPage[] {
   const visibleRuns = runs.filter((run) => run.sessionId === session.id).slice(-8);
   if (!visibleRuns.length) return [];
@@ -20,7 +21,13 @@ export function readConversationOutputs(
     try {
       const page = readOpeningOutputPage(
         db,
-        { expectedStoreId: storeId, subjectId, sessionId: source.sessionId, runId: source.runId },
+        {
+          expectedStoreId: storeId,
+          subjectId,
+          sessionId: source.sessionId,
+          runId: source.runId,
+          includeReplyKeys,
+        },
         6,
       );
       if (page && (!source.child || page.items.length || page.nextCursor))

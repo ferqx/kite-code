@@ -45,6 +45,13 @@ test(
   30000,
 );
 
+for (const paired of [true, false])
+  test(
+    `non-slide origin hints are confined to an explicitly paired desktop (paired=${paired})`,
+    () => verifyOutputFiles(false, undefined, false, true, paired),
+    30000,
+  );
+
 test(
   'real HTTP output stream and input preparation preserve exact source and edited work after ACK',
   () => verifyOutputFiles(false),
@@ -105,7 +112,8 @@ async function verifyOutputFiles(
     storedType: 'text/plain',
   },
   withGeneration = false,
-  slides = false,
+  withOrigin = false,
+  paired = withOrigin,
 ) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'kite-office-http-')));
   const profile = { dataRoot: join(root, 'profile'), profile: 'test' },
@@ -115,6 +123,7 @@ async function verifyOutputFiles(
   const tasks = new WeakMap<JobHandle, Promise<number>>();
   const spawned: number[] = [],
     closed: number[] = [];
+  let outputDirectory: string | undefined;
   const job: JobDefinition = {
     id: 'shell.command',
     version: '1',
@@ -129,7 +138,8 @@ async function verifyOutputFiles(
         context,
         { runtimeTemp, cleanup: () => removeRuntimeTempAsync(runtimeTemp) },
       );
-      const origin = slides
+      outputDirectory = allocation.env.KITE_OUTPUT_DIR;
+      const origin = withOrigin
         ? await documentOrigin(
             `"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" stage --input 'slides/${source.name}'`,
             root,
@@ -237,7 +247,7 @@ async function verifyOutputFiles(
   });
   const service = await startService({
     runtime,
-    desktopPaired: slides,
+    desktopPaired: paired,
     outputPreviews: createOutputPreviews(runtime, paths.profilePath, 'owner'),
     profile: {
       dataRoot: profile.dataRoot,
@@ -325,15 +335,36 @@ async function verifyOutputFiles(
     }
     expect(page.items).toHaveLength(1);
     const target = page.items[0]!;
-    if (slides) {
+    expect(target.stagingKey).toBeUndefined();
+    const runQuery = { scope: page.scope, runId: target.ownerRunId };
+    const linkedFiles = await client.queryOutputFiles(runQuery, { includeStagingKey: true });
+    const destination = join(outputDirectory!, source.name).replaceAll('\\', '/');
+    const stagingKey = createHash('sha256')
+      .update(JSON.stringify([storeId, 's', destination]))
+      .digest('hex');
+    expect(linkedFiles.items[0]?.stagingKey).toBe(paired ? stagingKey : undefined);
+    expect(JSON.stringify(linkedFiles)).not.toContain(outputDirectory!);
+    expect((await client.queryOutputFiles(runQuery)).items[0]?.stagingKey).toBeUndefined();
+    if (withOrigin) {
       const normal = await client.resolveOutputFile(target);
       let proof: string | undefined;
       const linked = await client.resolveOutputFile(target, {
-        slideOrigin: (value) => {
+        outputOrigin: (value) => {
           proof = value;
         },
       });
       expect(normal).toEqual(linked);
+      let slideProof: string | undefined;
+      await client.resolveOutputFile(target, {
+        slideOrigin: (value) => {
+          slideProof = value;
+        },
+      });
+      expect(slideProof).toBe(source.name.endsWith('.pptx') ? proof : undefined);
+      if (!paired) {
+        expect(proof).toBeUndefined();
+        return;
+      }
       expect(proof).toMatch(/^[a-f0-9]{64}\./);
       expect(decodeURIComponent(proof!.slice(65))).toBe('slides/' + source.name);
       expect(JSON.stringify(normal)).not.toContain('slides/');

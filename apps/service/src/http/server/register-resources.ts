@@ -1,7 +1,7 @@
 import { AgentError } from '@kite-ai/agent';
 import { inlineRequest } from '@kite-ai/trajectory';
 import { createArtifactStream } from '../../artifact-stream';
-import { slideOriginHeader } from '../../configuration/document-origin';
+import { outputOriginHeader } from '../../configuration/document-origin';
 import { modelInputResponse, modelOutputResponse } from '../../model-input-response';
 import { resolveSessionExecutionRoot } from '../../session-execution-root';
 import { registerTraceExtensionRoutes } from '../../trace-extensions/http';
@@ -527,6 +527,14 @@ export function registerResources(serviceHost: ReturnType<typeof createServer>) 
           ...(query.data.limit ? { limit: Number(query.data.limit) } : {}),
           ...(query.data.generatedImagesOnly === 'true' ? { generatedImagesOnly: true } : {}),
           ...(query.data.includePathKey === 'true' ? { includePathKey: true } : {}),
+          ...(query.data.runId && context.req.header('x-kite-reply-links') === '1'
+            ? { includeReplyKeys: true }
+            : {}),
+          ...(options.desktopPaired &&
+          query.data.runId &&
+          context.req.header('x-kite-staging-link') === '1'
+            ? { includeStagingKey: true }
+            : {}),
           ...(query.data.includeContentHash === 'true' ? { includeContentHash: true } : {}),
         }),
       ),
@@ -643,17 +651,22 @@ export function registerResources(serviceHost: ReturnType<typeof createServer>) 
       subjectId,
       target,
     });
+    const originHeader =
+      context.req.header('x-kite-output-origin') === '1'
+        ? 'x-kite-output-origin'
+        : context.req.header('x-kite-slide-origin') === '1' && /\.pptx$/i.test(record.name)
+          ? 'x-kite-slide-origin'
+          : undefined;
     if (
       options.desktopPaired &&
-      context.req.header('x-kite-slide-origin') === '1' &&
+      originHeader &&
       target.locator.kind === 'delivery' &&
       record.fileId === target.fileId &&
       record.reference.storeId === target.storeId &&
       record.reference.sessionId === target.sessionId &&
       record.reference.subjectId === subjectId &&
       record.reference.scope.kind === 'session' &&
-      record.reference.scope.id === target.sessionId &&
-      /\.pptx$/i.test(record.name)
+      record.reference.scope.id === target.sessionId
     ) {
       context.header('cache-control', 'no-store');
       try {
@@ -663,13 +676,13 @@ export function registerResources(serviceHost: ReturnType<typeof createServer>) 
             sessionId: target.sessionId,
           });
           if (binding.workspaceId === session.workspaceId) {
-            const origin = await slideOriginHeader(
+            const origin = await outputOriginHeader(
               runtime,
               { workspace: root, expectedStoreId },
               target.sessionId,
               record,
             );
-            if (origin) context.header('x-kite-slide-origin', origin);
+            if (origin) context.header(originHeader, origin);
           }
         }
       } catch {

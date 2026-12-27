@@ -15,6 +15,7 @@ async function latestDelivery(
   target: OutputFileTarget,
   name: string,
   signal: AbortSignal,
+  origin?: string,
 ) {
   if (target.locator.kind !== 'delivery') return false;
   const scope = { storeId: target.storeId, sessionId: target.sessionId };
@@ -25,26 +26,33 @@ async function latestDelivery(
       { scope, beforeKey, limit: 50 },
       { signal: lookup },
     );
-    const newest = page.items.find((row) => row.locator.kind === 'delivery' && row.name === name);
-    if (newest)
-      return (
-        newest.fileId === target.fileId &&
-        newest.locator.kind === 'delivery' &&
-        newest.locator.key === target.locator.key
-      );
+    for (const row of page.items) {
+      if (row.locator.kind !== 'delivery' || row.name !== name) continue;
+      if (row.fileId === target.fileId) return row.locator.key === target.locator.key;
+      if (!origin) return false;
+      // Two verified originals in different directories can have the same name.
+      let other: string | undefined;
+      await caller.client.resolveOutputFile(row, {
+        signal: lookup,
+        outputOrigin: (value) => {
+          other = value;
+        },
+      });
+      if (!other || other === origin) return false;
+    }
     beforeKey = page.nextCursor;
   } while (beforeKey && !beforeKey.startsWith('legacy/'));
   return false;
 }
 
-export async function deliverySlideSource(
+async function deliverySource(
   caller: NativeCaller,
   generation: number,
   target: OutputFileTarget,
   hash: string,
   signal: AbortSignal,
   check: () => void,
-  destination: string,
+  slide: boolean,
 ) {
   if (!caller.localFileReferences || target.locator.kind !== 'delivery') return;
   const { sessionId, storeId } = target;
@@ -65,18 +73,18 @@ export async function deliverySlideSource(
     current();
     const lookup = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
     let proof: string | undefined;
+    const receive = (value: string) => {
+      proof = value;
+    };
     const { summary, reference } = await caller.client.resolveOutputFile(target, {
       signal: lookup,
-      slideOrigin: (value) => {
-        proof = value;
-      },
+      ...(slide ? { slideOrigin: receive } : { outputOrigin: receive }),
     });
     if (
       !proof ||
       !/^[a-f0-9]{64}\./.test(proof) ||
       reference.hash !== hash ||
-      !/\.pptx$/i.test(summary.name) ||
-      BigInt(summary.size) > 33554432n
+      (slide && (!/\.pptx$/i.test(summary.name) || BigInt(summary.size) > 33554432n))
     )
       throw Error('local_preview_changed');
     const parts = decodeURIComponent(proof.slice(65)).split('/');
@@ -99,7 +107,7 @@ export async function deliverySlideSource(
     };
     if (!within(root) || caller.referenceProtectedRoots.some(within))
       throw Error('local_preview_changed');
-    return { root, path, parts, key: proof.slice(0, 64), revision: binding.revision };
+    return { root, path, parts, proof, key: proof.slice(0, 64), revision: binding.revision };
   };
   const source = await resolve();
   const validate = () => {
@@ -117,13 +125,45 @@ export async function deliverySlideSource(
       if (
         stat.isSymbolicLink() ||
         (path === source.path
-          ? !stat.isFile() || stat.nlink !== 1n || stat.size > 33554432n
+          ? !stat.isFile() || stat.nlink !== 1n || (slide && stat.size > 33554432n)
           : !stat.isDirectory())
       )
         throw Error('local_preview_changed');
     }
     if (realpathSync.native(path) !== path) throw Error('local_preview_changed');
   };
+  return { source, resolve, validate, current };
+}
+
+export async function workspaceDelivery(
+  caller: NativeCaller,
+  generation: number,
+  target: OutputFileTarget,
+  hash: string,
+  name: string,
+  check: () => void,
+) {
+  const signal = AbortSignal.timeout(5000);
+  const binding = await deliverySource(caller, generation, target, hash, signal, check, false);
+  if (!binding || basename(binding.source.path) !== name) return;
+  const { source, validate } = binding;
+  if (!(await latestDelivery(caller, target, name, signal, source.proof))) return;
+  validate();
+  return { path: source.path, validate };
+}
+
+export async function deliverySlideSource(
+  caller: NativeCaller,
+  generation: number,
+  target: OutputFileTarget,
+  hash: string,
+  signal: AbortSignal,
+  check: () => void,
+  destination: string,
+) {
+  const binding = await deliverySource(caller, generation, target, hash, signal, check, true);
+  if (!binding) return;
+  const { source, resolve, validate, current } = binding;
   let admitted = false;
   const handle = await LocalFilePreview.create(async (use) => {
     if (admitted) {

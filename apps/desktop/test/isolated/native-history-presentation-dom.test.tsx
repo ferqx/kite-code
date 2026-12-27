@@ -81,6 +81,52 @@ test('message file failures use the current conversation Toast and retire old fi
   }
 });
 
+test('a matched reply link opens the same output target once and ignores stale admissions', async () => {
+  const target = {
+    storeId: 'store',
+    sessionId: 'root',
+    fileId: 'delivery-file',
+    locator: { kind: 'delivery' as const, key: 'delivery/exact' },
+  };
+  const file = {
+    ...target,
+    ownerRunId: 'old-run',
+    name: 'missing.txt',
+    mediaType: 'text/plain',
+    size: '5',
+    publishedAt: '',
+  };
+  const pending = Promise.withResolvers<void>();
+  let clicks = 0;
+  const f = fixture(false, false, false, {
+    openMessageFile: async () => {
+      if (++clicks === 2) await pending.promise;
+      return { kind: 'messageFile.delivery', file };
+    },
+  });
+  const click = () =>
+    act(async () => {
+      f.host.querySelector<HTMLElement>('.agent-turn-final .file-link')!.click();
+    });
+  try {
+    await f.render();
+    await f.release('runs');
+    await f.release('tools');
+    await f.until(() => !!f.host.querySelector('.agent-turn-final .file-link'));
+    await click();
+    const opens = () => f.requests.filter((r) => r.method === 'outputs.openInApp');
+    expect(opens()).toEqual([{ method: 'outputs.openInApp', generation: 1, target }]);
+    await click();
+    await f.select('Other session');
+    await f.until(() => !!f.host.textContent?.includes('Other ready'));
+    await act(async () => pending.resolve());
+    expect(clicks).toBe(2);
+    expect(opens()).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+});
+
 test('message link retains its tab and re-admits the original source after session switch', async () => {
   const identity = 'c'.repeat(64);
   let admission = 0;

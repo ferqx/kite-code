@@ -1,6 +1,6 @@
 # Client
 
-[resolveOutputFile](src/client/session-input.ts) 的可选 slideOrigin 回调仅供配对桌面请求 PPTX 来源提示。回调缺失时沿用普通交付查询，不改变返回对象。来源提示须由宿主结合执行根、会话和文件版本核实。
+[resolveOutputFile](src/client/session-input.ts) 的可选 `slideOrigin` 回调仅供配对桌面请求 PPTX 来源提示。`outputOrigin` 用于打开、定位各格式的交付原件。两者在连接、目标与响应核实后才交付来源提示。回调缺失时沿用普通交付查询，不改变返回对象。来源提示须由宿主结合执行根、会话和文件版本核实。
 
 [AgentClient.editInline](src/client/core.ts) 只向已连接的本机配对服务请求局部编辑。独立校验 Store、连接代际、取消信号与返回目标，不使用主会话 submit。成功时可从 x-kite-inline-cache 读取成对的缓存命中与输入 Token 数，缺失时不推算。返回值区分纯文字回答、澄清问题和选区变更数组。失败时解析标准 Problem 并保留错误码，让预览区区分无改动、结果无效、超时和模型不可用。
 
@@ -373,6 +373,8 @@ Cookie Browser 也提供 `listBackgroundExecutions` / `listAllBackgroundExecutio
 审批答案统一为 approve + 原卡 `optionId` 或不带选项的 deny。`readApprovalOptions` 仅从服务端冻结的 `request.options` 读取选项身份和完整 presentation，拒绝缺少单次选项、重复 ID 或畸形展示；它不解析领域范围、不计算授权 ID，也不产生执行资格。CLI、共享 TUI 和 Native 使用同一个 reader，Web 保持只读。
 
 ## 精确办公文件交付
+
+SDK 在会话首窗和产物查询中发送 `x-kite-reply-links: 1`。支持该请求的 Service 可在轮次文件上返回两个可选的 `replyKeys` 摘要，供[桌面文件卡](../../apps/desktop/src/native-reply-files.ts)匹配工作区相对路径和本机绝对路径。配对桌面在点击时可向 `queryOutputFiles` 传入 `runId` 和选项 `includeStagingKey`，通过 `x-kite-staging-link: 1` 读取原 Job 暂存路径的 `stagingKey`。旧服务和无来源的交付可以缺省。摘要不属于 `OutputFileTarget`，不能用于下载或放宽读取资格。
 
 `listOutputLibrary` 在对端宣布 `output_library` 时读取已授权的跨会话产物目录。接受文件名或来源标题搜索、文件类别以及上一页的 `next`。SDK 核对连接代次和 Store。目录条目同时携带根会话与精确原产物 target，前者用于导航，后者用于原件读取。 [Service owner](../../apps/service/README.md#办公文件交付与工作副本)
 

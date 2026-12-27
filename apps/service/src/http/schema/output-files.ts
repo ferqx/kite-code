@@ -21,6 +21,8 @@ export const OutputFileSummarySchema = OutputFileTargetSchema.extend({
   size: decimal,
   publishedAt: z.union([z.string().datetime(), z.literal('')]),
   pathKey: hash.optional(),
+  replyKeys: z.array(hash).length(2).optional(),
+  stagingKey: hash.optional(),
   contentHash: hash.optional(),
 });
 export const OutputFilesPageSchema = z.strictObject({

@@ -690,13 +690,18 @@ export function useMessagePresentation(
             .catch((error: unknown) => {
               if (current()) throw error;
             });
-          if (
-            !result ||
-            !('kind' in result) ||
-            result.kind !== 'messageFile.preview' ||
-            !('handleId' in result)
-          )
+          if (!result || !('kind' in result)) return;
+          if (result.kind === 'messageFile.delivery' && 'file' in result) {
+            if (
+              current() &&
+              result.file.storeId === selection.storeId &&
+              result.file.sessionId === selection.session.id &&
+              result.file.ownerRunId === message.runId
+            )
+              await outputFiles.openDelivery(result.file);
             return;
+          }
+          if (result.kind !== 'messageFile.preview' || !('handleId' in result)) return;
           if (
             !current() ||
             result.storeId !== selection.storeId ||

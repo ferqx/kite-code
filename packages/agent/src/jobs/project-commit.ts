@@ -283,11 +283,28 @@ export async function commitProject(input: {
   signal: AbortSignal;
   executionId: string;
   consume: (files: number, bytes: number) => void;
+  inspectOnly?: boolean;
+  observeRevisions?: (versions: Record<string, string>) => void;
 }) {
   const { root, view, control, signal, before } = input;
   signal.throwIfAborted();
   verifyLaunchIdentities([root, view, control]);
   const after = await projectTree(view, undefined, [], signal, input.selection);
+  // Observe the bounded, stopped view before eligibility checks can reject the
+  // entire batch. A later stage must not mistake the untouched originals for it.
+  if (input.observeRevisions) {
+    const revisions: Record<string, string> = {};
+    for (const path of new Set([...before.files.keys(), ...after.files.keys()])) {
+      const file = after.files.get(path);
+      if (before.files.get(path)?.baseline.hash === file?.baseline.hash) continue;
+      const key = createHash('sha256')
+        .update(JSON.stringify([join(root.canonical, path)]))
+        .digest('hex');
+      revisions[key] = file?.baseline.hash ?? 'removed';
+    }
+    if (Object.keys(revisions).length) input.observeRevisions(revisions);
+  }
+  if (input.inspectOnly) return;
   const { changes, fresh } = differences(before, after, input.selection, input.task);
   if (!changes.length && !input.selection) return;
   const bytes = changes.reduce(

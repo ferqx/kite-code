@@ -22,6 +22,8 @@ run format 只发布已存在的普通文本。run build 仅接受 dist、build 
 
 [写回](project-commit.ts)适用于 macOS Auto 默认目录下符合隔离条件的 Python、Node、Bun、Shell 脚本或内联程序，以及简单 echo、printf 和带引号结束标记的 cat 文本重定向。程序内容视为不可信，不能直接写原目录。自动执行仍须持有本次 Job 的有效授权。进程树结束后在原工作区身份锁下校验父目录和每个目标基线。每个绑定累计最多 32 个文件、前后总计 4 MiB。除上述单个新构建目录，目录变化、删除、清空非空文件、非支持文本和配置变更拒绝发布。先同步前后镜像和意图，再逐个有条件发布。失败按相反顺序仅回退仍能证明归属的版本。多文件对其他进程不是瞬间可见的原子事务。下次同工作区写回时核对未结束日志，全部符合前像或后像才能清理，混合或不同版本保留证据并返回 `project_outcome_unknown`。日志不能触发脚本重跑或对用户文件的自动修复。见[写回用例](../../test/isolated/jobs/project-view.test.ts)。
 
+已确认停止的可写项目副本在检查写回资格之前比较文件基线。宿主把变动路径的摘要和目标内容摘要或删除标记保存在 Job 结果中。非零退出仅核对副本并保留原失败状态，不进入写回。无法完整读取副本时不推断文件变更。后续同轮交付的版本检查见[办公助手](../tools/documents/README.md#成品路径与交付)。
+
 [网络代理](../execution-runtime/network-broker.ts)按 Job 创建，使用临时凭证。配置代理的 macOS 工作区进程只放行代理本地端口，代理仅允许 CONNECT 到全部解析结果均为公网的目标，按已核地址连接 443。取消、终态或启动失败关闭连接。此限制不审查隧道内容，不保证项目中的所有秘密都已识别，也不覆盖 Full、GUI、Windows 或独立远端服务。见[地址测试](../../test/isolated/jobs/public-egress.test.ts)。
 
 [macOS 宿主](host-preparation.ts)对受管 Auto 草稿使用独立的文件读取和写入范围，固定发布助手仅增加准确成品路径的创建权限。[Shell 适配器](../permissions/shell.ts)在派发时重新核对命令、工作目录、后端和原授权范围。普通工作区 Shell 仍有较宽读取权限。Windows 的离线提示不等于强制断网。见[原生隔离用例](../../test/isolated/jobs/macos-host-shell.test.ts)。

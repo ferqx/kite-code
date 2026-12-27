@@ -2,12 +2,18 @@ import { type JobContext, JobStartError } from '../extensions';
 import type { PreparedShellOutputDirectory } from '../output-files';
 import { type LaunchIdentity, verifyLaunchIdentities } from './launch-identity';
 
+/** Selected by the host after dispatch authorization, before rewriting the helper argv. */
+export type DocumentPublication =
+  | { kind: 'stage'; source: string }
+  | { kind: 'publish'; name: string };
+
 /** Host-only durable allocation. A resolved preparation transfers directory cleanup ownership. */
 export interface ShellOutputCollection {
   prepare(
     context: JobContext,
     runtimeTemp: LaunchIdentity,
     command?: string,
+    publication?: DocumentPublication,
   ): Promise<PreparedShellOutputDirectory>;
 }
 

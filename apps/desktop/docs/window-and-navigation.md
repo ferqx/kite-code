@@ -174,11 +174,11 @@ Windows 最大化时，原生内容视图可能在窗口 resize 事件之后才�
 
 2026-12-01，macOS arm64／Electron 44.3.0 的隔离窗口核对无后缀 Excel、后缀错误的 Word、PPT 和 PDF，以及伪装成 PDF 的纯文本。逐份打开、检查渲染内容并关闭后切换到下一份。可读文本中的 HTML 标签按字面展示。PDF 实窗核对预览帧，真实 PDF 页图和文本解析由 [HTTP 回归](../../service/test/isolated/output-files.test.ts) 验证。
 
-Windows 和 macOS 的会话文件卡共用 Main 的「打开」请求，由系统默认应用接收副本。它沿用「在资源管理器中显示」的独立副本路径，重新核对当前连接、窗口、产物来源和文件身份，完成流式字节校验后将副本交给系统默认应用。仅办公、常见文档和媒体等数据格式可直接从该入口交给系统。失败时清理本次副本，当前会话通过 Toast 反馈。点击文件名仍在 Kite 预览原产物。Windows x64 的隔离 Electron 验证中，一份字节核对一致的合成 PPT 副本由系统默认 PowerPoint 实际打开。
+Windows 和 macOS 中，[匹配到交付的正文链接](conversation.md#原消息文件路径与常规摘要)、文件卡的「打开」和系统文件定位共用[交付来源核验](../electron/pptx-delivery-source.ts)。Main 先核对连接、窗口、产物和当前主会话，再从配对服务取得生产者证明，复核执行根、受保护目录、各级链接和文件身份。最新交付使用该路径当前保存的内容。遇到同名交付时，只有来源证明能区分不同目录。系统打开原件失败时保留原件并报告错误。仅办公、常见文档和媒体等数据格式可直接从该入口交给系统。失败时清理本次副本，当前会话通过 Toast 反馈。点击文件名仍在 Kite 预览。SVG 的「打开」也使用隔离预览，当前工作区原件通过核验后读取原件，否则读取本次交付，不向系统浏览器交接 SVG。Windows x64 的隔离 Electron 验证中，一份字节核对一致的合成 PPT 副本由系统默认 PowerPoint 实际打开。
 
 PDF 分页预览收到 `pdf_font_invalid` 时在内容区提示换用嵌入可用字体的版本。已收集文件仍可按原字节另存。
 
-文件卡和「输出」列表的更多菜单提供「在资源管理器中显示」。Main 使用原产物引用重新准入，沿用另存的流式校验，再从系统下载目录的 `Kite Outputs` 中选中该次创建的独立副本。每次写入独立子目录，保留原产物和之前的副本。失败时清理本次副本，通过现有 Toast 反馈。 [NativeCaller](../electron/native-caller.ts) · [文件复制](../electron/output-files.ts) · [定位回归](../test/native-caller.test.ts)
+文件卡和「输出」列表的更多菜单提供「在资源管理器中显示」。Main 优先选中工作区原件。历史版本或来源无法确认时，打开和定位沿用另存的流式校验，使用系统下载目录 `Kite Outputs` 下独立子目录中的归档副本，保留之前的副本。失败时清理本次副本，通过现有 Toast 反馈。 [NativeCaller](../electron/native-caller.ts) · [文件复制](../electron/output-files.ts) · [定位回归](../test/native-caller.test.ts)
 
 2026-11-19 在 Windows x64／Electron 44.3.0 的隔离窗口验证了两处入口、复制期间的进行中状态和失败反馈。聊天文件卡从两份同名样本中选择第二份，检查了副本的实际字节与资源管理器的选中项。输出列表使用损坏流复验失败提示和本次副本清理。当前开发窗口重启后载入新的 Main。 [客户端回归](../test/isolated/native-output-files-dom.test.tsx)
 

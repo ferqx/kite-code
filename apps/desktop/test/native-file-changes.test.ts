@@ -174,6 +174,84 @@ function fixture() {
   };
 }
 
+test('only a unique exact delivery path in the observed assistant Run can redirect a click', async () => {
+  const f = fixture();
+  const key = (path: string) =>
+    createHash('sha256')
+      .update(JSON.stringify(['store', 's', path]))
+      .digest('hex');
+  const path = '/removed/job/out/预览 #1.svg';
+  const file = {
+    storeId: 'store',
+    sessionId: 's',
+    ownerRunId: 'run',
+    fileId: 'file',
+    locator: { kind: 'delivery' as const, key: 'delivery/key' },
+    name: '预览 #1.svg',
+    mediaType: 'image/svg+xml',
+    size: '42',
+    publishedAt: '',
+    stagingKey: key(path),
+    replyKeys: [key('slides/预览 #1.svg'), key('/project/slides/预览 #1.svg')],
+  };
+  const input = { messageId: 'reply', viewSelection: 1, historyEpoch: 0, path };
+  const message: Message = {
+    id: 'reply',
+    sessionId: 's',
+    runId: 'run',
+    role: 'assistant',
+    seq: '7',
+    status: 'complete',
+    content: `[预览](<${path}>)`,
+  };
+  try {
+    f.messages.set('reply', message);
+    let ambiguous = false;
+    let revision = '1';
+    f.client.queryOutputFiles = async ({ scope, runId, beforeKey }, options) => {
+      expect(scope).toEqual({ storeId: 'store', sessionId: 's' });
+      expect(runId).toBe('run');
+      expect(options?.includeStagingKey).toBe(true);
+      return {
+        scope,
+        collections: [],
+        revision: beforeKey ? revision : '1',
+        items: beforeKey
+          ? [file]
+          : [
+              {
+                ...file,
+                fileId: 'other',
+                replyKeys: undefined,
+                stagingKey: ambiguous ? key(path) : key('/other/job/out/预览 #1.svg'),
+              },
+            ],
+        nextCursor: beforeKey ? undefined : 'page-2',
+      };
+    };
+    const lookup = (path: string) => f.manager.replyDelivery({ ...input, path });
+    for (const value of [path, './slides/预览 #1.svg', '/project/slides/预览 #1.svg'])
+      expect(await lookup(value)).toEqual(file);
+    for (const value of ['预览 #1.svg', '/unknown/预览 #1.svg', './../slides/预览 #1.svg'])
+      expect(await lookup(value)).toBeUndefined();
+    ambiguous = true;
+    await expect(lookup(path)).rejects.toMatchObject({ code: 'file_editor_target_unavailable' });
+    ambiguous = false;
+    revision = '2';
+    await expect(lookup(path)).rejects.toMatchObject({ code: 'output_source_observation_changed' });
+    f.messages.set('reply', { ...message, role: 'user' });
+    expect(await lookup(path)).toBeUndefined();
+    f.messages.set('reply', message);
+    f.client.queryOutputFiles = async ({ scope }) => {
+      f.scope = { ...f.scope, viewSelection: 2 };
+      return { scope, items: [file], collections: [], revision: '1' };
+    };
+    await expect(lookup(path)).rejects.toMatchObject({ code: 'native_selection_changed' });
+  } finally {
+    f.close();
+  }
+});
+
 for (const version of ['2', '3'])
   test(`historical output reads the exact immutable receipt in UTF-8 pages after the current file changes (version=${version})`, async () => {
     const f = fixture();

@@ -908,37 +908,55 @@ function shellJob(
                 : { ownedProcessesUnavailable: 'shell_owned_process_evidence_unavailable' }),
             },
           };
-          if (stopped && !state.result && result.outcome === 'succeeded' && confined?.commitView) {
+          if (
+            stopped &&
+            !state.result &&
+            (result.outcome === 'succeeded' || result.outcome === 'failed') &&
+            confined?.settleView
+          ) {
             // The broker is reaped. Do not let a broker-close timer race the
             // final baseline checks, publication or compensation.
             if (state.terminalTimer) clearTimeout(state.terminalTimer);
             clearControlDisconnectTimer(state);
-            void confined.commitView().then(
-              () => finish(state, result, true),
-              (error) => {
-                const unknown =
-                  error instanceof Error && error.message === 'project_outcome_unknown';
-                const code = unknown
-                  ? 'project_outcome_unknown'
-                  : context.signal.aborted
-                    ? 'project_cancelled'
-                    : 'project_changes_not_published';
-                finish(
-                  state,
-                  {
-                    ...result,
-                    outcome: unknown
-                      ? 'outcome_unknown'
-                      : context.signal.aborted
-                        ? 'cancelled'
-                        : 'failed',
-                    content: code,
-                    details: { ...result.details, code },
-                  },
-                  true,
-                );
-              },
-            );
+            let revisions: Record<string, string> | undefined;
+            const details = () => ({
+              ...result.details,
+              ...(revisions ? { projectRevisions: revisions } : {}),
+            });
+            // A nonzero process can only be inspected. Preserve its own exit
+            // status even if the discarded private view is unreadable.
+            const mode = result.outcome === 'succeeded' ? 'commit' : 'inspect';
+            void confined
+              .settleView(mode, (observed) => {
+                revisions = observed;
+              })
+              .then(
+                () => finish(state, { ...result, details: details() }, true),
+                (error) => {
+                  if (mode === 'inspect') return finish(state, result, true);
+                  const unknown =
+                    error instanceof Error && error.message === 'project_outcome_unknown';
+                  const code = unknown
+                    ? 'project_outcome_unknown'
+                    : context.signal.aborted
+                      ? 'project_cancelled'
+                      : 'project_changes_not_published';
+                  finish(
+                    state,
+                    {
+                      ...result,
+                      outcome: unknown
+                        ? 'outcome_unknown'
+                        : context.signal.aborted
+                          ? 'cancelled'
+                          : 'failed',
+                      content: code,
+                      details: { ...details(), code },
+                    },
+                    true,
+                  );
+                },
+              );
           } else finish(state, result, stopped);
           return;
         }
@@ -974,7 +992,7 @@ function shellJob(
             executable: launch.executable,
             argv: launch.argv,
             identities: confined?.identities,
-            runtimeTemp: collection || confined?.commitView ? undefined : confined?.runtimeTemp,
+            runtimeTemp: collection || confined?.settleView ? undefined : confined?.runtimeTemp,
             profileDigest: confined?.profileDigest,
             ...(aqua ? { gui: true } : {}),
             cwd: launch.cwd,

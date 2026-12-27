@@ -83,6 +83,44 @@ export function registerHistoryTests() {
       }
     });
 
+  test('only verified terminal assistant text supplies link order, including after a deferred body arrives', async () => {
+    const f = fixture();
+    const text = '[工作簿](<reports/table.xlsx>)';
+    try {
+      for (const phase of ['running', 'failed', 'cancelled', 'unverified', 'completed'] as const) {
+        const status = phase === 'unverified' ? 'completed' : phase;
+        const input = desktopTranscript({
+          messages: [message('u', 'user', '1', text), message('a', 'assistant', '2', text)],
+          runs: [{ ...run(), status, isActive: phase === 'running' }],
+          tools: [],
+          storeId: 'store',
+          sessionId: 's',
+        });
+        const messages = input.messages.map((row) =>
+          row.id === 'a' && phase === 'unverified' ? { ...row, copyText: null } : row,
+        );
+        await act(async () =>
+          f.root.render(
+            <Conversation
+              {...input}
+              messages={messages}
+              selected
+              connected
+              loading={false}
+              saveReading={() => {}}
+              renderTurnOutputs={(target) => <span data-link-order={target.finalReplyText} />}
+            />,
+          ),
+        );
+        expect(
+          f.host.querySelector('[data-link-order]')?.getAttribute('data-link-order'),
+          phase,
+        ).toBe(phase === 'completed' ? text : undefined);
+      }
+    } finally {
+      await f.close();
+    }
+  });
   test('a payment failure appears once in the original running Turn without a reconnect row', async () => {
     const f = fixture();
     const messages = [message('payment-input', 'user', '1', '继续原任务')];
@@ -889,6 +927,7 @@ export function registerHistoryTests() {
             workspaces={[]}
             sessionLabel="original"
             readingKey="s"
+            renderTurnOutputs={({ finalReplyText }) => <span data-reply-body={finalReplyText} />}
             loading={false}
             connected
             connectionLabel="local"
@@ -913,6 +952,9 @@ export function registerHistoryTests() {
       expect(f.host.querySelectorAll('.agent-turn')).toHaveLength(1);
       expect(f.host.querySelector('.agent-turn-final')!.textContent).toContain('最终回复');
       expect(f.host.querySelector('.agent-turn-final')!.textContent).not.toContain('工具前说明');
+      expect(f.host.querySelector('[data-reply-body]')?.getAttribute('data-reply-body')).toBe(
+        '最终回复 雪🙂\r\n',
+      );
       expect(f.host.querySelector('[aria-label="复制本轮Agent回复"]')).not.toBeNull();
       await act(async () =>
         (f.host.querySelector('[aria-label="复制本轮Agent回复"]') as HTMLButtonElement).click(),

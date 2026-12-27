@@ -47,7 +47,10 @@ export async function conversationWindowResponse(
       limit,
       ...(query.beforeSeq === undefined &&
       request.headers.get('x-kite-conversation-output-files') === '1'
-        ? { outputSubjectId: subjectId }
+        ? {
+            outputSubjectId: subjectId,
+            includeReplyKeys: request.headers.get('x-kite-reply-links') === '1',
+          }
         : {}),
     },
     signal,
