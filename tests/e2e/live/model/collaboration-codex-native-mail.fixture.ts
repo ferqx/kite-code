@@ -1,11 +1,9 @@
 import { strict as assert } from 'node:assert';
-import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   CodexCollaborationWindow,
   type NativeCodexCandidate,
-  pause,
   until,
 } from './collaboration-codex-native-window.fixture';
 
@@ -55,22 +53,6 @@ type Carrier = {
   predecessor_execution_id: string | null;
   tool: string;
 };
-type Mail = {
-  id: string;
-  mail_target_run_id: string | null;
-  mail_received_run_id: string | null;
-  mail_received_message_id: string | null;
-  confirmed: number;
-  target: string;
-  originalCarrier: string;
-  outcome: string;
-  senderOutcome: string;
-  hash: string;
-  body: string;
-  tool: string;
-  toolModel: string;
-};
-
 const runs = (session: string) =>
   window.query<Run>(
     'SELECT id,status,is_active,origin_command_id FROM run WHERE session_id=? ORDER BY rowid',
@@ -84,19 +66,6 @@ const models = (session: string) =>
   window.query<{ id: string; run_id: string }>(
     "SELECT id,run_id FROM execution WHERE session_id=? AND kind='model' AND dispatched=1 ORDER BY rowid",
     session,
-  );
-const mailFor = (child: string) =>
-  window.query<Mail>(
-    `SELECT c.id,c.mail_target_run_id,c.mail_received_run_id,c.mail_received_message_id,
-  c.mail_confirmed AS confirmed,c.mail_target_session_id AS target,
-  json_extract(c.request_json,'$.carrierExecutionId') AS originalCarrier,
-  json_extract(c.request_json,'$.body.hash') AS hash,
-  json_extract(c.receipt_json,'$.outcome') AS outcome,json_extract(c.receipt_json,'$.senderOutcome') AS senderOutcome,
-  e.id AS tool,json_extract(e.intent_json,'$.content') AS body,json_extract(e.decision_source_json,'$.modelExecutionId') AS toolModel
-  FROM command c JOIN execution e ON e.id=c.agent_source_execution_id
-  WHERE c.kind='agent.message' AND c.session_id='root' AND c.mail_target_session_id=?
-    AND e.adapter_id='task.message' AND e.state='succeeded' AND e.dispatched=1 ORDER BY c.rowid`,
-    child,
   );
 const active = new Set(['planned', 'dispatching', 'running']);
 const terminalRuns = new Set(['completed', 'failed', 'cancelled', 'outcome_unknown']);
@@ -121,16 +90,13 @@ async function approvePending(allowedTool: 'task.spawn' | 'task.follow_up') {
   }
 }
 
-async function settledAfter(
-  priorRoot: number,
-  expectedTool: 'task.spawn' | 'task.message' | 'task.follow_up',
-) {
+async function settledAfter(priorRoot: number, expectedTool: 'task.spawn' | 'task.follow_up') {
   let stable: number | undefined;
   let observedResume = false;
   const found = await until(async () => {
     window.assertUnreviewedAgentMail();
     const parent = runs('root');
-    if (expectedTool !== 'task.message') await approvePending(expectedTool);
+    await approvePending(expectedTool);
     if (expectedTool === 'task.follow_up' && !observedResume) {
       const running = carriers().find(
         ({ tool, state }) => tool === 'task.follow_up' && state === 'running',
@@ -188,57 +154,10 @@ async function send(stage: keyof typeof prompts) {
   return count;
 }
 
-async function openSender() {
-  const queued = window.page
-    .locator('article[data-agent-message-send="true"]')
-    .filter({ hasText: '已发送' });
-  const turn = window.page.locator('.conversation-trace-turn').last();
-  const process = turn.locator('button.agent-turn-summary[aria-expanded="false"]');
-  if (await process.isVisible()) await process.click();
-  const tools = turn.locator('button.conversation-trace-trigger[aria-expanded="false"]');
-  while (!(await queued.first().isVisible()) && (await tools.first().isVisible())) {
-    await tools.first().click();
-  }
-  await queued.waitFor();
-  assert.equal(await queued.count(), 1);
-  const summary = queued.locator(':scope > button.tool-activity-summary');
-  const body = queued.getByRole('region', { name: '原消息', exact: true });
-  const title = (await summary.innerText()).trim();
-  assert.match(title, /发给.+Agent.+已发送/u);
-  assert.equal(await summary.getAttribute('aria-expanded'), 'false');
-  assert.equal(await body.isVisible(), false);
-  await queued.scrollIntoViewIfNeeded();
-  await window.page.mouse.move(0, 0);
-  const opacity = () =>
-    summary
-      .locator('.tool-activity-chevron')
-      .evaluate((chevron) => getComputedStyle(chevron).opacity);
-  assert.equal(await opacity(), '0');
-  await summary.hover();
-  assert.equal(await opacity(), '1');
-  await window.screenshot('02-sent-queued');
-  await summary.click();
-  await body.waitFor();
-  assert.equal(await summary.getAttribute('aria-expanded'), 'true');
-  await window.page.mouse.move(0, 0);
-  assert.equal(await opacity(), '1');
-  await window.screenshot('02a-sent-queued-expanded');
-  await summary.press('Enter');
-  await body.waitFor({ state: 'hidden' });
-  assert.equal(await summary.getAttribute('aria-expanded'), 'false');
-  assert.equal(await summary.evaluate((button) => getComputedStyle(button).outlineOffset), '-2px');
-  await window.screenshot('02b-sent-queued-collapsed-again');
-  await summary.press('Enter');
-  await body.waitFor();
-  assert.equal(await summary.getAttribute('aria-expanded'), 'true');
-  record('sender-disclosure', { title, expanded: [false, true, false, true] });
-  return { queued, title };
-}
-
 const pane = () =>
   window.page.locator('.session-tab-content[data-state="active"] .session-tab-child');
 
-async function checkResumedAssignment(runId: string) {
+async function checkResumedAssignment(runId: string, expected: string) {
   const inputs = window.query<{ id: string }>(
     `SELECT m.id FROM message m JOIN run r ON r.id=m.run_id WHERE m.run_id=? AND m.role='user'
       AND json_extract(m.source_json,'$.sourceIds[0]')=r.origin_command_id`,
@@ -250,7 +169,7 @@ async function checkResumedAssignment(runId: string) {
   assert(
     await until(
       async () =>
-        (await assignment.innerText()).includes('supplements/shenzhen-clearing.csv')
+        (await assignment.innerText()).replace(/\s+/gu, '').includes(expected.replace(/\s+/gu, ''))
           ? true
           : undefined,
       8_000,
@@ -261,40 +180,45 @@ async function checkResumedAssignment(runId: string) {
   assert.equal(await pane().getByRole('region', { name: '任务指令', exact: true }).count(), 0);
 }
 
-async function readReceivedMail(mail: Mail, phase: 'hot' | 'cold') {
-  const received = pane().locator(`article[data-agent-message-id="${mail.id}"]`);
-  const processes = pane().locator('button.agent-turn-summary[aria-expanded="false"]');
-  while (!(await received.isVisible()) && (await processes.first().isVisible())) {
-    await processes.first().click();
-  }
-  await received.waitFor();
-  await received.scrollIntoViewIfNeeded();
-  assert.equal(await pane().locator('article[data-agent-message-id]').count(), 1);
-  const title = await received.getAttribute('aria-label');
-  assert.match(title ?? '', /Agent 来信/u);
-  await window.screenshot(`${phase}-next-turn-mail-collapsed`);
-  const incoming = received.locator(':scope > button');
-  if ((await incoming.getAttribute('aria-expanded')) === 'false') await incoming.click();
-  const body = received.getByRole('region', { name: '来信正文', exact: true });
-  const text = await body.innerText();
-  assert.equal(text.replace(/\s+/gu, ''), mail.body.replace(/\s+/gu, ''));
-  assert(
-    await until(
-      () =>
-        body.evaluate((element) => {
-          const content = element.closest('.tool-activity-content');
-          return content &&
-            content.getBoundingClientRect().bottom >= element.getBoundingClientRect().bottom - 1
-            ? true
-            : undefined;
-        }),
-      3_000,
-    ),
-    'expanded native mail body is fully visible',
+function continuation(previous: Carrier, child: string, position: number) {
+  const all = carriers();
+  assert.equal(all.length, position + 1);
+  const next = all[position]!;
+  assert.equal(next.tool, 'task.follow_up');
+  assert.equal(next.child_session_id, child);
+  assert.equal(next.predecessor_execution_id, previous.id);
+  assert.equal(next.state, 'succeeded');
+  const turns = runs(child);
+  assert.equal(turns.length, position + 1);
+  const run = turns[position]!;
+  assert.equal(run.status, 'completed');
+  assert(models(child).some((model) => model.run_id === run.id));
+  const [source] = window.query<{ tool: string; toolModel: string; body: string }>(
+    `SELECT t.id AS tool, json_extract(t.decision_source_json,'$.modelExecutionId') AS toolModel,
+      json_extract(t.intent_json,'$.content') AS body
+      FROM command c JOIN execution j ON j.id=c.agent_carrier_execution_id
+      JOIN execution t ON t.id=j.parent_execution_id
+      WHERE c.id=? AND c.kind='input.follow_up' AND c.status='applied' AND j.id=?
+      AND t.session_id='root' AND t.adapter_id='task.follow_up' AND t.state='succeeded'
+      AND json_extract(t.result_json,'$.details.mode')='new_turn'`,
+    run.origin_command_id,
+    next.id,
   );
-  await received.evaluate((element) => element.scrollIntoView({ block: 'center' }));
-  await window.screenshot(`${phase}-next-turn-mail-expanded`);
-  return title;
+  assert(source?.body && source.toolModel);
+  const approvals = window.query<{ id: string; state: string }>(
+    "SELECT id,state FROM interaction WHERE kind='approval' AND execution_id=?",
+    source.tool,
+  );
+  if (config.permissionMode === 'accept_edits') {
+    assert.equal(approvals.length, 1);
+    assert.equal(approvals[0]!.state, 'answered');
+    assert(onceApprovals.has(approvals[0]!.id));
+  }
+  assert.equal(
+    window.query("SELECT id FROM command WHERE kind='agent.message' AND session_id='root'").length,
+    0,
+  );
+  return { carrier: next, run, source, approvals };
 }
 
 try {
@@ -314,54 +238,14 @@ try {
   record('original-child-completed', { carrier: original, ...before });
   await window.screenshot('01-original-child-completed');
 
-  await settledAfter(await send('relay'), 'task.message');
-  const sent = mailFor(child);
-  assert.equal(sent.length, 1, 'ordinary transfer did not select send_agent_message exactly once');
-  const [queuedMail] = sent;
-  assert.equal(queuedMail!.originalCarrier, original!.id);
-  assert.equal(queuedMail!.target, child);
-  assert.equal(queuedMail!.confirmed, 1);
-  assert.equal(queuedMail!.outcome, 'queued');
-  assert.equal(queuedMail!.senderOutcome, 'succeeded');
-  assert.equal(queuedMail!.mail_target_run_id, null);
-  assert.equal(queuedMail!.mail_received_run_id, null);
-  assert.equal(queuedMail!.mail_received_message_id, null);
-  assert.equal(createHash('sha256').update(queuedMail!.body).digest('hex'), queuedMail!.hash);
-  assert.match(queuedMail!.body, /支付成功时间/u);
-  const relayPermissions = window.assertUnreviewedAgentMail();
-  assert.equal(relayPermissions.length, 1);
-  assert.equal(relayPermissions[0]!.tool, queuedMail!.tool);
-  const sender = await openSender();
-  assert(
-    (await sender.queued.innerText())
-      .replace(/\s+/gu, '')
-      .includes(queuedMail!.body.replace(/\s+/gu, '')),
-  );
-  record('sender-queued-visible', { title: sender.title, mail: queuedMail, relayPermissions });
-
-  await window.openWorkReport(original!.id);
-  const idlePane = pane();
-  assert.equal(await idlePane.locator('article[data-agent-message-id]').count(), 0);
-  await sender.queued.scrollIntoViewIfNeeded();
-  await window.screenshot('03-sender-queued-and-child-idle');
-  const idleFrom = Date.now();
-  for (let sample = 0; sample < 6; sample++) {
-    assert.deepEqual(runs(child), before.runs);
-    assert.deepEqual(models(child), before.models);
-    assert.deepEqual(carriers(), initial);
-    assert.deepEqual(mailFor(child), sent);
-    assert.equal(await idlePane.locator('article[data-agent-message-id]').count(), 0);
-    await pause(1_000);
-  }
-  const idleObservation = {
-    durationMs: Date.now() - idleFrom,
-    childRunCount: before.runs.length,
-    childModelCount: before.models.length,
-    newChildRuns: 0,
-    newChildModelCalls: 0,
-    adoptedDuringIdle: false,
-  };
-  record('idle-confirmed', idleObservation);
+  await settledAfter(await send('relay'), 'task.follow_up');
+  const relay = continuation(original!, child, 1);
+  assert.match(relay.source.body, /支付/u);
+  const relayReport = await window.openWorkReport(relay.carrier.id);
+  assert.equal(relayReport.runId, relay.run.id);
+  await checkResumedAssignment(relay.run.id, relay.source.body);
+  await window.screenshot('hot-relayed-message');
+  record('relay-opened-new-turn', relay);
 
   writeFileSync(
     join(config.workspace, 'supplements/shenzhen-clearing.csv'),
@@ -369,79 +253,32 @@ try {
     { flag: 'wx' },
   );
   await settledAfter(await send('resume'), 'task.follow_up');
-  const resumed = carriers().filter((carrier) => carrier.tool === 'task.follow_up');
-  assert.equal(resumed.length, 1);
-  assert.equal(resumed[0]!.child_session_id, child);
-  assert.equal(resumed[0]!.predecessor_execution_id, original!.id);
-  assert.equal(resumed[0]!.state, 'succeeded');
-  const resumeApprovals = window.query<{ id: string; state: string }>(
-    `SELECT i.id,i.state FROM interaction i JOIN execution t ON t.id=i.execution_id
-      JOIN execution j ON j.parent_execution_id=t.id
-      WHERE i.kind='approval' AND t.adapter_id='task.follow_up' AND j.id=?`,
-    resumed[0]!.id,
-  );
-  if (config.permissionMode === 'accept_edits') {
-    assert.equal(resumeApprovals.length, 1, 'follow-up still requires exactly one approval');
-    assert.equal(resumeApprovals[0]!.state, 'answered');
-    assert(onceApprovals.has(resumeApprovals[0]!.id));
-  }
-  const delivered = mailFor(child);
-  assert.equal(delivered.length, 1);
-  assert.equal(delivered[0]!.id, queuedMail!.id);
-  const receivingRun = delivered[0]!.mail_received_run_id;
-  const receivingMessage = delivered[0]!.mail_received_message_id;
-  assert(receivingRun && receivingMessage);
-  assert.notEqual(receivingRun, before.runs[0]?.id);
-  const adoption = window.query<{
-    status: string;
-    session: string;
-    carrier: string;
-    start: string;
-    source: string;
-  }>(
-    `SELECT r.status,r.session_id AS session,c.agent_carrier_execution_id AS carrier,c.kind AS start,
-    json_extract(m.source_json,'$.sourceIds[0]') AS source FROM run r
-    JOIN command c ON c.id=r.origin_command_id JOIN message m ON m.run_id=r.id
-    WHERE r.id=? AND m.id=?`,
-    receivingRun,
-    receivingMessage,
-  );
-  assert.deepEqual(
-    adoption.map((row) => ({ ...row })),
-    [
-      {
-        status: 'completed',
-        session: child,
-        carrier: resumed[0]!.id,
-        start: 'input.follow_up',
-        source: queuedMail!.id,
-      },
-    ],
-  );
-  assert.equal(runs(child).length, 2);
-  assert(models(child).some((model) => model.run_id === receivingRun));
+  const resumed = continuation(relay.carrier, child, 2);
+  assert(resumed.source.body.includes('supplements/shenzhen-clearing.csv'));
+  const receivingRun = resumed.run.id;
 
   const modelIds = () =>
     window.query<{ id: string }>(
       "SELECT id FROM execution WHERE kind='model' AND dispatched=1 ORDER BY rowid",
     );
   const beforeReopen = modelIds();
-  const hot = await window.openWorkReport(resumed[0]!.id);
+  const hot = await window.openWorkReport(resumed.carrier.id);
   assert.equal(hot.runId, receivingRun);
-  await checkResumedAssignment(hot.runId);
+  await checkResumedAssignment(hot.runId, resumed.source.body);
   await window.screenshot('hot-continued-work-original-report');
-  const receivedTitle = await readReceivedMail(delivered[0]!, 'hot');
   await window.close();
   await window.launch();
   await window.select('root', config.rootTitle);
   const coldOriginal = await window.openWorkReport(original!.id);
   assert.equal(coldOriginal.runId, before.runs[0]?.id);
   await window.screenshot('cold-initial-work-original-report');
-  const cold = await window.openWorkReport(resumed[0]!.id);
+  assert.deepEqual(await window.openWorkReport(relay.carrier.id), relayReport);
+  await checkResumedAssignment(relay.run.id, relay.source.body);
+  await window.screenshot('cold-relayed-message');
+  const cold = await window.openWorkReport(resumed.carrier.id);
   assert.deepEqual(cold, hot);
-  await checkResumedAssignment(cold.runId);
+  await checkResumedAssignment(cold.runId, resumed.source.body);
   await window.screenshot('cold-continued-work-original-report');
-  assert.equal(await readReceivedMail(delivered[0]!, 'cold'), receivedTitle);
   assert.deepEqual(modelIds(), beforeReopen);
   assert.deepEqual(window.errors, []);
   const evidence = {
@@ -449,23 +286,22 @@ try {
     permissionMode: config.permissionMode,
     prompts,
     original,
-    idle: idleObservation,
-    resumed: resumed[0],
+    relay,
+    resumed,
     mail: {
-      ...queuedMail,
-      receivingRun,
-      receivingMessage,
-      receivedTitle,
-      senderTitle: sender.title,
+      ...relay.source,
+      id: relay.run.origin_command_id,
+      carrierId: relay.carrier.id,
+      receivingRun: relay.run.id,
+      senderRelation: 'parent',
     },
     onceApprovals: [...onceApprovals],
     mailPermissions: window.assertUnreviewedAgentMail(),
-    resumeApprovals,
     reports: { hot, cold, coldOriginal, unchangedModelIdentities: beforeReopen },
     pageErrors: window.errors,
   };
   writeFileSync(join(config.evidence, 'mail-interaction.json'), JSON.stringify(evidence, null, 2));
-  record('received-exact-once', { receivingRun, receivingMessage, title: receivedTitle });
+  record('received-exact-once', { relayRun: relay.run.id, receivingRun });
 } catch (error) {
   record('failed', { message: String(error), stack: (error as Error).stack });
   if (window.page) await window.screenshot('last-observed').catch(() => {});

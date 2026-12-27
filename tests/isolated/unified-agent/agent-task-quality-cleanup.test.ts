@@ -132,7 +132,6 @@ for (const mode of [
             'interrupt_agent',
             'list_agents',
             'read_file',
-            'send_agent_message',
             'spawn_agent',
             'wait_agent',
             'write_file',

@@ -78,13 +78,7 @@ test('source-free default collaboration delivers the full child result and wakes
   )) as typeof import('../../src/paired');
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'owned' });
   privateDirectory(profile.profilePath);
-  const publicTaskTools = [
-    'spawn_agent',
-    'follow_up_agent',
-    'interrupt_agent',
-    'send_agent_message',
-    'list_agents',
-  ];
+  const publicTaskTools = ['spawn_agent', 'follow_up_agent', 'interrupt_agent', 'list_agents'];
   const legacyTaskTools = [
     'read_agent',
     'task_wait',
@@ -264,6 +258,7 @@ test('source-free default collaboration delivers the full child result and wakes
         kind: 'run.start',
         expectedStoreId,
         commandId: work,
+        modelId: routeId('local', 'fixed'),
         content: `PACKAGED_PARENT_${scenario}`,
       });
       // Default finite-role creation has two independent record-only dispatch decisions.
@@ -288,6 +283,7 @@ test('source-free default collaboration delivers the full child result and wakes
       for (const ids of [parentToolIds, ...parentToolDirectories]) {
         for (const id of publicTaskTools)
           expect(ids.filter((candidate) => candidate === id)).toHaveLength(1);
+        expect(ids).not.toContain('send_agent_message');
         for (const id of legacyTaskTools) expect(ids).not.toContain(id);
       }
       console.log(
@@ -422,6 +418,7 @@ test('source-free default collaboration delivers the full child result and wakes
       for (const ids of parentToolDirectories) {
         for (const id of publicTaskTools)
           expect(ids.filter((candidate) => candidate === id)).toHaveLength(1);
+        expect(ids).not.toContain('send_agent_message');
         for (const id of legacyTaskTools) expect(ids).not.toContain(id);
       }
       const childView = await client.getView(carrier.childSessionId!);
@@ -444,6 +441,7 @@ test('source-free default collaboration delivers the full child result and wakes
       expect(childInput.runId).toBe(childView.runs[0]!.id);
       expect(childInput.request.modelId).toBe(routeId('local', 'fixed'));
       expect(childInput.request.tools.map((tool) => tool.id)).toContain('send_agent_message');
+      expect(childInput.request.tools.map((tool) => tool.id)).not.toContain('follow_up_agent');
       {
         const reportRun = view.runs.find((run) => run.id !== parent.id)!;
         expect(reportRun.conversationTurnId).toBe(parent.id);

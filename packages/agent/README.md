@@ -407,7 +407,7 @@ Runtime/Session 的 [串行资源 owner](src/execution/resources.ts)只保留仍
 
 尚未消费的输入由 `getPendingInputQueue/withdrawPendingInput/reorderPendingInputs` 经原 Store 管理，消费持久顺序而非重排前的 seq。`result.include` 保固定槽，撤回只移除准确 pending 输入，不停止 Run；编辑撤回成功后进入普通 draft，用户自行重交。[Store 队列 owner](src/storage/README.md#待消费输入的撤回与排序)维护 revision、防 ABA、原操作 ID 和竞争事务。
 
-工作编号仍表示真实执行因果，不再根据普通消息生成 selected-work 控制或阻止同会话下一轮联系自己的子 Agent。稳定 child 的 follow-up/message/interrupt 核当前已派发父 Tool、namespace、Store/主体、直接父子关系、准确 carrier 与取消边界；不能由文本或 `workRelation` 获取权限。旧暂停、停止、替换以及真实取消、Rewind、unknown 的原安全事实继续核验。
+工作编号仍表示真实执行因果，不再根据普通消息生成 selected-work 控制或阻止同会话下一轮联系自己的子 Agent。[父子通信](src/extensions/task/README.md#后台工作消息和引导)按方向选择工具。父发子统一用 `follow_up_agent`，子回父用 `send_agent_message`。续作、回信和中断核当前已派发的发送方 Tool、namespace、Store 与主体、直接父子关系、准确 carrier 与取消边界。文本或 `workRelation` 均不能授予权限。旧暂停、停止、替换以及真实取消、Rewind、unknown 的原安全事实继续核验。
 
 `executeRun` 的消息检查点与 idle pump 共用 `applyJobReport`。原 carrier/result revision/Store、目标 Session/selection、结果 Source、consume 和 ack 同事务核验；`agent_completion` 可接入同一父会话的后续活动 Run，不要求技术 rootWork 相同。实际 Source 保原执行出处并以低信任内容呈现。已有普通用户输入先于 idle 报告新建轮次；活动父 Run 仍接纳结果，避免等待 child 时被队列阻塞。历史 Tool results 按原 call 顺序配对，不因通知到达而使合法批次失效。
 

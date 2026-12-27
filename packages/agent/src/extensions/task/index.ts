@@ -170,8 +170,7 @@ export function createTaskExtension(options: TaskOptions): Extension {
       'The observation cursor is invalid or ahead of the current mailbox or directory. Reuse the last valid next_cursor from the same tool and observation scope. This failure does not cancel existing Agent work.',
     cursor_expired:
       'The observation cursor is no longer retained. Pass resume_after_seq as cursor when provided, or restart observation. Existing Agent work may still be running.',
-    invalid_message_recipient:
-      'No verified direct parent is available for this sender. A main agent must specify its direct child target.',
+    invalid_message_recipient: 'No verified direct parent is available for this sender.',
     agent_unavailable:
       'The requested Agent is unavailable in this parent scope. Use a target returned by list_agents. Do not create a replacement to recover an unknown result.',
     dispatch_failed:
@@ -306,7 +305,7 @@ export function createTaskExtension(options: TaskOptions): Extension {
             },
             content: {
               ...content,
-              description: 'The work to perform and any new facts or material needed for it.',
+              description: 'The message, guidance, or assignment for this child.',
             },
           },
           ['agentId', 'content'],
@@ -322,9 +321,8 @@ export function createTaskExtension(options: TaskOptions): Extension {
           {
             agentId: {
               type: 'string',
-              pattern: '^(?:parent|a[1-9][0-9]{0,18})$',
-              description:
-                'Omit to send to your direct parent. A main agent must specify a direct child by its listed target, such as a1. The explicit parent target is also accepted for child callers.',
+              enum: ['parent'],
+              description: 'Omit to send to your direct parent.',
             },
             content,
           },
@@ -377,18 +375,6 @@ export function createTaskExtension(options: TaskOptions): Extension {
               : {}),
           });
         if (id === 'task.list') return agentDirectoryText(details);
-        if (
-          id === 'task.message' &&
-          details.accepted === true &&
-          details.delivery === 'queued' &&
-          Object.hasOwn(details, 'agentMessageRecipient')
-        )
-          return canonicalJson({
-            accepted: true,
-            delivery: 'queued',
-            status_note:
-              'Message queued. An idle child stays idle and any active assignment stays in place. If the current user asked the child to do work, use follow_up_agent for the same target with the requested work and facts. If the user only asked you to relay information, confirm it was queued.',
-          });
         if (id === 'task.spawn' && details.accepted === true) {
           const { report_pending, ...dispatch } = details;
           return canonicalJson({
@@ -502,7 +488,7 @@ export function createTaskExtension(options: TaskOptions): Extension {
       make(
         'task.follow_up',
         'follow_up_agent',
-        'Assign concrete work the user wants an existing child to perform in response to the current request. Use send_agent_message for information the child should know for later, including when the user is still waiting for materials or wants work to wait. Use this tool directly when the request asks the child to act, even if it is phrased as telling or messaging the child. Pass only target and message. An idle child starts a new turn in the same session. An active child receives the work as guidance in its current turn at the next safe boundary. Match the dispatch to its completion report.',
+        'Send any message to an existing direct child, including information, guidance, corrections, or new work. Pass only target and message. An active child receives the message in its current turn at the next safe boundary. An idle child starts a new turn in the same session. Match the dispatch to its completion report.',
         object({ agentId, content }, ['agentId', 'content']),
         true,
         command('follow_up'),
@@ -518,38 +504,17 @@ export function createTaskExtension(options: TaskOptions): Extension {
       make(
         'task.message',
         'send_agent_message',
-        'Queue a factual update, handoff, or blocking question. A child can provide just message to reach its direct parent. A main agent specifies the direct child as target. Queueing does not start a new turn or confirm that the recipient has read the message. Use follow_up_agent to assign work, not to relay information. A child’s final reply delivers its completed work separately.',
-        {
-          ...object({ agentId, target: { enum: ['parent'] }, content }, ['content']),
-          oneOf: [
-            { required: ['agentId'], not: { required: ['target'] } },
-            { required: ['target'], not: { required: ['agentId'] } },
-            { not: { anyOf: [{ required: ['agentId'] }, { required: ['target'] }] } },
-          ],
-        },
+        'Send a factual update, handoff, or blocking question to your direct parent. Pass just message. Queueing does not start a new turn or confirm that the recipient has read the message. Your final reply delivers completed work separately.',
+        object({ agentId: { type: 'string', enum: ['parent'] }, content }, ['content']),
         true,
         async (input, context) => {
           const args = value(input);
+          if (Object.hasOwn(args, 'agentId') && args.agentId !== 'parent')
+            throw new AgentError('agent_message_relation_invalid');
           if (!context.operations.sendStableAgentMessage)
             throw new AgentError('operation_unverifiable');
-          // The Store verifies the parent against the original child carrier before
-          // publishing or queueing; a root call with no target cannot resolve it.
-          const selected =
-            args.target === 'parent' ||
-            (!Object.hasOwn(args, 'agentId') && !Object.hasOwn(args, 'target'))
-              ? 'parent'
-              : text(args, 'agentId');
-          const recipient = await context.operations.sendStableAgentMessage(
-            await targetId(context, selected),
-            text(args, 'content'),
-          );
-          const delivery = { accepted: true, delivery: 'queued' };
-          return recipient && selected === `a${recipient.seq}`
-            ? {
-                ...result(delivery),
-                details: { ...delivery, agentMessageRecipient: recipient },
-              }
-            : result(delivery);
+          await context.operations.sendStableAgentMessage('parent', text(args, 'content'));
+          return result({ accepted: true, delivery: 'queued' });
         },
       ),
       make(
@@ -651,7 +616,7 @@ export function createTaskExtension(options: TaskOptions): Extension {
       make(
         'task.list',
         'list_agents',
-        'List direct children and their current status. Copy the bracketed target for follow_up_agent to assign work or send_agent_message to relay information. Idle means there is no active child work. Reports are delivered separately.',
+        'List direct children and their current status. Copy the bracketed target for follow_up_agent to send a message or assign work. Idle means there is no active child work. Reports are delivered separately.',
         object(
           {
             agentIds: {

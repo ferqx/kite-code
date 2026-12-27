@@ -2,6 +2,8 @@
 
 Status: implemented
 
+[按父子方向选择协作工具](2026-12-27-directional-agent-messages.md)更新本文的协作工具范围。子模型不再暴露续作工具。原角色配置、权限交集和恢复校验继续适用。
+
 2026-11-06 用户明确不考虑升级前旧执行数据兼容；[清理历史兼容的决定](../simplification/2026-11-06-remove-subagent-history-compatibility.md)部分替代本文的旧角色目录重建、旧工具声明转换和每 Run 扩展替换。两角色语义、当前配置的冻结校验、消息、权限及同身份续作理由继续适用。
 
 ## Problem

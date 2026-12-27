@@ -220,6 +220,8 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
         expect(carrier.status).toBe('succeeded');
         await runtime.waitForCommand(`child-start-${carrier.id}`, { timeoutMs: 10000 });
         expect(parentDirectories[0]).toContain('spawn_agent');
+        expect(parentDirectories[0]).toContain('follow_up_agent');
+        expect(parentDirectories[0]).not.toContain('send_agent_message');
         expect(parentDirectories[0]).not.toContain('update_plan');
         expect(childSelections).toHaveLength(1);
         // Preserve the internal frozen binding; the model catalogue and creation boundary narrow.
@@ -231,7 +233,7 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
           expect(tools).toContain('send_agent_message');
           expect(tools).not.toContain('wait_agent');
           expect(tools).toContain('list_agents');
-          expect(tools).toContain('follow_up_agent');
+          expect(tools).not.toContain('follow_up_agent');
           expect(tools).toContain('interrupt_agent');
         }
         const childRows = await store.listExecutions(carrier.childSessionId!);

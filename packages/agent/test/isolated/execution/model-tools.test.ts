@@ -321,7 +321,7 @@ test('Agent tools expose exactly the current six definitions and reject retired 
   expect(send({ target: 'parent', message: 'Update' }).arguments).toBe(
     '{"agentId":"parent","content":"Update"}',
   );
-  for (const target of [null, '', 'a0', 'sibling', 1])
+  for (const target of [null, '', 'a0', 'a1', 'sibling', 1])
     expect(send({ target, message: 'Update' }).model?.error).toBe('invalid_tool_arguments');
   for (const [name, args] of [
     ['spawn_agent', { prompt: 'work', key: 'old', role: 'worker', result_disposition: 'required' }],

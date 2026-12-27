@@ -615,7 +615,7 @@ Windows另接[安装版本／维护完整caller](fixtures/unified-agent/windows-
 
 新 `test:tui:system` 由[当前 runner](../scripts/run-unified-tui-system-tests.ts)从新 UI TUI 与 CLI `tui*.test.ts` owner 动态发现，按当前文件清单分配四个 shard；`--list` 只读返回准确 inventory，用于本地诊断。当前 Required 对 Agent 范围分八片，桌面客户端验收分别运行于 Windows 和 macOS，详见[能力矩阵](agent-ci-coverage.md)。根 runtime mock/e2e/fault/stdio/transport 与 Desktop aliases 已指向当前 owner 测试；旧 WebSocket/standalone/foundation/模型 live aliases 已退出，未将 paid Provider 测试重命名为 mock 通过。
 
-当前显式工具模型入口为 `test:model:tools:live`，以 `KITE_RUN_LIVE_MODEL_TOOLS=1` 启用。[套件说明](e2e/live/model/README.md)定义实际 Agent/SDK、现有默认模型、合成 Workspace、请求预算和脱敏报告；该 runner 使用 `.live.ts`，不进入默认测试发现，也不恢复旧模型 aliases。
+当前显式工具模型入口为 `test:model:tools:live`，以 `KITE_RUN_LIVE_MODEL_TOOLS=1` 启用。[套件说明](e2e/live/model/README.md)定义实际 Agent/SDK、通过 `--model-id` 指定的模型、合成 Workspace、请求预算和脱敏报告；该 runner 使用 `.live.ts`，不进入默认测试发现，也不恢复旧模型 aliases。
 
 PDF 扫描页与图表使用显式 `test:model:pdf:live` 和 `KITE_RUN_LIVE_PDF_VISION=1`；它不进入默认测试发现。真实模型、上传删源后的实际页图、请求预算与识别限制沿[PDF live 说明](e2e/live/model/README.md#pdf-扫描页与图表)维护。
 

@@ -32,7 +32,7 @@ Auto 下准确 `builtin.shell/git.worktree@1` Tool 不调用 generic check 或�
 
 [通知 helper](notification.ts)只在原创建 owner 已保存稳定成功后，沿现有 sendStableAgentMessage 向 parent 排队确定正文；用实际执行组根关系区分根与子会话，不以 quiescent 作为通知门槛。原 owner 合法恢复可续接同一正文和持久消息身份，新 Execution 历史回执不另发。单次 Tool 回执的 parentNotification 区分 queued/accepted:true、预检或稳定记录保存失败的 failed/accepted:false，以及入队受理不可核实的 outcome_unknown/accepted:null；只表示消息情况，Git outcome 保持。稳定操作记录保存原 Git 回执，消息受理继续由原邮箱 command 持久化；没有队列确认不能宣称父已收到。
 
-父通过现有消息转发给相关直接 child，idle child 需明确 follow-up 才开启新轮。[Task owner](../../extensions/task/README.md)维护投递、接收和完成通知的区别；本工具不广播、不建立目录使用租约，也不新增编辑独占或并行限制。两个可写 child 可共享或分别使用目录；接收路径通知不会迁移 cwd，不把路径消息变成编辑授权。
+父用 `follow_up_agent` 把路径转发给相关直接 child，运行中引导原轮，空闲时开新轮。[Task owner](../../extensions/task/README.md)维护投递、接收和完成通知的区别；本工具不广播、不建立目录使用租约，也不新增编辑独占或并行限制。两个可写 child 可共享或分别使用目录；接收路径通知不会迁移 cwd，不把路径消息变成编辑授权。
 
 list、create 准备和 use 共用经过验证的 Git 来源。工作区本身必须是实际检出，或当前目录能在已授权边界内找到真实检出根。来源没有可核实的 Git 元数据时返回 `not_git_repository`。Git 查找使用已验证检出根的父目录作为边界，并继续执行 Git 自身的仓库安全校验。独立选中的 bare 仓库可读取登记，不能创建或切换。
 

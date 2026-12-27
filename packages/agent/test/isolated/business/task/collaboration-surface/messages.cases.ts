@@ -10,7 +10,7 @@ import { agentContractSource } from '../../../../../src/model-context';
 import { modelIdentifier } from '../../../../../src/model-identifier';
 import { createRuntime } from '../../../../../src/runtime';
 import { openSqliteStore } from '../../../../../src/sqlite';
-import { call, finish, openFaultDatabase } from './fixture';
+import { call, finish, legacyChildMail, openFaultDatabase } from './fixture';
 
 export function registerMessagesTests() {
   test('managed Agent waits isolate target sets and resume committed receipts after reopening SQLite', async () => {
@@ -460,7 +460,6 @@ export function registerMessagesTests() {
       'follow_up_agent',
       'interrupt_agent',
       'list_agents',
-      'send_agent_message',
       'spawn_agent',
       'wait_agent',
     ];
@@ -814,7 +813,7 @@ export function registerMessagesTests() {
     }
   }, 30000);
 
-  test('stable child mail separates its stored recipient and queue receipt from model-only guidance', async () => {
+  test('parent mail, child follow-ups and sibling replies are rejected before dispatch', async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-recipient-')));
     const profile = { dataRoot: join(root, 'data'), profile: 'test' };
     const store = await openSqliteStore(profile);
@@ -824,12 +823,12 @@ export function registerMessagesTests() {
       subjectId: 'owner',
     };
     const content = 'Look only at your assigned recovery path.';
-    const queued = '{"accepted":true,"delivery":"queued"}';
+    const rootTools: string[][] = [];
     let stage = 0;
     let recipientTarget = '';
-    let modelReceipt: string | undefined;
     const model: ModelAdapter = {
       async *stream(request) {
+        rootTools.push(request.tools.map(({ id }) => id));
         const last = request.messages.filter((message) => message.role === 'tool').at(-1);
         switch (stage++) {
           case 0:
@@ -840,13 +839,15 @@ export function registerMessagesTests() {
             break;
           case 2:
             recipientTarget = JSON.parse(last!.content).target;
-            yield* call('send_agent_message', { message: 'Do not infer a root recipient.' });
+            yield* call('wait_agent', {});
             break;
           case 3:
+            yield* call('send_agent_message', { message: 'Do not infer a root recipient.' });
+            break;
+          case 4:
             yield* call('send_agent_message', { target: recipientTarget, message: content });
             break;
           default:
-            modelReceipt = last?.content;
             yield finish;
         }
       },
@@ -868,13 +869,25 @@ export function registerMessagesTests() {
           id: 'worker',
           version: '1',
           model: {
-            async *stream() {
+            async *stream(request) {
+              if (request.messages.some(({ content }) => content === 'Second child')) {
+                const replies = request.messages.filter(({ role }) => role === 'tool');
+                const message = { target: 'a1', message: 'Do not send to a sibling.' };
+                if (replies.length === 0) {
+                  yield* call('follow_up_agent', message);
+                  return;
+                }
+                if (replies.length === 1) {
+                  yield* call('send_agent_message', message);
+                  return;
+                }
+              }
               yield { type: 'text_delta', text: 'Child completed its assigned work.' };
               yield finish;
             },
           },
           modelId: 'child',
-          toolIds: [],
+          toolIds: ['task.message', 'task.follow_up'],
           snapshot: {},
         },
       ],
@@ -898,49 +911,38 @@ export function registerMessagesTests() {
         request: { kind: 'run.start', content: 'Contact the second child.' },
       });
       await runtime.waitForCommand('work', { timeoutMs: 10000 });
-      expect(JSON.parse(modelReceipt!)).toEqual({
-        accepted: true,
-        delivery: 'queued',
-        status_note: expect.stringContaining(
-          'If the current user asked the child to do work, use follow_up_agent for the same target',
-        ),
-      });
-      expect(modelReceipt).toContain('If the user only asked you to relay information');
+      expect(stage).toBe(6);
+      for (const tools of rootTools) {
+        expect(tools).toContain('follow_up_agent');
+        expect(tools).not.toContain('send_agent_message');
+      }
       const { items } = await store.listStableAgents({ ...identity, extensionId: 'builtin.task' });
       expect(items).toHaveLength(2);
       const [first, second] = items;
       expect(recipientTarget).toBe(`a${second!.seq}`);
-      const sends = (await store.listExecutions('root')).filter(
-        (execution) => execution.definitionId === 'task.message',
+      await runtime.waitForCommand(`child-start-${second!.ref.executionId}`, { timeoutMs: 10000 });
+      const invalid = (await store.listExecutions(second!.agentId)).filter(
+        ({ kind }) => kind === 'tool',
       );
-      expect(sends).toHaveLength(2);
-      expect(sends[0]?.result).toMatchObject({
-        outcome: 'failed',
-        details: {
-          error: { code: 'invalid_message_recipient', next_action: 'check_agent_id' },
-          diagnostic: { code: 'agent_message_relation_invalid' },
-        },
-      });
+      expect(invalid).toMatchObject([
+        { status: 'failed', result: { details: { code: 'tool_not_available' } } },
+        { status: 'failed', result: { details: { code: 'invalid_tool_arguments' } } },
+      ]);
       expect(
-        (await store.listAgentMessages(identity)).items.some(
-          (mail) => mail.sourceExecutionId === sends[0]?.id,
-        ),
-      ).toBe(false);
-      const send = sends[1];
-      expect(send?.result).toEqual({
-        outcome: 'succeeded',
-        content: queued,
-        details: {
-          accepted: true,
-          delivery: 'queued',
-          agentMessageRecipient: { name: '重复名称', seq: second!.seq, duplicateName: true },
-        },
-      });
-      const mail = await store.listAgentMessages({ ...identity, sessionId: second!.agentId });
-      expect(mail.items.map((item) => item.sourceExecutionId)).toEqual([send!.id]);
-      expect(
-        (await store.listAgentMessages({ ...identity, sessionId: first!.agentId })).items,
+        (await store.listAgentMessages(identity)).items.filter(({ kind }) => kind === 'message'),
       ).toEqual([]);
+      const denied = (await store.listExecutions('root')).filter(
+        (execution) =>
+          (execution.result as { details?: { code?: string } } | null)?.details?.code ===
+          'tool_not_available',
+      );
+      expect(denied).toHaveLength(2);
+      for (const execution of denied) expect(execution.status).toBe('failed');
+      for (const child of [first!, second!]) {
+        const mail = await store.listAgentMessages({ ...identity, sessionId: child.agentId });
+        expect(mail.items).toEqual([]);
+        expect((await store.getView(child.agentId)).runs).toHaveLength(1);
+      }
     } finally {
       await runtime.close();
       await store.close();
@@ -948,7 +950,7 @@ export function registerMessagesTests() {
     }
   }, 15000);
 
-  test('idle child mail sent in one ordinary parent turn is adopted once by a later explicit follow-up', async () => {
+  test('historical idle child mail from one ordinary parent turn is adopted once by a later explicit follow-up', async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-cross-turn-mail-')));
     const profile = { dataRoot: join(root, 'data'), profile: 'test' };
     const store = await openSqliteStore(profile);
@@ -981,7 +983,7 @@ export function registerMessagesTests() {
                   message: 'Original assignment',
                 })
               : turn === 'B'
-                ? call('send_agent_message', { target, message: mailContent })
+                ? call('queue_legacy_mail', { target, message: mailContent })
                 : call('follow_up_agent', {
                     target,
                     message: 'Continue using your queued instruction',
@@ -996,17 +998,16 @@ export function registerMessagesTests() {
         yield finish;
       },
     };
+    const task = createTaskExtension({
+      roles: [{ id: 'worker', configurationId: 'worker', description: 'General child' }],
+    });
     const runtime = createRuntime({
       store,
       artifacts: createArtifactStore({ profile, store }),
       model: parent,
       modelId: 'parent',
       modelConcurrency: 3,
-      extensions: [
-        createTaskExtension({
-          roles: [{ id: 'worker', configurationId: 'worker', description: 'General child' }],
-        }),
-      ],
+      extensions: [{ ...task, tools: [...task.tools!, legacyChildMail] }],
       permissions: { authorize: async () => ({ allowed: true, revision: 'cross-turn-mail' }) },
       childConfigurations: [
         { id: 'worker', version: '1', model: child, modelId: 'child', toolIds: [], snapshot: {} },

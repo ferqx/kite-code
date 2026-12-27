@@ -35,7 +35,10 @@ test('current default Service resumes its original general child, approval and p
     JSON.stringify({
       agent: {
         model: 'local:fixed-controlled',
-        tools: { mode: 'selected', include: ['task.spawn', 'files.write'] },
+        tools: {
+          mode: 'selected',
+          include: ['task.spawn', 'task.message', 'task.follow_up', 'files.write'],
+        },
       },
       providers: {
         local: {
@@ -84,6 +87,14 @@ test('current default Service resumes its original general child, approval and p
     expect(originalModel.status).toBe('succeeded');
     expect(models().filter((row) => row.actor === 'child')).toHaveLength(1);
     const originalRequest = models().find((row) => row.actor === 'child')!.request;
+    const parentTools = models()
+      .find((row) => row.actor === 'parent')!
+      .request.tools.map(({ id }) => id);
+    expect(parentTools).toContain('follow_up_agent');
+    expect(parentTools).not.toContain('send_agent_message');
+    const childTools = originalRequest.tools.map(({ id }) => id);
+    expect(childTools).toContain('send_agent_message');
+    expect(childTools).not.toContain('follow_up_agent');
     process_.kill('SIGKILL');
     expect(await process_.exited).not.toBe(0);
     expect(await stdout).toBe('');

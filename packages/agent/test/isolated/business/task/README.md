@@ -4,7 +4,7 @@
 
 | 场景 | 测试与断言 |
 | --- | --- |
-| 六工具与身份 | [collaboration-surface](collaboration-surface.test.ts)：实际目录、丢响应重试、queued 引导、idle 复用、直接父子和错误三态 |
+| 六工具与身份 | [collaboration-surface](collaboration-surface.test.ts)：父子分向目录、反向调用拒绝、丢响应重试、活动引导、空闲复用和历史邮件接收 |
 | 直接派发与引导 | [collaboration-immediate-dispatch](collaboration-immediate-dispatch.test.ts)：前三个子 Run 仍活动时第四个实际启动，原活跃 Run 在前台工具结算后接收一次指导，正常收尾竞争复用同一子会话，取消和未知保持原结果 |
 | 创建／续作准备失败 | [preparation-failure](preparation-failure.test.ts)：可信未受理说明进入下一模型、原身份二次核对、并发唯一受理、原子结果保真；取消、清理未确认、读取失败和受理后异常不冒充未受理 |
 | 单层创建拒绝说明 | [creation-denied-feedback](creation-denied-feedback.test.ts)：可信拒绝明确让子 Agent 交回父 Agent，同码后置异常不冒充未受理，原 call/source 和英文原因进入下一模型 |
@@ -17,7 +17,7 @@
 | 观察 | [collaboration-surface](collaboration-surface.test.ts)核 B 先完成时依次等 A、B、目标集合顺序、提交前后的读取和 SQLite 重开续读。[collaboration-observation](collaboration-observation.test.ts)核目录分页、压缩、完整来源、固定上界、保留期缺口及冷读 |
 | 后台结算 | [attached-job-settlement](attached-job-settlement.test.ts)：attached 排队／运行 Job 等待、detached 独立、取消和 close drain |
 | 文件协作 | [collaboration-files](collaboration-files.test.ts)：兄弟冲突、fresh read、部分成功及未知发布不重放 |
-| 交付纠错 | [delivery-correction](delivery-correction.test.ts)：准确原委派、错误文件读回后同 child 明确续作、真实 baseline 修正原目标、原 GET 仅一次、idle 消息不激活、旧结果不冒充本轮完成；正常交付、权限拒绝及未知效果均可按事实正常停止 |
+| 交付纠错 | [delivery-correction](delivery-correction.test.ts)：准确原委派、错误文件读回后同 child 明确续作、真实 baseline 修正原目标、原 GET 仅一次、旧结果不冒充本轮完成；正常交付、权限拒绝及未知效果均可按事实正常停止 |
 | 原配置继续 | [collaboration-config-continuation](collaboration-config-continuation.test.ts)：A/B 配置切换后原 A 结果、当前权限及唯一 Source |
 | 冷结果交接 | [collaboration-cold-report](collaboration-cold-report.test.ts)：结果订阅、明确继续和原历史来源 |
 | 公平预留 | [capacity](capacity.test.ts)：ChildSlots 预留与释放 |

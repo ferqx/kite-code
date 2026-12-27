@@ -11,6 +11,7 @@ import type { ModelAdapter, ModelEvent } from '@kite-ai/ai';
 import { createClient } from '@kite-ai/client';
 import { startService } from '../../src';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from './live-permission-fixture';
 
 export const currentChildContent = 'one current Service child write 雪🙂\n';
@@ -211,6 +212,7 @@ if (import.meta.main) {
     expectedStoreId,
     commandId: 'work',
     kind: 'run.start',
+    modelId: routeId('local', 'fixed-controlled'),
     content: `Delegate exactly one write of ${JSON.stringify(currentChildContent)} to ${JSON.stringify(fixture.target)} and report its result.`,
   });
   const deadline = Date.now() + 15000;

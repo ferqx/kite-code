@@ -499,7 +499,7 @@ for (const selection of ['single', 'multiple', 'unknown'] as const)
             yield { ...finish, reason: 'tool_calls' };
             break;
           case 1:
-            yield* call('send_agent_message', { target, message: 'PRIVATE message' });
+            yield* call('follow_up_agent', { target, message: 'PRIVATE message' });
             break;
           case 2:
             releaseChildren();
@@ -545,9 +545,11 @@ for (const selection of ['single', 'multiple', 'unknown'] as const)
         (row) => row.kind === 'job' && row.childSessionId === agentId,
       )!;
       expect(carrier).toBeDefined();
-      expect(executions.find((row) => row.definitionId === 'task.message')?.result).toMatchObject({
-        outcome: 'succeeded',
-      });
+      expect(executions.find((row) => row.definitionId === 'task.follow_up')?.result).toMatchObject(
+        {
+          outcome: 'succeeded',
+        },
+      );
       const spawn = [...events]
         .reverse()
         .find(
@@ -598,14 +600,18 @@ for (const selection of ['single', 'multiple', 'unknown'] as const)
       const message = [...events]
         .reverse()
         .find(
-          (event) => event.kind === 'tool' && event.attributes.display?.operation === 'message',
+          (event) => event.kind === 'tool' && event.attributes.display?.operation === 'follow_up',
         );
       expect(message).toMatchObject({
-        attributes: { display: { kind: 'task', targetSessionId: agentId } },
+        attributes: {
+          display: {
+            kind: 'task',
+            targetSessionId: agentId,
+            targetExecutionId: carrier.id,
+            accepted: true,
+          },
+        },
       });
-      expect(
-        message && 'display' in message.attributes && message.attributes.display,
-      ).not.toHaveProperty('targetExecutionId');
       expect(
         JSON.stringify(
           events.map((event) => 'display' in event.attributes && event.attributes.display),

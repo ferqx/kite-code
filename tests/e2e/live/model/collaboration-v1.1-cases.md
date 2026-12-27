@@ -12,7 +12,7 @@
 
 | 入口 | 当前实际范围 | 本轮使用方式 |
 | --- | --- | --- |
-| [工具模型 runner](model-tools.live.ts)，根命令 test:model:tools:live | 当前 Agent Runtime、SQLite、SDK 和真实默认模型；直接创建 Runtime，没有经过正式 Client/Service HTTP；fixture 权限直接允许，child 无工具 | 已迁移当前六工具，检查稳定身份、两个 carrier/Run、idle 邮件及显式 follow-up、准确结果 Source 和父子热冷 ModelInput；无工具算术 child 只证明该局部路径 |
+| [工具模型 runner](model-tools.live.ts)，根命令 test:model:tools:live | 直接使用 Agent Runtime、SQLite、SDK 和 `--model-id` 指定的模型，夹具直接允许权限 | 父子协作覆盖六个工具。核对一封子级回信在父会话的完整正文和实际模型输入、同一子会话续作、两轮结果来源和父子热冷 ModelInput |
 | [协作 live 驱动](collaboration.live.ts)，根命令 test:model:collaboration:live | 正式 Service/Client HTTP、Runtime/SQLite，按 group/case 运行输入、根/子孙默认审批、标题、问答、Files 竞争与取消 | 所有模型闭包使用同一注入真实 adapter；准确可选用例与预算见[套件说明](README.md)。owned-fixture 权限与默认策略分别记录，缺少的 D 变体不计覆盖 |
 | 普通 Native、TUI、CLI 和正式 Service/Client | 当前公共输入、工作选择、模式管理、问题/审批、结果读取与恢复入口 | 下表 M 场景可按正常产品操作执行；需要只读核验原回执和持久关系。普通客户端不增加测试调试入口 |
 | [本机 MCP 协议检查](../../../../scripts/runtime/unified-mcp-smoke.ts)，根命令 `test:mcp:conformance` | Client → Service → Runtime → 两个自有 HTTP 端点，使用固定模型 | 验证 MCP 工具派发、返回、原始调用归属及错误；真模型协作沿对应本地入口单独验收。 |
@@ -21,7 +21,7 @@
 工具 smoke 和逐条协作用例命令如下；第二条需要 macOS 上已合格的原生 Shell。它们都不是整张矩阵的一键验收命令：
 
 ~~~bash
-KITE_RUN_LIVE_MODEL_TOOLS=1 bun run test:model:tools:live --output=/absolute/owned-directory/report.json
+KITE_RUN_LIVE_MODEL_TOOLS=1 bun run test:model:tools:live --model-id="$MODEL_ID" --output=/absolute/owned-directory/report.json
 KITE_RUN_LIVE_COLLABORATION=1 bun run test:model:collaboration:live --group=permissions --case=permissions-approve --output=/absolute/owned-directory/approval.json
 ~~~
 

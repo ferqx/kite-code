@@ -23,6 +23,7 @@ import {
   type OwnerRef,
   type RunRecord,
 } from '../storage/types';
+import { sessionModelTools } from './capabilities';
 import {
   type ModelOutputSnapshot,
   type RunBinding,
@@ -313,14 +314,11 @@ export async function recoveryParentBindings(
     source.capabilitySnapshot ?? null,
   );
   if (!current) throw new AgentError('child_parent_binding_unavailable');
-  const tools = [...current.selected.definitions.values()]
-    .sort((a, b) => a.id.localeCompare(b.id))
-    .map((tool) => ({
-      id: tool.id,
-      definitionVersion: tool.version,
-      description: tool.description,
-      inputSchema: tool.inputSchema,
-    }));
+  const tools = sessionModelTools(
+    current.selected.definitions,
+    current.selected.extensions,
+    session.parentSessionId,
+  );
   if (
     canonicalJson(current.snapshot) !== canonicalJson(source.capabilitySnapshot ?? null) ||
     (source.toolBehaviorBindings !== undefined &&

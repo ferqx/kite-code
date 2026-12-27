@@ -8,7 +8,7 @@ import { createArtifactStore } from '../../../../src/artifacts';
 import { createTaskExtension } from '../../../../src/extensions/task';
 import { createRuntime } from '../../../../src/runtime';
 import { openSqliteStore } from '../../../../src/sqlite';
-import { call, finish } from './collaboration-surface/fixture';
+import { call, finish, legacyChildMail } from './collaboration-surface/fixture';
 import { registerMessagesTests } from './collaboration-surface/messages.cases';
 
 registerMessagesTests();
@@ -210,7 +210,7 @@ test('later ordinary turn can guide, message and interrupt its existing direct c
             });
             break;
           case 1:
-            events = call('send_agent_message', {
+            events = call('follow_up_agent', {
               target,
               message: 'Context from the current parent turn',
             });
@@ -292,7 +292,7 @@ test('later ordinary turn can guide, message and interrupt its existing direct c
     expect(results).toEqual([
       expect.objectContaining({ accepted: true, target, state: 'running' }),
       expect.objectContaining({ accepted: true, target, mode: 'steer' }),
-      expect.objectContaining({ accepted: true, delivery: 'queued' }),
+      expect.objectContaining({ accepted: true, target, mode: 'steer' }),
       expect.objectContaining({ accepted: true, target, outcome: 'cancel_requested' }),
     ]);
     expect((await store.getRun((result.receipt as { runId: string }).runId))?.status).toBe(
@@ -312,7 +312,7 @@ test('later ordinary turn can guide, message and interrupt its existing direct c
           subjectId: 'owner',
         })
       ).items,
-    ).toHaveLength(1);
+    ).toHaveLength(0);
   } finally {
     release();
     await runtime.close();
@@ -321,7 +321,7 @@ test('later ordinary turn can guide, message and interrupt its existing direct c
   }
 }, 30000);
 
-test('public schema is exactly six closed collaboration tools, with optional registered agent types and sustained mailbox waiting', async () => {
+test('the extension registers six closed collaboration tools, with optional registered agent types and sustained mailbox waiting', async () => {
   const { createModelToolSurface } = await import('../../../../src/model-tools');
   const surface = (presets?: string[]) => {
     const tools = createTaskExtension({
@@ -370,11 +370,13 @@ test('public schema is exactly six closed collaboration tools, with optional reg
   const message = general.tools.find((tool) => tool.id === 'send_agent_message')!;
   expect(message.inputSchema.required).toEqual(['message']);
   expect(message.inputSchema.additionalProperties).toBe(false);
-  expect(message.description).toContain('just message to reach its direct parent');
-  expect(message.description).toContain('A main agent specifies the direct child as target');
+  expect(message.inputSchema.properties).toMatchObject({ target: { enum: ['parent'] } });
+  expect(message.description).toContain('to your direct parent');
   expect(message.description).toContain('does not start a new turn');
-  expect(message.description).toContain('Use follow_up_agent to assign work');
-  expect(message.description).toContain('final reply delivers its completed work separately');
+  expect(message.description).not.toContain('follow_up_agent');
+  expect(message.description).toContain('final reply delivers completed work separately');
+  expect(followUp.description).not.toContain('send_agent_message');
+  expect(followUp.description).toContain('including information');
   expect(message.description).not.toContain('30000');
   const preset = surface(['read_only']);
   expect(
@@ -860,7 +862,7 @@ for (const unknown of [false, true])
     }
   });
 
-test('stable idle child mail queues without activation and is adopted once by the exact same-configuration follow-up', async () => {
+test('historical idle child mail stays queued without activation and is adopted once by the exact same-configuration follow-up', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-idle-mail-')));
   const profile = { dataRoot: join(root, 'data'), profile: 'test' };
   const store = await openSqliteStore(profile);
@@ -927,7 +929,7 @@ test('stable idle child mail queues without activation and is adopted once by th
           expect(firstCarrier?.status).toBe('succeeded');
           expect((await store.getRun(firstRunId!))?.status).toBe('completed');
           expect(childRequests).toHaveLength(1);
-          events = call('send_agent_message', { target, message: mailContent });
+          events = call('queue_legacy_mail', { target, message: mailContent });
           break;
         }
         case 4: {
@@ -939,7 +941,6 @@ test('stable idle child mail queues without activation and is adopted once by th
           expect(body).toMatchObject({
             accepted: true,
             delivery: 'queued',
-            status_note: expect.stringContaining('An idle child stays idle'),
           });
           const mails = await store.listAgentMessages({
             expectedStoreId: storeId,
@@ -996,17 +997,16 @@ test('stable idle child mail queues without activation and is adopted once by th
       for (const event of events) yield event;
     },
   };
+  const task = createTaskExtension({
+    roles: [{ id: 'worker', configurationId: 'worker', description: 'Trusted general child' }],
+  });
   const runtime = createRuntime({
     store,
     artifacts: createArtifactStore({ profile, store }),
     model: parent,
     modelId: 'parent',
     modelConcurrency: 1,
-    extensions: [
-      createTaskExtension({
-        roles: [{ id: 'worker', configurationId: 'worker', description: 'Trusted general child' }],
-      }),
-    ],
+    extensions: [{ ...task, tools: [...task.tools!, legacyChildMail] }],
     permissions: { authorize: async () => ({ allowed: true, revision: 'owned-idle-mail' }) },
     childConfigurations: [
       { id: 'worker', version: '1', model: child, modelId: 'child', toolIds: [], snapshot: {} },
@@ -1033,7 +1033,7 @@ test('stable idle child mail queues without activation and is adopted once by th
     const command = await runtime.waitForCommand('work', { timeoutMs: 25000 });
     const executions = await store.listExecutions('root');
     const messageExecution = executions.find(
-      (execution) => execution.definitionId === 'task.message',
+      (execution) => execution.definitionId === 'fixture.legacy_mail',
     );
     expect(messageExecution?.result).toMatchObject({
       outcome: 'succeeded',

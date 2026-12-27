@@ -30,6 +30,7 @@ import { childPreparationFailure } from '../task/preparation-failure';
 import {
   isAgentCreationTaskTool,
   isAgentFollowUpTaskTool,
+  isAgentMessageTaskTool,
   isRootAgentObservationTaskTool,
 } from '../task/roles';
 import { AgentStartCancelledAfterAdmission } from '../task/start-cancellation';
@@ -1090,6 +1091,9 @@ export function actionContext(
             throw new AgentError('operation_conflict');
           return;
         }
+        // The Store verifies the sender's child carrier before publishing to its parent.
+        if (isAgentMessageTaskTool(binding) && target !== 'parent')
+          throw new AgentError('agent_message_relation_invalid');
         let ref: OperationRef | 'parent' = 'parent';
         let recipientSeq: string | undefined;
         if (target !== 'parent') {
@@ -1377,6 +1381,10 @@ export function actionContext(
         };
         const prior = await readAgentCommand();
         if (prior) return confirmReceipt(prior.receipt as unknown as AgentCommandReceipt);
+        if (immediate) {
+          const session = await this.options.store.getSession(scope.command.sessionId);
+          if (session?.parentSessionId !== null) throw new AgentError('permission_denied');
+        }
         const page = await this.options.store.listStableAgents({
           expectedStoreId: scope.command.originStoreId,
           sessionId: scope.command.sessionId,

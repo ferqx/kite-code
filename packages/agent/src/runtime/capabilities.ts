@@ -8,6 +8,7 @@ import type {
   Permissions,
   ToolDefinition,
 } from '../extensions';
+import { isTaskToolVisible } from '../extensions/task/roles';
 import { semanticDigest } from '../json';
 import type { AutoAuthorizationEvidence } from '../storage/port';
 import { AgentError, type Json, type RunRecord } from '../storage/types';
@@ -26,6 +27,34 @@ import {
   sealExtension,
 } from './contracts';
 import type { AgentRuntime } from './core';
+
+// Recovery must compare the exact same session-specific catalogue used for dispatch.
+// Keep the inherited definitions intact so a child can reply even when its parent cannot.
+export function sessionModelTools(
+  tools: ReadonlyMap<string, ToolDefinition>,
+  extensions: readonly Extension[],
+  parentSessionId: string | null,
+) {
+  const task = extensions.find((extension) => extension.id === 'builtin.task');
+  return [...tools.values()]
+    .filter(
+      (tool) =>
+        !task?.tools?.some(
+          (candidate) => candidate.id === tool.id && candidate.version === tool.version,
+        ) ||
+        isTaskToolVisible(
+          { extensionId: task.id, id: tool.id, version: tool.version },
+          parentSessionId !== null,
+        ),
+    )
+    .sort((a, b) => a.id.localeCompare(b.id))
+    .map((tool) => ({
+      id: tool.id,
+      definitionVersion: tool.version,
+      description: tool.description,
+      inputSchema: tool.inputSchema,
+    }));
+}
 
 export function getLifecycleState(this: AgentRuntime): RuntimeLifecycleState {
   const reasons: RuntimeBusyReason[] = [];

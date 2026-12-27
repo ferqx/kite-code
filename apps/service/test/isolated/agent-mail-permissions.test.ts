@@ -39,7 +39,7 @@ async function until<T>(label: string, read: () => Promise<T | undefined>) {
 }
 
 for (const mode of ['accept_edits', 'auto'] as const) {
-  test(`${mode} delivers exact builtin messages both ways without approval, while explicit new work uses normal authorization`, async () => {
+  test(`${mode} allows child replies without approval and checks normal follow-up permissions for all parent messages`, async () => {
     const root = temporaryDirectory('kite-agent-mail-permissions-');
     const workspace = join(root, 'work');
     const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'owned' });
@@ -241,25 +241,18 @@ for (const mode of ['accept_edits', 'auto'] as const) {
       const childCalls = childRequests.length;
       expect(before).toHaveLength(1);
       expect(upwardRun).not.toBeNull();
-      await begin(
-        'relay',
-        'Relay the settled cutoff without starting any new review.',
-        call('send_agent_message', { target, message: downwardBody }),
-      );
-      await settled('relay');
-      await assertMail('root', childIdentity);
-      expect(await mailTo(childIdentity)).toMatchObject([
-        { state: 'accepted', targetRunId: null, receivedRunId: null },
-      ]);
-      expect((await directory()).items).toMatchObject([{ agentId: childSessionId, state: 'idle' }]);
-      expect((await store.getView(childSessionId)).runs.map(({ id }) => id)).toEqual(before);
-      expect(childRequests).toHaveLength(childCalls);
-      expect(reviews).toEqual([]);
-
+      for (const request of parentRequests) {
+        expect(request.tools.map(({ id }) => id)).not.toContain('send_agent_message');
+        expect(request.tools.map(({ id }) => id)).toContain('follow_up_agent');
+      }
+      for (const request of childRequests) {
+        expect(request.tools.map(({ id }) => id)).toContain('send_agent_message');
+        expect(request.tools.map(({ id }) => id)).not.toContain('follow_up_agent');
+      }
       await begin(
         'follow',
-        'The new statement is ready. Continue the review.',
-        call('follow_up_agent', { target, message: 'Review the new statement.' }),
+        'Relay the cutoff to the same reviewer.',
+        call('follow_up_agent', { target, message: downwardBody }),
       );
       if (mode !== 'auto') {
         const approval = await until('explicit-follow-up-approval', async () =>
@@ -287,27 +280,27 @@ for (const mode of ['accept_edits', 'auto'] as const) {
       await settled('follow');
       expect(reviews).toHaveLength(0);
 
-      const received = await until('child-received', async () =>
-        (await mailTo(childIdentity)).find(({ state }) => state === 'received'),
-      );
       await until('child-model-consumed', async () =>
-        childRequests[childCalls]?.messages.some(
-          ({ sourceIds, content }) =>
-            sourceIds?.includes(received.id) && content.includes(downwardBody),
-        )
+        childRequests[childCalls]?.messages.some(({ content }) => content === downwardBody)
           ? true
           : undefined,
       );
       const after = (await store.getView(childSessionId)).runs.map(({ id }) => id);
       expect(after).toHaveLength(2);
       expect(after).toContain(before[0]!);
-      expect(received.receivedRunId).toBe(after.find((id) => !before.includes(id))!);
       expect(
-        (await store.listMessages(childSessionId)).filter(({ sourceIds }) =>
-          sourceIds?.includes(received.id),
-        ),
+        childRequests[childCalls]!.messages.filter(({ content }) => content === downwardBody),
       ).toHaveLength(1);
-
+      expect(await mailTo(childIdentity)).toEqual([]);
+      const follow = (await store.listExecutions('root')).filter(
+        ({ definitionId }) => definitionId === 'task.follow_up',
+      );
+      expect(follow).toMatchObject([
+        {
+          status: 'succeeded',
+          result: { details: { accepted: true, mode: 'new_turn', target } },
+        },
+      ]);
       await begin(
         'foreign',
         'Try a target outside this conversation.',
@@ -318,9 +311,9 @@ for (const mode of ['accept_edits', 'auto'] as const) {
         (await store.listExecutions('root')).filter(
           ({ definitionId }) => definitionId === 'task.message',
         ),
-      ).toMatchObject([{ status: 'succeeded' }, { status: 'failed' }]);
+      ).toEqual([]);
       expect(await mailTo(identity)).toHaveLength(1);
-      expect(await mailTo(childIdentity)).toHaveLength(1);
+      expect(await mailTo(childIdentity)).toEqual([]);
       expect(reviews).toHaveLength(0);
 
       await initializeLivePermissionFixture({
@@ -334,19 +327,20 @@ for (const mode of ['accept_edits', 'auto'] as const) {
       await begin(
         'untrusted',
         'Send the collaborator an internal update.',
-        call('send_agent_message', { target, message: 'No authority to queue this.' }),
+        call('follow_up_agent', { target, message: 'No authority to send this.' }),
       );
       await settled('untrusted');
       const denied = (await store.listExecutions('root')).find(
         ({ definitionId, rootWorkCommandId }) =>
-          definitionId === 'task.message' && rootWorkCommandId === 'untrusted',
+          definitionId === 'task.follow_up' && rootWorkCommandId === 'untrusted',
       );
       expect(denied).toMatchObject({
         status: 'failed',
         authorization: { dispatched: false },
         result: { details: { code: 'permission_denied', reason: 'workspace_untrusted' } },
       });
-      expect(await mailTo(childIdentity)).toHaveLength(1);
+      expect(await mailTo(childIdentity)).toEqual([]);
+      expect((await store.getView(childSessionId)).runs.map(({ id }) => id)).toEqual(after);
       expect(reviews).toHaveLength(0);
     } finally {
       await runtime.close();

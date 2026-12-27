@@ -797,7 +797,7 @@ export async function runGitWorktreeLive(
           row.kind === 'tool' &&
           row.definitionId === 'task.message' &&
           row.sessionId !== 's' &&
-          object(row.input).target === 'parent' &&
+          (object(row.input).agentId ?? 'parent') === 'parent' &&
           String(object(row.input).content).includes(readyMarker) &&
           row.status === 'succeeded',
       );
@@ -896,7 +896,7 @@ export async function runGitWorktreeLive(
           row.kind === 'tool' &&
           row.definitionId === 'task.follow_up' &&
           row.status === 'succeeded' &&
-          object(row.input).agentId === consumerId,
+          object(object(row.result).details).agent_id === consumerId,
       );
       check(
         consumerInitialCarrier.status === 'succeeded' &&
@@ -920,9 +920,9 @@ export async function runGitWorktreeLive(
       const candidates = finalDirectory.executions.filter(
         (row) =>
           row.kind === 'tool' &&
-          ['task.message', 'task.follow_up'].includes(row.definitionId) &&
+          row.definitionId === 'task.follow_up' &&
           row.sessionId === 's' &&
-          object(row.input).agentId === consumerId &&
+          object(object(row.result).details).agent_id === consumerId &&
           String(object(row.input).content).includes(target) &&
           row.status === 'succeeded',
       );
@@ -930,122 +930,96 @@ export async function runGitWorktreeLive(
       let forwardDelivery: Record<string, unknown> | undefined;
       for (const candidate of candidates) {
         const body = String(object(candidate.input).content);
-        if (candidate.definitionId === 'task.message') {
-          for (const mail of deliveredAgentMessages(readModel!)) {
-            if (object(mail.sender).relation !== 'parent' || mail.content !== body) continue;
-            const ids = mail.sourceIds;
-            if (!Array.isArray(ids) || ids.length !== 1 || typeof ids[0] !== 'string') continue;
-            const source = await store.getAgentMessage({
-              expectedStoreId,
-              sessionId: consumerId,
-              subjectId: 'owner',
-              messageId: ids[0],
-            });
+        const control = controls.find(
+          (command) =>
+            command?.status === 'applied' &&
+            command.originStoreId === expectedStoreId &&
+            command.sessionId === 's' &&
+            object(command.request).sourceExecutionId === candidate.id &&
+            object(command.request).action === 'follow_up' &&
+            object(command.request).agentId === consumerId &&
+            object(command.request).content === body,
+        );
+        if (!control) continue;
+        const receipt = object(control.receipt);
+        if (receipt.mode === 'new_turn') {
+          const ref = object(receipt.ref);
+          const readCarrier = finalDirectory.executions.find(
+            (row) =>
+              row.kind === 'job' &&
+              row.id === consumerReads[0]!.parentExecutionId &&
+              row.childSessionId === consumerId,
+          );
+          const source = readCarrier ? await store.getCommand(readCarrier.originCommandId) : null;
+          const sourceMessage = readModel!.messages.find(
+            (message) =>
+              message.role === 'user' &&
+              message.content === body &&
+              message.sourceIds?.includes(readCarrier!.id),
+          );
+          if (
+            readCarrier &&
+            readCarrier.id === ref.executionId &&
+            readCarrier.parentExecutionId === candidate.id &&
+            source?.originStoreId === expectedStoreId &&
+            object(source.request).parentExecutionId === candidate.id &&
+            sourceMessage
+          ) {
+            forwarded = candidate;
+            forwardDelivery = {
+              kind: 'follow_up_new_turn',
+              control,
+              readCarrier,
+              sourceCommand: source,
+              sourceMessage,
+            };
+            break;
+          }
+        } else if (receipt.mode === 'steer') {
+          for (const message of readModel!.messages) {
+            if (message.role !== 'user') continue;
+            let envelope: Record<string, unknown>;
+            try {
+              envelope = object(JSON.parse(message.content));
+            } catch {
+              continue;
+            }
             if (
-              source?.kind === 'message' &&
-              source.state === 'received' &&
-              source.sourceSessionId === 's' &&
-              source.sourceExecutionId === candidate.id &&
-              source.targetSessionId === consumerId
-            ) {
+              envelope.kind !== 'agent_message' ||
+              envelope.sourceSessionId !== 's' ||
+              envelope.sourceExecutionId !== candidate.id ||
+              envelope.content !== body ||
+              envelope.carrierExecutionId !== consumerReads[0]!.parentExecutionId
+            )
+              continue;
+            const sources = await Promise.all(
+              (message.sourceIds ?? []).map((id) => store!.getCommand(id)),
+            );
+            const source = sources.find(
+              (command) =>
+                command !== null &&
+                command.originStoreId === expectedStoreId &&
+                command.sessionId === consumerId &&
+                command.status === 'applied' &&
+                object(command.request).content === message.content,
+            );
+            if (source) {
               forwarded = candidate;
-              forwardDelivery = { kind: 'message', mail };
+              forwardDelivery = {
+                kind: 'follow_up_steer',
+                control,
+                sourceCommand: source,
+                sourceMessage: message,
+              };
               break;
             }
           }
           if (forwarded) break;
-        } else {
-          const control = controls.find(
-            (command) =>
-              command?.status === 'applied' &&
-              command.originStoreId === expectedStoreId &&
-              command.sessionId === 's' &&
-              object(command.request).sourceExecutionId === candidate.id &&
-              object(command.request).action === 'follow_up' &&
-              object(command.request).agentId === consumerId &&
-              object(command.request).content === body,
-          );
-          if (!control) continue;
-          const receipt = object(control.receipt);
-          if (receipt.mode === 'new_turn') {
-            const ref = object(receipt.ref);
-            const readCarrier = finalDirectory.executions.find(
-              (row) =>
-                row.kind === 'job' &&
-                row.id === consumerReads[0]!.parentExecutionId &&
-                row.childSessionId === consumerId,
-            );
-            const source = readCarrier ? await store.getCommand(readCarrier.originCommandId) : null;
-            const sourceMessage = readModel!.messages.find(
-              (message) =>
-                message.role === 'user' &&
-                message.content === body &&
-                message.sourceIds?.includes(readCarrier!.id),
-            );
-            if (
-              readCarrier &&
-              readCarrier.id === ref.executionId &&
-              readCarrier.parentExecutionId === candidate.id &&
-              source?.originStoreId === expectedStoreId &&
-              object(source.request).parentExecutionId === candidate.id &&
-              sourceMessage
-            ) {
-              forwarded = candidate;
-              forwardDelivery = {
-                kind: 'follow_up_new_turn',
-                control,
-                readCarrier,
-                sourceCommand: source,
-                sourceMessage,
-              };
-              break;
-            }
-          } else if (receipt.mode === 'steer') {
-            for (const message of readModel!.messages) {
-              if (message.role !== 'user') continue;
-              let envelope: Record<string, unknown>;
-              try {
-                envelope = object(JSON.parse(message.content));
-              } catch {
-                continue;
-              }
-              if (
-                envelope.kind !== 'agent_message' ||
-                envelope.sourceSessionId !== 's' ||
-                envelope.sourceExecutionId !== candidate.id ||
-                envelope.content !== body ||
-                envelope.carrierExecutionId !== consumerReads[0]!.parentExecutionId
-              )
-                continue;
-              const sources = await Promise.all(
-                (message.sourceIds ?? []).map((id) => store!.getCommand(id)),
-              );
-              const source = sources.find(
-                (command) =>
-                  command !== null &&
-                  command.originStoreId === expectedStoreId &&
-                  command.sessionId === consumerId &&
-                  command.status === 'applied' &&
-                  object(command.request).content === message.content,
-              );
-              if (source) {
-                forwarded = candidate;
-                forwardDelivery = {
-                  kind: 'follow_up_steer',
-                  control,
-                  sourceCommand: source,
-                  sourceMessage: message,
-                };
-                break;
-              }
-            }
-            if (forwarded) break;
-          }
         }
       }
       check(
         forwarded && forwardDelivery,
-        'notification-consumer-received-exact-original-parent-message-or-followup-source',
+        'notification-consumer-received-exact-original-parent-followup-source',
       );
       const forwardingModel = modelForTool(forwarded!);
       check(

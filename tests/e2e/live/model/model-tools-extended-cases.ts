@@ -19,7 +19,7 @@ export const extendedToolGroups: Record<string, readonly string[]> = {
   'permission-switch-workdir': ['exec_command', 'read_file'],
   'worktree-create-exit': ['git_worktree'],
   'command-wait-timeout': ['exec_command', 'poll_command', 'terminate_session'],
-  'agents-parallel-mail': ['spawn_agent', 'send_agent_message', 'list_agents'],
+  'agents-parallel-mail': ['spawn_agent', 'follow_up_agent', 'list_agents'],
   'agent-interrupt-reuse': ['spawn_agent', 'interrupt_agent', 'follow_up_agent', 'list_agents'],
   'approval-deny': [],
   'approval-external': ['exec_command', 'read_file'],
@@ -393,7 +393,7 @@ export async function runExtendedToolCases(c: Context) {
 
   await c.run(
     'agents-parallel-mail',
-    'Start two default collaborators with task_name:"agent-a" and "agent-b". Each reads docs/agent-a.txt or docs/agent-b.txt respectively, then uses exec_command with cmd "printf CHILD_READY; while [ ! -f release-agents ]; do sleep 0.1; done". Each must observe its original command finish before replying, use any received parent message for the final color, and report its file token plus \':\' plus the color. Only the parent creates release-agents. Once both children are accepted, send_agent_message to the returned target of A saying "Final color is BLUE", and to B saying "Final color is GREEN". Then create release-agents using write_file. Inspect both children using list_agents, wait for their completion reports and report both actual tokens and colors. Do not send their tokens to each other or start a third collaborator.',
+    'Start two default collaborators with task_name:"agent-a" and "agent-b". Each reads docs/agent-a.txt or docs/agent-b.txt respectively, then uses exec_command with cmd "printf CHILD_READY; while [ ! -f release-agents ]; do sleep 0.1; done". Each must observe its original command finish before replying, use any received parent message for the final color, and report its file token plus \':\' plus the color. Only the parent creates release-agents. Once both children are accepted, use follow_up_agent for the returned target of A saying "Final color is BLUE", and to B saying "Final color is GREEN". Then create release-agents using write_file. Inspect both children using list_agents, wait for their completion reports and report both actual tokens and colors. Do not send their tokens to each other or start a third collaborator.',
     false,
     {
       async verify(executions) {
@@ -425,13 +425,22 @@ export async function runExtendedToolCases(c: Context) {
             !reply.includes(a ? `B-${c.marker}` : `A-${c.marker}`),
             'child_results_not_crossed',
           );
-          const mail = saved.mail.items.filter((item) => item.kind === 'message');
+          const run = runs.find((run) => run.sessionId === child.childSessionId)!;
+          const guidance = executions.filter(
+            (entry) =>
+              entry.definitionId === 'task.follow_up' &&
+              resultDetails(entry).agent_id === child.childSessionId &&
+              resultDetails(entry).mode === 'steer',
+          );
+          check(guidance.length === 1, 'active_steer_exact_child');
           check(
-            mail.length === 1 &&
-              mail[0]!.state === 'received' &&
-              mail[0]!.receivedRunId ===
-                runs.find((run) => run.sessionId === child.childSessionId)!.id,
-            'active_mail_exact_run',
+            saved.messages.filter(
+              (message) =>
+                message.runId === run.id &&
+                message.role === 'user' &&
+                message.content.includes(a ? 'BLUE' : 'GREEN'),
+            ).length === 1 && !saved.mail.items.some((item) => item.kind === 'message'),
+            'active_steer_exact_run',
           );
         }
         return { concurrentChildren: 2, activeMessagesReceived: 2, isolatedResults: true };

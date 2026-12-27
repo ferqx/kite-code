@@ -5,13 +5,15 @@
 | 模型名称 | 内部 ID | 行为 |
 | --- | --- | --- |
 | `spawn_agent(task_name,message,agent_type?)` | `task.spawn` | 创建并启动子 Run，返回稳定 `target` 和原派发标识 |
-| `send_agent_message(message,target?)` | `task.message` | 给直接协作者或直接父级只转告事实、交接信息或阻塞问题。入队回执只确认消息受理，空闲收件人保持空闲 |
-| `follow_up_agent(target,message)` | `task.follow_up` | 用户要求原子 Agent 实际工作时直接提交，消息包含具体工作和新材料。在安全边界引导活动子 Run，或让空闲协作者在原 Session 开始新轮 |
+| `send_agent_message(message,target?)` | `task.message` | 仅子 Agent 向直接父级发信。确认入队，不单独唤醒父轮 |
+| `follow_up_agent(target,message)` | `task.follow_up` | 主 Agent 给已有子 Agent 发任何消息。活动时引导原 Run，空闲时在原 Session 开始新轮 |
 | `wait_agent` | `task.events` | 冻结的旧父轮与可信嵌入仍可使用。无参等待当前父轮已派发的直接子工作，`dispatch_ids` 等待所选派发，`timeout_ms` 有限观察父邮箱 |
 | `list_agents()` | `task.list` | 用单行文本列出每个直接子 Agent 的名称、稳定目标和当前状态 |
 | `interrupt_agent(target)` | `task.interrupt` | 取消受理时原事务选中的活动或排队工作 |
 
-六个定义均保持 v1。工厂为 `createTaskExtension({roles, defaultRole?, presets?})`；模型不能传内部 key、Run、selection、配置 ID、权限或 detached。`task_name` 只作显示，不参与身份、去重或授权。旧工具及 `role/resultDisposition/after_turn` 参数不再可用。
+六个定义均保持 v1。[模型工具目录](../../runtime/capabilities.ts)按实际会话关系和准确的内置工具身份筛选，主模型不暴露发信工具，子模型不暴露续作工具。保留父级配置中可由子级继承的发信能力。冷恢复按相同规则重建目录并与原请求逐项核对。
+
+工厂为 `createTaskExtension({roles, defaultRole?, presets?})`；模型不能传内部 key、Run、selection、配置 ID、权限或 detached。`task_name` 只作显示，不参与身份、去重或授权。旧工具及 `role/resultDisposition/after_turn` 参数不再可用。
 
 创建工具的说明区分简短的 `task_name`、完整任务 `message` 和可选角色 `agent_type`。字段均在顶层。准确匹配把任务内容误放进 `parameters` 的调用时，校验拒绝会指出缺失的顶层 `message` 和改正方式。原调用保留为未派发，模型可明确重提失败任务。
 
@@ -35,7 +37,7 @@
 
 三个文件检索工具已移除，分析角色通过准确的 `shell.execute@1`／`shell.launch@1` 查询。只读要求作为可信任务指导进入 `explore` 的模型输入，并随原配置快照冻结；工具集合继续收窄，Shell 则继承父会话当前权限策略和沙箱。`cat`、复合命令和管道不因角色身份被固定命令表拒绝，仍按实际内容走普通权限链。只读角色不提供独立的 Shell 禁写／禁网保证，Full 下只读属于模型须遵循的任务约束。[默认角色回归](../../../../../apps/service/test/isolated/default-task-roles.test.ts)核工具交集，[指导输入回归](../../../../../apps/service/test/isolated/child-readonly-guidance.test.ts)核实际子模型输入，[Service 检索回归](../../../../../apps/service/test/isolated/shell-search-configuration.test.ts)核继承的三模式执行。
 
-`general` 的模型工具来自父当前选中集合，继续去除根专属创建、邮箱等待和 `ask_user`。`explore` 在原准确只读绑定外增加 `builtin.task/task.message@1`、`builtin.shell/shell.stop@1`、`builtin.web/web_fetch@1`；每项仍需当前父集合及准确定义支持，不补 `task.list/follow_up/interrupt`，Skills 和 MCP 继承策略保持。消息成功入队即返回原回执，不再等待收件确认，也不自行续轮；子 Agent 的模型目录和实际内置调用入口均不开放 `task.events@1`，主 Agent 保留观察能力。内部静态注册不授予子模型调用资格。Shell 停止须核原句柄与真实终态，网页继续受联网权限约束。
+`general` 的模型工具来自父当前选中集合，去除根专属创建、续作、邮箱等待和 `ask_user`。`explore` 在原准确只读绑定外增加 `builtin.task/task.message@1`、`builtin.shell/shell.stop@1`、`builtin.web/web_fetch@1`；每项仍需当前父集合及准确定义支持，不补 `task.list/follow_up/interrupt`，Skills 和 MCP 继承策略保持。消息成功入队即返回原回执，不再等待收件确认，也不自行续轮；子 Agent 的模型目录和实际内置调用入口均不开放 `task.events@1`，主 Agent 保留观察能力。内部静态注册不授予子模型调用资格。Shell 停止须核原句柄与真实终态，网页继续受联网权限约束。
 
 同一协作者在空闲时显式续作保留稳定身份与原任务的只读上限，使用当前父 Run、当前角色和实际授权重新装配新 Run。当前父工具收窄、来源或普通配置形态变化不会让新轮回退到历史权限；撤销能力从新目录移除，其他合法工作可以继续。[Runtime](../../runtime.ts)重读并核准确 carrier、Store、直接父子及根会话关系，再向 [Service](../../../../../apps/service/src/child-configuration.ts)提供可信宿主输入，调用者不能伪造。原 Run 冷恢复才要求重建原封存角色／Model、工具与 Source，仍核当前实际授权；配置不匹配、未知效果或原回执不可核实均不自动重跑。
 
@@ -53,15 +55,15 @@
 
 Host 在续作接纳时核对原工作身份。若事务发现刚观察的子 Run 已正常结束，等同一 carrier 的原结算并确认正常后，在同一 Session 启动后继 Run。原工作取消、结果未知或最新 carrier 已变化时，使用实际错误。历史首次激活前已取消且可证明未派发的 child 可复用 Session，证明由[首次激活 owner](../../storage/sqlite/child-first-activation.ts)核验，旧引导留在原 carrier。
 
-父级发现原范围内可纠正的具体剩余工作时，可对同一 child 明确 follow-up，传准确差异与待修部分，保留已成功效果和一次性限制，不重启整项任务。idle 普通消息仍只排队；需继续工作才明确 follow-up。本次当前工作和完整结果核验后即可正常结束；真实拒绝、未知效果和缺授权时保留实际未完成事实。此指导不新增自动续作循环、完成闸门或业务格式校验器。
+父级发现原范围内可纠正的具体剩余工作时，可对同一 child 明确 follow-up，传准确差异与待修部分，保留已成功效果和一次性限制，不重启整项任务。本次当前工作和完整结果核验后即可正常结束；真实拒绝、未知效果和缺授权时保留实际未完成事实。此指导不新增自动续作循环、完成闸门或业务格式校验器。
 
-普通消息持久排队。使用 `send_agent_message` 发给父级时，省略 `target` 与显式 `target: "parent"` 等价，按原子任务的执行归属定位并核验直接父会话。主 Agent 必须指定直接子 Agent，缺少或无效目标不会入队；同级不能直发。Store 在入队事务内记录实际活动父轮，已确认且未收的邮件可由同一选择下的后继父轮接收。父向子发送的邮件由准确子轮或明确 follow-up 的原 predecessor 和双水位接纳。Runtime 为子模型提供角色说明。父发子的模型邮件携带 `sender.relation: "parent"` 和 `content`。子发父携带 `sender.relation: "child"`、发送者 `name` 和按父会话首次委派顺序分配的 `ordinal`，以及原邮件和发送执行的来源字段。模型消息保留原 source IDs。公开会话显示原正文和发送者名称。[双向模型输入回归](../../../test/isolated/business/task/mailbox.test.ts)
+内置 `send_agent_message` 只接受省略目标或显式 `target: "parent"`。Host 在发布正文前通过原子任务的执行归属核验直接父会话，拒绝反向调用和同级互发。入队时保存实际活动父轮，未收邮件可由同一选择下的后继父轮接收。模型邮件保留原 source IDs、`sender.relation: "child"`、名称及按父会话首次委派顺序分配的序号。公开会话显示原正文和发送者。历史父发子邮件仍按原前驱与水位读取，已保存的发送回执保持原义。[方向与历史投递回归](../../../test/isolated/business/task/collaboration-surface.test.ts)
 
-普通权限中，实际注册的内置 `task.message@1` 作为内部记录写入受理，直接父子双向邮件无需人工审批或自动审核。收件关系、工作区信任、现有工具范围及独立权限上限仍在原入口核验。[普通发信权限回归](../../../../../apps/service/test/isolated/agent-mail-permissions.test.ts)
+普通权限中，内置 `task.message@1` 的子级回信按内部记录受理，无需人工审批或自动审核。父级发送的信息和任务都按 `task.follow_up@1` 核权，保留原审批、并发上限和工作区信任检查。拒绝时不降级为邮件。[权限回归](../../../../../apps/service/test/isolated/agent-mail-permissions.test.ts)
 
 协作者用最终回复交付完整报告。子角色提示将只读探索的结论、证据和局限放入最终回复。父级需要在报告前答复阻塞问题、处理交接或明确要求中途更新时，可发普通消息。原 carrier 生成结果邮件，父会话在当前或后继活动 Run 的安全检查点接收。有限邮箱观察沿当前范围续读，空超时只结束本次观察。
 
-子 Agent 的 [Worktree Tool](../../tools/git-worktree/README.md)在原创建稳定成功后，用同一通用持久消息操作通知 parent，正文带准确路径、HEAD、分支及原 Tool/Job 出处。父收到后向原任务中需要路径的直接 child 转发；运行中用现有消息，idle 且确需续作时用 follow-up。就绪邮件不同于整项 child 完成，不等整项任务结束才发送；入队不表示父已读，也不自动全员广播。`general` 指导说明使用准确路径，通知不改变 cwd 或编辑范围，多个可写 child 的原并行能力保持。
+子 Agent 的 [Worktree Tool](../../tools/git-worktree/README.md)在原创建稳定成功后，用同一通用持久消息操作通知 parent，正文带准确路径、HEAD、分支及原 Tool/Job 出处。父收到后用 `follow_up_agent` 向原任务中需要路径的直接 child 转发。就绪邮件不同于整项 child 完成，不等整项任务结束才发送；入队不表示父已读，也不自动全员广播。`general` 指导说明使用准确路径，通知不改变 cwd 或编辑范围，多个可写 child 的原并行能力保持。
 
 child Run 结束后，carrier 仍须等待该 child 范围的 Model、Tool 和 attached Job，包含排队 Job；detached Job 保持独立。inspectChildSettlement 在短读事务内取得 pending 与 change cursor，Runtime 用原 ChangeWaits 等待，不持 SQLite 事务或额外模型槽。最终 settlement 再核准确事实，unknown 不冒充停止或成功。后台 Shell 继续使用独立 Job 生命周期，不依赖 Task 结果义务。
 
@@ -69,7 +71,7 @@ child Run 结束后，carrier 仍须等待该 child 范围的 Model、Tool 和 a
 
 spawn 和 idle follow-up 封存 `agent_completion` 订阅。默认 Service 的 `AfterTurnPolicy` 在派发时核验并封存报告的自动续轮许可。合格报告沿准确原派发使用该许可，续轮工具按当前权限独立授权。历史许可和未声明复用派发许可的可信策略继续执行各自的交付核验。无空闲续轮许可的报告由符合资格的活动轮在安全检查点接收。未知结果、停止和选择变化沿原恢复边界核验。[Service 批次回归](../../../../../apps/service/test/isolated/task-configuration.test.ts)
 
-派发受理回执要求父 Agent 继续独立工作，在只差子结果时简短回复进度并结束本轮。新常规轮的空闲续跑由原批次终态驱动，已封存逐份策略的轮次继续按原规则接续。模型用 `list_agents` 寻找已知子 Agent 或回答具体状态问题。向准确子目标成功发信时，模型投影在 `accepted` 和 `delivery` 之外说明邮件只入队。若原用户要求实际工作，模型可对同一目标提交单独的 `follow_up_agent`。发信仍核当前权限，已保存的原回执与封存模型输入继续按原身份读取。等待期间不轮询、催收尾或追读子会话日志。完成通知由宿主发出，不能代替用户回答或批准。续跑资格仍由宿主和原结果记录判定。
+派发受理回执要求父 Agent 继续独立工作，在只差子结果时简短回复进度并结束本轮。新常规轮的空闲续跑由原批次终态驱动，已封存逐份策略的轮次继续按原规则接续。模型用 `list_agents` 寻找已知子 Agent 或回答具体状态问题。父级收到 `steer` 或 `new_turn` 回执后，按相应派发标识核对结果。等待期间不轮询、催收尾或追读子会话日志。完成通知由宿主发出，不能代替用户回答或批准。续跑资格仍由宿主和原结果记录判定。
 
 新创建的成功回执标出尚待报告，指导主 Agent 在报告齐备前只给进展，并让余下派工对准用户要求的工作。组内结果接纳把原派发、已核实的任务和相关引导随 Source 封存。接纳时从同一批派发状态计算尚待接纳的结果数和是否仍需等待，包括可接纳的已确认取消。模型按各 Source 接纳时保存的事实解读报告，汇总的显示位置与报告范围独立。 [接纳范围回归](../../../test/isolated/business/task/collaboration-notifications.test.ts)
 

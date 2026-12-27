@@ -205,7 +205,7 @@ console.log(
     ...(mail
       ? {
           exactMailDeliveryVerified: facts.exactMailDelivery,
-          workVersusMailGuidanceVerified: facts.workVersusMailGuidanceVerified,
+          parentFollowUpVerified: facts.parentFollowUpVerified,
         }
       : {}),
   }),
@@ -217,5 +217,5 @@ process.exitCode =
       (verifyParentResults && !facts.parentResultsVerified) ||
       (scenario === 'guide-active-work' && !facts.sameRunGuidanceVerified) ||
       (blockerReport && (!blockerReport.steps.openedBlockingMail || !facts.exactMailDelivery)) ||
-      (idleMail && (!facts.exactMailDelivery || !facts.workVersusMailGuidanceVerified)),
+      (idleMail && (!facts.exactMailDelivery || !facts.parentFollowUpVerified)),
   );

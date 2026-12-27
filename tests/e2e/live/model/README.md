@@ -658,15 +658,15 @@ bun run test:model:pdf:live --output=C:/absolute/owned-directory/pdf-vision.json
 
 ## 工具与稳定协作者 smoke
 
-[工具模型 runner](model-tools.live.ts)使用当前 Agent Runtime、实际 SQLite、Files 与 SDK，读取现有用户配置的默认模型与协议。凭据沿 Service 相同规则在内存解析，不修改用户配置。
+[工具模型 runner](model-tools.live.ts)使用当前 Agent Runtime、实际 SQLite、Files 与 SDK，使用 `--model-id` 指定的已启用模型和对应协议。下例的 `MODEL_ID` 为该模型在用户配置中的 ID。凭据沿 Service 相同规则在内存解析，不修改用户配置。
 
 ```bash
-KITE_RUN_LIVE_MODEL_TOOLS=1 bun run test:model:tools:live --output=/absolute/owned-directory/report.json
+KITE_RUN_LIVE_MODEL_TOOLS=1 bun run test:model:tools:live --model-id="$MODEL_ID" --output=/absolute/owned-directory/report.json
 ```
 
-可用 `--scenario=files` 或 `--scenario=agents` 单独定位；省略时仍按原 20 次实际 HTTP、240 秒预算顺序运行两场景。Files 检查准确基线读取、编辑、新建和下一 Run 重读；目录／文件／正文检索归下方全工具入口的真实 Shell／rg 场景。agents 使用当前六工具，核同一稳定 agent_id、两个准确 carrier/Run、完整结果、idle 邮件零自行启动、显式 follow-up 后恰好一次采用、idle interrupt 回执及准确结果接纳 Source。父业务请求恰有六工具，输入解释请求必须 tools=[]；父子全部实际公开 ModelInput 做热/冷完整比较，冷读零 Provider。
+可用 `--scenario=files` 或 `--scenario=agents` 单独定位；省略时仍按原 20 次实际 HTTP、240 秒预算顺序运行两场景。Files 检查准确基线读取、编辑、新建和下一 Run 重读；目录／文件／正文检索归下方全工具入口的真实 Shell／rg 场景。agents 由父子共同覆盖六个工具。父模型有五个协作工具，空闲时用 `follow_up_agent` 在同一子会话继续。子模型仅有 `send_agent_message`，按同一消息 ID 核对回信的 Runtime 正文与父模型输入，并验证两轮各自的派发和完整报告、空闲中断回执及结果来源。父子公开 ModelInput 均作热读和冷读比较，冷读不调用 Provider。
 
-该 smoke 直接创建 Runtime，权限和 after-turn 由自有隔离夹具明确允许，child 仅做无工具算术。因此它证明已列身份、历史和 Source 路径，不证明正式客户端输入选择、默认审批、当前环境重读或全部 A05 变体。
+该 smoke 直接创建 Runtime，权限和 after-turn 由自有隔离夹具明确允许，子 Agent 在首轮回信一次，两轮均直接计算答案。因此它证明已列身份、历史和 Source 路径，不证明正式客户端输入选择、默认审批、当前环境重读或全部 A05 变体。
 
 ## 全工具真实模型
 
@@ -711,7 +711,7 @@ bun tests/e2e/live/model/model-tools-all.live.ts --extended --mode=auto --model=
 - `permission-switch-workdir`：同一真实命令运行期间通过普通 Client CAS 切换三种权限模式，原效果只发生一次；显式目录进入实际执行，后续省略目录仍使用固定 workspace。
 - `worktree-create-exit`：创建后进入、退出返回并保留目标。创建只启动原 prepare／mutation 两项 Job，退出不启动 Job，不借用 Shell。原 `worktree-mutation-observe` 仅保留旧版本报告。
 - `shell-isolation`、`command-wait-timeout` 核两个真实 Job、有限等待到期后的持续活动、按原数字会话号只停止指定任务、兄弟 Job 自然完成及后续命令继续。
-- `agents-parallel-mail`、`agent-interrupt-reuse`：实际重叠的子轮次、消息接纳到准确活动Run、独立随机文件结果，以及准确中断原Shell、同一Agent追发成功且旧操作零重放。
+- `agents-parallel-mail`、`agent-interrupt-reuse`：实际重叠的子轮次、两条 `follow_up_agent` 引导分别进入原活动 Run、独立随机文件结果，以及准确中断原Shell、同一Agent追发成功且旧操作零重放。
 - `approval-deny`、`approval-external`：原拒绝使本轮cancelled、原生零派发／文件零效果；原Tool和Job分别批准后，准确完整文件范围只执行一次。
 - `active-guidance`：真实Shell执行期间投递两条HTTP用户引导，同一Run按原Command/Source顺序接纳，实际后继模型收到两条原文并报告最终纠正。
 - `client-reconnect`：原POST已提交后物理断开socket丢回复，只查询原Command；新Client连接重读历史零模型／零重放，再用真实follow-up验证原上下文与唯一文件效果。此场景不宣称重启Service或冷数据库恢复。
@@ -843,7 +843,7 @@ KITE_RUN_LIVE_COLLABORATION=1 bun run test:model:collaboration:live --group=task
 KITE_RUN_LIVE_COLLABORATION=1 bun run test:model:collaboration:live --group=task-presets --case=A11-trusted-catalogue-omitted-preset-default-same-child-followup --output=/absolute/owned-directory/A11-default.json
 ```
 
-[可信预设 runner](collaboration-task-presets.live.ts)仅在明确测试制品中配置worker/read_only目录，父仍使用实际公开六工具；两轮完整配置、实际Files事实、零写入、carrier/唯一Source及父实际输入分别核对。闭schema、未知预设、只读权限和父子交集的受控负例与真实模型选择正例分别记账，不要求模型自然生成所有坏参数。
+[可信预设 runner](collaboration-task-presets.live.ts)仅在明确测试制品中配置worker/read_only目录，父模型使用实际开放的协作工具，回信工具仅供子模型使用；两轮完整配置、实际Files事实、零写入、carrier/唯一Source及父实际输入分别核对。闭schema、未知预设、只读权限和父子交集的受控负例与真实模型选择正例分别记账，不要求模型自然生成所有坏参数。
 
 [C06自然工具错误 runner](collaboration-natural-tools.live.ts)分别尝试旧名task_wait、准确不存在的agent_id、未知timeout_ms字段。只有原完整SSE批次实际生成目标错误、实际SDK完整调用一致、真实native拒绝及准确后续成功Model收到完整配对反馈，才可授该自然负例；合规纠正或拒绝生成错误记not_hit。自然非法JSON、不完整批次、外来Store及协议损坏对照仍分开未测。原始响应字节与失败输入/输出留在私有证据目录，机械通过后仍核完整解释。
 

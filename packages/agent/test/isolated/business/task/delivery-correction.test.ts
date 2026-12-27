@@ -219,26 +219,19 @@ for (const scenario of ['correctable', 'complete', 'denied', 'unknown'] as const
               );
             } else {
               expect(feedback(request).content).toBe(wrong);
-              // A message to an idle child does not initiate correction.
-              events = call('send_agent_message', {
-                target: targetAlias,
-                message: 'A correction is needed; wait for the explicit follow-up.',
-              });
+              expect(
+                (await store.listExecutions('root')).filter((e) => e.childSessionId),
+              ).toHaveLength(1);
+              expect(childRequests).toHaveLength(4);
+              events = call('follow_up_agent', { target: targetAlias, message: correction });
             }
             break;
           case 4:
-            expect(
-              (await store.listExecutions('root')).filter((e) => e.childSessionId),
-            ).toHaveLength(1);
-            expect(childRequests).toHaveLength(4);
-            events = call('follow_up_agent', { target: targetAlias, message: correction });
-            break;
-          case 5:
             expect(body).toMatchObject({ accepted: true, target: targetAlias, mode: 'new_turn' });
             correctionDispatch = body.dispatch_id;
             events = call('list_agents', {});
             break;
-          case 6: {
+          case 5: {
             expect(body.directory).toContain(`Delivery [${targetAlias}]`);
             const { items } = await store.listStableAgents({
               expectedStoreId: storeId,
@@ -261,7 +254,7 @@ for (const scenario of ['correctable', 'complete', 'denied', 'unknown'] as const
             events = call('wait_agent', { dispatch_ids: [correctionDispatch] });
             break;
           }
-          case 7: {
+          case 6: {
             const carriers = (await store.listExecutions('root')).filter((e) => e.childSessionId);
             expect(carriers).toHaveLength(2);
             expect(carriers.every((e) => e.childSessionId === childId)).toBe(true);

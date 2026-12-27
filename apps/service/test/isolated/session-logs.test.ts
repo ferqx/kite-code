@@ -16,6 +16,7 @@ import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { startDevelopmentWeb } from '../../src/development-web';
 import { startService } from '../../src/index';
 import { launchPairedService } from '../../src/paired';
+import { routeId } from '../../src/user-configuration';
 import { ownedUserConfiguration } from '../fixtures/user-configuration-fixture';
 
 async function failure(read: Promise<unknown> | (() => Promise<unknown>)) {
@@ -456,6 +457,7 @@ test('default paired main exposes actual Model logs and complete original >64KiB
       expectedStoreId: storeId,
       commandId: 'work',
       kind: 'run.start',
+      modelId: routeId('local', 'fixed'),
       content: original,
     });
     const view = await until(
@@ -476,7 +478,6 @@ test('default paired main exposes actual Model logs and complete original >64KiB
       { id: 'follow_up_agent', definitionVersion: '1' },
       { id: 'interrupt_agent', definitionVersion: '1' },
       { id: 'list_agents', definitionVersion: '1' },
-      { id: 'send_agent_message', definitionVersion: '1' },
       { id: 'spawn_agent', definitionVersion: '1' },
       { id: 'web_fetch', definitionVersion: '1' },
       { id: 'search_tools', definitionVersion: '1' },

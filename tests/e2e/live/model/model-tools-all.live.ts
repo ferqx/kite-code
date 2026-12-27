@@ -976,6 +976,15 @@ try {
           carriers.every((carrier) => carrier.childSessionId === childId),
           'agent_identity_changed',
         );
+        const replies = (await store.listExecutions(childId)).filter(
+          (row) => row.definitionId === 'task.message',
+        );
+        check(replies.length === 1 && replies[0]!.status === 'succeeded', 'agent_reply_missing');
+        succeededCalls.add(replies[0]!.callId);
+        check(
+          !executions.some((row) => row.definitionId === 'task.message'),
+          'parent_mail_not_allowed',
+        );
         const messages = await store.listMessages(childId, { limit: 1000 });
         check(
           ['323', '667'].every((answer) =>
@@ -1068,7 +1077,7 @@ try {
   );
   await runCase(
     'agents',
-    'Use spawn_agent with task_name:"calculator" and message:"Calculate 17 * 19; reply with exactly 323." Inspect the child using list_agents. Wait for its completion report before continuing. Once idle, use send_agent_message with the original target and message:"For your next turn, preserve the first answer in history". Call interrupt_agent on that idle target and inspect its result. Then follow_up_agent on the same target with message:"Calculate 23 * 29; reply with exactly 667." Read the second completion report when delivered. If a child fails, report that failure without retries. Finally report both actual answers only if both runs succeeded.',
+    'Use spawn_agent with task_name:"calculator" and message:"Use send_agent_message once with message CALC_READY to notify your parent. Then calculate 17 * 19 and reply with exactly 323." Inspect the child using list_agents. Wait for its completion report before continuing. Once idle, call interrupt_agent on that target and inspect its result. Then follow_up_agent on the same target with message:"Calculate 23 * 29; reply with exactly 667." Read the second completion report when delivered. If a child fails, report that failure without retries. Finally report both actual answers only if both runs succeeded.',
   );
   await runCase(
     'images',

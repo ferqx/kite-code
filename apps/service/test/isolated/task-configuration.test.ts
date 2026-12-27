@@ -1,6 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
@@ -9,7 +8,11 @@ import type { Json } from '@kite-ai/agent/extensions';
 import { taskToolCapability } from '@kite-ai/agent/permissions';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
-import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
+import {
+  privateDirectory,
+  removeTemporaryDirectory,
+  temporaryDirectory,
+} from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { createPermissionManagement } from '../../src/permission-management';
 import { createTaskConfiguration } from '../../src/task-configuration';
@@ -177,7 +180,7 @@ async function fixture(
     rejectFirstChild?: boolean;
   } = {},
 ) {
-  const root = mkdtempSync(join(tmpdir(), 'kite-default-task-'));
+  const root = temporaryDirectory('kite-default-task-');
   const workspace = join(root, 'workspace');
   mkdirSync(workspace);
   writeFileSync(join(workspace, 'input.txt'), 'actual complete private input');
@@ -393,7 +396,7 @@ async function fixture(
       await runtime.close();
       a.close();
       b.close();
-      rmSync(root, { recursive: true, force: true });
+      removeTemporaryDirectory(root);
     },
   };
 }
@@ -1073,7 +1076,7 @@ test('a new trusted role version and SDK route bind only new Run work; original 
 test('selected collaboration tools expose closed SDK schemas and omit long reports from the directory', async () => {
   const reportTail = 'The original detailed report ends here 雪🙂';
   const longReport = `# Detailed report\n\n${'Verified repository evidence.\n'.repeat(2600)}\n${reportTail}`;
-  const ids = ['task.list', 'task.interrupt', 'task.events', 'task.message', 'task.follow_up'];
+  const ids = ['task.list', 'task.interrupt', 'task.follow_up'];
   const f = await fixture({ childReportText: longReport });
   try {
     await f.submit();
@@ -1102,7 +1105,7 @@ test('selected collaboration tools expose closed SDK schemas and omit long repor
       function: { name: string; description: string; parameters: Record<string, unknown> };
     }[];
     expect(tools.some((tool) => tool.function.name === 'wait_agent')).toBe(false);
-    for (const id of ids.filter((id) => id !== 'task.events')) {
+    for (const id of ids) {
       const actual = tools.find(
         (tool) =>
           tool.function.name ===
@@ -1110,7 +1113,6 @@ test('selected collaboration tools expose closed SDK schemas and omit long repor
             {
               'task.list': 'list_agents',
               'task.interrupt': 'interrupt_agent',
-              'task.message': 'send_agent_message',
               'task.follow_up': 'follow_up_agent',
             } as Record<string, string>
           )[id],
@@ -1124,11 +1126,7 @@ test('selected collaboration tools expose closed SDK schemas and omit long repor
     expect(
       tools.find((tool) => tool.function.name === 'interrupt_agent')?.function.parameters.required,
     ).toEqual(['target']);
-    expect(
-      tools.find((tool) => tool.function.name === 'send_agent_message')?.function.description,
-    ).toBe(
-      'Queue a factual update, handoff, or blocking question. A child can provide just message to reach its direct parent. A main agent specifies the direct child as target. Queueing does not start a new turn or confirm that the recipient has read the message. Use follow_up_agent to assign work, not to relay information. A child’s final reply delivers its completed work separately.',
-    );
+    expect(tools.some((tool) => tool.function.name === 'send_agent_message')).toBe(false);
     expect(tools.find((tool) => tool.function.name === 'follow_up_agent')?.function).toMatchObject({
       description: expect.stringContaining('Pass only target and message.'),
       parameters: { required: ['target', 'message'], additionalProperties: false },

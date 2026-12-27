@@ -633,7 +633,6 @@ async function pairedReadEdit(sameBatch: boolean) {
       'write_file',
       'edit_file',
       'spawn_agent',
-      'send_agent_message',
       'follow_up_agent',
       'list_agents',
       'interrupt_agent',

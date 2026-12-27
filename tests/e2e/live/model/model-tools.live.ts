@@ -32,12 +32,16 @@ const enabled = process.env.KITE_RUN_LIVE_MODEL_TOOLS === '1';
 const args = process.argv.slice(2);
 const outputArgs = args.filter((arg) => arg.startsWith('--output='));
 const scenarioArgs = args.filter((arg) => arg.startsWith('--scenario='));
+const modelArgs = args.filter((arg) => arg.startsWith('--model-id='));
 const output = outputArgs[0]?.slice(9);
 const selectedScenario = scenarioArgs[0]?.slice(11);
+const modelId = modelArgs[0]?.slice(11);
 if (
   outputArgs.length > 1 ||
   scenarioArgs.length > 1 ||
-  args.length !== outputArgs.length + scenarioArgs.length ||
+  modelArgs.length > 1 ||
+  (modelId !== undefined && !modelId.trim()) ||
+  args.length !== outputArgs.length + scenarioArgs.length + modelArgs.length ||
   (output !== undefined &&
     (!isAbsolute(output) || existsSync(output) || existsSync(`${output}.workspace`))) ||
   (selectedScenario !== undefined && !['files', 'agents'].includes(selectedScenario))
@@ -83,14 +87,14 @@ const report: Record<string, unknown> = {
 };
 
 async function main() {
+  check(modelId, 'model_id_required');
   const configuration = createUserConfiguration();
   const value = configuration.read().value;
   const selected = (Array.isArray(value.models) ? value.models : []).find(
-    (model) =>
-      model && typeof model === 'object' && !Array.isArray(model) && model.id === value.modelId,
+    (model) => model && typeof model === 'object' && !Array.isArray(model) && model.id === modelId,
   );
-  check(selected && typeof selected === 'object' && !Array.isArray(selected), 'default_missing');
-  check(selected.enabled !== false, 'default_disabled');
+  check(selected && typeof selected === 'object' && !Array.isArray(selected), 'model_missing');
+  check(selected.enabled !== false, 'model_disabled');
   check(
     typeof selected.model === 'string' && typeof selected.baseURL === 'string',
     'model_invalid',
@@ -106,6 +110,7 @@ async function main() {
     ...configuredPreset,
     maxOutputTokens: Math.min(configuredPreset.maxOutputTokens ?? 4096, 4096),
   };
+  report.modelId = modelId;
   report.model = selected.model;
   report.provider = selected.provider;
   report.protocol = protocol;
@@ -241,7 +246,16 @@ async function main() {
       },
       childConfigurations:
         scenario === 'agents'
-          ? [{ id: 'worker', version: '1', model, modelId: 'live', toolIds: [], snapshot: {} }]
+          ? [
+              {
+                id: 'worker',
+                version: '1',
+                model,
+                modelId: 'live',
+                toolIds: ['task.message'],
+                snapshot: {},
+              },
+            ]
           : [],
       afterTurn: {
         async authorize() {
@@ -274,7 +288,7 @@ async function main() {
               'Read source.txt and result.txt again using the tools and confirm their actual contents. Keep the final response short.',
             ]
           : [
-              'Use the six collaborator tools for this synthetic task. With spawn_agent, use task_name "Calculator" and message "Calculate 17 * 19; reply with exactly 323." Keep the returned target and dispatch_id. Use wait_agent with a finite timeout_ms and list_agents to verify that target completed its first assignment. Once idle, use send_agent_message with "For your next turn, preserve the first answer in your history", then interrupt_agent to check it is idle. Use follow_up_agent on the same target with "Calculate 23 * 29; reply with exactly 667." Match its new dispatch_id to completion in wait_agent, then list_agents to read the result. Create exactly one collaborator and report both verified answers.',
+              'Use the six collaborator tools for this synthetic task. With spawn_agent, use task_name "Calculator" and message "Use send_agent_message once with the exact message CALC_READY to notify your parent. Then calculate 17 * 19 and reply with exactly 323." Keep the returned target and dispatch_id. Use wait_agent with a finite timeout_ms and list_agents to verify that target completed its first assignment. Once idle, use interrupt_agent to check it is idle. Use follow_up_agent on the same target with "Calculate 23 * 29; reply with exactly 667." Match its new dispatch_id to completion in wait_agent, then list_agents to read the result. Create exactly one collaborator and report both verified answers.',
             ];
       for (const [index, content] of prompts.entries()) {
         const commandId = `run-${index}`;
@@ -307,7 +321,7 @@ async function main() {
       const executions = await store.listExecutions('session');
       const tools = executions.filter((row) => row.kind === 'tool');
       const spawnResult = tools.find((row) => row.definitionId === 'task.spawn')?.result;
-      const spawnedAgentId = spawnResult ? toolDetails(spawnResult).agent_id : null;
+      const spawnedTarget = spawnResult ? toolDetails(spawnResult).target : null;
       report.toolExecutions = tools.map((row) => {
         const result =
           row.result && typeof row.result === 'object' && !Array.isArray(row.result)
@@ -331,7 +345,7 @@ async function main() {
           errorCode:
             typeof failure === 'string' && /^[a-z][a-z0-9_]{0,79}$/.test(failure) ? failure : null,
           targetMatchesSpawn:
-            typeof input.agentId === 'string' ? input.agentId === spawnedAgentId : null,
+            typeof input.agentId === 'string' ? input.agentId === spawnedTarget : null,
         };
       });
       check(
@@ -431,38 +445,48 @@ async function main() {
         const childExecutions = await store.listExecutions(agentId);
         const childModels = childExecutions.filter((row) => row.kind === 'model');
         check(
-          childModels.length === 2 && childModels.every((row) => row.status === 'succeeded'),
+          childModels.length === 3 && childModels.every((row) => row.status === 'succeeded'),
           'child_model_count_mismatch',
         );
         check(new Set(childModels.map((row) => row.runId)).size === 2, 'child_run_not_reused');
         for (const row of childModels)
           check((await store.getRun(row.runId!))?.status === 'completed', 'child_not_completed');
-        const mails = await store.listAgentMessages({ ...scope, sessionId: agentId });
-        check(mails.items.length === 1 && mails.nextAfterSeq === null, 'idle_mail_count_mismatch');
-        const mail = mails.items[0]!;
         const childRequests = requests
           .slice(firstRequest)
           .filter((request) => childModels.some((row) => row.id === request.requestId));
-        const receivingRequest = childRequests.find((request) =>
-          request.messages.some((message) => message.sourceIds?.includes(mail.id)),
+        check(
+          childRequests.every(({ tools }) =>
+            isDeepStrictEqual(
+              tools.map(({ id }) => id),
+              ['send_agent_message'],
+            ),
+          ),
+          'child_message_catalogue_mismatch',
+        );
+        const replies = childExecutions.filter((row) => row.definitionId === 'task.message');
+        const mails = (await store.listAgentMessages(scope)).items.filter(
+          ({ kind }) => kind === 'message',
+        );
+        const [mail] = mails;
+        check(
+          replies.length === 1 &&
+            replies[0]!.status === 'succeeded' &&
+            mails.length === 1 &&
+            mail?.sourceExecutionId === replies[0]!.id &&
+            mail.sourceSessionId === agentId &&
+            mail.state === 'received',
+          'child_reply_delivery_mismatch',
+        );
+        const displayed = (await runtime.listMessages(scope.sessionId)).filter(
+          (message) => message.agentMessage?.messageId === mail.id,
         );
         check(
-          mail.state === 'received' &&
-            mail.targetRunId === null &&
-            receivingRequest &&
-            childModels.find((row) => row.id === receivingRequest.requestId)?.runId ===
-              mail.receivedRunId &&
-            receivingRequest.messages.filter((message) => message.sourceIds?.includes(mail.id))
-              .length === 1 &&
-            childRequests.filter((request) =>
-              request.messages.some((message) => message.sourceIds?.includes(mail.id)),
-            ).length === 1 &&
-            (await store.listMessages(agentId)).filter((message) =>
-              message.sourceIds?.includes(mail.id),
-            ).length === 1,
-          'idle_mail_adoption_mismatch',
+          displayed.length === 1 &&
+            displayed[0]!.id === mail.receivedMessageId &&
+            displayed[0]!.agentMessage?.contentComplete &&
+            displayed[0]!.content === 'CALC_READY',
+          'child_reply_body_mismatch',
         );
-        report.idleMailAdoptedOnce = true;
         const followUps = tools.filter((row) => row.definitionId === 'task.follow_up');
         check(followUps.length === 1, 'follow_up_count_mismatch');
         check(
@@ -479,7 +503,6 @@ async function main() {
           'follow_up_agent',
           'interrupt_agent',
           'list_agents',
-          'send_agent_message',
           'spawn_agent',
           'wait_agent',
         ];
@@ -495,6 +518,27 @@ async function main() {
         const parentRequests = requests
           .slice(firstRequest)
           .filter((request) => executions.some((row) => row.id === request.requestId));
+        const deliveries = parentRequests
+          .filter((request) =>
+            executions.some(
+              (row) => row.id === request.requestId && row.runId === mail.receivedRunId,
+            ),
+          )
+          .map((request) =>
+            request.messages.filter((message) => message.sourceIds?.includes(mail.id)),
+          )
+          .filter((copies) => copies.length > 0);
+        check(
+          deliveries.length > 0 &&
+            deliveries.every(
+              (copies) =>
+                copies.length === 1 &&
+                copies[0]!.role === 'user' &&
+                copies[0]!.content.includes('CALC_READY'),
+            ),
+          'child_reply_model_input_mismatch',
+        );
+        report.childReplyDeliveredOnce = true;
         check(
           parentRequests
             .filter((request) => !processingIds.has(request.requestId))

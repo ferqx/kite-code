@@ -193,7 +193,6 @@ try {
     'follow_up_agent',
     'interrupt_agent',
     'list_agents',
-    'send_agent_message',
     'spawn_agent',
     'web_fetch',
     'search_tools',

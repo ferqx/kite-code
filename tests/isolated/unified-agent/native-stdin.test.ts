@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { connectSharedService } from '../../../apps/cli/host/shared-service';
 import { buildNativeCandidate } from '../../../apps/desktop/scripts/build-native';
+import { routeId } from '../../../apps/service/src/user-configuration';
 import { ownedUserConfiguration } from '../../../apps/service/test/fixtures/user-configuration-fixture';
 import { sessionTitleInstructions } from '../../../packages/agent/src/business/session-title/title';
 import {
@@ -214,6 +215,8 @@ test.skipIf(process.platform !== 'darwin')(
           'run',
           '--task',
           task,
+          '--model',
+          routeId('fixed', 'fixed'),
           '--workspace',
           workspace,
           '--trust-workspace',
@@ -259,7 +262,6 @@ test.skipIf(process.platform !== 'darwin')(
         'follow_up_agent',
         'interrupt_agent',
         'list_agents',
-        'send_agent_message',
         'spawn_agent',
         'web_fetch',
       ];

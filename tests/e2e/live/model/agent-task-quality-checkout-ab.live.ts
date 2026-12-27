@@ -56,7 +56,7 @@ export function assertCheckoutModelBinding(binding: Readonly<Record<string, unkn
     throw Error('prespecified_model_binding_required');
 }
 /** Exact initial Files+Task surface. Extra tools invalidate the comparison. */
-export function assertCheckoutToolCatalog(tools: ModelRequest['tools']) {
+export function assertCheckoutToolCatalog(tools: ModelRequest['tools'], arm: Arm) {
   const expected = [
     'read_file',
     'write_file',
@@ -64,7 +64,7 @@ export function assertCheckoutToolCatalog(tools: ModelRequest['tools']) {
     'follow_up_agent',
     'interrupt_agent',
     'list_agents',
-    'send_agent_message',
+    ...(arm === 'baseline' ? ['send_agent_message'] : []),
     'spawn_agent',
   ].sort();
   if (comparisonStableJson(tools.map((tool) => tool.id).sort()) !== comparisonStableJson(expected))
@@ -185,7 +185,7 @@ export async function runCheckoutChild(spec: Spec) {
           reject('model_binding_drift');
         if (!controls) {
           try {
-            assertCheckoutToolCatalog(request.tools);
+            assertCheckoutToolCatalog(request.tools, spec.arm);
           } catch {
             reject('unexpected_production_tool_catalog');
           }

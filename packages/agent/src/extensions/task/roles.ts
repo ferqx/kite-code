@@ -61,6 +61,23 @@ export function isAgentFollowUpTaskTool(binding: FrozenTaskTool): boolean {
     binding.version === '1'
   );
 }
+export function isAgentMessageTaskTool(binding: FrozenTaskTool): boolean {
+  return (
+    binding.extensionId === 'builtin.task' &&
+    binding.id === 'task.message' &&
+    binding.version === '1'
+  );
+}
+
+/** Filter the model catalogue without removing the child's reply tool from inherited bindings. */
+export function isTaskToolVisible(binding: FrozenTaskTool, child: boolean): boolean {
+  return child
+    ? !isAgentCreationTaskTool(binding) &&
+        !isAgentFollowUpTaskTool(binding) &&
+        !isRootAgentObservationTaskTool(binding)
+    : !isAgentMessageTaskTool(binding);
+}
+
 /** Only root Agents observe the builtin Task event mailbox. */
 export function isRootAgentObservationTaskTool(binding: FrozenTaskTool): boolean {
   return (

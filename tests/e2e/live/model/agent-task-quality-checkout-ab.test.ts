@@ -34,18 +34,23 @@ test('the paired checkouts use the current Task catalog and reject stale tools',
     'write_file',
     'wait_agent',
     'spawn_agent',
-    'send_agent_message',
     'list_agents',
     'interrupt_agent',
     'follow_up_agent',
   ].map((id) => ({ id, definitionVersion: '1', inputSchema: { type: 'object' } }));
-  expect(() => assertCheckoutToolCatalog(tools)).not.toThrow();
+  const oldTools = [...tools, { ...tools[0]!, id: 'send_agent_message' }];
+  expect(() => assertCheckoutToolCatalog(oldTools, 'baseline')).not.toThrow();
+  expect(() => assertCheckoutToolCatalog(oldTools, 'candidate')).toThrow(
+    'unexpected_production_tool_catalog',
+  );
+  expect(() => assertCheckoutToolCatalog(tools, 'candidate')).not.toThrow();
   expect(() =>
     assertCheckoutToolCatalog(
       tools.map((tool) => (tool.id === 'wait_agent' ? { ...tool, id: 'wait_agent_events' } : tool)),
+      'candidate',
     ),
   ).toThrow('unexpected_production_tool_catalog');
-  expect(() => assertCheckoutToolCatalog(tools.slice(1))).toThrow(
+  expect(() => assertCheckoutToolCatalog(tools.slice(1), 'candidate')).toThrow(
     'unexpected_production_tool_catalog',
   );
 });

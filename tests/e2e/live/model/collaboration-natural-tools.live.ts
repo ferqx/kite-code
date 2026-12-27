@@ -358,7 +358,7 @@ export async function runNaturalToolProbe(caseId: NaturalCase, output: string) {
           toolBodiesEntered.some(
             (entry) =>
               entry.executionId === tool.id &&
-              entry.definitionId === 'task.message' &&
+              entry.definitionId === 'task.follow_up' &&
               entry.method === 'execute',
           ),
           'bad_ID_reaches_real_Task_resolution_not_fabricated_rejection',

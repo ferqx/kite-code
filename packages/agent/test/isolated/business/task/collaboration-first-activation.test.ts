@@ -9,6 +9,7 @@ import { createArtifactStore } from '../../../../src/artifacts';
 import { createTaskExtension } from '../../../../src/extensions/task';
 import { createRuntime } from '../../../../src/runtime';
 import { openSqliteStore } from '../../../../src/sqlite';
+import { legacyChildMail } from './collaboration-surface/fixture';
 
 const finish: Extract<ModelEvent, { type: 'finish' }> = {
   type: 'finish',
@@ -23,7 +24,7 @@ const toolNames = [
   'follow_up_agent',
   'interrupt_agent',
   'list_agents',
-  'send_agent_message',
+  'queue_legacy_mail',
   'spawn_agent',
   'wait_agent',
 ];
@@ -155,7 +156,7 @@ async function exerciseFirstActivation(scenario: Scenario) {
           target,
           message: scenario === 'twice-cancelled' ? intermediateInstruction : currentInstruction,
         });
-      return call('send_agent_message', { target, message: earlyMail });
+      return call('queue_legacy_mail', { target, message: earlyMail });
     },
   ];
   if (scenario === 'cross-work' || scenario === 'frozen-mail') {
@@ -233,7 +234,7 @@ async function exerciseFirstActivation(scenario: Scenario) {
     expect(sealedStart.after_run_id).toBeNull();
     if (scenario !== 'cross-work') expect(requests).toHaveLength(0);
     return scenario === 'frozen-mail'
-      ? call('send_agent_message', { target, message: laterMail })
+      ? call('queue_legacy_mail', { target, message: laterMail })
       : waitForCompletion();
   });
   if (scenario === 'frozen-mail') {
@@ -324,7 +325,7 @@ async function exerciseFirstActivation(scenario: Scenario) {
     extensions: [
       {
         ...task,
-        tools: task.tools!.map((tool) =>
+        tools: [...task.tools!, legacyChildMail].map((tool) =>
           ['task.spawn', 'task.follow_up'].includes(tool.id)
             ? { ...tool, id: 'task.legacy_' + tool.id.slice(5) }
             : tool,
