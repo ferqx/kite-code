@@ -1,6 +1,6 @@
 import { Link01Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { Fragment, type ReactNode, useContext, useMemo } from 'react';
+import { Fragment, type ReactNode, type RefObject, useContext, useMemo, useRef } from 'react';
 import { BrowserTaskCard, BrowserTasksContext } from '../BrowserTaskCard';
 import {
   ConversationTrace,
@@ -55,11 +55,40 @@ import { useConversationIndex } from './use-conversation-index';
 import { useConversationRows } from './use-conversation-rows';
 import type { useConversationState } from './use-conversation-state';
 
+function userMessagePopRef(message: Message, lastInput: RefObject<string | undefined>) {
+  // Worktree preparation has its own status and omits the delivery label on the local echo.
+  const sending =
+    message.delivery === 'sending' ||
+    (!message.delivery && message.pendingSave && !message.settled);
+  if (message.role !== 'user' || !sending) return;
+  return (content: HTMLDivElement | null) => {
+    // Cached and virtualized rows can reattach while the same send is in flight.
+    if (!content || lastInput.current === message.id) return;
+    lastInput.current = message.id;
+    const view = content.ownerDocument.defaultView;
+    if (!content.animate || view?.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    // Sample shadcn's Pop spring (stiffness 500, damping 34, mass 0.7) every 20 ms.
+    content.animate(
+      [
+        { opacity: 0, transform: 'translateY(6px) scale(0.94)' },
+        { opacity: 1, transform: 'none' },
+      ],
+      {
+        id: 'user-message-pop',
+        duration: 240,
+        easing:
+          'linear(0, 0.104, 0.303, 0.503, 0.667, 0.789, 0.873, 0.927, 0.961, 0.98, 0.991, 0.997, 1)',
+      },
+    );
+  };
+}
+
 export function useConversationProjection(
   conversationState: ReturnType<typeof useConversationState>,
 ) {
   const uiText = useTranslation('activity');
   const commonText = useTranslation('common');
+  const lastPoppedInput = useRef<string>(undefined);
   // biome-ignore lint/correctness/useExhaustiveDependencies: localized summaries expire with the translator.
   const completedToolActions = useMemo(() => traceActionSummaries(), [uiText]);
 
@@ -370,6 +399,7 @@ export function useConversationProjection(
       ) : (
         <div key={message.presentationKey ?? message.id} className="message-group">
           <MessageItem
+            userContentRef={userMessagePopRef(message, lastPoppedInput)}
             turnDiff={turnDiff}
             turnOutputs={turnOutputs}
             message={childWithUniqueSteps(message)}

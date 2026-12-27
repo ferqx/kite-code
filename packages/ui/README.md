@@ -8,6 +8,8 @@
 
 ## 桌面引用与附件
 
+[消息投影](src/desktop/conversation/use-conversation-projection.tsx)按本次提交的 ID 为新发送的用户消息播放一次 [Message Scroller 的 Pop 动画](https://ui.shadcn.com/docs/components/base/message-scroller#animating-new-messages)。[消息组件](src/desktop/conversation/messages.tsx)只对正文与附件的共同容器应用位移、缩放和透明度变化，滚动锚点和操作栏保持原位。减少动态效果时跳过动画。[发送回归](../../apps/desktop/test/prompt-send-feedback.fixture.ts)逐帧检查首发、已有会话发送以及保存接管。
+
 草稿中的[附件卡片](src/desktop/AttachmentFileCard.tsx)保留原有卡片尺寸、右上角12px无边框移除图标及24px点击区域、缩略图、类型图标及无障碍名称，悬停或聚焦时显示文件名。已发送消息的引用合并为一个注释计数标签，与附件同排。附件沿用输入框的卡片样式，不显示移除按钮。[PromptMarkdown](src/desktop/PromptMarkdown.tsx) 在同一个气泡中展示正文和纯文本评论，共用长消息的展开和收起控件。会话页通过 `followInputId` 在本地引用发送时退出历史阅读位置，同一命令的回执不会再次抢占滚动。
 
 [Composer](src/desktop/Composer.tsx)接收宿主的引用标签、评论、关联资源 ID 和排列顺序。正文与各条评论按 UTF-8 字节合计。发送前用 [cl100k_base 估算器](src/desktop/message-limit.tsx)核对整条消息，包含引用原文和定位。小于等于 100,000 字节的消息无需加载词表。超额弹窗保留输入，估算期间编辑或切换会话会取消本次提交。已被引用标签代表的资源不再重复显示成普通附件，但发送和容量校验仍包含原资源。草稿、来源和提交由[桌面宿主](../../apps/desktop/docs/input-and-startup.md#引用草稿与提交)管理。

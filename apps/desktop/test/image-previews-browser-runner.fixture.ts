@@ -76,8 +76,10 @@ try {
         await page.waitForFunction(() => !!window.imagePreviewFixture);
         const stages: unknown[] = [];
         const checkpoint = async (name: string) => {
-          const measurements = await page.evaluate(() => {
+          const measurements = await page.evaluate(async () => {
             const user = document.querySelector<HTMLElement>('.message.user')!;
+            for (const animation of user.getAnimations({ subtree: true }))
+              if (animation.id === 'user-message-pop') await animation.finished;
             const body = user.querySelector<HTMLElement>('.user-message-body')!;
             const attachments = user.querySelector<HTMLElement>('.message-attachments')!;
             const rail = attachments.querySelector<HTMLElement>('.message-attachments-list')!;

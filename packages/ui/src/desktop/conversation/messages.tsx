@@ -670,6 +670,7 @@ export function AgentMailNotice({
 
 export const MessageItem = memo(function MessageItem({
   message,
+  userContentRef,
   expanded,
   onToggle,
   openFile,
@@ -690,6 +691,7 @@ export const MessageItem = memo(function MessageItem({
   turnOutputs,
 }: {
   message: Message;
+  userContentRef?: (node: HTMLDivElement | null) => void;
   expanded?: boolean;
   showProcess?: boolean;
   inlineProcess?: boolean;
@@ -937,29 +939,31 @@ export const MessageItem = memo(function MessageItem({
       aria-label={message.role === 'user' ? uiText('userMessage') : uiText('assistantMessage')}
       tabIndex={-1}
     >
-      {message.role === 'user' && renderAttachments?.(message)}
       <CodeCopyEligibilityContext.Provider value={Boolean(copyText)}>
         {message.role === 'user' ? (
-          <div className="user-message-body">
-            {renderContent ? (
-              renderContent(message)
-            ) : (
-              <>
-                {message.text && <PromptMarkdown text={message.text} openFile={openFile} />}
-                {message.delivery && (
-                  <small
-                    className="delivery-status"
-                    role={message.delivery === 'sending' ? 'status' : 'alert'}
-                  >
-                    {message.delivery === 'sending'
-                      ? uiText('sending')
-                      : message.delivery === 'failed'
-                        ? uiText('sendFailedRetryInTheInputBox')
-                        : uiText('deliveryUnconfirmedCheckChatStatus')}
-                  </small>
-                )}
-              </>
-            )}
+          <div className="user-message-content" ref={userContentRef}>
+            {renderAttachments?.(message)}
+            <div className="user-message-body">
+              {renderContent ? (
+                renderContent(message)
+              ) : (
+                <>
+                  {message.text && <PromptMarkdown text={message.text} openFile={openFile} />}
+                  {message.delivery && (
+                    <small
+                      className="delivery-status"
+                      role={message.delivery === 'sending' ? 'status' : 'alert'}
+                    >
+                      {message.delivery === 'sending'
+                        ? uiText('sending')
+                        : message.delivery === 'failed'
+                          ? uiText('sendFailedRetryInTheInputBox')
+                          : uiText('deliveryUnconfirmedCheckChatStatus')}
+                    </small>
+                  )}
+                </>
+              )}
+            </div>
           </div>
         ) : renderContent ? (
           renderContent(message)
