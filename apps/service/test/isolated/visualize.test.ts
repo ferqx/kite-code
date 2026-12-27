@@ -219,6 +219,7 @@ test('one visualize tool, sealed materials, two compressions, independent roots 
       const index = requests.length;
       await client.startRun(sessionId, {
         kind: 'run.start',
+        modelId: routeId('local', 'fixed'),
         expectedStoreId,
         commandId,
         content,
@@ -377,6 +378,7 @@ test('one visualize tool, sealed materials, two compressions, independent roots 
     await client.startRun('s', {
       expectedStoreId,
       kind: 'run.start',
+      modelId: routeId('local', 'fixed'),
       commandId: 'damaged',
       content: '以输入框第一稿为基准',
     });

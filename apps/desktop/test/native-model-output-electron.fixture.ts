@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { _electron } from 'playwright';
 import { loopbackModelEnvironment } from '../../../tests/fixtures/loopback-model-environment';
 import { nativeServicePids } from '../../../tests/fixtures/unified-agent/native-service-process';
-import type { NativeState } from '../src/native-bridge';
+import type { NativeModelSettingsFacts, NativeState } from '../src/native-bridge';
 import { assertCompleteOutput, outputTail } from './native-large-output.fixture';
 import { selectNativeFixtureModel } from './native-model-selection.fixture';
 import {
@@ -221,8 +221,16 @@ try {
   expect(await count()).toBe(0);
   phase('submit_gate_ready');
   const start = await page.evaluate(
-    async ({ generation, storeId }) =>
-      await window.kiteNative!.request({
+    async ({ generation, storeId }) => {
+      // Direct bridge submissions bypass the Composer's selected model.
+      const catalog = (await window.kiteNative!.request({
+        method: 'settings.models.read',
+        generation,
+        scope: 'user',
+      })) as NativeModelSettingsFacts;
+      const local = catalog.models.find((model) => model.model === 'local' && model.enabled);
+      if (!local) throw Error('fixture_model_unavailable');
+      return window.kiteNative!.request({
         method: 'submit',
         generation,
         sessionId: 's',
@@ -230,9 +238,11 @@ try {
           kind: 'run.start',
           expectedStoreId: storeId,
           commandId: 'native-original',
+          modelId: local.id,
           content: 'harmless local model',
         },
-      }),
+      });
+    },
     { generation, storeId },
   );
   expect(start).toMatchObject({ sessionId: 's' });

@@ -10,6 +10,7 @@ import { createShellConfiguration } from '@kite-ai/agent/permissions/shell';
 import { createClient } from '@kite-ai/client';
 import { fixtureScopeOption } from '../../../../tests/fixtures/permission-grant';
 import { startService } from '../../src';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 import {
   expectParentShellDispatch,
@@ -1425,7 +1426,7 @@ nativeTest(
       f.configuration.providers.model!.models = { 'local-B': {} };
       f.configuration.agent.model = 'model:local-B';
       writeFileSync(f.configPath, JSON.stringify(f.configuration));
-      await f.submit('next');
+      await f.submit('next', undefined, routeId('model', 'local-B'));
       await f.done('next');
       expect(f.b.requests.length).toBeGreaterThan(0);
       expect(f.b.requests.every((row) => row.model === 'local-B')).toBe(true);
@@ -1493,7 +1494,7 @@ nativeTest(
         ...f.base,
         sessionId: 'other',
         commandId: 'other-work',
-        request: { kind: 'run.start', content: '新任务：next' },
+        request: { kind: 'run.start', modelId: routeId('model', 'model'), content: '新任务：next' },
       });
       await f.runtime.waitForCommand('other-work', { timeoutMs: 8000 });
       const other = (await f.store.listExecutions('other')).find(

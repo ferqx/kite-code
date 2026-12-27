@@ -334,7 +334,6 @@ test('HTTP-created credential binds the default Run and revoke only prevents fut
       expectedStoreId: f.storeId,
       ifMatch: view.body.etag,
       operations: [
-        { kind: 'set', path: ['agent', 'model'], value: 'local:local' },
         {
           kind: 'set',
           path: ['providers', 'local'],
@@ -360,6 +359,7 @@ test('HTTP-created credential binds the default Run and revoke only prevents fut
         expectedStoreId: f.storeId,
         commandId,
         kind: 'run.start',
+        modelId: routeId('local', 'local'),
         content: 'Harmless local request',
       });
       const deadline = Date.now() + 5000;
@@ -600,8 +600,16 @@ test('Native configuration SDK keeps original CAS and cold receipts, with one co
       expectedStoreId: f.storeId,
       commandId: 'sdk-user',
       ifMatch: user.etag,
-      operations: [{ kind: 'set' as const, path: ['agent', 'model'], value: 'local:fixture' }],
+      operations: [{ kind: 'set' as const, path: ['providers', 'local', 'name'], value: 'Local' }],
     };
+    await failed(
+      client.patchConfiguration('user', {
+        ...original,
+        commandId: 'no-global',
+        operations: [{ kind: 'set', path: ['agent', 'model'], value: 'local:fixture' }],
+      }),
+      'unsupported_configuration_field',
+    );
     const promise = client.patchConfiguration('user', original);
     original.operations[0]!.value = 'caller alias';
     const applied = await promise;
@@ -854,7 +862,7 @@ test('Settings model mutations enforce effective default and exact full read-set
     );
     await client.connect();
     let view = await client.getModelSettings('user', { storeId: f.storeId });
-    expect(view.defaultModelId).toBe(routeId('a', 'fixture-a'));
+    expect(view.defaultModelId).toBeNull();
     expect(view.models.find((m) => m.id === routeId('invalid', 'bad'))?.configured).toBe(false);
     expect(JSON.stringify(view)).not.toContain('127.0.0.1');
     expect(JSON.stringify(view)).not.toContain('PRIVATE_');
@@ -977,7 +985,7 @@ test('Settings model mutations enforce effective default and exact full read-set
     });
     expect(disabledDefault.state).toBe('applied');
     view = await client.getModelSettings('user', { storeId: f.storeId });
-    expect(view.defaultModelId).toBe(routeId('a', 'fixture-a'));
+    expect(view.defaultModelId).toBeNull();
     expect(view.models.find((model) => model.id === routeId('a', 'fixture-a'))?.enabled).toBe(
       false,
     );
@@ -989,7 +997,7 @@ test('Settings model mutations enforce effective default and exact full read-set
         commandId: 'disabled-default',
         operation: { kind: 'default', modelId: routeId('b', 'fixture-b') },
       }),
-      'model_settings_model_disabled',
+      'model_settings_default_removed',
     );
     await failure(
       client.updateModelSettings('user', {
@@ -997,7 +1005,7 @@ test('Settings model mutations enforce effective default and exact full read-set
         commandId: 'invalid-default',
         operation: { kind: 'default', modelId: routeId('invalid', 'bad') },
       }),
-      'model_settings_model_unconfigured',
+      'model_settings_default_removed',
     );
     const enabled = await client.updateModelSettings('user', {
       ...base,
@@ -1008,9 +1016,13 @@ test('Settings model mutations enforce effective default and exact full read-set
     view = await client.getModelSettings('user', { storeId: f.storeId });
     const intent = {
       expectedStoreId: f.storeId,
-      commandId: 'default-b',
+      commandId: 'effort-b',
       expectedReadSet: view.readSet!,
-      operation: { kind: 'default' as const, modelId: routeId('b', 'fixture-b') },
+      operation: {
+        kind: 'effort' as const,
+        modelId: routeId('b', 'fixture-b'),
+        reasoningEffort: 'medium' as const,
+      },
     };
     const original = structuredClone(intent);
     const pending = client.updateModelSettings('user', intent);
@@ -1027,7 +1039,7 @@ test('Settings model mutations enforce effective default and exact full read-set
       'host_mutation_conflict',
     );
     view = await client.getModelSettings('user', { storeId: f.storeId });
-    expect(view.defaultModelId).toBe(routeId('b', 'fixture-b'));
+    expect(view.defaultModelId).toBeNull();
     expect(view.models.find((m) => m.id === routeId('b', 'fixture-b'))?.enabled).toBe(true);
     expect(view.models.find((m) => m.id === routeId('c', 'fixture-c'))?.enabled).toBe(false);
     await client.updateModelSettings('user', {
@@ -1068,7 +1080,7 @@ test('Settings model mutations enforce effective default and exact full read-set
     cold = await f.launch();
     const reader = makeClient(cold);
     await reader.connect();
-    expect(await reader.getHostMutation('default-b', { storeId: f.storeId })).toEqual(changed);
+    expect(await reader.getHostMutation('effort-b', { storeId: f.storeId })).toEqual(changed);
     reader.disposeNetwork();
     expect(readdirSync(f.profile.profilePath)).not.toContain('tool-ledger');
   } finally {
@@ -1080,7 +1092,7 @@ test('Settings model mutations enforce effective default and exact full read-set
 
 const runA = routeId('local', 'actual-model-a'),
   runB = routeId('local', 'actual-model-b');
-for (const mode of ['default', 'effort', 'contextWindow'] as const)
+for (const mode of ['enabled', 'effort', 'contextWindow'] as const)
   test(`Settings ${mode} committed response loss preserves one mutation and held/new Run wire facts`, async () => {
     const f = await setup();
     const requests: { model: string; reasoning_effort?: string }[] = [];
@@ -1190,6 +1202,7 @@ for (const mode of ['default', 'effort', 'contextWindow'] as const)
         expectedStoreId: f.storeId,
         commandId: 'run-a',
         kind: 'run.start',
+        modelId: runA,
         content: 'First actual request',
       });
       await until(async () => requests.length === 1);
@@ -1203,8 +1216,8 @@ for (const mode of ['default', 'effort', 'contextWindow'] as const)
         commandId: 'dropped-settings',
         expectedReadSet: settings.readSet!,
         operation:
-          mode === 'default'
-            ? { kind: 'default' as const, modelId: runB }
+          mode === 'enabled'
+            ? { kind: 'enabled' as const, modelId: runB, enabled: false }
             : mode === 'contextWindow'
               ? {
                   kind: 'contextWindow' as const,
@@ -1238,6 +1251,7 @@ for (const mode of ['default', 'effort', 'contextWindow'] as const)
         expectedStoreId: f.storeId,
         commandId: 'run-b',
         kind: 'run.start',
+        modelId: runA,
         content: 'New task: Next actual request',
       });
       await until(async () => {
@@ -1265,13 +1279,10 @@ for (const mode of ['default', 'effort', 'contextWindow'] as const)
       expect(next.id).not.toBe(old.id);
       expect(next.status).toBe('completed');
       expect((await f.handle.client.getRun(old.id)).configuration).toEqual(old.configuration);
-      expect(requests.map((r) => r.model)).toEqual([
-        'actual-model-a',
-        mode === 'default' ? 'actual-model-b' : 'actual-model-a',
-      ]);
+      expect(requests.map((r) => r.model)).toEqual(['actual-model-a', 'actual-model-a']);
       expect(requests.map((r) => r.reasoning_effort)).toEqual([
         'low',
-        mode === 'default' ? undefined : mode === 'contextWindow' ? 'low' : 'high',
+        mode === 'effort' ? 'high' : 'low',
       ]);
       if (mode === 'contextWindow') {
         expect(requests[0]).toMatchObject({ temperature: 0.25 });
@@ -1289,10 +1300,7 @@ for (const mode of ['default', 'effort', 'contextWindow'] as const)
       const recorded = [];
       for (const item of inputs.items)
         recorded.push(await f.handle.client.getModelInput('held', item.executionId));
-      expect(recorded.map((snapshot) => snapshot.request.modelId)).toEqual([
-        runA,
-        mode === 'default' ? runB : runA,
-      ]);
+      expect(recorded.map((snapshot) => snapshot.request.modelId)).toEqual([runA, runA]);
       expect(recorded.every((snapshot) => snapshot.confirmation === 'succeeded')).toBe(true);
       await f.handle.close();
       cold = await f.launch();
@@ -1301,9 +1309,9 @@ for (const mode of ['default', 'effort', 'contextWindow'] as const)
       expect(await reader.getHostMutation(intent.commandId, { storeId: f.storeId })).toEqual(
         receipt,
       );
-      expect((await reader.getModelSettings('user', { storeId: f.storeId })).defaultModelId).toBe(
-        mode === 'default' ? runB : runA,
-      );
+      expect(
+        (await reader.getModelSettings('user', { storeId: f.storeId })).defaultModelId,
+      ).toBeNull();
       if (mode === 'contextWindow') {
         const fresh = await reader.getModelSettings('user', { storeId: f.storeId });
         expect(fresh.models.find((model) => model.id === runA)).toMatchObject({
@@ -1421,7 +1429,7 @@ for (const initialDefault of [runB, runA] as const)
       });
       expect(originalCommand.subjectId).toBe('local-user');
       const settings = await f.handle.client.getModelSettings('user', { storeId: f.storeId });
-      expect(settings.defaultModelId).toBe(initialDefault);
+      expect(settings.defaultModelId).toBeNull();
       const intent = {
         expectedStoreId: f.storeId,
         commandId: 'disable-active-a',
@@ -1444,7 +1452,7 @@ for (const initialDefault of [runB, runA] as const)
         explicitDigest: disabled.readSet!.explicitDigest,
         effectiveDigest: disabled.readSet!.effectiveDigest,
       });
-      expect(disabled.defaultModelId).toBe(initialDefault);
+      expect(disabled.defaultModelId).toBeNull();
       expect(disabled.models.find((model) => model.id === runA)?.enabled).toBe(false);
       expect(disabled.models.filter((model) => model.enabled).map((model) => model.id)).toEqual([
         runB,
@@ -1540,7 +1548,7 @@ for (const initialDefault of [runB, runA] as const)
           const after = await f.handle.client.getModelSettings('user', { storeId: f.storeId });
           expect(result.state).toBe('applied');
           expect(result.receipt).toHaveProperty('postReadSet', after.readSet);
-          expect(after.defaultModelId).toBe(runA);
+          expect(after.defaultModelId).toBeNull();
           return after;
         };
         // B is still usable, but an omitted model must not silently replace disabled default A.
@@ -1556,7 +1564,7 @@ for (const initialDefault of [runB, runA] as const)
             expectedReadSet: allDisabled.readSet!,
             operation: { kind: 'default', modelId: runB },
           }),
-        ).rejects.toMatchObject({ code: 'model_settings_model_disabled' });
+        ).rejects.toMatchObject({ code: 'model_settings_default_removed' });
         // Editing a connection preserves both disabled routes and the exact default identity.
         const providers = await f.handle.client.getProviderSettings({ storeId: f.storeId });
         const connection = providers.providers.find((entry) => entry.id === 'compatible')!
@@ -1586,7 +1594,7 @@ for (const initialDefault of [runB, runA] as const)
         });
         expect(await f.handle.client.updateProviderSettings(edit)).toEqual(edited);
         const retained = await f.handle.client.getModelSettings('user', { storeId: f.storeId });
-        expect(retained.defaultModelId).toBe(runA);
+        expect(retained.defaultModelId).toBeNull();
         expect(retained.models.map((model) => [model.id, model.enabled])).toEqual([
           [runA, false],
           [runB, false],
@@ -1633,6 +1641,7 @@ for (const initialDefault of [runB, runA] as const)
         expectedStoreId: f.storeId,
         commandId: 'new-default-b',
         kind: 'run.start',
+        modelId: runB,
         content: 'New task: Use the enabled default model',
       });
       const next = await finishedRun('new-default-b');

@@ -16,6 +16,7 @@ import {
   temporaryDirectory,
 } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 for (const mode of ['accept_edits', 'auto', 'full'] as const)
@@ -173,7 +174,11 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
           subjectId: 'owner',
           commandId: 'work',
           sessionId: 's',
-          request: { kind: 'run.start', content: 'Delegate the file copy once.' },
+          request: {
+            kind: 'run.start',
+            modelId: routeId('local', 'owned'),
+            content: 'Delegate the file copy once.',
+          },
         });
         const answered = new Set<string>();
         const deadline = Date.now() + 10000;

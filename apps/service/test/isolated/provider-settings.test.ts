@@ -87,7 +87,9 @@ for (const format of ['populated', 'empty'] as const) {
           f.file,
           '// preserve this comment\n{"providers":{"local":{"type":"openai-compatible","baseURL":"http://127.0.0.1:9900/v1","models":{"prior":{}}}},"agent":{"model":"local:prior"},"ui":{"colorPreset":"preserved"}}',
         );
-      const before = await f.client.getModelSettings('user', { storeId: f.storeId });
+      expect(
+        (await f.client.getModelSettings('user', { storeId: f.storeId })).defaultModelId,
+      ).toBeNull();
       const initial = [
         { name: 'explicit', enabled: true, contextWindowTokens: 131072 },
         { name: 'custom', enabled: false, contextWindowTokens: 213777 },
@@ -126,9 +128,7 @@ for (const format of ['populated', 'empty'] as const) {
       );
       expect(f.puts).toBe(1);
       const view = await f.client.getModelSettings('user', { storeId: f.storeId });
-      expect(view.defaultModelId).toBe(
-        before.defaultModelId ?? view.models.find((m) => m.model === 'active')!.id,
-      );
+      expect(view.defaultModelId).toBeNull();
       const byName = (name: string) => view.models.find((row) => row.model === name)!;
       expect(byName('active')).toMatchObject({ enabled: true, contextWindowTokens: 262144 });
       expect(byName('untouched')).toMatchObject({ enabled: false, contextWindowTokens: 262144 });
@@ -205,13 +205,14 @@ for (const format of ['populated', 'empty'] as const) {
       const drop = view.models.find((model) => model.model === 'drop')!;
       const connectionId = String(keep.connectionId);
       expect(drop.connectionId).toBe(connectionId);
-      const receipt = await f.client.updateModelSettings('user', {
-        commandId: 'removal-default',
-        expectedStoreId: f.storeId,
-        expectedReadSet: view.readSet!,
-        operation: { kind: 'default', modelId: keep.id },
-      });
-      expect(receipt.state).toBe('applied');
+      await expect(
+        f.client.updateModelSettings('user', {
+          commandId: 'removal-default',
+          expectedStoreId: f.storeId,
+          expectedReadSet: view.readSet!,
+          operation: { kind: 'default', modelId: keep.id },
+        }),
+      ).rejects.toMatchObject({ code: 'model_settings_default_removed' });
       const text = readFileSync(f.file, 'utf8');
       const saved = JSON.parse(text.slice(text.indexOf('{'))) as Record<string, unknown>;
       const alias = Object.keys(saved.providers as object)[0]!;
@@ -272,7 +273,7 @@ for (const format of ['populated', 'empty'] as const) {
       });
       const after = await read();
       expect(after.models.map((model) => model.id)).toEqual([keep.id]);
-      expect(after.defaultModelId).toBe(keep.id);
+      expect(after.defaultModelId).toBeNull();
       expect(after.models[0]).toMatchObject({
         enabled: true,
         contextWindowTokens: 131072,
@@ -626,13 +627,15 @@ test('four explicit provider families save actual names, protect default and ret
       });
     };
     await expect(update('default', 'disabled-default')).rejects.toMatchObject({
-      code: 'model_settings_model_disabled',
+      code: 'model_settings_default_removed',
     });
     await update('enabled', 'enable');
-    await update('default', 'default');
+    await expect(update('default', 'default')).rejects.toMatchObject({
+      code: 'model_settings_default_removed',
+    });
     expect(await update('enabled', 'disable-default', false)).toMatchObject({ state: 'applied' });
     const disabledDefault = await f.client.getModelSettings('user', { storeId: f.storeId });
-    expect(disabledDefault.defaultModelId).toBe(model.id);
+    expect(disabledDefault.defaultModelId).toBeNull();
     expect(disabledDefault.models.find((entry) => entry.id === model.id)!.enabled).toBe(false);
     await f.client.updateProviderSettings(
       await f.input('second-endpoint', manual('compatible', 'http://127.0.0.1:1235/v1')),
@@ -1015,12 +1018,14 @@ test('connection CRUD keeps identical endpoints separate, survives edits, detach
       operation: { kind: 'enabled', modelId: before[0]!.modelIds![0]!, enabled: true },
     });
     models = await f.client.getModelSettings('user', { storeId: f.storeId });
-    await f.client.updateModelSettings('user', {
-      expectedStoreId: f.storeId,
-      commandId: 'default-work',
-      expectedReadSet: models.readSet!,
-      operation: { kind: 'default', modelId: before[0]!.modelIds![0]! },
-    });
+    await expect(
+      f.client.updateModelSettings('user', {
+        expectedStoreId: f.storeId,
+        commandId: 'default-work',
+        expectedReadSet: models.readSet!,
+        operation: { kind: 'default', modelId: before[0]!.modelIds![0]! },
+      }),
+    ).rejects.toMatchObject({ code: 'model_settings_default_removed' });
     const remove = (id: string): ProviderSettingsRequest['operation'] => ({
       ...manual('openai'),
       kind: 'remove',
@@ -1028,7 +1033,7 @@ test('connection CRUD keeps identical endpoints separate, survives edits, detach
       modelNames: [],
       credential: 'none',
     });
-    expect((await connections())[0]!.defaultModelIds).toEqual(before[0]!.modelIds);
+    expect((await connections())[0]!.defaultModelIds).toEqual([]);
     const request = await f.input('remove-personal', remove(before[1]!.id));
     const removed = await f.client.updateProviderSettings(request);
     expect(removed.receipt).toMatchObject({
@@ -1045,7 +1050,7 @@ test('connection CRUD keeps identical endpoints separate, survives edits, detach
     expect(f.puts).toBe(3);
     const final = await f.client.getModelSettings('user', { storeId: f.storeId });
     expect(final.models.map((entry) => entry.id)).toEqual(before[0]!.modelIds!);
-    expect(final.defaultModelId).toBe(before[0]!.modelIds![0]!);
+    expect(final.defaultModelId).toBeNull();
     expect(readFileSync(f.file, 'utf8')).toContain('// preserve this comment');
     expect(readFileSync(f.file, 'utf8')).not.toContain('owned-');
     const removedDefault = await f.client.updateProviderSettings(
@@ -1126,7 +1131,7 @@ test('user aliases and empty declarations are stable, removing one preserves the
     expect(saved.providers.alpha.name).toBe('New Alpha label');
     expect(saved.providers.alpha.models).toEqual(alias.models);
     expect(saved.ui).toEqual({ theme: 'dark' });
-    expect(saved.agent.model).toBe('alpha:same');
+    expect(saved.agent?.model).toBeUndefined();
     expect(savedText).toContain('// retain this JSONC comment');
     expect(savedText).not.toContain('OWNED_BETA_SECRET');
     expect(savedText).not.toContain('_providerConnections');
@@ -1826,7 +1831,6 @@ test('one provider submission stages existing preferences, additions, removals a
     });
     const newRef = providerKey + ':fourth-next';
     expect(JSON.parse(readFileSync(f.file, 'utf8')).agent).toMatchObject({
-      model: newRef,
       modelRoles: { fast: { model: newRef, purposes: { sessionTitle: { model: newRef } } } },
     });
     const duplicate = await f.input('rename-duplicate', {

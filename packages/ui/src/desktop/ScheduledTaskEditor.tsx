@@ -91,7 +91,7 @@ export function ScheduledTaskEditor({
     workspaceId === null
       ? !!props.canStartProjectless
       : props.workspaces.some((item) => item.id === workspaceId);
-  const [modelId, setModelId] = useState(initial?.modelId ?? props.models?.[0]?.id ?? '');
+  const [modelId, setModelId] = useState(initial?.modelId ?? '');
   const [reasoningEffort, setReasoningEffort] = useState<string | undefined>(
     initial?.reasoningEffort,
   );

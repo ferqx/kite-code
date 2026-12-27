@@ -9,6 +9,7 @@ import {
   OverlayMessage,
   OverlaySection,
 } from './ink/OverlayPrimitives';
+import type { TuiModelAction } from './models';
 import { TuiText as Text, useInkI18n, useTuiPresentation } from './presentation';
 /** Match the product's six-level order; retain older values only when explicitly offered. */
 export function orderedTuiEfforts(
@@ -29,6 +30,7 @@ export function TuiModelPanel({ controller }: { controller: TuiController }) {
   const { t, testDiagnostics } = useTuiPresentation();
   const state = controller.state,
     facts = state.models;
+  const selectedId = state.sessionModelId ?? state.snapshot?.environment?.modelId;
   const effortPanel = state.panel === 'effort';
   const { stdout } = useStdout();
   const compact = (stdout.rows ?? 24) < 32;
@@ -44,7 +46,7 @@ export function TuiModelPanel({ controller }: { controller: TuiController }) {
   const factsKey = JSON.stringify(facts);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Changed public facts invalidate selection; an identical polling response keeps the user's cursor.
   useLayoutEffect(() => {
-    const selected = facts?.models.find((model) => model.id === facts.defaultModelId);
+    const selected = facts?.models.find((model) => model.id === selectedId);
     setIndex(
       effortPanel
         ? Math.max(
@@ -55,12 +57,12 @@ export function TuiModelPanel({ controller }: { controller: TuiController }) {
           )
         : Math.max(
             0,
-            rows.findIndex((model) => model.id === facts?.defaultModelId),
+            rows.findIndex((model) => model.id === selectedId),
           ),
     );
     setPending(undefined);
-  }, [factsKey, effortPanel]);
-  const apply = (operation: ModelSettingsRequest['operation'], observed: ModelSettingsView) => {
+  }, [factsKey, effortPanel, selectedId]);
+  const apply = (operation: TuiModelAction, observed: ModelSettingsView) => {
     const originalSessionId = state.sessionId,
       panel = state.panel,
       previousCommandId = state.modelOutcome?.intent.request.commandId;
@@ -106,8 +108,8 @@ export function TuiModelPanel({ controller }: { controller: TuiController }) {
       setIndex((i) =>
         Math.min(
           (effortPanel
-            ? (facts.models.find((m) => m.id === facts.defaultModelId)?.reasoningEffortChoices
-                ?.length ?? 0) + 1
+            ? (facts.models.find((m) => m.id === selectedId)?.reasoningEffortChoices?.length ?? 0) +
+              1
             : rows.length) - 1,
           i + 1,
         ),
@@ -115,7 +117,7 @@ export function TuiModelPanel({ controller }: { controller: TuiController }) {
     else {
       const row = rows[index];
       if (effortPanel) {
-        const selected = facts.models.find((m) => m.id === facts.defaultModelId);
+        const selected = facts.models.find((m) => m.id === selectedId);
         if (
           selected?.reasoningEffortSupport !== 'compatible_wire' ||
           selected.reasoningEffortReadonlyReason
@@ -127,7 +129,7 @@ export function TuiModelPanel({ controller }: { controller: TuiController }) {
         return;
       }
       if (!row) return;
-      if (key.return) apply({ kind: 'default', modelId: row.id }, facts);
+      if (key.return) apply({ kind: 'session', modelId: row.id }, facts);
       else if (input === 'e')
         setPending({
           observed: facts,
@@ -136,7 +138,7 @@ export function TuiModelPanel({ controller }: { controller: TuiController }) {
     }
   });
   const offset = Math.max(0, Math.min(index - Math.floor(page / 2), rows.length - page));
-  const selectedModel = facts?.models.find((model) => model.id === facts.defaultModelId);
+  const selectedModel = facts?.models.find((model) => model.id === selectedId);
   const efforts = orderedTuiEfforts(selectedModel?.reasoningEffortChoices);
   const effortDescriptions: Record<string, string> = {
     low: 'Faster responses with less reasoning.',
@@ -274,7 +276,7 @@ export function TuiModelPanel({ controller }: { controller: TuiController }) {
                       secondary={secondary || undefined}
                       trailing={
                         <OverlayStatusColumn
-                          active={model.id === facts.defaultModelId}
+                          active={model.id === selectedId}
                           label={inkLanguage === 'zh-CN' ? '当前' : 'Current'}
                         />
                       }
@@ -305,9 +307,9 @@ export function TuiModelPanel({ controller }: { controller: TuiController }) {
               {t(
                 effortPanel
                   ? '↑↓ choose effort · Enter review effort'
-                  : '↑↓ select exact ID · Enter review default · E review enabled',
+                  : '↑↓ select exact ID · Enter use in this session · E review enabled',
               )}{' '}
-              · {t('Desired default:')} {terminalText(facts.defaultModelId ?? t('none'))}
+              · {t('Session model')} {terminalText(selectedId ?? t('none'))}
               {!compact && (
                 <>
                   {' '}

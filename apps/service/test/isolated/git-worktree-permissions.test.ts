@@ -29,6 +29,7 @@ import { persistentWorktreeDirectory } from '../../../../tests/fixtures/worktree
 import { createChildConfiguration } from '../../src/child-configuration';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { defaultTaskRoles } from '../../src/task-configuration';
+import { routeId } from '../../src/user-configuration';
 import { legacyWorktreeModel } from '../fixtures/legacy-worktree-model';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 import { localModelConfiguration } from '../fixtures/user-configuration-fixture';
@@ -482,7 +483,11 @@ async function fixture(requirePlan = false, defaultRootCase = false) {
       await runtime.submitCommand({
         ...base,
         commandId: scenario,
-        request: { kind: 'run.start', content: `WORKTREE_CASE:${scenario}` },
+        request: {
+          kind: 'run.start',
+          modelId: routeId('fixed', 'fixed'),
+          content: `WORKTREE_CASE:${scenario}`,
+        },
       });
       const approvals: string[] = [];
       if (mode === 'accept_edits') {
@@ -583,7 +588,11 @@ async function fixture(requirePlan = false, defaultRootCase = false) {
       await runtime.submitCommand({
         ...base,
         commandId: scenario,
-        request: { kind: 'run.start', content: `WORKTREE_CASE:${scenario}` },
+        request: {
+          kind: 'run.start',
+          modelId: routeId('fixed', 'fixed'),
+          content: `WORKTREE_CASE:${scenario}`,
+        },
       });
       const approvals: string[] = [];
       const result = await until(

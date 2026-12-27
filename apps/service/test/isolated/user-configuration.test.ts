@@ -37,7 +37,7 @@ test('Codex discovery adds a read-only local connection without creating or copy
       'actual-codex-first',
       'actual-codex-second',
     ]);
-    expect(read.value.modelId).toBe(models[1]!.id);
+    expect(read.value.modelId).toBeNull();
     expect(models[0]).toMatchObject({
       provider: 'codex',
       protocol: 'responses',
@@ -71,13 +71,12 @@ test('Codex preferences use the existing fields without materializing its provid
       operations: [
         { kind: 'set', path: ['models', first, 'enabled'], value: false },
         { kind: 'set', path: ['models', first, 'options'], value: { reasoningEffort: 'high' } },
-        { kind: 'set', path: ['modelId'], value: second.id! },
       ],
     });
     const savedText = readFileSync(f.path, 'utf8');
     const saved = JSON.parse(savedText.slice(savedText.indexOf('{')));
     expect(Object.keys(saved.providers)).toEqual(['deepseek', 'qwen', 'codex']);
-    expect(saved.agent.model).toBe('codex-local-owned-account:actual-codex-second');
+    expect(saved.agent?.model).toBeUndefined();
     expect(saved.providers.codex).toEqual({
       models: { 'actual-codex-first': { enabled: false, options: { reasoningEffort: 'high' } } },
     });
@@ -88,7 +87,8 @@ test('Codex preferences use the existing fields without materializing its provid
       enabled: false,
       options: { reasoningEffort: 'high' },
     });
-    expect(after.modelId).toBe(second.id);
+    expect(after.modelId).toBeNull();
+    expect((after.models as JsonObject[]).find((m) => m.id === second.id)).toBeDefined();
   } finally {
     f.close();
   }
@@ -108,7 +108,7 @@ test('local Codex effort enters the existing preference layer and an explicit mo
       { reasoningEffort: 'high' },
       { reasoningEffort: 'high' },
     ]);
-    expect(before.value.modelId).toBe(models[1]!.id);
+    expect(before.value.modelId).toBeNull();
     expect(() => readFileSync(path)).toThrow();
     source.update({
       ifMatch: before.etag,
@@ -140,10 +140,12 @@ test('Codex account changes produce distinct routes and preserve an explicit old
     const selected = (before.value.models as JsonObject[]).find(
       (model) => model.provider === 'codex',
     )!;
-    source.update({
-      ifMatch: before.etag,
-      operations: [{ kind: 'set', path: ['modelId'], value: selected.id! }],
-    });
+    expect(() =>
+      source.update({
+        ifMatch: before.etag,
+        operations: [{ kind: 'set', path: ['modelId'], value: selected.id! }],
+      }),
+    ).toThrow('model_settings_default_removed');
     const old = source.read();
     current = localCodex('codex-account-b').discover();
     const next = source.read();
@@ -151,7 +153,7 @@ test('Codex account changes produce distinct routes and preserve an explicit old
     expect(createConfigurationSnapshot(next.value).digest).not.toBe(
       createConfigurationSnapshot(old.value).digest,
     );
-    expect(next.value.modelId).toBe(selected.id);
+    expect(next.value.modelId).toBeNull();
     expect((next.value.models as JsonObject[]).some((model) => model.id === selected.id)).toBe(
       false,
     );
@@ -239,7 +241,7 @@ test('one user file projects existing provider aliases and selection without exp
       ['deepseek', 'second'],
       ['qwen', 'other'],
     ]);
-    expect(view.value.modelId).toBe(models[0]!.id);
+    expect(view.value.modelId).toBeNull();
     expect(models[0]!.options).toEqual({ reasoningEffort: 'high' });
     expect(models[2]!.provider).toBe('compatible');
     expect(models[2]!.options).toEqual({ temperature: 0.3 });
@@ -269,7 +271,7 @@ for (const metadata of [
       const before = f.source.read();
       const snapshot = createConfigurationSnapshot(before.value);
       const selected = snapshot.configuration.models!.find(
-        (model) => model.id === snapshot.configuration.modelId,
+        (model) => model.id === routeId('deepseek', 'first'),
       )!;
       expect(selected.modelCapabilities).toEqual(metadata);
       const compressor = createSummaryCompressor({ automatic: selected.modelCapabilities });
@@ -296,6 +298,9 @@ for (const metadata of [
         ...metadata,
       });
       expect(original).toContain('1048576');
+      const legacy = JSON.parse(readFileSync(f.path, 'utf8'));
+      legacy.agent = { ...legacy.agent, model: 'deepseek:first' };
+      writeFileSync(f.path, JSON.stringify(legacy));
       const refreshed = f.source.read();
       f.source.update({
         ifMatch: refreshed.etag,
@@ -307,7 +312,9 @@ for (const metadata of [
           },
         ],
       });
-      expect(JSON.parse(readFileSync(f.path, 'utf8')).providers.deepseek.models.first).toEqual({
+      const updated = JSON.parse(readFileSync(f.path, 'utf8'));
+      expect(updated.agent?.model).toBeUndefined();
+      expect(updated.providers.deepseek.models.first).toEqual({
         ...metadata,
         contextWindowTokens: 131072,
       });
@@ -351,7 +358,6 @@ test('renaming a configured model preserves visual capability and alias while ed
       imageInput: false,
     });
     expect(saved.agent).toMatchObject({
-      model: 'deepseek:renamed',
       modelRoles: {
         fast: {
           model: 'deepseek:renamed',
@@ -403,7 +409,7 @@ test('atomic catalogue removal honors explicit default and role selections witho
           { kind: 'set', path: ['modelId'], value: first.id! },
         ],
       }),
-    ).toThrow('invalid_user_model_selection');
+    ).toThrow('model_settings_default_removed');
     expect(readFileSync(f.path, 'utf8')).toBe(original);
     expect(() =>
       f.source.update({
@@ -423,7 +429,6 @@ test('atomic catalogue removal honors explicit default and role selections witho
       ifMatch: before.etag,
       operations: [
         { kind: 'set', path: ['models'], value: remaining },
-        { kind: 'set', path: ['modelId'], value: other.id! },
         {
           kind: 'set',
           path: ['modelRoles'],
@@ -434,7 +439,6 @@ test('atomic catalogue removal honors explicit default and role selections witho
     const saved = JSON.parse(readFileSync(f.path, 'utf8'));
     expect(saved.providers.deepseek.models.first).toBeUndefined();
     expect(saved.agent).toMatchObject({
-      model: 'qwen:other',
       modelRoles: {
         fast: { model: 'deepseek:second', purposes: { sessionTitle: { model: 'qwen:other' } } },
       },
@@ -489,19 +493,21 @@ test('switch and default writes preserve the existing schema, comments, metadata
     expect(() =>
       f.source.update({
         ifMatch: original.etag,
-        operations: [{ kind: 'set', path: ['modelId'], value: models[2]!.id! }],
+        operations: [{ kind: 'set', path: ['models', 1, 'enabled'], value: true }],
       }),
     ).toThrow('configuration_conflict');
-    f.source.update({
-      ifMatch: switched.etag,
-      operations: [{ kind: 'set', path: ['modelId'], value: models[2]!.id! }],
-    });
+    expect(() =>
+      f.source.update({
+        ifMatch: switched.etag,
+        operations: [{ kind: 'set', path: ['modelId'], value: models[2]!.id! }],
+      }),
+    ).toThrow('model_settings_default_removed');
     const text = readFileSync(f.path, 'utf8');
     expect(text.startsWith('// keep user comment')).toBe(true);
     expect(text).toContain('// sibling model');
     const saved = JSON.parse(text.slice(text.indexOf('{')).replace('// sibling model', ''));
 
-    expect(saved.agent.model).toBe('qwen:other');
+    expect(saved.agent?.model).toBeUndefined();
     expect(saved.providers.deepseek.models.second.enabled).toBe(false);
     expect(saved.providers.deepseek.credentialRef).toBe(deepKey);
     expect(saved.providers.qwen.models.other).toEqual({
@@ -545,10 +551,8 @@ test('user format adaptation rejects unsafe edits before touching prototypes or 
 test('adapted unchanged and changed defaults keep validation under the target lock', () => {
   const f = fixture();
   try {
-    const original = readFileSync(f.path, 'utf8');
     for (const index of [0, 2]) {
       const before = f.source.read();
-      const models = before.value.models as JsonObject[];
       let validations = 0;
       const validateUnderLock = () => {
         validations++;
@@ -561,13 +565,12 @@ test('adapted unchanged and changed defaults keep validation under the target lo
       };
       f.source.update({
         ifMatch: before.etag,
-        operations: [{ kind: 'set', path: ['modelId'], value: models[index]!.id! }],
+        operations: [{ kind: 'set', path: ['models', index, 'enabled'], value: false }],
         validateCandidate: validateUnderLock,
         validatePublication: validateUnderLock,
       });
       expect(validations).toBe(2);
-      expect(f.source.read().value.modelId).toBe(models[index]!.id);
-      if (index === 0) expect(readFileSync(f.path, 'utf8')).toBe(original);
+      expect((f.source.read().value.models as JsonObject[])[index]?.enabled).toBe(false);
     }
   } finally {
     f.close();
@@ -626,13 +629,12 @@ test('default updates retain unrelated disabled routes', () => {
     raw.providers.qwen.models['remember-disabled'] = { enabled: false };
     writeFileSync(f.path, JSON.stringify(raw));
     const original = f.source.read();
-    const models = original.value.models as JsonObject[];
     f.source.update({
       ifMatch: original.etag,
-      operations: [{ kind: 'set', path: ['modelId'], value: models[2]!.id! }],
+      operations: [{ kind: 'set', path: ['models', 1, 'enabled'], value: false }],
     });
     const saved = JSON.parse(readFileSync(f.path, 'utf8'));
-    expect(saved.agent.model).toBe('qwen:other');
+    expect(saved.agent?.model).toBeUndefined();
     expect(saved.providers.qwen.models['remember-disabled'].enabled).toBe(false);
   } finally {
     f.close();

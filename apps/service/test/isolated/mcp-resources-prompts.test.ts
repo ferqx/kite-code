@@ -27,6 +27,7 @@ import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { createMcpHttpTransportPort } from '../../src/mcp-http-port';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -667,7 +668,11 @@ async function fixture(
         sessionId: 'a',
         subjectId: 'user',
         commandId: 'work',
-        request: { kind: 'run.start', content: 'Use external data as ordinary tool output' },
+        request: {
+          kind: 'run.start',
+          modelId: routeId('local', 'local'),
+          content: 'Use external data as ordinary tool output',
+        },
       });
       return runtime.waitForCommand('work', { timeoutMs: 7000 });
     },

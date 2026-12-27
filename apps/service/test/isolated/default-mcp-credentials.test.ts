@@ -16,6 +16,7 @@ import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import type { InteractionRecord } from '@kite-ai/agent/storage';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { createMcpHttpTransportPort } from '../../src/mcp-http-port';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 function gate() {
@@ -383,7 +384,11 @@ async function fixture() {
         sessionId,
         commandId,
         subjectId: 'owner',
-        request: { kind: 'run.start', content: `新任务：broker-run-${commandId}` },
+        request: {
+          kind: 'run.start',
+          modelId: routeId('local', 'local'),
+          content: `新任务：broker-run-${commandId}`,
+        },
       });
       return runtime.waitForCommand(commandId, { timeoutMs: 5000 });
     },

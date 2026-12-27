@@ -73,9 +73,9 @@ import {
 import { projectSkills } from '../project-skills';
 import { sandboxJavaScript } from '../sandbox-javascript';
 import {
-  assertCompressionModelPreference,
-  compressionModelPreference,
+  assertSessionModelPreference,
   hasCompressionArchiveTools,
+  sessionModelPreference,
 } from '../session-compression-model';
 import {
   resolveDecisionRoot,
@@ -354,30 +354,45 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       const request =
         modelSelection ??
         (command.request as { modelId?: string; reasoningEffort?: ReasoningEffort });
-      let compressionPreference: ReturnType<typeof compressionModelPreference> | undefined;
-      let historicalCompressionTarget: ReturnType<typeof compressionModelPreference> | undefined;
-      const implicitCompressionModel =
-        current.modelId === undefined && request.modelId === undefined;
+      let inheritedPreference: ReturnType<typeof sessionModelPreference> | undefined;
+      let historicalTarget: ReturnType<typeof sessionModelPreference> | undefined;
+      const implicitModel =
+        !selection && !recovery && !modelSelection && request.modelId === undefined;
+      // A command without a model can only inherit a verified choice from this
+      // subject's current session and context. A fresh session has no such choice.
       if (
         !selection &&
         !recovery &&
-        (command.kind === 'context.compress' || command.kind === 'context.compression.reset')
+        (implicitModel ||
+          command.kind === 'context.compress' ||
+          command.kind === 'context.compression.reset')
       ) {
         if (!processBindings.policyRuntime) throw new AgentError('execution_scope_unavailable');
         const metadata = await processBindings.policyRuntime.getMetadata();
+        // A real model attempt still records the user's choice if the turn was stopped.
+        // Compression targets continue to require successfully completed business work.
+        const conversationInput =
+          command.kind === 'run.start' || command.kind === 'input.follow_up';
         const preference = await processBindings.policyRuntime.readLatestBusinessModelPreference({
           expectedStoreId: metadata.storeId,
           sessionId: session.id,
           subjectId: command.subjectId,
+          ...(conversationInput ? { includeUnsuccessful: true as const } : {}),
         });
+        if (implicitModel && !preference) throw new AgentError('model_selection_required');
         if (preference) {
           const run = await processBindings.policyRuntime.getRun(preference.runId);
-          if (!run || run.sessionId !== session.id || run.status !== 'completed')
+          if (
+            !run ||
+            run.sessionId !== session.id ||
+            (run.status !== 'completed' &&
+              !(conversationInput && (run.status === 'failed' || run.status === 'cancelled')))
+          )
             throw new AgentError('session_model_preference_unavailable');
-          historicalCompressionTarget = compressionModelPreference(run, preference.modelId);
-          if (implicitCompressionModel) {
-            compressionPreference = historicalCompressionTarget;
-            current.modelId = compressionPreference.modelId;
+          historicalTarget = sessionModelPreference(run, preference.modelId);
+          if (implicitModel) {
+            inheritedPreference = historicalTarget;
+            current.modelId = inheritedPreference.modelId;
           }
         }
       }
@@ -440,7 +455,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       const selected = effective.models?.find((model) => model.id === effective.modelId);
       if (!selected || selected.enabled === false)
         throw new ConfigurationError('model_unavailable');
-      if (compressionPreference) assertCompressionModelPreference(compressionPreference, selected);
+      if (inheritedPreference) assertSessionModelPreference(inheritedPreference, selected);
       if (!isSupportedModelProvider(selected.provider))
         throw new ConfigurationError('model_provider_unsupported');
       if (!selected.baseURL || !selected.model)
@@ -477,12 +492,12 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         selected.options = { ...selected.options, reasoningEffort: request.reasoningEffort };
       }
       if (
-        compressionPreference?.reasoningEffort !== undefined &&
+        inheritedPreference?.reasoningEffort !== undefined &&
         request.reasoningEffort === undefined
       )
         selected.options = {
           ...selected.options,
-          reasoningEffort: compressionPreference.reasoningEffort,
+          reasoningEffort: inheritedPreference.reasoningEffort,
         };
       const actualOptions = parseModelPreset(selected.options);
       if (
@@ -1619,7 +1634,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             ? { nativeWebSearch: searchBinding.nativeWebSearch }
             : {}),
           ...(command.kind === 'context.compress' &&
-          historicalCompressionTarget?.bindingDigest === modelBindingDigest(selected) &&
+          historicalTarget?.bindingDigest === modelBindingDigest(selected) &&
           hasCompressionArchiveTools(runExtensions, assembly.toolIds, modelHiddenToolIds)
             ? { verifiedSessionCompressionTarget: true as const }
             : {}),

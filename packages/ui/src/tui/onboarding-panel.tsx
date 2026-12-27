@@ -34,12 +34,14 @@ export function TuiOnboarding({
   workspaceId,
   path,
   onReady,
+  sessionModelId,
   onExit,
 }: {
   port: TuiOnboardingPort;
   workspaceId: string;
   path: string;
-  onReady(): void;
+  onReady(modelId?: string): void;
+  sessionModelId?: string;
   onExit(): void;
 }) {
   const [phase, setPhase] = useState<Phase>('loading');
@@ -71,7 +73,7 @@ export function TuiOnboarding({
     } else if (result.status === 'ready') {
       setForm({ apiKey: '', baseURL: '' });
       cachedForms.current.clear();
-      onReadyRef.current();
+      onReadyRef.current(result.modelId);
     } else if (result.status === 'model-required') setPhase('manual');
     else if (result.status === 'unknown') {
       setCanContinue(result.canContinue === true);
@@ -115,7 +117,12 @@ export function TuiOnboarding({
       setSnapshot(next);
       if (next.observer === 'workspace_missing') onReadyRef.current();
       else if (!next.trusted) setPhase('trust');
-      else if (next.modelName) onReadyRef.current();
+      else if (
+        next.modelName ||
+        (sessionModelId &&
+          next.models?.some((m) => m.id === sessionModelId && m.enabled && m.configured))
+      )
+        onReadyRef.current();
       else if (next.hasModels) {
         setSelected(0);
         setPhase('models');
@@ -130,7 +137,7 @@ export function TuiOnboarding({
     } finally {
       if (generation === operationGeneration.current) busy.current = false;
     }
-  }, [port, workspaceId]);
+  }, [port, workspaceId, sessionModelId]);
   async function run(
     action: (signal: AbortSignal) => Promise<TuiOnboardingResult>,
     trusting = false,
@@ -232,7 +239,7 @@ export function TuiOnboarding({
     return (
       <ConfigErrorScreen
         configPath={path}
-        message="Configuration is unavailable or has no usable default model. The original configuration remains unchanged."
+        message="Model configuration is unavailable."
         onRetry={() => void read()}
         onExit={onExit}
       />

@@ -26,6 +26,7 @@ import {
 } from '../../src/configuration-defaults';
 import { startService } from '../../src/index';
 import { selectTraceRuntimeAssetPaths } from '../../src/trace-runtime';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 import { localModelConfiguration } from '../fixtures/user-configuration-fixture';
 
@@ -352,6 +353,7 @@ async function fixture(browserEnabled: boolean | 'missing' = true, desktop = fal
         expectedStoreId,
         commandId,
         kind: 'run.start',
+        modelId: routeId('local', 'local'),
         content: 'Inspect the selected tool catalogue only.',
       });
       const command = await runtime.waitForCommand(commandId, { timeoutMs: 5000 });

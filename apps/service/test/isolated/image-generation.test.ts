@@ -17,6 +17,7 @@ import { startService } from '../../src';
 import { CODEX_BASE_URL, createCodexLocalSource } from '../../src/codex-auth';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { imageGenerationBinding, latestOpenAIImageModel } from '../../src/image-generation';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 import { encodeFrames, responseFrames } from '../fixtures/responses-wire';
 
@@ -260,7 +261,11 @@ async function fixture(
   await runtime.submitCommand({
     ...scope,
     commandId: 'draw',
-    request: { kind: 'run.start', content: 'Draw a kite' },
+    request: {
+      kind: 'run.start',
+      modelId: routeId(localCodex ? localCodex.discover()!.alias : 'paint', 'local'),
+      content: 'Draw a kite',
+    },
   });
   return {
     scope,

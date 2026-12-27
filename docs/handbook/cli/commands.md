@@ -25,7 +25,7 @@
 | `--data-root <绝对路径>` | 明确新 Profile 所属根；不自动读取旧配置或数据库 |
 | `--server <本地endpoint>` | 明确连接所选 profile 的原 daemon，不启动替代服务 |
 | `--trust-workspace` | 明确记录适用工作区信任；不授予任意工具权限 |
-| `--model <ID>` | 选择配置可用的模型 |
+| `--model <ID>` | 新会话首次运行需指定可用的模型 ID。继续已有会话可省略，沿用本会话的选择 |
 | `--ask` / `--auto` / `--full` | run/resume 三选一；ask 选择 accept_edits，未指定时用有效配置 |
 | `--skill <名称或ID>` | 可重复，选择已配置知识，不自动启用工具 |
 | `--activate-skill <名称或ID>` | 显式合格 Workflow 请求，保留原单次完整 envelope |

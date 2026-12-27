@@ -128,8 +128,14 @@ test('first run publishes provider then enables and selects the exact new model 
     baseURL: 'https://api.deepseek.com/v1',
     apiKey: 'secret-only-memory',
   });
-  expect(result).toEqual({ status: 'ready', modelName: 'discovered' });
-  expect(source.writes).toEqual(['provider', 'enabled', 'default']);
+  expect(result).toEqual({ status: 'model-required', stage: 'provider' });
+  expect(source.writes).toEqual(['provider']);
+  expect(await port.selectModel('workspace', 'new-model')).toEqual({
+    status: 'ready',
+    modelId: 'new-model',
+    modelName: 'discovered',
+  });
+  expect(source.writes).toEqual(['provider', 'enabled']);
   expect(JSON.stringify(result)).not.toContain('secret-only-memory');
 });
 test('lost original response blocks resubmission; recover is GET only, explicit resume continues remaining legs', async () => {
@@ -148,8 +154,8 @@ test('lost original response blocks resubmission; recover is GET only, explicit 
   source.setFailRead(false);
   expect(await port.recover('workspace')).toEqual({ status: 'unknown', canContinue: true });
   expect(source.writes).toEqual(['provider']);
-  expect(await port.resume('workspace')).toEqual({ status: 'ready', modelName: 'discovered' });
-  expect(source.writes).toEqual(['provider', 'enabled', 'default']);
+  expect(await port.resume('workspace')).toEqual({ status: 'model-required', stage: 'provider' });
+  expect(source.writes).toEqual(['provider']);
 });
 test('untrusted read never loads model configuration and a failed trust original never grants readiness', async () => {
   let modelReads = 0,
@@ -224,13 +230,19 @@ test('an existing connection selects its exact model identity despite an earlier
       ],
     };
   };
-  const result = await createTuiOnboardingPort(source.client, 'store').connect('workspace', {
+  const port = createTuiOnboardingPort(source.client, 'store');
+  const result = await port.connect('workspace', {
     provider: 'deepseek',
     baseURL: 'https://api.deepseek.com/v1',
     apiKey: 'secret-only-memory',
   });
-  expect(result).toEqual({ status: 'ready', modelName: 'discovered' });
-  expect(source.writes).toEqual(['provider', 'enabled', 'default']);
+  expect(result).toEqual({ status: 'model-required', stage: 'provider' });
+  expect(await port.selectModel('workspace', 'new-model')).toEqual({
+    status: 'ready',
+    modelId: 'new-model',
+    modelName: 'discovered',
+  });
+  expect(source.writes).toEqual(['provider', 'enabled']);
 });
 
 test('existing disabled model can be enabled and selected without a provider or credential write', async () => {
@@ -247,9 +259,10 @@ test('existing disabled model can be enabled and selected without a provider or 
   });
   expect(await port.selectModel('workspace', 'new-model')).toEqual({
     status: 'ready',
+    modelId: 'new-model',
     modelName: 'discovered',
   });
-  expect(source.writes).toEqual(['enabled', 'default']);
+  expect(source.writes).toEqual(['enabled']);
 });
 test('an applied response for another model marker remains unknown until the exact original GET is verified', async () => {
   const source = fixture(),
@@ -274,14 +287,19 @@ test('an applied response for another model marker remains unknown until the exa
       baseURL: 'https://api.deepseek.com/v1',
       apiKey: 'secret-only-memory',
     }),
-  ).toEqual({ status: 'unknown' });
+  ).toEqual({ status: 'model-required', stage: 'provider' });
+  expect(await port.selectModel('workspace', 'new-model')).toEqual({ status: 'unknown' });
   expect(source.writes).toEqual(['provider', 'enabled']);
   expect(await port.resume('workspace')).toEqual({ status: 'unknown' });
   wrong = false;
   expect(await port.recover('workspace')).toEqual({ status: 'unknown', canContinue: true });
   expect(source.writes).toEqual(['provider', 'enabled']);
-  expect(await port.resume('workspace')).toEqual({ status: 'ready', modelName: 'discovered' });
-  expect(source.writes).toEqual(['provider', 'enabled', 'default']);
+  expect(await port.resume('workspace')).toEqual({
+    status: 'ready',
+    modelId: 'new-model',
+    modelName: 'discovered',
+  });
+  expect(source.writes).toEqual(['provider', 'enabled']);
 });
 
 test('a known input rejection remains editable rather than an unresolvable unknown mutation', async () => {
@@ -303,10 +321,10 @@ test('a known input rejection remains editable rather than an unresolvable unkno
   expect(source.writes).toEqual([]);
   source.client.updateProviderSettings = write;
   expect(await port.connect('workspace', input)).toEqual({
-    status: 'ready',
-    modelName: 'discovered',
+    status: 'model-required',
+    stage: 'provider',
   });
-  expect(source.writes).toEqual(['provider', 'enabled', 'default']);
+  expect(source.writes).toEqual(['provider']);
 });
 
 test('cancelling explicit discovery creates no pending write and a later explicit connection can publish once', async () => {
@@ -344,13 +362,13 @@ test('cancelling explicit discovery creates no pending write and a later explici
   expect(await pending).toEqual({ status: 'cancelled' });
   expect(source.writes).toEqual([]);
   expect(phases).toEqual(['discovering']);
-  expect(await port.recover('workspace')).toEqual({ status: 'model-required' });
+  expect(await port.recover('workspace')).toEqual({ status: 'model-required', stage: 'provider' });
   source.client.discoverProviderSettings = original;
   expect(await port.connect('workspace', input, undefined, (phase) => phases.push(phase))).toEqual({
-    status: 'ready',
-    modelName: 'discovered',
+    status: 'model-required',
+    stage: 'provider',
   });
   expect(phases).toEqual(['discovering', 'discovering', 'publishing']);
   expect(discoveries).toBe(1);
-  expect(source.writes).toEqual(['provider', 'enabled', 'default']);
+  expect(source.writes).toEqual(['provider']);
 });

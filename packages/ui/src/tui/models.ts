@@ -1,4 +1,8 @@
 import type { HostMutation, ModelSettingsRequest, ModelSettingsView } from '@kite-ai/client';
+export type TuiModelAction =
+  | { kind: 'session'; modelId: string }
+  | Extract<ModelSettingsRequest['operation'], { kind: 'enabled' | 'effort' }>;
+
 export interface TuiModelIntent {
   sessionId: string;
   scope: 'user';

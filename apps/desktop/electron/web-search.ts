@@ -38,6 +38,7 @@ type Scope = {
   selection: number;
   storeId: string;
   sessionId?: string;
+  modelId?: string;
   readOnly?: boolean;
 };
 const rec = (v: unknown): Record<string, unknown> | undefined =>
@@ -189,6 +190,7 @@ const unchanged = (a: Scope, b: Scope | undefined) =>
   a.selection === b.selection &&
   a.storeId === b.storeId &&
   a.sessionId === b.sessionId &&
+  a.modelId === b.modelId &&
   a.readOnly === b.readOnly;
 function assertStore(client: AgentClient, scope: Scope, capability: string) {
   if (
@@ -411,7 +413,11 @@ export class NativeWebSearch {
         throw new ClientError('web_search_unavailable');
       let command: Command;
       try {
-        command = await this.client.testWebSearch({ ...id, sessionId: req.sessionId });
+        command = await this.client.testWebSearch({
+          ...id,
+          sessionId: req.sessionId,
+          ...(scope.modelId ? { modelId: scope.modelId } : {}),
+        });
       } catch (error) {
         if (!(error instanceof ClientError) || error.code !== 'network_outcome_unknown')
           throw error;

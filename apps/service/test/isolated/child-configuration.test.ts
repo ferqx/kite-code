@@ -325,7 +325,11 @@ async function fixture(
       runtime.submitCommand({
         ...base,
         commandId,
-        request: { kind: 'run.start', content: `New task: ${commandId}` },
+        request: {
+          kind: 'run.start',
+          modelId: routeId('parent', 'parent'),
+          content: `New task: ${commandId}`,
+        },
       }),
     async child() {
       return until(async () =>
@@ -656,7 +660,11 @@ test('a cold original operation key returns its saved child reference without re
       await cold.submitCommand({
         ...f.base,
         commandId: 'work',
-        request: { kind: 'run.start', content: 'New task: work' },
+        request: {
+          kind: 'run.start',
+          modelId: routeId('parent', 'parent'),
+          content: 'New task: work',
+        },
       }),
     ).toEqual(oldCommand);
     expect(

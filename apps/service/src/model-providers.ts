@@ -132,11 +132,7 @@ export function providerConnectionName(value: string): string {
     throw new AgentError('invalid_provider_name');
   return name;
 }
-export function providerSettingsFacts(
-  raw: JsonObject,
-  models: readonly ModelConfiguration[],
-  defaultModelId: string | null = null,
-) {
+export function providerSettingsFacts(raw: JsonObject, models: readonly ModelConfiguration[]) {
   const declarations = Array.isArray(raw._providerConnections)
     ? (raw._providerConnections as JsonObject[])
     : [];
@@ -214,8 +210,6 @@ export function providerSettingsFacts(
       const connection = add(model);
       connection.modelNames.push(model.model);
       connection.modelIds!.push(model.id);
-      if (model.id === defaultModelId || model.id === raw.modelId)
-        connection.defaultModelIds!.push(model.id);
       if (roleModelIds.has(model.id)) connection.roleModelIds!.push(model.id);
       const actual = models.find((entry) => entry.id === model.id);
       if (

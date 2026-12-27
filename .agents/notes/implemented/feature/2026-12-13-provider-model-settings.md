@@ -2,6 +2,8 @@
 
 Status: implemented
 
+按[会话独立选模](../architecture/2026-12-27-session-model-selection.md)，保留用户级配置目录和模型参数，取消默认模型引用。
+
 删除时拒绝默认、角色或定时任务引用的决定已由[删除时解除模型引用](../feature/2026-12-21-model-removal-bindings.md)取代。连接身份、原提交核对和凭据边界仍适用。
 
 ## Problem

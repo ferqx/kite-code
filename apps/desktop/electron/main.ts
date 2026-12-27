@@ -62,7 +62,7 @@ import { disposeImageDisplay } from './image-display-service';
 import { macosAddressPopup } from './macos-address-popup';
 import { registerMacSidebarMenu, registerMacTextMenus } from './macos-context-menu';
 import { configureMacosElectronResize, type MacosElectronResize } from './macos-electron-resize';
-import { nativeDisplayPreferences, nativeModelPreferences } from './model-preference';
+import { nativeDisplayPreferences } from './model-preference';
 import { parseNativeAssets, resolveNativeCandidate, verifyNativeAsset } from './native-assets';
 import { registerNativeBrowserIpc } from './native-browser';
 import { createNativeCallerGenerationOwner, NativeCaller } from './native-caller';
@@ -74,7 +74,6 @@ import { createNativeImageGalleryHost } from './native-image-gallery-host';
 import {
   assertNativeSender,
   registerNativeIpc,
-  registerNativeModelPreferenceIpc,
   registerNativePlanModeIpc,
   registerNativeStartupIpc,
   registerNativeThemeIpc,
@@ -1547,12 +1546,6 @@ function createDesktopRoot(
       window: currentWindow,
       rendererUrl,
       preferences: planModePreferences,
-    });
-    registerNativeModelPreferenceIpc({
-      ipcMain,
-      window: currentWindow,
-      rendererUrl,
-      preferences: () => nativeModelPreferences(join(app.getPath('userData'), 'model-preferences')),
     });
     registerNativeThemeIpc({
       ipcMain,

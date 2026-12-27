@@ -13,6 +13,7 @@ import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { createMcpConfiguration } from '../../src/mcp-configuration';
 import { createMcpHttpTransportPort } from '../../src/mcp-http-port';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 function deferred() {
@@ -342,7 +343,11 @@ async function fixture() {
       commandId,
       sessionId,
       subjectId: 'owner',
-      request: { kind: 'run.start', content: `新任务：task-run-${commandId}` },
+      request: {
+        kind: 'run.start',
+        modelId: routeId('local', 'local'),
+        content: `新任务：task-run-${commandId}`,
+      },
     });
     return runtime.waitForCommand(commandId, { timeoutMs: 5000 });
   };

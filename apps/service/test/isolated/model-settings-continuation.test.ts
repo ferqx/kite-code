@@ -182,12 +182,8 @@ test('model credential readiness reads only the selected local binding and redac
     expect(ordinary.credentialReadiness).toBeUndefined();
     expect(f.credentialReads).toEqual([]);
     expect(f.checkedAliases).toEqual([]);
-    const defaultModelId = ordinary.defaultModelId;
-    if (defaultModelId === null) throw Error('fixture_default_model_missing');
-    expect((await read()).credentialReadiness).toEqual({
-      modelId: defaultModelId,
-      status: 'not_required',
-    });
+    expect(ordinary.defaultModelId).toBeNull();
+    expect((await read()).credentialReadiness).toBeUndefined();
     expect(f.credentialReads).toEqual([]);
     const available = await read('available');
     expect(available.credentialReadiness).toEqual({ modelId: 'available', status: 'available' });
@@ -424,7 +420,7 @@ test('absent candidate evidence does not turn an applied write into failure and 
         commandId: 'rejected-missing-model',
         expectedStoreId: f.storeId,
         expectedReadSet: current.readSet!,
-        operation: { kind: 'default', modelId: 'missing-route' },
+        operation: { kind: 'enabled', modelId: 'missing-route', enabled: true },
       })
       .catch((error: unknown) => error);
     expect((rejected as { code?: string }).code).toBe('model_settings_model_missing');
@@ -508,12 +504,14 @@ test('model role settings resolve provider-form routes, follow the default after
         },
       },
     });
-    await f.client.updateModelSettings('user', {
-      commandId: 'default-local',
-      expectedStoreId: f.storeId,
-      expectedReadSet: view.readSet!,
-      operation: { kind: 'default', modelId: local.id },
-    });
+    await expect(
+      f.client.updateModelSettings('user', {
+        commandId: 'default-local',
+        expectedStoreId: f.storeId,
+        expectedReadSet: view.readSet!,
+        operation: { kind: 'default', modelId: local.id },
+      }),
+    ).rejects.toMatchObject({ code: 'model_settings_default_removed' });
     const providers = await f.client.getProviderSettings({ storeId: f.storeId });
     const provider = providers.providers.find((entry) =>
       entry.connections.some((connection) => connection.modelIds?.includes(a.id)),
@@ -538,7 +536,7 @@ test('model role settings resolve provider-form routes, follow the default after
       receipt: { configurationState: 'published', credentialState: 'unchanged' },
     });
     view = await read();
-    expect(view.defaultModelId).toBe(local.id);
+    expect(view.defaultModelId).toBeNull();
     expect(view.modelRoles).toBeUndefined();
     await f.client.updateModelSettings('user', {
       commandId: 'role-clear',

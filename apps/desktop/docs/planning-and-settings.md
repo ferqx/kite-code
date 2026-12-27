@@ -521,7 +521,7 @@ Service声明`message_changes`时，同一连续scope随后调用[Client](../../
 
 ## Native 提供商与模型设置
 
-[配置窗口回归](../test/isolated/native-model-settings-electron.test.ts)使用隔离用户目录启动 macOS Electron 和配套 Service。窗口在模型 A 流式响应期间经 Native 设置接口改变默认模型，丢失保存响应后只查询原回执。外部编辑使旧版本保存失败，重新打开设置后可继续操作。会话在输入区明确切换至 B 后，下一轮请求使用 B。再从实际表单修改提供商地址，核对后续请求路径和冷启动后的地址、模型开关及会话选择。
+[配置窗口回归](../test/isolated/native-model-settings-electron.test.ts)使用隔离用户目录启动 macOS Electron 和配套 Service。窗口在模型 A 流式响应期间经 Native 设置接口保存模型 B 的上下文长度并清理旧 `agent.model`，丢失保存响应后只查询原回执。外部编辑使旧版本保存失败，重新打开设置后可继续操作。会话在输入区明确切换至 B 后，下一轮请求使用 B。再从实际表单修改提供商地址，核对后续请求路径和冷启动后的地址、模型开关及会话选择。
 
 [原生交互驱动](../test/native-model-settings-electron.fixture.ts)在插件页添加全局 stdio 服务。停用只改变主文件的 `agent.mcp`，服务定义原文保持不变，下一轮来源查询为空。重新启用并退出后，新进程读取相同的两个文件，查看设置不启动服务。冷启动后首轮通过名称检索、连接并执行受控工具，分别核对模型收到的结果和服务端的唯一调用记录。测试使用本机回环模型和隔离的 stdio 进程，不涉及远端账号、OAuth 或发布制品资格。
 
@@ -532,9 +532,9 @@ Service声明`message_changes`时，同一连续scope随后调用[Client](../../
 
 模型页不再挂载已确认提交的历史区，不展示 Store、模型 route、commandId 或 phase 的原提交摘要。读取失败在模型设置区显示，无对应内容区的操作失败通过应用统一错误 Toast 反馈；只有结果未知的更改在设置页保留简短说明和“查看结果”，按钮仍查询原 commandId，不重发保存。独立模型队列正常保存期间模型开关保持可用；实际失败、未知结果及只读仍沿原保护处理。
 
-[模型面板](../src/native-model-settings.tsx)与 [Main 配置观察](../electron/configuration.ts)通过公共 getModelSettings 固定读取 user scope，不传 Workspace 或路径。唯一生产源为 ~/.kite-code/kite-code.jsonc，现有 `providers`、`agent.model` 和每个模型的 `enabled` 由 [Service 用户源](../../service/src/user-configuration.ts)适配；Profile 和项目不提供模型覆盖。空闲挂载、关闭重开和会话/宿主 generation 改变时自动读取；同作用域尚有保存队列时重开复用原 controller，观察通知或提交状态重绘不制造读取循环。模型自动重读及异常重试只 GET 本地配置，不发现远端模型或读取凭据。提供商设置的显式本地读取同时显示按连接去重的本机凭据可读状态，超过读取期限则保持未核验；它不验证远端认证，也不阻塞客户端启动。统一页不提供手动重读本地配置的按钮。详情页“更新模型列表”用于显式发现目录。后台读取错误经统一 Toast 反馈，配置状态与原提交查询保持可见；临时异常按250／1000／3000／10000ms退避重新GET，后续封顶10秒；取得有效事实后自动恢复。当前Store的unknown（含冷journal行）在页面活动时自动原ID GET，模型已接受热提交的未知结算可在关闭设置后继续，提供商页的读取与核对重试在关闭时停止、重开后继续核对原记录；不重发POST、secret或发现请求。2026-10-25移除异常按钮后，模型／提供商与统一页DOM100项／1423断言、Desktop类型和定向Biome通过；宽窄深浅四组合浏览器共12536次采样／2150帧，无页面错误。已观察明确失败和续读冲突时按钮与占位均缺席，关闭重开仅GET恢复，未新增保存或重发旧尾部；未知结果仍查询原ID。浏览器证据范围沿用匿名Main／生产UI夹具。
+[模型面板](../src/native-model-settings.tsx)与 [Main 配置观察](../electron/configuration.ts)通过公共 getModelSettings 固定读取 user scope，不传 Workspace 或路径。唯一生产源为 ~/.kite-code/kite-code.jsonc，现有 `providers` 和每个模型的 `enabled` 由 [Service 用户源](../../service/src/user-configuration.ts)适配；Profile 和项目不提供模型覆盖。空闲挂载、关闭重开和会话/宿主 generation 改变时自动读取；同作用域尚有保存队列时重开复用原 controller，观察通知或提交状态重绘不制造读取循环。模型自动重读及异常重试只 GET 本地配置，不发现远端模型或读取凭据。提供商设置的显式本地读取同时显示按连接去重的本机凭据可读状态，超过读取期限则保持未核验；它不验证远端认证，也不阻塞客户端启动。统一页不提供手动重读本地配置的按钮。详情页“更新模型列表”用于显式发现目录。后台读取错误经统一 Toast 反馈，配置状态与原提交查询保持可见；临时异常按250／1000／3000／10000ms退避重新GET，后续封顶10秒；取得有效事实后自动恢复。当前Store的unknown（含冷journal行）在页面活动时自动原ID GET，模型已接受热提交的未知结算可在关闭设置后继续，提供商页的读取与核对重试在关闭时停止、重开后继续核对原记录；不重发POST、secret或发现请求。2026-10-25移除异常按钮后，模型／提供商与统一页DOM100项／1423断言、Desktop类型和定向Biome通过；宽窄深浅四组合浏览器共12536次采样／2150帧，无页面错误。已观察明确失败和续读冲突时按钮与占位均缺席，关闭重开仅GET恢复，未新增保存或重发旧尾部；未知结果仍查询原ID。浏览器证据范围沿用匿名Main／生产UI夹具。
 
-[统一设置页](../src/native-provider-model-settings.tsx)组合[连接面板](../src/native-provider-settings.tsx)与[模型状态](../src/native-model-settings.tsx)。[提供商目录](../src/native-provider-directory.tsx)在一个页面按已配置优先的顺序显示连接卡片和可用模板。图标随客户端打包，品牌只影响展示。连接按 `connection.modelIds` 精确匹配、去重，未归属条目留在“其他模型”。同名、同地址不能替代 ID。只读的本机连接仍可管理模型偏好。开关乐观更新，明确失败恢复原值并撤销写资格；成功刷新原观察并通知输入区。默认模型与其他模型一样可禁用和重新启用，也允许全部关闭；Rows、串行queue与Main没有默认禁用特判，原默认ID不自动改写。2026-10-25，本轮Desktop Main／模型DOM／Picker／统一页四文件121项／1460断言通过；Service模型管理／后继证明／提供商三文件35项／626断言通过。Desktop与Service类型、定向Biome、文档、边界和测试归属检查通过。生产UI／真实Main匿名浏览器夹具宽窄深浅四组合共15387次采样／2707帧，无页面错误；每组合真实关闭并重启默认B，两个独立POST严格使用fresh read-set及postReadSet，默认ID始终为B，行节点与焦点／滚动保持。每组合Model最终12POST（含setup）、Provider1POST、原IDlookup1次，未重放旧意图。活动默认A在禁用后仍同Run连续调用A并完成、零取消，以及全禁／重新启用／新运行拒绝与不回退由[Service回归](../../service/test/isolated/configuration-management.test.ts)单独证明；匿名浏览器不代证实际模型执行或安装版资格。读取和编辑均不发送任务或重建 Session，返回应用保留原输入实例和草稿。
+[统一设置页](../src/native-provider-model-settings.tsx)组合[连接面板](../src/native-provider-settings.tsx)与[模型状态](../src/native-model-settings.tsx)。[提供商目录](../src/native-provider-directory.tsx)在一个页面按已配置优先的顺序显示连接卡片和可用模板。图标随客户端打包，品牌只影响展示。连接按 `connection.modelIds` 精确匹配、去重，未归属条目留在“其他模型”。同名、同地址不能替代 ID。只读的本机连接仍可管理模型偏好。开关乐观更新，明确失败恢复原值并撤销写资格；成功刷新原观察并通知输入区。任意模型均可禁用和重新启用，也允许全部关闭。以下旧版验证中的默认 ID 仅为历史证据。2026-10-25，本轮Desktop Main／模型DOM／Picker／统一页四文件121项／1460断言通过；Service模型管理／后继证明／提供商三文件35项／626断言通过。Desktop与Service类型、定向Biome、文档、边界和测试归属检查通过。生产UI／真实Main匿名浏览器夹具宽窄深浅四组合共15387次采样／2707帧，无页面错误；每组合真实关闭并重启默认B，两个独立POST严格使用fresh read-set及postReadSet，默认ID始终为B，行节点与焦点／滚动保持。每组合Model最终12POST（含setup）、Provider1POST、原IDlookup1次，未重放旧意图。活动默认A在禁用后仍同Run连续调用A并完成、零取消，以及全禁／重新启用／新运行拒绝与不回退由[Service回归](../../service/test/isolated/configuration-management.test.ts)单独证明；匿名浏览器不代证实际模型执行或安装版资格。读取和编辑均不发送任务或重建 Session，返回应用保留原输入实例和草稿。
 
 已应用的模型或提供商保存按 Store／generation／command ID 使主窗口的模型目录失效，来自设置页的确定回执和 Main watcher 共用同一去重记录；即使设置页关闭、保存回复丢失或重读失败，随后确认的原操作也会更新输入区。旧读取响应、其他 Store 与失败回执不覆盖当前目录。更新模型列表成功提示与新增连接详情导航等待连接和模型两侧读取结算；已保存后的读取失败保留原保存事实和刷新错误，暂未取得的模型行显示读取中或暂不可用，不误报空目录。未配置的关闭模型不可启用，已有开启的无效模型仍可关闭；新会话不会自动替用户选择模型，旧会话保留原协议族边界。见[目录接管 DOM](../test/isolated/native-provider-catalogue-sync-dom.test.tsx)与[迟到回执和选择器 DOM](../test/isolated/native-model-catalogue-revision-dom.test.tsx)。
 
@@ -548,7 +548,7 @@ Service声明`message_changes`时，同一连续scope随后调用[Client](../../
 
 [连接控制器](../src/native-provider-settings.tsx)提供显式“更新模型列表”。已有连接通过现有发现接口读取保存的地址与凭据引用，按准确连接和模型名去重，仅将新增 ID 加入草稿，等待底部保存。没有新增时不写。离开详情取消未完成的查询，已派发保存保留原结果核对。只读本机登录通道重读本地配置。更新失败在列表工具栏下方提示；重试清除原错误，避免成功后仍显示上一次失败的提示。已有连接添加模型时在列表顶部展开多行待确认输入，连接字段保持可编辑，重复点击加号批量填写名称、上下文和启用状态，空白行忽略，底部保存一次提交所有变动，取消或保存后继续停留在本连接；初始偏好只随本次新增模型名称提交，服务拒绝指向已有模型的名称。删除模型通过带 `removeModelNames` 的精确 upsert 提交，仅针对该名称清理模型路由及用户配置中的禁用、上下文等关联条目，保留其他模型、连接和思考强度；Service 清除对应默认和角色引用，Main 暂停并解绑对应定时任务，成功后继续停留在详情页并刷新，错误消息区分模型与连接。新建 OpenAI 固定 Responses，已有 OpenAI 只读原协议，本机登录通道保持本机管理。其余连接可选两种协议，包含 DeepSeek、Ollama 和命名套餐。模板只预填默认值，不引入持久模板权限标志。
 
-[对话选择器](../src/native-model-picker.tsx)和 [Main 首次发送](../electron/conversation.ts)通过[偏好规则](../src/native-model-preference-bridge.ts)将可编码档位与该路由所属连接的勾选范围取交集。旧值不在自定义范围内时沿用可选的模型配置，其次选中档或最低可选档。该限制不重写推荐、活动 Run、TUI 的 effort 配置或定时任务。
+[对话选择器](../src/native-model-picker.tsx)和 [Main 首次发送](../electron/conversation.ts)通过[偏好规则](../src/native-model-preference-bridge.ts)将可编码档位与该路由所属连接的勾选范围取交集。旧值不在自定义范围内时沿用可选的模型配置，其次选中档或最低可选档。该限制不重写活动 Run、TUI 的 effort 配置或定时任务。
 
 2026-12-14，Windows x64／Bun 1.4.4，`8f94dc0ea` 加本轮工作树。Service 提供商设置 27 项／420 断言、用户配置 21 项／127 断言、模型设置续写 5 项／40 断言，Desktop Main 提供商设置 10 项／125 断言，模型设置 DOM 27 项／610 断言，提供商设置 DOM 89 项／1756 断言，Client 配置契约 5 项／111 断言，Agent host-mutations 9 项／203 断言分别独立通过；全仓类型 11,300 文件、`lint`、源码大小、测试归属、文档结构／影响、统一 API 与边界检查通过。隔离 `--plugin-settings` 浏览器夹具在 Chrome 159 下 24 项通过，覆盖现有设置几何与新增模型行布局；未启动安装版、真实远端模型或用户 Profile。多行批量新增与逐行删除的行为由受控 DOM／Main／Service HTTP 回归验证，不以上述浏览器夹具代证全部交互。
 
@@ -748,7 +748,7 @@ Windows x64／Bun 1.4.4／Electron 44.3.0，`cb2486cbe` 加工作树，通过 `r
 
 [Provider DOM](../test/isolated/native-provider-settings-dom.test.tsx)、[Main/IPC](../test/native-provider-settings.test.ts)和[真实HTTP](../../service/test/isolated/provider-settings.test.ts)覆盖列表/CRUD、旧配置、删除保护、重复点击和未知原回执；隔离 Linux Electron 预览使用无凭据本机测试配置，不代表付费服务、系统 Vault、正式完整构建或三平台发行资格。
 
-[Provider 面板](../src/native-provider-settings.tsx)和[模型选择器](../src/native-model-picker.tsx)是正式 Native renderer 消费者；Main 的[Provider manager](../electron/provider-settings.ts)沿公共 Client/Service 管理接口固定原 Store/generation、用户观察 readSet 和封闭的 Provider 操作。renderer 只持安全连接/模型事实，不取得路径、credentialRef 或 opaque revoke authority。四类明确 family，列表非空时按给定名称保存，允许留空时可在保存中发现；切换/关闭清未保存密钥与字段，局部必填/URL 错误聚焦，提交后密钥清空，等待/未知跨关闭保留。凭据与配置结果分别显示；已发布后的刷新失败保原结果，原 GET 的 applied 刷新输入选择器，不重绑定迟到面板。新模型默认禁用，新建连接或给已有连接新增模型时可显式选择启用与上下文长度。已接入模型的开关失败时恢复原值。已有连接模型列表支持批量新增和逐行删除；删除保持详情页，仅移除该模型及其本地偏好，关联的默认模型、旧角色引用和定时任务按被删模型身份解除绑定。
+[Provider 面板](../src/native-provider-settings.tsx)和[模型选择器](../src/native-model-picker.tsx)是正式 Native renderer 消费者；Main 的[Provider manager](../electron/provider-settings.ts)沿公共 Client/Service 管理接口固定原 Store/generation、用户观察 readSet 和封闭的 Provider 操作。renderer 只持安全连接/模型事实，不取得路径、credentialRef 或 opaque revoke authority。四类明确 family，列表非空时按给定名称保存，允许留空时可在保存中发现；切换/关闭清未保存密钥与字段，局部必填/URL 错误聚焦，提交后密钥清空，等待/未知跨关闭保留。凭据与配置结果分别显示；已发布后的刷新失败保原结果，原 GET 的 applied 刷新输入选择器，不重绑定迟到面板。新模型默认禁用，新建连接或给已有连接新增模型时可显式选择启用与上下文长度。已接入模型的开关失败时恢复原值。已有连接模型列表支持批量新增和逐行删除；删除保持详情页，仅移除该模型及其本地偏好，关联的旧角色引用和定时任务按被删模型身份解除绑定。
 
 [Native 设置壳层](../src/native.tsx)在设置内容列显示[提供商目录](../src/native-provider-directory.tsx)或当前连接表单。按照[配置编辑交互约定](../../../docs/handbook/clients/desktop/README.md#配置编辑交互)，新增和编辑均在原内容列完成。[表单样式](../src/native-provider-editor.css)复用设置主题，新增页标题直接接预设、名称、协议、地址和凭据，底部操作固定，窄窗按单列排列。
 
@@ -762,21 +762,21 @@ Windows x64／Bun 1.4.4／Electron 44.3.0，`cb2486cbe` 加工作树，通过 `r
 
 只有持久化开始或排队输入的完整意图后，才按 Store 和会话记录模型 ID。查看设置或打开新会话不会绑定模型。临时档位留在当前页面的会话状态中，换模型时重新解析，刷新后从已保存的来源恢复。
 
-[模型选择器](../src/native-model-picker.tsx)只列出已启用、配置完整且符合会话协议的模型。用户的明确选择优先。已有会话依次读取保存的模型、分叉来源和可核实的定时任务首轮模型。新对话只恢复仍可用的手动推荐。失效的明确选择不回退到全局默认或列表首项。自动标题与内置自动审批使用任务开始时绑定的模型，客户端不提供额外用途选择。详见[模型与配置](../../../docs/handbook/features/models-and-configuration.md#会话标题与自动审批的模型)。
+[模型选择器](../src/native-model-picker.tsx)只列出已启用、配置完整且符合会话协议的模型。用户的明确选择优先。已有会话依次读取保存的模型、分叉来源和可核实的定时任务首轮模型。新对话始终从未选择状态开始。原选择失效时需重新选择。自动标题与内置自动审批使用任务开始时绑定的模型，客户端不提供额外用途选择。详见[模型与配置](../../../docs/handbook/features/models-and-configuration.md#会话标题与自动审批的模型)。
 
-档位依次取手动选择、[同一会话中匹配模型的轮次快照](../src/native-model-preference-bridge.ts)、分叉来源或新对话推荐，再取模型配置。缺省使用 `medium`，目录不支持时使用最低可选档位。保留已存的 `none` 与 `minimal`。其他历史档位不可选时仍显示原值，改选可用档位后才能发送。
+档位依次取手动选择、[同一会话中匹配模型的轮次快照](../src/native-model-preference-bridge.ts)、分叉来源，再取模型配置。缺省使用 `medium`，目录不支持时使用最低可选档位。保留已存的 `none` 与 `minimal`。其他历史档位不可选时仍显示原值，改选可用档位后才能发送。
 
 [主输入](../src/native-input.ts)保存新轮次或后续输入的模型和档位。[引导发送](../src/native-input-queue.ts)使用点击时的选择，已派发的请求按原配置结算。核对同一轮内的模型切换时，通过 `getRunAtSettledExecution` 取得每次执行当时的配置，分别核对原始输入和实际请求。
 
-输入区显式选模型或调整 effort 后，[推荐偏好](../src/native-model-preference.ts)经[沙箱 preload](../electron/preload.ts)和[有限 IPC](../electron/native-ipc.ts)交给[Main 存储](../electron/model-preference.ts)，在 Electron `userData/model-preferences/` 中按 Store ID 的 SHA-256 文件名保存准确模型 ID 与实际思考档位；写入临时普通文件、刷盘后原子替换，确认保存后才更新推荐展示缓存。页面来源或开发启动端口变化、完整退出重开均不改变该位置。IPC 只接纳当前主窗口准确顶层 frame 的 read/remember 及封闭模型偏好，不接受文件路径，不打开 Service 或修改业务状态；记录不含凭据。它在同一 Store 的所有空间项目间共用，不改配置默认、会话数据库、配置 journal 或已有 Session 的 route。每次点击新对话清空准备页临时选择，目录核实后读取推荐；推荐路由无效时保留“选择模型”，不采用目录首项或配置默认。宿主尚无记录且当前页面来源仍有有效的旧 `localStorage` 记录时导入一次；旧来源不可达时不扫描其他来源。已有宿主记录的恢复不回写，读取受限或内容无效时按没有推荐处理并保留原字节；显式选择保存失败仍保留当前窗口选择并显示简短错误。迟到的保存回执不改变后来的选择或作用域。无宿主端口的隔离页面夹具继续使用原 `kite.desktop.recommended-model.<storeId>` 浏览器存储。缓存不授予发送资格；发送仍等待当前目录读取和原权限核验，其他 Store 的推荐隔离。[持久化与 IPC 回归](../test/isolated/native-model-preference.test.ts)、[选择器 DOM](../test/isolated/native-model-picker-dom.test.tsx)及[跨来源退出重开窗口](../test/isolated/native-model-preference-electron.test.ts)分别覆盖存储、迁移／失败及真实进程边界。
+[选择器](../src/native-model-picker.tsx)只保存当前会话的选择。桌面已移除跨会话推荐的 Main IPC、preload 方法和浏览器存储读写，升级不会导入旧记录。新建定时任务同样要求明确选模。[实窗回归](../test/isolated/native-model-preference-electron.test.ts)验证手选、退出重启和切换数据源。以下旧版推荐测试只记录历史行为。
 
 2026-11-05，`161f96cb6` 加本次未提交修复，Windows x64／Bun1.4.4／Node24.15.0／Electron44.3.0：`bun test --parallel=1 --max-concurrency=1` 运行上述持久化与 IPC、选择器 DOM 和[主输入](../test/native-input.test.ts)共40项／435断言通过；以准确 `./apps/desktop/test/isolated/` 路径定向运行[新对话](../test/isolated/native-new-conversation-dom.test.tsx)与[冷页面准备](../test/isolated/native-session-shell-dom.test.tsx)的模型门禁、已存 Session 路由和迟到隔离7项／95断言通过。`bun test --parallel=1 --max-concurrency=1 ./apps/desktop/test/isolated/native-model-preference-electron.test.ts` 真实窗口通过：沿生产 Picker、共享样式、沙箱 preload 与实际偏好 IPC 选择非默认 B／Ultar，进程正常退出0后换页面端口重开，空 `localStorage` 仍恢复同组设置；其他 Store 为空，返回原 Store 再恢复，第二进程正常退出0。逐步核对浮层、七张过程截图和222帧记录，目录读取期间禁用、恢复后可选，只有一个选择器，零页面错误和保存错误；此为隔离模型目录与实际 Electron 持久化验证，不启动 Service 或模型，不代表完整安装、其他平台资格。扩大整文件检查另有3项输入失败提示问题，修改前模型源码对照同样失败；Main 生命周期的4项 Windows 浏览器租约测试仍因未提供 automation host 失败，其平台分支未改。它们不计为本次通过项。本机原始证据已缺失。
 
 2026-10-25，`852f665b0`加本次推荐偏好修改，Windows x64／Bun1.4.3：`bun test --parallel=1 --max-concurrency=1`执行[选择器DOM](../test/isolated/native-model-picker-dom.test.tsx)与[主输入](../test/native-input.test.ts)，33项／363断言通过，覆盖浏览器存储受限、损坏内容保留、推荐失效回退、跨会话隔离与实际输入冻结。Desktop typecheck、定向Biome与文档检查通过。沿[会话文件隔离页面夹具](../test/session-files-browser-runner.fixture.ts)临时配置两个模型与两个项目，逐步观察选择非首项、调整Ultar、另一个项目新对话和页面刷新后的相同组合；已有会话仍保留自身选择。该页面使用真实Native renderer与隔离Main／Service，私有UI端口为测试替身；不代表安装版、其他平台或真实外部模型资格。 此为合并前的验证记录，其中无有效推荐时回退首项的行为已由当前“选择模型”门禁覆盖。
 
-没有有效模型时，[选择器](../src/native-model-picker.tsx)显示“选择模型”，按钮和回车都不能发送。已有普通会话缺少保存的模型 ID 时，不从任意历史轮次猜测模型。刷新默认配置也不会触发选择。
+没有有效模型时，[选择器](../src/native-model-picker.tsx)显示“选择模型”，按钮和回车都不能发送。已有普通会话缺少保存的模型 ID 时，不从任意历史轮次猜测模型。刷新模型目录也不会触发选择。
 
-当前连接的工作区目录确认后，才能读取新对话草稿与模型。切换范围后忽略旧结果。草稿未核实时保持只读，暂态失败允许有限重试，再次点击“新对话”可重新读取。重读时比较原草稿身份、修订和内容，冲突保留两份，并阻止自动保存、发送和退出确认。桌面选择规则不改变其他调用者的默认模型契约。
+当前连接的工作区目录确认后，才能读取新对话草稿与模型。切换范围后忽略旧结果。草稿未核实时保持只读，暂态失败允许有限重试，再次点击“新对话”可重新读取。重读时比较原草稿身份、修订和内容，冲突保留两份，并阻止自动保存、发送和退出确认。
 
 2026-10-25 的 DOM 与隔离浏览器验证覆盖首次未选、手选零写入、旧会话恢复和深浅主题的窄宽窗口。DOM 夹具针对零尺寸裁剪值使用等价的 CSS 回退，保留关闭还原断言。真实布局由浏览器夹具核对，未涉及安装版或付费模型。
 

@@ -12,6 +12,7 @@ import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures
 import { startService } from '../../src';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import type { McpSelectedSourceSnapshot } from '../../src/mcp-source-configuration';
+import { routeId } from '../../src/user-configuration';
 
 type Scenario = 'allowed' | 'deny' | 'drift' | 'completion' | 'followup' | 'unconnected';
 
@@ -454,6 +455,7 @@ async function fixture(scenario: Scenario) {
         expectedStoreId,
         commandId: work.commandId,
         kind: 'run.start',
+        modelId: routeId('local', 'fixed'),
         content: work.content,
       });
       const approved: { definitionId: string; sessionId: string }[] = [];

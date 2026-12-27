@@ -2,6 +2,8 @@
 
 Status: implemented
 
+按[会话独立选模](../architecture/2026-12-27-session-model-selection.md)，保留角色和定时任务引用处理，移除全局默认引用。
+
 ## Problem
 
 删除一个提供商时，未来的任务需要停止使用它，已经开始的会话却可能还需要调用原模型。要求用户逐个查找依赖会妨碍删除。

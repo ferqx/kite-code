@@ -21,6 +21,7 @@ if (!existing)
   await build({
     root: path.dirname(directory),
     configFile: false,
+    worker: { format: 'es' },
     envFile: false,
     plugins: [...(historyIsolation ? [countHistoryRenders()] : []), react(), tailwindcss()],
     base: './',

@@ -437,6 +437,16 @@ test('Native reuses the scheduled page and editor with real projects, model vali
         .click(),
     );
     expect(editor.querySelector('[aria-label="项目"]')!.textContent).toBe('Empty Workspace');
+    expect(editor.querySelector('[data-model-trigger]')!.textContent).toBe('选择模型');
+    expect(f.button('创建')!.disabled).toBe(true);
+    await act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
+    await act(async () => editor.querySelector<HTMLElement>('[data-model-trigger]')!.click());
+    await act(async () =>
+      [...f.host.querySelectorAll<HTMLElement>('[role="option"]')]
+        .find((item) => item.textContent === 'model')!
+        .click(),
+    );
+    await act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
     expect(editor.querySelector('[data-model-trigger]')!.textContent).toBe('model');
     expect(editor.querySelector('select')).toBeNull();
     await act(async () =>

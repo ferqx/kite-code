@@ -19,6 +19,7 @@ import {
 import { startService } from '../../src';
 import { createWorkspaceAssembly } from '../../src/assembly';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 const object = (value: Json | undefined) => value as Record<string, Json>;
@@ -260,6 +261,7 @@ async function defaultScenario(selectedSkills?: string[], childBrowserAvailable 
         expectedStoreId: storeId,
         commandId: `work-${role}`,
         kind: 'run.start',
+        modelId: routeId('local', 'unused'),
         content: 'Delegate the source read.',
         ...(selectedSkills === undefined ? {} : { selectedSkills }),
       });

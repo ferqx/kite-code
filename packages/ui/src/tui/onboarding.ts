@@ -8,7 +8,7 @@ export type TuiOnboardingSnapshot = {
   models?: readonly { id: string; name: string; enabled: boolean; configured: boolean }[];
 };
 export type TuiOnboardingResult =
-  | { status: 'ready'; modelName: string }
+  | { status: 'ready'; modelName: string; modelId?: string }
   | { status: 'model-required'; stage?: 'provider' }
   | { status: 'unknown'; canContinue?: boolean }
   | { status: 'cancelled' }

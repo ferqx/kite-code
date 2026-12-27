@@ -8,7 +8,7 @@ import type {
 import { advanceRecovery, deferred, facts, fixture, selected } from './fixture';
 
 export function registerRecoveryTests() {
-  test('opening model settings loads the retained list once, groups all models and uses the configuration default', async () => {
+  test('opening model settings loads the retained list once, groups all models and ignores legacy default metadata', async () => {
     const read = deferred<NativeModelSettingsFacts>();
     const f = fixture(async (input) =>
       input.method === 'settings.models.read' ? read.promise : null,
@@ -20,25 +20,19 @@ export function registerRecoveryTests() {
       expect(f.element.querySelector('[aria-label="模型设置"]')?.getAttribute('aria-busy')).toBe(
         'true',
       );
-      expect(f.button('默认模型').disabled).toBe(true);
+      expect(f.element.querySelector('[aria-label="默认模型"]')).toBeNull();
       await act(async () => read.resolve(structuredClone(facts)));
       expect(f.element.querySelector('.settings-models .model-list')).not.toBeNull();
       expect(f.element.querySelectorAll('.settings-model-provider')).toHaveLength(2);
       expect(f.element.querySelectorAll('[role="switch"]')).toHaveLength(4);
-      expect(f.button('默认模型').textContent).toContain('openai · remote-a');
+      expect(f.element.querySelector('[aria-label="默认模型"]')).toBeNull();
       expect(f.element.querySelectorAll('.settings-model-default-badge')).toHaveLength(0);
       expect(f.toggle('a').disabled).toBe(false);
       expect(f.toggle('c').getAttribute('aria-checked') === 'true').toBe(false);
       expect(f.toggle('broken').getAttribute('aria-checked') === 'true').toBe(true);
       await f.render();
       expect(f.calls).toHaveLength(1);
-      await f.openMenu();
-      expect(
-        [...f.element.querySelectorAll('[role="menuitemradio"]')].map((item) => item.textContent),
-      ).toEqual(['remote-a', 'remote-b']);
-      expect(f.menuItem('a')!.getAttribute('aria-checked')).toBe('true');
-      expect(f.menuItem('c')).toBeNull();
-      expect(f.menuItem('broken')).toBeNull();
+      expect(f.element.querySelector('[role="menuitemradio"]')).toBeNull();
       await f.render(
         undefined,
         (['applied', 'failed', 'submitting'] as const).map((phase) => ({
@@ -62,28 +56,12 @@ export function registerRecoveryTests() {
     }
   });
 
-  test('switches and the default dropdown save one exact intent, retain rows and refresh the saved configuration', async () => {
-    let current = structuredClone(facts);
+  test('switches save one exact intent, retain rows and refresh the saved configuration', async () => {
+    const current = structuredClone(facts);
     const enable = deferred<NativeModelSettingsSubmission>();
-    const savedRefresh = deferred<NativeModelSettingsFacts>();
-    let refreshingDefault = false;
     const f = fixture(async (input) => {
-      if (input.method === 'settings.models.read')
-        return refreshingDefault ? savedRefresh.promise : structuredClone(current);
+      if (input.method === 'settings.models.read') return structuredClone(current);
       if (input.method === 'settings.models.enabled') return enable.promise;
-      if (input.method === 'settings.models.default') {
-        current = { ...current, defaultModelId: input.modelId };
-        refreshingDefault = true;
-        return {
-          kind: 'settings.models.submission',
-          commandId: 'default',
-          storeId: 'store',
-          scope: 'user',
-          observationId: 7,
-          operation: { kind: 'default', modelId: input.modelId },
-          phase: 'applied',
-        };
-      }
       return null;
     });
     try {
@@ -119,36 +97,25 @@ export function registerRecoveryTests() {
       );
       expect(f.toggle('c').disabled).toBe(false);
       expect(f.toggle('c').closest('label')).toBe(row);
-      await f.openMenu();
-      await f.choose('c');
-      expect(f.calls.filter((input) => input.method === 'settings.models.default')).toEqual([
-        { method: 'settings.models.default', generation: 1, observationId: 7, modelId: 'c' },
-      ]);
-      expect(f.button('默认模型').textContent).toContain('deepseek · disabled-c');
-      expect(f.button('默认模型').disabled).toBe(true);
-      expect(f.button('刷新配置').disabled).toBe(true);
-      expect(f.element.textContent).not.toContain('正在保存模型配置');
-      expect(f.toggle('a').disabled).toBe(true);
-      await act(async () => savedRefresh.resolve(structuredClone(current)));
-      expect(f.button('默认模型').disabled).toBe(false);
+      expect(f.calls.filter((input) => input.method === 'settings.models.default')).toHaveLength(0);
+      expect(f.element.querySelector('[aria-label="默认模型"]')).toBeNull();
       expect(f.button('刷新配置').disabled).toBe(false);
       expect(f.toggle('c').disabled).toBe(false);
       expect(f.toggle('a').disabled).toBe(false);
-      expect(f.saved).toBe(2);
-      expect(f.calls.filter((input) => input.method === 'settings.models.read')).toHaveLength(3);
+      expect(f.saved).toBe(1);
+      expect(f.calls.filter((input) => input.method === 'settings.models.read')).toHaveLength(2);
     } finally {
-      await act(async () => savedRefresh.resolve(structuredClone(current)));
       await f.close();
     }
   });
 
-  test('an externally disabled default stays explicit and can be enabled again without silently choosing another route', async () => {
+  test('a disabled route in legacy settings remains a normal row and can be enabled again without silently choosing another route', async () => {
     const f = fixture(async (input) =>
       input.method === 'settings.models.read' ? { ...facts, defaultModelId: 'c' } : null,
     );
     try {
       await f.render();
-      expect(f.button('默认模型').textContent).toContain('c · 当前不可用');
+      expect(f.element.querySelector('[aria-label="默认模型"]')).toBeNull();
       expect(f.toggle('c').getAttribute('aria-checked') === 'true').toBe(false);
       expect(f.toggle('c').disabled).toBe(false);
       await act(async () => f.toggle('c').click());
@@ -167,7 +134,7 @@ export function registerRecoveryTests() {
     }
   });
 
-  test('same-provider duplicate names remain separate routes in the list and default menu', async () => {
+  test('same-provider duplicate names remain separate routes in the list', async () => {
     const duplicates = {
       ...facts,
       models: ['first', 'second'].map((id) => ({ ...facts.models[0]!, id, model: 'same-name' })),
@@ -181,17 +148,8 @@ export function registerRecoveryTests() {
       expect(f.element.querySelectorAll('[role="switch"]')).toHaveLength(2);
       expect(f.element.textContent).toContain('same-name · first');
       expect(f.element.textContent).toContain('same-name · second');
-      await f.openMenu();
-      expect(
-        [...f.element.querySelectorAll('[role="menuitemradio"]')].map((item) => item.textContent),
-      ).toEqual(['same-name · first', 'same-name · second']);
-      await f.choose('second');
-      expect(f.calls.find((input) => input.method === 'settings.models.default')).toEqual({
-        method: 'settings.models.default',
-        generation: 1,
-        observationId: 7,
-        modelId: 'second',
-      });
+      expect(f.element.querySelector('[aria-label="默认模型"]')).toBeNull();
+      expect(f.calls.filter((input) => input.method === 'settings.models.default')).toHaveLength(0);
     } finally {
       await f.close();
     }
@@ -245,26 +203,25 @@ export function registerRecoveryTests() {
       storeId: 'store',
       scope: 'user',
       observationId: 7,
-      operation: { kind: 'default', modelId: 'b' },
+      operation: { kind: 'enabled', modelId: 'b', enabled: false },
       phase: 'unknown',
     };
     let reads = 0;
     const f = fixture(async (input) => {
       if (input.method === 'settings.models.read')
         return ++reads === 2 ? lateRead.promise : structuredClone(facts);
-      if (input.method === 'settings.models.default') return save.promise;
+      if (input.method === 'settings.models.enabled') return save.promise;
       if (input.method === 'settings.models.lookup') return { ...original, phase: 'applied' };
       return null;
     });
     try {
       await f.render(selected('old'));
-      await f.openMenu();
-      await f.choose('b');
+      await act(async () => f.toggle('b').click());
       await f.render(selected('new'), [original]);
       await act(async () => save.resolve({ ...original, phase: 'applied' }));
       expect(reads).toBe(2);
       expect(f.saved).toBe(1);
-      expect(f.element.textContent).toContain('默认模型更改结果待确认。');
+      expect(f.element.textContent).toContain('模型禁用更改结果待确认。');
       expect(f.element.textContent).not.toContain('原提交 original');
       expect(f.element.textContent).not.toContain('原 Store');
       expect(f.calls.filter((input) => input.method === 'settings.models.lookup')).toHaveLength(0);
@@ -278,15 +235,15 @@ export function registerRecoveryTests() {
       );
       expect(f.element.textContent).not.toContain('stale-new-view');
       expect(f.toggle('b').disabled).toBe(true);
-      expect(f.button('默认模型').disabled).toBe(true);
-      expect(f.element.textContent).toContain('默认模型更改结果待确认。');
+      expect(f.element.querySelector('[aria-label="默认模型"]')).toBeNull();
+      expect(f.element.textContent).toContain('模型禁用更改结果待确认。');
       await act(async () => f.button('查看结果').click());
       expect(f.calls.filter((input) => input.method === 'settings.models.lookup')).toEqual([
         { method: 'settings.models.lookup', generation: 1, commandId: 'original' },
       ]);
       expect(f.saved).toBe(2);
       expect(reads).toBe(4);
-      expect(f.calls.filter((input) => input.method === 'settings.models.default')).toHaveLength(1);
+      expect(f.calls.filter((input) => input.method === 'settings.models.enabled')).toHaveLength(1);
     } finally {
       await f.close();
     }
@@ -304,7 +261,7 @@ export function registerRecoveryTests() {
     try {
       await f.render(selected('old'));
       await f.render(selected('new'));
-      expect(f.button('默认模型').textContent).toContain('user-model');
+      expect(f.element.textContent).toContain('user-model');
       await act(async () =>
         lateRead.resolve({ ...facts, models: [{ ...facts.models[0]!, model: 'late-model' }] }),
       );
@@ -343,10 +300,10 @@ export function registerRecoveryTests() {
         '暂时无法读取或更新模型配置',
       );
       expect(f.element.textContent).not.toContain('configuration_unavailable');
-      expect(f.button('默认模型').disabled).toBe(true);
+      expect(f.element.querySelector('[aria-label="默认模型"]')).toBeNull();
       await act(async () => f.button('刷新配置').click());
       expect(f.element.textContent).toContain('尚无模型配置，请连接提供商');
-      expect(f.button('默认模型').disabled).toBe(true);
+      expect(f.element.querySelector('[aria-label="默认模型"]')).toBeNull();
       await act(async () => f.button('刷新配置').click());
       expect(f.element.textContent).toContain('模型配置不可用，请检查配置后重新打开设置。');
       expect(f.element.textContent).not.toContain('configuration_invalid');
@@ -357,36 +314,40 @@ export function registerRecoveryTests() {
     }
   });
 
-  test('a saved default with failed refresh can be read again without repeating the mutation', async () => {
+  test('a saved model toggle with failed refresh can be read again without repeating the mutation', async () => {
     let reads = 0;
     const f = fixture(async (input) => {
       if (input.method === 'settings.models.read') {
         if (++reads === 2) throw Error('configuration_continuation_changed');
-        return { ...facts, defaultModelId: reads > 2 ? 'b' : 'a' };
+        return {
+          ...facts,
+          models: facts.models.map((m) =>
+            m.id === 'b' && reads > 2 ? { ...m, enabled: false } : m,
+          ),
+        };
       }
-      if (input.method === 'settings.models.default')
+      if (input.method === 'settings.models.enabled')
         return {
           kind: 'settings.models.submission',
           commandId: 'saved',
           storeId: 'store',
           scope: 'user',
           observationId: 7,
-          operation: { kind: 'default', modelId: 'b' },
+          operation: { kind: 'enabled', modelId: 'b', enabled: false },
           phase: 'applied',
         };
       return null;
     });
     try {
       await f.render();
-      await f.openMenu();
-      await f.choose('b');
+      await act(async () => f.toggle('b').click());
       expect(f.element.textContent).toContain('已保存模型配置，但无法刷新当前状态');
-      expect(f.button('默认模型').disabled).toBe(true);
+      expect(f.element.querySelector('[aria-label="默认模型"]')).toBeNull();
       await act(async () => f.button('刷新配置').click());
-      expect(f.button('默认模型').textContent).toContain('remote-b');
-      expect(f.button('默认模型').disabled).toBe(false);
+      expect(f.toggle('b').getAttribute('aria-checked')).toBe('false');
+      expect(f.toggle('b').disabled).toBe(false);
       expect(f.saved).toBe(1);
-      expect(f.calls.filter((input) => input.method === 'settings.models.default')).toHaveLength(1);
+      expect(f.calls.filter((input) => input.method === 'settings.models.enabled')).toHaveLength(1);
     } finally {
       await f.close();
     }
@@ -557,14 +518,10 @@ export function registerRecoveryTests() {
         ),
       ).toEqual(['启用模型 c', '启用模型 broken']);
       expect(f.element.querySelectorAll('.settings-model-provider')).toHaveLength(0);
-      expect(f.element.querySelectorAll('[aria-label="默认模型"]')).toHaveLength(1);
+      expect(f.element.querySelector('[aria-label="默认模型"]')).toBeNull();
       expect(f.element.textContent).toContain('model_unconfigured');
       expect(f.element.textContent).toContain('same model · c');
-      await f.openMenu();
-      expect(f.menuItem('a')).not.toBeNull();
-      expect(f.menuItem('b')).not.toBeNull();
-      expect(f.menuItem('c')).toBeNull();
-      expect(f.menuItem('broken')).toBeNull();
+      expect(f.element.querySelector('[role="menuitemradio"]')).toBeNull();
       expect(f.calls).toHaveLength(1);
     } finally {
       await f.close();
@@ -1537,7 +1494,7 @@ export function registerRecoveryTests() {
       await apply(2);
       expect(saved).toBe(1);
       expect(released).toBe(0);
-      expect(f.button('默认模型').disabled).toBe(true);
+      expect(f.element.querySelector('[aria-label="默认模型"]')).toBeNull();
       await act(async () => c.click());
       expect(c.getAttribute('aria-checked') === 'true').toBe(true);
       expect(posts).toHaveLength(3);

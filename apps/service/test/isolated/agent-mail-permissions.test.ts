@@ -14,6 +14,7 @@ import {
   temporaryDirectory,
 } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 function finish(reason: 'stop' | 'tool_calls'): ModelEvent {
@@ -145,7 +146,7 @@ for (const mode of ['accept_edits', 'auto'] as const) {
       return runtime.submitCommand({
         ...identity,
         commandId: id,
-        request: { kind: 'run.start', content },
+        request: { kind: 'run.start', modelId: routeId('local', 'fixture'), content },
       });
     };
     const settled = async (id: string) => {

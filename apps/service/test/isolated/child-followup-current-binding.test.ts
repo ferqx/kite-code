@@ -19,6 +19,7 @@ import {
   temporaryDirectory,
 } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 const finish = (reason: 'tool_calls' | 'stop'): ModelEvent => ({
@@ -207,11 +208,11 @@ test(
       },
     });
     const directory = () => store.listStableAgents({ ...identity, extensionId: 'builtin.task' });
-    const begin = (id: string) =>
+    const begin = (id: string, model = 'owned-model') =>
       runtime.submitCommand({
         ...identity,
         commandId: id,
-        request: { kind: 'run.start', content: id },
+        request: { kind: 'run.start', modelId: routeId('fixture', model), content: id },
       });
     const until = async <T>(read: () => Promise<T | undefined>) => {
       const deadline = Date.now() + 7000;
@@ -321,7 +322,7 @@ test(
         },
       };
       writeFileSync(configPath, JSON.stringify(changedConfig));
-      await begin('changed');
+      await begin('changed', 'second-model');
       await completeParent('changed');
       const third = await until(async () => {
         const runs = (await store.getView(childId)).runs;

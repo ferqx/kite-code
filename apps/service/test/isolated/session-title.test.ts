@@ -457,6 +457,7 @@ test.each([
     expectedStoreId,
     commandId: 'quoted-first',
     kind: 'run.start' as const,
+    ...(mode === 'ordinary' ? { modelId: routeId('local', 'actual-selected') } : {}),
     content: original,
   };
   try {
@@ -485,7 +486,11 @@ test.each([
     const command = await client.getCommand(input.commandId);
     const savedCommand = (await store.getCommand(command.id))!;
     expect(command.status).toBe(mode === 'ordinary' ? 'applied' : 'rejected');
-    expect(savedCommand.request).toEqual({ kind: 'run.start', content: original });
+    expect(savedCommand.request).toEqual({
+      kind: 'run.start',
+      content: original,
+      ...(mode === 'ordinary' ? { modelId: routeId('local', 'actual-selected') } : {}),
+    });
     expect(command.receipt).not.toHaveProperty('humanInputCommandId');
     const view = await client.getView('s');
     expect(view.session.title).toBe(fallback);

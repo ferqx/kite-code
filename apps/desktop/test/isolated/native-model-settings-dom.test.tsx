@@ -427,73 +427,15 @@ test('a provider detail with a large model list filters by name and retains focu
   }
 });
 
-test('default model search supports provider and ID matching without menu typeahead and preserves arrow and Escape navigation', async () => {
+test('model settings do not offer a global model picker or an implicit write', async () => {
   const f = fixture(async (input) =>
     input.method === 'settings.models.read' ? structuredClone(facts) : null,
   );
   try {
     await f.render();
-    await f.openMenu();
-    const search = f.element.querySelector<HTMLInputElement>('[aria-label="搜索默认模型"]')!;
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-    expect(f.dom.window.document.activeElement === search).toBe(true);
-    await act(async () => {
-      search.dispatchEvent(new f.dom.window.KeyboardEvent('keydown', { key: 'd', bubbles: true }));
-      setField(f, '搜索默认模型', 'deepseek');
-    });
-    expect(f.dom.window.document.activeElement === search).toBe(true);
-    expect(f.menuItem('a')).toBeNull();
-    expect(f.menuItem('b')).not.toBeNull();
-    expect(f.menuItem('c')).toBeNull();
-    await act(async () =>
-      search.dispatchEvent(
-        new f.dom.window.KeyboardEvent('keydown', {
-          key: 'ArrowDown',
-          bubbles: true,
-          cancelable: true,
-        }),
-      ),
-    );
-    expect(f.dom.window.document.activeElement === f.menuItem('b')).toBe(true);
-    await act(async () =>
-      f.menuItem('b')!.dispatchEvent(
-        new f.dom.window.KeyboardEvent('keydown', {
-          key: 'ArrowUp',
-          bubbles: true,
-          cancelable: true,
-        }),
-      ),
-    );
-    expect(f.dom.window.document.activeElement === search).toBe(true);
-    const viewport = f.element.querySelector<HTMLDivElement>('.settings-model-menu-viewport')!;
-    viewport.scrollTop = 80;
-    await act(async () => setField(f, '搜索默认模型', 'no-match'));
-    expect(viewport.scrollTop).toBe(0);
-    expect(f.element.textContent).toContain('没有匹配的可用模型');
-    expect(f.element.querySelectorAll('[role="menuitemradio"]')).toHaveLength(0);
-    await act(async () => setField(f, '搜索默认模型', 'b'));
-    expect(f.menuItem('b')).not.toBeNull();
-    expect(
-      f.element.querySelector('.settings-model-menu-viewport')?.classList.contains('scroll-fade-y'),
-    ).toBe(true);
-    await act(async () =>
-      search.dispatchEvent(
-        new f.dom.window.KeyboardEvent('keydown', {
-          key: 'Escape',
-          bubbles: true,
-          cancelable: true,
-        }),
-      ),
-    );
+    expect(f.element.querySelector('[aria-label="默认模型"]')).toBeNull();
     expect(f.element.querySelector('[aria-label="搜索默认模型"]')).toBeNull();
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-    expect(f.dom.window.document.activeElement === f.button('默认模型')).toBe(true);
-    await f.openMenu();
-    expect(f.menuItem('a')).not.toBeNull();
+    expect(f.element.querySelectorAll('[role="switch"]')).toHaveLength(4);
     expect(f.calls).toHaveLength(1);
   } finally {
     await f.close();
@@ -713,7 +655,7 @@ test('the default model can be disabled and re-enabled, including an all-disable
     expect(defaultRow.getAttribute('aria-checked') === 'true').toBe(false);
     expect(defaultRow.disabled).toBe(false);
     expect(current.defaultModelId).toBe('a');
-    expect(f.button('默认模型').textContent).toContain('a · 当前不可用');
+    expect(f.element.querySelector('[aria-label="默认模型"]')).toBeNull();
     await act(async () => f.toggle('b').click());
     await act(async () => f.toggle('broken').click());
     expect(current.models.every((model) => !model.enabled)).toBe(true);

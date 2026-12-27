@@ -187,15 +187,16 @@ export function verifiedModelContext(snapshot: TuiSnapshot | undefined) {
 }
 
 export function chromeFacts(
-  state: Pick<TuiController['state'], 'snapshot' | 'models' | 'permissions'>,
+  state: Pick<TuiController['state'], 'snapshot' | 'models' | 'permissions' | 'sessionModelId'>,
 ): TuiChromeFacts {
-  const selected = state.models?.models.find((model) => model.id === state.models?.defaultModelId);
   const environment = state.snapshot?.environment;
+  const selectedId = state.sessionModelId ?? environment?.modelId;
+  const selected = state.models?.models.find((model) => model.id === selectedId);
   const nextModelName = selected?.model ?? selected?.id ?? environment?.modelName;
   const nextEffort = selected ? (selected.reasoningEffort ?? undefined) : environment?.effort;
   const current = environment?.runtimeModel;
   const context = verifiedModelContext(state.snapshot);
-  const nextModelId = selected?.id ?? environment?.modelId;
+  const nextModelId = selectedId;
   const forecast = verifiedNextContext(state.snapshot);
   const samePreset =
     current?.active ||

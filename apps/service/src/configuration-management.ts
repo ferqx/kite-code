@@ -678,11 +678,7 @@ export function createConfigurationManagement(options: {
     if (operation.name !== undefined) providerConnectionName(operation.name);
     modelProtocol(operation.provider, operation.protocol);
     const baseURL = safeProviderEndpoint(operation.baseURL);
-    const facts = providerSettingsFacts(
-      state.user.value,
-      state.effective.models ?? [],
-      state.effective.modelId ?? null,
-    );
+    const facts = providerSettingsFacts(state.user.value, state.effective.models ?? []);
     const connection = facts
       .find((entry) => entry.id === provider.id)
       ?.connections.find((entry) => entry.id === operation.connectionId);
@@ -879,7 +875,7 @@ export function createConfigurationManagement(options: {
         );
         let credentialReadiness: ModelSettingsView['credentialReadiness'];
         if (input.checkModelCredential) {
-          const modelId = input.checkModelCredential.modelId ?? state.effective.modelId;
+          const modelId = input.checkModelCredential.modelId;
           const selected = state.effective.models?.find((model) => model.id === modelId);
           if (selected && selected.enabled !== false && configured(selected).length === 0) {
             const status = await localCredentialReadiness(selected);
@@ -891,7 +887,7 @@ export function createConfigurationManagement(options: {
           scope: input.scope,
           ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
           readSet: state.readSet,
-          defaultModelId: state.effective.modelId ?? null,
+          defaultModelId: null,
           ...(credentialReadiness === undefined ? {} : { credentialReadiness }),
           providerEfforts: providerEfforts(state.user.value),
           ...(state.effective.modelRoles ? { modelRoles: state.effective.modelRoles } : {}),
@@ -1090,11 +1086,7 @@ export function createConfigurationManagement(options: {
         throw new AgentError('store_mismatch');
       try {
         const state = rawModels();
-        const providers = providerSettingsFacts(
-          state.user.value,
-          state.effective.models ?? [],
-          state.effective.modelId ?? null,
-        );
+        const providers = providerSettingsFacts(state.user.value, state.effective.models ?? []);
         const sources = [
           ...(Array.isArray(state.user.value._providerConnections)
             ? (state.user.value._providerConnections as JsonObject[])
@@ -1290,8 +1282,6 @@ export function createConfigurationManagement(options: {
                 createConfigurationSnapshot(effective);
                 if (effective.models?.some((model) => removedIds.has(model.id)))
                   throw new AgentError('provider_settings_override');
-                if (effective.modelId && removedIds.has(effective.modelId))
-                  throw new AgentError('provider_default_model_in_use');
                 if (modelRoleModelIds(effective.modelRoles).some((id) => removedIds.has(id)))
                   throw new AgentError('provider_model_role_in_use');
               };
@@ -1515,11 +1505,6 @@ export function createConfigurationManagement(options: {
                 if (preference?.contextWindowTokens !== undefined)
                   verifyContextWindow(actual, preference.contextWindowTokens);
               }
-              const defaultModel = effective.models?.find(
-                (model) => model.id === effective.modelId,
-              );
-              if (effective.modelId && (!defaultModel || configured(defaultModel).length))
-                throw new AgentError('model_settings_default_unconfigured');
             };
             // Preflight the complete candidate before either publication medium is touched.
             validate(projectModelReferences(state.user.value, models, priorNames));
@@ -1615,6 +1600,7 @@ export function createConfigurationManagement(options: {
           const operation = input.operation;
           let operations: ConfigurationEdit[];
           let roleValue: ModelRoleConfiguration | null | undefined;
+          if (operation.kind === 'default') throw new AgentError('model_settings_default_removed');
           if (operation.kind === 'providerEfforts') {
             operations = [providerEffortEdit(state.user.value, operation)];
           } else if (operation.kind === 'modelRole') {
@@ -1664,14 +1650,11 @@ export function createConfigurationManagement(options: {
             );
             if (!selected) throw new AgentError('model_settings_model_missing');
             if (
-              (operation.kind === 'default' ||
-                operation.kind === 'contextWindow' ||
+              (operation.kind === 'contextWindow' ||
                 (operation.kind === 'enabled' && operation.enabled)) &&
               configured(selected).length
             )
               throw new AgentError('model_settings_model_unconfigured');
-            if (operation.kind === 'default' && selected.enabled === false)
-              throw new AgentError('model_settings_model_disabled');
             const target = state.user.value;
             const index = Array.isArray(target.models)
               ? target.models.findIndex(
@@ -1693,8 +1676,6 @@ export function createConfigurationManagement(options: {
                   operation.contextWindowTokens,
                 ),
               ];
-            } else if (operation.kind === 'default') {
-              operations = [{ kind: 'set', path: ['modelId'], value: selected.id }];
             } else if (operation.kind === 'enabled') {
               const { enabled } = operation;
               const entry = { id: selected.id, enabled };
@@ -1790,26 +1771,14 @@ export function createConfigurationManagement(options: {
                   verifyContextWindow(actual, operation.contextWindowTokens);
                 } else if (
                   !actual ||
-                  (operation.kind === 'default'
-                    ? effective.modelId !== operation.modelId
-                    : operation.kind === 'effort'
-                      ? operation.reasoningEffort !== null &&
-                        parseModelPreset(actual.options).reasoningEffort !==
-                          operation.reasoningEffort
-                      : actual.enabled !== operation.enabled &&
-                        !(operation.enabled && actual.enabled === undefined))
+                  (operation.kind === 'effort'
+                    ? operation.reasoningEffort !== null &&
+                      parseModelPreset(actual.options).reasoningEffort !== operation.reasoningEffort
+                    : actual.enabled !== operation.enabled &&
+                      !(operation.enabled && actual.enabled === undefined))
                 )
                   throw new ConfigurationError('model_settings_override');
               }
-              const defaultModel = effective.models?.find(
-                (model) => model.id === effective.modelId,
-              );
-              if (
-                effective.modelId !== null &&
-                effective.modelId !== undefined &&
-                (!defaultModel || configured(defaultModel).length)
-              )
-                throw new ConfigurationError('model_settings_default_unconfigured');
               // Capture this validated publication candidate, never a later dynamic-source read.
               candidateDigest = candidateSnapshot.digest;
             },
@@ -1848,7 +1817,8 @@ export function createConfigurationManagement(options: {
             !(input.scope === 'workspace' && operation.path[0] === 'skillSources') &&
             !(
               operation.path[0] === 'agent' &&
-              ['tools', 'skills', 'mcp', 'model'].includes(String(operation.path[1]))
+              (['tools', 'skills', 'mcp'].includes(String(operation.path[1])) ||
+                (operation.path[1] === 'model' && operation.kind === 'remove'))
             ) &&
             !(input.scope === 'user' && operation.path[0] === 'providers'),
         )
@@ -1896,7 +1866,17 @@ export function createConfigurationManagement(options: {
       )
         throw new AgentError('model_settings_user_scope_required');
       if (input.scope === 'workspace') withoutProjectModels(input.value);
-      else userConfiguration.normalize(input.value);
+      else {
+        const agent = input.value.agent;
+        if (
+          agent &&
+          typeof agent === 'object' &&
+          !Array.isArray(agent) &&
+          agent.model !== undefined
+        )
+          throw new AgentError('unsupported_configuration_field');
+        userConfiguration.normalize(input.value);
+      }
       const path = await pathFor(input);
       return mutate(
         input,

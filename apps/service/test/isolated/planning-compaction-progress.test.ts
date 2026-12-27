@@ -226,6 +226,7 @@ test('approved plan compaction restores exact progress for the next decision wit
       commandId: 'archive',
       request: {
         kind: 'run.start',
+        modelId: 'fixed',
         content: `Archived material unrelated to the plan.\n${'Owned closed inventory record.\n'.repeat(1000)}`,
       },
     });
@@ -236,6 +237,7 @@ test('approved plan compaction restores exact progress for the next decision wit
       commandId: 'work',
       request: {
         kind: 'run.start',
+        modelId: 'fixed',
         content:
           'Write the intake and reconciliation receipts once each after exact plan approval.',
         extensionInputs: [

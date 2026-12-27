@@ -106,6 +106,7 @@ export type TuiController = Pick<
   | 'lookupMcp'
   | 'openModels'
   | 'chooseModel'
+  | 'selectSessionModel'
   | 'lookupModel'
   | 'openPermissions'
   | 'refreshPermissions'

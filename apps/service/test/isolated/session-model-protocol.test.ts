@@ -171,6 +171,7 @@ async function fixture(existingRoot?: string, hostModelId?: string, imageTools =
     runtime,
     subjectId: 'owner',
     buildId: 'session-protocol-test',
+    configurationManagement: host.configurationManagement!(runtime),
     profile: {
       dataRoot: profile.dataRoot,
       name: profile.profile,
@@ -217,6 +218,7 @@ async function fixture(existingRoot?: string, hostModelId?: string, imageTools =
     store,
     requests,
     storeId,
+    client,
     createSession,
     async compress(
       commandId: string,
@@ -294,7 +296,43 @@ async function fixture(existingRoot?: string, hostModelId?: string, imageTools =
   };
 }
 
-test('the first actual Run fixes only the protocol: same-family model, connection, default and effort still change', async () => {
+test('an unselected new session never uses a global model and a later run only inherits its own session', async () => {
+  const f = await fixture();
+  try {
+    const settings = await f.client.getModelSettings('user', { storeId: f.storeId });
+    expect(settings.defaultModelId).toBeNull();
+    for (const followUp of [false, true]) {
+      const attempted = await f.run(`missing-${followUp}`, undefined, { followUp });
+      expect(attempted.command).toMatchObject({
+        status: 'rejected',
+        receipt: { reason: 'model_selection_required' },
+      });
+      expect(attempted.view.runs).toHaveLength(0);
+    }
+    expect(f.requests).toHaveLength(0);
+    expect(f.credentialReads).toBe(0);
+    await f.run('choose', 'response-b', { reasoningEffort: 'high' });
+    await f.createSession('other');
+    expect(
+      (await f.run('other-unselected', undefined, { sessionId: 'other' })).command.status,
+    ).toBe('rejected');
+    await f.run('other-choose', 'chat-a', { sessionId: 'other' });
+    for (const followUp of [false, true]) {
+      expect((await f.run(`resume-${followUp}`, undefined, { followUp })).command.status).toBe(
+        'applied',
+      );
+      expect(f.requests.at(-1)).toMatchObject({
+        path: '/b/v1/responses',
+        body: { model: 'response-second', reasoning: { effort: 'high' } },
+      });
+    }
+    expect(f.requests).toHaveLength(4);
+  } finally {
+    await f.close();
+  }
+});
+
+test('the first actual Run fixes only the protocol: a session can switch between compatible models and efforts', async () => {
   const f = await fixture();
   try {
     expect((await f.run('chat-first', 'chat-a')).view.runs.at(-1)?.status).toBe('completed');
@@ -358,9 +396,10 @@ test('preparation rejection creates no protocol lock and cold SQLite history pre
     f = await fixture(root);
     f.config.modelId = 'chat-a';
     f.save();
+    // The loopback server changed its port. Even the same model ID cannot silently change endpoints.
     expect((await f.run('cold-default')).command).toMatchObject({
       status: 'rejected',
-      receipt: { reason: 'session_model_protocol_locked' },
+      receipt: { reason: 'session_model_preference_changed' },
     });
     expect(
       (await f.run('cold-responses', 'response-b', { followUp: true })).view.runs.at(-1)?.status,
@@ -445,6 +484,15 @@ test('a failed Provider attempt still belongs to the first actual Run and keeps 
     });
     expect(blocked.view.runs).toHaveLength(1);
     expect(f.requests).toHaveLength(1);
+    expect(
+      await f.store.readLatestBusinessModelPreference({
+        expectedStoreId: f.storeId,
+        sessionId: 's',
+        subjectId: 'owner',
+      }),
+    ).toBeNull();
+    expect((await f.run('retry-within-session')).command.status).toBe('applied');
+    expect(f.requests.at(-1)?.body.model).toBe('chat-first');
   } finally {
     await f.close();
   }
@@ -492,16 +540,14 @@ for (const change of ['endpoint', 'provider', 'protocol', 'model', 'missing'] as
     }
   });
 
-test('manual compression preserves explicit host selection and first-protocol lock', async () => {
+test('manual compression honors the session over a process-wide model and retains the first protocol', async () => {
   const f = await fixture(undefined, 'chat-a');
   try {
     await f.run('selected-responses', 'response-b', { reasoningEffort: 'xhigh' });
     const before = f.requests.length;
-    expect(await f.compress('explicit-chat-compress')).toMatchObject({
-      status: 'rejected',
-      receipt: { reason: 'session_model_protocol_locked' },
-    });
-    expect(f.requests.length).toBe(before);
+    expect((await f.compress('host-ignored')).status).toBe('applied');
+    expect(f.requests).toHaveLength(before + 1);
+    expect(f.requests.at(-1)?.body.model).toBe('response-second');
   } finally {
     await f.close();
   }

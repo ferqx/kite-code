@@ -30,7 +30,7 @@ const { Dialog, DialogContent, DialogTitle, DialogDescription } = await import(
 );
 const {
   NativeModelSettings,
-  NativeDefaultModelSettings,
+  NativeModelSettingsFeedback,
   NativeModelSettingsRows,
   useNativeModelSettings,
 } = await import('../../../src/native-model-settings');
@@ -97,7 +97,7 @@ function ModelParts(props: NativeModelSettingsProps & { modelIds: readonly strin
   const state = useNativeModelSettings(props);
   return (
     <section aria-label="组合模型设置">
-      <NativeDefaultModelSettings state={state} />
+      <NativeModelSettingsFeedback state={state} />
       <NativeModelSettingsRows state={state} modelIds={props.modelIds} />
     </section>
   );
@@ -106,7 +106,7 @@ function ManagedModels(props: NativeModelSettingsProps & { modelIds: readonly st
   const state = useNativeModelSettings(props);
   return (
     <>
-      <NativeDefaultModelSettings state={state} />
+      <NativeModelSettingsFeedback state={state} />
       <NativeConnectionModels state={state} modelIds={props.modelIds} label="服务一" />
     </>
   );
@@ -132,7 +132,7 @@ function ManagedModelDialog(props: NativeModelSettingsProps & { modelIds: readon
         <DialogTitle>设置</DialogTitle>
         <DialogDescription>提供商模型管理</DialogDescription>
         <div className="fixture-provider-card">
-          <NativeDefaultModelSettings state={state} />
+          <NativeModelSettingsFeedback state={state} />
           <NativeConnectionModels
             state={state}
             modelIds={props.modelIds}

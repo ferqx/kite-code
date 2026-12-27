@@ -17,6 +17,7 @@ import {
 } from '../../../../tests/fixtures/test-filesystem';
 import { startService } from '../../src';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
+import { routeId } from '../../src/user-configuration';
 import { inheritedSearchRoute } from '../../src/web-search-route';
 import { encodeFrames, responseFrames, type WireCall } from '../fixtures/responses-wire';
 
@@ -270,6 +271,7 @@ async function verifyNativeBinding(selectedModel: string, effort?: 'high', compa
   async function run(id: string, search = false) {
     await client.startRun(active, {
       kind: 'run.start',
+      modelId: routeId('official', id === 'unknown-model' ? 'unqualified-model' : selectedModel),
       commandId: id,
       expectedStoreId,
       content: search ? 'Search the fixture.' : 'Answer with one sentence.',
@@ -376,6 +378,7 @@ async function verifyNativeBinding(selectedModel: string, effort?: 'high', compa
       rejectSearch = false;
       await client.startRun(active, {
         kind: 'run.start',
+        modelId: routeId('official', selectedModel),
         commandId: 'delegate',
         expectedStoreId,
         content: 'Delegate batch 1',
@@ -460,8 +463,17 @@ async function verifyNativeBinding(selectedModel: string, effort?: 'high', compa
       expectedStoreId,
       sessionId: active,
       commandId: 'test-connection',
+      modelId: routeId('official', selectedModel),
       expectedReadSet: settings.readSet!,
     };
+    await expect(
+      client.testWebSearch({
+        ...input,
+        commandId: 'missing-test-model',
+        modelId: routeId('official', 'missing'),
+      }),
+    ).rejects.toThrow();
+    expect(wire).toHaveLength(3);
     await client.testWebSearch(input);
     const qualified = await runtime.waitForCommand(input.commandId, { timeoutMs: 10000 });
     const execution = await client.getExecution(String(obj(qualified.receipt).executionId));

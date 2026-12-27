@@ -396,6 +396,7 @@ export async function select(
     managementRequests: same ? this.value.managementRequests : undefined,
     fileRecovery: same ? this.value.fileRecovery : undefined,
     models: same ? this.value.models : undefined,
+    sessionModelId: this.sessionModels.get(sessionId),
     modelOutcome: same ? this.value.modelOutcome : undefined,
     mcp: same ? this.value.mcp : undefined,
     mcpTools: same ? this.value.mcpTools : undefined,

@@ -49,7 +49,7 @@
 
 ## 通用开发 TUI 模型入口
 
-`/model`、`/effort` 均不接受参数。上下选择，Enter 保存所选默认模型或思考档位；模型面板 E 进入启禁确认，再按 Enter 提交，R 读取，K 查询原操作，Esc 放弃确认或关闭。两者统一使用用户配置，保存后影响使用该配置的项目，详情见[模型指南](../guides/models-and-settings.md#开发统一-tui-的模型设置)。
+`/model`、`/effort` 均不接受参数。上下选择，Enter 确认。`/model` 只切换当前会话的模型，`/effort` 保存该模型的用户思考档位。模型面板 E 进入启停确认，再按 Enter 提交，R 重新读取，K 查询原操作，Esc 放弃确认或关闭。详见[模型指南](../guides/models-and-settings.md#统一-tui-的模型设置)。
 
 目录初始定位实际 default model 或当前 effort，超过一屏时显示当前项所在窗口。`/rewind` 用原消息识别恢复点并显示真实文件影响，三范围需独立 Enter 确认；普通模式不显示整个内部申请对象，原未知申请仍按 L/R/C/A 核实。
 

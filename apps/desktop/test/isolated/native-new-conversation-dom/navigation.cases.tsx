@@ -2,7 +2,6 @@ import { expect, test } from 'bun:test';
 import type { Message, Run } from '@kite-ai/client';
 import { act } from 'react';
 import type { NativeBridge, NativeRequest, NativeState } from '../../../src/native-bridge';
-import type { NativeModelPreferenceBridge } from '../../../src/native-model-preference-bridge';
 import { captureQueuedPromptChange, promptValue } from '../../native-page-dom.fixture';
 import {
   chatRunConfiguration,
@@ -302,8 +301,7 @@ export function registerNavigationTests() {
 
   test('plugin trial opens a new conversation with the exact plugin reference and waits for Send', async () => {
     const f = fixture(true, true, 'accept_edits', { withoutSelection: true });
-    const bridge = f.dom.window.kiteNative! as NativeBridge & Partial<NativeModelPreferenceBridge>;
-    bridge.readRecommendedModel = async () => ({ modelId: 'model' });
+    const bridge = f.dom.window.kiteNative! as NativeBridge;
     const request = bridge.request;
     const registered = {
       pluginId: 'installed-notion',
@@ -355,6 +353,7 @@ export function registerNavigationTests() {
       expect(
         f.calls.some(({ method }) => method === 'submit' || method === 'conversation.send'),
       ).toBeFalse();
+      await f.chooseModel();
       await f.until(
         () =>
           f.host.querySelector<HTMLButtonElement>('[aria-label="发送首条消息"]')?.disabled ===

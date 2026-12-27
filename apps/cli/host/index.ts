@@ -468,8 +468,11 @@ export async function runSelectedCLI(input: {
           typeof receipt === 'object' &&
           !Array.isArray(receipt) &&
           typeof receipt.reason === 'string'
-        )
+        ) {
           write(`original rejection ${JSON.stringify({ commandId, reason: receipt.reason })}`);
+          if (!json && receipt.reason === 'model_selection_required')
+            write('Choose a model for this session with --model <ID>.');
+        }
       }
     }
     let savedAnswer = outcome.answerIntent ? structuredClone(outcome.answerIntent) : undefined;

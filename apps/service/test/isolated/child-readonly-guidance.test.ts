@@ -189,6 +189,7 @@ async function scenario(recoverSource: boolean, legacyParent = false) {
         expectedStoreId: storeId,
         commandId: `work-${role}`,
         kind: 'run.start',
+        modelId: routeId('local', 'original'),
         content: 'Delegate the file read and report its result.',
       });
       await runtime.waitForCommand(`work-${role}`, { timeoutMs: 5000 });

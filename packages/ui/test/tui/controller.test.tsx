@@ -981,7 +981,7 @@ test('restored background Job remains readable without preparing a historical st
   }
 });
 
-test('TUI guidance freezes the latest default model and effort when the user sends it', async () => {
+test('TUI guidance freezes the latest session model and effort when the user sends it', async () => {
   const f = fixture();
   f.port.readSession = async () => snapshot('a', true);
   f.port.models = {
@@ -1011,6 +1011,7 @@ test('TUI guidance freezes the latest default model and effort when the user sen
   const controller = new TuiController(f.port);
   try {
     await controller.select('a');
+    controller.selectSessionModel('a', 'next');
     controller.setDraft('continue with the current settings');
     await controller.send();
     expect(f.writes).toEqual([

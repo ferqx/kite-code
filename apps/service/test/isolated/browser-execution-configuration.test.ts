@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { Json, ToolResult } from '@kite-ai/agent/extensions';
 import { createBuiltinBrowserUseSkillSource } from '@kite-ai/agent/skills';
 import { initializeSystemSkills } from '../../src/system-skills';
+import { routeId } from '../../src/user-configuration';
 
 // Module/asset stand-ins live only in a child process. No Native, interpreter,
 // SDK request, local HTTP server or external network is launched by this test.
@@ -228,6 +229,7 @@ async function scenario(kind: string) {
       subjectId: 'owner',
       request: {
         kind: 'run.start',
+        modelId: routeId('local', 'fixture'),
         content: 'Inspect the form and explain its current state.',
         ...(retiredSkills ? { selectedSkills: ['kite.skill-creator'] } : {}),
       },
@@ -432,7 +434,11 @@ async function scenario(kind: string) {
         sessionId: 'session',
         commandId: 'fresh-work',
         subjectId: 'owner',
-        request: { kind: 'run.start', content: 'Inspect the current browser capabilities.' },
+        request: {
+          kind: 'run.start',
+          modelId: routeId('local', 'fixture'),
+          content: 'Inspect the current browser capabilities.',
+        },
       });
       const freshCommand = await runtime.waitForCommand('fresh-work', { timeoutMs: 5000 });
       const fresh = await store.getRun((freshCommand.receipt as { runId: string }).runId);

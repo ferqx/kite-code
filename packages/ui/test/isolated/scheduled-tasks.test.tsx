@@ -422,6 +422,13 @@ test('a service shutdown explains the unknown result without inventing a finish 
   expect(interrupted.error).toBe('service_shutdown');
 });
 
+async function selectTaskModel() {
+  const trigger = document.querySelector<HTMLElement>('[data-model-trigger]')!;
+  expect(trigger.textContent).toBe('选择模型');
+  await act(async () => trigger.click());
+  await act(async () => document.querySelector<HTMLElement>('[aria-label="选择模型 m"]')!.click());
+  await act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
+}
 test('a projectless host can create a task without any registered project', async () => {
   const saved: ScheduledTaskDraft[] = [];
   await render(
@@ -442,6 +449,9 @@ test('a projectless host can create a task without any registered project', asyn
   expect(project?.querySelectorAll('.pill-select-leading svg[aria-hidden="true"]')).toHaveLength(1);
   await changeField('input[name="name"]', 'No project');
   await changeField('textarea[name="prompt"]', 'Review');
+  await submit();
+  expect(saved).toHaveLength(0);
+  await selectTaskModel();
   await submit();
   expect(saved).toHaveLength(1);
   expect(saved[0]!.workspaceId).toBeNull();
@@ -763,6 +773,7 @@ test('one create editor keeps its intent key after a failed edited retry and a n
       }
     });
   }
+  await selectTaskModel();
   await fill();
   await submit();
   await fill();
@@ -772,6 +783,7 @@ test('one create editor keeps its intent key after a failed edited retry and a n
   await act(async () =>
     root!.render(<ScheduledTaskEditor key="next" props={props} onClose={() => {}} />),
   );
+  await selectTaskModel();
   await fill();
   await submit();
   expect(keys[2]).not.toBe(keys[0]);

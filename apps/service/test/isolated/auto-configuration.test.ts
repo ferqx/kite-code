@@ -485,7 +485,13 @@ async function fixture(
         workId = commandId;
         step = 0;
       }
-      return client.startRun(sessionId, { expectedStoreId, commandId, kind: 'run.start', content });
+      return client.startRun(sessionId, {
+        expectedStoreId,
+        commandId,
+        kind: 'run.start',
+        modelId: routeId(configuration.modelId, 'remote-' + configuration.modelId),
+        content,
+      });
     },
     async done(commandId = workId) {
       try {

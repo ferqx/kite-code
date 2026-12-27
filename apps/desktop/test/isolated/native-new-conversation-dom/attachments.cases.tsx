@@ -3,7 +3,6 @@ import type { Run } from '@kite-ai/client';
 import { act } from 'react';
 import type { NativePendingAttachments } from '../../../src/input-images-bridge';
 import type { NativeBridge, NativeCallerMetadata, NativeRequest } from '../../../src/native-bridge';
-import type { NativeModelPreferenceBridge } from '../../../src/native-model-preference-bridge';
 import { promptValue } from '../../native-page-dom.fixture';
 import { chatRunConfiguration, fixture, joinPromptReferences, NativeDesktop } from './fixture';
 
@@ -216,8 +215,7 @@ export function registerAttachmentsTests() {
   for (const preparing of [false, true])
     test(`stale prompt references in a cold ${preparing ? 'first message' : 'Session'} preserve text and attachments`, async () => {
       const f = fixture(true, true, 'accept_edits', { withoutSelection: preparing });
-      const bridge = f.dom.window.kiteNative! as NativeBridge &
-        Partial<NativeModelPreferenceBridge>;
+      const bridge = f.dom.window.kiteNative! as NativeBridge;
       const request = bridge.request;
       const sessionId = preparing ? 'new-conversation' : 'a';
       const editor = preparing ? '新对话草稿' : '当前会话私有草稿';
@@ -248,7 +246,6 @@ export function registerAttachmentsTests() {
       };
       let catalogue: 'ready' | 'stale' | 'unavailable' = 'ready';
       f.drafts.set(sessionId, draft);
-      bridge.readRecommendedModel = async () => ({ modelId: 'model' });
       bridge.request = async (input) => {
         const value = await request(input);
         if (input.method === 'input.references.resolve') {
@@ -276,6 +273,7 @@ export function registerAttachmentsTests() {
       try {
         await act(async () => f.root.render(<NativeDesktop />));
         await f.until(() => mentions().includes('@review') && mentions().includes('@archive'));
+        if (preparing) await f.chooseModel();
         await f.until(
           () =>
             f.host.querySelector<HTMLButtonElement>(`[aria-label="${sendLabel}"]`)?.disabled ===

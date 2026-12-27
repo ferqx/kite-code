@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { sessionTitleInstructions } from '../../../../packages/agent/src/business/session-title/title';
 import { directoryLink, privateDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { routeId } from '../../../service/src/user-configuration';
 import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
 import type { CLIServiceArtifact } from '../../host';
 
@@ -171,6 +172,29 @@ async function fixture(body: string) {
     },
   };
 }
+test('new argv task without a model rejects the old configured default before provider work', async () => {
+  const f = await fixture('unexpected model call');
+  try {
+    const result = await f.run([
+      'run',
+      '--thread',
+      'unselected',
+      '--task',
+      'first',
+      '--full',
+      '--trust-workspace',
+    ]);
+    expect(result.code).toBe(1);
+    expect(result.stdout).toContain('model_selection_required');
+    expect(result.stdout).toContain('--model <ID>');
+    expect(f.counts().runs).toBe(0);
+    expect(f.calls()).toBe(0);
+    expect(f.titleCalls()).toBe(0);
+  } finally {
+    f.close();
+  }
+}, 30000);
+
 test('actual argv CLI runs and resumes its exact persisted Session through built paired Service and prints the complete 17MiB verified answer', async () => {
   const body = `${'a'.repeat(17 * 1024 * 1024)}\u0000original α tail`;
   const f = await fixture(body);
@@ -181,6 +205,8 @@ test('actual argv CLI runs and resumes its exact persisted Session through built
       'first',
       '--thread',
       'original',
+      '--model',
+      routeId('configured', 'fixture'),
       '--full',
       '--trust-workspace',
     ]);

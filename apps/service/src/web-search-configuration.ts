@@ -302,10 +302,6 @@ function directChoices(user: JsonObject, connections: ReturnType<typeof userConn
     Array.isArray(user._providerConnections) ? user._providerConnections : [],
   );
   const choices = new Map<string, ResolvedProvider>();
-  const defaultAliases = new Set<string>();
-  const declaredDefaults = new Set(
-    Array.isArray(user._declaredDefaultModelIds) ? user._declaredDefaultModelIds : [user.modelId],
-  );
   for (const [alias, group] of connections.aliases) {
     const service = modelSearchService(group[0]!.provider, group[0]!.baseURL);
     if (
@@ -340,7 +336,6 @@ function directChoices(user: JsonObject, connections: ReturnType<typeof userConn
       if (error instanceof ConfigurationError) continue;
       throw error;
     }
-    if (enabled.some((model) => declaredDefaults.has(model.id))) defaultAliases.add(alias);
     choices.set(alias, {
       id: alias,
       name: connectionLabel(group[0]!, alias),
@@ -348,7 +343,7 @@ function directChoices(user: JsonObject, connections: ReturnType<typeof userConn
       connection: { kind: 'provider', providerAlias: alias },
     });
   }
-  return { choices, defaultAliases };
+  return choices;
 }
 
 /** Derive paid search only from an enabled official user-owned model account. Discovery never opens the vault. */
@@ -358,14 +353,12 @@ export function automaticWebSearchConfiguration(
   currentProviderAlias?: string,
 ) {
   const settings = webSearchPreference(user);
-  const { choices, defaultAliases } = directChoices(user, userConnections(user));
+  const choices = directChoices(user, userConnections(user));
   const all = [...choices.values()];
   // Only the historic DeepSeek fallback can apply to a different Chat Completions provider.
   const deepSeek = all.filter((entry) => entry.adapter === 'deepseek-search');
-  const defaults = deepSeek.filter((entry) => defaultAliases.has(entry.id));
   const selected =
     deepSeek.find((entry) => entry.id === preferredProviderAlias) ??
-    (defaults.length === 1 ? defaults[0] : undefined) ??
     (deepSeek.length === 1 ? deepSeek[0] : undefined);
   const derivedDeepSeek: DerivedDeepSeek = selected
     ? { status: 'configured', label: selected.name }
@@ -375,9 +368,6 @@ export function automaticWebSearchConfiguration(
     // An implicit first model is not permission to choose between accounts for the same service.
     const confirmed =
       current.id === preferredProviderAlias ||
-      (defaultAliases.has(current.id) &&
-        all.filter((other) => other.adapter === current.adapter && defaultAliases.has(other.id))
-          .length === 1) ||
       !all.some((other) => other.adapter === current.adapter && other.id !== current.id);
     return {
       webSearch: { mode: 'provider', providerId: current.id } as const,
@@ -412,7 +402,7 @@ export function registeredSearchBindings(user: JsonObject) {
   }
   const labels = new Set<string>();
   const reserved = new Set(['自动', '已关闭', '绑定不可用']);
-  for (const provider of directChoices(user, connections).choices.values()) {
+  for (const provider of directChoices(user, connections).values()) {
     const { baseURL, credentialRef } = aliasBinding(provider.id, provider.adapter, connections);
     const digest = createHash('sha256')
       .update(JSON.stringify([provider.adapter, provider.id, baseURL, credentialRef]))

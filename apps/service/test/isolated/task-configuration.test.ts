@@ -336,7 +336,7 @@ async function fixture(
       runtime.submitCommand({
         ...base,
         commandId: id,
-        request: { kind: 'run.start', content },
+        request: { kind: 'run.start', modelId: routeId('test', 'parent'), content },
       }),
     done: (id = 'work') => runtime.waitForCommand(id, { timeoutMs: 7000 }),
     async childReport(rootWorkCommandId = 'work') {
@@ -709,7 +709,11 @@ test('sessions have independent child slots and active Runs retain their origina
     await f.runtime.submitCommand({
       ...other,
       commandId: 'cross-root',
-      request: { kind: 'run.start', content: 'Try another root session' },
+      request: {
+        kind: 'run.start',
+        modelId: routeId('test', 'parent'),
+        content: 'Try another root session',
+      },
     });
     expect((await f.done('cross-root')).status).toBe('applied');
     expect(otherRequests).toHaveLength(2);

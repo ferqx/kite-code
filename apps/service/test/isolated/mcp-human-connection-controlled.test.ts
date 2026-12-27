@@ -14,6 +14,7 @@ import { createFixedModel } from '@kite-ai/ai';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import * as marker from '../../src/configuration/shared';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 async function until<T>(read: () => Promise<T | undefined>) {
@@ -269,7 +270,11 @@ test('controlled workspace stdio port: exact once reaches logical open, deny or 
         await runtime.submitCommand({
           ...scope,
           commandId: 'work',
-          request: { kind: 'run.start', content: 'Connect to owned MCP' },
+          request: {
+            kind: 'run.start',
+            modelId: routeId('fixture', 'local'),
+            content: 'Connect to owned MCP',
+          },
         });
         const card = await until(async () => {
           const current = await pending();
@@ -364,7 +369,11 @@ test('controlled workspace stdio port: exact once reaches logical open, deny or 
           await runtime.submitCommand({
             ...nextScope,
             commandId: 'different-run',
-            request: { kind: 'run.start', content: 'Connect to the same owned MCP' },
+            request: {
+              kind: 'run.start',
+              modelId: routeId('fixture', 'local'),
+              content: 'Connect to the same owned MCP',
+            },
           });
           const separate = await until(() => pending(nextScope.sessionId));
           expect(separate.definitionId).toBe('mcp.connect');

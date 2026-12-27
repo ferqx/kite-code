@@ -148,7 +148,32 @@ export function createTuiSessionReader(input: {
           models.scope !== 'user'
         )
           throw Error('model_settings_identity_mismatch');
-        const model = models.models.find((candidate) => candidate.id === models.defaultModelId);
+        // A cancelled or failed turn only records a choice after a model request was dispatched.
+        // The Service independently verifies the session, principal and route before reuse.
+        const attempted = new Set(
+          base.view.executions
+            .filter(
+              (execution) =>
+                execution.kind === 'model' &&
+                (execution.authorization?.dispatched || execution.status === 'succeeded'),
+            )
+            .map((execution) => execution.runId),
+        );
+        const last = [...base.view.runs]
+          .reverse()
+          .find(
+            (run) =>
+              run.sessionId === sessionId &&
+              (run.isActive ||
+                run.status === 'completed' ||
+                ((run.status === 'cancelled' || run.status === 'failed') && attempted.has(run.id))),
+          );
+        const manifest = last?.configuration;
+        const id =
+          manifest && typeof manifest === 'object' && !Array.isArray(manifest)
+            ? manifest.modelId
+            : undefined;
+        const model = models.models.find((candidate) => candidate.id === id);
         return {
           domain,
           environment: {

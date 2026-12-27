@@ -20,6 +20,7 @@ import {
   temporaryDirectory,
 } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
+import { routeId } from '../../src/user-configuration';
 import { minimalWindowsEnvironment } from '../../src/windows-shell-environment';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
@@ -337,7 +338,11 @@ server.stop(true);
           await runtime.submitCommand({
             ...identity,
             commandId: id,
-            request: { kind: 'run.start', content: 'Run the owned fixture.' },
+            request: {
+              kind: 'run.start',
+              modelId: routeId('local', 'unused'),
+              content: 'Run the owned fixture.',
+            },
           });
           const started = Date.now();
           const deadline = started + (preview ? 60000 : 25000);

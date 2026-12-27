@@ -55,6 +55,7 @@ const validatorFile = path.join(directory, '../../../packages/client/src/generat
 await build({
   root: path.dirname(directory),
   configFile: false,
+  worker: { format: 'es' },
   envFile: false,
   resolve: { alias: [desktopMarkdownDecoderAlias()] },
   plugins: [

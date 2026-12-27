@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { routeId } from '../../src/user-configuration';
 import {
   correction,
   marker,
@@ -163,7 +164,11 @@ for (const cut of [
         await runtime.submitCommand({
           ...scope,
           commandId: 'continue',
-          request: { kind: 'run.start', content: 'Continue from the five previous reads.' },
+          request: {
+            kind: 'run.start',
+            modelId: routeId('local', 'fixed'),
+            content: 'Continue from the five previous reads.',
+          },
         });
         await runtime.waitForCommand('continue', { timeoutMs: 15000 });
       }

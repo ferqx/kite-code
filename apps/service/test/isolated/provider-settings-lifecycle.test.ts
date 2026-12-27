@@ -64,7 +64,7 @@ test('an existing connection save applies draft preferences only to newly added 
       enabled: prior.enabled,
       contextWindowTokens: prior.contextWindowTokens,
     });
-    expect(after.defaultModelId).toBe(after.models.find((m) => m.model === 'added')!.id);
+    expect(after.defaultModelId).toBeNull();
     expect(f.puts).toBe(0);
   } finally {
     await f.close();

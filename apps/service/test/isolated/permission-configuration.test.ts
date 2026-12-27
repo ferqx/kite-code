@@ -386,6 +386,7 @@ async function fixture(
         expectedStoreId,
         commandId,
         kind: 'run.start',
+        modelId: routeId('local', 'local'),
         content,
       });
     },

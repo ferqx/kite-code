@@ -331,6 +331,7 @@ export interface TuiState {
   status?: TuiStatusSnapshot;
   skills?: TuiSkillsSnapshot;
   models?: ModelSettingsView;
+  sessionModelId?: string;
   modelOutcome?: TuiModelOutcome;
   mcpDetailServerId?: string;
   mcpSourceEntry?: 'directory';

@@ -706,18 +706,14 @@ export async function invokeSettings(
         value: request.value,
       });
       break;
-    case 'settings.models.enabled':
     case 'settings.models.default':
-      result = await this.configuration.submit(
-        request.observationId,
-        request.method === 'settings.models.default'
-          ? { kind: 'default', modelId: request.modelId }
-          : {
-              kind: 'enabled',
-              modelId: request.modelId,
-              enabled: request.enabled,
-            },
-      );
+      throw new ClientError('model_settings_default_removed');
+    case 'settings.models.enabled':
+      result = await this.configuration.submit(request.observationId, {
+        kind: 'enabled',
+        modelId: request.modelId,
+        enabled: request.enabled,
+      });
       break;
     case 'settings.models.lookup':
       result = await this.configuration.lookup(request.commandId);

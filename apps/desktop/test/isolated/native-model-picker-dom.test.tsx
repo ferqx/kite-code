@@ -849,7 +849,7 @@ test('model read failures report one error episode and preserve readiness across
   }
 });
 
-test('recommendation save failures use the host while preserving the choice and retire pending feedback on profile change', async () => {
+test('selecting a model or effort never writes a recommendation for another conversation', async () => {
   const f = fixture();
   const errors: string[] = [];
   const pending: ((reason: Error) => void)[] = [];
@@ -885,9 +885,8 @@ test('recommendation save failures use the host while preserving the choice and 
     await act(async () => f.root.render(<Host generation={1} />));
     await f.click('模型：选择模型');
     await f.click('选择模型 a');
-    expect(pending).toHaveLength(1);
-    await act(async () => pending[0]!(Error('private save failure')));
-    expect(errors).toEqual(['未能记住推荐设置，本次选择仍可使用。']);
+    expect(pending).toHaveLength(0);
+    expect(errors).toEqual([]);
     expect(f.element.querySelector('[data-model-trigger]')?.textContent).toContain('remote-a');
     expect(f.element.querySelector('[role="alert"]')).toBeNull();
     const slider = f.element.querySelector<HTMLElement>('[role="slider"]')!;
@@ -896,10 +895,8 @@ test('recommendation save failures use the host while preserving the choice and 
         new f.dom.window.KeyboardEvent('keydown', { key: 'End', bubbles: true }),
       ),
     );
-    expect(pending).toHaveLength(2);
-    await act(async () => f.root.render(<Host generation={2} />));
-    await act(async () => pending[1]!(Error('late original profile save')));
-    expect(errors).toHaveLength(1);
+    expect(pending).toHaveLength(0);
+    expect(errors).toHaveLength(0);
     expect(f.element.querySelector('[role="alert"]')).toBeNull();
   } finally {
     await f.close();

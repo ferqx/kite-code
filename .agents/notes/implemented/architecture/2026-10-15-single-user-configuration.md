@@ -2,6 +2,8 @@
 
 Status: implemented
 
+按[会话独立选模](2026-12-27-session-model-selection.md)，保留统一的用户配置源、凭据与文件写入约束，旧默认值不再参与选模。
+
 ## Problem
 
 新桌面设置缺少原模型列表，默认 Service 还从所选 Profile 的 config.jsonc 装配模型，导致已有用户文件中的提供商、启禁和默认选择不可见。项目模型覆盖又使同一设置随当前会话改变。用户明确要求模型统一使用 `~/.kite-code/kite-code.jsonc`，并移除 `unified-agent/default/config.jsonc` 的运行配置逻辑。

@@ -1044,7 +1044,7 @@ export interface Store {
     },
   ): Promise<RunRecord>;
   readLatestBusinessModelPreference(
-    input: WriteContext & { sessionId: string; subjectId: string },
+    input: WriteContext & { sessionId: string; subjectId: string; includeUnsuccessful?: true },
   ): Promise<{ modelId: string; runId: string; executionId: string } | null>;
   readFirstSessionRun(input: WriteContext & { sessionId: string }): Promise<{
     storeId: string;

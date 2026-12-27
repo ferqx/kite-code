@@ -1,19 +1,6 @@
-import {
-  Button,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-  Input,
-  ScrollArea,
-  Switch,
-  useErrorFeedback,
-} from '@kite-ai/ui/desktop';
+import { Button, Switch, useErrorFeedback } from '@kite-ai/ui/desktop';
 import { useTranslation } from '@kite-ai/ui/desktop/messages';
-import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useId, useMemo, useRef, useSyncExternalStore } from 'react';
 import type {
   NativeModelSettingsFacts,
   NativeModelSettingsSubmission,
@@ -144,8 +131,6 @@ export function useNativeModelSettings({
     !foreignPending &&
     !hardBlocked &&
     (healthy || (!pending && !reading && !writing && !blocked));
-  const selectableModels = facts?.models.filter((model) => model.enabled && model.configured) ?? [];
-  const selectedModel = selectableModels.find((model) => model.id === facts?.defaultModelId);
   function modelName(model: NativeModelSettingsFacts['models'][number]) {
     const name = model.alias ?? model.model ?? model.id;
     return names.get(JSON.stringify([model.provider ?? settingsCopy('other'), name]))! > 1
@@ -172,194 +157,10 @@ export function useNativeModelSettings({
     refresh,
     write,
     groups,
-    selectableModels,
-    selectedModel,
     modelName,
     windowError,
     unresolvedSubmissions,
   };
-}
-
-export function NativeDefaultModelSettings({ state }: { state: NativeModelSettingsState }) {
-  const settingsCopy = useTranslation('settings');
-
-  const [query, setQuery] = useState('');
-  const [menuOpen, setMenuOpen] = useState(false);
-  const viewportRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!menuOpen) return;
-    // Radix mounts its focus scope after opening; hand the settled scope to the search field.
-    const timer = setTimeout(() => searchRef.current?.focus(), 0);
-    return () => clearTimeout(timer);
-  }, [menuOpen]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Only a new query resets browsing, never facts refresh or tool outcomes.
-  useEffect(() => {
-    if (viewportRef.current) viewportRef.current.scrollTop = 0;
-  }, [query]);
-  const searchRef = useRef<HTMLInputElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const {
-    generation,
-    facts,
-    reading,
-    canWrite,
-    groups,
-    selectableModels,
-    selectedModel,
-    modelName,
-    write,
-  } = state;
-  return (
-    <>
-      <div className="settings-card settings-model-current">
-        <div className="settings-row">
-          <span>
-            <strong>{settingsCopy('defaultModel')}</strong>
-            <small>{settingsCopy('appliesToFutureTasksRunningTasks')}</small>
-          </span>
-          <DropdownMenu
-            open={menuOpen}
-            onOpenChange={(open) => {
-              setQuery('');
-              setMenuOpen(open);
-            }}
-          >
-            <DropdownMenuTrigger asChild>
-              <Button
-                className="settings-model-trigger"
-                aria-label={settingsCopy('defaultModel')}
-                disabled={!canWrite || !selectableModels.length}
-              >
-                <span>
-                  {selectedModel
-                    ? `${selectedModel.provider ?? settingsCopy('other')} · ${modelName(selectedModel)}`
-                    : reading
-                      ? settingsCopy('defaultModel')
-                      : facts?.defaultModelId
-                        ? settingsCopy('modelSettings0Unavailable', {
-                            0: String(facts.defaultModelId),
-                          })
-                        : selectableModels.length
-                          ? settingsCopy('selectModel')
-                          : settingsCopy('noModelsAvailable')}
-                </span>
-                <svg aria-hidden="true" data-icon="inline-end" viewBox="0 0 24 24" fill="none">
-                  <path d="m6 9 6 6 6-6" stroke="currentColor" strokeWidth="1.5" />
-                </svg>
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              className="model-menu settings-model-menu"
-              portalled={false}
-              align="end"
-              sideOffset={6}
-              aria-label={settingsCopy('selectDefaultModel')}
-              ref={menuRef}
-              onKeyDown={(event) => {
-                if (event.key !== 'ArrowUp' || event.target === searchRef.current) return;
-                const first = menuRef.current?.querySelector(
-                  '[role="menuitemradio"]:not([data-disabled])',
-                );
-                if (event.target === first) {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  searchRef.current?.focus();
-                }
-              }}
-            >
-              <div className="settings-model-search-toolbar">
-                <Input
-                  ref={searchRef}
-                  type="search"
-                  className="settings-model-search"
-                  aria-label={settingsCopy('searchDefaultModels')}
-                  placeholder={settingsCopy('searchModelsProvidersOrIDs')}
-                  value={query}
-                  onChange={(event) => setQuery(event.currentTarget.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Escape') return;
-                    event.stopPropagation();
-                    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-                      event.preventDefault();
-                      const items = menuRef.current?.querySelectorAll<HTMLElement>(
-                        '[role="menuitemradio"]:not([data-disabled])',
-                      );
-                      const item =
-                        event.key === 'ArrowDown' ? items?.[0] : items?.[items.length - 1];
-                      item?.focus();
-                    }
-                  }}
-                />
-              </div>
-              <ScrollArea
-                className="settings-model-menu-scroll"
-                fade="y"
-                viewportClassName="settings-model-menu-viewport"
-                viewportRef={viewportRef}
-                viewportProps={{ tabIndex: -1 }}
-              >
-                <DropdownMenuRadioGroup value={selectedModel?.id ?? ''}>
-                  {[...groups].map(([provider, models]) => {
-                    const needle = query.trim().toLocaleLowerCase();
-                    const selectable = models.filter(
-                      (model) =>
-                        model.enabled &&
-                        model.configured &&
-                        (!needle ||
-                          [
-                            model.id,
-                            model.alias ?? '',
-                            model.model ?? '',
-                            model.provider ?? '',
-                          ].some((value) => value.toLocaleLowerCase().includes(needle))),
-                    );
-                    return selectable.length ? (
-                      <DropdownMenuGroup key={provider}>
-                        <DropdownMenuLabel>{provider}</DropdownMenuLabel>
-                        {selectable.map((model) => (
-                          <DropdownMenuRadioItem
-                            key={model.id}
-                            value={model.id}
-                            indicatorPosition="end"
-                            aria-label={settingsCopy('set0AsDefault', { 0: String(model.id) })}
-                            disabled={!canWrite || model.id === selectedModel?.id}
-                            onSelect={() => {
-                              if (canWrite && model.id !== selectedModel?.id)
-                                void write(
-                                  {
-                                    method: 'settings.models.default',
-                                    generation,
-                                    observationId: facts!.observationId,
-                                    modelId: model.id,
-                                  },
-                                  facts,
-                                );
-                            }}
-                          >
-                            {modelName(model)}
-                          </DropdownMenuRadioItem>
-                        ))}
-                      </DropdownMenuGroup>
-                    ) : null;
-                  })}
-                </DropdownMenuRadioGroup>
-                {!selectableModels.some((model) =>
-                  [model.id, model.alias ?? '', model.model ?? '', model.provider ?? ''].some(
-                    (value) => value.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
-                  ),
-                ) && (
-                  <p className="settings-model-search-empty">
-                    {settingsCopy('noMatchingModelsAvailable')}
-                  </p>
-                )}
-              </ScrollArea>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      </div>
-      <NativeModelSettingsFeedback state={state} />
-    </>
-  );
 }
 
 export function NativeModelSettingsFeedback({ state }: { state: NativeModelSettingsState }) {
@@ -553,9 +354,6 @@ export function NativeModelSettings(props: NativeModelSettingsProps) {
       <div className="settings-models-title">
         <div>
           <h2>{settingsCopy('model')}</h2>
-          <p className="settings-models-description">
-            {settingsCopy('selectADefaultModelAndManage')}
-          </p>
         </div>
         <Button
           type="button"
@@ -565,7 +363,7 @@ export function NativeModelSettings(props: NativeModelSettingsProps) {
           {settingsCopy('refreshSettings')}
         </Button>
       </div>
-      <NativeDefaultModelSettings state={state} />
+      <NativeModelSettingsFeedback state={state} />
       <div className="settings-model-section-heading">
         <h3>{settingsCopy('modelList')}</h3>
         <span>{settingsCopy('enableToShowInTheTask')}</span>

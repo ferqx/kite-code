@@ -187,7 +187,7 @@ test('default assembly explicitly binds trusted after_turn to its original immut
     await f.runtime.submitCommand({
       ...f.identity,
       commandId: 'work',
-      request: { kind: 'run.start', content: 'work' },
+      request: { kind: 'run.start', modelId: routeId('local', 'parent'), content: 'work' },
     });
     expect((await f.runtime.waitForCommand('work', { timeoutMs: 7000 })).status).toBe('applied');
     await until(async () => f.requests.find((request) => request.model === 'child'));
@@ -250,7 +250,7 @@ test('a trusted deny or JSONC-only completion intent allows ordinary child work 
       await f.runtime.submitCommand({
         ...f.identity,
         commandId: 'work',
-        request: { kind: 'run.start', content: 'work' },
+        request: { kind: 'run.start', modelId: routeId('local', 'parent'), content: 'work' },
       });
       expect((await f.runtime.waitForCommand('work', { timeoutMs: 7000 })).status).toBe('applied');
       await until(async () => f.requests.find((request) => request.model === 'child'));

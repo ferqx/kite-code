@@ -543,7 +543,7 @@ export const tuiChinese: Readonly<Record<string, string>> = {
   '(receipt is not dispatch success)': '（回执不代表派发成功）',
   '· Workspace': '· 工作区',
   'Reading actual configured models': '读取实际配置模型',
-  'Desired default:': '期望默认模型：',
+  'Session model': '当前会话模型',
   'Current effective effort:': '当前有效推理深度：',
   'Read only:': '只读：',
   'Adapter wire vocabulary only; actual provider may reject unsupported effort.':
@@ -654,8 +654,8 @@ export const tuiChinese: Readonly<Record<string, string>> = {
   configured: '已配置',
   incomplete: '配置不完整',
   '↑↓ choose effort · Enter review effort': '↑↓ 选择深度 · Enter 核对深度',
-  '↑↓ select exact ID · Enter review default · E review enabled':
-    '↑↓ 选择准确 ID · Enter 核对默认值 · E 核对启用状态',
+  '↑↓ select exact ID · Enter use in this session · E review enabled':
+    '↑↓ 选择准确 ID · Enter 在当前会话使用 · E 核对启用状态',
   yes: '是',
   no: '否',
   'Confirmed host facts': '已确认宿主事实',

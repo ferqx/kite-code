@@ -13,6 +13,7 @@ import { ModelAttemptError } from '@kite-ai/ai';
 import { createClient } from '@kite-ai/client';
 import { startService } from '@kite-ai/service';
 import { createDefaultProcessConfiguration } from '@kite-ai/service/configuration';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 for (const { window, thresholdTokens, optimize, cached, reuse } of [
@@ -219,6 +220,7 @@ for (const { window, thresholdTokens, optimize, cached, reuse } of [
         subjectId: 'owner',
         request: {
           kind: 'run.start',
+          modelId: routeId('local', 'fixed'),
           content:
             'Complete all five evidence reads in this original task' +
             (reuse ? ' using details.txt' : ''),
@@ -339,7 +341,11 @@ for (const { window, thresholdTokens, optimize, cached, reuse } of [
           sessionId: 's',
           commandId: 'continue',
           subjectId: 'owner',
-          request: { kind: 'run.start', content: 'Continue using the previous evidence' },
+          request: {
+            kind: 'run.start',
+            modelId: routeId('local', 'fixed'),
+            content: 'Continue using the previous evidence',
+          },
         });
         await runtime.waitForCommand('continue', { timeoutMs: 10000 });
         expect(decisions).toBe(7);
@@ -447,6 +453,7 @@ test('public HTTP and generated Client retain the fifth reconnection with no har
       expectedStoreId,
       commandId: 'work',
       kind: 'run.start',
+      modelId: routeId('local', 'fixed'),
       content: 'New task: Continue through temporary failure',
     });
     await runtime.waitForCommand('work', { timeoutMs: 35_000 });

@@ -15,6 +15,7 @@ import {
   temporaryDirectory,
 } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 for (const mode of ['ordinary', 'formal', 'restricted'] as const)
@@ -102,6 +103,7 @@ for (const mode of ['ordinary', 'formal', 'restricted'] as const)
         commandId: 'run',
         request: {
           kind: 'run.start',
+          modelId: routeId('local', 'fixed'),
           content: 'Review scope',
           ...(mode === 'formal'
             ? {

@@ -186,6 +186,7 @@ export class NativeConversation {
   }
 
   private async validateModel(intent: Send['intent'], scope: Scope, checkCredential = false) {
+    if (!intent.modelId) throw new ClientError('model_selection_unavailable');
     const models = await this.client.getModelSettings('user', {
       storeId: scope.storeId,
       ...(checkCredential
@@ -199,9 +200,7 @@ export class NativeConversation {
       models.workspaceId !== undefined
     )
       throw new ClientError('configuration_scope_mismatch');
-    const model = models.models.find(
-      (model) => model.id === (intent.modelId ?? models.defaultModelId),
-    );
+    const model = models.models.find((model) => model.id === intent.modelId);
     if (!model?.enabled || !model.configured) throw new ClientError('model_selection_unavailable');
     if (
       intent.reasoningEffort !== undefined &&

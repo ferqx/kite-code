@@ -16,6 +16,7 @@ import {
 import { startService } from '../../src';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { createPermissionManagement } from '../../src/permission-management';
+import { routeId } from '../../src/user-configuration';
 import { createSearchBindings } from '../../src/web-search-bindings';
 import { registeredSearchBindings } from '../../src/web-search-configuration';
 import {
@@ -307,6 +308,7 @@ async function runSearchWithWorkspace(
       expectedStoreId,
       commandId: 'work',
       kind: 'run.start',
+      modelId: routeId('local', 'local'),
       content: 'Search the local integration fixture',
     });
     if (pending) {
@@ -678,18 +680,18 @@ for (const order of [
           await binding.dispose?.();
         }
       }
-      expect(await resolve('implicit')).toEqual({
-        modelId: ids.get('primary')!,
-        route: { kind: 'none', reason: 'unconfigured' },
-        selected: false,
-        registered: false,
-      });
+      expect(await resolve('implicit').catch((e: Error) => e.message)).toBe(
+        'model_selection_required',
+      );
       writeFileSync(
         file,
         JSON.stringify({ ...config, agent: { model: 'primary:deepseek-flash' } }),
       );
-      const defaultRun = await resolve('declared-default');
-      expect(defaultRun).toMatchObject({
+      expect(await resolve('declared-default').catch((e: Error) => e.message)).toBe(
+        'model_selection_required',
+      );
+      const primaryRun = await resolve('explicit-primary', ids.get('primary')!);
+      expect(primaryRun).toMatchObject({
         modelId: ids.get('primary'),
         route: { kind: 'provider', adapter: 'deepseek-search', providerId: 'primary' },
         selected: true,
@@ -702,7 +704,7 @@ for (const order of [
         selected: true,
         registered: true,
       });
-      expect(override.route).not.toEqual(defaultRun.route);
+      expect(override.route).not.toEqual(primaryRun.route);
       const manager = host.configurationManagement!(runtime);
       const settings = await manager.readWebSearch!({ expectedStoreId });
       const primary = settings.bindingChoices!.find((option) => option.name === 'primary')!;
@@ -716,7 +718,7 @@ for (const order of [
       });
       expect(await resolve('secondary-with-primary-search', ids.get('secondary')!)).toEqual({
         ...override,
-        route: defaultRun.route,
+        route: primaryRun.route,
       });
       expect(await store.listExecutions('session')).toEqual([]);
       expect(sent).toBe(0);

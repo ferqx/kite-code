@@ -24,6 +24,7 @@ import {
   createSummaryCompressor,
 } from '@kite-ai/service/configuration';
 import { startService } from '../../src';
+import { routeId } from '../../src/user-configuration';
 
 for (const { guardedReset, rejectedSummary, knownWindow, missingWorkspace, unsafeReset } of [
   { guardedReset: false, rejectedSummary: false },
@@ -216,6 +217,7 @@ for (const { guardedReset, rejectedSummary, knownWindow, missingWorkspace, unsaf
         expectedStoreId,
         commandId: 'work',
         kind: 'run.start',
+        modelId: routeId('local', 'fixed'),
         content: 'Original actual user',
       });
       await runtime.waitForCommand('work', { timeoutMs: 5000 });
@@ -223,6 +225,7 @@ for (const { guardedReset, rejectedSummary, knownWindow, missingWorkspace, unsaf
         expectedStoreId,
         commandId: 'additional-history',
         kind: 'run.start',
+        modelId: routeId('local', 'fixed'),
         content: '新任务：Additional settled user turn',
       });
       const settled = await runtime.waitForCommand('additional-history', { timeoutMs: 5000 });
@@ -318,6 +321,7 @@ for (const { guardedReset, rejectedSummary, knownWindow, missingWorkspace, unsaf
           expectedStoreId,
           commandId: 'next',
           kind: 'run.start',
+          modelId: routeId('local', 'fixed'),
           content: '新任务：Next explicit work',
         });
         const nextApplied = await runtime.waitForCommand('next', { timeoutMs: 5000 });
@@ -417,6 +421,7 @@ for (const { guardedReset, rejectedSummary, knownWindow, missingWorkspace, unsaf
         expectedStoreId,
         commandId: 'next',
         kind: 'run.start',
+        modelId: routeId('local', 'fixed'),
         content: '新任务：Next explicit work',
       });
       const nextApplied = await runtime.waitForCommand('next', { timeoutMs: 5000 });

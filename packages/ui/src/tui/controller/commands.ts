@@ -395,9 +395,7 @@ export async function routeCommand(this: TuiController, text: string) {
       },
     });
   if (command.kind === 'compact') {
-    const modelId = this.value.models
-      ? this.value.models.defaultModelId
-      : snapshot.environment?.modelId;
+    const modelId = this.value.sessionModelId;
     await this.manage({
       kind: 'context.compress',
       sessionId: session.id,
@@ -849,7 +847,11 @@ export async function sendTask(this: TuiController, draft: string, planning: boo
       !currentActivityVerified(snapshot) ||
       this.port.activeInputKind === 'input.follow_up');
   let modelSelection: Awaited<ReturnType<TuiController['readCheckpointModel']>>;
-  if (run && !queue && this.port.models) {
+  if (this.port.models && !run && !snapshot.view.runs.length && !this.value.sessionModelId) {
+    await this.openModels('models');
+    return;
+  }
+  if (this.port.models && (this.value.sessionModelId || (run && !queue))) {
     const generation = this.generation;
     const read = this.reading();
     this.busy = true;
@@ -887,6 +889,7 @@ export async function sendTask(this: TuiController, draft: string, planning: boo
           afterRunId: run.id,
           contextSelectionId: snapshot.view.session.contextSelectionId,
           content: draft,
+          ...modelSelection,
           ...planInputs,
         }
       : run
@@ -904,6 +907,7 @@ export async function sendTask(this: TuiController, draft: string, planning: boo
             expectedStoreId: this.port.storeId,
             commandId,
             content: draft,
+            ...modelSelection,
             ...planInputs,
           },
   );

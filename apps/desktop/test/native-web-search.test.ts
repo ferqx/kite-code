@@ -10,7 +10,14 @@ import {
   nativeSearchSettingsPort,
 } from '../src/native-web-search-bridge';
 
-const scope = { generation: 2, selection: 4, storeId: 's', sessionId: 'a', readOnly: false };
+const scope = {
+  generation: 2,
+  selection: 4,
+  storeId: 's',
+  sessionId: 'a',
+  modelId: 'this-session-model',
+  readOnly: false,
+};
 const base = { expectedStoreId: 's', generation: 2 };
 function make() {
   let current = { ...scope },
@@ -50,7 +57,8 @@ function make() {
       errors: [],
     }),
     getProviderSettings: async () => ({ storeId: 's', providers: [] }),
-    testWebSearch: async (input: { commandId: string }) => {
+    testWebSearch: async (input: { commandId: string; modelId?: string }) => {
+      expect(input.modelId).toBe(scope.modelId);
       commandId = input.commandId;
       probes++;
       if (lost) throw new ClientError('network_outcome_unknown');

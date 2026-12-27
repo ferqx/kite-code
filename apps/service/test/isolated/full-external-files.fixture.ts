@@ -14,6 +14,7 @@ import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 // Historical paths remain protected after retiring the Files delivery adapter.
@@ -397,6 +398,7 @@ export async function fixture(options: {
         subjectId: 'owner',
         request: {
           kind: 'run.start',
+          modelId: routeId('local', 'fixed'),
           content,
         },
       });

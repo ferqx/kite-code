@@ -159,6 +159,7 @@ export function webSearchSchemas<I extends z.ZodType, R extends z.ZodType>(id: I
     WebSearchTestRequest: z.strictObject({
       expectedStoreId: id,
       sessionId: id,
+      modelId: z.string().min(1).max(256).optional(),
       commandId: id,
       expectedReadSet: readSet,
     }),

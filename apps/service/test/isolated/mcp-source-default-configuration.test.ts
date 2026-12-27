@@ -30,6 +30,7 @@ import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { startService } from '../../src';
 import { createAgentPluginStore, resolveMarketplaceApp } from '../../src/agent-plugins';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 type ToolCall = { name: string; input: Json } | null;
@@ -481,6 +482,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
         expectedStoreId,
         commandId: id,
         kind: 'run.start',
+        modelId: routeId('local', 'local'),
         content,
       });
     },

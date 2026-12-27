@@ -126,7 +126,10 @@ export function TuiSession({
           port={controller.port.onboarding!}
           workspaceId={workspaceId}
           path={state.snapshot!.environment?.workspacePath ?? workspaceId}
-          onReady={() => {
+          sessionModelId={state.sessionModelId ?? state.snapshot?.environment?.modelId}
+          onReady={(modelId) => {
+            if (!state.sessionId || controller.state.sessionId !== state.sessionId) return;
+            if (modelId) controller.selectSessionModel(state.sessionId, modelId);
             setAdmittedWorkspace(workspaceId);
             if (controller.state.sessionId) void controller.select(controller.state.sessionId);
           }}

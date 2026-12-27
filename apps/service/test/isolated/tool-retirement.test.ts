@@ -18,6 +18,7 @@ import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import type { ModelAdapter, ModelRequest } from '@kite-ai/ai';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 const retired = [
@@ -138,6 +139,7 @@ async function fixture() {
       commandId,
       request: {
         kind: 'run.start',
+        modelId: routeId('local', 'fixed'),
         content: 'Inspect the ordinary tool surface',
         ...(extensionInputs ? { extensionInputs } : {}),
       },

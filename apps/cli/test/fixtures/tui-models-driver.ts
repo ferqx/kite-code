@@ -118,6 +118,9 @@ try {
   await key('\x1b[B');
   await waitSelectedWorkspaceTrust();
   await key('\r');
+  await wait('› one');
+  assert.deepEqual(await requests(), []);
+  await key('\r');
   await wait('New Run');
   const trustDb = new Database(input.databasePath, { readonly: true });
   try {
@@ -170,18 +173,11 @@ try {
   }
   await wait('Steer original active Run >');
   await send('/model');
-  await wait('Desired default: one');
   await wait('❯ one');
   await key('\x1b[B');
-  await wait('compatible');
   await wait('❯ two');
   await key('\r');
-  await wait('outcome_unknown');
-  await Promise.all([key('\r'), wait('model_settings_original_outcome_required')]);
-  await key('k');
-  await wait('Desired default: two');
   assert.deepEqual(await requests(), [{ model: 'one' }]);
-  await key('\x1b');
   await wait('Steer original active Run >');
   await send('/effort');
   await wait('❯ Default');
@@ -194,6 +190,9 @@ try {
     await wait(`❯ ${value}`);
   }
   await key('\r');
+  await wait('outcome_unknown');
+  await Promise.all([key('\r'), wait('model_settings_original_outcome_required')]);
+  await key('k');
   await wait('high Current');
   assert.deepEqual(await requests(), [{ model: 'one' }]);
   await key('\x1b');
@@ -216,7 +215,7 @@ try {
           )
           .get() as { n: number }
       ).n,
-      2,
+      1,
     );
     writeFileSync(
       `${input.transcript}.facts.json`,
@@ -231,7 +230,7 @@ try {
   } finally {
     db.close();
   }
-  assert.equal(readFileSync(input.count, 'utf8'), 'post\npost\n');
+  assert.equal(readFileSync(input.count, 'utf8'), 'post\n');
   await key('\x11');
   const exitEnd = Date.now() + 6000;
   while (!pty.ended && Date.now() < exitEnd) await Bun.sleep(50);

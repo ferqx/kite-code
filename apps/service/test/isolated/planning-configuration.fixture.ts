@@ -242,7 +242,7 @@ export async function fixture(
         ...base,
         sessionId,
         commandId,
-        request: { kind: 'run.start', content: `New task: ${commandId}` },
+        request: { kind: 'run.start', modelId: 'local', content: `New task: ${commandId}` },
       });
     },
     async done(commandId = currentCommand) {

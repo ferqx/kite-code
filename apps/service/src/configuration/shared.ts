@@ -236,7 +236,10 @@ export function explicitConfiguration(value: Json | undefined): JsonObject {
     Object.keys(configuration).some((key) => !assemblyKeys.includes(key))
   )
     throw new ConfigurationError('invalid_host_configuration');
-  return structuredClone(configuration);
+  const explicit = structuredClone(configuration);
+  // Process-wide model IDs cannot supply a selection for an unrelated session.
+  delete explicit.modelId;
+  return explicit;
 }
 export function commandSkills(value: Json): readonly string[] | undefined {
   const selection =

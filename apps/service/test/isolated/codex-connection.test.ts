@@ -616,7 +616,10 @@ test('Codex Auto requests confirmation before dispatch and never falls back when
     const f = await fixture(undefined, true);
     try {
       const original = readFileSync(f.authFile, 'utf8');
-      const result = await f.run('codex-host-shell', (await f.models()).defaultModelId!);
+      const result = await f.run(
+        'codex-host-shell',
+        (await f.models()).models.find((m) => m.model === secondModel)!.id,
+      );
       expect(result.command.status).toBe('applied');
       expect(result.view.runs[0]).toMatchObject({ status: 'completed', reason: null });
       expect(f.records).toHaveLength(1);
@@ -652,24 +655,22 @@ test('local Codex appears without config writes; ordinary model preferences neve
     expect(initial.models.every((model) => model.enabled && model.configured)).toBe(true);
     const first = initial.models.find((model) => model.model === firstModel)!;
     const second = initial.models.find((model) => model.model === secondModel)!;
-    expect(initial.defaultModelId).toBe(second.id);
+    expect(initial.defaultModelId).toBeNull();
     expect(existsSync(f.userFile)).toBe(false);
     expect(f.records).toHaveLength(0);
     expect(f.credentialWrites).toBe(0);
 
     await f.save('effort', { kind: 'effort', modelId: second.id, reasoningEffort: 'high' });
-    await f.save('default-first', { kind: 'default', modelId: first.id });
-    await f.save('default-second', { kind: 'default', modelId: second.id });
     await f.save('disable-first', { kind: 'enabled', modelId: first.id, enabled: false });
     const savedText = readFileSync(f.userFile, 'utf8');
     const saved = JSON.parse(savedText);
-    expect(Object.keys(saved).sort()).toEqual(['agent', 'providers']);
+    expect(Object.keys(saved).sort()).toEqual(['providers']);
     expect(saved.providers.codex.models[firstModel]).toEqual({ enabled: false });
     expect(saved.providers.codex.models[secondModel]).toEqual({
       options: { reasoningEffort: 'high' },
     });
     const after = await f.models();
-    expect(after.defaultModelId).toBe(second.id);
+    expect(after.defaultModelId).toBeNull();
     expect(after.models.find((model) => model.id === second.id)?.reasoningEffort).toBe('high');
     expect(after.models.find((model) => model.id === first.id)?.enabled).toBe(false);
     await f.save('enable-first', { kind: 'enabled', modelId: first.id, enabled: true });
@@ -710,7 +711,7 @@ test('the local reasoning preference reaches the SDK wire and an explicit model 
     const config = `model = "${secondModel}"\nmodel_reasoning_effort = "high"\n`;
     writeFileSync(join(dirname(f.authFile), 'config.toml'), config, { mode: 0o600 });
     const initial = await f.models();
-    const route = initial.defaultModelId!;
+    const route = initial.models.find((m) => m.model === secondModel)!.id;
     expect(initial.models.find((model) => model.id === route)?.reasoningEffort).toBe('high');
     expect((await f.run('local-effort', route)).view.runs.at(-1)?.status).toBe('completed');
     expect(f.records[0]!.body.reasoning).toMatchObject({ effort: 'high' });
@@ -757,7 +758,10 @@ test('the local login Auto file write preserves reasoning settings after explici
       `model = "${secondModel}"\nmodel_reasoning_effort = "low"\n`,
       { mode: 0o600 },
     );
-    const pending = f.run('login-auto', (await f.models()).defaultModelId!);
+    const pending = f.run(
+      'login-auto',
+      (await f.models()).models.find((m) => m.model === secondModel)!.id,
+    );
     const card = await until(
       async () =>
         (await f.client.listInteractions('s', { storeId: f.storeId, state: 'pending' }))
@@ -833,7 +837,7 @@ test('real Codex SDK Responses loop preserves the tool result, rereads rotated t
   );
   try {
     const initial = await f.models();
-    const route = initial.defaultModelId!;
+    const route = initial.models.find((m) => m.model === secondModel)!.id;
     const result = await f.run('tool-round', route);
     expect(result.command).toMatchObject({ status: 'applied' });
     expect(result.view.runs[0]?.reason).toBeNull();
@@ -889,7 +893,7 @@ test('real Codex SDK Responses loop preserves the tool result, rereads rotated t
     const rotated = f.writeAuth('fixture-account-a', 'rotated');
     const sameAccount = await f.models();
     expect(sameAccount.readSet).toEqual(initial.readSet);
-    expect(sameAccount.defaultModelId).toBe(route);
+    expect(sameAccount.defaultModelId).toBeNull();
     expect((await f.run('rotated-token', route)).view.runs.at(-1)?.status).toBe('completed');
     expect(f.records).toHaveLength(3);
     expect(f.records[2]!.headers.get('authorization')).toBe(`Bearer ${rotated}`);
@@ -902,7 +906,7 @@ test('real Codex SDK Responses loop preserves the tool result, rereads rotated t
     f.writeAuth('fixture-account-b', 'replacement-account');
     const otherAccount = await f.models();
     expect(otherAccount.models.some((model) => model.id === route)).toBe(false);
-    expect(otherAccount.defaultModelId).not.toBe(route);
+    expect(otherAccount.defaultModelId).toBeNull();
     await expect(
       f.client.updateModelSettings('user', {
         expectedStoreId: f.storeId,
@@ -934,7 +938,7 @@ test('Codex token rotation and cold Service reconstruction retain private Artifa
     text: ['Original reply'],
   }));
   try {
-    const route = (await f.models()).defaultModelId!;
+    const route = (await f.models()).models.find((m) => m.model === secondModel)!.id;
     expect((await f.run('before-cold', route)).view.runs.at(-1)?.status).toBe('completed');
     expect(f.records).toHaveLength(1);
     const sessionHeader = f.records[0]!.headers.get('session-id');
@@ -944,7 +948,7 @@ test('Codex token rotation and cold Service reconstruction retain private Artifa
     await f.close(false);
 
     f = await fixture(undefined, false, { root });
-    expect((await f.models()).defaultModelId).toBe(route);
+    expect((await f.models()).defaultModelId).toBeNull();
     const cold = await f.run('after-cold', route);
     expect(cold.view.runs.at(-1)?.status).toBe('completed');
     expect(f.records).toHaveLength(1);
@@ -964,7 +968,7 @@ test('Codex token rotation and cold Service reconstruction retain private Artifa
       });
     await f.close(false);
     f = await fixture(undefined, false, { root, codexHome: otherSource });
-    expect((await f.models()).defaultModelId).toBe(route);
+    expect((await f.models()).defaultModelId).toBeNull();
     expect((await f.run('different-source', route)).view.runs.at(-1)?.status).toBe('completed');
     expect(f.records).toHaveLength(1);
     expect(f.records[0]!.headers.get('authorization')).toBe(`Bearer ${rotated}`);
@@ -980,7 +984,7 @@ test('Codex token rotation and cold Service reconstruction retain private Artifa
 test('local Codex isolates session affinity across sessions and Stores', async () => {
   const f = await fixture();
   try {
-    const route = (await f.models()).defaultModelId!;
+    const route = (await f.models()).models.find((m) => m.model === secondModel)!.id;
     await f.client.createSession({
       expectedStoreId: f.storeId,
       commandId: 'create-second-session',

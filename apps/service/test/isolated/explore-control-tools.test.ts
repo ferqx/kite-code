@@ -17,6 +17,7 @@ import {
 } from '../../../../tests/fixtures/test-filesystem';
 import { startService } from '../../src';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 import { localModelConfiguration } from '../fixtures/user-configuration-fixture';
 
@@ -251,7 +252,11 @@ async function scenario(options: { networkOff?: boolean; shell?: boolean } = {})
       subjectId: 'owner',
       commandId: 'work',
       sessionId: 's',
-      request: { kind: 'run.start', content: 'Delegate the permitted investigation to explore.' },
+      request: {
+        kind: 'run.start',
+        modelId: routeId('fixed', 'fixed'),
+        content: 'Delegate the permitted investigation to explore.',
+      },
     });
     try {
       await runtime.waitForCommand('work', { timeoutMs: 15000 });

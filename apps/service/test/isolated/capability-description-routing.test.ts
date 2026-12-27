@@ -9,6 +9,7 @@ import {
   removeTemporaryDirectory,
   temporaryDirectory,
 } from '../../../../tests/fixtures/test-filesystem';
+import { routeId } from '../../src/user-configuration';
 
 // Factory instrumentation stays in a separate process. Only request metadata is
 // queried; no Shell, Browser, Web or MCP effect is dispatched.
@@ -336,7 +337,11 @@ async function scenario(kind: string) {
       commandId: 'work',
       sessionId: 's',
       subjectId: 'owner',
-      request: { kind: 'run.start', content: 'Answer without effects.' },
+      request: {
+        kind: 'run.start',
+        modelId: routeId('local', 'unused'),
+        content: 'Answer without effects.',
+      },
     });
     await runtime.waitForCommand('work');
     expect(model.requests).toHaveLength(1);

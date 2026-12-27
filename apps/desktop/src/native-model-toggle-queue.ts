@@ -90,7 +90,6 @@ function project(
   for (const edit of pending) add(edit);
   return {
     ...facts,
-    ...(head?.method === 'settings.models.default' ? { defaultModelId: head.modelId } : {}),
     ...(roleChanged ? { modelRoles: role ? { fast: role } : {} } : {}),
     ...(providers.size
       ? {
@@ -929,11 +928,7 @@ export class NativeModelToggleQueue {
       input.method === 'settings.models.role'
     )
       return this.enqueue(input);
-    if (input.method === 'settings.models.default') {
-      const model = this.confirmed?.models.find((entry) => entry.id === input.modelId);
-      if (this.invalid || !model?.enabled || !model.configured || !this.begin()) return;
-      void this.drain(input);
-    } else if (input.method === 'settings.models.lookup') void this.lookup(input);
+    if (input.method === 'settings.models.lookup') void this.lookup(input);
     return;
   }
   private async lookup(input: Lookup, automatic = false) {

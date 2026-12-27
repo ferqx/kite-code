@@ -243,6 +243,7 @@ async function fixture(
     client,
     requests,
     expectedStoreId,
+    modelId: routeId('local', selectedModel),
     databasePath: profile.databasePath,
     disableQuestions() {
       writeFileSync(
@@ -277,6 +278,7 @@ async function start(f: Awaited<ReturnType<typeof fixture>>) {
     expectedStoreId: f.expectedStoreId,
     commandId: 'run',
     kind: 'run.start',
+    modelId: f.modelId,
     content: 'Ask exact questions',
   });
 }
@@ -569,6 +571,7 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
           expectedStoreId: f.expectedStoreId,
           commandId: 'next',
           kind: 'run.start',
+          modelId: f.modelId,
           content: 'New task: New explicit work',
         });
         const next = await f.runtime.waitForCommand('next', { timeoutMs: 5000 });
@@ -608,6 +611,7 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
           expectedStoreId: f.expectedStoreId,
           commandId: 'fresh-run',
           kind: 'run.start',
+          modelId: f.modelId,
           content: 'New explicit work',
         });
         expect((await f.runtime.waitForCommand('fresh-run', { timeoutMs: 5000 })).status).toBe(

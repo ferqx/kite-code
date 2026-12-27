@@ -210,6 +210,7 @@ async function fixture(
         expectedStoreId,
         commandId: 'work',
         kind: 'run.start',
+        modelId: routeId('local', 'local'),
         content: 'fetch exact destination',
       }),
     done: () => runtime.waitForCommand('work', { timeoutMs: 8000 }),

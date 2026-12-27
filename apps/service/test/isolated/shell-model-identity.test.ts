@@ -204,7 +204,11 @@ async function scenario(input: {
       commandId: 'work',
       sessionId: 'root',
       subjectId: 'owner',
-      request: { kind: 'run.start', content: 'Inspect with a child and report.' },
+      request: {
+        kind: 'run.start',
+        modelId: input.modelId,
+        content: 'Inspect with a child and report.',
+      },
     });
     await runtime.waitForCommand('work');
     expect(parent.requests).toHaveLength(3);

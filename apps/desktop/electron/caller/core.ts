@@ -980,6 +980,9 @@ export class NativeCaller {
         return scope
           ? {
               ...scope,
+              modelId: scope.sessionId
+                ? this.privateData?.modelRoute(scope.storeId, scope.sessionId)
+                : undefined,
               readOnly:
                 !!scope.sessionId &&
                 (!this.controller.snapshot ||

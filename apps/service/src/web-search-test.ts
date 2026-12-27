@@ -24,6 +24,7 @@ const object = (v: unknown): Record<string, Json> =>
   v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, Json>) : {};
 type Scope = { expectedStoreId: string; sessionId: string; subjectId: string };
 type RouteScope = Scope & {
+  modelId?: string;
   rootSessionId: string;
   workspaceId: string;
   expectedReadSet: ModelSettingsReadSet;
@@ -161,7 +162,11 @@ export function createWebSearchTest(options: {
           type: 'object',
           additionalProperties: false,
           required: ['expectedReadSet', 'bindingDigest'],
-          properties: { expectedReadSet: readSetSchema, bindingDigest: digest },
+          properties: {
+            expectedReadSet: readSetSchema,
+            bindingDigest: digest,
+            modelId: { type: 'string', minLength: 1, maxLength: 256 },
+          },
         },
         async prepare(input) {
           await verifyReadSet(
@@ -177,8 +182,10 @@ export function createWebSearchTest(options: {
             const original = await origin(context.sessionId, context.executionId);
             const expected = object(input).expectedReadSet as unknown as ModelSettingsReadSet;
             await verifyReadSet(original.scope.expectedStoreId, expected);
+            const modelId = object(input).modelId;
             const route = await options.resolveRoute({
               ...original.scope,
+              ...(typeof modelId === 'string' ? { modelId } : {}),
               expectedReadSet: expected,
             });
             if (
@@ -321,6 +328,7 @@ export function createWebSearchTest(options: {
     async run(
       input: Scope & {
         commandId: string;
+        modelId?: string;
         expectedReadSet: ModelSettingsReadSet;
         signal: AbortSignal;
       },
@@ -336,7 +344,11 @@ export function createWebSearchTest(options: {
         const current = await scope(input);
         await verifyReadSet(input.expectedStoreId, input.expectedReadSet);
         bindingDigest = (
-          await options.resolveRoute({ ...current, expectedReadSet: input.expectedReadSet })
+          await options.resolveRoute({
+            ...current,
+            modelId: input.modelId,
+            expectedReadSet: input.expectedReadSet,
+          })
         ).bindingDigest;
         if (!/^[0-9a-f]{64}$/.test(bindingDigest))
           throw new AgentError('web_search_binding_changed');
@@ -352,7 +364,11 @@ export function createWebSearchTest(options: {
           extensionId: webSearchTestExtensionId,
           actionId: webSearchTestActionId,
           definitionVersion: '1',
-          input: { expectedReadSet: input.expectedReadSet as unknown as Json, bindingDigest },
+          input: {
+            expectedReadSet: input.expectedReadSet as unknown as Json,
+            bindingDigest,
+            ...(input.modelId !== undefined ? { modelId: input.modelId } : {}),
+          },
         },
       });
     },

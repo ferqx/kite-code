@@ -22,6 +22,7 @@ import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { startService } from '../../src';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { createPermissionManagement } from '../../src/permission-management';
+import { routeId } from '../../src/user-configuration';
 
 const fullBody = `complete-default-web-BEGIN\n${'actual public Tool body. '.repeat(5000)}\ncomplete-default-web-END`;
 async function fixture(off = false, automatic = false, stockMode?: 'accept_edits' | 'full') {
@@ -364,6 +365,7 @@ async function fixture(off = false, automatic = false, stockMode?: 'accept_edits
         expectedStoreId,
         commandId,
         kind: 'run.start',
+        modelId: routeId('local', 'local'),
         content: currentInput,
       });
       const command = await runtime.waitForCommand(commandId, { timeoutMs: 8000 });

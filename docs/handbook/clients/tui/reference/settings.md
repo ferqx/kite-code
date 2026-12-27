@@ -2,7 +2,7 @@
 
 | 设置 | 入口 | 范围和生效 |
 | --- | --- | --- |
-| Provider / 模型 | 首次配置、`/model` | 保存期望配置。引导、明确恢复和新轮次采用新值，已派发的工作沿用原配置 |
+| Provider / 模型 | 首次配置、`/model` | 连接和启停使用用户配置。模型选择只对当前会话生效，已派发的工作沿用原配置 |
 | 推理深度 | `/effort` | 轻度、中、高、极高、Max、Ultar；对应 low/medium/high/xhigh/max/ultar，参数效果由模型服务决定 |
 | 权限 | `/permissions` | 控制执行审批方式；不替代工作区信任 |
 | 计划模式 | `/plan`、Shift+Tab | 控制规划阶段，与权限分开 |
@@ -18,14 +18,14 @@
 
 ## 手工配置位置与模型字段
 
-模型配置唯一位于 `~/.kite-code/kite-code.jsonc`，切换 Profile 或工作区不会改变该位置。`/model`、`/effort` 与首次配置均修改这份用户文件；项目文件不提供模型覆盖。项目 `.kite-code/kite-code.jsonc` 中其他受支持配置仍按其范围生效。首次配置优先使用交互入口，不在项目文件中提交真实凭据。
+模型配置唯一位于 `~/.kite-code/kite-code.jsonc`，切换 Profile 或工作区不会改变该位置。`/model` 的选模操作只影响当前会话。启停、`/effort` 和连接配置会写入用户文件。项目文件不提供模型覆盖。项目 `.kite-code/kite-code.jsonc` 中其他受支持配置仍按其范围生效。首次配置优先使用交互入口，不在项目文件中提交真实凭据。
 
 ### 模型和资源选择
 
-模型连接位于 `providers.<别名>`，模型目录位于该连接的 `models` 对象。全局默认模型使用 `agent.model`，例如 `local:qwen3:32b`。密钥通过系统凭据库管理，文件仅保存引用。工具、技能和 MCP 选择分别位于 `agent.tools`、`agent.skills`、`agent.mcp`。字段取值和覆盖规则见[配置范围](../../../features/models-and-configuration.md#配置范围)。
+模型连接位于 `providers.<别名>`，模型目录位于该连接的 `models` 对象。旧 `agent.model` 不再参与选模。密钥通过系统凭据库管理，文件仅保存引用。工具、技能和 MCP 选择分别位于 `agent.tools`、`agent.skills`、`agent.mcp`。字段取值和覆盖规则见[配置范围](../../../features/models-and-configuration.md#配置范围)。
 
 ## 统一入口设置
 
-`bun run tui:dev` 和正式 TUI 的 `/model`、`/effort`、首次配置统一使用用户级模型 API，不按 Workspace 保存。所有配置可用的模型均提供完整 effort 档位，实际请求发送 `reasoning_effort`；模型服务决定如何处理。清除 override 后以重读事实为准。操作见[模型设置](../guides/models-and-settings.md#统一-tui-的模型设置)。
+`bun run tui:dev` 和正式 TUI 的 `/model`、`/effort`、首次配置共用用户级模型目录，选中的模型按会话隔离。所有配置可用的模型均提供完整 effort 档位，实际请求发送 `reasoning_effort`；模型服务决定如何处理。清除 override 后以重读事实为准。操作见[模型设置](../guides/models-and-settings.md#统一-tui-的模型设置)。
 
 统一 TUI 的 `/theme`、`/language` 保存到用户 `~/.kite-code/kite-code.jsonc` 的 ui 对象，字段分别为 `colorPreset` 和 `language`；基础 `theme` 可手工配置 dark/light。缺文件默认 blue/system/dark；非法或损坏文件不自动覆盖。每次保存使用读取时文件 revision，冲突需重读后再明确选择。显示偏好与模型配置共用主文件，保存只修改相应字段。用户主文件独立于 Profile 备份。

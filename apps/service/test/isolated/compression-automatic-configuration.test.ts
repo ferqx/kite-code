@@ -14,6 +14,7 @@ import {
   createDefaultProcessConfiguration,
   createSummaryCompressor,
 } from '@kite-ai/service/configuration';
+import { routeId } from '../../src/user-configuration';
 
 for (const rejectSummary of [false, true])
   test(`trusted automatic summary uses the actual default SDK and one Core; ${rejectSummary ? 'rejected summary preserves old input and continues work' : 'published summary becomes the next recorded input'}`, async () => {
@@ -137,6 +138,7 @@ for (const rejectSummary of [false, true])
         expectedStoreId,
         commandId: 'original',
         kind: 'run.start',
+        modelId: routeId('local', 'fixed'),
         content: 'Original actual user',
       });
       await runtime.waitForCommand('original', { timeoutMs: 5000 });
@@ -146,6 +148,7 @@ for (const rejectSummary of [false, true])
         expectedStoreId,
         commandId: 'next',
         kind: 'run.start',
+        modelId: routeId('local', 'fixed'),
         content: '新任务：Automatic next work',
       });
       const applied = await runtime.waitForCommand('next', { timeoutMs: 5000 });
@@ -227,6 +230,7 @@ for (const rejectSummary of [false, true])
       ).toBe(false);
       expect((await store.getCommand('next'))!.request).toMatchObject({
         kind: 'run.start',
+        modelId: routeId('local', 'fixed'),
         content: '新任务：Automatic next work',
       });
       expect(

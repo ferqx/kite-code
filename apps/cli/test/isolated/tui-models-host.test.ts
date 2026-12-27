@@ -5,6 +5,7 @@ import { readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
+import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { privateDirectory } from '@kite-ai/agent/windows-path-security';
@@ -12,6 +13,7 @@ import { ClientError, createClient, createServiceLifecycleClient } from '@kite-a
 import { bootstrapSchema, selectDaemonEndpoint } from '@kite-ai/service/daemon';
 import { launchPairedService } from '@kite-ai/service/paired';
 import { temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { routeId } from '../../../service/src/user-configuration';
 import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildOwnedDaemon } from '../fixtures/daemon-host-build';
 import { ptyDeadline } from '../fixtures/tui-pty';
@@ -19,7 +21,7 @@ import { ptyDeadline } from '../fixtures/tui-pty';
 const repo = resolve(import.meta.dir, '../../../..');
 const sha = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 for (const mode of ['paired', 'shared'] as const)
-  test(`actual ${mode} TUI model/default/effort CAS preserves held Run and lost original reply never resubmits`, async () => {
+  test(`actual ${mode} TUI session model and effort CAS preserves held Run and lost original reply never resubmits`, async () => {
     const root = realpathSync(temporaryDirectory('kite-tui-model-')),
       workspace = join(root, 'workspace'),
       profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'development' });
@@ -29,10 +31,6 @@ for (const mode of ['paired', 'shared'] as const)
     privateDirectory(workspace);
     privateDirectory(profile.profilePath);
     // This fixture asserts English labels independently of the host device locale.
-    privateDirectory(join(profile.profilePath, 'ui'));
-    writeFileSync(join(profile.profilePath, 'ui/preferences.jsonc'), '{"language":"en-US"}', {
-      mode: 0o600,
-    });
     const calls: { model: string; reasoning_effort?: string }[] = [];
     let release!: () => void;
     const held = new Promise<void>((r) => {
@@ -79,13 +77,15 @@ for (const mode of ['paired', 'shared'] as const)
       writeFileSync(
         userConfiguration.path,
         JSON.stringify({
-          modelId: 'one',
-          models: ['one', 'two'].map((id) => ({
-            id,
-            provider: 'compatible',
-            model: id,
-            baseURL: provider.url.href + 'v1',
-          })),
+          ui: { language: 'en-US' },
+          providers: {
+            fixture: {
+              type: 'openai-compatible',
+              baseURL: provider.url.href + 'v1',
+              models: { one: {}, two: {} },
+            },
+          },
+          agent: { model: 'fixture:two' },
         }),
         { mode: 0o600 },
       );
@@ -300,14 +300,25 @@ for (const mode of ['paired', 'shared'] as const)
       });
       const proofRuntime = createRuntime({
         store: proofStore,
+        artifacts: createArtifactStore({ profile, store: proofStore }),
         permissions: { authorize: async () => ({ allowed: false, revision: 'readonly-proof' }) },
       });
       const proofDb = new Database(profile.databasePath, { readonly: true });
       try {
         const before = (await proofStore.getMetadata()).lastChangeCursor;
         for (const expected of [
-          { content: 'held-original', models: 1, modelId: 'one', effort: undefined },
-          { content: 'New task: next-original', models: 1, modelId: 'two', effort: 'high' },
+          {
+            content: 'held-original',
+            models: 1,
+            modelId: routeId('fixture', 'one'),
+            effort: undefined,
+          },
+          {
+            content: 'New task: next-original',
+            models: 1,
+            modelId: routeId('fixture', 'two'),
+            effort: 'high',
+          },
         ]) {
           const originals = proofDb
             .query(
@@ -368,7 +379,7 @@ for (const mode of ['paired', 'shared'] as const)
         { model: 'one', reasoning_effort: undefined },
         { model: 'two', reasoning_effort: 'high' },
       ]);
-      expect(readFileSync(count, 'utf8')).toBe('post\npost\n');
+      expect(readFileSync(count, 'utf8')).toBe('post\n');
       expect(readFileSync(lookupCount, 'utf8')).toBe('get\n');
       if (mode === 'shared') {
         if (!daemon || daemon.exitCode !== null)
@@ -443,7 +454,7 @@ test('model host review: pending 409 and wrong ifMatch stay original unknown; kn
     storeId: 'store',
     scope: 'user' as const,
     readSet,
-    defaultModelId: 'one',
+    defaultModelId: null,
     models: ['one', 'two'].map((id) => ({ id, enabled: true, configured: true, diagnostics: [] })),
     errors: [],
   };
@@ -476,7 +487,7 @@ test('model host review: pending 409 and wrong ifMatch stay original unknown; kn
           state: 'applied',
           receipt: { status: 'applied', etag: 'f'.repeat(64) },
           modelSettings: {
-            operation: { modelId: 'two', kind: 'default' },
+            operation: { modelId: 'two', kind: 'enabled', enabled: false },
             expectedReadSet: {
               effectiveDigest: readSet.effectiveDigest,
               explicitDigest: readSet.explicitDigest,
@@ -523,25 +534,25 @@ test('model host review: pending 409 and wrong ifMatch stay original unknown; kn
   try {
     await controller.select('a');
     await controller.openModels();
-    await controller.chooseModel({ kind: 'default', modelId: 'two' });
+    await controller.chooseModel({ kind: 'enabled', enabled: false, modelId: 'two' });
     expect(writes).toBe(1);
     expect(controller.state.modelOutcome?.status).toBe('outcome_unknown');
-    await controller.chooseModel({ kind: 'default', modelId: 'two' });
+    await controller.chooseModel({ kind: 'enabled', enabled: false, modelId: 'two' });
     expect(writes).toBe(1);
     await controller.lookupModel();
     expect(gets).toBe(1);
     expect(controller.state.modelOutcome?.status).toBe('outcome_unknown');
-    expect(controller.state.models?.defaultModelId).toBe('one');
-    await controller.chooseModel({ kind: 'default', modelId: 'two' });
+    expect(controller.state.models?.defaultModelId).toBeNull();
+    await controller.chooseModel({ kind: 'enabled', enabled: false, modelId: 'two' });
     expect(writes).toBe(1);
     wrong = false;
     await controller.lookupModel();
     expect(gets).toBe(2);
     cas = true;
-    await controller.chooseModel({ kind: 'default', modelId: 'two' });
+    await controller.chooseModel({ kind: 'enabled', enabled: false, modelId: 'two' });
     expect(writes).toBe(2);
     expect(controller.state.modelOutcome?.status).toBe('failed');
-    expect(controller.state.models?.defaultModelId).toBe('one');
+    expect(controller.state.models?.defaultModelId).toBeNull();
     expect(controller.state.error).toBe('model_settings_save_failed');
     await controller.openModels();
     expect(writes).toBe(2);

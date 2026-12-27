@@ -12,6 +12,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 async function until<T>(read: () => Promise<T | null>) {
@@ -315,7 +316,11 @@ async function fixture(
         sessionId,
         subjectId: 'user',
         commandId,
-        request: { kind: 'run.start', content: `新任务：${commandId}` },
+        request: {
+          kind: 'run.start',
+          modelId: routeId('local', 'local'),
+          content: `新任务：${commandId}`,
+        },
       });
     },
     async pending() {

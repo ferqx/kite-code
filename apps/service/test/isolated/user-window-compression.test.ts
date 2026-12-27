@@ -11,6 +11,7 @@ import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { createDefaultProcessConfiguration } from '@kite-ai/service/configuration';
 import { presentedFileRead } from '../../../../packages/agent/test/fixtures/presented-file-read';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 for (const mode of [
@@ -164,6 +165,7 @@ for (const mode of [
         commandId: 'work',
         request: {
           kind: 'run.start',
+          modelId: routeId('ds', 'deepseek-v4-flash'),
           content: 'Understand the current project from evidence.txt.',
         },
       });

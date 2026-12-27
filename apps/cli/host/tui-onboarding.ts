@@ -27,7 +27,7 @@ type Client = Pick<
 type Pending = {
   id: string;
   workspaceId: string;
-  kind: 'trust' | 'provider' | 'enable' | 'default';
+  kind: 'trust' | 'provider' | 'enable';
   modelId?: string;
   applied: boolean;
   modelRequest?: ModelSettingsRequest;
@@ -95,16 +95,7 @@ export function createTuiOnboardingPort(
   let selectedModelId: string | undefined;
   const models = (_workspaceId: string, signal?: AbortSignal) =>
     client.getModelSettings('user', { storeId, signal });
-  const ready = async (workspaceId: string, signal?: AbortSignal): Promise<TuiOnboardingResult> => {
-    const state = await models(workspaceId, signal);
-    if (state.errors.length) return { status: 'failed', code: 'configuration_unavailable' };
-    const found = state.models.find(
-      (model) => model.id === state.defaultModelId && model.enabled && model.configured,
-    );
-    return found
-      ? { status: 'ready', modelName: found.model ?? found.id }
-      : { status: 'model-required' };
-  };
+  let manualName: string | undefined;
   async function confirm(signal?: AbortSignal): Promise<TuiOnboardingResult | undefined> {
     if (!pending) return undefined;
     try {
@@ -222,23 +213,11 @@ export function createTuiOnboardingPort(
     if (pending && !pending.applied) return { status: 'unknown' };
     if (pending?.kind === 'trust') {
       pending = undefined;
-      const result = await ready(workspaceId, signal);
-      return result.status === 'model-required'
-        ? { status: 'model-required', stage: 'provider' }
-        : result;
-    }
-    if (pending?.kind === 'default') {
-      pending = undefined;
-      return ready(workspaceId, signal);
+      return { status: 'model-required', stage: 'provider' };
     }
     const state = await models(workspaceId, signal);
     if (!state.readSet || state.errors.length)
       return { status: 'failed', code: 'configuration_unavailable' };
-    const existing = await ready(workspaceId, signal);
-    if (existing.status === 'ready') {
-      pending = undefined;
-      return existing;
-    }
     if (!selectedConnectionId && !selectedModelId) {
       const facts = await client.getProviderSettings({ storeId, signal });
       if (facts.errors.length || !facts.readSet)
@@ -260,10 +239,17 @@ export function createTuiOnboardingPort(
             item.id === targetId &&
             (selectedConnectionId === undefined || item.connectionId === selectedConnectionId),
         )
-      : state.models.find((item) => item.configured && item.connectionId === selectedConnectionId);
+      : manualName
+        ? state.models.find(
+            (item) =>
+              item.configured &&
+              item.connectionId === selectedConnectionId &&
+              item.model === manualName,
+          )
+        : undefined;
     if (!chosen) {
       pending = undefined;
-      return { status: 'model-required' };
+      return { status: 'model-required', stage: 'provider' };
     }
     if (!chosen.enabled) {
       const result = await publish(
@@ -298,26 +284,8 @@ export function createTuiOnboardingPort(
       )
     )
       return { status: 'failed', code: 'configuration_unavailable' };
-    const result = await publish(
-      workspaceId,
-      'default',
-      (commandId) =>
-        postModel(
-          'user',
-          {
-            expectedStoreId: storeId,
-            commandId,
-            expectedReadSet: refreshed.readSet!,
-            operation: { kind: 'default', modelId: chosen.id },
-          },
-          { signal },
-        ),
-      signal,
-      chosen.id,
-    );
-    if (result) return result;
     pending = undefined;
-    return ready(workspaceId, signal);
+    return { status: 'ready', modelId: chosen.id, modelName: chosen.model ?? chosen.id };
   }
   return {
     async read(workspaceId, signal) {
@@ -327,9 +295,6 @@ export function createTuiOnboardingPort(
       if (!trust.trusted) return { trusted: false, readScopes: trust.readScopes, hasModels: false };
       const state = await models(workspaceId, signal);
       if (state.errors.length || !state.readSet) throw Error('configuration_unavailable');
-      const selected = state.models.find(
-        (item) => item.id === state.defaultModelId && item.enabled && item.configured,
-      );
       return {
         trusted: true,
         readScopes: trust.readScopes,
@@ -340,14 +305,13 @@ export function createTuiOnboardingPort(
           configured: item.configured,
           enabled: item.enabled,
         })),
-        modelName: selected && (selected.model ?? selected.id),
       };
     },
     async trust(workspaceId, signal) {
       return exclusive(async () => {
         if (pending) return { status: 'unknown' };
         const state = await client.getWorkspaceTrust(workspaceId, { storeId, signal });
-        if (state.trusted) return ready(workspaceId, signal);
+        if (state.trusted) return { status: 'model-required', stage: 'provider' };
         const result = await publish(
           workspaceId,
           'trust',
@@ -400,6 +364,7 @@ export function createTuiOnboardingPort(
         );
         selectedConnectionId = undefined;
         selectedModelId = undefined;
+        manualName = input.modelName;
         provider = input.provider;
         endpoint = input.baseURL;
         const candidates =
@@ -466,7 +431,7 @@ export function createTuiOnboardingPort(
       });
     },
     async recover(workspaceId, signal) {
-      if (!pending) return ready(workspaceId, signal);
+      if (!pending) return { status: 'model-required', stage: 'provider' };
       if (pending.workspaceId !== workspaceId) return { status: 'unknown' };
       const result = await confirm(signal);
       return result ?? { status: 'unknown', canContinue: true };

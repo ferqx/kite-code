@@ -9,7 +9,7 @@ const object = (value: Json | undefined): value is Record<string, Json> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** Historical selection is a preference, never a credential, route or authorization grant. */
-export function compressionModelPreference(run: RunRecord, executionModelId: string) {
+export function sessionModelPreference(run: RunRecord, executionModelId: string) {
   try {
     const manifest = run.configuration;
     if (!object(manifest) || manifest.modelId !== executionModelId) throw Error();
@@ -50,8 +50,8 @@ export function compressionModelPreference(run: RunRecord, executionModelId: str
   }
 }
 
-export function assertCompressionModelPreference(
-  preference: ReturnType<typeof compressionModelPreference>,
+export function assertSessionModelPreference(
+  preference: ReturnType<typeof sessionModelPreference>,
   current: ModelConfiguration,
 ) {
   if (

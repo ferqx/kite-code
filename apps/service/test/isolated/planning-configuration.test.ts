@@ -135,7 +135,12 @@ test('a saved PDF read reports an unsupported format without publishing content'
     await f.runtime.submitCommand({
       ...f.base,
       commandId: 'work',
-      request: { kind: 'run.start', content: 'Read the attached document.', files: [file] },
+      request: {
+        kind: 'run.start',
+        modelId: 'local',
+        content: 'Read the attached document.',
+        files: [file],
+      },
     });
     expect((await f.done()).run?.status).toBe('completed');
     const reads = (await f.store.listExecutions('s')).filter(
@@ -272,7 +277,7 @@ test('working attachments project only paths and use the authorized explicit Fil
     await f.runtime.submitCommand({
       ...f.base,
       commandId,
-      request: { kind: 'run.start', content: noPayload, files },
+      request: { kind: 'run.start', modelId: 'local', content: noPayload, files },
     });
     expect((await f.done()).run?.status).toBe('completed');
     expect(paths).toEqual(workingPaths);
@@ -500,6 +505,7 @@ test('mixed PDF, TXT and Office files are path-only while a direct PNG is inline
       commandId,
       request: {
         kind: 'run.start',
+        modelId: 'local',
         content: 'Use existing Files for two binary files only',
         files,
         images: [image],

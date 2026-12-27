@@ -298,6 +298,7 @@ test('paired host streams saved attachments through scoped read_file and rejects
       expectedStoreId,
       commandId: 'saved-read',
       kind: 'run.start',
+      modelId: routeId('local', 'remote-local'),
       content: 'Read attachment',
       files: [file],
     });
@@ -320,6 +321,7 @@ test('paired host streams saved attachments through scoped read_file and rejects
       expectedStoreId,
       commandId: 'foreign-read',
       kind: 'run.start',
+      modelId: routeId('local', 'remote-local'),
       content: 'Read the same path without an attachment',
     });
     await until(
@@ -520,7 +522,9 @@ async function pairedReadEdit(sameBatch: boolean) {
       trusted: true,
       ifRevision: trust.revision,
     });
-    expect(await child.run('read-project')).toMatchObject({ status: 'applied' });
+    expect(await child.run('read-project', routeId('local', 'remote-local'))).toMatchObject({
+      status: 'applied',
+    });
     const view = await child.finished('read-project');
     expect(view.commandRun.status).toBe('completed');
     expect(requests).toHaveLength(sameBatch ? 2 : 3);
@@ -666,7 +670,9 @@ async function pairedReadEdit(sameBatch: boolean) {
         ],
       }),
     );
-    expect(await child.run('disabled-tools')).toMatchObject({ status: 'applied' });
+    expect(await child.run('disabled-tools', routeId('local', 'remote-local'))).toMatchObject({
+      status: 'applied',
+    });
     await child.finished('disabled-tools');
     const nextNames = (requests.at(-1)!.tools as { function: { name: string } }[]).map(
       (tool) => tool.function.name,
@@ -803,7 +809,7 @@ test('a degraded first turn does not freeze the reduced tool list after workspac
     });
     const moved = join(f.root, 'moved');
     renameSync(f.workspace, moved);
-    await child.run('first-missing');
+    await child.run('first-missing', routeId('chat', 'remote-chat'));
     expect((await child.finished('first-missing')).commandRun.status).toBe('completed');
     renameSync(moved, f.workspace);
     for (const command of ['restored', 'continued']) {
@@ -855,30 +861,31 @@ test('an existing session completes a turn after its workspace moves, then uses 
       trusted: true,
       ifRevision: trust.revision,
     });
-    await child.run('before-move');
+    await child.run('before-move', routeId('chat', 'remote-chat'));
     const first = await child.finished('before-move');
     expect(first.commandRun.status).toBe('completed');
     const moved = join(f.root, 'moved');
     renameSync(f.workspace, moved);
     await child.run('while-missing');
-    const waiting = await until(
-      () => client.getView('session'),
-      (view) => view.runs.some(({ status }) => status === 'waiting_interaction'),
-    );
+    const asked = await child.finished('while-missing');
+    expect(asked.commandRun.status).toBe('completed');
     const card = (
       await client.listInteractions('session', { storeId: child.storeId })
     ).interactions.find((item) => item.state === 'pending')!;
     expect(card).toMatchObject({
       kind: 'question',
       definitionId: 'ask_user',
-      runId: waiting.runs.find(({ status }) => status === 'waiting_interaction')!.id,
+      runId: asked.commandRun.id,
     });
-    await client.answerInteraction('session', card.id, {
+    const answer = await client.answerInteraction('session', card.id, {
       expectedStoreId: child.storeId,
       commandId: 'answer-while-missing',
       expectedRevision: card.revision,
       answer: { kind: 'question', answers: { q1: { text: 'North' } } },
     });
+    const delivery = (answer.receipt as { deliveryCommandId: string }).deliveryCommandId;
+    const delivered = await child.finished(delivery);
+    expect(delivered.messages.filter((m) => m.inputKind === 'interaction.answer')).toHaveLength(1);
     const missing = await child.finished('while-missing');
     expect(missing.commandRun).toMatchObject({
       sessionId: 'session',
@@ -892,7 +899,7 @@ test('an existing session completes a turn after its workspace moves, then uses 
       missing.messages
         .filter(({ role, content }) => role === 'assistant' && content)
         .map(({ content }) => content),
-    ).toEqual(['selected:remote-chat', 'selected:remote-chat']);
+    ).toEqual(['selected:remote-chat', 'selected:remote-chat', 'selected:remote-chat']);
     expect(missing.executions.find((item) => item.id === card.executionId)?.status).toBe(
       'succeeded',
     );
@@ -936,7 +943,7 @@ test('an existing session completes a turn after its workspace moves, then uses 
     expect(restored.commandRun.configuration).not.toMatchObject({
       snapshot: { workspaceUnavailable: true },
     });
-    expect(upstream.requests).toHaveLength(5);
+    expect(upstream.requests).toHaveLength(6);
     const names = upstream.requests.map(({ body }) =>
       (body.tools as { function: { name: string } }[]).map(({ function: tool }) => tool.name),
     );
@@ -944,7 +951,8 @@ test('an existing session completes a turn after its workspace moves, then uses 
     expect(names[2]).toEqual(names[1]);
     expect(names[3]).toEqual(names[1]);
     expect(names[0]).toContain('read_file');
-    expect(names[4]).toEqual(names[0]);
+    expect(names[4]).toEqual(names[1]);
+    expect(names[5]).toEqual(names[0]);
   } finally {
     await child?.handle.close();
     upstream.close();
@@ -976,7 +984,7 @@ test('actual paired production Service binds per-Run route/options and immutable
       profile: f.profile.profile,
       mode: 'readonly',
     });
-    expect(await child.run('old')).toMatchObject({ status: 'applied' });
+    expect(await child.run('old', routeId('a', 'remote-a'))).toMatchObject({ status: 'applied' });
     await until(
       () => Promise.resolve(endpoint.requests.length),
       (count) => count === 1,
@@ -1006,6 +1014,7 @@ test('actual paired production Service binds per-Run route/options and immutable
       expectedStoreId: child.storeId,
       commandId: 'new',
       kind: 'run.start',
+      modelId: routeId('b', 'remote-b'),
       content: 'New task: New configured request',
     });
     expect(endpoint.requests).toHaveLength(1);
@@ -1092,7 +1101,7 @@ test('per-Run trusted explicit options override user models while project models
         ],
       },
     });
-    await child.run('layers');
+    await child.run('layers', routeId('a', 'remote-a'));
     await child.finished('layers');
     expect(endpoint.requests).toHaveLength(1);
     expect(endpoint.requests[0]!.body).toMatchObject({
@@ -1117,7 +1126,7 @@ test('missing/bad/disabled/unknown/unsupported model configuration rejects only 
     expect(child.handle.bootstrap.dataAvailability).toBe('available');
     expect(await child.run('absent')).toMatchObject({
       status: 'rejected',
-      receipt: { reason: 'model_unavailable' },
+      receipt: { reason: 'model_selection_required' },
     });
     writeFileSync(f.file, '{ malformed');
     expect(await child.run('broken')).toMatchObject({
@@ -1129,7 +1138,7 @@ test('missing/bad/disabled/unknown/unsupported model configuration rejects only 
       f.file,
       testDocument({ modelId: 'a', models: [model('a', endpoint.baseURL, { enabled: false })] }),
     );
-    expect(await child.run('disabled')).toMatchObject({
+    expect(await child.run('disabled', routeId('a', 'remote-a'))).toMatchObject({
       status: 'rejected',
       receipt: { reason: 'model_unavailable' },
     });
@@ -1145,7 +1154,7 @@ test('missing/bad/disabled/unknown/unsupported model configuration rejects only 
         models: [model('a', endpoint.baseURL, { options: { arbitraryProviderOption: true } })],
       }),
     );
-    expect(await child.run('unsupported')).toMatchObject({
+    expect(await child.run('unsupported', routeId('a', 'remote-a'))).toMatchObject({
       status: 'rejected',
       receipt: { reason: 'invalid_configuration' },
     });
@@ -1160,7 +1169,7 @@ test('missing/bad/disabled/unknown/unsupported model configuration rejects only 
         ],
       }),
     );
-    expect(await child.run('invalid-effort')).toMatchObject({
+    expect(await child.run('invalid-effort', routeId('a', 'remote-a'))).toMatchObject({
       status: 'rejected',
       receipt: { reason: 'invalid_configuration' },
     });
@@ -1174,7 +1183,7 @@ test('missing/bad/disabled/unknown/unsupported model configuration rejects only 
     });
     expect(cancelled.status).toBe('applied');
     writeFileSync(f.file, testDocument({ modelId: 'a', models: [model('a', endpoint.baseURL)] }));
-    await child.run('repaired');
+    await child.run('repaired', routeId('a', 'remote-a'));
     await child.finished('repaired');
     expect(endpoint.requests).toHaveLength(1);
   } finally {
@@ -1198,7 +1207,7 @@ test('explicit temporary credentials remain private and a lost reference refuses
       }),
     );
     child = await launch(f, true);
-    await child.run('credential-ok');
+    await child.run('credential-ok', routeId('a', 'remote-a'));
     await endpoint.entered.promise;
     expect(endpoint.requests[0]!.authorization).toBe('Bearer local-fixture-secret');
     expect(JSON.stringify(await child.handle.client.getView('session'))).not.toContain(
@@ -1257,7 +1266,7 @@ test('default permissions admit Model kind and deny an actual registered Tool wi
       }),
     );
     child = await launch(f, true, { configuration: { tools: [{ id: 'a' }] } });
-    await child.run('typed-auth');
+    await child.run('typed-auth', routeId('a', 'remote-a'));
     await child.finished('typed-auth');
     reader = await openSqliteStore({
       dataRoot: f.profile.dataRoot,
@@ -1311,7 +1320,7 @@ test('explicit recovery resolver preserves the persisted model selection and ref
     // Both sides use the same explicit embedded host; ordinary process hosts
     // additionally select native tools and require their exact assets on recovery.
     child = await launch(f, true);
-    await child.run('original-recovery-source');
+    await child.run('original-recovery-source', routeId('a', 'remote-a'));
     await child.finished('original-recovery-source');
     await child.handle.close();
     child = undefined;
@@ -1525,7 +1534,9 @@ test('user provider Responses protocol reaches the real runtime endpoint and nev
       trusted: true,
       ifRevision: trust.revision,
     });
-    expect(await child.run('responses-success')).toMatchObject({ status: 'applied' });
+    expect(await child.run('responses-success', routeId('local', 'same-name'))).toMatchObject({
+      status: 'applied',
+    });
     const view = await child.finished('responses-success');
     expect(view.commandRun.status).toBe('completed');
     expect(requests.map((request) => request.path)).toEqual(['/v1/responses', '/v1/responses']);
@@ -1643,7 +1654,7 @@ test('ordinary paired host reads an external user-file reference through the uni
       trusted: true,
       ifRevision: trust.revision,
     });
-    await child.run('read-external');
+    await child.run('read-external', routeId('local', 'remote-local'));
     await approveFileRead(client, storeId);
     const view = await child.finished('read-external');
     expect(view.runs.find((run) => run.originCommandId === 'read-external')?.status).toBe(

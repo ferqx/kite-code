@@ -147,7 +147,7 @@ export class NativeConfiguration {
         scope: 'user',
         canWrite: configuration.readSet !== null && configuration.errors.length === 0,
         errors: [...configuration.errors],
-        defaultModelId: configuration.defaultModelId,
+        defaultModelId: null,
         ...(configuration.providerEfforts
           ? { providerEfforts: structuredClone(configuration.providerEfforts) }
           : {}),
@@ -231,8 +231,7 @@ export class NativeConfiguration {
     } else {
       const model = observed.facts.models.find((model) => model.id === operation.modelId);
       if (!model) throw new ClientError('model_settings_model_missing');
-      if (operation.kind === 'default' && (!model.enabled || !model.configured))
-        throw new ClientError('model_settings_model_unconfigured');
+      if (operation.kind === 'default') throw new ClientError('model_settings_default_removed');
       if (operation.kind === 'contextWindow') {
         validateRequest('ModelSettingsOperation', operation);
         if (!model.configured || !model.contextWindowEditable)

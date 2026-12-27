@@ -20,6 +20,7 @@ import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { persistentWorktreeDirectory } from '../../../../tests/fixtures/worktree-filesystem';
 import { startService } from '../../src';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 import { localModelConfiguration } from '../fixtures/user-configuration-fixture';
 
@@ -133,6 +134,7 @@ async function seed(root: string, source: string) {
     subjectId: 'owner',
     request: {
       kind: 'run.start',
+      modelId: routeId('fixed', 'fixed'),
       content:
         'Create and enter a worktree, inspect it, then exit and inspect the original workspace.',
     },
@@ -302,6 +304,7 @@ native(
       ),
     );
     const imports = [
+      ['routeId', '../../src/user-configuration.ts'],
       ['createRuntime', '../../../../packages/agent/src/index.ts'],
       ['createArtifactStore', '../../../../packages/agent/src/artifacts.ts'],
       ['createTemporaryCredentialBackend', '../../../../packages/agent/src/config/index.ts'],

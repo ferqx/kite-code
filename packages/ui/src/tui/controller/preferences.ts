@@ -1,9 +1,5 @@
-import {
-  type Change,
-  isWorkspaceShellPrefixGrant,
-  type ModelSettingsRequest,
-} from '@kite-ai/client';
-import type { TuiModelIntent, TuiModelOutcome } from '../models';
+import { type Change, isWorkspaceShellPrefixGrant } from '@kite-ai/client';
+import type { TuiModelAction, TuiModelIntent, TuiModelOutcome } from '../models';
 import {
   permissionChangeAffectsSession,
   type TuiPermissionIntent,
@@ -60,7 +56,10 @@ export async function readCheckpointModel(
     facts.workspaceId !== undefined
   )
     throw Error('model_settings_scope_mismatch');
-  const selected = facts.models.find(({ id }) => id === facts.defaultModelId);
+  const selectedId = this.value.sessionModelId ?? this.value.snapshot?.environment?.modelId;
+  const selected = facts.models.find(({ id }) => id === selectedId);
+  if (this.value.sessionModelId && (!selected?.enabled || !selected.configured))
+    throw Error('model_choice_unavailable');
   if (!selected?.enabled || !selected.configured) return undefined;
   return {
     modelId: selected.id,
@@ -116,7 +115,7 @@ export async function openModels(this: TuiController, panel: 'models' | 'effort'
 
 export async function chooseModel(
   this: TuiController,
-  operation: ModelSettingsRequest['operation'],
+  operation: TuiModelAction,
   observed = this.value.models,
 ) {
   const session = this.value.snapshot?.view.session,
@@ -142,17 +141,10 @@ export async function chooseModel(
     this.publish({ error: 'model_settings_original_outcome_required' });
     return;
   }
-  if (
-    operation.kind === 'providerEfforts' ||
-    operation.kind === 'contextWindow' ||
-    operation.kind === 'modelRole'
-  )
-    return;
   const model = observed.models.find((m) => m.id === operation.modelId);
   if (
     !model ||
-    (operation.kind === 'default' && (!model.enabled || !model.configured)) ||
-    (operation.kind === 'enabled' && !operation.enabled && model.id === observed.defaultModelId) ||
+    (operation.kind === 'session' && (!model.enabled || !model.configured)) ||
     (operation.kind === 'effort' &&
       (model.reasoningEffortSupport !== 'compatible_wire' ||
         !!model.reasoningEffortReadonlyReason ||
@@ -161,6 +153,11 @@ export async function chooseModel(
           !model.reasoningEffortChoices?.includes(operation.reasoningEffort))))
   ) {
     this.publish({ error: 'model_choice_unavailable' });
+    return;
+  }
+  if (operation.kind === 'session') {
+    this.selectSessionModel(session.id, model.id);
+    this.closePanel();
     return;
   }
   if (this.modelIntents.size >= 128) {

@@ -19,6 +19,7 @@ import {
 } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { modelInputResponse } from '../../src/model-input-response';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 function png(reverse = false) {
@@ -299,7 +300,12 @@ async function fixture(legacySetting = false, withShell = false) {
         ...scope,
         sessionId,
         commandId,
-        request: { kind: 'run.start', content: `Inspect ${counter}`, ...(files ? { files } : {}) },
+        request: {
+          kind: 'run.start',
+          modelId: routeId('local', 'unused'),
+          content: `Inspect ${counter}`,
+          ...(files ? { files } : {}),
+        },
       });
       const deadline = Date.now() + 15000;
       for (;;) {

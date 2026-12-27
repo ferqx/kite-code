@@ -598,7 +598,7 @@ Runtime 从已提交的完整模型回复取得原调用，Store 在 `finishRun`
 
 ## 会话模型路由偏好
 
-`readLatestBusinessModelPreference` 只读返回当前选择内同主体最近成功普通业务 Run 的模型注册 ID 与原 Run／Execution ID，不返回连接地址、凭据或历史授权。只接纳同源 Store 身份链、成功模型及完整 stop／tool_calls，跳过压缩、标题、观察、失败和缺失事实。恢复后旧身份链一致的记录只作偏好；调用方必须用当前配置重新解析并授权，历史不是派发许可。新会话和无可核验记录返回 null；读取不写库或推进事件游标。
+`readLatestBusinessModelPreference` 只读返回当前选择内同主体最近符合条件的普通业务 Run 的模型注册 ID 与原 Run／Execution ID，不返回连接地址、凭据或历史授权。默认只接纳同源 Store 身份链、成功模型及完整 stop／tool_calls。普通对话通过 `includeUnsuccessful` 额外接纳已实际派发业务请求的失败或取消轮次。排除未派发、压缩、标题、观察和缺少事实的记录。恢复后旧身份链一致的记录只作偏好；调用方必须用当前配置重新解析并授权，历史不是派发许可。新会话和无可核验记录返回 null；读取不写库或推进事件游标。
 
 `readHistoricallyConfirmedImageMembers` is a read-only manual-compression qualification query. It requires a caller Run in the current Store/session/selection/subject, and returns only validated member identity (source execution, 1-based ordinal, SHA-256 and size) from successful model executions in that same scope. Sealed request/result manifests must agree; observations require complete stop, no tools and a bounded low-trust note. Unknown outcomes and explicit rejection are not confirmation. No note, route, image bytes or authorization is returned. This historical evidence does not assert that the currently selected model has seen an image: the caller must separately validate destination equivalence and current authority. Ordinary route-bound delivery facts retain their existing semantics.
 

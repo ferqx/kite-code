@@ -243,6 +243,7 @@ native(
           commandId: `start-${sessionId}`,
           request: {
             kind: 'run.start',
+            modelId: 'fixed',
             content: 'Search the source',
             ...(sessionId === 'plan-root'
               ? {
@@ -295,7 +296,7 @@ native(
           await runtime.submitCommand({
             ...identity,
             commandId: `start-${sessionId}`,
-            request: { kind: 'run.start', content: 'Search the source' },
+            request: { kind: 'run.start', modelId: 'fixed', content: 'Search the source' },
           });
           expect(externalStep).toBe(before);
           expect(await Bun.file(join(root, 'approved.txt')).text()).toBe('approved-external');

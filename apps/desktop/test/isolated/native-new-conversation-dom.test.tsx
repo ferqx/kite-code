@@ -428,6 +428,11 @@ for (const outcome of ['recovers', 'scope stays unavailable', 'other read failur
       expect(toast()).toBeNull();
       directoryUnavailable = false;
       await f.refreshFacts();
+      await f.until(() => !!f.host.querySelector('[data-model-trigger]'));
+      expect(send().disabled).toBeTrue();
+      await f.chooseModel();
+      // Finish focus restoration from the model menu before testing draft read retries.
+      await act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
       await f.until(
         () =>
           reads.length === 1 &&
@@ -474,6 +479,9 @@ for (const outcome of ['recovers', 'scope stays unavailable', 'other read failur
           await f.click('在 Workspace 中新建对话');
         } else await f.click('新对话');
         await f.until(() => reads.length === failedReads + 1);
+        // The user explicitly opened a different preparation.
+        expect(f.host.querySelector('[data-model-trigger]')?.textContent).toBe('选择模型');
+        await f.chooseModel();
         expect(toast()).toBeNull();
         expect(send().disabled).toBe(true);
       }

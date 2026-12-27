@@ -775,6 +775,7 @@ async function fixture(
     async start() {
       await client.startRun('s', {
         kind: 'run.start',
+        modelId: routeId('local', 'parent'),
         expectedStoreId,
         commandId: 'work',
         content: 'original work',
@@ -1012,6 +1013,7 @@ for (const authority of ['permissions', 'both'] as const)
         expectedStoreId: f.expectedStoreId,
         commandId: 'ordinary-after-drift',
         kind: 'run.start',
+        modelId: routeId('local', 'parent'),
         content: 'Use the pending child report.',
       });
       await f.runtime.waitForCommand('ordinary-after-drift', { timeoutMs: 8000 });
@@ -1275,7 +1277,11 @@ async function plannedReport(singleSlot: boolean, driftPlan = false, continued =
         sessionId: 's',
         subjectId: 'user',
         commandId: 'pause-planned',
-        request: { kind: 'run.start', content: '暂停当前任务 work' },
+        request: {
+          kind: 'run.start',
+          modelId: routeId('local', 'parent'),
+          content: '暂停当前任务 work',
+        },
       });
       await f.runtime.waitForCommand('pause-planned', { timeoutMs: 8000 });
     }
@@ -1293,7 +1299,11 @@ async function plannedReport(singleSlot: boolean, driftPlan = false, continued =
         sessionId: 's',
         subjectId: 'user',
         commandId: 'continue-planned',
-        request: { kind: 'run.start', content: '继续当前任务 work' },
+        request: {
+          kind: 'run.start',
+          modelId: routeId('local', 'parent'),
+          content: '继续当前任务 work',
+        },
       });
       await f.runtime.waitForCommand('continue-planned', { timeoutMs: 8000 });
     }

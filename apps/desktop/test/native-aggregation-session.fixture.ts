@@ -571,6 +571,7 @@ const settingsBackends = new Map<string, ReturnType<typeof settingsBackend>>();
 await build({
   root: path.dirname(directory),
   configFile: false,
+  worker: { format: 'es' },
   envFile: false,
   plugins: [
     ...(baseline

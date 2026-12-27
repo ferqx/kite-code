@@ -106,6 +106,17 @@ export class TuiController {
   sessionDeletionRead?: AbortController;
   modelRead?: AbortController;
   modelIntents = new Map<string, TuiModelOutcome>();
+  readonly sessionModels = new Map<string, string>();
+  selectSessionModel(sessionId: string, modelId: string) {
+    if (
+      this.disposed ||
+      this.value.sessionId !== sessionId ||
+      this.value.snapshot?.view.session.id !== sessionId
+    )
+      return;
+    this.sessionModels.set(sessionId, modelId);
+    this.publish({ sessionModelId: modelId, error: undefined });
+  }
   mcpRead?: AbortController;
   mcpToolsRead?: AbortController;
   mcpIntents = new Map<string, TuiMcpOutcome>();

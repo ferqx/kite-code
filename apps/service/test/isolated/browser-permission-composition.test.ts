@@ -8,6 +8,7 @@ import {
   NativeBrowserPageHost,
   serializeBrowserPageFailure,
 } from '../../../desktop/electron/browser-page-host';
+import { routeId } from '../../src/user-configuration';
 
 // Separate processes keep asset substitutes away from other configuration tests.
 // Only the interpreter/transport effect boundaries are replaced. Configuration,
@@ -383,7 +384,11 @@ async function scenario(kind: string) {
       sessionId: 'session',
       commandId: 'work',
       subjectId: 'owner',
-      request: { kind: 'run.start', content: 'Inspect the local page.' },
+      request: {
+        kind: 'run.start',
+        modelId: routeId('local', 'fixture'),
+        content: 'Inspect the local page.',
+      },
     });
     await runtime.waitForCommand('work', { timeoutMs: 5000 });
     expect(checker.requests).toHaveLength(0);

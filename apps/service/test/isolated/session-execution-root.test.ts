@@ -47,6 +47,7 @@ import {
   resolveDecisionRoot,
   resolveSessionExecutionRoot,
 } from '../../src/session-execution-root';
+import { routeId } from '../../src/user-configuration';
 import { createWorktreeHost } from '../../src/worktree-host';
 import { legacyWorktreeModel } from '../fixtures/legacy-worktree-model';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
@@ -691,6 +692,7 @@ async function exerciseRootSwitch(
       commandId: 'switch-run',
       request: {
         kind: 'run.start',
+        modelId: routeId('fixture', 'fixed'),
         content:
           autoCreate === 'shell'
             ? 'Create a linked checkout with Git via Shell, edit only its where.txt and verify both directories.'
@@ -782,7 +784,11 @@ async function exerciseRootSwitch(
       await runtime.submitCommand({
         ...second,
         commandId: 'observe-sibling',
-        request: { kind: 'run.start', content: confirmSibling },
+        request: {
+          kind: 'run.start',
+          modelId: routeId('fixture', 'fixed'),
+          content: confirmSibling,
+        },
       });
       // The other session is still in Auto. A sibling checkout is outside
       // its execution root and cannot inherit the first session's Full mode.
@@ -824,7 +830,7 @@ async function exerciseRootSwitch(
       await runtime.submitCommand({
         ...base,
         commandId: 'resume-a',
-        request: { kind: 'run.start', content: resumeA },
+        request: { kind: 'run.start', modelId: routeId('fixture', 'fixed'), content: resumeA },
       });
       expect((await runtime.waitForCommand('resume-a', { timeoutMs: 10000 })).status).toBe(
         'applied',
@@ -859,7 +865,11 @@ async function exerciseRootSwitch(
       await runtime.submitCommand({
         ...base,
         commandId: 'after-compression',
-        request: { kind: 'run.start', content: 'Confirm the current checkout.' },
+        request: {
+          kind: 'run.start',
+          modelId: routeId('fixture', 'fixed'),
+          content: 'Confirm the current checkout.',
+        },
       });
       expect((await runtime.waitForCommand('after-compression', { timeoutMs: 10000 })).status).toBe(
         'applied',
@@ -882,7 +892,11 @@ async function exerciseRootSwitch(
       await runtime.submitCommand({
         ...base,
         commandId: 'mode-changed',
-        request: { kind: 'run.start', content: 'Confirm the session mode.' },
+        request: {
+          kind: 'run.start',
+          modelId: routeId('fixture', 'fixed'),
+          content: 'Confirm the session mode.',
+        },
       });
       expect((await runtime.waitForCommand('mode-changed', { timeoutMs: 10000 })).status).toBe(
         'applied',
@@ -906,7 +920,11 @@ async function exerciseRootSwitch(
       await runtime.submitCommand({
         ...base,
         commandId: 'after-second-compaction',
-        request: { kind: 'run.start', content: 'Confirm both prior candidate checkouts.' },
+        request: {
+          kind: 'run.start',
+          modelId: routeId('fixture', 'fixed'),
+          content: 'Confirm both prior candidate checkouts.',
+        },
       });
       expect(
         (await runtime.waitForCommand('after-second-compaction', { timeoutMs: 10000 })).status,
@@ -937,7 +955,11 @@ async function exerciseRootSwitch(
       await runtime.submitCommand({
         ...base,
         commandId: 'after-sibling-removed',
-        request: { kind: 'run.start', content: 'Check the remaining checkout candidates.' },
+        request: {
+          kind: 'run.start',
+          modelId: routeId('fixture', 'fixed'),
+          content: 'Check the remaining checkout candidates.',
+        },
       });
       expect(
         (await runtime.waitForCommand('after-sibling-removed', { timeoutMs: 10000 })).status,
@@ -949,7 +971,11 @@ async function exerciseRootSwitch(
       await runtime.submitCommand({
         ...base,
         commandId: 'read-replacement',
-        request: { kind: 'run.start', content: observeReplacement },
+        request: {
+          kind: 'run.start',
+          modelId: routeId('fixture', 'fixed'),
+          content: observeReplacement,
+        },
       });
       expect((await runtime.waitForCommand('read-replacement', { timeoutMs: 10000 })).status).toBe(
         'applied',
@@ -988,7 +1014,11 @@ async function exerciseRootSwitch(
       await runtime.submitCommand({
         ...second,
         commandId: 'other-after-compaction',
-        request: { kind: 'run.start', content: 'Check this separate session again.' },
+        request: {
+          kind: 'run.start',
+          modelId: routeId('fixture', 'fixed'),
+          content: 'Check this separate session again.',
+        },
       });
       expect(
         (await runtime.waitForCommand('other-after-compaction', { timeoutMs: 10000 })).status,

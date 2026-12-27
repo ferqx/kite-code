@@ -324,6 +324,7 @@ test('per-Run root and child seal exact inherited IDs despite name collisions; p
       commandId: 'root-work',
       request: {
         kind: 'run.start',
+        modelId: routeId('test', 'parent'),
         content: 'delegate root',
         selectedSkills: ['AlphaGuide', 'AlphaGuide'],
       },
@@ -448,7 +449,12 @@ test.each([
       await f.runtime.submitCommand({
         ...f.base,
         commandId: 'installed-work',
-        request: { kind: 'run.start', content: 'delegate root', selectedSkills: ['Market Guide'] },
+        request: {
+          kind: 'run.start',
+          modelId: routeId('test', 'parent'),
+          content: 'delegate root',
+          selectedSkills: ['Market Guide'],
+        },
       });
       const command = await f.runtime.waitForCommand('installed-work');
       expect(command.status).toBe('applied');
@@ -503,7 +509,12 @@ test('empty and unavailable selectors persist original facts before credentials 
     await f.runtime.submitCommand({
       ...f.base,
       commandId: 'empty',
-      request: { kind: 'run.start', content: 'empty guidance', selectedSkills: [] },
+      request: {
+        kind: 'run.start',
+        modelId: routeId('test', 'parent'),
+        content: 'empty guidance',
+        selectedSkills: [],
+      },
     });
     const emptyCommand = await f.runtime.waitForCommand('empty');
     expect(emptyCommand.status).toBe('applied');
@@ -521,6 +532,7 @@ test('empty and unavailable selectors persist original facts before credentials 
         commandId: id,
         request: {
           kind: 'run.start',
+          modelId: routeId('test', 'parent'),
           content: 'New task: must reject',
           selectedSkills: [...selectors],
         },
@@ -590,7 +602,12 @@ test('parent marker is closed and exact inherited IDs never reinterpret a matchi
     await f.runtime.submitCommand({
       ...f.base,
       commandId: 'parent',
-      request: { kind: 'run.start', content: 'parent facts', selectedSkills: [] },
+      request: {
+        kind: 'run.start',
+        modelId: routeId('test', 'parent'),
+        content: 'parent facts',
+        selectedSkills: [],
+      },
     });
     await f.runtime.waitForCommand('parent');
     const parent = await f.store.getView('s');
@@ -990,7 +1007,12 @@ test('real default Run and direct child keep 301 resolved Skills while unselecte
     await f.runtime.submitCommand({
       ...f.base,
       commandId: 'explicit-bad',
-      request: { kind: 'run.start', content: 'must refuse', selectedSkills: ['bad-options'] },
+      request: {
+        kind: 'run.start',
+        modelId: routeId('test', 'parent'),
+        content: 'must refuse',
+        selectedSkills: ['bad-options'],
+      },
     });
     const denied = await f.runtime.waitForCommand('explicit-bad');
     expect(denied.status).toBe('rejected');
@@ -999,7 +1021,11 @@ test('real default Run and direct child keep 301 resolved Skills while unselecte
     await f.runtime.submitCommand({
       ...f.base,
       commandId: 'default-many',
-      request: { kind: 'run.start', content: 'New task: delegate root' },
+      request: {
+        kind: 'run.start',
+        modelId: routeId('test', 'parent'),
+        content: 'New task: delegate root',
+      },
     });
     expect((await f.runtime.waitForCommand('default-many')).status).toBe('applied');
     await until(
@@ -1108,7 +1134,11 @@ test('live skill switches preserve the built-in catalogue and reject new reads i
       await f.runtime.submitCommand({
         ...f.base,
         commandId,
-        request: { kind: 'run.start', content: 'Read requested knowledge.' },
+        request: {
+          kind: 'run.start',
+          modelId: routeId('test', 'parent'),
+          content: 'Read requested knowledge.',
+        },
       });
       const command = await f.runtime.waitForCommand(commandId);
       expect(command.status).toBe('applied');
@@ -1158,7 +1188,11 @@ test('search_tools type skill discovers new user Skills and withdraws disabled o
       await f.runtime.submitCommand({
         ...f.base,
         commandId,
-        request: { kind: 'run.start', content: 'Find guidance.' },
+        request: {
+          kind: 'run.start',
+          modelId: routeId('test', 'parent'),
+          content: 'Find guidance.',
+        },
       });
       const command = await f.runtime.waitForCommand(commandId);
       expect(command.status).toBe('applied');
@@ -1267,7 +1301,11 @@ test('search_tools explicitly inspects project Skill aliases without admitting o
       await f.runtime.submitCommand({
         ...f.base,
         commandId,
-        request: { kind: 'run.start', content: 'Inspect project Skill aliases and their status.' },
+        request: {
+          kind: 'run.start',
+          modelId: routeId('test', 'parent'),
+          content: 'Inspect project Skill aliases and their status.',
+        },
       });
       const command = await f.runtime.waitForCommand(commandId);
       expect(command.status).toBe('applied');
@@ -1336,7 +1374,11 @@ test('search_tools explicitly inspects project Skill aliases without admitting o
     await f.runtime.submitCommand({
       ...f.base,
       commandId: loadCommand,
-      request: { kind: 'run.start', content: 'Try loading the unavailable alias.' },
+      request: {
+        kind: 'run.start',
+        modelId: routeId('test', 'parent'),
+        content: 'Try loading the unavailable alias.',
+      },
     });
     const loadReceipt = await f.runtime.waitForCommand(loadCommand);
     const loadRunId = (loadReceipt.receipt as { runId: string }).runId;
@@ -1376,7 +1418,11 @@ test('desktop reports an installed disabled project Skill without exposing or lo
       await f.runtime.submitCommand({
         ...f.base,
         commandId,
-        request: { kind: 'run.start', content: 'Check workspace Skill availability.' },
+        request: {
+          kind: 'run.start',
+          modelId: routeId('test', 'parent'),
+          content: 'Check workspace Skill availability.',
+        },
       });
       const receipt = await f.runtime.waitForCommand(commandId);
       expect(receipt.status).toBe('applied');
@@ -1439,7 +1485,11 @@ test('shared Skill changes during a model turn preserve prior messages, tool res
       await f.runtime.submitCommand({
         ...f.base,
         commandId,
-        request: { kind: 'run.start', content: 'Read guidance.' },
+        request: {
+          kind: 'run.start',
+          modelId: routeId('test', 'parent'),
+          content: 'Read guidance.',
+        },
       });
       const command = await f.runtime.waitForCommand(commandId);
       expect(command.status).toBe('applied');

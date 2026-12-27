@@ -291,6 +291,7 @@ async function fixture(
         expectedStoreId,
         commandId: id,
         kind: 'run.start',
+        modelId: routeId('local', 'local'),
         content: `New task: ${id}`,
         ...(plan
           ? {

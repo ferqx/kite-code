@@ -77,7 +77,6 @@ import type {
 } from './mcp-bridge';
 import type { NativeBrowserBridge } from './native-browser-bridge';
 import type { NativeWindowMenuBridge } from './native-menu-bridge';
-import type { NativeModelPreferenceBridge } from './native-model-preference-bridge';
 import type { NativePlanModeBridge } from './native-plan-mode';
 import type {
   NativePlanProgressRequest,
@@ -426,7 +425,6 @@ export type NativeModelSettingsFacts = {
   providerEfforts?: ModelSettingsView['providerEfforts'];
   modelRoles?: ModelSettingsView['modelRoles'];
   selectedModelId?: string;
-  recommendedModel?: NativeRecommendedModel;
   models: {
     id: string;
     provider?: string;
@@ -1762,7 +1760,6 @@ declare global {
       NativeBridge &
         Partial<
           NativeThemeBridge &
-            NativeModelPreferenceBridge &
             NativePlanModeBridge &
             NativeWindowBridge &
             NativeWindowMenuBridge &

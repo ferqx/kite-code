@@ -8,6 +8,7 @@ import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { createDefaultProcessConfiguration } from '@kite-ai/service/configuration';
 import { registerBackgroundContextProjection } from '../../../../packages/agent/src/context-estimate';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 export const original = 'Original tool evidence 1\n'.repeat(2900);
@@ -100,7 +101,7 @@ async function startHot(root: string, baseURL: string, cut: string) {
   await runtime.submitCommand({
     ...scope,
     commandId: 'work',
-    request: { kind: 'run.start', content: work },
+    request: { kind: 'run.start', modelId: routeId('local', 'fixed'), content: work },
   });
   if (cut.endsWith('projection'))
     await Promise.race([

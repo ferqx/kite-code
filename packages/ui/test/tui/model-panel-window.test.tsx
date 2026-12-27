@@ -4,7 +4,7 @@ import type { TuiController } from '../../src/tui/controller';
 import { TuiModelPanel } from '../../src/tui/model-panel';
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 25));
-test('model window starts at actual default and effort, single Enter selection preserves chosen model', async () => {
+test('model window starts at the session selection and effort, single Enter selection preserves chosen model', async () => {
   const choices: unknown[] = [];
   const models = Array.from({ length: 18 }, (_, i) => ({
     id: `model-${String(i).padStart(2, '0')}`,
@@ -19,7 +19,8 @@ test('model window starts at actual default and effort, single Enter selection p
   }));
   const state = {
     panel: 'models',
-    models: { defaultModelId: 'model-15', models, errors: [] },
+    sessionModelId: 'model-15',
+    models: { defaultModelId: 'model-00', models, errors: [] },
     stale: false,
   };
   const controller = {
@@ -45,7 +46,7 @@ test('model window starts at actual default and effort, single Enter selection p
     await tick();
     ui.stdin.write('\r');
     await tick();
-    expect(choices).toEqual([{ kind: 'default', modelId: 'model-15' }]);
+    expect(choices).toEqual([{ kind: 'session', modelId: 'model-15' }]);
     state.panel = 'effort';
     ui.rerender(<TuiModelPanel controller={controller} />);
     await tick();

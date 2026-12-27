@@ -132,7 +132,7 @@ test('search choices stay distinct after disambiguation and full aliases still b
     );
     const selected = bindings.find(({ provider }) => provider.id === long)!;
     expect(selected.choice.name).toBe(long.slice(0, 120));
-    expect(automaticWebSearchConfiguration(user).derivedDeepSeek).toEqual({
+    expect(automaticWebSearchConfiguration(user, long).derivedDeepSeek).toEqual({
       status: 'configured',
       label: long.slice(0, 120),
     });
@@ -361,7 +361,7 @@ test('official normalized DeepSeek account supplies a fallback without a manual 
   expect(reads).toBe(1);
 });
 
-test('current eligible alias then user default wins; independent unselected payment accounts stay ambiguous', () => {
+test('only a current eligible alias resolves multiple payment accounts, ignoring old user defaults', () => {
   const connection = (providerName: string) => ({
     providerName,
     provider: 'deepseek',
@@ -388,7 +388,7 @@ test('current eligible alias then user default wins; independent unselected paym
     expect(
       automaticWebSearchConfiguration({ ...user, modelId: 'a-model' }, 'ineligible')
         .searchProviders[0]?.id,
-    ).toBe(b.providerName);
+    ).toBeUndefined();
     expect(
       automaticWebSearchConfiguration({
         ...user,

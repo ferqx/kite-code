@@ -19,6 +19,7 @@ import {
 import { persistentWorktreeDirectory } from '../../../../tests/fixtures/worktree-filesystem';
 import { startService } from '../../src';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
+import { routeId } from '../../src/user-configuration';
 import { createWorktreeHost } from '../../src/worktree-host';
 import { legacyWorktreeModel } from '../fixtures/legacy-worktree-model';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
@@ -269,7 +270,11 @@ native(
         await runtime.submitCommand({
           ...base,
           commandId: action,
-          request: { kind: 'run.start', content: `新任务：${action}` },
+          request: {
+            kind: 'run.start',
+            modelId: routeId('fixed', 'fixed'),
+            content: `新任务：${action}`,
+          },
         });
         let settled = false;
         const waiting = runtime.waitForCommand(action, { timeoutMs: 20000 }).finally(() => {
@@ -411,7 +416,11 @@ native(
       await runtime.submitCommand({
         ...base,
         commandId: 'observe-list',
-        request: { kind: 'run.start', content: '新任务：observeList' },
+        request: {
+          kind: 'run.start',
+          modelId: routeId('fixed', 'fixed'),
+          content: '新任务：observeList',
+        },
       });
       expect((await runtime.waitForCommand('observe-list', { timeoutMs: 20000 })).status).toBe(
         'applied',
@@ -441,7 +450,11 @@ native(
       await runtime.submitCommand({
         ...base,
         commandId: 'replay',
-        request: { kind: 'run.start', content: '新任务：replay' },
+        request: {
+          kind: 'run.start',
+          modelId: routeId('fixed', 'fixed'),
+          content: '新任务：replay',
+        },
       });
       expect((await runtime.waitForCommand('replay', { timeoutMs: 20000 })).status).toBe('applied');
       const executions = await store.listExecutions('s');

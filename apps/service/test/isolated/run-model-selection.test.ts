@@ -444,19 +444,30 @@ test('existing user configuration drives the catalog, saved selection and actual
       ['custom', 'user-second'],
     ]);
     expect(JSON.stringify(read)).not.toContain('OWNED_INLINE_KEY');
-    await f.submit('user-first', { kind: 'run.start', content: 'New task: hello' });
+    await f.submit('user-first', {
+      kind: 'run.start',
+      modelId: read.models[0]!.id,
+      content: 'New task: hello',
+    });
     expect(f.requests.at(-1)!.body.model).toBe('user-first');
     expect(f.requests.at(-1)!.authorization).toBe('Bearer fixture');
-    await manager.updateModels({
-      scope: 'user',
-      expectedStoreId: f.base.expectedStoreId,
-      subjectId: 'user',
-      commandId: 'user-default-second',
-      expectedReadSet: read.readSet!,
-      operation: { kind: 'default', modelId: read.models[1]!.id },
+    const denied = await manager
+      .updateModels({
+        scope: 'user',
+        expectedStoreId: f.base.expectedStoreId,
+        subjectId: 'user',
+        commandId: 'user-default-second',
+        expectedReadSet: read.readSet!,
+        operation: { kind: 'default', modelId: read.models[1]!.id },
+      })
+      .catch((error: unknown) => error);
+    expect(denied).toMatchObject({ code: 'model_settings_default_removed' });
+    expect(JSON.parse(readFileSync(f.file, 'utf8')).agent.model).toBe('custom:user-first');
+    await f.submit('user-second', {
+      kind: 'run.start',
+      modelId: read.models[1]!.id,
+      content: 'New task: hello',
     });
-    expect(JSON.parse(readFileSync(f.file, 'utf8')).agent.model).toBe('custom:user-second');
-    await f.submit('user-second', { kind: 'run.start', content: 'New task: hello' });
     expect(f.requests.at(-1)!.body.model).toBe('user-second');
     expect(f.credentialReads).toBe(2);
     const providers = await manager.readProviders({ expectedStoreId: f.base.expectedStoreId });
@@ -520,6 +531,7 @@ test('actual Files read cannot expose the user configuration outside the Profile
     writeFileSync(f.file, text);
     const view = await f.submit('protected-user-configuration', {
       kind: 'run.start',
+      modelId: runIdFor('compatible'),
       content: 'read configuration',
     });
     const read = view.executions.find((execution) => execution.definitionId === 'files.read');
@@ -533,7 +545,7 @@ test('actual Files read cannot expose the user configuration outside the Profile
   }
 });
 
-test('explicit per-Run model chooses its actual provider route and name while default selection stays unchanged', async () => {
+test('explicit per-Run model chooses its actual provider route and name and later unselected inputs inherit the session route', async () => {
   const f = await fixture();
   try {
     for (const family of ['openai', 'deepseek', 'ollama']) {
@@ -556,12 +568,8 @@ test('explicit per-Run model chooses its actual provider route and name while de
         family === 'openai' ? 'low' : undefined,
       );
     }
-    await f.submit('default', { kind: 'run.start', content: 'New task: hello' });
-    expect(f.requests.at(-1)).toMatchObject({
-      path: '/compatible/v1/chat/completions',
-      body: { model: 'actual-compatible' },
-    });
-    expect(f.requests.at(-1)!.body).not.toHaveProperty('reasoning_effort');
+    await f.submit('session-choice', { kind: 'run.start', content: 'New task: hello' });
+    expect(f.requests.at(-1)?.body.model).toBe('actual-ollama');
     expect(JSON.parse(readFileSync(f.file, 'utf8'))).toEqual(
       JSON.parse(JSON.stringify(f.document(f.config.models))),
     );

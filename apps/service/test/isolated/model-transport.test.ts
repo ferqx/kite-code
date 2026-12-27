@@ -13,6 +13,7 @@ import { WebFetchError } from '@kite-ai/agent/web-fetch';
 import { privateDirectory } from '@kite-ai/agent/windows-path-security';
 import { createCompatibleModelBinding, createSdkModelAdapter } from '@kite-ai/ai/sdk';
 import { resolveModelTransport } from '../../src/model-transport';
+import { routeId } from '../../src/user-configuration';
 import { encodeFrames, responseFrames } from '../fixtures/responses-wire';
 import { userConfigurationPath } from '../fixtures/user-configuration-fixture';
 
@@ -419,7 +420,7 @@ for (const desktopVisuals of [false, true])
         await runtime.submitCommand({
           ...base,
           commandId: 'proxy-run',
-          request: { kind: 'run.start', content: 'hello' },
+          request: { kind: 'run.start', modelId: routeId('local', 'fixture'), content: 'hello' },
         });
         const deadline = Date.now() + 7000;
         let completed: RunRecord | undefined;

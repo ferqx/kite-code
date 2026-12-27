@@ -10,14 +10,9 @@ import type {
   NativeBridge,
   NativeModelSettingsFacts,
   NativeReasoningEffort,
-  NativeRecommendedModel,
   NativeSelection,
 } from './native-bridge';
 import { NativeDisplayCache } from './native-display-cache';
-import {
-  readNativeRecommendedModel,
-  rememberNativeRecommendedModel,
-} from './native-model-preference';
 import {
   chatEffortChoices,
   configuredProviderEfforts,
@@ -146,12 +141,6 @@ export class NativeModelSnapshots {
     this.observe(scope);
     this.entries.set(scope.displayKey, facts);
   }
-  recommend(scope: ReturnType<typeof nativeModelScope>, choice: NativeRecommendedModel) {
-    if (this.boundary !== scope.boundary) return;
-    const key = JSON.stringify(['preparing', undefined, undefined]);
-    const facts = this.entries.get(key);
-    if (facts) this.entries.set(key, { ...facts, recommendedModel: choice });
-  }
   async prepare(
     bridge: NativeBridge,
     generation: number,
@@ -210,9 +199,7 @@ export async function prepareNativeModels(
       throw Error('store_identity_mismatch');
     return {
       key: scope.readKey,
-      facts: preparing
-        ? { ...response, recommendedModel: await readNativeRecommendedModel(response.storeId) }
-        : response,
+      facts: response,
       error: '',
     };
   } catch (cause) {
@@ -264,29 +251,18 @@ export function resolveNativeModelChoice(
         model.configured &&
         (!protocol.protocol || modelProtocol(model) === protocol.protocol),
     ) ?? [];
-  const recommendation = preparing ? facts?.recommendedModel : undefined;
-  const recommended = models.find((model) => model.id === recommendation?.modelId);
   const forkModel = preparing ? undefined : selection?.forkModel;
   const requestedId =
     value.modelId ??
     (preparing
       ? undefined
       : (facts?.selectedModelId ?? forkModel?.modelId ?? scheduledSessionModel(selection)));
-  const selectedId = requestedId ?? recommended?.id;
-  const selected = models.find((model) => model.id === selectedId);
+  const selected = models.find((model) => model.id === requestedId);
   const supported = selected ? chatEffortChoices(selected, facts) : [];
   const previousEffort = preparing ? undefined : previousSessionEffort(selection, selected?.id);
-  const recommendedEffort =
-    preparing && value.modelId === undefined && recommended?.id === selected?.id
-      ? recommendation?.reasoningEffort
-      : undefined;
   const forkEffort = forkModel?.modelId === selected?.id ? forkModel?.reasoningEffort : undefined;
   const requestEffort = selected
-    ? allowedPreference(
-        facts,
-        selected,
-        value.reasoningEffort ?? previousEffort ?? forkEffort ?? recommendedEffort,
-      )
+    ? allowedPreference(facts, selected, value.reasoningEffort ?? previousEffort ?? forkEffort)
     : undefined;
   const modelEffort = selected
     ? resolveThinkingEffort(allowedPreference(facts, selected, selected.reasoningEffort), supported)
@@ -356,7 +332,6 @@ export function NativeModelPicker({
     reading: boolean;
     error: string;
   }>();
-  const [saveError, setSaveError] = useState<string>();
   const preparedState =
     prepared?.key === readKey && (!prepared.facts || prepared.facts.storeId === scope.storeId)
       ? { ...prepared, reading: false }
@@ -483,53 +458,9 @@ export function NativeModelPicker({
       sequence.current++;
     };
   }, [readKey, bridge, prepared, disabled, preview]);
-  const preferenceSequence = useRef(0);
-  // Retire an in-flight preference write when its page is closed or changes scope.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Exact read scope owns the preference attempt.
-  useLayoutEffect(
-    () => () => {
-      preferenceSequence.current++;
-    },
-    [readKey, disabled, preview, reportError],
-  );
-  async function remember(
-    choice: NativeModelChoice,
-    effectiveEffort?: NativeReasoningEffort | null,
-  ) {
-    onChange(choice);
-    if (!facts || !choice.modelId) return;
-    const recommendation = {
-      modelId: choice.modelId,
-      ...(effectiveEffort == null ? {} : { reasoningEffort: effectiveEffort }),
-    };
-    const request = ++preferenceSequence.current;
-    const original = readKey;
-    try {
-      await rememberNativeRecommendedModel(facts.storeId, recommendation);
-      if (current.current !== original || preferenceSequence.current !== request) return;
-      snapshots.recommend(scope, recommendation);
-      setSaveError(undefined);
-    } catch {
-      if (current.current !== original || preferenceSequence.current !== request) return;
-      if (reportErrorRef.current)
-        reportErrorRef.current(settingsCopy('cannotSaveTheRecommendationThisSelection'));
-      else setSaveError(readKey);
-    }
-  }
   function choose(modelId: string) {
     const model = models.find((entry) => entry.id === modelId);
-    if (!reading && !error && !disabled && !protocol.unavailable && model)
-      remember(
-        { modelId },
-        resolveThinkingEffort(
-          allowedPreference(
-            facts,
-            model,
-            preparing ? undefined : previousSessionEffort(selection, modelId),
-          ) ?? allowedPreference(facts, model, model.reasoningEffort),
-          chatEffortChoices(model, facts),
-        ),
-      );
+    if (!reading && !error && !disabled && !protocol.unavailable && model) onChange({ modelId });
   }
   function setEffort(reasoningEffort: NativeReasoningEffort) {
     if (
@@ -541,14 +472,7 @@ export function NativeModelPicker({
       !supported.includes(reasoningEffort)
     )
       return;
-    remember(
-      {
-        ...value,
-        ...(value.modelId === undefined ? { modelId: selected.id } : {}),
-        reasoningEffort,
-      },
-      reasoningEffort,
-    );
+    onChange({ ...value, modelId: selected.id, reasoningEffort });
   }
   // A first-send label must not short-circuit the selected session's own read.
   const visible =
@@ -606,9 +530,6 @@ export function NativeModelPicker({
           {settingsCopy('modelDirectoryUnavailable')}
           {error}
         </p>
-      )}
-      {!reportError && !preview && saveError === readKey && (
-        <p role="alert">{settingsCopy('unableToSaveModelAndReasoning')}</p>
       )}
       {!preview && selected && !allowedEffort && (
         <p role="alert">{settingsCopy('previousReasoningLevelUnavailableSelectAgain')}</p>

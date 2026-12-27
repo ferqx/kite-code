@@ -620,31 +620,16 @@ export function createBindings(
     async resolveRoute(scope) {
       const runtime = runtimeForSearch();
       const user = userConfiguration.read().value;
-      const preference = await runtime.readLatestBusinessModelPreference(scope);
+      const id = scope.modelId ?? (await runtime.readLatestBusinessModelPreference(scope))?.modelId;
       const host = explicitConfiguration(explicit);
       const effective = resolveConfiguration({
         defaults: configurationDefaults,
         user,
         explicit: host,
       });
-      const id = preference?.modelId ?? effective.modelId;
       const model = effective.models?.find((m) => m.id === id && m.enabled !== false);
-      // A completed Run identifies the model, even when list order supplied it. Only an explicit
-      // model selection on its original command can override the configured search default.
-      const run = preference && (await runtime.getRun(preference.runId));
-      const command = run && (await runtime.getCommand(run.originCommandId));
-      const requested = command?.request;
-      const selectedModelId =
-        requested &&
-        typeof requested === 'object' &&
-        !Array.isArray(requested) &&
-        typeof requested.modelId === 'string' &&
-        requested.modelId === id
-          ? requested.modelId
-          : typeof host.modelId === 'string'
-            ? host.modelId
-            : undefined;
-      return search.test(user, model, scope, selectedModelId);
+      if (id !== undefined && !model) throw new AgentError('model_choice_unavailable');
+      return search.test(user, model, scope, model?.id);
     },
   });
   const businessTools = new Map((planning.extension.tools ?? []).map((tool) => [tool.id, tool]));

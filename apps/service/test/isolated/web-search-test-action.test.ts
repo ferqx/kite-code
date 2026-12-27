@@ -482,19 +482,28 @@ test('the Service sends the test probe only to an explicitly selected DeepSeek a
       String(models.find((model) => model.providerName === alias)!.id);
     expect(await runtime.readLatestBusinessModelPreference(owner)).toBeNull();
     await unavailable('fresh');
-    expect(await run('implicit')).toMatchObject({ modelId: modelId('primary') });
-    expect(obj((await runtime.getCommand('implicit'))?.request)).not.toHaveProperty('modelId');
+    await client.startRun('s', {
+      kind: 'run.start',
+      expectedStoreId,
+      commandId: 'implicit',
+      content: 'New task: reply with a word.',
+    });
+    expect(await runtime.waitForCommand('implicit', { timeoutMs: 5000 })).toMatchObject({
+      status: 'rejected',
+      receipt: { reason: 'model_selection_required' },
+    });
     await unavailable('implicit-probe');
     configure('secondary');
-    await checked('current-selection', 'secondary');
-    configure();
+    await unavailable('ignored-legacy-default');
     expect(await run('explicit', modelId('primary'))).toMatchObject({
       modelId: modelId('primary'),
     });
+    await checked('current-selection', 'primary');
+    configure();
     await checked('previous-selection', 'primary');
     await probe('previous-selection');
-    expect(wire).toEqual(['secondary', 'primary']);
-    expect(fixed.requests).toHaveLength(2);
+    expect(wire).toEqual(['primary', 'primary']);
+    expect(fixed.requests).toHaveLength(1);
   } finally {
     client.disposeNetwork();
     await service.close();

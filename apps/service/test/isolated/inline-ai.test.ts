@@ -138,7 +138,7 @@ test('paired Inline AI validates single and multi-object edits without chat turn
       mode: 'full',
       trusted: true,
     });
-    const before = await runtime.listMessages('s');
+    let before = await runtime.listMessages('s');
     const threadId = crypto.randomUUID();
     const receipts: number[][] = [];
     const call = (text: string, previous: string[]) =>
@@ -165,6 +165,19 @@ test('paired Inline AI validates single and multi-object edits without chat turn
         AbortSignal.timeout(6000),
         (total, cached) => receipts.push([total, cached]),
       );
+    expect(await call('原始', []).catch((e: Error) => e.message)).toBe('inline_model_unavailable');
+    expect(requests).toHaveLength(0);
+    await client.startRun('s', {
+      kind: 'run.start',
+      commandId: 'select-fixed',
+      expectedStoreId,
+      modelId: 'fixed',
+      content: 'New task: ready',
+    });
+    await runtime.waitForCommand('select-fixed', { timeoutMs: 5000 });
+    expect((await client.getView('s')).runs.at(-1)?.status).toBe('completed');
+    before = await runtime.listMessages('s');
+    requests.length = 0;
     expect(await call('原始', [])).toEqual([{ id: '2', text: ['改后'] }]);
     expect(await call('改后', ['改短'])).toEqual([{ id: '2', text: ['再改'] }]);
     expect(receipts).toEqual([[2000, 1024]]);

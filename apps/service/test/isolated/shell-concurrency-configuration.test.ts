@@ -200,7 +200,11 @@ test.skipIf(process.platform !== 'win32')(
       runtime.submitCommand({
         ...identity(sessionId),
         commandId,
-        request: { kind: 'run.start', content: 'Run the isolated Shell concurrency fixture.' },
+        request: {
+          kind: 'run.start',
+          modelId: 'fixed',
+          content: 'Run the isolated Shell concurrency fixture.',
+        },
       });
     let bOwner: ReturnType<typeof retainWindowsOwnedProcessObservation> | undefined;
     try {

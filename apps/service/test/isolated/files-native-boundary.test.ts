@@ -17,6 +17,7 @@ import {
   temporaryDirectory,
 } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 import { localModelConfiguration } from '../fixtures/user-configuration-fixture';
 
@@ -198,6 +199,7 @@ test('actual default Service reads ordinary files and rejects protected assets a
       subjectId: 'owner',
       request: {
         kind: 'run.start',
+        modelId: routeId('local', 'local'),
         content: '新任务：Verify the exact ordinary read and native protection.',
       },
     });
@@ -254,7 +256,11 @@ test('actual default Service reads ordinary files and rejects protected assets a
       sessionId: 's',
       commandId: 'replaced-root',
       subjectId: 'owner',
-      request: { kind: 'run.start', content: 'Verify access after replacing the workspace.' },
+      request: {
+        kind: 'run.start',
+        modelId: routeId('local', 'local'),
+        content: 'Verify access after replacing the workspace.',
+      },
     });
     await runtime.waitForCommand('replaced-root', { timeoutMs: 10000 });
     expect(readFileSync(sourcePath, 'utf8')).toBe(replacementText);

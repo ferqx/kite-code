@@ -29,6 +29,7 @@ import {
   temporaryDirectory,
 } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
+import { routeId } from '../../src/user-configuration';
 import {
   boundWindowsEnvironment,
   minimalWindowsEnvironment,
@@ -697,6 +698,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
             commandId: 'start',
             request: {
               kind: 'run.start',
+              modelId: routeId('local', 'unused'),
               content: 'Read the fixture, run the exact scripts, then query the workspace again.',
             },
           });
@@ -742,6 +744,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               commandId: 'public-probes',
               request: {
                 kind: 'run.start',
+                modelId: routeId('local', 'unused'),
                 content: 'Validate the two scoped proxy probes, public and private.',
               },
             });
@@ -1212,7 +1215,11 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
           await runtime.submitCommand({
             ...identity,
             commandId,
-            request: { kind: 'run.start', content: 'Run the exact local fixture script.' },
+            request: {
+              kind: 'run.start',
+              modelId: routeId('local', 'unused'),
+              content: 'Run the exact local fixture script.',
+            },
           });
           const pending = { expectedStoreId, sessionId, state: 'pending' as const };
           const deadline = Date.now() + 10000;

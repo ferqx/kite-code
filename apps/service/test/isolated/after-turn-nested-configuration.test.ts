@@ -243,7 +243,12 @@ for (const mode of ['spawn', 'followup'] as const) {
       await f.runtime.submitCommand({
         ...f.identity,
         commandId: 'work',
-        request: { kind: 'run.start', content: 'initial delegate', selectedSkills: ['AlphaGuide'] },
+        request: {
+          kind: 'run.start',
+          modelId: routeId('local', 'parent'),
+          content: 'initial delegate',
+          selectedSkills: ['AlphaGuide'],
+        },
       });
       await f.runtime.waitForCommand('work', { timeoutMs: 7000 });
       const first = await until(async () =>
@@ -285,6 +290,7 @@ for (const mode of ['spawn', 'followup'] as const) {
           commandId: 'followup-work',
           request: {
             kind: 'run.start',
+            modelId: routeId('local', 'parent'),
             content: 'New task: independently authorized new work',
             selectedSkills: ['AlphaGuide'],
           },

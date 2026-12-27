@@ -309,14 +309,14 @@ test('Native settings lost receipt keeps original read set and command across se
   );
   const facts = await reader.read();
   expect(() => reader.submit(facts.observationId, { kind: 'default', modelId: 'model-c' })).toThrow(
-    'model_settings_model_unconfigured',
+    'model_settings_default_removed',
   );
-  const operation = { kind: 'default' as const, modelId: 'model-b' };
+  const operation = { kind: 'enabled' as const, modelId: 'model-b', enabled: false };
   const first = reader.submit(facts.observationId, operation);
   expect(reader.submit(facts.observationId, operation)).toBe(first);
   operation.modelId = 'mutated';
   expect(writes).toHaveLength(1);
-  expect(writes[0]?.operation).toEqual({ kind: 'default', modelId: 'model-b' });
+  expect(writes[0]?.operation).toEqual({ kind: 'enabled', modelId: 'model-b', enabled: false });
   expect(writes[0]?.expectedReadSet).toEqual(base.readSet!);
   scope = { ...scope, storeId: 'other-store', sessionId: 'other', selection: 2 };
   reader.release();
@@ -326,7 +326,7 @@ test('Native settings lost receipt keeps original read set and command across se
   expect(original).toMatchObject({
     phase: 'unknown',
     storeId: 'store',
-    operation: { kind: 'default', modelId: 'model-b' },
+    operation: { kind: 'enabled', modelId: 'model-b', enabled: false },
   });
   expect((await reader.lookup(original.commandId)).phase).toBe('applied');
   expect(gets).toEqual([{ commandId: writes[0]!.commandId, options: { storeId: 'store' } }]);
@@ -361,7 +361,7 @@ test('Native settings pending blocks same scope; mismatched receipts stay unknow
   );
   const facts = await reader.read();
   await expect(
-    reader.submit(facts.observationId, { kind: 'default', modelId: 'model-b' }),
+    reader.submit(facts.observationId, { kind: 'enabled', modelId: 'model-b', enabled: false }),
   ).rejects.toMatchObject({ code: 'network_outcome_unknown' });
   expect(reader.submissions[0]?.phase).toBe('unknown');
   const refreshed = await reader.read();
@@ -389,10 +389,14 @@ test('Native settings pending blocks same scope; mismatched receipts stay unknow
   );
   const observed = await other.read();
   expect(
-    await other.submit(observed.observationId, { kind: 'default', modelId: 'model-b' }),
+    await other.submit(observed.observationId, {
+      kind: 'enabled',
+      modelId: 'model-b',
+      enabled: false,
+    }),
   ).toMatchObject({ phase: 'failed', error: 'configuration_conflict' });
   expect(() =>
-    other.submit(observed.observationId, { kind: 'default', modelId: 'model-b' }),
+    other.submit(observed.observationId, { kind: 'enabled', modelId: 'model-b', enabled: false }),
   ).toThrow('configuration_intent_consumed');
 });
 
@@ -858,12 +862,12 @@ test('Native model settings can disable the configured default and every model, 
     ).phase,
   ).toBe('applied');
   observed = await reader.read();
-  expect(observed.defaultModelId).toBe('model-a');
+  expect(observed.defaultModelId).toBeNull();
   expect(observed.models.find((model) => model.id === 'model-a')!.enabled).toBe(false);
-  // Explicitly assigning a default still requires a usable enabled model.
+  // Legacy requests cannot restore a process-wide selection.
   expect(() =>
     reader.submit(observed.observationId, { kind: 'default', modelId: 'model-a' }),
-  ).toThrow('model_settings_model_unconfigured');
+  ).toThrow('model_settings_default_removed');
   await reader.submit(observed.observationId, {
     kind: 'enabled',
     modelId: 'model-b',
@@ -871,7 +875,7 @@ test('Native model settings can disable the configured default and every model, 
   });
   observed = await reader.read();
   expect(observed.models.every((model) => !model.enabled)).toBe(true);
-  expect(observed.defaultModelId).toBe('model-a');
+  expect(observed.defaultModelId).toBeNull();
   expect(observed.canWrite).toBe(true);
   await reader.submit(observed.observationId, {
     kind: 'enabled',
@@ -880,7 +884,7 @@ test('Native model settings can disable the configured default and every model, 
   });
   observed = await reader.read();
   expect(observed.models.find((model) => model.id === 'model-a')!.enabled).toBe(true);
-  expect(observed.defaultModelId).toBe('model-a');
+  expect(observed.defaultModelId).toBeNull();
   expect(writes.map((input) => input.operation)).toEqual([
     { kind: 'enabled', modelId: 'model-a', enabled: false },
     { kind: 'enabled', modelId: 'model-b', enabled: false },
@@ -930,6 +934,6 @@ test('a lost default-disable receipt keeps the original unknown guard and settle
   expect(lookups).toEqual([original.commandId]);
   expect(writes).toHaveLength(1);
   const fresh = await reader.read();
-  expect(fresh.defaultModelId).toBe('model-a');
+  expect(fresh.defaultModelId).toBeNull();
   expect(fresh.models[0]!.enabled).toBe(false);
 });

@@ -52,8 +52,6 @@ export function projectModelReferences(
     const prior = priorNames?.get(String(row.id));
     if (prior) renamed.set(routeId(String(row.providerName), prior), String(row.id));
   }
-  const selected = String(original.modelId);
-  if (removed.has(selected)) result.modelId = renamed.get(selected) ?? null;
   const roles = roleObject(structuredClone(original.modelRoles));
   const fast = roleObject(roles?.fast);
   if (!roles || !fast) return result;
@@ -65,7 +63,6 @@ export function projectModelReferences(
     target.model = replacement;
     return true;
   };
-  // An absent fast role follows the default, including its normal effort policy.
   if (!update(fast)) {
     delete result.modelRoles;
     return result;
@@ -234,7 +231,6 @@ export function createUserConfiguration(
             { ...metadata, ...preferences?.models?.[name] },
           ]),
         ),
-        ...(local.defaultModel ? { model: local.defaultModel } : {}),
         ...(local.reasoningEffort ? { effort: local.reasoningEffort } : {}),
       },
     };
@@ -289,9 +285,6 @@ export function createUserConfiguration(
     const efforts: JsonObject = {};
     const models: JsonObject[] = [];
     const connections: JsonObject[] = [];
-    const declaredDefaults: string[] = [];
-
-    let localPreferred: string | undefined;
     for (const [alias, value] of Object.entries(providers)) {
       const provider = object(value);
       const metadataConnection = connection(alias, provider);
@@ -342,18 +335,8 @@ export function createUserConfiguration(
             : {}),
           ...(Object.keys(options).length ? { options } : {}),
         });
-        if (
-          enabled &&
-          metadataConnection.provider === 'codex' &&
-          (provider.model === name || metadata.default === true)
-        ) {
-          declaredDefaults.push(id);
-          localPreferred ??= id;
-        }
       }
     }
-    const selection = route(agent.model);
-    const selectedId = selection && routeId(selection.provider, selection.name);
     const modelIds = new Set(models.map((model) => String(model.id)));
     const roles = parseModelRoles(agent.modelRoles, (value) => {
       if (value === undefined) return;
@@ -377,18 +360,6 @@ export function createUserConfiguration(
     };
     delete result.model;
     delete result.modelRoles;
-    const fallback = models
-      .filter(
-        (m) =>
-          m.enabled &&
-          m.provider !== 'codex' &&
-          (m.credentialRef || (m.provider !== 'deepseek' && m.provider !== 'openai')),
-      )
-      .sort((a, b) => {
-        const left = String(a.providerName) + ':' + String(a.model),
-          right = String(b.providerName) + ':' + String(b.model);
-        return left < right ? -1 : left > right ? 1 : 0;
-      })[0];
     if (roles) {
       assertRoleEfforts(result, models, roles);
       result.modelRoles = roles as unknown as Json;
@@ -399,14 +370,8 @@ export function createUserConfiguration(
         ...result,
         models,
         _providerConnections: connections,
-        // The inferred default may change when the catalogue changes. Only declared defaults can select a paid search account.
-        _declaredDefaultModelIds: selectedId ? [selectedId] : declaredDefaults,
-        modelId:
-          selectedId ??
-          fallback?.id ??
-          localPreferred ??
-          models.find((model) => model.enabled && model.provider === 'codex')?.id ??
-          null,
+        // Legacy agent.model is readable but never selects an account for a session.
+        modelId: null,
       },
     };
   }
@@ -456,6 +421,8 @@ export function createUserConfiguration(
           )?.providerName;
     if (removeProviderConnection !== undefined && typeof removedAlias !== 'string')
       throw new ConfigurationError('provider_settings_override');
+    if (operations.some((op) => op.path[0] === 'modelId'))
+      throw new ConfigurationError('model_settings_default_removed');
     const desired = structuredClone(original);
     for (const edit of operations) {
       let parent: JsonObject | Json[] = desired;
@@ -517,15 +484,16 @@ export function createUserConfiguration(
         });
       } else edits.push(op);
     }
+    if (
+      data.agent?.model !== undefined &&
+      operations.some((op) =>
+        ['models', 'modelRoles', 'modelOptions', 'providerEfforts'].includes(String(op.path[0])),
+      )
+    )
+      edits.push({ kind: 'remove', path: ['agent', 'model'] });
     const models = desired.models as JsonObject[];
     if (operations.some((op) => op.path[0] === 'models')) {
       const refs = projectModelReferences(original, models, priorNames);
-      // Catalogue remaps are defaults for untouched references, not overrides of
-      // explicit choices made in the same atomic edit.
-      if (operations.some((op) => op.path[0] === 'modelId')) {
-        if (desired.modelId != null && !models.some((model) => model.id === desired.modelId))
-          throw new ConfigurationError('invalid_user_model_selection');
-      } else if (data.agent?.model) desired.modelId = refs.modelId!;
       if (!operations.some((op) => op.path[0] === 'modelRoles')) {
         if (refs.modelRoles === undefined) delete desired.modelRoles;
         else desired.modelRoles = refs.modelRoles;
@@ -625,19 +593,6 @@ export function createUserConfiguration(
           edits.push({ kind: 'set', path, value: provider });
         } else edits.push(...changes);
       }
-    }
-    if (
-      desired.modelId !== original.modelId ||
-      (!data.agent?.model && operations.some((op) => op.path[0] === 'modelId'))
-    ) {
-      const selected = models.find((m) => m.id === desired.modelId);
-      if (selected)
-        edits.push({
-          kind: 'set',
-          path: ['agent', 'model'],
-          value: String(selected.providerName) + ':' + String(selected.model),
-        });
-      else if (data.agent?.model) edits.push({ kind: 'remove', path: ['agent', 'model'] });
     }
     if (
       JSON.stringify(desired.modelRoles ?? null) !== JSON.stringify(original.modelRoles ?? null)

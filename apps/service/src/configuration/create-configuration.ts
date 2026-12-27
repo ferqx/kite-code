@@ -351,8 +351,7 @@ export function createConfiguration(
         user: userConfiguration.read().value,
         explicit: explicitConfiguration(explicit),
       });
-      const id = preference ?? effective.modelId;
-      const selected = effective.models?.find((m) => m.enabled !== false && (!id || m.id === id));
+      const selected = effective.models?.find((m) => m.enabled !== false && m.id === preference);
       if (!selected) throw Error('inline_model_unavailable');
       const scope = {
         sessionId: input.sessionId,

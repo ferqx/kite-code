@@ -19,6 +19,7 @@ import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { readApprovalOptions } from '@kite-ai/client';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 test('a durable exact file grant covers a later batch after reopening; once stays separate', async () => {
@@ -119,7 +120,11 @@ test('a durable exact file grant covers a later batch after reopening; once stay
       sessionId,
       subjectId,
       commandId,
-      request: { kind: 'run.start', content: `Test step: ${commandId}` },
+      request: {
+        kind: 'run.start',
+        modelId: routeId('local', 'local'),
+        content: `Test step: ${commandId}`,
+      },
     });
   };
   async function pending(sessionId = 'a') {

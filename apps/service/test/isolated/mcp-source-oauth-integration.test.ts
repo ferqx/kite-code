@@ -779,6 +779,7 @@ test('implicit real 401 permits approved Login; only a fresh approved Run calls 
       expectedStoreId: cold.storeId,
       commandId: 'fresh-tool',
       kind: 'run.start',
+      modelId: 'owned',
       content: 'Call the connected owned_effect tool once with value exact.',
     });
     await approve(cold, /^mcp\.mcp-/);

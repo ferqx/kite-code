@@ -9,6 +9,7 @@ import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createAgentPluginStore } from '../../src/agent-plugin-store';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 test('real Service resolves original Run configuration with an offline managed Skill after raw deletion', async () => {
@@ -114,7 +115,12 @@ test('real Service resolves original Run configuration with an offline managed S
         ...base,
         sessionId,
         commandId,
-        request: { kind: 'run.start', content: commandId, selectedSkills: [managed.id] },
+        request: {
+          kind: 'run.start',
+          modelId: routeId('local', 'fixture'),
+          content: commandId,
+          selectedSkills: [managed.id],
+        },
       });
       expect((await runtime.waitForCommand(commandId)).status).toBe('applied');
       const deadline = Date.now() + 8000;

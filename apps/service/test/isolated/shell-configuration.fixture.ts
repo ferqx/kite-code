@@ -665,11 +665,11 @@ export async function fixture(
     base,
     createHost: () => createDefaultProcessConfiguration(hostOptions),
     releaseCollection,
-    submit: (id = 'work', content = `新任务：${id}`) =>
+    submit: (id = 'work', content = `新任务：${id}`, modelId = routeId('model', 'model')) =>
       runtime.submitCommand({
         ...base,
         commandId: id,
-        request: { kind: 'run.start', content },
+        request: { kind: 'run.start', modelId, content },
       }),
     done: (id = 'work') => runtime.waitForCommand(id, { timeoutMs: 8000 }),
     async card(definitionId: string) {

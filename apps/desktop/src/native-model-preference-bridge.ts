@@ -25,19 +25,12 @@ export function chatEffortChoices(
 ): NativeReasoningEffort[] {
   const allowed = configuredProviderEfforts(model, facts);
   const supported = model.reasoningEffortChoices ?? [];
+  if (supported.length === 1 && supported[0] === 'none') return ['none'];
   return allowed
     ? supported.filter((value) => allowed.some((choice) => choice === value))
     : supported;
 }
 
-export const nativeModelPreferenceChannel = 'kite:native:model-preference';
-export type NativeModelPreferenceReply =
-  | { ok: true; value: NativeRecommendedModel | null }
-  | { ok: false; code: string };
-export interface NativeModelPreferenceBridge {
-  readRecommendedModel(storeId: string): Promise<NativeRecommendedModel | null>;
-  rememberRecommendedModel(storeId: string, choice: NativeRecommendedModel): Promise<void>;
-}
 export function isNativeRecommendedModel(value: unknown): value is NativeRecommendedModel {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const choice = value as NativeRecommendedModel;

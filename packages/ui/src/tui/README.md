@@ -2,7 +2,7 @@
 
 [生成图片的工具卡](execution-projection.tsx)只对准确内置绑定的成功回执显示原文件名和 `/export image` 命令。[导出控制](controller/commands.ts)按原会话和选择代次申请[宿主保存](../../../../apps/cli/host/image-export.ts)，切换后丢弃旧回执，普通 `/export` 仍只使用已加载的文本。[导出回归](../../test/tui/export.test.ts)
 
-直接引导和明确恢复在提交时读取当前用户默认模型及推理档位，校对所选会话与草稿归属后将选择封存进原命令。[共享模型规则](../../../../docs/handbook/features/models-and-configuration.md#生效与限制) · [控制器回归](../../test/tui/controller.test.tsx)
+直接引导和明确恢复在提交时读取当前会话选择的模型及推理档位，校对所选会话与草稿归属后将选择封存进原命令。[共享模型规则](../../../../docs/handbook/features/models-and-configuration.md#生效与限制) · [控制器回归](../../test/tui/controller.test.tsx)
 
 原报告恢复的 `report_deferred` 通过专用 decoder 和原申请绑定校验后显示 `deferred`，不要求不存在的 Run，不改成 unknown。提交中到暂缓的状态与渲染由 [恢复回归](../../test/tui/recovery.test.tsx)核验；Service 的权限与工作优先顺序保持，界面不重新提交。
 
@@ -177,7 +177,7 @@ controller 隔离原 scope/generation/Abort/selected Command。来源目录与 p
 
 尾部结果折叠在原键到达时更新同 Scope 的显示状态，连续 Enter 不依赖上一帧闭包；仅改变阅读状态，完整正文与原执行事实保持。按用户确认移除 Ctrl+T 入口及其显示状态，帮助和测试诊断不再提示该快捷键；完整 reader 和 serializer 仍核实、保存并导出原 reasoning。
 
-模型端口的 `/model`、`/effort` 与首次配置统一使用 user scope；用户配置的来源与落盘由 Service 负责。跨项目会话保留独立读取/草稿，未核实的用户模型 mutation 阻止竞争新写；关闭面板仅释放读取。重复确认由 controller 的用户申请状态统一校验，pending/unknown 的重复按键保留核实原请求的提示，K 仅查询同一 ID；[模型测试](../../test/tui/models.test.tsx)覆盖真实面板按键与仍在等待回执的原请求。TUI 不展示或提交旧模型角色；普通模型设置流程不变。
+模型端口的 `/model`、`/effort` 与首次配置共用 user scope 的模型目录。Enter 选模只更新当前会话，启停和思考档位才写用户设置；用户配置的来源与落盘由 Service 负责。跨项目会话保留独立读取/草稿，未核实的用户模型 mutation 阻止竞争新写；关闭面板仅释放读取。重复确认由 controller 的用户申请状态统一校验，pending/unknown 的重复按键保留核实原请求的提示，K 仅查询同一 ID；[模型测试](../../test/tui/models.test.tsx)覆盖真实面板按键与仍在等待回执的原请求。TUI 不展示或提交旧模型角色；普通模型设置流程不变。
 
 原菜单命令保留忽略尾随文字的兼容行为；它们不从文字选择另一 Session、导出路径或扩大范围，显式管理命令仍校验参数。[命令测试](../../test/tui/management.test.tsx)与[导出测试](../../test/tui/export.test.ts)分别核这一解析边界和原完整正文／零额外读取。[真实 Thought 场景](../../../../tests/tui-system/scenarios/thought-lifecycle.test.ts)在下一次实际 Model 请求等待画面观察后才返回最终回答，核实活动搜索参数和结束后的复数摘要；同步点只属于本机 Provider 夹具，不增加生产展示延迟或放宽原观察预算。
 

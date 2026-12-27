@@ -23,6 +23,7 @@ import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { readApprovalOptions } from '@kite-ai/client';
 import { startService } from '../../src';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 // The seed uses the real Service assembly and pauses only after SQLite has settled
@@ -110,7 +111,11 @@ async function seed(root: string) {
     sessionId: 's',
     commandId: 'work',
     subjectId: 'owner',
-    request: { kind: 'run.start', content: 'Inspect the one explicitly requested external file.' },
+    request: {
+      kind: 'run.start',
+      modelId: routeId('local', 'fixed'),
+      content: 'Inspect the one explicitly requested external file.',
+    },
   });
   for (;;) {
     const { interactions } = await f.store.listInteractions({
@@ -216,6 +221,7 @@ test('cold Service loses a private external read snapshot after approval and fai
     ['createWorkspaceSerialLocks', '../../../../packages/agent/src/resources.ts'],
     ['openSqliteStore', '../../../../packages/agent/src/sqlite.ts'],
     ['createDefaultProcessConfiguration', '../../src/configuration.ts'],
+    ['routeId', '../../src/user-configuration.ts'],
     ['initializeLivePermissionFixture', '../fixtures/live-permission-fixture.ts'],
     ['readApprovalOptions', '../../../../packages/client/src/index.ts'],
   ];

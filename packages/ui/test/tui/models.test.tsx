@@ -92,6 +92,39 @@ function fixture(workspaces: Record<string, string> = {}) {
   };
   return { port, sent, looked, controller: new TuiController(port) };
 }
+test('model selection belongs to one session, preserves an unsubmitted draft, and never writes user defaults', async () => {
+  const f = fixture();
+  const submitted: unknown[] = [];
+  f.port.submit = async (id, request) => {
+    submitted.push([id, request]);
+    throw Error('held by fixture');
+  };
+  try {
+    await f.controller.select('a');
+    f.controller.setDraft('first message');
+    await f.controller.send();
+    expect(f.controller.state.panel).toBe('models');
+    expect(f.controller.state.draft).toBe('first message');
+    expect(submitted).toHaveLength(0);
+    await f.controller.chooseModel({ kind: 'session', modelId: 'two' });
+    expect(f.controller.state.sessionModelId).toBe('two');
+    await f.controller.select('b');
+    expect(f.controller.state.sessionModelId).toBeUndefined();
+    await f.controller.openModels();
+    await f.controller.chooseModel({ kind: 'session', modelId: 'one' });
+    await f.controller.select('a');
+    expect(f.controller.state.sessionModelId).toBe('two');
+    f.controller.setDraft('first message');
+    await f.controller.send();
+    expect(submitted).toMatchObject([
+      ['a', { kind: 'run.start', content: 'first message', modelId: 'two' }],
+    ]);
+    expect(f.sent).toEqual([]);
+  } finally {
+    f.controller.dispose();
+  }
+});
+
 test('pending model save keeps duplicate keyboard feedback under the controller guard with one original request', async () => {
   const f = fixture();
   let finish!: (outcome: TuiModelOutcome) => void;
@@ -109,9 +142,13 @@ test('pending model save keeps duplicate keyboard feedback under the controller 
   const tick = () => new Promise((resolve) => setTimeout(resolve, 25));
   try {
     await tick();
+    ui.stdin.write('e');
+    await tick();
     ui.stdin.write('\r');
     await tick();
     expect(f.sent).toHaveLength(1);
+    ui.stdin.write('e');
+    await tick();
     ui.stdin.write('\r');
     await tick();
     expect(f.sent).toHaveLength(1);
@@ -134,11 +171,11 @@ test('models freeze read set, unknown blocks a second write, lookup only queries
   await f.controller.select('a');
   await f.controller.openModels();
   const facts = f.controller.state.models!;
-  await f.controller.chooseModel({ kind: 'default', modelId: 'two' });
+  await f.controller.chooseModel({ kind: 'enabled', modelId: 'two', enabled: false });
   expect(f.sent).toHaveLength(1);
   expect(f.sent[0]!.request.expectedReadSet).toEqual(facts.readSet!);
   expect(f.controller.state.models!.defaultModelId).toBe('one');
-  await f.controller.chooseModel({ kind: 'default', modelId: 'one' });
+  await f.controller.chooseModel({ kind: 'enabled', modelId: 'one', enabled: false });
   expect(f.sent).toHaveLength(1);
   let queried: TuiModelIntent | undefined;
   f.port.models!.lookup = async (intent) => {
@@ -158,13 +195,13 @@ test('models stale observation and obsolete panel observations cannot mutate; la
   await f.controller.openModels();
   const original = f.controller.state.models!;
   f.controller.observationUnavailable('lost');
-  await f.controller.chooseModel({ kind: 'default', modelId: 'two' });
+  await f.controller.chooseModel({ kind: 'enabled', modelId: 'two', enabled: false });
   expect(f.sent).toHaveLength(0);
   f.controller.observationReady('store');
   expect(f.controller.state.snapshotStale).toBe(true);
   await f.controller.refresh();
   await f.controller.openModels();
-  await f.controller.chooseModel({ kind: 'default', modelId: 'two' }, original);
+  await f.controller.chooseModel({ kind: 'enabled', modelId: 'two', enabled: false }, original);
   expect(f.sent).toHaveLength(0);
   let resolve!: (o: import('../../src/tui').TuiModelOutcome) => void;
   f.port.models!.submit = (intent) =>
@@ -172,7 +209,7 @@ test('models stale observation and obsolete panel observations cannot mutate; la
       f.sent.push(intent);
       resolve = r;
     });
-  const writing = f.controller.chooseModel({ kind: 'default', modelId: 'two' });
+  const writing = f.controller.chooseModel({ kind: 'enabled', modelId: 'two', enabled: false });
   await f.controller.select('b');
   resolve({ intent: f.sent[0]!, status: 'applied' });
   await writing;
@@ -194,8 +231,8 @@ test('model catalogue unavailable, invalid choices, and disabled default do not 
   const f = fixture();
   await f.controller.select('a');
   await f.controller.routeCommand('/model');
-  await f.controller.chooseModel({ kind: 'default', modelId: 'missing' });
-  await f.controller.chooseModel({ kind: 'enabled', modelId: 'one', enabled: false });
+  await f.controller.chooseModel({ kind: 'session', modelId: 'missing' });
+  expect(f.controller.state.error).toBe('model_choice_unavailable');
   expect(f.sent).toHaveLength(0);
   f.port.models = undefined;
   await f.controller.openModels();
@@ -241,13 +278,13 @@ test('known model CAS failure preserves facts and allows a later explicit choice
   await f.controller.select('a');
   await f.controller.openModels();
   const facts = f.controller.state.models;
-  await f.controller.chooseModel({ kind: 'default', modelId: 'two' });
+  await f.controller.chooseModel({ kind: 'enabled', modelId: 'two', enabled: false });
   expect(f.sent).toHaveLength(1);
   expect(f.controller.state.models).toBe(facts);
   expect(f.controller.state.modelOutcome?.status).toBe('failed');
   await f.controller.openModels();
   expect(f.sent).toHaveLength(1);
-  await f.controller.chooseModel({ kind: 'default', modelId: 'two' });
+  await f.controller.chooseModel({ kind: 'enabled', modelId: 'two', enabled: false });
   expect(f.sent).toHaveLength(2);
   expect(f.sent[1]!.request.commandId).not.toBe(f.sent[0]!.request.commandId);
   f.controller.dispose();
@@ -258,7 +295,7 @@ test('model settings remain queryable by original ID from another Session in the
   try {
     await f.controller.select('a');
     await f.controller.routeCommand('/model');
-    await f.controller.chooseModel({ kind: 'default', modelId: 'two' });
+    await f.controller.chooseModel({ kind: 'enabled', modelId: 'two', enabled: false });
     const original = structuredClone(f.sent[0]!);
     expect(original).toMatchObject({
       sessionId: 'a',
@@ -271,7 +308,7 @@ test('model settings remain queryable by original ID from another Session in the
       intent: original,
       status: 'outcome_unknown',
     });
-    await f.controller.chooseModel({ kind: 'default', modelId: 'one' });
+    await f.controller.chooseModel({ kind: 'enabled', modelId: 'one', enabled: false });
     expect(f.sent).toHaveLength(1);
     expect(f.controller.state.error).toBe('model_settings_original_outcome_required');
     await f.controller.lookupModel();
@@ -282,7 +319,7 @@ test('model settings remain queryable by original ID from another Session in the
     expect(f.controller.state.panel).toBe('effort');
     expect(f.controller.state.modelOutcome).toEqual({ intent: original, status: 'applied' });
     await f.controller.routeCommand('/model');
-    await f.controller.chooseModel({ kind: 'default', modelId: 'two' });
+    await f.controller.chooseModel({ kind: 'enabled', modelId: 'two', enabled: false });
     expect(f.sent).toHaveLength(2);
     expect(f.sent[1]).toMatchObject({
       sessionId: 'b',
@@ -298,7 +335,7 @@ test('one user model intent blocks competing writes across Workspaces until its 
   try {
     await f.controller.select('a');
     await f.controller.openModels();
-    await f.controller.chooseModel({ kind: 'default', modelId: 'two' });
+    await f.controller.chooseModel({ kind: 'enabled', modelId: 'two', enabled: false });
     const original = f.sent[0]!;
     await f.controller.select('c');
     await f.controller.openModels('effort');
@@ -306,11 +343,11 @@ test('one user model intent blocks competing writes across Workspaces until its 
       intent: original,
       status: 'outcome_unknown',
     });
-    await f.controller.chooseModel({ kind: 'default', modelId: 'two' });
+    await f.controller.chooseModel({ kind: 'enabled', modelId: 'two', enabled: false });
     expect(f.sent).toHaveLength(1);
     await f.controller.lookupModel();
     expect(f.looked).toEqual([original]);
-    await f.controller.chooseModel({ kind: 'default', modelId: 'two' });
+    await f.controller.chooseModel({ kind: 'enabled', modelId: 'two', enabled: false });
     expect(f.sent).toHaveLength(2);
     expect(f.sent[1]).toMatchObject({ sessionId: 'c', scope: 'user' });
     expect(f.sent[1]!.request.workspaceId).toBeUndefined();
@@ -354,7 +391,7 @@ test('closing and changing model panels retires save and lookup display ownershi
   try {
     await f.controller.select('a');
     await f.controller.openModels();
-    writing = f.controller.chooseModel({ kind: 'default', modelId: 'two' });
+    writing = f.controller.chooseModel({ kind: 'enabled', modelId: 'two', enabled: false });
     f.controller.closePanel();
     closedQuery = f.controller.lookupModel();
     // Release an incorrectly admitted old-controller lookup before asserting its absence.
@@ -426,7 +463,7 @@ test('the later original model lookup cannot be downgraded by an earlier save or
   try {
     await f.controller.select('a');
     await f.controller.openModels();
-    writing = f.controller.chooseModel({ kind: 'default', modelId: 'two' });
+    writing = f.controller.chooseModel({ kind: 'enabled', modelId: 'two', enabled: false });
     earlier = f.controller.lookupModel();
     later = f.controller.lookupModel();
     finishes[1]!({ intent: f.sent[0]!, status: 'applied' });
@@ -466,7 +503,7 @@ test('a model lookup uses the current saved terminal fact when the reopened pane
     try {
       await f.controller.select('a');
       await f.controller.openModels();
-      writing = f.controller.chooseModel({ kind: 'default', modelId: 'two' });
+      writing = f.controller.chooseModel({ kind: 'enabled', modelId: 'two', enabled: false });
       f.controller.closePanel();
       await f.controller.openModels('effort');
       const displayed = f.controller.state.modelOutcome;
