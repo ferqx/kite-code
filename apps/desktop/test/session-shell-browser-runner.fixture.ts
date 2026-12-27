@@ -612,6 +612,7 @@ try {
             ['13px', '18px', '28px', '8px'],
           );
           const initial = await popover.boundingBox();
+          assert.equal(initial?.width, 276);
           const track = (await rail.boundingBox())!;
           const markBox = (await mark.boundingBox())!;
           assert.equal(markBox.width, 15);
@@ -684,6 +685,15 @@ try {
           assert.deepEqual(await info.boundingBox(), infoBox);
           assert.deepEqual(await popover.boundingBox(), initial);
           await checkEffort('中');
+          await search.fill('代码补全');
+          const ids = popover.getByRole('option').locator('small');
+          assert.equal(await ids.count(), 2);
+          assert(
+            await ids.evaluateAll((nodes) =>
+              nodes.every((node) => node.scrollWidth <= node.clientWidth),
+            ),
+          );
+          assert.deepEqual(await popover.boundingBox(), initial);
           await search.press('Escape');
           assert.equal(await search.inputValue(), '');
           await search.press('ArrowUp');

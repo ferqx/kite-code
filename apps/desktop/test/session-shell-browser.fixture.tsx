@@ -172,6 +172,13 @@ if (new URL(location.href).searchParams.has('model-options')) {
         },
         { ...second, id: 'qwen3:8b', provider: 'Ollama', model: 'Qwen3 8B' },
         { ...second, id: 'qwen3-coder:30b', provider: 'Ollama', model: 'Qwen3 Coder 30B' },
+        ...['qwen3-coder-plus', 'qwen3-coder-flash'].map((id) => ({
+          ...second,
+          id,
+          provider: 'Ollama',
+          model: id,
+          alias: '代码补全',
+        })),
         ...Array.from({ length: 9 }, (_, i) => ({
           ...second,
           id: `local-${i}`,

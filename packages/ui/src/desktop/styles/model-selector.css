@@ -8,7 +8,7 @@
 .model-effort-popover {
   display: flex;
   flex-direction: column;
-  inline-size: min(338px, var(--selection-available-width), calc(100vi - 32px));
+  inline-size: min(276px, var(--selection-available-width), calc(100vi - 32px));
   max-block-size: var(--selection-available-height);
   overflow: hidden;
 }
@@ -113,7 +113,7 @@
 }
 .model-effort-option small {
   flex: 0 1 auto;
-  max-inline-size: 55%;
+  max-inline-size: 65%;
   font: inherit;
 }
 @media (hover: hover) {
