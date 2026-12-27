@@ -271,6 +271,72 @@ function fixture() {
     },
   };
 }
+for (const outcome of ['early', 'late', 'lookup', 'unrelated', 'applied', 'skipped'] as const) {
+  test(`a saved question reports only its own confirmed delivery rejection once: ${outcome}`, async () => {
+    const f = fixture();
+    const notices: string[][] = [];
+    const journal = new NativeAnswerJournal(f.client, f.data, (...scope) => notices.push(scope));
+    const interaction: Interaction = {
+      ...card,
+      kind: 'question',
+      definitionId: 'ask_user',
+      policyRevision: 'information-async-question-2',
+    };
+    const intent: AnswerInteractionRequest = {
+      commandId: 'answer',
+      expectedRevision: card.revision,
+      expectedStoreId: 'store',
+      answer: {
+        kind: 'question',
+        answers: outcome === 'skipped' ? null : { q1: { text: '给一份示例' } },
+      },
+    };
+    await journal.prepare({ interaction, intent, phase: 'saved' }, view);
+    const command = f.correct();
+    const receipt = {
+      ...command,
+      receipt: {
+        ...(command.receipt as object),
+        cancelled: outcome === 'skipped',
+        deliveryCommandId: 'delivery',
+        deliveryTargetRunId: outcome === 'applied' ? null : 'receiving-run',
+      },
+    };
+    const reads: string[] = [];
+    f.client.getCommand = async (id) => {
+      reads.push(id);
+      if (id === 'answer') return receipt;
+      return {
+        ...command,
+        id,
+        kind: 'input.follow_up',
+        subjectId: outcome === 'unrelated' ? 'another' : 'owner',
+        status: outcome === 'applied' ? 'applied' : 'rejected',
+      };
+    };
+    const rejected = () => journal.observeDeliveryRejection('store', 's', 'delivery');
+    journal.observeDeliveryRejection('store', 'elsewhere', 'delivery');
+    journal.observeDeliveryRejection('store', 's', 'other');
+    if (outcome === 'early' || outcome === 'lookup') rejected();
+    expect(reads).toEqual([]);
+    if (outcome === 'lookup') await journal.lookup(intent.commandId);
+    else journal.finish({ interaction, intent, phase: 'accepted', receipt });
+    expect(
+      journal.metadata(view).find((r) => r.request.commandId === 'answer')?.deliveryTargetRunId,
+    ).toBe(outcome === 'skipped' ? undefined : outcome === 'applied' ? null : 'receiving-run');
+    if (outcome === 'late') expect(reads).toEqual([]);
+    rejected();
+    rejected();
+    await Promise.resolve();
+    expect(notices).toEqual(
+      ['early', 'late', 'lookup'].includes(outcome) ? [['store', 's', 'answer']] : [],
+    );
+    expect(reads.filter((id) => id === 'delivery')).toHaveLength(outcome === 'skipped' ? 0 : 1);
+    expect(f.posts()).toBe(0);
+    expect(f.data.answers()[0]?.phase).toBe('accepted');
+  });
+}
+
 test('save failure issues zero POST; successful prepare persists exact original answer before transport and retains it after loss', async () => {
   const f = fixture(),
     c = f.controller();

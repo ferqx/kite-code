@@ -19,7 +19,11 @@ export const nativeHistoryUserInput = (message: Message) =>
   message.role === 'user' &&
   !message.agentMessage &&
   !message.agentResult &&
-  (message.inputKind === undefined || message.inputKind === 'input.follow_up');
+  (message.inputKind === undefined ||
+    message.inputKind === 'input.follow_up' ||
+    (message.inputKind === 'interaction.answer' &&
+      !message.originMessage &&
+      message.answerDeliveryKind === 'input.follow_up'));
 
 /** Older rows grow the visible opening only when they establish its input or add prose it needs. */
 export function shouldPresentEarlierHistory(

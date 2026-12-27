@@ -671,6 +671,8 @@ W09 二进制内容使用 `GET /v1/sessions/{id}/artifacts/{refId}?storeId=&scop
 
 该能力只提供信息：准确 builtin.ask-user 的可信 host facts 使用零效果数组与 safeRead，仍核原模式、Workspace trust、allowed identity 和 hardAllowed；请求批准/Auto/Full 都不为提问先发工具审批。Planning 未批准前可提问，Workflow 投影三类外部效果均为 none，答案不产生 permission grant。child 无论继承默认工具或显式角色选择，都从实际 ToolSet 排除 ask_user，实际 capability 同时缺失；compatible SDK 强发该调用在 Model 输出解析时 fail closed，不能冒称 Tool 已执行或曾发 question。[默认实际消费者](test/isolated/ask-user-configuration.test.ts)核三模式、后续真实 Provider 文案、零 grant、禁用与原 Run、版本/options 和两种 child；正常源码外 TUI 资格由 [CLI](../cli/README.md#tui-普通问题步骤)维护，临时 vault 不代 OS 资格。
 
+[消息契约](src/http/schema/conversation-records.ts)保留异步回答的 `interaction.answer` 身份，按[输入事务](../../packages/agent/src/storage/sqlite/inputs/README.md)提供可选的只读 `answerDeliveryKind`。原始保存回执同时表明此次引导所指的轮次或普通续答。见[两种协议下的投递与中断测试](test/isolated/session-model-protocol.test.ts)。
+
 默认全局登记 `@kite-ai/agent/files` 的 6 个 `files.*` Tool，每 Run 装配针对实际持久 Workspace root 选择这组定义，以及普通 version-1 `skills.load`/`skills.search`。`effective.tools` 选择准确 ID；禁用项不在目录，未知 ID 拒绝新 Run，明确选择的 builtin version 必须匹配实际注册版本（`files.read@3`）。非空 Tool/Skill `options` 当前不支持，局部失败，不显示为未实际应用的 effective 设置。可信额外 Tool ID 只能经宿主 `knownToolIds` 提供，Runtime 仍核真实注册。配置不能提供 root、权限、Tool 实现或 capability grant。
 
 显式配置的 Skills 使用 `{id,path,enabled?,digest?}` 位置：相对路径限于选中 Workspace，绝对路径必须位于该 Workspace 或选中 profile 已有的 `skills` root。路径越界和重复物理位置局部不可用。用户安装目录按[同源知识目录](#同源-skill-知识目录)接入。可选 digest 固定 Skill 字节。

@@ -1,6 +1,8 @@
 import type { Interaction, Message } from '@kite-ai/client';
+import { desktopAskUserForm, type InteractionAnswer } from '@kite-ai/ui';
 import type { Message as DesktopMessage } from '@kite-ai/ui/desktop';
 import { displayText } from '@kite-ai/ui/desktop/messages';
+import { isNativeAsyncAskUserQuestion } from './native-input';
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -155,4 +157,81 @@ export function nativeAskReplyRows(
 
 export function nativeAskReplyText(rows: NonNullable<DesktopMessage['askReply']>) {
   return rows.map(({ question, answer }) => `${question}\n${answer}`).join('\n\n');
+}
+
+export interface PendingAskReply {
+  storeId: string;
+  sessionId: string;
+  executionId: string;
+  message: DesktopMessage;
+}
+
+/** Use the same choice labels as the submitted card, never the opaque option IDs. */
+export function pendingAskReply(
+  card: Interaction,
+  answer: InteractionAnswer,
+  commandId: string,
+  deliveryTargetRunId?: string | null,
+): PendingAskReply | undefined {
+  if (!isNativeAsyncAskUserQuestion(card) || answer.kind !== 'question' || !card.executionId)
+    return;
+  const values = record(answer.answers);
+  const form = desktopAskUserForm(card.request);
+  if (!values || !form?.object) return;
+  const askReply = form.fields.flatMap((field) => {
+    if (!field.key || !field.title || !Object.hasOwn(values, field.key)) return [];
+    const value = values[field.key];
+    const custom = record(value);
+    const label = (id: unknown) => field.choices.find((choice) => choice.value === id)?.title;
+    const normalized = Array.isArray(value)
+      ? value.map(label)
+      : custom
+        ? { text: custom.text, choices: strings(custom.choices).map(label) }
+        : (label(value) ?? (field.text ? value : undefined));
+    const text = answerText(normalized);
+    return text ? [{ question: questionText(field.title), answer: text }] : [];
+  });
+  if (!askReply.length) return;
+  return {
+    storeId: card.originStoreId,
+    sessionId: card.presentationSessionId,
+    executionId: card.executionId,
+    message: {
+      id: commandId,
+      presentationKey: commandId,
+      role: 'user',
+      ...(deliveryTargetRunId
+        ? {
+            inputKind: 'input.steer' as const,
+            turnId: JSON.stringify([
+              'native-run',
+              card.originStoreId,
+              card.presentationSessionId,
+              deliveryTargetRunId,
+            ]),
+          }
+        : deliveryTargetRunId === undefined
+          ? { inputKind: 'interaction.answer' as const }
+          : {}),
+      askReply,
+      text: nativeAskReplyText(askReply),
+      settled: false,
+      pendingSave: true,
+      copyText: null,
+    },
+  };
+}
+
+export function savedAskReply(reply: PendingAskReply, messages: readonly Message[]) {
+  return messages.some(
+    (row) =>
+      row.sessionId === reply.sessionId &&
+      row.role === 'user' &&
+      row.inputKind === 'interaction.answer' &&
+      !row.originMessage &&
+      row.originCommandId === reply.message.id &&
+      row.sourceIds?.length === 2 &&
+      row.sourceIds[0] === reply.message.id &&
+      row.sourceIds[1] === reply.executionId,
+  );
 }

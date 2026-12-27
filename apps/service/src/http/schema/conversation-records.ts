@@ -360,6 +360,7 @@ export const schemas = {
     sourceIds: z.array(z.string()).optional(),
     originCommandId: id.optional(),
     contextSelectionId: id.optional(),
+    answerDeliveryKind: z.enum(['input.steer', 'input.follow_up']).optional(),
     inputKind: z
       .enum(['input.steer', 'input.follow_up', 'result.include', 'interaction.answer'])
       .optional(),

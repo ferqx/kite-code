@@ -327,7 +327,7 @@ export function queueSessionQuestionReply(
   db: SqliteOperations,
   question: Row,
   answerCommandId: string,
-): string {
+) {
   const sessionId = String(question.session_id);
   const subjectId = String(question.subject_id);
   const expectedStoreId = String(question.origin_store_id);
@@ -371,7 +371,48 @@ export function queueSessionQuestionReply(
     commandId,
   );
   db.event(sessionId, commandId, 'command.accepted');
-  return commandId;
+  return { deliveryCommandId: commandId, deliveryTargetRunId: active ? String(active.id) : null };
+}
+
+/** Recover the actual delivery even for history written before the desktop
+ * distinguished the two cases. Multiple follow-ups can start the same Run. */
+export function questionDeliveryKind(db: SqliteOperations, row: Row, source: Record<string, Json>) {
+  const ids = source.sourceIds;
+  if (
+    row.role !== 'user' ||
+    source.inputKind !== 'interaction.answer' ||
+    !row.run_id ||
+    row.fork_source_message_id ||
+    !Array.isArray(ids) ||
+    ids.length !== 2 ||
+    typeof ids[0] !== 'string' ||
+    ids[0] !== source.originCommandId ||
+    typeof ids[1] !== 'string'
+  )
+    return;
+  const delivery = db.row(
+    `SELECT d.kind FROM command a
+     JOIN command d ON d.id=json_extract(a.receipt_json,'$.deliveryCommandId')
+       AND d.session_id=a.session_id AND d.subject_id=a.subject_id AND d.origin_store_id=a.origin_store_id
+     JOIN interaction q ON q.id=json_extract(a.receipt_json,'$.interactionId')
+       AND q.session_id=a.session_id AND q.origin_store_id=a.origin_store_id
+       AND q.execution_id=? AND q.policy_revision=?
+     WHERE a.id=? AND a.session_id=? AND a.kind='interaction.answer'
+       AND a.status='applied' AND a.cancelled=0 AND d.status='applied' AND d.cancelled=0
+       AND json_extract(d.receipt_json,'$.messageId')=?
+       AND json_extract(d.receipt_json,'$.runId')=?
+       AND ((d.kind='input.steer' AND d.input_target_run_id=?)
+         OR (d.kind='input.follow_up' AND d.input_target_run_id IS NULL))`,
+    ids[1],
+    sessionQuestionPolicyRevision,
+    ids[0],
+    row.session_id!,
+    row.id!,
+    row.run_id,
+    row.run_id,
+  );
+  const kind = delivery?.kind;
+  return kind === 'input.steer' || kind === 'input.follow_up' ? kind : undefined;
 }
 
 /** Uses only the receipt written by the answer transaction, not requester-supplied content. */
@@ -380,6 +421,37 @@ export function isSessionQuestionReplyCommand(command: Row): boolean {
     typeof command.receipt_json === 'string' &&
     typeof object(decode(command.receipt_json))?.questionAnswerCommandId === 'string'
   );
+}
+
+/** Two answers can both commit before the first delivery creates its Run.
+ * Look only at consecutive entries of the same ask_user (at most three cards).
+ * Never scan past an ordinary queued input or wait for an unanswered card. */
+export function adjacentQuestionDeliveries(db: SqliteOperations, first: Row, executionId: string) {
+  const rows = db.rows(
+    `SELECT c.*, q.execution_id AS question_execution_id
+       FROM command c
+       LEFT JOIN command a ON a.id=json_extract(c.receipt_json,'$.questionAnswerCommandId')
+       LEFT JOIN interaction q ON q.id=json_extract(a.receipt_json,'$.interactionId')
+       WHERE c.session_id=? AND c.kind='input.follow_up' AND c.status='accepted'
+         AND c.cancelled=0 AND COALESCE(c.pending_order,c.seq)>?
+       ORDER BY COALESCE(c.pending_order,c.seq),c.seq LIMIT 2`,
+    first.session_id!,
+    first.pending_order ?? first.seq!,
+  );
+  const adjacent: Row[] = [];
+  for (const row of rows) {
+    if (
+      row.question_execution_id !== executionId ||
+      row.subject_id !== first.subject_id ||
+      row.origin_store_id !== first.origin_store_id ||
+      row.input_context_selection_id !== first.input_context_selection_id ||
+      row.after_run_id !== first.after_run_id ||
+      row.cancel_requested_at !== null
+    )
+      break;
+    adjacent.push(row);
+  }
+  return adjacent;
 }
 
 export function applySessionQuestionReply(

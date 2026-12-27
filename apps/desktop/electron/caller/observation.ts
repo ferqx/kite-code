@@ -297,10 +297,16 @@ export async function startObservation(this: NativeCaller) {
                 });
               return;
             }
-            if (change.type === 'command.rejected' && change.sessionId)
+            if (change.type === 'command.rejected' && change.sessionId) {
+              this.answerJournal?.observeDeliveryRejection(
+                originalStore,
+                change.sessionId,
+                change.objectId,
+              );
               void this.context
                 .observeCompressionRejection(originalStore, change.sessionId, change.objectId)
                 .catch(() => {});
+            }
             if (
               change.sessionId &&
               (change.type === 'run.started' ||

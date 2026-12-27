@@ -6,6 +6,7 @@ export default {
   'submittingAnswer': '回答送信中…',
   'answerSubmittedContinuing': '回答送信済み、続行中…',
   'answerSubmissionUnconfirmed': '回答が送信されたか確認できません。',
+  'answerDeliveryRejected': '回答は保存されましたが、アシスタントに送信できませんでした。',
   'answerSubmissionFailed': '回答の送信に失敗しました。',
   'answerCommandAcceptanceDoesNotProveExecution':
     '回答 {0} · コマンド {1}{2}。受付は実行を保証しません。',

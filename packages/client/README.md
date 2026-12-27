@@ -42,6 +42,8 @@ V1 bundle 保留新 `tool_input` 引用、有限压缩字段及缺少新字段�
 
 [AgentClient.listMessageChanges](src/index.ts)要求`message_changes`能力，GET `/v1/sessions/:id/message-changes`，查询`storeId/afterCursor/upperCursor/upperSeq?/afterSeq?/limit?`。首个候选页省略`upperSeq`时由Store只读事务取得当前序号上界，后页传回该`highWaterSeq`；`nextAfterSeq`按候选行推进，可能含已移除的ID，不能假定总等于最后一条可见消息。穷尽候选页面后才沿`nextCursor`读取下一批事件，达到`upperCursor`表示覆盖该持久事件范围，不表示SSE ACK或执行准入。普通消息变更的既有 JSON payload 可带已保存的 `updatedAt`。收集和交付变更可带 Store 核实的 `outputRunId`，旧事件和缺少原来源证明时可能省略。目录完整分页可在原快照通过核验后通知调用方其 `snapshotCursor`，用于判断随后到达的已核时间是否更晚。
 
+异步问答的用户消息保留 `inputKind: 'interaction.answer'` 和原问题关联。可选 `answerDeliveryKind` 区分当时的 `input.steer` 与 `input.follow_up`，便于客户端在历史和增量读取中保持一致的展示。字段缺失时不能依据当前运行状态补判。
+
 Cookie 调用者使用同一组游标和分页核验。BrowserClient 在读取服务信息时声明支持 `message_changes`，收到能力后可通过 `listMessageChanges(sessionId, input, { signal })` 读取固定游标区间。网关绑定当前 Store，浏览器传入 `afterCursor`、`upperCursor` 及可选的消息分页边界。
 
 Windows 配套桌面可以通过私有启动帧向 AgentClient 提供同一主体的回环事件端点。事件订阅及已核实子详情的状态、首窗和增量使用该端点。首窗请求需要原父会话和派发身份。选定的 Store、连接代次、游标、分页和消息范围仍沿既有校验。专用端点不可用，或旧版专用端点不提供首窗时，读取沿控制端点继续。操作准入继续由原配套 Service 裁决。 [Service 装配](../../apps/service/README.md#配套桌面的会话执行与读取) · [桌面子详情](../../apps/desktop/docs/conversation.md#大会话首次构建)

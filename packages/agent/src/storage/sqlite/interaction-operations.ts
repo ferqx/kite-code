@@ -1080,7 +1080,7 @@ export function callInteraction(
           'UPDATE interaction SET accepted_decision_revision=revision WHERE id=?',
           input.interactionId,
         );
-      const deliveryCommandId =
+      const delivery =
         newSessionAnswer && !skipped
           ? queueSessionQuestionReply(db, updated, input.commandId)
           : undefined;
@@ -1102,7 +1102,7 @@ export function callInteraction(
           decisionRevision: String(updated.revision),
           outcome: 'answer_saved',
           cancelled: updated.state === 'cancelled',
-          ...(deliveryCommandId ? { deliveryCommandId } : {}),
+          ...delivery,
         }),
         input.expectedStoreId,
         String(execution.root_work_command_id),

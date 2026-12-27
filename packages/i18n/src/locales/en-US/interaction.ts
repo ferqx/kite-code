@@ -6,6 +6,7 @@ export default {
   'submittingAnswer': 'Submitting answer…',
   'answerSubmittedContinuing': 'Answer submitted, continuing…',
   'answerSubmissionUnconfirmed': 'Could not confirm whether your answer was submitted.',
+  'answerDeliveryRejected': 'Your answer was saved, but it could not be sent to the assistant.',
   'answerSubmissionFailed': 'Could not submit your answer.',
   'answerCommandAcceptanceDoesNotProveExecution':
     'Answer {0} · command {1}{2}. Acceptance does not prove execution.',

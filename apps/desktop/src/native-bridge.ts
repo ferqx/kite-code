@@ -147,6 +147,8 @@ export type * from './skills-bridge';
 export type * from './workspace-changes-bridge';
 
 export type NativeAnswerMetadata = {
+  /** Null starts a follow-up. Missing means no verified delivery route. */
+  deliveryTargetRunId?: string | null;
   scope: {
     storeId: string;
     sessionId: string;
@@ -783,6 +785,13 @@ export type NativeEvent =
       readonly sessionId: string;
     }
   | {
+      readonly kind: 'question.deliveryRejected';
+      readonly answerCommandId?: string;
+      readonly generation: number;
+      readonly storeId: string;
+      readonly sessionId: string;
+    }
+  | {
       readonly kind: 'context.estimateReady';
       readonly generation: number;
       readonly storeId: string;
@@ -810,17 +819,27 @@ export function decodeNativeEvent(value: unknown): NativeEvent | undefined {
   if (
     'kind' in value &&
     (value.kind === 'planMode.closed' ||
+      value.kind === 'question.deliveryRejected' ||
       value.kind === 'history.invalidated' ||
       value.kind === 'context.estimateReady')
   ) {
     type ScopedEvent = Extract<
       NativeEvent,
-      { kind: 'history.invalidated' | 'planMode.closed' | 'context.estimateReady' }
+      {
+        kind:
+          | 'history.invalidated'
+          | 'planMode.closed'
+          | 'question.deliveryRejected'
+          | 'context.estimateReady';
+      }
     >;
     const event = value as Partial<ScopedEvent>;
     const id = /^[A-Za-z0-9_.:/-]{1,128}$/;
+    const hasAnswer = event.kind === 'question.deliveryRejected' && 'answerCommandId' in event;
+    if (hasAnswer && (typeof event.answerCommandId !== 'string' || !id.test(event.answerCommandId)))
+      return;
     if (
-      Object.keys(event).length === 4 &&
+      Object.keys(event).length === (hasAnswer ? 5 : 4) &&
       Number.isSafeInteger(event.generation) &&
       event.generation! >= 1 &&
       typeof event.storeId === 'string' &&

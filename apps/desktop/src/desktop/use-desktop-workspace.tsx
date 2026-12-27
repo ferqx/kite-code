@@ -1,7 +1,15 @@
 import type { Interaction } from '@kite-ai/client';
 import { PlanExecutionProgress, type SessionChildTarget } from '@kite-ai/ui/desktop';
 import { displayText } from '@kite-ai/ui/desktop/messages';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { flushSync } from 'react-dom';
 import { agentBrowserPresentationKeys } from '../agent-browser-presentation';
 import {
@@ -159,6 +167,17 @@ export function useDesktopWorkspace(
     revision: number;
   }>();
 
+  const reportDeliveryRejection = useEffectEvent(
+    (storeId: string, sessionId: string, answerCommandId?: string) => {
+      if (answerCommandId) approvalPresentation.rejectReply(storeId, sessionId, answerCommandId);
+      if (
+        state?.selection?.storeId === storeId &&
+        state.selection.session.id === sessionId &&
+        selected.current === sessionId
+      )
+        showOperationMessage(displayText('interaction', 'answerDeliveryRejected'));
+    },
+  );
   // biome-ignore lint/correctness/useExhaustiveDependencies: Startup retries replace only this bridge observation; other facts are read through refs.
   useEffect(() => {
     let alive = true;
@@ -237,6 +256,10 @@ export function useDesktopWorkspace(
               ? previous
               : event,
           );
+          return;
+        }
+        if (event.kind === 'question.deliveryRejected') {
+          reportDeliveryRejection(event.storeId, event.sessionId, event.answerCommandId);
           return;
         }
         if (event.kind === 'planMode.closed') {

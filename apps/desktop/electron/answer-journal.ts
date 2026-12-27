@@ -9,7 +9,7 @@ import type { InteractionAnswerSubmission } from '../src/controller';
 import { verifyInteractionAnswerReceipt } from '../src/controller';
 import { isOrdinaryNativeApproval } from '../src/native-approval-priority';
 import type { NativeAnswerMetadata } from '../src/native-bridge';
-import { isNativeAskUserQuestion } from '../src/native-input';
+import { answerDeliveryTarget, isNativeAskUserQuestion } from '../src/native-input';
 import { callerCanonical, callerDigest } from './caller-journal';
 
 export type NativeAnswerIntent = {
@@ -51,6 +51,7 @@ export type NativeCompactAnswerRecord = {
   planModeExit?: never;
 };
 export type NativeAnswerRecord = NativeFullAnswerRecord | NativeCompactAnswerRecord;
+type PresentedAnswer = NativeAnswerRecord & Pick<NativeAnswerMetadata, 'deliveryTargetRunId'>;
 export type NativeAnswerQuery =
   | { commandId: string }
   | { target: { storeId: string; interactionId: string; revision: string } }
@@ -344,11 +345,87 @@ export class NativeAnswerJournal {
   private readonly client: AgentClient;
   private readonly data: NativeAnswerData;
   private pendingPlanExits?: Map<string, NativeAnswerRecord>;
-  private lastTerminal?: NativeAnswerRecord;
-  private lastLookup?: NativeAnswerRecord;
-  constructor(client: AgentClient, data: NativeAnswerData) {
+  private lastTerminal?: PresentedAnswer;
+  private lastLookup?: PresentedAnswer;
+  // A rejection event may arrive before the answer POST returns. Correlate
+  // only recent IDs, never answer bodies or command-name prefixes.
+  private readonly deliveries = new Map<
+    string,
+    { answerId?: string; rejected?: true } | 'checked'
+  >();
+  private readonly onDeliveryRejected?: (
+    storeId: string,
+    sessionId: string,
+    answerId: string,
+  ) => void;
+  constructor(
+    client: AgentClient,
+    data: NativeAnswerData,
+    onDeliveryRejected?: (storeId: string, sessionId: string, answerId: string) => void,
+  ) {
     this.client = client;
     this.data = data;
+    this.onDeliveryRejected = onDeliveryRejected;
+  }
+  private rememberDelivery(row: NativeAnswerRecord, command: Command | undefined) {
+    const { interaction, scope } = row.intent;
+    const receipt = command?.receipt;
+    if (
+      row.phase !== 'accepted' ||
+      row.intent.subjectId !== this.client.serverInfo?.subjectId ||
+      interaction.kind !== 'question' ||
+      interaction.definitionId !== 'ask_user' ||
+      interaction.policyRevision !== 'information-async-question-2' ||
+      !receipt ||
+      typeof receipt !== 'object' ||
+      Array.isArray(receipt) ||
+      receipt.outcome !== 'answer_saved' ||
+      receipt.cancelled !== false ||
+      typeof receipt.deliveryCommandId !== 'string' ||
+      !id(receipt.deliveryCommandId)
+    )
+      return;
+    this.observeDelivery(scope.storeId, scope.sessionId, receipt.deliveryCommandId, {
+      answerId: row.intent.request.commandId,
+    });
+  }
+  observeDeliveryRejection(storeId: string, sessionId: string, commandId: string) {
+    this.observeDelivery(storeId, sessionId, commandId, { rejected: true });
+  }
+  private observeDelivery(
+    storeId: string,
+    sessionId: string,
+    commandId: string,
+    signal: { answerId: string } | { rejected: true },
+  ) {
+    const info = this.client.serverInfo;
+    if (!this.onDeliveryRejected || !info?.subjectId || info.storeId !== storeId) return;
+    const key = JSON.stringify([storeId, info.subjectId, sessionId, commandId]);
+    const previous = this.deliveries.get(key);
+    if (previous === 'checked') return;
+    const observed = { ...previous, ...signal };
+    const answerId = observed.answerId;
+    this.deliveries.set(key, observed.rejected && answerId ? 'checked' : observed);
+    if (this.deliveries.size > 128) this.deliveries.delete(this.deliveries.keys().next().value!);
+    if (!observed.rejected || !answerId) return;
+    // Changes only trigger a read. A saved answer and a verified rejection of
+    // its exact delivery are both required before reporting a failure.
+    void this.client
+      .getCommand(commandId, { signal: AbortSignal.timeout(5000) })
+      .then((command) => {
+        if (
+          command.id === commandId &&
+          command.sessionId === sessionId &&
+          command.originStoreId === storeId &&
+          command.subjectId === info.subjectId &&
+          command.status === 'rejected' &&
+          (command.kind === 'input.steer' || command.kind === 'input.follow_up') &&
+          this.client.serverInfo?.subjectId === info.subjectId &&
+          this.client.serverInfo?.storeId === storeId
+        )
+          this.onDeliveryRejected?.(storeId, sessionId, answerId);
+      })
+      .catch(() => {});
   }
   records(query?: NativeAnswerQuery) {
     const records = this.data.answers(query);
@@ -375,7 +452,7 @@ export class NativeAnswerJournal {
     // Only unresolved receipts and exact visible interactions are part of ordinary
     // NativeState. A just-settled receipt remains available for draft consumption;
     // an explicit historical lookup has its own single receipt, not all history.
-    const selected = new Map(
+    const selected = new Map<string, PresentedAnswer>(
       this.records({ observation: {} }).map((row) => [row.intent.request.commandId, row]),
     );
     for (const card of cards) {
@@ -389,7 +466,8 @@ export class NativeAnswerJournal {
     )
       selected.set(this.lastTerminal.intent.request.commandId, this.lastTerminal);
     if (this.lastLookup) selected.set(this.lastLookup.intent.request.commandId, this.lastLookup);
-    return [...selected.values()].map(({ intent, phase }) => ({
+    return [...selected.values()].map(({ intent, phase, deliveryTargetRunId }) => ({
+      ...(deliveryTargetRunId !== undefined ? { deliveryTargetRunId } : {}),
       scope: intent.scope,
       subjectId: intent.subjectId,
       interaction: {
@@ -522,7 +600,12 @@ export class NativeAnswerJournal {
           isNativeAskUserQuestion(submission.interaction)),
     );
     this.rememberPlanModeExit(updated);
-    if (updated.phase === 'accepted' || updated.verifiedRejection) this.lastTerminal = updated;
+    this.rememberDelivery(updated, submission.receipt);
+    if (updated.phase === 'accepted' || updated.verifiedRejection)
+      this.lastTerminal = {
+        ...updated,
+        deliveryTargetRunId: answerDeliveryTarget(submission.receipt),
+      };
   }
   resolvePlanModeExit(row: NativeAnswerRecord) {
     this.data.finishAnswer(row.intent.request.commandId, 'accepted', false, 'resolved');
@@ -563,7 +646,8 @@ export class NativeAnswerJournal {
           record.intent.interaction.definitionId === 'ask_user',
       );
       this.rememberPlanModeExit(updated);
-      this.lastLookup = updated;
+      this.rememberDelivery(updated, command);
+      this.lastLookup = { ...updated, deliveryTargetRunId: answerDeliveryTarget(command) };
       return command;
     } catch (error) {
       this.data.finishAnswer(commandId, 'unknown');

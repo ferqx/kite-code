@@ -9,7 +9,11 @@ import { AgentError, type InputApplication, type Json, type PendingInputPage } f
 import { validateAgentSource } from './agent-input-operations';
 import { hasPendingAgentMail, sealParentAgentMailAdoption } from './agent-mail-operations';
 import { assertInputImages } from './artifact-operations';
-import { applySessionQuestionReply, isSessionQuestionReplyCommand } from './async-questions';
+import {
+  adjacentQuestionDeliveries,
+  applySessionQuestionReply,
+  isSessionQuestionReplyCommand,
+} from './async-questions';
 import { filter, selected } from './context-ranges';
 import { publishedSessionCreation } from './directory';
 import { assertNoExecutionGroupFence } from './execution-group-safety';
@@ -788,28 +792,45 @@ export function applyInputWork(db: SqliteOperations, input: ApplyInputInput): In
       db.event(String(command.session_id), includedSourceId, 'context.result_applied');
     }
   }
-  db.run(
-    "UPDATE command SET status='applied',receipt_json=? WHERE id=?",
-    canonicalJson({
-      outcome: input.kind === 'result_include' ? 'result_included' : 'input_applied',
-      ...(includedSourceId
-        ? {
-            sourceId: includedSourceId,
-            executionId: value.executionId!,
-            resultRevision: value.resultRevision!,
-          }
-        : {}),
-      runId: String(run.id),
-      messageId,
-      contextSelectionId: String(command.input_context_selection_id),
-      supersededExecutionIds: superseded,
-      ...(modelConfigurationBefore ? { modelConfigurationBefore } : {}),
-    }),
-    input.commandId,
-  );
-  db.event(String(command.session_id), input.commandId, 'input.applied');
-  recordHumanBusinessApplication(db, command, String(run.id), messageId);
+  const settle = (delivery: Row, id: string) => {
+    db.run(
+      "UPDATE command SET status='applied',receipt_json=? WHERE id=?",
+      canonicalJson({
+        outcome: input.kind === 'result_include' ? 'result_included' : 'input_applied',
+        ...(includedSourceId
+          ? {
+              sourceId: includedSourceId,
+              executionId: value.executionId!,
+              resultRevision: value.resultRevision!,
+            }
+          : {}),
+        runId: String(run.id),
+        messageId: id,
+        contextSelectionId: String(delivery.input_context_selection_id),
+        supersededExecutionIds: superseded,
+        ...(modelConfigurationBefore ? { modelConfigurationBefore } : {}),
+      }),
+      delivery.id!,
+    );
+    db.event(String(delivery.session_id), String(delivery.id), 'input.applied');
+    recordHumanBusinessApplication(db, delivery, String(run.id), id);
+  };
+  settle(command, messageId);
   if (input.kind === 'follow_up') {
+    if (questionReply) {
+      for (const next of adjacentQuestionDeliveries(db, command, questionReply.sourceIds[1]!)) {
+        db.active(input.owner, String(next.id));
+        const reply = applySessionQuestionReply(db, next);
+        if (!reply) throw new AgentError('interaction_binding_changed');
+        const id = db.appendMessage(
+          String(next.session_id),
+          String(run.id),
+          { ...reply, contextSelectionId: String(next.input_context_selection_id) },
+          'user',
+        );
+        settle(next, id);
+      }
+    }
     const current = db.row('SELECT receipt_json FROM command WHERE id=?', input.commandId)!;
     const parentRunId = (JSON.parse(String(current.receipt_json)) as { continuationRunId?: string })
       .continuationRunId;

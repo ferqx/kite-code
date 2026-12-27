@@ -1048,16 +1048,20 @@ export function desktopTranscript({
       (localRunId && (opening?.conversationTurnId || receivingUserRuns.has(localRunId))
         ? localRunId
         : undefined);
+    // Keep the original answer and its question for display. Only its verified
+    // delivery decides whether it belongs inside the receiving Turn's process.
+    const inputKind =
+      message.inputKind === 'interaction.answer' && !origin && model.askReply
+        ? (message.answerDeliveryKind ?? message.inputKind)
+        : message.inputKind;
     const scopedInputKind =
-      message.inputKind === 'input.steer' || message.inputKind === 'interaction.answer'
-        ? message.inputKind
-        : undefined;
+      inputKind === 'input.steer' || inputKind === 'interaction.answer' ? inputKind : undefined;
     const originalUserTurn =
       traceTurns &&
       localRunId &&
       model.role === 'user' &&
       message.status === 'complete' &&
-      (message.inputKind === undefined || message.inputKind === 'input.follow_up')
+      (inputKind === undefined || inputKind === 'input.follow_up')
         ? localRunId
         : undefined;
     // A local submission and its saved user record keep one DOM identity.

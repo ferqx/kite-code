@@ -8,12 +8,14 @@ import { createConfigurationSnapshot, type JsonObject } from '@kite-ai/agent/con
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { type CompressContextRequest, createClient } from '@kite-ai/client';
+import { askUserReply } from '../../../../tests/fixtures/ask-user-reply';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { startService } from '../../src/index';
 import { hasCompressionArchiveTools } from '../../src/session-compression-model';
 import { runModelProtocol } from '../../src/session-model-protocol';
 import { routeId } from '../../src/user-configuration';
+import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 import { encodeFrames, responseFrames } from '../fixtures/responses-wire';
 
 async function until<T>(read: () => Promise<T>, ready: (value: T) => boolean) {
@@ -34,6 +36,9 @@ async function fixture(existingRoot?: string, hostModelId?: string, imageTools =
   const file = join(home, 'kite-code.jsonc');
   const requests: { path: string; body: Record<string, unknown> }[] = [];
   let rejectNext = false;
+  let askNext = false;
+  let nextResponse: { wait: Promise<void>; phase: 'waiting' | 'reasoning' | 'content' } | undefined;
+  let nextFollowUp: Promise<void> | undefined;
   const provider = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
@@ -41,18 +46,29 @@ async function fixture(existingRoot?: string, hostModelId?: string, imageTools =
       const path = new URL(request.url).pathname;
       const body = (await request.json()) as Record<string, unknown>;
       requests.push({ path, body });
+      const hold = nextResponse;
+      nextResponse = undefined;
+      if (hold?.phase === 'waiting') await hold.wait;
       if (rejectNext) {
         rejectNext = false;
         // This case needs a terminal rejection; the adapter deliberately retries HTTP400.
         return Response.json({ error: { message: 'fixture model rejection' } }, { status: 401 });
       }
+      const ask = askNext;
+      askNext = false;
+      const question = {
+        name: 'ask_user',
+        arguments: JSON.stringify({
+          questions: [{ question: '报告主体？' }, { question: '年度数据？' }],
+        }),
+      };
       if (path.endsWith('/responses'))
         return new Response(
           encodeFrames(
             responseFrames({
               id: `response-${requests.length}`,
               model: String(body.model),
-              text: ['Responses reply'],
+              ...(ask ? { calls: [{ id: 'ask-1', ...question }] } : { text: ['Responses reply'] }),
             }),
           ),
           {
@@ -61,8 +77,24 @@ async function fixture(existingRoot?: string, hostModelId?: string, imageTools =
         );
       const chunk = (delta: unknown, finishReason: string | null) =>
         `data: ${JSON.stringify({ id: 'chat', object: 'chat.completion.chunk', created: 1, model: body.model, choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
+      if (hold && hold.phase !== 'waiting') {
+        const field = hold.phase === 'reasoning' ? 'reasoning_content' : 'content';
+        return new Response(
+          new ReadableStream({
+            async start(controller) {
+              const initial = chunk({ role: 'assistant', [field]: 'obsolete-fragment' }, null);
+              controller.enqueue(new TextEncoder().encode(initial));
+              await hold.wait;
+              if (controller.desiredSize) controller.close();
+            },
+          }),
+          { headers: { 'content-type': 'text/event-stream' } },
+        );
+      }
       return new Response(
-        `${chunk({ content: 'Chat reply' }, null)}${chunk({}, 'stop')}data: [DONE]\n\n`,
+        ask
+          ? `${chunk({ tool_calls: [{ index: 0, id: 'ask-1', type: 'function', function: question }] }, null)}${chunk({}, 'tool_calls')}data: [DONE]\n\n`
+          : `${chunk({ content: 'Chat reply' }, null)}${chunk({}, 'stop')}data: [DONE]\n\n`,
         {
           headers: { 'content-type': 'text/event-stream' },
         },
@@ -157,6 +189,11 @@ async function fixture(existingRoot?: string, hostModelId?: string, imageTools =
   const runtime = createRuntime({
     ...host,
     resolveRunConfiguration: async (input) => {
+      if (input.command.kind === 'input.follow_up' && nextFollowUp) {
+        const held = nextFollowUp;
+        nextFollowUp = undefined;
+        await held;
+      }
       const resolved = await originalResolver(input);
       if (input.command.kind === 'context.compress')
         compressionTargets.push(resolved.verifiedSessionCompressionTarget);
@@ -219,6 +256,29 @@ async function fixture(existingRoot?: string, hostModelId?: string, imageTools =
     requests,
     storeId,
     client,
+    holdNextFollowUp() {
+      const barrier = Promise.withResolvers<void>();
+      nextFollowUp = barrier.promise;
+      return () => barrier.resolve();
+    },
+    holdNextResponse(phase: 'waiting' | 'reasoning' | 'content' = 'waiting') {
+      const barrier = Promise.withResolvers<void>();
+      nextResponse = { wait: barrier.promise, phase };
+      return () => barrier.resolve();
+    },
+    async askNext() {
+      await initializeLivePermissionFixture({
+        runtime,
+        profile,
+        expectedStoreId: storeId,
+        subjectId: 'owner',
+        sessionId: 's',
+        workspaceId: 'w',
+        mode: 'auto',
+        trusted: true,
+      });
+      askNext = true;
+    },
     createSession,
     async compress(
       commandId: string,
@@ -493,6 +553,233 @@ test('a failed Provider attempt still belongs to the first actual Run and keeps 
     ).toBeNull();
     expect((await f.run('retry-within-session')).command.status).toBe('applied');
     expect(f.requests.at(-1)?.body.model).toBe('chat-first');
+  } finally {
+    await f.close();
+  }
+});
+
+async function questionPair(f: Awaited<ReturnType<typeof fixture>>, chosen: string) {
+  await f.askNext();
+  const first = await f.run('ask-pair', chosen, { reasoningEffort: 'high' });
+  expect(first.view.runs.at(-1)?.status).toBe('completed');
+  const { interactions } = await f.client.listInteractions('s', { storeId: f.storeId });
+  expect(interactions).toHaveLength(2);
+  const answer = async (id: 'q1' | 'q2', text: string | null, onSaved?: () => void) => {
+    const card = interactions.find((item) => {
+      const { schema } = item.request as { schema: { oneOf: [{ required: string[] }] } };
+      return schema.oneOf[0].required[0] === id;
+    })!;
+    const response = await f.client.answerInteraction('s', card.id, {
+      expectedStoreId: f.storeId,
+      commandId: `reply-${id}`,
+      expectedRevision: card.revision,
+      answer: { kind: 'question', answers: text === null ? null : { [id]: { text } } },
+    });
+    expect(response).toMatchObject({
+      status: 'applied',
+      receipt: { outcome: 'answer_saved', interactionId: card.id },
+    });
+    const delivery = (response.receipt as { deliveryCommandId?: string }).deliveryCommandId;
+    if (text === null) expect(response.receipt).not.toHaveProperty('deliveryTargetRunId');
+    onSaved?.();
+    if (!delivery) return;
+    await f.runtime.waitForCommand(delivery, { timeoutMs: 5000 });
+    const command = await f.client.getCommand(delivery);
+    expect(response.receipt).toMatchObject({
+      deliveryTargetRunId:
+        command.kind === 'input.steer' ? (command.receipt as { runId: string }).runId : null,
+    });
+    return command;
+  };
+  return answer;
+}
+
+for (const [chosen, defaultId, model, endpoint] of [
+  ['response-a', 'chat-a', 'response-first', '/a/v1/responses'],
+  ['chat-b', 'response-a', 'chat-second', '/b/v1/chat/completions'],
+] as const)
+  test(`late ask_user answers use the selected ${chosen} model when the default is ${defaultId}`, async () => {
+    const f = await fixture();
+    try {
+      f.config.modelId = defaultId;
+      f.save();
+      const answer = await questionPair(f, chosen);
+      const first = await answer('q1', '给一份示例');
+      expect(first).toMatchObject({ status: 'applied', kind: 'input.follow_up' });
+      expect(await answer('q1', '给一份示例')).toEqual(first);
+      expect(f.requests).toHaveLength(3);
+      expect(JSON.stringify(f.requests[2]?.body)).toContain('给一份示例');
+      expect(JSON.stringify(f.requests[2]?.body)).not.toContain('随便给');
+      expect(await answer('q2', '随便给')).toMatchObject({
+        status: 'applied',
+        kind: 'input.follow_up',
+      });
+      expect(f.requests).toHaveLength(4);
+      for (const entry of f.requests.slice(2)) {
+        expect(entry).toMatchObject({
+          path: endpoint,
+          body: {
+            model,
+            ...(chosen === 'response-a'
+              ? { reasoning: { effort: 'high' } }
+              : { reasoning_effort: 'high' }),
+          },
+        });
+      }
+      expect(JSON.stringify(f.requests[3]?.body)).toContain('随便给');
+      const messages = (await f.client.listMessages('s')).filter(
+        (m) => m.inputKind === 'interaction.answer',
+      );
+      expect(messages.map((m) => askUserReply(m.content))).toMatchObject([
+        { questions: [{ questionId: 'q1', answer: { text: '给一份示例' } }] },
+        { questions: [{ questionId: 'q2', answer: { text: '随便给' } }] },
+      ]);
+    } finally {
+      await f.close();
+    }
+  });
+
+test('answers saved before the first delivery starts retain separate receipts and open just one Run', async () => {
+  const f = await fixture();
+  let release: (() => void) | undefined;
+  try {
+    const answer = await questionPair(f, 'response-a');
+    release = f.holdNextFollowUp();
+    const saved = Promise.withResolvers<void>();
+    const first = answer('q1', '先交第一题', saved.resolve);
+    await saved.promise;
+    const second = answer('q2', '再交第二题', release);
+    const deliveries = await Promise.all([first, second]);
+    for (const delivery of deliveries)
+      expect(delivery).toMatchObject({ kind: 'input.follow_up', status: 'applied' });
+    expect(deliveries[0]!.id).not.toBe(deliveries[1]!.id);
+    expect(
+      (await f.client.listMessages('s'))
+        .filter((row) => row.inputKind === 'interaction.answer')
+        .map((row) => row.answerDeliveryKind),
+    ).toEqual(['input.follow_up', 'input.follow_up']);
+    const view = await f.client.getView('s');
+    expect(view.runs.map((r) => r.status)).toEqual(['completed', 'completed']);
+    expect(
+      view.messages
+        .filter((m) => m.runId === view.runs[1]!.id)
+        .map((m) => m.originCommandId ?? m.role),
+    ).toEqual(['reply-q1', 'reply-q2', 'assistant']);
+    expect(f.requests).toHaveLength(3);
+    const wire = JSON.stringify(f.requests.at(-1)?.body);
+    expect(wire.match(/先交第一题/g)).toHaveLength(1);
+    expect(wire.match(/再交第二题/g)).toHaveLength(1);
+    expect(await answer('q2', '再交第二题')).toEqual(deliveries[1]);
+    expect(f.requests).toHaveLength(3);
+  } finally {
+    release?.();
+    await f.close();
+  }
+});
+
+test.each([
+  ['response-a', 'waiting'],
+  ['chat-b', 'waiting'],
+  ['chat-b', 'reasoning'],
+  ['chat-b', 'content'],
+] as const)('a second answer interrupts a held first response, steers that run and appears once (%s %s)', async (chosen, phase) => {
+  const f = await fixture();
+  let release: (() => void) | undefined;
+  try {
+    const answer = await questionPair(f, chosen);
+    release = f.holdNextResponse(phase);
+    const first = answer('q1', '先交第一题');
+    await until(
+      async () => f.requests.length,
+      (n) => n === 3,
+    );
+    if (phase !== 'waiting')
+      await until(
+        () => f.client.listMessages('s'),
+        (rows) => rows.some((row) => row.status === 'incomplete' && row.firstOutput === phase),
+      );
+    // The old response remains held until after the new one has finished.
+    const second = await answer('q2', '再交第二题');
+    expect(await first).toMatchObject({ kind: 'input.follow_up', status: 'applied' });
+    expect(second).toMatchObject({ kind: 'input.steer', status: 'applied' });
+    const view = await until(
+      () => f.client.getView('s'),
+      (view) => view.runs.every((run) => !run.isActive),
+    );
+    expect(view.runs.map((r) => r.status)).toEqual(['completed', 'completed']);
+    const replies = (await f.client.listMessages('s')).filter(
+      (m) => m.inputKind === 'interaction.answer',
+    );
+    expect(replies.map((m) => m.runId)).toEqual([view.runs[1]!.id, view.runs[1]!.id]);
+    expect(replies.map((m) => m.originCommandId)).toEqual(['reply-q1', 'reply-q2']);
+    expect(replies.map((m) => m.answerDeliveryKind)).toEqual(['input.follow_up', 'input.steer']);
+    expect(replies.map((m) => JSON.parse(m.content).questions[0].questionId)).toEqual(['q1', 'q2']);
+    expect(view.messages.filter((m) => m.runId === view.runs[1]!.id).map((m) => m.role)).toEqual([
+      'user',
+      'user',
+      'assistant',
+    ]);
+    expect(
+      view.executions.filter((e) => e.runId === view.runs[1]!.id && e.kind === 'model'),
+    ).toMatchObject([
+      { status: 'cancelled', result: { code: 'model_interrupted_by_steer' } },
+      { status: 'succeeded' },
+    ]);
+    expect(f.requests).toHaveLength(4);
+    const path = chosen === 'chat-b' ? '/b/v1/chat/completions' : '/a/v1/responses';
+    expect(f.requests.slice(2).map((entry) => entry.path)).toEqual([path, path]);
+    const final = JSON.stringify(f.requests.at(-1)?.body);
+    expect(final).not.toContain('obsolete-fragment');
+    expect(final.match(/先交第一题/g)).toHaveLength(1);
+    expect(final.match(/再交第二题/g)).toHaveLength(1);
+  } finally {
+    release?.();
+    await f.close();
+  }
+});
+
+test('a delayed answer follows the last business choice, while skipping and ordinary inputs stay independent', async () => {
+  const f = await fixture();
+  try {
+    const answer = await questionPair(f, 'response-a');
+    await f.run('explicit-switch', 'response-b', { reasoningEffort: 'xhigh' });
+    expect(await answer('q2', '先给通用模板')).toMatchObject({ status: 'applied' });
+    expect(f.requests.at(-1)).toMatchObject({
+      path: '/b/v1/responses',
+      body: { model: 'response-second', reasoning: { effort: 'xhigh' } },
+    });
+    const before = f.requests.length;
+    expect(await answer('q1', null)).toBeUndefined();
+    const ordinary = await f.run('question-reply-ordinary', undefined, { followUp: true });
+    expect(ordinary.command.status).toBe('applied');
+    expect(f.requests).toHaveLength(before + 1);
+    expect(f.requests.at(-1)?.body.model).toBe('response-second');
+    expect(
+      (await f.client.listMessages('s')).filter((m) => m.inputKind === 'interaction.answer'),
+    ).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+});
+
+test('a changed endpoint cannot receive a saved answer through a stale model selection', async () => {
+  const f = await fixture();
+  try {
+    const answer = await questionPair(f, 'response-a');
+    const before = f.credentialReads;
+    f.config.models.find((m) => m.id === 'response-a')!.baseURL += '/different';
+    f.save();
+    const rejected = await answer('q1', '原连接限定');
+    expect(rejected).toMatchObject({
+      status: 'rejected',
+      receipt: { reason: 'session_model_preference_changed' },
+    });
+    expect(await answer('q1', '原连接限定')).toEqual(rejected);
+    expect(f.requests).toHaveLength(2);
+    expect(f.credentialReads).toBe(before);
+    expect(
+      (await f.client.listMessages('s')).some((m) => m.inputKind === 'interaction.answer'),
+    ).toBe(false);
   } finally {
     await f.close();
   }

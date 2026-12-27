@@ -410,6 +410,112 @@ test('a command identity fenced for one target cannot prove absence on a differe
   expect(f.posts).toBe(0);
 });
 
+for (const outcome of ['pending', 'settled', 'revised', 'switched', 'timeout'] as const) {
+  test(`an async answer between two session refreshes rechecks the same pending question: ${outcome}`, async () => {
+    const data = memoryPrivateData();
+    const question: Interaction = {
+      ...card,
+      id: 'second',
+      kind: 'question',
+      definitionId: 'ask_user',
+      policyRevision: 'information-async-question-2',
+    };
+    const sent: AnswerInteractionRequest[] = [];
+    const base = baseClient();
+    const held = Promise.withResolvers<void>();
+    const entered = Promise.withResolvers<void>();
+    let hold = false;
+    const client = {
+      ...base,
+      serverInfo: { storeId: 'store', subjectId: 'local-user', capabilities: ['interactions'] },
+      async listInteractions(id: string) {
+        if (hold && id === 'session') {
+          entered.resolve();
+          await held.promise;
+        }
+        const visible = hold && outcome === 'revised' ? { ...question, revision: '2' } : question;
+        return {
+          interactions: id === 'session' && !(hold && outcome === 'settled') ? [visible] : [],
+          nextAfterId: null,
+        };
+      },
+      async answerInteraction(sessionId: string, id: string, request: AnswerInteractionRequest) {
+        sent.push(request);
+        return {
+          id: request.commandId,
+          originStoreId: 'store',
+          subjectId: 'local-user',
+          sessionId,
+          kind: 'interaction.answer',
+          status: 'applied',
+          requestDigest: answerRequestDigest(id, request),
+          cancelRequestedAt: null,
+          receipt: {
+            outcome: 'answer_saved',
+            interactionId: id,
+            decisionRevision: '2',
+            cancelled: false,
+          },
+        };
+      },
+    } as unknown as AgentClient;
+    const caller = new RealCaller(client, () => {}, data);
+    try {
+      const state = await attachAndSelectSession(caller, 'session');
+      // The first answer invalidates the cards. A second event can arrive
+      // during the normal delay before the next metadata refresh starts.
+      caller.scheduleSelectionRefresh(caller.observer!.signal);
+      await caller.refreshing;
+      hold = true;
+      caller.controller.invalidateSelection();
+      caller.scheduleSelectionRefresh(caller.observer!.signal);
+      expect(caller.refreshRequested).toBe(true);
+      expect(caller.controller.snapshot).toBeUndefined();
+      const answer = {
+        method: 'interaction.answer',
+        ...scope,
+        interactionId: question.id,
+        generation: state.generation,
+        commandId,
+        answer: { kind: 'question', answers: { q2: { text: '随便给' } } },
+      } as const;
+      const submitted = caller.invoke(answer);
+      await Promise.race([entered.promise, submitted]);
+      expect(sent).toHaveLength(0);
+      if (outcome === 'timeout') {
+        await expect(submitted).rejects.toThrow('interaction_observation_changed');
+        held.resolve();
+        await caller.refreshing;
+        expect(data.answers()).toHaveLength(0);
+        expect(sent).toHaveLength(0);
+        await caller.invoke({ ...answer, commandId: nextId });
+        expect(sent).toMatchObject([{ commandId: nextId, answer: answer.answer }]);
+        return;
+      }
+      if (outcome === 'switched')
+        await caller.invoke({
+          method: 'select',
+          generation: state.generation,
+          sessionId: 'elsewhere',
+        });
+      held.resolve();
+      if (outcome === 'pending') {
+        await submitted;
+        expect(sent).toMatchObject([
+          { commandId, answer: { answers: { q2: { text: '随便给' } } } },
+        ]);
+      } else {
+        await expect(submitted).rejects.toThrow('interaction_observation_changed');
+        expect(sent).toHaveLength(0);
+        expect(data.answers()).toHaveLength(0);
+      }
+    } finally {
+      held.resolve();
+      await caller.close();
+    }
+  });
+}
+
 test('ordinary ask_user admission uses the original exact question scope and supports option, free text, and null', async () => {
   const f = fixture();
   const question = {

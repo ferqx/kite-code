@@ -348,7 +348,18 @@ export class NativeCaller {
     if (initialAdmission && initialAdmission.client !== client)
       throw new ClientError('connection_not_admitted');
     this.initialAdmission = initialAdmission?.consume;
-    this.answerJournal = privateData ? new NativeAnswerJournal(client, privateData) : undefined;
+    this.answerJournal = privateData
+      ? new NativeAnswerJournal(client, privateData, (storeId, sessionId, answerCommandId) => {
+          if (!this.closed && !this.observationUnavailable && this.selected === sessionId)
+            this.emit({
+              kind: 'question.deliveryRejected',
+              answerCommandId,
+              generation: this.generation,
+              storeId,
+              sessionId,
+            });
+        })
+      : undefined;
     if (!client.serverInfo?.storeId) throw new ClientError('connection_not_admitted');
     try {
       for (const value of privateData?.creations() ?? []) {

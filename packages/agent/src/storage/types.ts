@@ -533,6 +533,8 @@ export interface MessageContent {
   sourceIds?: string[];
 }
 export interface MessageRecord extends MessageContent {
+  /** Display-only delivery proof for the original asynchronous answer. */
+  answerDeliveryKind?: 'input.steer' | 'input.follow_up';
   /** UTF-8 length of the persisted inline thinking prefix while the Model is streaming. */
   inlineReasoningBytes?: string;
   /** Store-recorded first publication time in epoch milliseconds; absent for unverifiable history. */

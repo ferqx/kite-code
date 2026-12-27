@@ -1,4 +1,4 @@
-import { ClientError, type Interaction, type Run } from '@kite-ai/client';
+import { ClientError, type Command, type Interaction, type Run } from '@kite-ai/client';
 import { displayText } from '@kite-ai/ui/desktop/messages';
 
 import type { InputRequest } from './input';
@@ -20,6 +20,25 @@ export function isNativeAskUserQuestion(card: Interaction): boolean {
 
 export function isNativeAsyncAskUserQuestion(card: Interaction): boolean {
   return isNativeAskUserQuestion(card) && card.policyRevision === 'information-async-question-2';
+}
+
+/** Only the answer transaction knows whether a Turn existed at acceptance. */
+export function answerDeliveryTarget(command: Command | undefined) {
+  const receipt = command?.receipt;
+  if (
+    command?.kind !== 'interaction.answer' ||
+    command.status !== 'applied' ||
+    !receipt ||
+    typeof receipt !== 'object' ||
+    Array.isArray(receipt) ||
+    receipt.outcome !== 'answer_saved' ||
+    receipt.cancelled !== false ||
+    typeof receipt.deliveryCommandId !== 'string' ||
+    !receipt.deliveryCommandId
+  )
+    return;
+  const target = receipt.deliveryTargetRunId;
+  return target === null || (typeof target === 'string' && target) ? target : undefined;
 }
 
 /** Passive questions stay with the root conversation that published them, not the active Run. */

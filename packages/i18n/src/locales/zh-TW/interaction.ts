@@ -6,6 +6,7 @@ export default {
   'submittingAnswer': '正在提交回答…',
   'answerSubmittedContinuing': '回答已提交，正在繼續…',
   'answerSubmissionUnconfirmed': '尚未確認回答是否提交成功。',
+  'answerDeliveryRejected': '回答已儲存，但未傳送給助理。',
   'answerSubmissionFailed': '回答提交失敗。',
   'answerCommandAcceptanceDoesNotProveExecution': '答覆 {0} · 命令 {1}{2}。已受理不代表已執行。',
   'enter': 'Enter',

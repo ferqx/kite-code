@@ -6,6 +6,7 @@ export default {
   'submittingAnswer': '답변 제출 중…',
   'answerSubmittedContinuing': '답변 제출됨, 계속 진행 중…',
   'answerSubmissionUnconfirmed': '답변이 제출되었는지 확인할 수 없습니다.',
+  'answerDeliveryRejected': '답변이 저장되었지만 어시스턴트에게 전송되지 않았습니다.',
   'answerSubmissionFailed': '답변을 제출하지 못했습니다.',
   'answerCommandAcceptanceDoesNotProveExecution':
     '답변 {0} · 명령 {1}{2}. 수락은 실행을 보장하지 않습니다.',

@@ -29,7 +29,7 @@ import { NativeApproval, nativeApplicationApprovalPurpose } from '../native-appr
 import { NativeApprovalGroup } from '../native-approval-group';
 import { isNativeReceiptManagedInteraction } from '../native-approval-presentation';
 import { isOrdinaryNativeApproval, nativeApprovalPriority } from '../native-approval-priority';
-import { nativeAskReplyRows, nativeAskReplyText } from '../native-ask-reply-display';
+import { nativeAskReplyRows, nativeAskReplyText, savedAskReply } from '../native-ask-reply-display';
 import { NativeBackgroundPanel } from '../native-background-panel';
 import type { NativeResult } from '../native-bridge';
 import { NativeCallerView } from '../native-caller';
@@ -220,6 +220,23 @@ export function useTranscript(
       ? firstInputRow.current
       : undefined;
 
+  const { pendingReplies, retireReplies } = approvalPresentation;
+  const visibleReplies = useMemo(
+    () =>
+      pendingReplies.filter(
+        (reply) =>
+          reply.storeId === selection?.storeId &&
+          reply.sessionId === selection.session.id &&
+          !savedAskReply(reply, displayMessages),
+      ),
+    [pendingReplies, selection?.storeId, selection?.session.id, displayMessages],
+  );
+  useLayoutEffect(() => {
+    if (visibleReplies.length === pendingReplies.length) return;
+    retireReplies(
+      new Set(pendingReplies.filter((r) => !visibleReplies.includes(r)).map((r) => r.message.id)),
+    );
+  }, [pendingReplies, visibleReplies, retireReplies]);
   const messageModels = useMemo(() => {
     const creationUpper = executionObservation?.session.nextSeq ?? selection?.session.nextSeq;
     const knownExecutions = new Set(executionRecords?.map(({ id }) => id));
@@ -251,10 +268,16 @@ export function useTranscript(
       !tail.toolCalls?.length &&
       !tail.outputBody?.toolCallCount &&
       tail.runId === scopedActiveRun?.id &&
-      [...inputQueue.guidance.values()].some(
-        (guide) =>
-          guide.phase !== 'unknown' && !guide.continuing && guide.targetRunId === tail.runId,
-      ) &&
+      (visibleReplies.some(
+        ({ message }) =>
+          message.inputKind === 'input.steer' &&
+          message.turnId ===
+            JSON.stringify(['native-run', selection?.storeId, tail.sessionId, tail.runId]),
+      ) ||
+        [...inputQueue.guidance.values()].some(
+          (guide) =>
+            guide.phase !== 'unknown' && !guide.continuing && guide.targetRunId === tail.runId,
+        )) &&
       executionRecords?.some(
         (execution) =>
           execution.id === tail.sourceIds?.[0] &&
@@ -475,6 +498,7 @@ export function useTranscript(
       });
     }
     if (firstReply) models.push(...firstReply.messages);
+    for (const reply of visibleReplies) models.push(reply.message);
     const visible = insertWorktreePreparation(
       visibleCompressionMessages(models),
       preparationWorktrees,
@@ -529,6 +553,7 @@ export function useTranscript(
     inputDeliveries,
     inputQueue.guidance,
     inputQueue.guidanceAliases,
+    visibleReplies,
     scopedActiveRun?.id,
     rejectedInputs,
     replyDisplayScope,

@@ -1,9 +1,10 @@
-import { ClientError } from '@kite-ai/client';
+import { ClientError, type Interaction } from '@kite-ai/client';
 import { visualHistory, visualOwner } from '@kite-ai/client/visualize';
 import type { StartupWorktreeChanges } from '@kite-ai/service/paired';
 import type { DesktopSnapshot } from '../../src/controller';
 import { inputMetadata } from '../../src/input';
 import type { NativeRequest, NativeResult } from '../../src/native-bridge';
+import { isNativeAsyncAskUserQuestion } from '../../src/native-input';
 import { nativePlanProgress } from '../../src/native-plan-progress-bridge';
 import { nativeReadDeadline } from '../../src/native-read-deadline';
 import { sessionSidebarTerminalTurn } from '../../src/native-session-sidebar-bridge';
@@ -62,6 +63,31 @@ async function waitForWritableSelection(
     return false;
   }
   return current() && !!caller.controller.snapshot && !caller.permissionUnavailable;
+}
+
+async function waitForQuestionRefresh(
+  caller: NativeCaller,
+  question: Interaction,
+  generation: number,
+) {
+  if (
+    !(await waitForWritableSelection(
+      caller,
+      question.sessionId,
+      question.originStoreId,
+      generation,
+    )) ||
+    !caller.controller.snapshot?.interactions.some(
+      (card) =>
+        card.id === question.id &&
+        card.revision === question.revision &&
+        card.state === 'pending' &&
+        card.inputDigest === question.inputDigest &&
+        card.executionId === question.executionId &&
+        isNativeAsyncAskUserQuestion(card),
+    )
+  )
+    throw new ClientError('interaction_observation_changed');
 }
 
 export async function invoke(
@@ -145,7 +171,22 @@ export async function invoke(
       : undefined;
   if (request.method === 'draft.read' || request.method === 'draft.write')
     this.assertDraftAssociationLive(request.sessionId);
-  if (
+  const question =
+    request.method === 'interaction.answer' &&
+    request.commandId &&
+    request.answer.kind === 'question' &&
+    this.messageReadSnapshot()?.interactions.find(
+      (card) =>
+        isNativeAsyncAskUserQuestion(card) &&
+        card.state === 'pending' &&
+        card.id === request.interactionId &&
+        card.revision === request.revision &&
+        card.originStoreId === request.expectedStoreId &&
+        card.sessionId === request.sessionId &&
+        card.presentationSessionId === request.sessionId,
+    );
+  if (question) await waitForQuestionRefresh(this, question, request.generation);
+  else if (
     request.method === 'submit' &&
     request.intent.kind === 'input.follow_up' &&
     request.intent.afterRunId &&

@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { Interaction, Run } from '@kite-ai/client';
 import { act } from 'react';
-import type { NativeBridge, NativeRequest } from '../../src/native-bridge';
+import { decodeNativeEvent, type NativeBridge, type NativeRequest } from '../../src/native-bridge';
 import {
   chatRunConfiguration,
   fixture,
@@ -151,6 +151,22 @@ for (const mode of ['null', 'text', 'option', 'completed'] as const) {
                 answer: latest.answer,
               },
               phase: 'accepted',
+              ...(terminal && {
+                receipt: {
+                  id: latest.commandId!,
+                  originStoreId: 'store',
+                  sessionId: interaction.presentationSessionId,
+                  cancelRequestedAt: null,
+                  kind: 'interaction.answer',
+                  status: 'applied' as const,
+                  receipt: {
+                    outcome: 'answer_saved',
+                    cancelled: false,
+                    deliveryCommandId: 'deliver',
+                    deliveryTargetRunId: 'different-running-task',
+                  },
+                },
+              }),
             },
           ],
         };
@@ -283,6 +299,15 @@ for (const mode of ['null', 'text', 'option', 'completed'] as const) {
       if (terminal) {
         const later = f.snapshot().runs.find((item) => item.id === 'different-running-task')!;
         const answerCommand = attempts.at(-1)!.commandId!;
+        const replies = () =>
+          [...f.host.querySelectorAll('.message.user')].filter((node) =>
+            node.textContent?.includes('原问题等待回答'),
+          );
+        await f.until(() => replies().length === 1);
+        expect(replies()[0]?.textContent).toContain('q1-o1');
+        const preview = replies()[0]!;
+        expect(preview.getAttribute('data-input-kind')).toBe('input.steer');
+        expect(preview.closest('.agent-turn-content')).not.toBeNull();
         await f.publishMessages(
           [
             ...f.snapshot().messages,
@@ -291,6 +316,7 @@ for (const mode of ['null', 'text', 'option', 'completed'] as const) {
               role: 'user',
               status: 'complete',
               inputKind: 'interaction.answer',
+              answerDeliveryKind: 'input.steer',
               sessionId: interaction.sessionId,
               runId: later.id,
               seq: '2',
@@ -308,6 +334,10 @@ for (const mode of ['null', 'text', 'option', 'completed'] as const) {
           [run, later],
         );
         await f.until(() => !!f.host.body.textContent?.includes('原答案甲'));
+        expect(replies()).toHaveLength(1);
+        expect(replies()[0] === preview).toBe(true);
+        expect(replies()[0]?.getAttribute('data-input-kind')).toBe('input.steer');
+        expect(replies()[0]?.textContent).not.toContain('q1-o1');
         expect(f.host.body.textContent).not.toContain('"interactionId"');
         await act(async () =>
           f.host.querySelector<HTMLButtonElement>('.composer-actions .stop-action')!.click(),
@@ -380,6 +410,42 @@ test('compact accepted journal identity clears only its exact question draft, no
   expect(
     acceptedAnswerDraftKey({ ...row, request: { ...row.request, expectedStoreId: 'other' } }),
   ).toBeUndefined();
+});
+
+test('only this conversation shows an undelivered answer error, without inventing a message or sending again', async () => {
+  const f = fixture(true, false, 'auto');
+  const bridge = f.dom.window.kiteNative! as NativeBridge;
+  let notify!: Parameters<NativeBridge['watch']>[0];
+  const watch = bridge.watch;
+  bridge.watch = (listener) => {
+    notify = listener;
+    return watch(listener);
+  };
+  const rejection = {
+    kind: 'question.deliveryRejected',
+    generation: 1,
+    storeId: 'store',
+    sessionId: 'a',
+  } as const;
+  const message = '回答已保存，但未发送给助手。';
+  try {
+    await act(async () => f.root.render(<NativeDesktop />));
+    await f.click('Original A');
+    const composer = f.input('当前会话私有草稿');
+    const count = f.host.querySelectorAll('.message.user').length;
+    expect(decodeNativeEvent({ ...rejection, answer: 'secret' })).toBeUndefined();
+    for (const other of [{ sessionId: 'b' }, { storeId: 'other' }, { generation: 2 }]) {
+      await act(async () => notify({ ...rejection, ...other }));
+      expect(f.host.body.textContent).not.toContain(message);
+    }
+    await act(async () => notify(decodeNativeEvent(rejection)!));
+    expect(f.host.body.textContent).toContain(message);
+    expect(f.host.querySelectorAll('.message.user')).toHaveLength(count);
+    expect(f.input('当前会话私有草稿')).toBe(composer);
+    expect(f.calls.some((input) => input.method === 'interaction.answer')).toBe(false);
+  } finally {
+    await f.close();
+  }
 });
 
 test('independent async questions share one composer area and send only their own answer', async () => {
@@ -456,6 +522,12 @@ test('independent async questions share one composer area and send only their ow
     interactions: [cards[2]!, cards[3]!, cards[0]!, cards[1]!],
   });
   const bridge = f.dom.window.kiteNative! as NativeBridge;
+  const watch = bridge.watch;
+  let notify!: Parameters<NativeBridge['watch']>[0];
+  bridge.watch = (listener) => {
+    notify = listener;
+    return watch(listener);
+  };
   const request = bridge.request;
   const submitted: Extract<NativeRequest, { method: 'interaction.answer' }>[] = [];
   let acceptedCount = 0;
@@ -605,6 +677,27 @@ test('independent async questions share one composer area and send only their ow
         remaining,
       );
     }
+    const replies = () =>
+      [...f.host.querySelectorAll('.message.user')]
+        .slice(userMessages)
+        .map((node) => node.textContent);
+    expect(replies()).toEqual([
+      'singlePick X',
+      'custom  自由回答\n第二行  ',
+      'multiPick U, Pick V',
+    ]);
+    const rejection = {
+      kind: 'question.deliveryRejected',
+      generation: 1,
+      storeId: 'store',
+      sessionId: 'a',
+      answerCommandId: submitted[1]!.commandId,
+    };
+    expect(decodeNativeEvent({ ...rejection, answerCommandId: '' })).toBeUndefined();
+    await act(async () => notify(decodeNativeEvent(rejection)!));
+    await f.refreshFacts();
+    expect(replies()).toEqual(['singlePick X', 'multiPick U, Pick V']);
+    expect(submitted).toHaveLength(4);
     expect(f.input('当前会话私有草稿')).not.toBeNull();
   } finally {
     await f.close();

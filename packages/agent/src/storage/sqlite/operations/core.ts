@@ -19,7 +19,11 @@ import {
 } from '../../types';
 import { markStorageTransactionUnconfirmed } from '../../worker/error';
 import { acceptedAgentReportPositionSql } from '../agent-result-display';
-import { closeOutstandingAsyncQuestions, hasOutstandingAsyncQuestion } from '../async-questions';
+import {
+  closeOutstandingAsyncQuestions,
+  hasOutstandingAsyncQuestion,
+  questionDeliveryKind,
+} from '../async-questions';
 import { executionAuthorizationObservation } from '../authorization-review';
 import { recordStoppedTools, userStopCommand } from '../cancel-operations';
 import { registerChildBatchSummary } from '../child-batch-summary';
@@ -1161,6 +1165,7 @@ export class SqliteOperations {
     const source = parse(row.source_json) as Record<string, Json>;
     const compression = compressionDisplay(this, row, source);
     const humanInput = humanInputDisplay(this, row, source, inputPage);
+    const answerDeliveryKind = questionDeliveryKind(this, row, source);
     const content = String(source.content ?? '');
 
     return {
@@ -1190,6 +1195,7 @@ export class SqliteOperations {
       ...(source.files ? { files: source.files as unknown as MessageRecord['files'] } : {}),
       ...(compression ? { compression } : {}),
       ...(humanInput ? { humanInput } : {}),
+      ...(answerDeliveryKind ? { answerDeliveryKind } : {}),
       ...(['content', 'reasoning', 'tool_calls'].includes(String(source.firstOutput))
         ? { firstOutput: source.firstOutput as MessageRecord['firstOutput'] }
         : {}),

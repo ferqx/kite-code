@@ -11,6 +11,7 @@ import { act } from 'react';
 import { readNativeModelRetryHistory } from '../../../electron/model-retry-history';
 import { NativeCaller } from '../../../electron/native-caller';
 import type { NativeSelection } from '../../../src/native-bridge';
+import { nativeHistoryUserInput } from '../../../src/native-history-pages';
 import { NativeModelOutputMessage } from '../../../src/native-model-output-message';
 import { desktopTranscript, nativePendingInputMessage } from '../../../src/native-transcript';
 import { NativeTranscriptDisplay } from '../../../src/native-transcript-display';
@@ -22,6 +23,111 @@ import type {
 import { agentResultMessage, fixture, message, run, tool } from './fixture';
 
 export function registerHistoryTests() {
+  test('async replies retain their questions while only an actual steer joins the receiving process', async () => {
+    const f = fixture();
+    const bridge = {};
+    const display = new NativeTranscriptDisplay();
+    const answers: Message[] = ['首题', '同时提交的第二题', '运行中提交的第三题'].map(
+      (question, i) => ({
+        ...message(
+          `answer-${i}`,
+          'user',
+          String(i + 1),
+          JSON.stringify({
+            kind: 'ask_user.reply',
+            status: 'answered',
+            interactionId: `card-${i}`,
+            originRunId: 'original',
+            questions: [{ question, answer: '相同的回答' }],
+          }),
+        ),
+        inputKind: 'interaction.answer',
+        answerDeliveryKind: i === 2 ? 'input.steer' : 'input.follow_up',
+        originCommandId: `answer-command-${i}`,
+        sourceIds: [`answer-command-${i}`, 'original-execution'],
+      }),
+    );
+    const owner = { ...run(), originCommandId: 'delivery-command' };
+    const draw = async (phase: 'running' | 'pending' | 'done' | 'cold') => {
+      const messages =
+        phase === 'running' ? answers : [...answers, message('response', 'assistant', '4', '收到')];
+      const runs =
+        phase === 'pending'
+          ? []
+          : [
+              phase === 'running'
+                ? { ...owner, isActive: true, status: 'running' as const, finishedAt: null }
+                : owner,
+            ];
+      const projected = display.project({
+        bridge,
+        boundary: 'store',
+        key: 's',
+        messages,
+        replies: [],
+        loading: phase === 'pending',
+        unavailable: false,
+        complete: phase !== 'pending',
+        transcript: desktopTranscript({
+          storeId: 'store',
+          sessionId: 's',
+          messages,
+          runs,
+          tools: [],
+          traceTurns: true,
+        }),
+      });
+      expect(projected.messages.slice(0, 3).map((row) => row.inputKind)).toEqual([
+        undefined,
+        undefined,
+        'input.steer',
+      ]);
+      expect(projected.messages.slice(0, 3).map((row) => row.askReply?.[0]?.question)).toEqual([
+        '首题',
+        '同时提交的第二题',
+        '运行中提交的第三题',
+      ]);
+      await act(async () =>
+        f.root.render(
+          <Conversation
+            key={phase === 'cold' ? 'cold' : 'hot'}
+            traceTurns
+            selected
+            connected
+            loading={false}
+            messages={projected.messages}
+            turnActivity={projected.turnActivity}
+            saveReading={() => {}}
+            renderMessageContent={(row) => <p>{row.text}</p>}
+          />,
+        ),
+      );
+    };
+    try {
+      expect(answers.map(nativeHistoryUserInput)).toEqual([true, true, false]);
+      await draw('running');
+      const guide = f.host.querySelector('[data-message-id="answer-2"]');
+      expect(guide?.closest('.agent-turn-content')).toBeTruthy();
+      for (const phase of ['pending', 'done'] as const) {
+        await draw(phase);
+        expect(f.host.querySelector('[data-message-id="answer-2"]') === guide).toBe(true);
+        expect(f.host.querySelectorAll('.message.user')).toHaveLength(3);
+      }
+      await draw('cold');
+      expect(f.host.querySelectorAll('.message.user')).toHaveLength(2);
+      expect(f.host.textContent).toContain('首题');
+      expect(f.host.textContent).toContain('同时提交的第二题');
+      expect(f.host.textContent).not.toContain('运行中提交的第三题');
+      await act(async () =>
+        f.host.querySelector<HTMLButtonElement>('button.agent-turn-summary')!.click(),
+      );
+      expect(f.host.querySelectorAll('.message.user')).toHaveLength(3);
+      expect(f.host.textContent?.match(/相同的回答/g)).toHaveLength(3);
+    } finally {
+      await f.close();
+    }
+  });
+
   for (const status of ['cancelled', 'interrupted', 'failed'] as const)
     test(`a Run without output drops its live timer on ${status} and has no empty duration on reopen`, async () => {
       const f = fixture();

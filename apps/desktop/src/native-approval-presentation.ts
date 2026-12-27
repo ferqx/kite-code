@@ -1,9 +1,10 @@
 import type { Interaction } from '@kite-ai/client';
 import type { InteractionAnswer } from '@kite-ai/ui';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { isOrdinaryNativeApproval } from './native-approval-priority';
+import { type PendingAskReply, pendingAskReply } from './native-ask-reply-display';
 import type { NativeAnswerMetadata, NativeResult, NativeState } from './native-bridge';
-import { isNativeAskUserQuestion } from './native-input';
+import { answerDeliveryTarget, isNativeAskUserQuestion } from './native-input';
 
 export const isNativeReceiptManagedInteraction = (card: Interaction) =>
   isOrdinaryNativeApproval(card) || isNativeAskUserQuestion(card);
@@ -26,7 +27,15 @@ function journalSubmission(row: NativeAnswerMetadata, state: NativeState) {
     row.phase === 'unknown' && (live?.phase === 'saved' || live?.phase === 'submitting')
       ? live.phase
       : row.phase;
-  return { phase, commandId: row.request.commandId };
+  return {
+    phase,
+    commandId: row.request.commandId,
+    error: undefined,
+    deliveryTargetRunId:
+      row.deliveryTargetRunId === undefined
+        ? answerDeliveryTarget(live?.receipt)
+        : row.deliveryTargetRunId,
+  };
 }
 
 function savedApproval(card: Interaction, state: NativeState | undefined) {
@@ -46,7 +55,12 @@ export function nativeApprovalSubmission(card: Interaction, state: NativeState |
     (row) => nativeApprovalKey(row.interaction) === nativeApprovalKey(card),
   );
   return current
-    ? { phase: current.phase, commandId: current.intent.commandId, error: current.error }
+    ? {
+        phase: current.phase,
+        commandId: current.intent.commandId,
+        error: current.error,
+        deliveryTargetRunId: answerDeliveryTarget(current.receipt),
+      }
     : undefined;
 }
 
@@ -82,6 +96,7 @@ type Attempt = {
   answer: InteractionAnswer;
   commandId: string;
   phase: 'submitting' | 'unknown' | 'failed';
+  previewHandled?: boolean;
   timer?: ReturnType<typeof setTimeout>;
 };
 
@@ -90,6 +105,22 @@ export function useNativeApprovalPresentation(
   receiptWaitMs = approvalReceiptWaitMs,
 ) {
   const attempts = useRef(new Map<string, Attempt>());
+  const [pendingReplies, setPendingReplies] = useState<PendingAskReply[]>([]);
+  const retireReplies = useCallback((ids: Set<string>) => {
+    setPendingReplies((replies) => replies.filter((reply) => !ids.has(reply.message.id)));
+  }, []);
+  const rejectReply = (storeId: string, sessionId: string, commandId: string) => {
+    for (const attempt of attempts.current.values()) {
+      if (
+        attempt.commandId === commandId &&
+        attempt.card.originStoreId === storeId &&
+        attempt.card.presentationSessionId === sessionId
+      ) {
+        attempt.previewHandled = true;
+        retireReplies(new Set([commandId]));
+      }
+    }
+  };
   const reopened = useRef(new Map<string, number>());
   const fenced = useRef(new Map<string, string>());
   const [, changed] = useState(0);
@@ -103,11 +134,30 @@ export function useNativeApprovalPresentation(
       fenced.current.clear();
     };
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const accepted: PendingAskReply[] = [];
     for (const attempt of attempts.current.values()) {
-      const phase = nativeApprovalSubmission(attempt.card, state)?.phase;
+      const submission = nativeApprovalSubmission(attempt.card, state);
+      const phase = submission?.phase;
       if (phase === 'accepted' || phase === 'failed') clearTimeout(attempt.timer);
+      // A compact receipt may be replaced by the next answer before the
+      // receiving Run can consume either one (for example during a Tool).
+      if (
+        submission?.phase !== 'accepted' ||
+        submission.commandId !== attempt.commandId ||
+        attempt.previewHandled
+      )
+        continue;
+      attempt.previewHandled = true;
+      const reply = pendingAskReply(
+        attempt.card,
+        attempt.answer,
+        attempt.commandId,
+        submission.deliveryTargetRunId,
+      );
+      if (reply) accepted.push(reply);
     }
+    if (accepted.length) setPendingReplies((replies) => [...replies, ...accepted]);
   }, [state]);
   const submissionFor = (card: Interaction) => {
     const submission = nativeApprovalSubmission(card, state);
@@ -189,7 +239,7 @@ export function useNativeApprovalPresentation(
       ? {
           phase,
           commandId: actual?.commandId ?? attempt.commandId,
-          error: actual && 'error' in actual ? actual.error : undefined,
+          error: actual?.error,
         }
       : actual;
   };
@@ -332,6 +382,9 @@ export function useNativeApprovalPresentation(
     hidden,
     submissionFor,
     projectedSubmission,
+    pendingReplies,
+    retireReplies,
+    rejectReply,
     pendingQuestion,
     presentationPhase,
     received,

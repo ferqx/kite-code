@@ -187,7 +187,11 @@ function sameReplySource(previous: Message, next: Message) {
       (next.sourceIds?.length !== 1 || next.sourceIds[0] !== next.outputBody.executionId))
   )
     return false;
-  if (previous.role === 'user') return previous.inputKind === 'input.steer';
+  if (previous.role === 'user')
+    return (
+      previous.inputKind === 'input.steer' ||
+      (previous.inputKind === 'interaction.answer' && previous.answerDeliveryKind === 'input.steer')
+    );
   return (
     previous.role === 'assistant' &&
     previous.status === 'incomplete' &&
