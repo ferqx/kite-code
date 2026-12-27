@@ -36,6 +36,8 @@ export default {
   'afterOperation': '작업 후',
   'unchanged': '변경 없음',
   'noTextDifferencesToShow': '표시할 텍스트 차이가 없습니다.',
+  'collapseDiffLines': '{count}줄 접기',
+  'expandDiffLines': '{count}줄 펼치기',
   'unchangedLinesExpandSavedContext': '줄 변경 없음 · 저장된 문맥 펼치기',
   'noNewlineAtEndOfFile': '파일 끝에 줄바꿈 없음',
   'originalFileMode': '원래 파일 모드 {0}',

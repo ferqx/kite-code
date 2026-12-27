@@ -1,11 +1,8 @@
 import {
   Badge,
-  Button,
   DockSectionHeading,
-  FileDiff,
   FileTree,
   FileTreeFile,
-  FileTreeFileIcon,
   FileTreeFolder,
   NativeButton,
   type ResizableGroupHandle,
@@ -15,14 +12,13 @@ import {
   Spinner,
   useDockSectionMotion,
 } from '@kite-ai/ui/desktop';
-import { currentLanguage, displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
+import { currentLanguage, useTranslation } from '@kite-ai/ui/desktop/messages';
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
 import {
   type ComponentProps,
   type CSSProperties,
   type KeyboardEvent,
   type ReactNode,
-  type RefObject,
   useCallback,
   useEffect,
   useId,
@@ -32,6 +28,8 @@ import {
   useState,
 } from 'react';
 import type { NativeBridge } from './native-bridge';
+import type { WorkspaceDetailCache } from './native-workspace-change-detail';
+import { lineCountDescription, WorkspaceChangeList } from './native-workspace-change-list';
 import {
   visibleWorkspaceTreeRows,
   type WorkspaceChangeTreeRow,
@@ -42,12 +40,8 @@ import {
 import type { WorkspaceChangePresentation } from './native-workspace-changes';
 import type {
   NativeWorkspaceChange,
-  NativeWorkspaceChangeDetail,
   NativeWorkspaceChangePage,
-  NativeWorkspaceChangeRoot,
-  NativeWorkspaceChangeTarget,
   NativeWorkspaceComparison,
-  NativeWorkspaceLineCounts,
   NativeWorkspaceReview,
 } from './workspace-changes-bridge';
 
@@ -58,26 +52,6 @@ const FILE_TREE_PADDING_TOP = 3;
 const FILE_TREE_VIRTUAL_THRESHOLD = 128;
 export const FILE_SEARCH_RESULT_LIMIT = 200;
 const HISTORY_ROW_HEIGHT = 48;
-export const worktreeReadErrors: Record<
-  Exclude<NativeWorkspaceChangeRoot['state'], 'ready'>,
-  string
-> = {
-  get missing() {
-    return displayText('activity', 'worktreeFolderMissing');
-  },
-  get changed() {
-    return displayText('activity', 'worktreeFolderOrGitRegistrationReplaced');
-  },
-  get unavailable() {
-    return displayText('activity', 'worktreeUnreadable');
-  },
-};
-export function nativeWorktreeChangeError(root: NativeWorkspaceChangeRoot | undefined) {
-  return root && root.state !== 'ready' ? worktreeReadErrors[root.state] : undefined;
-}
-export type WorkspaceDetailCache = RefObject<
-  { observationId: string; body: NativeWorkspaceChangeDetail } | undefined
->;
 const fileTrees = new WeakMap<
   readonly NativeWorkspaceChange[],
   ReturnType<typeof workspaceChangeTree>
@@ -89,267 +63,6 @@ function cachedWorkspaceTree(entries: readonly NativeWorkspaceChange[]) {
   const tree = workspaceChangeTree(entries);
   fileTrees.set(entries, tree);
   return tree;
-}
-
-export function workspaceReadError(cause: unknown, fallback: string): string {
-  const code = (cause as { code?: string })?.code ?? (cause as Error)?.message;
-  const known: Record<string, string> = {
-    workspace_changes_filters_unsupported: displayText('activity', 'gitFiltersSuchAsLfsMayRun'),
-    workspace_changes_attributes_unsupported: displayText(
-      'activity',
-      'repositoryOrGlobalAttributesPreventSafePreview',
-    ),
-    workspace_changes_split_index_unsupported: displayText(
-      'activity',
-      'splitIndexUnsupportedUseLocalGit',
-    ),
-    workspace_changes_index_too_large: displayText('activity', 'gitIndexTooLargeToLoadUse'),
-    workspace_changes_protected_root: displayText(
-      'activity',
-      'protectedFoldersPreventSafeRepositoryWideReading',
-    ),
-    workspace_changes_excludes_unsupported: displayText(
-      'activity',
-      'gitIgnoreFileTooLargeOrUnsafe',
-    ),
-    workspace_changes_config_unsupported: displayText(
-      'activity',
-      'gitSettingsPreventSafePreviewUseLocal',
-    ),
-  };
-  if (code?.startsWith('workspace_changes_related_')) {
-    const state = code.slice('workspace_changes_related_'.length);
-    if (state === 'missing' || state === 'changed' || state === 'unavailable')
-      return worktreeReadErrors[state];
-  }
-  return known[code ?? ''] ?? fallback;
-}
-
-function WorkspaceChangeDetail({
-  bridge,
-  generation,
-  entry,
-  layout,
-  observationId,
-  observationBinding,
-  side,
-  retainedReadId,
-  detailCache,
-  comparison,
-  refreshing,
-  listFailed,
-  onClose,
-}: {
-  bridge: NativeBridge;
-  generation: number;
-  entry: NativeWorkspaceChange;
-  layout: 'split' | 'unified';
-  observationId: string;
-  observationBinding?: true;
-  side?: NativeWorkspaceChangeTarget;
-  retainedReadId?: string;
-  detailCache?: WorkspaceDetailCache;
-  comparison?: NativeWorkspaceComparison;
-  refreshing: boolean;
-  listFailed: boolean;
-  onClose: () => void;
-}) {
-  const uiText = useTranslation('activity');
-
-  const [body, setBody] = useState<NativeWorkspaceChangeDetail | undefined>(() => {
-    const known = detailCache?.current;
-    return known?.body.changeId === entry.changeId && known.observationId === observationId
-      ? known.body
-      : undefined;
-  });
-  const [error, setError] = useState('');
-  useEffect(() => {
-    // A replaced list lease cancels an in-flight read, but the last verified body
-    // remains readable until the successor is available. It is never another path.
-    if (refreshing || listFailed) return;
-    const known = detailCache?.current;
-    if (
-      detailCache &&
-      known?.body.changeId === entry.changeId &&
-      (known.observationId === observationId || known.observationId === retainedReadId)
-    ) {
-      detailCache.current = { observationId, body: known.body };
-      setBody(known.body);
-      setError('');
-      return;
-    }
-    const readId = `${observationId}-${crypto.randomUUID()}`;
-    let active = true;
-    void bridge
-      .request({
-        method: 'workspaceChanges.detail',
-        generation,
-        changeId: entry.changeId,
-        ...(side && { side }),
-        readId,
-        ...(observationBinding && { listReadId: observationId }),
-      })
-      .then((value) => {
-        if (!active) return;
-        if (
-          !value ||
-          !('readId' in value) ||
-          !('kind' in value) ||
-          value.kind !== 'workspaceChanges.detail' ||
-          value.readId !== readId ||
-          value.changeId !== entry.changeId
-        )
-          throw Error('workspace_change_identity_mismatch');
-        if (detailCache) detailCache.current = { observationId, body: value };
-        setError('');
-        setBody((previous) =>
-          previous?.text === value.text &&
-          previous?.reason === value.reason &&
-          previous?.truncated === value.truncated
-            ? previous
-            : value,
-        );
-      })
-      .catch((cause) => {
-        if (active)
-          setError(
-            workspaceReadError(cause, displayText('activity', 'couldNotReadDiffReopenChangesTo')),
-          );
-      });
-    return () => {
-      active = false;
-      void bridge
-        .request({ method: 'workspaceChanges.close', generation, readId, ...(side && { side }) })
-        .catch(() => {});
-    };
-  }, [
-    bridge,
-    generation,
-    entry.changeId,
-    observationId,
-    observationBinding,
-    side,
-    retainedReadId,
-    detailCache,
-    refreshing,
-    listFailed,
-  ]);
-  const separator = entry.path.lastIndexOf('/');
-  const pathHint = entry.oldPath ? uiText('originalPath', [entry.path, entry.oldPath]) : entry.path;
-  const header = {
-    title: (
-      <div className="workspace-change-file-heading" title={pathHint}>
-        <FileTreeFileIcon path={entry.path} />
-        <strong>{workspacePathLabel(entry.path.slice(separator + 1))}</strong>
-      </div>
-    ),
-    action: (
-      <Button
-        variant="ghost"
-        size="icon-xs"
-        className="workspace-change-clear"
-        aria-label={uiText('closeCurrentDiff')}
-        title={uiText('closeCurrentDiff')}
-        onClick={onClose}
-      >
-        <svg
-          aria-hidden="true"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth={1.7}
-          strokeLinecap="round"
-        >
-          <path d="m6 6 12 12M18 6 6 18" />
-        </svg>
-      </Button>
-    ),
-  };
-  const standaloneHeader = (
-    <div className="workspace-change-file-bar">
-      {header.title}
-      {header.action}
-    </div>
-  );
-  if (!body) {
-    const unavailable = listFailed ? uiText('couldNotReadDiffReopenChangesTo') : error;
-    return (
-      <>
-        {standaloneHeader}
-        {unavailable ? (
-          <p className="workspace-change-notice" role="alert">
-            {unavailable}
-          </p>
-        ) : (
-          <div
-            className="workspace-change-empty"
-            role="status"
-            aria-label={uiText('loadingCurrentDiff')}
-            aria-busy="true"
-          >
-            <Spinner aria-hidden="true" size={16} />
-          </div>
-        )}
-      </>
-    );
-  }
-  const reasons = {
-    binary: uiText('noTextDiffForBinaryFiles'),
-    too_large: uiText('fileTooLargeForFullDiffUse'),
-    unsupported: uiText('textPreviewUnavailableForThisFileType'),
-    unavailable: uiText('diffUnavailableReopenChanges'),
-  };
-  return (
-    <>
-      {!body.text && standaloneHeader}
-      {error && (
-        <p className="workspace-change-notice" role="alert">
-          {error} {uiText('showingPreviousContent')}
-        </p>
-      )}
-      <div className="workspace-change-live-body">
-        {body.reason && (
-          <p className="workspace-change-notice" role="status">
-            {reasons[body.reason]}
-          </p>
-        )}
-        {body.truncated && (
-          <p className="workspace-change-notice" role="status">
-            {uiText('truncatedPreviewSomeChangesHidden')}
-          </p>
-        )}
-        {body.text ? (
-          <FileDiff
-            path={entry.path}
-            scope="workspace"
-            layout={layout}
-            showLayoutControl={false}
-            header={header}
-            sides={
-              comparison?.kind === 'branch'
-                ? { before: uiText('mergeBase'), after: uiText('currentWorkspace') }
-                : comparison?.kind === 'commit'
-                  ? { before: uiText('beforeCommit'), after: uiText('selectedCommit') }
-                  : undefined
-            }
-            message={{
-              id: entry.path,
-              role: 'tool',
-              text: '',
-              settled: true,
-              toolResult: { ok: true, stdout: body.text },
-            }}
-          />
-        ) : (
-          !body.reason && (
-            <p className="workspace-change-notice">
-              {uiText('currentFileMatchesHeadStagedChangesMay')}
-            </p>
-          )
-        )}
-      </div>
-    </>
-  );
 }
 
 export function WorkspaceChangeStatusBadge({ entry }: { entry: NativeWorkspaceChange }) {
@@ -375,19 +88,6 @@ export function WorkspaceChangeStatusBadge({ entry }: { entry: NativeWorkspaceCh
         </span>
       )}
     </Badge>
-  );
-}
-
-function lineCountDescription({ added, removed }: NativeWorkspaceLineCounts) {
-  return displayText('activity', 'linesAddedRemoved', [added, removed]);
-}
-
-function WorkspaceLineCounts({ counts }: { counts: NativeWorkspaceLineCounts }) {
-  return (
-    <span className="workspace-change-line-counts" aria-hidden="true">
-      <span data-delta="added">+{counts.added}</span>
-      <span data-delta="removed">−{counts.removed}</span>
-    </span>
   );
 }
 
@@ -429,12 +129,14 @@ function WorkspaceChangeFileTree({
   entries,
   selectedPath,
   onSelectPath,
+  treeRequest,
   presentation,
   sharedPaths,
 }: {
   entries: readonly NativeWorkspaceChange[];
   selectedPath?: string;
   onSelectPath: (path: string) => void;
+  treeRequest?: { path: string };
   presentation?: WorkspaceChangePresentation;
   sharedPaths?: ReadonlySet<string>;
 }) {
@@ -512,6 +214,25 @@ function WorkspaceChangeFileTree({
       );
     }
   }, [indexes, rows, virtual, virtualizer]);
+
+  const handledTreeRequest = useRef<typeof treeRequest>(undefined);
+  useLayoutEffect(() => {
+    if (!treeRequest || handledTreeRequest.current === treeRequest) return;
+    const id = `file:${treeRequest.path}`;
+    const index = indexes.get(id);
+    if (index === undefined) {
+      const next = new Set(
+        [...collapsed].filter((folder) => !`directory:${treeRequest.path}`.startsWith(folder)),
+      );
+      if (next.size !== collapsed.size) setCollapsed(next);
+      return;
+    }
+    handledTreeRequest.current = treeRequest;
+    requestedFocus.current = id;
+    setFocusedId(id);
+    if (virtual) virtualizer.scrollToIndex(index, { align: 'center' });
+    else rowElement(id)?.scrollIntoView({ block: 'nearest' });
+  }, [collapsed, indexes, rowElement, treeRequest, virtual, virtualizer]);
 
   const previousSelection = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
@@ -641,7 +362,6 @@ function WorkspaceChangeFileTree({
             {shared && (
               <span className="workspace-change-shared">{uiText('modifiedOnBothSides')}</span>
             )}
-            {entry.lineCounts && <WorkspaceLineCounts counts={entry.lineCounts} />}
             <WorkspaceChangeStatusBadge entry={entry} />
           </span>
         </FileTreeFile>
@@ -688,6 +408,8 @@ export function WorkspaceChangeBrowser({
   page,
   selectedPath,
   onSelectPath,
+  expanded,
+  reveal,
   layout,
   refreshing,
   listFailed,
@@ -701,7 +423,9 @@ export function WorkspaceChangeBrowser({
   generation: number;
   page: NativeWorkspaceChangePage;
   selectedPath?: string;
-  onSelectPath: (path: string | undefined) => void;
+  onSelectPath: (path: string, action?: 'toggle' | 'locate') => void;
+  expanded?: ReadonlySet<string>;
+  reveal?: { path: string };
   layout: 'split' | 'unified';
   refreshing: boolean;
   listFailed: boolean;
@@ -729,7 +453,7 @@ export function WorkspaceChangeBrowser({
   const compactNavigation = stacked && navigationClosed;
   const constrainNavigation = !navigationClosed && !navigationAnimating;
   const { entries, totalCount, truncated } = page;
-  const selected = entries.find((entry) => entry.path === selectedPath);
+  const [treeRequest, setTreeRequest] = useState<{ path: string }>();
   useLayoutEffect(() => {
     const body = bodyRef.current;
     if (!body) return;
@@ -775,26 +499,28 @@ export function WorkspaceChangeBrowser({
         }}
       >
         <ResizablePanel id={diffPaneId} minSize={stacked ? 160 : 240}>
-          <section className="workspace-change-editor" aria-label={uiText('selectedFileDiff')}>
-            {selected ? (
-              <div className="workspace-change-preview">
-                <WorkspaceChangeDetail
-                  key={selected.path}
-                  bridge={bridge}
-                  generation={generation}
-                  entry={selected}
-                  layout={layout}
-                  observationId={page.readId}
-                  observationBinding={page.observationBinding}
-                  side={page.side}
-                  retainedReadId={page.reusedReadId ?? page.retainedReadId}
-                  detailCache={detailCache}
-                  comparison={page.review?.comparison}
-                  refreshing={refreshing}
-                  listFailed={listFailed}
-                  onClose={() => onSelectPath(undefined)}
-                />
-              </div>
+          <section className="workspace-change-editor" aria-label={uiText('changedFiles')}>
+            {entries.length ? (
+              <WorkspaceChangeList
+                bridge={bridge}
+                generation={generation}
+                page={page}
+                selectedPath={selectedPath}
+                expanded={expanded}
+                reveal={reveal}
+                onToggle={(path, reveal) => onSelectPath(path, reveal ? undefined : 'toggle')}
+                onRevealTree={(path) => {
+                  if (!filesOpen) changeNavigationSection('files', true);
+                  onSelectPath(path, 'locate');
+                  setTreeRequest({ path });
+                }}
+                layout={layout}
+                refreshing={refreshing}
+                listFailed={listFailed}
+                detailCache={detailCache}
+                presentation={presentation}
+                sharedPaths={sharedPaths}
+              />
             ) : waitingForComparison ? (
               <div
                 className="workspace-change-empty"
@@ -807,13 +533,11 @@ export function WorkspaceChangeBrowser({
               <div className="workspace-change-empty">
                 {!listFailed && (
                   <p>
-                    {entries.length
-                      ? uiText('selectAFileToViewChanges')
-                      : truncated
-                        ? uiText('noDisplayableFilesUseLocalGit')
-                        : !page.review || page.review.comparison.kind === 'worktree'
-                          ? uiText('noStagedUnstagedOrUntrackedFilesFound')
-                          : uiText('noChangesInThisRange')}
+                    {truncated
+                      ? uiText('noDisplayableFilesUseLocalGit')
+                      : !page.review || page.review.comparison.kind === 'worktree'
+                        ? uiText('noStagedUnstagedOrUntrackedFilesFound')
+                        : uiText('noChangesInThisRange')}
                   </p>
                 )}
               </div>
@@ -860,6 +584,7 @@ export function WorkspaceChangeBrowser({
                     entries={entries}
                     selectedPath={selectedPath}
                     onSelectPath={onSelectPath}
+                    treeRequest={treeRequest}
                     presentation={presentation}
                     sharedPaths={sharedPaths}
                   />

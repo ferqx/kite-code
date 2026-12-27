@@ -61,12 +61,14 @@ import {
 } from './workspace-changes-bridge';
 import './native-workspace-changes.css';
 import {
-  FILE_SEARCH_RESULT_LIMIT,
-  WorkspaceChangeBrowser,
-  WorkspaceChangeStatusBadge,
   type WorkspaceDetailCache,
   workspaceReadError,
   worktreeReadErrors,
+} from './native-workspace-change-detail';
+import {
+  FILE_SEARCH_RESULT_LIMIT,
+  WorkspaceChangeBrowser,
+  WorkspaceChangeStatusBadge,
 } from './native-workspace-change-panels';
 
 type WorkspaceChangesProps = {
@@ -89,7 +91,10 @@ type WorkspaceChangesProps = {
 export type WorkspaceChangeSelection = {
   scope: string;
   repositoryIdentity: string | undefined;
-  path: string;
+  rootRevision?: string;
+  comparison: string;
+  path?: string;
+  expanded: ReadonlySet<string>;
 };
 
 /** The visible Git tab owns a bounded read, independent of saved tool receipts. */
@@ -337,6 +342,8 @@ type WorkspaceChangeObservation = {
 
 export type WorkspaceChangePresentation = {
   selectedPath?: string;
+  expanded?: ReadonlySet<string>;
+  listAnchor?: { path: string; offset: number };
   layout?: 'split' | 'unified';
   collapsed?: ReadonlySet<string>;
   scrollTop?: number;
@@ -491,7 +498,9 @@ export function useNativeWorkspaceChangeObservation({
           previous.page.repositoryIdentity === page.repositoryIdentity &&
           previous.page.executionRootUri === page.executionRootUri &&
           previous.page.executionRootRevision === page.executionRootRevision
-            ? previous.presentation
+            ? comparisonKey(previous.review.comparison) === comparisonKey(comparison)
+              ? previous.presentation
+              : { layout: previous.presentation.layout, collapsed: previous.presentation.collapsed }
             : {},
       });
     };
@@ -725,6 +734,7 @@ export function useNativeWorkspaceChangeObservation({
         pending = false;
         close();
         cache.delete(cacheKey);
+        detailCache.current = undefined;
         setState({ bridge, scope, loading: true, resetId: event.readId });
         schedule(0);
         return;
@@ -930,8 +940,7 @@ function WorkspaceComparisonMenu({
             <span className="shrink-0">{uiText('workspaceChangesAllChanges')}</span>
             {base && (
               <span className="workspace-change-comparison-value" title={base.name}>
-                {uiText('relativeTo')}
-                {base.name}
+                {uiText('relativeTo')} {base.name}
               </span>
             )}
           </DropdownMenuRadioItem>
@@ -1181,25 +1190,37 @@ function WorkspaceChangesView({
   } = workspaceComparisonResult(current);
   const message = relatedError ?? readMessage;
   const presentation = page ? current.presentation : undefined;
-  const [selectedFile, setSelectedFile] = useState(() => {
-    if (presentation?.selectedPath && page?.repositoryIdentity)
+  const comparisonId = comparisonKey(comparison);
+  const [selection, setSelection] = useState<WorkspaceChangeSelection | undefined>(() => {
+    if (presentation && page?.repositoryIdentity)
       return {
         scope,
         repositoryIdentity: page.repositoryIdentity,
+        rootRevision: page.executionRootRevision,
+        comparison: comparisonId,
         path: presentation.selectedPath,
+        expanded: presentation.expanded ?? new Set(),
       };
     const remembered = fileSelection?.current;
     return remembered?.repositoryIdentity && remembered.scope === scope ? remembered : undefined;
   });
+  const selectedFile =
+    page &&
+    selection?.repositoryIdentity === page.repositoryIdentity &&
+    selection?.rootRevision === page.executionRootRevision &&
+    selection?.comparison === comparisonId
+      ? selection
+      : undefined;
+  const [reveal, setReveal] = useState<{ path: string }>();
   const [layout, setLayout] = useState<'split' | 'unified'>(() => presentation?.layout ?? 'split');
   const [preferredBaseRef, setPreferredBaseRef] = useState<string>();
-  const selectFirst = useRef(false);
   const handledFile = useRef<typeof requestedFile>(undefined);
   const previousReset = useRef(current.resetId);
   useLayoutEffect(() => {
     if (previousReset.current === current.resetId) return;
     previousReset.current = current.resetId;
-    setSelectedFile(undefined);
+    setSelection(undefined);
+    setReveal(undefined);
     setPreferredBaseRef(undefined);
   }, [current.resetId]);
   const observedPage = current.page;
@@ -1212,53 +1233,65 @@ function WorkspaceChangesView({
     if (comparisonKey(target) === comparisonKey(comparison)) return;
     if (target.kind === 'branch') setPreferredBaseRef(target.ref);
     else if (comparison.kind === 'branch') setPreferredBaseRef(comparison.ref);
-    selectFirst.current = target.kind !== 'worktree';
-    setSelectedFile(undefined);
+    setSelection(undefined);
+    setReveal(undefined);
     current.chooseComparison?.(target);
   }
+  function selectPath(path: string, action: 'toggle' | 'locate' | 'open' = 'open') {
+    if (!page) return;
+    const expanded = new Set(selectedFile?.expanded);
+    if (action === 'toggle' && expanded.has(path)) expanded.delete(path);
+    else if (action !== 'locate') expanded.add(path);
+    setSelection({
+      scope,
+      repositoryIdentity: page.repositoryIdentity,
+      rootRevision: page.executionRootRevision,
+      comparison: comparisonId,
+      path,
+      expanded,
+    });
+    setReveal(action === 'open' ? { path } : undefined);
+  }
+  const openRequested = useEffectEvent((path: string) => selectPath(path));
   useLayoutEffect(() => {
-    if (!page || !displayPage) return;
-    const { entries } = displayPage;
-    if (requestedFile && requestedFile !== handledFile.current) {
-      if (current.retained || current.loading) return;
+    if (!page) return;
+    const paths = new Set(page.entries.map((entry) => entry.path));
+    if (
+      requestedFile &&
+      requestedFile !== handledFile.current &&
+      !current.retained &&
+      !current.loading
+    ) {
       handledFile.current = requestedFile;
-      selectFirst.current = false;
-      const match = entries.find((entry) => entry.path === requestedFile.path);
-      setSelectedFile(
-        match
-          ? { scope, repositoryIdentity: page.repositoryIdentity, path: match.path }
-          : undefined,
-      );
-      return;
-    }
-    if (selectFirst.current) {
-      selectFirst.current = false;
-      const first = entries[0];
-      if (first) {
-        setSelectedFile({ scope, repositoryIdentity: page.repositoryIdentity, path: first.path });
+      if (paths.has(requestedFile.path)) {
+        openRequested(requestedFile.path);
         return;
       }
     }
-    setSelectedFile((previous) =>
-      previous?.repositoryIdentity === page.repositoryIdentity &&
-      entries.some((entry) => entry.path === previous?.path)
+    setSelection((previous) => {
+      if (
+        !previous ||
+        previous.repositoryIdentity !== page.repositoryIdentity ||
+        previous.rootRevision !== page.executionRootRevision ||
+        previous.comparison !== comparisonId
+      )
+        return undefined;
+      const path = previous.path && paths.has(previous.path) ? previous.path : undefined;
+      const expanded = new Set([...previous.expanded].filter((item) => paths.has(item)));
+      return previous.path === path && expanded.size === previous.expanded.size
         ? previous
-        : undefined,
-    );
-  }, [displayPage, page, scope, requestedFile, current.retained, current.loading]);
+        : { ...previous, path, expanded };
+    });
+  }, [page, comparisonId, requestedFile, current.retained, current.loading]);
   useLayoutEffect(() => {
-    if (fileSelection) fileSelection.current = selectedFile;
-  }, [fileSelection, selectedFile]);
+    if (fileSelection) fileSelection.current = selection;
+  }, [fileSelection, selection]);
   useLayoutEffect(() => {
     if (!presentation) return;
     presentation.selectedPath = selectedFile?.path;
+    presentation.expanded = selectedFile?.expanded;
     presentation.layout = layout;
   }, [layout, presentation, selectedFile]);
-  function selectPath(path: string | undefined) {
-    setSelectedFile(
-      path && page ? { scope, repositoryIdentity: page.repositoryIdentity, path } : undefined,
-    );
-  }
   return (
     <div
       className="workspace-changes"
@@ -1332,11 +1365,9 @@ function WorkspaceChangesView({
           bridge={bridge}
           generation={generation}
           page={displayPage}
-          selectedPath={
-            page && selectedFile?.repositoryIdentity === page.repositoryIdentity
-              ? selectedFile?.path
-              : undefined
-          }
+          selectedPath={selectedFile?.path}
+          expanded={selectedFile?.expanded}
+          reveal={selectedFile?.path === reveal?.path ? reveal : undefined}
           onSelectPath={selectPath}
           layout={layout}
           refreshing={current.loading || !!current.retained || !comparisonCurrent}
@@ -1360,4 +1391,4 @@ function WorkspaceChangesView({
   );
 }
 
-export { nativeWorktreeChangeError } from './native-workspace-change-panels';
+export { nativeWorktreeChangeError } from './native-workspace-change-detail';

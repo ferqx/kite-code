@@ -51,13 +51,18 @@ async function fixture(
   Object.defineProperties(dom.window.HTMLDivElement.prototype, {
     clientHeight: {
       get() {
-        return this.matches('.workspace-change-tree') ? 640 : 0;
+        return this.matches('.workspace-change-tree, .workspace-change-list') ? 640 : 0;
       },
     },
     clientWidth: {
       get() {
-        return this.matches('.workspace-change-tree') ? 320 : 0;
+        return this.matches('.workspace-change-tree, .workspace-change-list') ? 320 : 0;
       },
+    },
+  });
+  Object.defineProperty(dom.window.HTMLLIElement.prototype, 'offsetHeight', {
+    get() {
+      return this.closest('.workspace-change-list') ? 32 : 0;
     },
   });
   const previous = {
@@ -312,6 +317,12 @@ async function fixture(
       host.querySelector<HTMLButtonElement>(`[data-change-id="change-${index}"]`)!.click();
     });
   }
+  function toggle(index: number) {
+    return host.querySelectorAll<HTMLButtonElement>('.workspace-change-toggle')[index]!;
+  }
+  async function toggleFile(index: number) {
+    await act(async () => toggle(index).click());
+  }
   async function searchInput() {
     const selector = 'input[role="combobox"]';
     if (!host.querySelector(selector)) await clickButton('搜索变更文件');
@@ -366,6 +377,8 @@ async function fixture(
     settle,
     clickButton,
     select,
+    toggle,
+    toggleFile,
     filter,
     searchInput,
     results,
@@ -516,25 +529,25 @@ test('the changes tab releases its scoped list while the project count remains v
 test('reopening shows the last tree during verification only for the same execution root revision', async () => {
   const f = await fixture([{ ...change(0), lineCounts: { added: 3, removed: 11 } }], true);
   const totals = () => f.host.querySelector('.workspace-change-line-totals');
-  const fileRow = (index: number) => f.host.querySelector(`[data-change-id="change-${index}"]`);
+  const fileRow = () => f.host.querySelector('.workspace-change-toggle');
   try {
     f.state.lineTotals = { added: 1836349, removed: 433759 };
     await f.render();
     expect(totals()).toBeNull();
-    expect(fileRow(0)?.querySelector('.workspace-change-line-counts')?.textContent).toBe('+3−11');
-    expect(fileRow(0)?.getAttribute('aria-description')).toBe('新增 3 行，删除 11 行');
+    expect(fileRow()?.querySelector('.workspace-change-line-counts')?.textContent).toBe('+3−11');
+    expect(fileRow()?.getAttribute('aria-description')).toContain('新增 3 行，删除 11 行');
     await f.render(false);
     f.state.listMode = 'held';
     f.state.entries = [{ ...change(1), lineCounts: { added: 18, removed: 0 } }];
     f.state.lineTotals = { added: 18, removed: 0 };
     await f.render();
     expect(f.host.querySelector('[data-change-id="change-0"]') !== null).toBe(true);
-    expect(fileRow(0)?.textContent).toContain('+3−11');
+    expect(fileRow()?.textContent).toContain('+3−11');
     await f.select(0);
     expect(requestCount(f.requests, 'workspaceChanges.detail')).toBe(0);
     await act(async () => f.heldLists.shift()!());
     expect(f.host.querySelector('[data-change-id="change-1"]') !== null).toBe(true);
-    expect(fileRow(1)?.textContent).toContain('+18−0');
+    expect(fileRow()?.textContent).toContain('+18');
 
     await f.render(false);
     f.state.rootRevision = '1';
@@ -549,7 +562,7 @@ test('reopening shows the last tree during verification only for the same execut
     await act(async () => f.heldLists.shift()!());
     expect(f.host.querySelector('[data-change-id="change-2"]') !== null).toBe(true);
     expect(totals()).toBeNull();
-    expect(fileRow(2)?.querySelector('.workspace-change-line-counts')).toBeNull();
+    expect(fileRow()?.querySelector('.workspace-change-line-counts')).toBeNull();
   } finally {
     await f.cleanup();
   }
@@ -627,14 +640,15 @@ test('reopening changes revalidates the selected path and uses only an ID from t
     const detailReads = requestCount(f.requests, 'workspaceChanges.detail');
     f.state.repositoryIdentity = 'repository-b';
     await f.render();
-    expect(f.host.textContent).toContain('选择文件查看差异');
+    expect(f.host.textContent).not.toContain('选择文件查看差异');
+    expect(f.toggle(0).getAttribute('aria-expanded')).toBe('false');
     expect(requestCount(f.requests, 'workspaceChanges.detail')).toBe(detailReads);
   } finally {
     await f.cleanup();
   }
 });
 
-test('workspace tree shows every loaded file and selects details on demand', async () => {
+test('the list starts collapsed, reads files independently and tree navigation never toggles a file closed', async () => {
   const f = await fixture();
   try {
     await f.render(false);
@@ -646,23 +660,29 @@ test('workspace tree shows every loaded file and selects details on demand', asy
     expect(f.host.querySelectorAll('[data-change-id]')).toHaveLength(65);
     expect(f.host.querySelector('[aria-label="文件树分页"]')).toBeNull();
     expect(requestCount(f.requests, 'workspaceChanges.detail')).toBe(0);
-    expect(f.host.textContent).toContain('选择文件查看差异');
-    await f.select(64);
+    expect(f.host.textContent).not.toContain('选择文件查看差异');
+    expect(f.toggle(0).getAttribute('aria-expanded')).toBe('false');
+    expect(f.host.querySelectorAll('.workspace-change-toggle[aria-expanded="false"]')).toHaveLength(
+      65,
+    );
+    await f.toggleFile(64);
     expect(f.host.textContent).toContain('current-change-64');
     const firstRead = [...f.requests]
       .reverse()
       .find((item) => item.method === 'workspaceChanges.detail')!;
     await f.select(0);
+    await f.select(0);
     expect(f.host.textContent).toContain('current-change-0');
+    expect(f.host.textContent).toContain('current-change-64');
+    expect(f.host.querySelectorAll('.workspace-change-preview')).toHaveLength(2);
+    expect(requestCount(f.requests, 'workspaceChanges.detail')).toBe(2);
+    await f.toggleFile(64);
+    expect(f.requests).toContainEqual({
+      method: 'workspaceChanges.close',
+      generation: 1,
+      readId: firstRead.readId,
+    });
     expect(f.host.textContent).not.toContain('current-change-64');
-    expect(
-      f.requests.some(
-        (item) =>
-          item.method === 'workspaceChanges.close' &&
-          'readId' in firstRead &&
-          item.readId === firstRead.readId,
-      ),
-    ).toBe(true);
     expect(f.host.querySelectorAll('.workspace-change-preview')).toHaveLength(1);
     expect(
       f.host.querySelector('[data-change-id="change-0"]')?.getAttribute('aria-label'),
@@ -676,10 +696,48 @@ test('workspace tree shows every loaded file and selects details on demand', asy
         .filter((item) => item.method === 'workspaceChanges.detail')
         .every((item) => !('path' in item)),
     ).toBe(true);
-    await act(async () =>
-      f.host.querySelector<HTMLButtonElement>('[aria-label="关闭当前文件差异"]')!.click(),
-    );
+    await f.toggleFile(0);
     expect(f.host.querySelector('.workspace-change-preview') === null).toBe(true);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test('rapid expands serialize on the Git reader and skip a collapsed queued file', async () => {
+  const f = await fixture([change(0), change(1), change(2)]);
+  try {
+    f.state.detailMode = 'held';
+    await f.render();
+    await f.toggleFile(0);
+    await f.toggleFile(1);
+    await f.toggleFile(2);
+    expect(f.heldDetails).toHaveLength(1);
+    await f.toggleFile(1);
+    await act(async () => f.heldDetails.shift()!.release());
+    expect(f.heldDetails).toHaveLength(1);
+    expect(f.host.textContent).toContain('current-change-0');
+    await act(async () => f.heldDetails.shift()!.release());
+    expect(f.host.textContent).toContain('current-change-2');
+    expect(f.host.querySelectorAll('.file-diff')).toHaveLength(2);
+    expect(
+      f.requests
+        .filter((request) => request.method === 'workspaceChanges.detail')
+        .map((request) => request.changeId),
+    ).toEqual(['change-0', 'change-2']);
+    f.state.detailMode = 'normal';
+    f.state.entries = [change(20, 'src/2.txt'), change(22, 'src/22.txt'), change(10, 'src/0.txt')];
+    await f.focusWindow();
+    expect(f.host.textContent).toContain('current-change-20');
+    expect(f.host.textContent).toContain('current-change-10');
+    expect(f.toggle(1).getAttribute('aria-expanded')).toBe('false');
+    expect(f.host.querySelectorAll('.file-diff')).toHaveLength(2);
+    f.state.detailMode = 'held';
+    await f.focusWindow();
+    expect(f.heldDetails).toHaveLength(1);
+    await f.render(false);
+    const reads = requestCount(f.requests, 'workspaceChanges.detail');
+    await act(async () => f.heldDetails.shift()!.release());
+    expect(requestCount(f.requests, 'workspaceChanges.detail')).toBe(reads);
   } finally {
     await f.cleanup();
   }
@@ -719,14 +777,15 @@ test('search opens a file from a folded directory and preserves rename and statu
     await f.filter('beta.ts');
     expect(f.results().map((item) => item.title)).toEqual(['src/beta.ts', 'docs/beta.ts']);
     await f.chooseResult('src/beta.ts');
-    const heading = f.host.querySelector('.workspace-change-file-heading');
-    expect(heading?.textContent).toBe('beta.ts');
+    const heading = f.host.querySelector('[data-current] .workspace-change-file-heading');
+    expect(heading?.querySelector('strong')?.textContent).toBe('beta.ts');
+    expect(heading?.querySelector('.workspace-change-directory')?.textContent).toBe('src');
     expect(heading?.getAttribute('title')).toBe('src/beta.ts\n原路径 legacy/old.ts');
     await f.filter('missing');
     expect(f.host.textContent).toContain('没有匹配的变更文件');
-    expect(f.host.querySelector('.workspace-change-file-heading strong')?.textContent).toBe(
-      'beta.ts',
-    );
+    expect(
+      f.host.querySelector('[data-current] .workspace-change-file-heading strong')?.textContent,
+    ).toBe('beta.ts');
     expect(
       f.host.querySelector('[data-change-id="change-2"]')?.getAttribute('aria-label'),
     ).toContain('未跟踪');
@@ -776,6 +835,9 @@ test('rapid selection, filter, refresh, scope replacement and closing ignore lat
     await f.select(0);
     const stale = f.heldDetails[0]!;
     await f.select(1);
+    expect(f.heldDetails).toHaveLength(1);
+    await f.toggleFile(0);
+    expect(f.heldDetails).toHaveLength(2);
     expect(
       f.requests.some(
         (item) => item.method === 'workspaceChanges.close' && item.readId === stale.readId,
@@ -785,6 +847,7 @@ test('rapid selection, filter, refresh, scope replacement and closing ignore lat
     expect(f.host.textContent).not.toContain('current-change-0');
     await f.filter('2.txt');
     await f.chooseResult('src/2.txt');
+    await f.toggleFile(1);
     await act(async () => f.heldDetails[1]!.release());
     expect(f.host.textContent).not.toContain('current-change-1');
     const filteredRead = f.heldDetails[2]!;
@@ -908,7 +971,7 @@ test('selecting another file after a failed list refresh reports the unavailable
     expect(f.host.textContent).toContain('当前显示上次读取的结果');
     const reads = requestCount(f.requests, 'workspaceChanges.detail');
     await f.select(1);
-    const preview = f.host.querySelector('.workspace-change-preview');
+    const preview = f.host.querySelector('[data-current] .workspace-change-preview');
     expect(preview?.querySelector('[role="alert"]')?.textContent).toContain(
       '请重新打开「变更」重试',
     );
@@ -918,8 +981,9 @@ test('selecting another file after a failed list refresh reports the unavailable
     f.state.listMode = 'normal';
     await f.focusWindow();
     expect(f.host.querySelector('.workspace-change-preview [role="alert"]')).toBeNull();
-    expect(f.host.querySelector('.file-diff')?.textContent).toContain('current-change-1');
-    expect(requestCount(f.requests, 'workspaceChanges.detail')).toBe(reads + 1);
+    expect(f.host.querySelector('.file-diff')).toBe(original);
+    expect(preview?.querySelector('.file-diff')?.textContent).toContain('current-change-1');
+    expect(requestCount(f.requests, 'workspaceChanges.detail')).toBe(reads + 2);
   } finally {
     await f.cleanup();
   }

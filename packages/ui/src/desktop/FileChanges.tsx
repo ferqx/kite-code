@@ -24,6 +24,14 @@ import { Button } from './ui';
 
 export const diffFileName = (path: string) => path.split(/[/\\]/).at(-1) || path;
 
+type DiffFoldOptions = {
+  initialFolds?: ReadonlySet<number>;
+  onFoldsChange?: (expanded: ReadonlySet<number>) => void;
+};
+
+type DiffHeader = { title: ReactNode; action: ReactNode } | false;
+type DiffSides = { before: string; after: string; beforeTitle?: string };
+
 export function FileDiffCounts({
   added,
   removed,
@@ -122,7 +130,9 @@ export function FileDiff({
   fileOpenBlocked,
   header,
   sides,
-}: {
+  initialFolds,
+  onFoldsChange,
+}: DiffFoldOptions & {
   message: Message;
   path?: string;
   scope?: 'operation' | 'workspace';
@@ -132,8 +142,8 @@ export function FileDiff({
   inline?: boolean;
   openFile?: (path: string) => void;
   fileOpenBlocked?: boolean;
-  header?: { title: ReactNode; action: ReactNode };
-  sides?: { before: string; after: string };
+  header?: DiffHeader;
+  sides?: DiffSides;
 }) {
   const localize = useTranslation('content');
 
@@ -155,6 +165,8 @@ export function FileDiff({
       openFile={openFile}
       fileOpenBlocked={fileOpenBlocked}
       header={header}
+      initialFolds={initialFolds}
+      onFoldsChange={onFoldsChange}
       sides={sides}
     />
   );
@@ -233,7 +245,9 @@ function DiffReader({
   fileOpenBlocked,
   header,
   sides,
-}: {
+  initialFolds,
+  onFoldsChange,
+}: DiffFoldOptions & {
   model: DiffModel;
   path?: string;
   scope: 'operation' | 'workspace';
@@ -243,8 +257,8 @@ function DiffReader({
   copyText?: string;
   openFile?: (path: string) => void;
   fileOpenBlocked?: boolean;
-  header?: { title: ReactNode; action: ReactNode };
-  sides?: { before: string; after: string };
+  header?: DiffHeader;
+  sides?: DiffSides;
 }) {
   const localize = useTranslation('content');
 
@@ -257,14 +271,15 @@ function DiffReader({
   const [folds, setFolds] = useState({
     model,
     layout,
-    expanded: new Set<number>(),
+    expanded: initialFolds ?? new Set<number>(),
   });
   // Clear invalid folds before rendering a changed body or layout.
   const foldsCurrent = folds.model === model && folds.layout === layout;
   if (!foldsCurrent) setFolds({ model, layout, expanded: new Set() });
   const expanded = foldsCurrent ? folds.expanded : new Set<number>();
+  const keepFoldControls = header === false;
   const rows = useMemo(() => {
-    const result = fileDiffRows(model[layout], expanded);
+    const result = fileDiffRows(model[layout], expanded, keepFoldControls);
     if (!compactMetadata || model.format === 'plain') return result;
     let seenHunk = false;
     return result.filter((row) => {
@@ -276,7 +291,7 @@ function DiffReader({
       seenHunk = true;
       return false;
     });
-  }, [model, layout, expanded, compactMetadata, workspaceGit]);
+  }, [model, layout, expanded, compactMetadata, workspaceGit, keepFoldControls]);
   const viewport = useRef<HTMLDivElement>(null);
   const previousLayout = useRef(layout);
   useLayoutEffect(() => {
@@ -336,74 +351,76 @@ function DiffReader({
       data-format={model.format}
       data-inline={inline || undefined}
     >
-      <div className="file-diff-toolbar">
-        {header ? (
-          header.title
-        ) : inline && path && openFile ? (
-          <Button
-            className="file-diff-path file-link"
-            title={path}
-            readOnly={fileOpenBlocked}
-            onClick={() => openFile(path)}
-          >
-            {clipDiffLine(diffFileName(path))}
-          </Button>
-        ) : (
-          <span className="file-diff-path" title={path ? clipDiffLine(path) : undefined}>
-            {path
-              ? clipDiffLine(inline ? diffFileName(path) : path)
-              : scope === 'workspace'
-                ? localize('fileDiff')
-                : localize('operationDiff')}
-          </span>
-        )}
-        {model.format !== 'plain' && (
-          <FileDiffCounts
-            added={model.added}
-            removed={model.removed}
-            preview={!inline && scope !== 'workspace'}
-          />
-        )}
-        {inline ? (
-          <CodeBlockCopyButton value={copyText} contentLabel={localize('diff')} />
-        ) : showLayoutControl ? (
-          <ButtonGroup className="file-diff-layout" aria-label={localize('diffLayout')}>
+      {header !== false && (
+        <div className="file-diff-toolbar">
+          {header ? (
+            header.title
+          ) : inline && path && openFile ? (
+            <Button
+              className="file-diff-path file-link"
+              title={path}
+              readOnly={fileOpenBlocked}
+              onClick={() => openFile(path)}
+            >
+              {clipDiffLine(diffFileName(path))}
+            </Button>
+          ) : (
+            <span className="file-diff-path" title={path ? clipDiffLine(path) : undefined}>
+              {path
+                ? clipDiffLine(inline ? diffFileName(path) : path)
+                : scope === 'workspace'
+                  ? localize('fileDiff')
+                  : localize('operationDiff')}
+            </span>
+          )}
+          {model.format !== 'plain' && (
+            <FileDiffCounts
+              added={model.added}
+              removed={model.removed}
+              preview={!inline && scope !== 'workspace'}
+            />
+          )}
+          {inline ? (
+            <CodeBlockCopyButton value={copyText} contentLabel={localize('diff')} />
+          ) : showLayoutControl ? (
+            <ButtonGroup className="file-diff-layout" aria-label={localize('diffLayout')}>
+              <Button
+                variant="ghost"
+                size="xs"
+                aria-pressed={layout === 'split'}
+                onClick={() => chooseLayout('split')}
+              >
+                {localize('split')}
+              </Button>
+              <Button
+                variant="ghost"
+                size="xs"
+                aria-pressed={layout === 'unified'}
+                onClick={() => chooseLayout('unified')}
+              >
+                {localize('unified')}
+              </Button>
+            </ButtonGroup>
+          ) : null}
+          {!inline && hasContext && (
             <Button
               variant="ghost"
-              size="xs"
-              aria-pressed={layout === 'split'}
-              onClick={() => chooseLayout('split')}
+              size="icon-xs"
+              className="file-diff-collapse"
+              disabled={!expanded.size}
+              onClick={() => {
+                setFolds({ model, layout, expanded: new Set() });
+                viewport.current?.focus({ preventScroll: true });
+              }}
+              aria-label={localize('collapseUnchangedLines')}
+              title={localize('collapseUnchangedLines')}
             >
-              {localize('split')}
+              ↥
             </Button>
-            <Button
-              variant="ghost"
-              size="xs"
-              aria-pressed={layout === 'unified'}
-              onClick={() => chooseLayout('unified')}
-            >
-              {localize('unified')}
-            </Button>
-          </ButtonGroup>
-        ) : null}
-        {!inline && hasContext && (
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            className="file-diff-collapse"
-            disabled={!expanded.size}
-            onClick={() => {
-              setFolds({ model, layout, expanded: new Set() });
-              viewport.current?.focus({ preventScroll: true });
-            }}
-            aria-label={localize('collapseUnchangedLines')}
-            title={localize('collapseUnchangedLines')}
-          >
-            ↥
-          </Button>
-        )}
-        {header?.action}
-      </div>
+          )}
+          {header?.action}
+        </div>
+      )}
       {model.truncated && (
         <p className="file-diff-notice" role="status">
           {localize('previewLimitedTo64KiB400Lines')}
@@ -417,16 +434,18 @@ function DiffReader({
           <div className="file-diff-sides">
             {layout === 'unified' ? (
               <span>{localize('unifiedDiffOldNewBeforeAfter')}</span>
+            ) : scope === 'workspace' ? (
+              <>
+                <span title={sides?.beforeTitle}>{sides?.before ?? 'HEAD'}</span>
+                <span>{sides?.after ?? localize('currentFile')}</span>
+              </>
             ) : (
               <>
                 <span>
-                  {localize('before')}{' '}
-                  {sides?.before ?? (scope === 'workspace' ? 'HEAD' : localize('beforeOperation'))}
+                  {localize('before')} {sides?.before ?? localize('beforeOperation')}
                 </span>
                 <span>
-                  {localize('after')}{' '}
-                  {sides?.after ??
-                    (scope === 'workspace' ? localize('currentFile') : localize('afterOperation'))}
+                  {localize('after')} {sides?.after ?? localize('afterOperation')}
                 </span>
               </>
             )}
@@ -462,23 +481,54 @@ function DiffReader({
           }
         >
           {rows.map((row, index) => {
-            if (row.kind === 'fold')
+            if (row.kind === 'fold') {
+              const open = expanded.has(row.id);
               return (
                 <NativeButton
                   key={`fold-${row.id}`}
                   type="button"
                   className="file-diff-fold"
-                  aria-expanded="false"
+                  aria-expanded={open}
                   aria-controls={bodyId}
                   onClick={() => {
-                    setFolds({ model, layout, expanded: new Set([...expanded, row.id]) });
-                    viewport.current?.focus({ preventScroll: true });
+                    const next = new Set(expanded);
+                    if (open) next.delete(row.id);
+                    else next.add(row.id);
+                    setFolds({ model, layout, expanded: next });
+                    onFoldsChange?.(next);
+                    if (!keepFoldControls) viewport.current?.focus({ preventScroll: true });
                   }}
                 >
-                  <span aria-hidden="true">⌄</span> {row.count}{' '}
-                  {localize('unchangedLinesExpandSavedContext')}
+                  {scope === 'workspace' || keepFoldControls ? (
+                    <>
+                      <svg
+                        aria-hidden="true"
+                        width="14"
+                        height="14"
+                        viewBox="0 0 16 16"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.6"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <path d={open ? 'm3 10 5-5 5 5' : 'm3 6 5 5 5-5'} />
+                      </svg>
+                      <span>
+                        {localize(open ? 'collapseDiffLines' : 'expandDiffLines', {
+                          count: row.count,
+                        })}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <span aria-hidden="true">⌄</span> {row.count}{' '}
+                      {localize('unchangedLinesExpandSavedContext')}
+                    </>
+                  )}
                 </NativeButton>
               );
+            }
             if (compactMetadata && row.kind === 'meta' && row.text.startsWith('@@ '))
               return <div key={index} className="file-diff-hunk-separator" aria-hidden="true" />;
             if (inline && row.kind === 'omitted')

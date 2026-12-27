@@ -36,6 +36,8 @@ export default {
   'afterOperation': '操作後',
   'unchanged': '変更なし',
   'noTextDifferencesToShow': '表示するテキスト差分はありません。',
+  'collapseDiffLines': '{count} 行を折りたたむ',
+  'expandDiffLines': '{count} 行を展開',
   'unchangedLinesExpandSavedContext': ' 行変更なし · 保存済みの前後行を展開',
   'noNewlineAtEndOfFile': 'ファイル末尾に改行なし',
   'originalFileMode': '元のファイルモード {0}',

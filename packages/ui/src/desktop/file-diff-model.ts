@@ -277,6 +277,7 @@ export function parseFileDiff(source: string, path = ''): DiffModel {
 export function fileDiffRows(
   rows: readonly DiffRow[],
   expanded: ReadonlySet<number>,
+  keepFoldControls = false,
 ): DiffDisplayRow[] {
   const result: DiffDisplayRow[] = [];
   for (let at = 0; at < rows.length; ) {
@@ -288,10 +289,10 @@ export function fileDiffRows(
     }
     let end = at + 1;
     while (end < rows.length && rows[end]!.kind === 'context') end++;
-    if (end - at > 8 && !expanded.has(at)) {
+    if (end - at > 8 && (keepFoldControls || !expanded.has(at))) {
       result.push(...rows.slice(at, at + 3));
       result.push({ kind: 'fold', id: at, count: end - at - 6 });
-      result.push(...rows.slice(end - 3, end));
+      result.push(...rows.slice(expanded.has(at) ? at + 3 : end - 3, end));
     } else result.push(...rows.slice(at, end));
     at = end;
   }

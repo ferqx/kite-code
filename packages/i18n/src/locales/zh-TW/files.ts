@@ -35,6 +35,8 @@ export default {
   'afterOperation': '本次操作後',
   'unchanged': '內容未變更',
   'noTextDifferencesToShow': '沒有可顯示的文字差異。',
+  'collapseDiffLines': '收合 {count} 行',
+  'expandDiffLines': '展開 {count} 行',
   'unchangedLinesExpandSavedContext': '行未變更 · 展開保留的上下文',
   'noNewlineAtEndOfFile': '檔案末尾沒有換行',
   'originalFileMode': '原檔案模式 {0}',

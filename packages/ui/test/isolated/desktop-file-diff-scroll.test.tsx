@@ -497,6 +497,39 @@ test('an empty untracked file shows a text diff status instead of patch headers'
   });
 });
 
+test('workspace list diffs keep each context toggle in place without another file header', async () => {
+  await withDom(async ({ host, render, click }) => {
+    const context = Array.from({ length: 15 }, (_, i) => ` context_${i}`);
+    const patch = ['@@ -1,31 +1,31 @@', ...context, '-before', '+after', ...context].join('\n');
+    await render(
+      <FileDiff
+        scope="workspace"
+        header={false}
+        message={message('list', patch)}
+        sides={{ before: '基准版本', beforeTitle: '共同基点', after: '当前工作区' }}
+      />,
+    );
+    expect(host.querySelector('.file-diff-toolbar')).toBeNull();
+    const titles = host.querySelectorAll('.file-diff-sides span');
+    expect([...titles].map((title) => title.textContent)).toEqual(['基准版本', '当前工作区']);
+    expect(titles[0]?.getAttribute('title')).toBe('共同基点');
+    const toggles = () => [...host.querySelectorAll<HTMLButtonElement>('.file-diff-fold')];
+    const first = toggles()[0]!;
+    expect(toggles().map((button) => button.textContent)).toEqual(['展开 9 行', '展开 9 行']);
+    first.focus();
+    await click(first);
+    expect(toggles()[0]).toBe(first);
+    expect(host.ownerDocument.activeElement).toBe(first);
+    expect(first.getAttribute('aria-expanded')).toBe('true');
+    expect(first.textContent).toBe('收起 9 行');
+    await click(toggles()[1]!);
+    expect(host.querySelectorAll('.file-diff-split-row')).toHaveLength(31);
+    await click(first);
+    expect(toggles().map((button) => button.textContent)).toEqual(['展开 9 行', '收起 9 行']);
+    expect(host.querySelectorAll('.file-diff-split-row')).toHaveLength(22);
+  });
+});
+
 test('fold controls expand only retained context, keep the 400 row bound, and clear on body or identity change', async () => {
   await withDom(async ({ host, render, click }) => {
     const body = [

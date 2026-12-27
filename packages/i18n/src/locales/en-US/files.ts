@@ -37,6 +37,8 @@ export default {
   'afterOperation': 'After operation',
   'unchanged': 'Unchanged',
   'noTextDifferencesToShow': 'No text differences to show.',
+  'collapseDiffLines': 'Collapse {count} lines',
+  'expandDiffLines': 'Expand {count} lines',
   'unchangedLinesExpandSavedContext': ' unchanged lines · Expand saved context',
   'noNewlineAtEndOfFile': 'No newline at end of file',
   'originalFileMode': 'Original file mode {0}',

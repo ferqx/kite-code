@@ -143,8 +143,6 @@
 
 .workspace-changes-body {
   --workspace-change-section-height: var(--dock-section-height);
-  --workspace-change-title-size: var(--dock-section-title-size);
-  --workspace-change-count-size: var(--dock-section-count-size);
   flex: 1;
   min-inline-size: 0;
   min-block-size: 0;
@@ -212,76 +210,138 @@
     flex-basis var(--sidebar-motion-duration) var(--sidebar-motion-easing);
 }
 
+.workspace-change-editor {
+  container: workspace-change-editor / size;
+}
+
+.workspace-change-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.workspace-change-list[data-virtual] {
+  overflow-anchor: none;
+}
+
+.workspace-change-list > ul {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 .workspace-change-file-bar {
   display: flex;
-  flex: none;
   align-items: center;
-  gap: 10px;
-  padding-inline: 12px;
-  border-bottom: 1px solid var(--border);
+  gap: 4px;
+  height: 32px;
+  padding-inline-end: 10px;
   background: var(--background);
 }
 
-.kite-client .workspace-change-editor .file-diff[data-scope="workspace"] {
-  border-block-start: 0;
+.workspace-change-file-bar:hover {
+  background: var(--control-hover);
 }
 
-.workspace-change-file-bar,
-.kite-client .workspace-change-editor .file-diff[data-scope="workspace"] > .file-diff-toolbar {
-  min-block-size: var(--workspace-change-section-height);
-  padding-block: 0;
-  flex-wrap: nowrap;
+.kite-client
+  .workspace-change-file-bar
+  .button[data-slot="button"]:is(:hover, :active, [data-state="open"]) {
+  background: transparent;
 }
 
-.kite-client .workspace-change-editor .file-diff[data-scope="workspace"] .file-diff-counts {
-  font-size: var(--workspace-change-count-size);
+.workspace-change-list [data-current] > .workspace-change-file-bar {
+  background: var(--control-selected);
+}
+
+.kite-client .workspace-change-file-bar .workspace-change-toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 100%;
+  padding: 0 4px 0 12px;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  color: var(--foreground);
+  text-align: start;
+  font: inherit;
+}
+
+.workspace-change-chevron {
+  color: var(--muted-foreground);
+}
+
+.workspace-change-toggle[aria-expanded="true"] .workspace-change-chevron {
+  transform: rotate(90deg);
 }
 
 .workspace-change-file-heading {
   display: flex;
   flex: 1;
   align-items: center;
-  gap: 9px;
+  gap: 6px;
   min-inline-size: 0;
 }
 
-.workspace-change-file-heading strong {
+.workspace-change-file-heading strong,
+.workspace-change-directory {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--foreground);
-  font-size: var(--workspace-change-title-size);
-  font-weight: 600;
 }
 
-.kite-client .button.workspace-change-clear {
-  flex: none;
+.workspace-change-file-heading strong {
+  flex: 0 1 auto;
+  font-weight: 400;
+}
+
+.workspace-change-file-heading[data-status="A"] strong {
+  color: var(--diff-added-foreground);
+}
+
+.workspace-change-file-heading[data-status="D"] strong {
+  color: var(--diff-removed-foreground);
+}
+
+.workspace-change-directory {
+  flex: 0 3 auto;
+  max-width: 42%;
+  direction: rtl;
+  text-align: left;
   color: var(--muted-foreground);
+  font-size: 12px;
 }
 
-.workspace-change-preview {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
+.kite-client .workspace-change-file-bar [data-size="icon-xs"] {
+  border: 0;
+  box-shadow: none;
+  color: var(--muted-foreground);
+  transition: color var(--control-duration) var(--control-easing);
 }
 
-.workspace-change-section-content {
-  flex: 1;
-  flex-direction: column;
-  min-block-size: 0;
+.kite-client
+  .workspace-change-file-bar
+  [data-size="icon-xs"]:is(:hover, :focus-visible, [data-state="open"]) {
+  color: var(--foreground);
 }
 
-.workspace-change-section-content:not([hidden]) {
-  display: flex;
+.kite-client .workspace-change-file-bar button:focus-visible {
+  outline: 2px solid var(--ring, Highlight);
+  outline-offset: -2px;
 }
 
 .workspace-change-line-counts {
   display: inline-flex;
-  gap: round(nearest, 0.5em, 1px);
-  font-size: var(--workspace-change-count-size);
+  flex: none;
+  gap: 4px;
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -292,6 +352,55 @@
 
 .workspace-change-line-counts > [data-delta="removed"] {
   color: var(--diff-removed-foreground);
+}
+
+@container workspace-change-editor (width < 380px) {
+  .workspace-change-file-bar {
+    gap: 2px;
+    padding-inline-end: 4px;
+  }
+  .kite-client .workspace-change-file-bar .workspace-change-toggle {
+    padding-inline: 6px 2px;
+    gap: 4px;
+  }
+  .workspace-change-file-heading {
+    gap: 4px;
+  }
+  .workspace-change-file-bar .workspace-change-line-counts {
+    font-size: 12px;
+  }
+  .workspace-change-file-bar .workspace-change-shared {
+    display: none;
+  }
+}
+
+@container workspace-change-editor (width < 295px) {
+  .workspace-change-directory {
+    display: none;
+  }
+}
+
+.workspace-change-preview {
+  min-width: 0;
+  border-top: 1px solid var(--border);
+}
+
+.kite-client .workspace-change-preview .file-diff[data-scope="workspace"] {
+  height: auto;
+}
+
+.kite-client .workspace-change-preview .file-diff[data-scope="workspace"] .tool-diff-scroll {
+  flex: none;
+}
+
+.workspace-change-section-content {
+  flex: 1;
+  flex-direction: column;
+  min-block-size: 0;
+}
+
+.workspace-change-section-content:not([hidden]) {
+  display: flex;
 }
 
 .workspace-changes-body[data-navigation-animating] .workspace-change-section-content {
@@ -466,6 +575,11 @@
   padding: 20px;
   text-align: center;
   color: var(--muted-foreground);
+}
+
+.workspace-change-preview .workspace-change-empty {
+  min-height: 44px;
+  padding: 10px;
 }
 
 .workspace-change-empty p {

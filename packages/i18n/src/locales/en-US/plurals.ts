@@ -17,6 +17,8 @@ export default {
   'activity.listedCount': { count: 'count', one: 'Showing {count} item' },
   'activity.changedFileCount': { count: 'count', one: '{count} changed file' },
   'content.libraryFileCount': { count: 'count', one: '{count} file' },
+  'content.collapseDiffLines': { count: 'count', one: 'Collapse {count} line' },
+  'content.expandDiffLines': { count: 'count', one: 'Expand {count} line' },
   'content.operationCount': { count: 'count', one: '{count} file operation' },
   'content.traceEntryCount': { count: 'count', one: '{label} {count} entry' },
   'content.traceToolCount': { count: 'count', one: '{label} {count} tool' },
