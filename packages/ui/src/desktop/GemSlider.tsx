@@ -69,7 +69,7 @@ export function GemSlider({
           '--gem-twinkle-time': `${3500 - displayValue * 420}ms`,
         } as CSSProperties
       }
-      data-maximum={value === 5}
+      data-maximum={hasSelection && position === allowedValues.length - 1}
       data-unselected={!hasSelection || undefined}
       value={[position]}
       onValueChange={([next]) => {

@@ -244,6 +244,9 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .model-effort-trigger .pill-select-leading {
+    display: none;
+  }
   .model-trigger:hover:is(:not(:disabled), [data-read-gated="true"]),
   .model-trigger:focus-visible,
   .permission-trigger:hover:is(:not(:disabled), [data-read-gated="true"]),
@@ -480,8 +483,32 @@
     }
     .permission-trigger-label,
     .composer-metrics,
-    [data-model-picker] {
+    .model-effort-trigger > :is(.pill-select-label, .pill-select-suffix, .pill-select-chevron) {
       display: none;
+    }
+    .model-effort-trigger {
+      --select-icon-size: 15px;
+      width: var(--select-min-height);
+      justify-content: center;
+      padding: 0;
+    }
+    .model-effort-trigger .pill-select-leading {
+      display: inline-flex;
+    }
+    .composer-trailing {
+      gap: 4px;
+    }
+    @container conversation-composer (max-width: 240px) {
+      :is(.composer-attach, .permission-trigger, .model-effort-trigger) {
+        width: var(--icon-button-size-xs);
+        height: var(--icon-button-size-xs);
+        min-height: var(--icon-button-size-xs);
+        padding: 0;
+        justify-content: center;
+      }
+      .prompt-editor {
+        padding-inline: 0;
+      }
     }
   }
   .ask-questionnaire {

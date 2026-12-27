@@ -146,11 +146,21 @@ if (new URL(location.href).searchParams.has('model-options')) {
     }));
     if (!first || !second) return result;
     const restrictedConnection = 'a'.repeat(64);
+    const maxConnection = 'b'.repeat(64);
     return {
       ...result,
-      providerEfforts: [{ connectionId: restrictedConnection, choices: ['low', 'high'] }],
+      providerEfforts: [
+        { connectionId: restrictedConnection, choices: ['low', 'high'] },
+        { connectionId: maxConnection, choices: ['low', 'medium', 'high', 'xhigh', 'max'] },
+      ],
       models: [
-        { ...first, id: 'gpt-5.4', provider: 'OpenAI', model: 'GPT-5.4' },
+        {
+          ...first,
+          id: 'gpt-5.4',
+          provider: 'OpenAI',
+          model: 'GPT-5.4',
+          connectionId: maxConnection,
+        },
         { ...first, provider: 'OpenAI', model: 'GPT-5.4 mini' },
         { ...first, id: 'codex', provider: 'OpenAI', model: 'GPT-5.3 Codex' },
         { ...second, id: 'deepseek', provider: 'DeepSeek', model: 'DeepSeek V4 Pro' },

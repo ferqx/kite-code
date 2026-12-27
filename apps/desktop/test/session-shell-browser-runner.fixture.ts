@@ -537,18 +537,25 @@ try {
           await popover.waitFor();
           assert.equal(await popover.getAttribute('data-side'), 'top');
           assert.equal(await popover.getAttribute('data-align'), 'center');
-          await page.waitForFunction(() => {
-            const trigger = document.querySelector('[data-model-trigger]')!.getBoundingClientRect();
-            const panel = document.querySelector('.model-effort-popover')!.getBoundingClientRect();
-            const desired = trigger.x + trigger.width / 2 - panel.width / 2;
-            return (
-              panel.x >= 11 &&
-              panel.right <= innerWidth - 11 &&
-              (desired < 12 ||
-                desired + panel.width > innerWidth - 12 ||
-                Math.abs(desired - panel.x) < 1)
-            );
-          });
+          const centered = () =>
+            page.waitForFunction(() => {
+              const trigger = document
+                .querySelector('[data-model-trigger]')!
+                .getBoundingClientRect();
+              const panel = document
+                .querySelector('.model-effort-popover')!
+                .getBoundingClientRect();
+              const desired = trigger.x + trigger.width / 2 - panel.width / 2;
+              return (
+                Math.abs(trigger.top - panel.bottom - 6) < 1 &&
+                panel.x >= 11 &&
+                panel.right <= innerWidth - 11 &&
+                (desired < 12 ||
+                  desired + panel.width > innerWidth - 12 ||
+                  Math.abs(desired - panel.x) < 1)
+              );
+            });
+          await centered();
           await page.evaluate(async () => {
             const panel = document.querySelector('.model-effort-popover')!;
             await Promise.all(
@@ -613,6 +620,10 @@ try {
           const muted = await popover.locator('.model-group-heading').first().evaluate(readColor);
           const checkEffort = async (label: string) => {
             assert.equal(await slider.getAttribute('aria-valuetext'), label);
+            const atEnd =
+              (await slider.getAttribute('aria-valuenow')) ===
+              (await slider.getAttribute('aria-valuemax'));
+            assert.equal(await rail.getAttribute('data-maximum'), String(atEnd));
             assert.equal(await effort.textContent(), label);
             const color = await effort.evaluate(readColor);
             assert.equal(await heading.locator('svg').evaluate(readColor), color);
@@ -681,11 +692,25 @@ try {
           }
           await slider.press('End');
           await checkEffort('Ultar');
+          const purple = await effort.evaluate(readColor);
           await search.focus();
           await popover.screenshot({
             animations: 'disabled',
             path: path.join(artifact, `${theme}-${width}-qwen-effort.png`),
           });
+          await popover.getByRole('option', { name: '选择模型 gpt-5.4', exact: true }).click();
+          assert.equal(await slider.getAttribute('aria-valuemax'), '4');
+          await slider.press('End');
+          await checkEffort('Max');
+          assert.equal(await effort.evaluate(readColor), purple);
+          await search.focus();
+          await popover.screenshot({
+            animations: 'disabled',
+            path: path.join(artifact, `${theme}-${width}-max-purple.png`),
+          });
+          await slider.press('ArrowLeft');
+          await checkEffort('极高');
+          assert.notEqual(await effort.evaluate(readColor), purple);
           await popover.getByRole('option', { name: '选择模型 model-a' }).click();
           assert.equal(await slider.getAttribute('aria-valuemax'), '5');
           assert.deepEqual(await rail.boundingBox(), track);
@@ -708,7 +733,7 @@ try {
           await page.mouse.move(track.x, track.y - 30);
           await checkEffort('Ultar');
           assert.deepEqual(await durations(), [1400, 4200]);
-          const purple = await effort.evaluate(readColor);
+          assert.equal(await effort.evaluate(readColor), purple);
           await rail.locator('.gem-release').waitFor({ state: 'detached' });
           assert.equal(await movingPieces(), 0);
           assert.deepEqual(await rail.boundingBox(), track);
@@ -761,6 +786,89 @@ try {
               path: path.join(artifact, `${theme}-effort-summary.png`),
             });
           }
+
+          const draft = page.locator('.prompt-editor');
+          const icon = model.locator('.pill-select-leading svg');
+          const question = page.locator('.question-interaction');
+          const switchComposer = async (compact: boolean) => {
+            const text = await draft.inputValue();
+            const frames = await page.evaluate(async (compact) => {
+              const button = document.querySelector('[data-model-trigger]')!;
+              const panel = document.querySelector('.model-effort-popover')!;
+              window.sessionShellFixture.setQuestion(compact);
+              const frames = [];
+              for (let frame = 0; frame < 12; frame++) {
+                await new Promise(requestAnimationFrame);
+                const { x, y } = panel.getBoundingClientRect();
+                frames.push({
+                  x,
+                  y,
+                  visible:
+                    button.checkVisibility() && panel.checkVisibility({ visibilityProperty: true }),
+                });
+              }
+              return frames;
+            }, compact);
+            assert(
+              frames.every(({ visible, x, y }) => visible && x >= 11 && y > 100),
+              `model menu stays above the composer throughout the transition: ${JSON.stringify(frames)}`,
+            );
+            await question.waitFor({ state: compact ? 'visible' : 'detached' });
+            await centered();
+            assert.equal(await icon.isVisible(), compact);
+            assert.equal(await model.locator('.pill-select-label').isVisible(), !compact);
+            assert.equal(await model.locator('.pill-select-chevron').isVisible(), !compact);
+            assert.equal(await draft.inputValue(), text);
+          };
+          await draft.fill('保留草稿');
+          assert(await icon.isHidden());
+          await model.click();
+          await search.fill('GPT');
+          await centered();
+          await switchComposer(true);
+          assert.equal((await icon.boundingBox())!.width, 15);
+          assert.match((await model.getAttribute('aria-label'))!, /GPT-5\.4 mini.*轻度/);
+          assert.equal(await search.inputValue(), 'GPT');
+          assert(await search.evaluate((node) => node === document.activeElement));
+          assert.equal(await slider.getAttribute('aria-valuetext'), '轻度');
+          await search.press('Escape');
+          await search.press('Escape');
+          await popover.waitFor({ state: 'hidden' });
+          const compact = (await model.boundingBox())!;
+          const left = (await permission.boundingBox())!;
+          const right = (await page.locator('.composer-action').boundingBox())!;
+          assert.equal(compact.width, compact.height);
+          assert(left.x + left.width <= compact.x && compact.x + compact.width <= right.x);
+          assert.equal(compact.y + compact.height / 2, right.y + right.height / 2);
+          await draft.fill('');
+          await draft.click();
+          await page.locator('.composer-action.stop-action').waitFor();
+          assert.deepEqual(await model.boundingBox(), compact);
+          assert(
+            await draft.evaluate((node) => node.scrollHeight <= node.clientHeight),
+            'the compact composer placeholder fits on one line',
+          );
+          await page.locator('.bottom-controls').screenshot({
+            path: path.join(artifact, `${theme}-${width}-question.png`),
+          });
+          await model.click();
+          await search.waitFor();
+          await centered();
+          await popover.getByRole('option', { name: '选择模型 gpt-5.4', exact: true }).click();
+          await slider.press('End');
+          assert.equal(await effort.textContent(), 'Max');
+          assert.equal(await effort.evaluate(readColor), purple);
+          await search.focus();
+          await page.screenshot({
+            animations: 'disabled',
+            path: path.join(artifact, `${theme}-${width}-question-menu.png`),
+          });
+          await switchComposer(false);
+          assert.equal(await current.textContent(), 'GPT-5.4');
+          assert.equal(await summary.textContent(), 'Max');
+          assert.equal(await summary.evaluate(readColor), muted);
+          await page.keyboard.press('Escape');
+          await popover.waitFor({ state: 'hidden' });
         }
         await permission.click();
         await page.getByRole('menu').waitFor();

@@ -1,5 +1,6 @@
 import {
   AiCloud01Icon,
+  AiMagicIcon,
   AiSparklesIcon,
   Cancel01Icon,
   ChatGptIcon,
@@ -365,6 +366,7 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const trigger = useRef<HTMLButtonElement>(null);
+  const compactIcon = useRef<SVGSVGElement>(null);
   const openingWidth = useRef(0);
   // The composer button grows to the left. Keep the slider under the pointer as
   // labels change, while still following the composer on scroll and resize.
@@ -375,7 +377,14 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
     getBoundingClientRect() {
       const rect = trigger.current?.getBoundingClientRect();
       if (!rect) return new DOMRect();
-      const width = openingWidth.current || rect.width;
+      // The same button switches to an icon while a question is pending.
+      // Recenter on it and measure the text button afresh when it returns.
+      if (compactIcon.current?.getClientRects().length) {
+        openingWidth.current = 0;
+        return rect;
+      }
+      openingWidth.current ||= rect.width;
+      const width = openingWidth.current;
       return new DOMRect(rect.right - width, rect.top, width, rect.height);
     },
   });
@@ -408,7 +417,7 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
     effortIndex < 0
       ? undefined
       : ({
-          '--gem-hue': configuredEffort === 'ultar' ? 270 : 202 + 30 * fraction,
+          '--gem-hue': configuredEffort === choices.at(-1) ? 270 : 202 + 30 * fraction,
         } as CSSProperties);
   const disabled = !!props.disabled || (mode === 'effort' && (!canAdjustEffort || !choices.length));
   const blocked = disabled || readGate;
@@ -423,8 +432,7 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
   function toggle(next: boolean) {
     if (next && blocked) return;
     if (next) {
-      if (mode === 'combined')
-        openingWidth.current = trigger.current?.getBoundingClientRect().width ?? 0;
+      openingWidth.current = 0;
       setQuery('');
     }
     setOpen(next);
@@ -485,6 +493,16 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
           }
           title={props.model ? `${props.model.provider} / ${props.model.name}` : undefined}
           disabled={disabled}
+          leading={
+            mode === 'combined' ? (
+              <HugeiconsIcon
+                ref={compactIcon}
+                icon={AiMagicIcon}
+                strokeWidth={1.65}
+                aria-hidden="true"
+              />
+            ) : undefined
+          }
           suffix={
             combined ? <span className="model-effort-summary">{effortLabel}</span> : undefined
           }

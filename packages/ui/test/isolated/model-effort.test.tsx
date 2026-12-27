@@ -264,6 +264,33 @@ test('selecting the same model preserves the effort and showing one level needs 
   expect(document.querySelector('.model-effort-panel button, [role="slider"]')).toBeNull();
 });
 
+test('the highest available stop changes when the connection adds or removes Ultar', async () => {
+  const model = { provider: 'Lab', name: 'model' };
+  const changes: string[] = [];
+  const selector = (choices: readonly ('low' | 'max' | 'ultar')[], effort = 'max') => (
+    <ModelEffortSelector
+      model={model}
+      models={[{ ...model, reasoningEffortChoices: choices }]}
+      reasoningEffort={effort}
+      onModelChange={() => {}}
+      onReasoningEffortChange={(value) => changes.push(value)}
+    />
+  );
+  await render(selector(['max', 'low']));
+  await openSelector();
+  const rail = document.querySelector('.gem-slider')!;
+  expect(rail.getAttribute('data-maximum')).toBe('true');
+  await act(() => root!.render(selector(['low', 'max', 'ultar'])));
+  expect(rail.getAttribute('data-maximum')).toBe('false');
+  expect(document.querySelector('.effort-value')?.textContent).toBe('Max');
+  await act(() => root!.render(selector(['low', 'max', 'ultar'], 'ultar')));
+  expect(rail.getAttribute('data-maximum')).toBe('true');
+  await act(() => root!.render(selector(['low', 'max'], 'ultar')));
+  expect(rail.getAttribute('data-unselected')).toBe('true');
+  expect(rail.getAttribute('data-maximum')).toBe('false');
+  expect(changes).toEqual([]);
+});
+
 test('configured effort stays visible and a missing configuration resolves to medium immediately', async () => {
   const changes: string[] = [];
   const props = {
