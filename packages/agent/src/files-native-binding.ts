@@ -208,7 +208,7 @@ function load(expected?: SpawnAsset): Binding {
       (fileURLToPath(asset) !== expected.path || !expected.path.endsWith('/files.node'))
     )
       throw new AgentError('file_native_identity_mismatch');
-    const metadata = new URL('manifest.json', asset);
+    const metadata = new URL('manifest.json', asset.href);
     for (const selected of [asset, metadata]) {
       assertNoSymlinkPath(fileURLToPath(selected));
       const stat = lstatSync(selected);
