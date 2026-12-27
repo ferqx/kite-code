@@ -1,4 +1,5 @@
 import type { Interaction } from '@kite-ai/client';
+import { QuestionNavigation, questionDraftKey } from '@kite-ai/ui';
 import type { ApprovalHeaderProps } from '@kite-ai/ui/desktop';
 import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 
@@ -69,6 +70,80 @@ function questionOrdinal(card: Interaction): number {
   return Infinity;
 }
 
+function PendingQuestionStack({
+  questions,
+  previewOnly,
+  renderInteraction,
+}: {
+  questions: readonly Interaction[];
+  previewOnly?: boolean;
+  renderInteraction: (card: Interaction, embedded: boolean) => ReactNode;
+}) {
+  const uiText = useTranslation('activity');
+  const localize = useTranslation('interaction');
+  const keys = questions.map(questionDraftKey);
+  const count = questions.length;
+  const [selected, setSelected] = useState(() => ({ key: keys[0]!, index: 0 }));
+  // Keep the visible question when another answer settles. If it closes, show
+  // the next item in the same slot, or the previous one at the end of the list.
+  const found = keys.indexOf(selected.key);
+  const index = found < 0 ? Math.min(selected.index, count - 1) : found;
+  const currentKey = keys[index]!;
+  useEffect(() => {
+    if (selected.key !== currentKey || selected.index !== index)
+      setSelected({ key: currentKey, index });
+  }, [currentKey, index, selected]);
+  const move = (direction: number) => {
+    const next = (index + direction + count) % count;
+    setSelected({ key: keys[next]!, index: next });
+  };
+  return (
+    <section
+      className="native-async-question-group"
+      aria-label={uiText('followUpQuestion')}
+      inert={previewOnly}
+      onClickCapture={(event) => {
+        // Do not turn a double click on one decision into a second decision.
+        if (
+          event.detail > 1 &&
+          (event.target as Element).closest(
+            '.questionnaire-navigation button, .questionnaire-cancel, input[type="radio"], .questionnaire-choice label',
+          )
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}
+    >
+      <header className="native-async-question-heading">
+        <span>{localize('question')}</span>
+        {count > 1 ? (
+          <QuestionNavigation
+            pendingQuestions
+            index={index}
+            count={count}
+            onPrevious={previewOnly ? undefined : () => move(-1)}
+            onNext={previewOnly ? undefined : () => move(1)}
+          />
+        ) : (
+          <span role="status" aria-atomic="true">
+            {localize('remainingQuestionCount', { count })}
+          </span>
+        )}
+      </header>
+      {questions.map((card, position) => (
+        <div
+          key={keys[position]}
+          inert={position !== index}
+          aria-hidden={position !== index || undefined}
+        >
+          {renderInteraction(card, false)}
+        </div>
+      ))}
+    </section>
+  );
+}
+
 /** One presentation surface; every item retains its original answer and attachment authority. */
 export function NativeApprovalGroup({
   interactions,
@@ -97,7 +172,6 @@ export function NativeApprovalGroup({
   ) => ReactNode;
 }) {
   const uiText = useTranslation('activity');
-  const interactionText = useTranslation('interaction');
 
   const asyncQuestions = interactions.filter(
     (card) =>
@@ -247,38 +321,19 @@ export function NativeApprovalGroup({
           </div>
         </section>
       )}
-      {interactions.map((card) => {
-        if (isOrdinaryNativeApproval(card)) return null;
-        if (!isNativeAsyncAskUserQuestion(card)) return renderOther(card);
-        if (card !== asyncQuestions[0]) return null;
-        return (
-          <section
-            key={JSON.stringify([scope, 'questions'])}
-            className="native-async-question-group"
-            aria-label={uiText('followUpQuestion')}
-            onClickCapture={(event) => {
-              // Do not turn a double click on one decision into a second decision.
-              if (
-                event.detail > 1 &&
-                (event.target as Element).closest(
-                  '.questionnaire-navigation button, .questionnaire-cancel, input[type="radio"], .questionnaire-choice label',
-                )
-              ) {
-                event.preventDefault();
-                event.stopPropagation();
-              }
-            }}
-          >
-            <header className="native-async-question-heading">
-              <span>{interactionText('question')}</span>
-              <span className="native-async-question-count" role="status" aria-atomic="true">
-                {interactionText('remainingQuestionCount', { count: orderedQuestions.length })}
-              </span>
-            </header>
-            {orderedQuestions.map(renderOther)}
-          </section>
-        );
-      })}
+      {orderedQuestions.length > 0 && (
+        <PendingQuestionStack
+          key={scope}
+          questions={orderedQuestions}
+          previewOnly={previewOnly}
+          renderInteraction={renderInteraction}
+        />
+      )}
+      {interactions.map((card) =>
+        isOrdinaryNativeApproval(card) || isNativeAsyncAskUserQuestion(card)
+          ? null
+          : renderOther(card),
+      )}
     </>
   );
 }

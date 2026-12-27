@@ -158,10 +158,6 @@
   min-width: 0;
   padding: 17px 15px 13px;
   margin: 0 0 8px;
-  border: 0;
-  border-radius: 20px;
-  background: var(--card);
-  box-shadow: 0 1px 2px var(--composer-shadow-color);
   font-size: 13px;
   line-height: 20px;
 }
@@ -455,9 +451,6 @@
 }
 .kite-client .native-approval-group:has(.gui-consent, .operation-consent) {
   padding: 0;
-  border: 1px solid var(--border);
-  background: color-mix(in srgb, var(--card) 96%, var(--foreground));
-  box-shadow: 0 3px 12px var(--composer-shadow-color);
 }
 .kite-client .gui-consent {
   container: consent / inline-size;

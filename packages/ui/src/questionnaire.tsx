@@ -86,6 +86,54 @@ function ChoiceInformation({ title, description }: { title: string; description:
   );
 }
 
+/** Shared question header. Browsing never submits the surrounding form. */
+export function QuestionNavigation({
+  index,
+  count,
+  onPrevious,
+  onNext,
+  pendingQuestions = false,
+}: {
+  index: number;
+  count: number;
+  onPrevious?: () => void;
+  onNext?: () => void;
+  pendingQuestions?: boolean;
+}) {
+  const localize = useTranslation('interaction');
+  return (
+    <nav className="questionnaire-progress" aria-label={localize('questionNavigation')}>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-xs"
+        aria-label={localize('previous')}
+        disabled={!onPrevious}
+        onClick={onPrevious}
+      >
+        <HugeiconsIcon icon={ArrowLeft01Icon} aria-hidden="true" />
+      </Button>
+      <span
+        role="status"
+        aria-atomic="true"
+        aria-label={pendingQuestions ? localize('remainingQuestionCount', { count }) : undefined}
+      >
+        {index + 1}/{count}
+      </span>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-xs"
+        aria-label={localize(pendingQuestions ? 'next' : 'viewNext')}
+        disabled={!onNext}
+        onClick={onNext}
+      >
+        <HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true" />
+      </Button>
+    </nav>
+  );
+}
+
 export function Questionnaire({
   form,
   immediateChoice,
@@ -271,29 +319,14 @@ export function Questionnaire({
           </span>
         )}
         {multiStep && (
-          <nav className="questionnaire-progress" aria-label={localize('questionNavigation')}>
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              aria-label={localize('previous')}
-              disabled={!!action || draft.step === 0}
-              onClick={() => goToStep(current.current.step - 1)}
-            >
-              <HugeiconsIcon icon={ArrowLeft01Icon} aria-hidden="true" />
-            </Button>
-            <span role="status">
-              {draft.step + 1}/{count}
-            </span>
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              aria-label={localize('viewNext')}
-              disabled={!!action || lastStep}
-              onClick={() => goToStep(current.current.step + 1)}
-            >
-              <HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true" />
-            </Button>
-          </nav>
+          <QuestionNavigation
+            index={draft.step}
+            count={count}
+            onPrevious={
+              action || draft.step === 0 ? undefined : () => goToStep(current.current.step - 1)
+            }
+            onNext={action || lastStep ? undefined : () => goToStep(current.current.step + 1)}
+          />
         )}
       </header>
       {(hasChoices || formTitle || form.description || field.description) && (

@@ -868,10 +868,16 @@
     justify-content: center;
     margin-bottom: 0;
   }
+  > .interaction-area > .native-approval-group + .native-async-question-group {
+    margin-top: 4px;
+  }
 }
 
 .kite-client
-  .conversation-footer:has(> .bottom-controls > .composer):has([data-answer-interaction]) {
+  .conversation-footer:has(
+    > .bottom-controls > .composer,
+    .native-approval-group + .native-async-question-group
+  ):has([data-answer-interaction]) {
   display: flex;
   flex-direction: column;
   max-height: min(100%, max(360px, 72%));
@@ -887,9 +893,11 @@
     min-height: 0;
     > .interaction-area {
       min-height: 0;
-      margin-bottom: 6px;
       overflow-y: auto;
       overscroll-behavior-y: contain;
+    }
+    > .interaction-area:has(~ .composer) {
+      margin-bottom: 6px;
     }
     > .composer {
       flex-shrink: 0;

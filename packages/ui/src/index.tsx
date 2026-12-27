@@ -244,5 +244,5 @@ export {
   serializePlanReviewAnswer,
 } from './plan-review-answer';
 export { desktopAskUserForm } from './question';
-export { type QuestionAnswerDraft, questionDraftKey } from './questionnaire';
+export { type QuestionAnswerDraft, QuestionNavigation, questionDraftKey } from './questionnaire';
 export { completeRunReplies } from './run-reply-copy';

@@ -448,9 +448,9 @@ test('only this conversation shows an undelivered answer error, without inventin
   }
 });
 
-test('independent async questions share one composer area and send only their own answer', async () => {
+function asyncQuestionCards() {
   const choice = (id: string, title: string) => ({ const: id, title });
-  const cards = [
+  return [
     {
       id: 'single',
       questionId: 'q1',
@@ -518,6 +518,101 @@ test('independent async questions share one composer area and send only their ow
         state: 'pending',
       }) as Interaction,
   );
+}
+
+test('late approvals sit above the pending questions and page independently without losing a draft', async () => {
+  const questions = asyncQuestionCards().slice(0, 2);
+  const run: Run = {
+    id: 'waiting-for-approval',
+    sessionId: 'a',
+    originStoreId: 'store',
+    originCommandId: 'work',
+    status: 'waiting_interaction',
+    isActive: true,
+    createdAt: 1,
+    finishedAt: null,
+    reason: null,
+    configuration: chatRunConfiguration(),
+  };
+  const approvals = ['first', 'second'].map(
+    (id): Interaction => ({
+      ...questions[0]!,
+      id,
+      inputDigest: id,
+      runId: run.id,
+      executionId: `approval-${id}`,
+      definitionId: 'web.search',
+      kind: 'approval',
+      policyRevision: 'policy',
+      request: {
+        definitionId: 'web.search',
+        definitionVersion: '1',
+        input: { query: id },
+        options: [
+          { optionId: 'once', kind: 'once', presentation: { label: '允许一次', details: [] } },
+        ],
+      },
+    }),
+  );
+  const options = { interactions: questions };
+  const f = fixture(true, true, 'auto', options);
+  const bridge = f.dom.window.kiteNative! as NativeBridge;
+  const request = bridge.request;
+  const sent: string[] = [];
+  bridge.request = async (input) => {
+    if (input.method === 'interaction.answer') {
+      sent.push(input.interactionId);
+      throw Error('no automatic answers');
+    }
+    return request(input);
+  };
+  const group = () => f.host.querySelector('.native-async-question-group');
+  const approval = () => f.host.querySelector('.native-approval-group');
+  const page = () => group()?.querySelector('[role="status"]')?.textContent;
+  const next = async (label: string) =>
+    act(async () =>
+      f.host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click(),
+    );
+  try {
+    await act(async () => f.root.render(<NativeDesktop />));
+    await f.click('Original A');
+    await f.until(() => page() === '1/2');
+    await next('下一题');
+    const text = group()!.querySelector('textarea')!;
+    await act(async () => {
+      const set = Object.getOwnPropertyDescriptor(
+        f.dom.window.HTMLTextAreaElement.prototype,
+        'value',
+      )!.set!;
+      set.call(text, '保留第二题的回答');
+      text.dispatchEvent(new f.dom.window.Event('input', { bubbles: true }));
+    });
+    options.interactions = [...questions, ...approvals];
+    await f.publishMessages([], [run]);
+    await f.until(() => !!approval());
+    expect(group()?.previousElementSibling).toBe(approval());
+    expect(page()).toBe('2/2');
+    expect(approval()?.textContent).toContain('1/2');
+    await next('下一项审批');
+    expect(approval()?.textContent).toContain('2/2');
+    expect(page()).toBe('2/2');
+    await next('下一题');
+    expect(page()).toBe('1/2');
+    expect(approval()?.textContent).toContain('2/2');
+    options.interactions = [questions[1]!];
+    await f.publishMessages([], []);
+    await f.until(() => !approval() && page() === '待答 1 题');
+    expect(group()?.querySelector('textarea')).toBe(text);
+    expect(text.value).toBe('保留第二题的回答');
+    expect(text.closest('[inert]')).toBeNull();
+    expect(sent).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+test('stacked questions keep their own drafts, pending submissions and focus when paged or settled', async () => {
+  const cards = asyncQuestionCards();
   const f = fixture(true, false, 'auto', {
     interactions: [cards[2]!, cards[3]!, cards[0]!, cards[1]!],
   });
@@ -587,6 +682,23 @@ test('independent async questions share one composer area and send only their ow
   const count = () => f.host.querySelector('.native-async-question-heading [role="status"]');
   const question = (index: number) =>
     f.host.querySelectorAll('.native-async-question-group .questionnaire')[index]!;
+  const visible = () =>
+    [...f.host.querySelectorAll('.native-async-question-group h3')]
+      .filter((el) => !el.closest('[inert], [aria-hidden="true"]'))
+      .map((el) => el.textContent);
+  const pager = (label: '上一题' | '下一题') =>
+    f.host.querySelector<HTMLButtonElement>(
+      `.native-async-question-heading button[aria-label="${label}"]`,
+    );
+  const move = async (label: '上一题' | '下一题', expected: string) => {
+    const control = pager(label)!;
+    await act(async () => {
+      control.focus();
+      control.click();
+    });
+    expect(f.host.activeElement).toBe(control);
+    expect(visible()).toEqual([expected]);
+  };
   const button = (index: number, label: string) =>
     [...question(index).querySelectorAll<HTMLButtonElement>('button')].find(
       (item) => item.textContent === label,
@@ -598,7 +710,13 @@ test('independent async questions share one composer area and send only their ow
     expect(f.host.querySelectorAll('.native-async-question-group')).toHaveLength(1);
     expect(f.host.querySelectorAll('.native-async-question-heading')).toHaveLength(1);
     expect(f.host.querySelector('.native-async-question-heading > span')?.textContent).toBe('问题');
-    expect(count()?.textContent).toBe('待答 4 题');
+    expect(count()?.textContent).toBe('1/4');
+    expect(count()?.getAttribute('aria-label')).toBe('待答 4 题');
+    expect(visible()).toEqual(['single']);
+    await move('上一题', 'skip');
+    expect(count()?.textContent).toBe('4/4');
+    await move('下一题', 'single');
+    expect(submitted).toHaveLength(0);
     expect(
       [...f.host.querySelectorAll('.native-async-question-group h3')].map(
         (item) => item.textContent,
@@ -626,21 +744,31 @@ test('independent async questions share one composer area and send only their ow
       interactionId: 'single',
       answer: { kind: 'question', answers: { q1: 'x' } },
     });
-    expect(button(3, '取消回答')?.disabled).toBe(false);
+    await move('下一题', 'custom');
+    const text = question(1).querySelector('textarea')!;
     await act(async () => {
-      const text = question(1).querySelector('textarea')!;
       const set = Object.getOwnPropertyDescriptor(
         f.dom.window.HTMLTextAreaElement.prototype,
         'value',
       )!.set!;
       set.call(text, '  自由回答\n第二行  ');
       text.dispatchEvent(new f.dom.window.Event('input', { bubbles: true }));
+    });
+    await move('下一题', 'multi');
+    await act(async () => {
       question(2).querySelector<HTMLInputElement>('[aria-label="Pick U"]')!.click();
       question(2).querySelector<HTMLInputElement>('[aria-label="Pick V"]')!.click();
     });
     expect(submitted).toHaveLength(1);
+    await move('上一题', 'custom');
+    expect(question(1).querySelector('textarea')).toBe(text);
+    expect(text.value).toBe('  自由回答\n第二行  ');
     await act(async () => button(1, '提交回答')!.click());
+    await move('下一题', 'multi');
+    expect(question(2).querySelectorAll('input:checked')).toHaveLength(2);
     await act(async () => button(2, '提交回答')!.click());
+    await move('下一题', 'skip');
+    expect(button(3, '取消回答')?.disabled).toBe(false);
     await act(async () => button(3, '取消回答')!.click());
     await f.until(() => submitted.length === 4);
     expect(
@@ -653,12 +781,13 @@ test('independent async questions share one composer area and send only their ow
       { interactionId: 'multi', answer: { kind: 'question', answers: { q3: ['u', 'v'] } } },
       { interactionId: 'skip', answer: { kind: 'question', answers: null } },
     ]);
-    expect(count()?.textContent).toBe('待答 4 题'); // Unconfirmed sends still count.
+    expect(count()?.textContent).toBe('4/4'); // Unconfirmed sends still count.
     const userMessages = f.host.querySelectorAll('.message.user').length;
     const originalComposer = f.input('当前会话私有草稿');
     skipReceipt = true;
     await f.refreshFacts(); // Only the verified close receipt changes; no newer message or Run.
-    await f.until(() => count()?.textContent === '待答 3 题');
+    await f.until(() => count()?.textContent === '3/3');
+    expect(visible()).toEqual(['multi']);
     expect(
       [...f.host.querySelectorAll('.native-async-question-group h3')].map(
         (item) => item.textContent,
@@ -671,8 +800,18 @@ test('independent async questions share one composer area and send only their ow
       acceptedCount = 3 - remaining;
       await f.refreshFacts();
       await f.until(() =>
-        remaining ? count()?.textContent === `待答 ${remaining} 题` : count() === null,
+        remaining
+          ? count()?.textContent === (remaining === 2 ? '2/2' : '待答 1 题')
+          : count() === null,
       );
+      expect(visible()).toEqual(remaining ? ['multi'] : []);
+      if (remaining < 2) {
+        expect(pager('上一题')).toBeNull();
+        expect(pager('下一题')).toBeNull();
+      }
+      expect(submitted).toHaveLength(4);
+      expect(f.host.querySelectorAll('.message.user')).toHaveLength(userMessages + acceptedCount);
+      expect(f.input('当前会话私有草稿')).toBe(originalComposer);
       expect(f.host.querySelectorAll('.native-async-question-group .questionnaire')).toHaveLength(
         remaining,
       );
