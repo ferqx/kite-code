@@ -203,6 +203,7 @@ export interface PermissionControlRead {
   readonly revision: string;
 }
 export interface ShellReviewInput extends OwnedWrite {
+  action?: import('../permissions/action-risk').ActionBinding;
   /** The original Job remains running while its first, stopped launch is reviewed. */
   recovery?: {
     proposal: import('../execution-runtime/diagnosis').RecoveryProposal;
@@ -243,6 +244,7 @@ export interface DispatchInput extends OwnedWrite {
     snapshot?: { namespace: string; version: string; data: Json };
     controlReads?: readonly PermissionControlRead[];
     checkExecutionId?: string;
+    actionReviewBinding?: string;
     shellReviewBinding?: string;
     policyEvidenceId?: string;
     materialReviewed?: true;

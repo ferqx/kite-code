@@ -15,7 +15,9 @@
 
 ## 新运行的宿主授权与危险 Shell 审核
 
-> 已确认设计，尚未实现。[其他工具的按需审核计划](../plans/2026-12-27-tool-risk-review.md)说明共用裁决、派发证明和旧记录兼容范围。当前授权仍按本节执行。
+默认 Service 为新运行分开保存 Shell 审核标记与其他工具的策略摘要。旧快照缺少后者时沿原行为，无法匹配已记录摘要时停止恢复。有效 Auto 才按[实际注册和操作](../../apps/service/src/tool-action-risk.ts)生成审核事实。独立访问许可不能授权后续操作，模型批准不生成前缀或会话许可。
+
+[独立审核](../../packages/agent/src/execution/action-assessment.ts)沿用 Shell 的用户证据和四级分级。按已知影响确定风险下限，授权依据和证据完整度分开判断。正文没有送审或文稿质量存疑不会单独提高等级。已核实目标和效果时，普通内容不确定沿用 Shell 分级判断。明确条件无法满足、敏感数据范围不明、接收方不明或极高风险证据不足时仍停止。高影响目标不明确、外发缺少明确授权、审批期间目标变化或取消时不派发。高风险远端变更的目标仅由调用参数给出时，逐项核实用户原文或回答中的标识。拒绝后以同一根任务、用户证据和规范效果摘要拦截可核实的重复尝试。跨工具关联仅覆盖能匹配具体资源和效果的情况，不能从脚本描述推断等价。[增量迁移](../../packages/agent/src/storage/migrations/0027-tool-review.sql)与[派发事务](../../packages/agent/src/storage/sqlite/shell-review.ts)核对登记身份、尝试、审核绑定、策略和授权上下文。原执行承载等待及结算回执。过期批准和遗留请求不重放。仅危险 Shell 具有原有的进程恢复路径。
 
 [数据库升级](../../packages/agent/src/storage/migrations/0022-retire-model-authorization.sql)拒绝新增旧审批命令、领取未派发审核或把未终结审核更新成运行中或成功。新 Tool 和 Job 首次派发须有宿主决定，不能携带旧审核执行 ID 和材料批准标志。升级前已连接的旧写端也受约束。此标志仅区分受支持的写入协议，不能对抗能直接修改数据库的主体。已发出的模型请求无法由迁移撤回，既有业务副作用按原执行与回执核对。版本冲突时拒绝恢复，不能自动重放。
 
@@ -47,7 +49,7 @@ Shell 的[能力声明](../../packages/agent/src/shell-access.ts)只表达需求
 
 2026-12-24 起，危险 Shell 的单次审核按[本次决定](../../.agents/notes/implemented/architecture/2026-12-24-rust-sandbox-shell-review.md)执行。新执行以[当前权限模式](../handbook/features/tools-and-approvals.md#权限模式)为准。下文涉及模型审核、模型授予的复用权限、重试或转交审核的条目仅用于解释旧记录。人工确认、独立限制、信任、资源占用、取消、最终事务和已派发操作的恢复仍生效。
 
-[权限策略](../../packages/agent/src/permissions/index.ts)对普通已核实范围直接放行，除危险 Shell 外，其他可授予的缺口交给用户。[交互入口](../../packages/agent/src/execution/interactions.ts)拒绝仍要求模型检查的旧策略，不能用缺失的 checker、旧答复或过期的授权替代。历史数据继续由原解码器读取。旧运行绑定不兼容时停止恢复，不自动重放。跨版本活动任务迁移、工作区隔离写回及平台资格见[实施计划](../plans/2026-12-22-deterministic-authorization.md)。
+[权限策略](../../packages/agent/src/permissions/index.ts)对普通已核实范围直接放行，已接入的风险操作按本节审核，仍需本人决定的缺口交给用户。[交互入口](../../packages/agent/src/execution/interactions.ts)拒绝仍要求模型检查的旧策略，不能用缺失的 checker、旧答复或过期的授权替代。历史数据继续由原解码器读取。旧运行绑定不兼容时停止恢复，不自动重放。跨版本活动任务迁移、工作区隔离写回及平台资格见[实施计划](../plans/2026-12-22-deterministic-authorization.md)。
 
 ## V1.3 授权与历史记录
 

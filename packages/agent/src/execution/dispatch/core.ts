@@ -861,6 +861,9 @@ export class UnifiedExecution {
         ...(decision.materialReviewed ? { materialReviewed: true as const } : {}),
         definitionVersion,
         inputDigest: await semanticDigest(input),
+        ...(decision.actionReviewBinding
+          ? { actionReviewBinding: decision.actionReviewBinding }
+          : {}),
         ...(decision.shellReviewBinding ? { shellReviewBinding: decision.shellReviewBinding } : {}),
         ...(decision.checkExecutionId ? { checkExecutionId: decision.checkExecutionId } : {}),
         ...(decision.policyEvidenceId ? { policyEvidenceId: decision.policyEvidenceId } : {}),
@@ -900,6 +903,7 @@ export class UnifiedExecution {
     return {
       revision: decision.revision,
       ...(directApproval ? { directApproval } : {}),
+      ...(kind === 'tool' && decision.actionReviewBinding ? { actionReviewed: true as const } : {}),
       ...(decision.snapshot === undefined ? {} : { snapshot: structuredClone(decision.snapshot) }),
       ...(kind === 'tool' ||
       decision.grant?.offer.contractId === 'builtin.shell.desktop-application' ||

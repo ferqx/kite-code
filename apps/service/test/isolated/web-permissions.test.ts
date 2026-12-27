@@ -41,6 +41,8 @@ async function fixture(
     port: 0,
     fetch(request) {
       sockets++;
+      if (new URL(request.url).searchParams.has('redirect'))
+        return Response.redirect('http://different.test/page', 302);
       return new Response(
         new URL(request.url).pathname === '/robots.txt'
           ? 'User-agent: *'
@@ -70,12 +72,26 @@ async function fixture(
             .reverse()
             .find((message) => message.role === 'user')?.content ?? '',
         );
-        if (['authorization_check', 'shell_risk'].includes(parsed.purpose)) payload = parsed;
+        if (['authorization_check', 'shell_risk', 'tool_action'].includes(parsed.purpose))
+          payload = parsed;
       } catch {}
       let delta: unknown, finish: string;
       if (payload) {
         reviews.push({ body, payload, beforeNetwork: { dns, sockets } });
-        delta = { content: JSON.stringify({ decision, reason: reviewReason }) };
+        delta = {
+          content: JSON.stringify(
+            payload.purpose === 'tool_action'
+              ? {
+                  risk: 'low',
+                  authorization: 'high',
+                  prohibited: decision === 'reject',
+                  scopeMatch: 'matched',
+                  reason: 'Original destination only.',
+                  recommendation: 'Keep the original service.',
+                }
+              : { decision, reason: reviewReason },
+          ),
+        };
         finish = 'stop';
       } else if (normal++ === 0) {
         wireTools.push(...(body.tools ?? []));
@@ -325,6 +341,48 @@ test.each([
     expect(card.definitionId).toBe('web_fetch');
     expect(f.reviews).toHaveLength(0);
     expect(f.counts()).toEqual({ dns: 0, sockets: 0, normal: 1 });
+  } finally {
+    await f.close();
+  }
+}, 15000);
+
+test.each([
+  'approve_once',
+  'reject',
+])('sensitive Auto batch is checked before DNS and keeps redirects inside its reviewed origin: %s', async (decision) => {
+  const f = await fixture(
+    'auto',
+    decision,
+    undefined,
+    true,
+    true,
+    '&redirect=1&note=confidential%3Aexample',
+  );
+  try {
+    await f.run();
+    await f.done();
+    expect(f.reviews).toMatchObject([
+      {
+        payload: {
+          domain: 'web',
+          observations: {
+            count: 2,
+            marked: true,
+            targets: [
+              { sensitivePath: false, sensitiveQuery: false },
+              { sensitivePath: false, sensitiveQuery: true },
+            ],
+          },
+        },
+        beforeNetwork: { dns: 0, sockets: 0 },
+      },
+    ]);
+    expect(JSON.stringify(f.reviews)).not.toContain('confidential%3Aexample');
+    expect((await f.cards()).interactions).toHaveLength(0);
+    const tool = await f.tool();
+    expect(tool?.authorization?.dispatched).toBe(decision === 'approve_once');
+    if (decision === 'reject') expect(f.counts().sockets).toBe(0);
+    else expect(JSON.stringify(tool?.result)).toContain('web_grant_origin_changed');
   } finally {
     await f.close();
   }

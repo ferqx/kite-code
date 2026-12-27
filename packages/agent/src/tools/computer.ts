@@ -9,6 +9,7 @@ import type {
 } from '../extensions';
 import { parseDesktopCommand } from '../jobs/desktop-application';
 import type { BrowserCodeExecutor } from './browser/execute';
+import { reviewComputerAction } from './computer-review';
 import {
   ComputerVision,
   type DesktopVisual,
@@ -125,6 +126,7 @@ export function createComputerTool(
   createExecutor: (scope: string) => Promise<BrowserCodeExecutor>,
   controls: {
     desktopVisual?: DesktopVisual;
+    reviewComputer?: boolean;
     desktopEnabled?: () => boolean;
     desktopAccess?: () => Promise<boolean>;
   },
@@ -188,6 +190,24 @@ export function createComputerTool(
         let authorized = false;
         try {
           if (!vision || !enabled()) throw Error('computer_visual_unavailable');
+          if (
+            controls.reviewComputer &&
+            gesture &&
+            gesture.action !== 'scroll' &&
+            gesture.action !== 'press'
+          ) {
+            await reviewComputerAction(context, {
+              app,
+              method: gesture.action,
+              visual: true,
+              window: String(view.window),
+              identity: {
+                coords: gesture.coords,
+                key: gesture.key ?? null,
+                state: view.state ?? null,
+              },
+            });
+          }
           const result = await vision.perform(
             context,
             app,
@@ -328,6 +348,19 @@ export function createComputerTool(
             throw Error('computer_wait_timeout');
           }
           command = computerCommand(app, method, requestArgs.args, workspaceRoot);
+          if (controls.reviewComputer && ['click', 'setValue', 'open', 'save'].includes(method)) {
+            const action = parseDesktopCommand(command)!;
+            await reviewComputerAction(context, {
+              app,
+              method,
+              target: action.name ?? action.file,
+              window: action.windowId,
+              state: action.state,
+              value: action.text,
+              identity: command,
+            });
+            if (!enabled()) throw Error('computer_control_disabled');
+          }
         } catch (error) {
           stopped ??= context.signal.aborted
             ? { outcome: 'cancelled', content: 'Computer action cancelled.' }

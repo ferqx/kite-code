@@ -816,6 +816,9 @@ export function callCommands(this: SqliteOperations, method: string, args: unkno
           "UPDATE execution SET state='dispatching',dispatched=1,dispatch_authorization_json=? WHERE id=?",
           canonicalJson({
             ...input.authorization,
+            ...(execution.kind === 'tool' || execution.adapter_id === 'computer.action'
+              ? { toolPolicy: 'classified' }
+              : {}),
             ...(shellPolicy ? { shellPolicy } : {}),
             ...(execution.kind === 'tool' || execution.kind === 'job' ? { authority: 'host' } : {}),
             ...(execution.kind === 'tool' &&

@@ -32,13 +32,14 @@ import {
   type RequirementEvaluation,
   type RequirementRef,
 } from '../storage/types';
+import { actionRefusal } from './action-assessment';
 import {
   type AuthorizationChangeWait,
   AuthorizationRefreshRequired,
   modeControlsChanged,
 } from './authorization-refresh';
 import { shellRefusal } from './shell-assessment';
-import { reviewShellJob } from './shell-review';
+import { reviewOperation } from './shell-review';
 import {
   canCommitShellRead,
   independentRead,
@@ -172,6 +173,7 @@ export interface InteractionScope {
   verifyApprovalRequest?: (saved: Json, actual: Json) => Promise<void>;
 }
 export type AcceptedAuthorization = PermissionDecision & {
+  actionReviewBinding?: string;
   shellReviewBinding?: string;
   executionConfirmation?: ExecutionConfirmationProof;
   materialReviewed?: true;
@@ -605,8 +607,9 @@ export class InteractionGate {
         source,
         decision,
       );
+    const refuse = decision.actionRisk ? actionRefusal : shellRefusal;
     if (decision.shellRisk && execution.interactionBinding)
-      throw publicDenial(shellRefusal('shell_review_unavailable'), true);
+      throw publicDenial(refuse('shell_review_unavailable'), true);
     if (execution.interactionBinding) {
       const original = await this.store.getInteraction({
         expectedStoreId: scope.expectedStoreId,
@@ -616,15 +619,16 @@ export class InteractionGate {
       if (!original) throw new AgentError('interaction_not_found');
       if (original.policyRevision !== decision.revision)
         await this.refresh(scope, original, decision);
+      if (decision.actionRisk) throw publicDenial(refuse('shell_review_unavailable'), true);
     }
-    if (decision.shellRisk) {
+    if (decision.shellRisk || decision.actionRisk) {
       if (!this.permissions.shellReviewer || scope.resourcesHeldByAncestor)
-        throw publicDenial(shellRefusal('shell_review_unavailable'), true);
+        throw publicDenial(refuse('shell_review_unavailable'), true);
       const controller = new AbortController();
       const signal = AbortSignal.any([controller.signal, scope.signal]);
       try {
         const result = await Promise.race([
-          reviewShellJob(
+          reviewOperation(
             this.store,
             this.permissions.shellReviewer,
             request,
@@ -639,7 +643,7 @@ export class InteractionGate {
         scope.signal.throwIfAborted();
         if (result.state !== 'approve_once') {
           throw publicDenial(
-            shellRefusal(
+            refuse(
               result.state === 'reject' || result.state === 'failed'
                 ? result.reason
                 : 'shell_review_unavailable',
@@ -649,12 +653,19 @@ export class InteractionGate {
           );
         }
         const fresh = await this.currentDecision(request);
-        if (fresh.revision !== decision.revision || !fresh.shellRisk)
-          throw publicDenial(shellRefusal('shell_review_target_changed'), true);
+        if (
+          fresh.revision !== decision.revision ||
+          (decision.actionRisk
+            ? fresh.actionRisk?.fingerprint !== decision.actionRisk.fingerprint
+            : !fresh.shellRisk)
+        )
+          throw publicDenial(refuse('shell_review_target_changed'), true);
+        if (decision.actionRisk)
+          return { ...fresh, allowed: true, actionReviewBinding: result.binding };
         return { ...fresh, allowed: true, shellReviewBinding: result.binding };
       } catch (error) {
         if (error instanceof AgentError && error.code === 'shell_review_target_changed')
-          throw publicDenial(shellRefusal('shell_review_target_changed'), true);
+          throw publicDenial(refuse('shell_review_target_changed'), true);
         throw error;
       } finally {
         controller.abort();
@@ -691,6 +702,7 @@ export class InteractionGate {
     if (
       !execution.interactionBinding &&
       !decision.shellRisk &&
+      !decision.actionRisk &&
       scope.authorizeParent &&
       (decision.approval || decision.check)
     ) {

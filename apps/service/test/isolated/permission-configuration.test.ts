@@ -275,7 +275,7 @@ async function fixture(
             if (
               options.forceConfirmation &&
               request.kind === 'tool' &&
-              decision.allowed &&
+              (decision.allowed || decision.actionRisk) &&
               (
                 await management.readMode({
                   expectedStoreId,
@@ -287,6 +287,7 @@ async function fixture(
               return {
                 ...decision,
                 allowed: false,
+                actionRisk: undefined,
                 approval: { request: { title: 'Owner confirmation' } },
               };
             return decision;
@@ -824,7 +825,6 @@ test.each([
   ['token=synthetic-fixture-only', 0],
   ['{"api_key":"synthetic-fixture-only"}', 0],
   ['100% complete token%3Dsynthetic-fixture-only', 0],
-  ['仅限内部：项目进度', 0],
 ] as const)(
   'Auto holds sensitive search before dispatch: %s',
   async (query, reviews) => {
@@ -851,6 +851,27 @@ test.each([
   15000,
 );
 
+test('Auto reviews confidential searches without sending the query or invoking human fallback', async () => {
+  const query = '仅限内部：项目进度';
+  const f = await fixture(null, true, false, undefined, undefined, undefined, {
+    ordinarySearch: true,
+    query,
+    reviewDecision: 'ask_user',
+  });
+  try {
+    await setManaged(f, 'auto');
+    await f.run('search', 'Find sources');
+    await f.runtime.waitForCommand('search', { timeoutMs: 5000 });
+    expect(f.authReviews).toHaveLength(1);
+    expect(JSON.stringify(f.authReviews)).not.toContain(query);
+    expect(f.searchQueries).toEqual([]);
+    expect(
+      (await f.client.listInteractions('s', { storeId: f.expectedStoreId })).interactions,
+    ).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
 test('native search requires live full mode, matching session and trusted workspace before dispatch', async () => {
   const f = await fixture(null);
   try {

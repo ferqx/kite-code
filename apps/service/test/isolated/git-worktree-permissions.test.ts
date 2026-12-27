@@ -51,7 +51,7 @@ async function until<T>(
     await Bun.sleep(10);
   }
 }
-async function fixture(requirePlan = false, defaultRootCase = false) {
+async function fixture(requirePlan = false, defaultRootCase = false, moveBase = false) {
   const root = defaultRootCase
     ? process.env.KITE_WORKTREE_HOME_ROOT
     : persistentWorktreeDirectory('kite-worktree-policy-');
@@ -283,7 +283,8 @@ async function fixture(requirePlan = false, defaultRootCase = false) {
       for (const value of users) {
         try {
           const decoded = fixtureReviewRequest(value);
-          if (decoded?.purpose === 'authorization_check') authorization = decoded;
+          if (decoded?.purpose === 'authorization_check' || decoded?.purpose === 'tool_action')
+            authorization = decoded;
         } catch {}
       }
       for (const content of worktreeToolContents(body.messages)) consumedToolContents.add(content);
@@ -297,10 +298,20 @@ async function fixture(requirePlan = false, defaultRootCase = false) {
               .length,
           });
         checks.push(authorization);
-        content = JSON.stringify({
-          decision: 'approve_once',
-          reason: 'Exact fixture worktree action is authorized.',
-        });
+        content =
+          authorization.purpose === 'tool_action'
+            ? JSON.stringify({
+                risk: 'medium',
+                authorization: 'high',
+                prohibited: false,
+                scopeMatch: 'matched',
+                reason: 'Create the requested worktree',
+                recommendation: 'Check the target.',
+              })
+            : JSON.stringify({
+                decision: 'approve_once',
+                reason: 'Exact fixture worktree action is authorized.',
+              });
       } else {
         const child = users.join('\n').match(/WORKTREE_CHILD:(explore)/)?.[1];
         const writable = users.join('\n').match(/WORKTREE_WRITABLE:(auto|manual)/)?.[1];
@@ -439,7 +450,22 @@ async function fixture(requirePlan = false, defaultRootCase = false) {
       resolveRunConfiguration: legacyWorktreeModel(host.resolveRunConfiguration!),
       resolveChildRunConfiguration: legacyWorktreeModel(host.resolveChildRunConfiguration!),
       permissions: host.permissions!,
-      store,
+      store: moveBase
+        ? new Proxy(store, {
+            get(target, key) {
+              if (key !== 'markDispatching') return Reflect.get(target, key);
+              return async (input: Parameters<typeof store.markDispatching>[0]) => {
+                const result = await target.markDispatching(input);
+                if (
+                  result.definitionId === 'git.worktree' &&
+                  input.authorization.actionReviewBinding
+                )
+                  git('commit', '--allow-empty', '-qm', 'fixture base changed');
+                return result;
+              };
+            },
+          })
+        : store,
       artifacts: createArtifactStore({ profile, store }),
       outputCollections: {
         prepare: (context, identity) => prepareOutputDirectory(runtime, context, identity),
@@ -776,7 +802,7 @@ native(
 );
 
 native(
-  'Auto list/create/remove skip checks and approvals through real native Shell Jobs',
+  'Auto reviews an explicit worktree creation once and its fixed Shell Jobs never repeat it',
   async () => {
     const f = await fixture();
     let bodyError: unknown;
@@ -807,7 +833,7 @@ native(
         removed.executions.find((row) => row.definitionId === 'git.worktree')?.result,
       ).toMatchObject({ outcome: 'succeeded', details: { mutation: 'completed' } });
       expect(existsSync(f.target)).toBe(false);
-      expect(f.checks).toHaveLength(0);
+      expect(f.checks).toHaveLength(1);
       expect(
         [...created.executions, ...removed.executions].filter(
           (row) => row.definitionId === 'shell.command',
@@ -818,7 +844,8 @@ native(
         expect(tool.authorization).toMatchObject({
           dispatched: true,
         });
-        expect(tool.authorization?.check).toBeUndefined();
+        if (operation === created) expect(tool.authorization?.check?.decision).toBe('approve_once');
+        else expect(tool.authorization?.check).toBeUndefined();
         expect(tool.authorization?.human).toBeUndefined();
         for (const job of operation.executions.filter(
           (row) => row.definitionId === 'shell.command',
@@ -849,7 +876,36 @@ native(
 );
 
 native(
-  'actual default general Auto creates and removes an explicit target without checks or cards',
+  'Auto never creates a checkout from a base that moved after the reviewed parent dispatched',
+  async () => {
+    const f = await fixture(false, false, true);
+    let bodyError: unknown;
+    try {
+      const before = f.git('rev-parse', 'HEAD');
+      const created = await f.run('auto-create', 'auto');
+      expect(f.git('rev-parse', 'HEAD')).not.toBe(before);
+      expect(f.checks).toHaveLength(1);
+      expect(f.checks[0]).toMatchObject({ domain: 'worktree', observations: { baseOid: before } });
+      expect(created.executions.find((row) => row.definitionId === 'git.worktree')?.status).toBe(
+        'failed',
+      );
+      expect(
+        created.executions.filter(
+          (row) => row.definitionId === 'shell.command' && row.authorization?.dispatched,
+        ),
+      ).toHaveLength(1);
+      expect(existsSync(f.target)).toBeFalse();
+    } catch (error) {
+      bodyError = error;
+    } finally {
+      await f.close(bodyError);
+    }
+  },
+  30000,
+);
+
+native(
+  'general Auto reviews explicit worktree creation once without manual cards',
   async () => {
     const f = await fixture();
     let bodyError: unknown;
@@ -857,7 +913,7 @@ native(
       const result = await f.runWritableChild('auto');
       expect(result.carrier.status).toBe('succeeded');
       expect(result.approvals).toHaveLength(0);
-      expect(f.checks).toHaveLength(0);
+      expect(f.checks).toHaveLength(1);
       expect(result.parentExecutions.some((row) => row.definitionId === 'git.worktree')).toBe(
         false,
       );
@@ -871,7 +927,9 @@ native(
           details: { mutation: 'completed', cwdChanged: false },
         });
         expect(tool.sessionId).toBe(result.carrier.childSessionId!);
-        expect(tool.authorization?.check).toBeUndefined();
+        expect(tool.authorization?.check?.decision).toBe(
+          tool === tools[0] ? 'approve_once' : undefined,
+        );
         expect(tool.authorization?.human).toBeUndefined();
         for (const job of jobs.filter((row) => row.parentExecutionId === tool.id)) {
           expect(job.authorization?.policy).toMatchObject({
@@ -952,7 +1010,7 @@ native(
 );
 
 native(
-  'Auto exemption retains dirty, registered workspace, overlap and requested write-scope protections',
+  'Auto approval retains dirty, registered workspace, overlap and requested write-scope protections',
   async () => {
     const f = await fixture();
     let bodyError: unknown;
@@ -1033,7 +1091,13 @@ native(
       });
       expect(existsSync(f.target)).toBe(true);
       expect(f.git('rev-parse', 'HEAD')).toBe(head);
-      expect(f.checks).toHaveLength(0);
+      expect(f.checks.map((c) => c.operation)).toEqual([
+        'create',
+        'create',
+        'create',
+        'create',
+        'create',
+      ]);
       for (const result of [created, dirty, registered]) expect(result.approvals).toHaveLength(0);
     } catch (error) {
       bodyError = error;

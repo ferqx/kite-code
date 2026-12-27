@@ -1,6 +1,10 @@
 # 权限策略与 Shell 授权
 
-> 已确认设计，尚未实现。[扩展按需审核的实施计划](../../../../docs/plans/2026-12-27-tool-risk-review.md)说明各工具如何接入原有权限、执行和存储流程。
+默认 Auto 在已注册的能力上接收[风险事实](action-risk.ts)。独立访问确认、工作区信任和硬限制优先。实际操作的审核先于普通只读、记录类和内置豁免。相同事实才可合并，模型决定不产生可复用许可。文件与 Shell 复用[路径风险识别](file-path-hazards.ts)。路径、权限声明、操作规模与原文匹配只描述可能的影响。审批模型从真实用户输入和选择判断授权范围，宿主核对等级、限制与派发条件。对仅由模型提供标识的高影响远端变更，逐项在已核实的用户输入、已选回答中核对目标。提问文字、未选选项、委派指令及工具描述均不补足缺失的标识。提到某个标识本身不能证明授权。
+
+[执行入口](../execution/shell-review.ts)复用危险 Shell 的任务证据、无工具模型、历史筛选、解析、并发预留、取消、用量和[派发校验](../storage/sqlite/shell-review.ts)。非 Shell 使用[独立指令与必要条件](../execution/action-assessment.ts)。在原四级裁决上执行风险下限，无授权、已越界或缺少必要的目标证据时停止。仅正文细节不确定按等级和授权判断，明确外发、敏感数据和极高风险仍须核对关键数据范围。高风险须有实质授权、明确目标和效果，发送等外发还要明确授权。极高风险继续核对实际用户原话。终端命令的指令、分级和运行时恢复仍走原分支。
+
+[应用子操作](../tools/computer-review.ts)在原脚本登记单次 Job，应用许可与操作核验分开。可核实的导航、观察和滚动沿原行为。未识别的视觉目标不能仅凭坐标放行。见[实施与验收范围](../../../../docs/plans/2026-12-27-tool-risk-review.md)。
 
 ## 当前执行
 
@@ -24,7 +28,7 @@ Git 在已有本地状态查询中采集分支和上游记录，单独解析以�
 
 [长会话处理](../execution/shell-review-context.ts)先合并相邻重复文本。完整请求能容纳时只做最后一次裁决。超过 32,768 个字符时，同一连接上的无工具请求分块选取原文编号，不能生成授权、裁决或替换正文。宿主校验编号，以原顺序提取真实记录并保留最新输入。进程内仅缓存绑定到同一存储、会话、模型、筛选指令和相同输入块的编号，缓存失效后从原始记录重建。遇到敏感、无法核实或单条无法安全提供的历史输入时，不越过该位置恢复更早的授权。材料仍过大或筛选无效时保留未执行原因。普通命令不经过这条路径。
 
-[权限入口](index.ts)根据[本地分类](shell-hazards.ts)区分危险 Shell 与普通调用。风险摘要和审核请求使用宿主解析的实际工作目录。[切换工作树测试](../../../../apps/service/test/isolated/session-execution-root.test.ts)覆盖两个目录中的同名目标。仅默认 Auto 的实际 Shell Job 可在[准入](../execution/shell-review.ts)发起一次独立无工具审核。普通免审、独立人批和硬拒绝不调用审核模型。旧注入策略返回 check 时，[交互入口](../execution/interactions.ts)关闭该操作。[运行时](../runtime/authorization.ts)只准备业务确认。后文所有涉及审批模型执行与复用的历史说明不作为新的授权来源。见[权限回归](../../test/isolated/permissions/policy.test.ts)。
+[权限入口](index.ts)根据[本地分类](shell-hazards.ts)区分危险 Shell 与普通调用。风险摘要和审核请求使用宿主解析的实际工作目录。[切换工作树测试](../../../../apps/service/test/isolated/session-execution-root.test.ts)覆盖两个目录中的同名目标。默认 Auto 的危险命令由实际 Shell Job 在[准入](../execution/shell-review.ts)发起一次独立无工具审核。普通免审、独立人批和硬拒绝不调用审核模型。旧注入策略返回 check 时，[交互入口](../execution/interactions.ts)关闭该操作。[运行时](../runtime/authorization.ts)只准备业务确认。后文所有涉及审批模型执行与复用的历史说明不作为新的授权来源。见[权限回归](../../test/isolated/permissions/policy.test.ts)。
 
 Windows 同一进程只绑定一次当前宿主可执行文件的初始摘要。普通 Shell 派发不重读工作树 Worker 的解释器，工作树 Worker 启动前仍核验，文档启动器在实际使用 Electron 时核对摘要。PowerShell 装配可复用同次探测中已核对的文件身份和摘要，独立状态检查、外部解析与进程启动仍核验实际文件。命令分类复用绑定的 rg 路径。Windows Job 仅对已证明不调用 rg 的只读计划省略 rg 读取。受限 Git Bash 使用已绑定的源摘要匹配预热结果，启动前只核对实际使用的副本和 Runner。见[派发资产测试](../../test/isolated/permissions/shell-dispatch-assets.test.ts)。
 

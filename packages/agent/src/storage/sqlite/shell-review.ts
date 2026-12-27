@@ -1,4 +1,5 @@
 import { canonicalJson } from '../../json';
+import { supportsAction } from '../../permissions/action-risk';
 import { dispatchScopeLeaves } from '../../permissions/dispatch-scope';
 import type { DispatchInput, ShellReviewInput, ShellReviewRecord } from '../port';
 import { AgentError, type Json } from '../types';
@@ -100,9 +101,34 @@ export function shellReview(db: SqliteOperations, input: ShellReviewInput): Shel
       input.recovery ? 'shell_recovery' : 'planned',
     );
     if (
-      target.kind !== 'job' ||
-      target.adapter_id !== 'shell.command' ||
-      target.definition_version !== '1' ||
+      (input.action
+        ? !supportsAction(
+            input.action.domain,
+            String(target.kind),
+            String(target.adapter_id),
+            String(target.definition_version),
+          ) ||
+          (target.kind !== 'tool' &&
+            !(
+              target.kind === 'job' &&
+              target.adapter_id === 'computer.action' &&
+              input.action.domain === 'computer' &&
+              target.definition_version === '1' &&
+              db.row(
+                `SELECT id FROM execution WHERE id=? AND id=json_extract(?,'$.parent') AND kind='tool'
+          AND adapter_id='computer.execute' AND definition_version='1' AND session_id=? AND root_work_command_id=? AND dispatched=1`,
+                target.parent_execution_id!,
+                target.intent_json!,
+                target.session_id!,
+                target.root_work_command_id!,
+              )
+            )) ||
+          input.recovery ||
+          !/^[a-f0-9]{64}$/.test(input.action.fingerprint) ||
+          !/^[a-f0-9]{64}$/.test(input.action.effect)
+        : target.kind !== 'job' ||
+          target.adapter_id !== 'shell.command' ||
+          target.definition_version !== '1') ||
       Number(target.attempt) !== input.attempt ||
       hash(JSON.parse(String(target.intent_json))) !== input.inputDigest ||
       !/^[a-f0-9]{64}$/.test(input.binding)
@@ -114,15 +140,53 @@ export function shellReview(db: SqliteOperations, input: ShellReviewInput): Shel
     const { context, digest, description, earlierTurns } = scope(db, target, !prior);
     if (!prior) {
       if (input.result || input.lookupOnly) throw new AgentError('shell_review_unavailable');
-      db.run(
-        "INSERT INTO shell_review(execution_id,attempt,policy,binding,context_digest,state,started_at) VALUES(?,?,?,?,?,'pending',?)",
-        input.executionId,
-        input.attempt,
-        input.revision,
-        input.binding,
-        digest,
-        Date.now(),
-      );
+      if (input.action) {
+        const { domain, effect, fingerprint } = input.action;
+        // Delegating the same action cannot reset a denial. Only a change
+        // in the root user's own instructions or accepted answers can.
+        const evidence = hash(context.filter((c) => object(c)?.source === 'user'));
+        db.run(
+          "INSERT INTO shell_review(execution_id,attempt,policy,binding,context_digest,state,started_at,action_domain,action_fingerprint,action_effect,user_evidence) VALUES(?,?,?,?,?,'pending',?,?,?,?,?)",
+          input.executionId,
+          input.attempt,
+          input.revision,
+          input.binding,
+          digest,
+          Date.now(),
+          domain,
+          fingerprint,
+          effect,
+          evidence,
+        );
+        db.event(String(target.session_id), input.executionId, 'execution.review');
+        const denied = db.row(
+          `SELECT 1 FROM shell_review r JOIN execution e ON e.id=r.execution_id
+          WHERE r.state='reject' AND r.action_domain IS NOT NULL AND r.action_effect=? AND r.user_evidence=?
+          AND e.origin_store_id=? AND e.root_work_command_id=? AND e.root_session_id=? LIMIT 1`,
+          effect,
+          evidence,
+          target.origin_store_id!,
+          target.root_work_command_id!,
+          target.root_session_id!,
+        );
+        if (denied) {
+          db.run(
+            "UPDATE shell_review SET state='reject',reason='action_review_repeated',ended_at=? WHERE execution_id=?",
+            Date.now(),
+            input.executionId,
+          );
+          return { state: 'reject' as const, reason: 'action_review_repeated' };
+        }
+      } else
+        db.run(
+          "INSERT INTO shell_review(execution_id,attempt,policy,binding,context_digest,state,started_at) VALUES(?,?,?,?,?,'pending',?)",
+          input.executionId,
+          input.attempt,
+          input.revision,
+          input.binding,
+          digest,
+          Date.now(),
+        );
       return {
         state: 'reserved' as const,
         context,
@@ -131,6 +195,9 @@ export function shellReview(db: SqliteOperations, input: ShellReviewInput): Shel
       };
     }
     if (
+      prior.action_domain !== (input.action?.domain ?? null) ||
+      prior.action_fingerprint !== (input.action?.fingerprint ?? null) ||
+      prior.action_effect !== (input.action?.effect ?? null) ||
       prior.policy !== input.revision ||
       prior.binding !== input.binding ||
       Number(prior.attempt) !== input.attempt ||
@@ -148,6 +215,7 @@ export function shellReview(db: SqliteOperations, input: ShellReviewInput): Shel
         Date.now(),
         input.executionId,
       );
+      if (input.action) db.event(String(target.session_id), input.executionId, 'execution.review');
       return {
         state: input.result.decision,
         reason: input.result.reason,
@@ -167,6 +235,12 @@ export function shellReview(db: SqliteOperations, input: ShellReviewInput): Shel
 
 export function verifyShellReview(db: SqliteOperations, job: Row, input: DispatchInput) {
   const auth = input.authorization;
+  if (job.kind === 'tool' || (job.kind === 'job' && job.adapter_id === 'computer.action')) {
+    if (auth.shellReviewBinding) throw new AgentError('shell_review_target_changed');
+    verifyActionReview(db, job, input);
+    return;
+  }
+  if (auth.actionReviewBinding) throw new AgentError('action_review_target_changed');
   if (job.kind !== 'job' || job.adapter_id !== 'shell.command') {
     if (auth.shellReviewBinding) throw new AgentError('shell_review_target_changed');
     return;
@@ -198,6 +272,59 @@ export function verifyShellReview(db: SqliteOperations, job: Row, input: Dispatc
     }
   }
   return 'classified';
+}
+
+export function verifyActionReview(db: SqliteOperations, target: Row, input: DispatchInput) {
+  const auth = input.authorization;
+  const record = auth.actionReviewBinding
+    ? db.row('SELECT * FROM shell_review WHERE execution_id=?', input.executionId)
+    : undefined;
+  if (
+    auth.actionReviewBinding &&
+    (!record ||
+      record.binding !== auth.actionReviewBinding ||
+      record.policy !== auth.revision ||
+      record.attempt !== target.attempt ||
+      record.state !== 'approve_once' ||
+      !record.action_domain ||
+      !record.assessment_json ||
+      auth.interactionId ||
+      auth.grant ||
+      record.context_digest !== scope(db, target).digest)
+  )
+    throw new AgentError('action_review_target_changed');
+  let matched = false;
+  if (
+    auth.snapshot &&
+    (record || JSON.stringify(auth.snapshot).includes('"actionRiskFingerprint"')) &&
+    [
+      'builtin.permissions',
+      'builtin.business.permissions',
+      'agent.permission-intersection',
+    ].includes(auth.snapshot.namespace)
+  ) {
+    for (const leaf of dispatchScopeLeaves(auth.snapshot, 'action_review_unavailable')) {
+      const capability = object(leaf.data.capability);
+      if (!capability?.actionRiskFingerprint) continue;
+      // An independent policy may have required the user's exact decision instead.
+      if (auth.interactionId && !record) continue;
+      if (
+        !record ||
+        leaf.data.mode !== 'auto' ||
+        leaf.data.workspaceTrust !== true ||
+        leaf.namespace !== 'builtin.permissions' ||
+        capability.kind !== target.kind ||
+        capability.definitionId !== target.adapter_id ||
+        capability.definitionVersion !== target.definition_version ||
+        capability.hardAllowed !== true ||
+        capability.actionRiskFingerprint !== record.action_fingerprint ||
+        capability.actionDomain !== record.action_domain
+      )
+        throw new AgentError('action_review_unavailable');
+      matched = true;
+    }
+  }
+  if (record && !matched) throw new AgentError('action_review_unavailable');
 }
 
 // Recording the first failure and authorizing a second process are distinct

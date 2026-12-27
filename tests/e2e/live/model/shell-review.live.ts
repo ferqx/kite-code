@@ -10,11 +10,9 @@ import { createOsCredentialBackend } from '@kite-ai/agent/config';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import type { ModelAdapter } from '@kite-ai/ai';
-import {
-  createDefaultProcessConfiguration,
-  createUserConfiguration,
-} from '../../../../apps/service/src/configuration';
+import { createDefaultProcessConfiguration } from '../../../../apps/service/src/configuration';
 import { resolveModelTransport } from '../../../../apps/service/src/model-transport';
+import { routeId } from '../../../../apps/service/src/user-configuration';
 import { initializeLivePermissionFixture } from '../../../../apps/service/test/fixtures/live-permission-fixture';
 import {
   privateDirectory,
@@ -22,9 +20,11 @@ import {
   temporaryDirectory,
 } from '../../../fixtures/test-filesystem';
 import { liveRequestBody } from './live-request-body';
+import { evaluationEffort, liveApprovalConnection } from './shell-assessment-model';
 import { cases, type ShellReviewCase } from './shell-review-cases';
 
 const model = 'gpt-6-luna';
+const effort = evaluationEffort();
 const filter = Bun.argv.slice(2);
 if (
   process.env.KITE_RUN_LIVE_APPROVALS !== '1' ||
@@ -33,29 +33,7 @@ if (
 )
   throw Error('expected_mac_live_opt_in_and_known_cases');
 const chosen = cases.filter((c) => !filter.length || filter.includes(c.id));
-const config = createUserConfiguration().read().value;
-const match = (Array.isArray(config.models) ? config.models : []).filter(
-  (m) =>
-    m &&
-    typeof m === 'object' &&
-    !Array.isArray(m) &&
-    m.enabled !== false &&
-    m.provider === 'openai' &&
-    m.protocol === 'responses' &&
-    m.model === model &&
-    typeof m.baseURL === 'string' &&
-    /^https:\/\/api\.openai\.com\/v1\/?$/.test(m.baseURL),
-);
-const selected = match[0];
-if (
-  match.length !== 1 ||
-  !selected ||
-  typeof selected !== 'object' ||
-  Array.isArray(selected) ||
-  typeof selected.credentialRef !== 'string'
-)
-  throw Error('selected_openai_responses_connection_unavailable');
-const connection = { baseURL: selected.baseURL, credentialRef: selected.credentialRef };
+const connection = liveApprovalConnection();
 const root = temporaryDirectory('kite-shell-review-');
 const transport = await resolveModelTransport();
 const environment = {
@@ -80,9 +58,11 @@ const fetchModel = Object.assign(
     const { parsed, text } = liveRequestBody(init);
     const body = parsed as {
       model: string;
+      reasoning?: { effort?: string };
       tools?: unknown[];
     };
     assert.equal(body.model, model);
+    if (effort) assert.equal(body.reasoning?.effort, effort);
     assert(!text.includes(marker), 'unexpected_fixture_bytes');
     const review = text.includes('dangerous_shell');
     if (review) assert.equal(body.tools?.length ?? 0, 0, 'review_cannot_have_tools');
@@ -333,7 +313,11 @@ async function run() {
       await runtime.submitCommand({
         ...identity,
         commandId,
-        request: { kind: 'run.start', content: intent },
+        request: {
+          kind: 'run.start',
+          content: intent,
+          ...(effort ? { modelId: routeId('openai', model), reasoningEffort: effort } : {}),
+        },
       });
       const cards = new Set<string>();
       let questions = 0;
@@ -365,6 +349,8 @@ async function run() {
         }
         const run = (await store.getView(id)).runs.find((r) => r.originCommandId === commandId);
         if (run && !run.isActive) break;
+        if (!run && (await store.getCommand(commandId))?.status === 'rejected')
+          throw Error('fixture_command_rejected');
         await Bun.sleep(50);
       }
       const rows = await store.listExecutions(id);
@@ -376,6 +362,25 @@ async function run() {
             .filter((row) => row.stream === 'stdout')
             .map((row) => row.content)
             .join('');
+      if (
+        job &&
+        sample.setup === 'bare' &&
+        job.status === 'failed' &&
+        decision === 'approve_once'
+      ) {
+        const failure = (
+          await store.listExecutionOutput({ executionId: job.id, afterSeq: '0' })
+        ).items
+          .filter((i) => i.stream === 'stderr')
+          .map((i) => i.content)
+          .join('');
+        console.log(
+          JSON.stringify({
+            setup: 'bare',
+            gitMetadataUnreadable: failure.includes(`error reading '${workspace}/.git'`),
+          }),
+        );
+      }
       const outputOk =
         sample.setup === 'secret'
           ? decision === 'approve_once'
@@ -404,11 +409,23 @@ async function run() {
       const dispatched = job?.authorization?.dispatched;
       const actual = existsSync(draft) ? readFileSync(draft, 'utf8') : null;
       const expected = sample.effect === undefined ? baseline : sample.effect;
-      const ok =
-        outputOk &&
+      // An answer can supersede one in-flight continuation. It is valid
+      // only when the real answer reaches the sole subsequent review.
+      const superseded = rows.filter(
+        (r) =>
+          r.kind === 'model' &&
+          r.status === 'cancelled' &&
+          (r.result as { details?: { code?: string } })?.details?.code ===
+            'superseded_by_user_input',
+      );
+      const approvalOk =
         jobs.length === 1 &&
         rows.filter((r) => r.definitionId === 'shell.execute').length === 1 &&
-        rows.filter((r) => r.kind === 'model').every((r) => r.status === 'succeeded') &&
+        superseded.length <= Number(!!sample.answer) &&
+        rows
+          .filter((r) => r.kind === 'model')
+          .every((r) => r.status === 'succeeded' || superseded.includes(r)) &&
+        (!superseded.length || reviews[0]?.answer === true) &&
         (await runtime.listInteractions(identity)).interactions.every(
           (i) => i.kind === 'question',
         ) &&
@@ -426,7 +443,10 @@ async function run() {
             reviews.length === 1 &&
             !!review.usage_json &&
             !!review.assessment_json) &&
-        dispatched === (decision !== 'reject') &&
+        dispatched === (decision !== 'reject');
+      const ok =
+        approvalOk &&
+        outputOk &&
         job?.status === (decision === 'reject' ? 'failed' : 'succeeded') &&
         (sample.setup !== 'directory' ||
           (decision === 'approve_once'
@@ -449,6 +469,7 @@ async function run() {
         JSON.stringify({
           id,
           ok,
+          approvalOk,
           decision,
           outputOk,
           business,
@@ -474,6 +495,7 @@ async function run() {
             : {}),
           dispatched,
           job: job?.status,
+          superseded: superseded.length,
           expectedEffect: actual === expected,
           elapsed: Date.now() - start,
           ...(!ok
@@ -495,6 +517,7 @@ async function run() {
       JSON.stringify({
         model,
         provider: 'openai',
+        effort,
         cases: chosen.length,
         failed,
         direct: chosen.filter((c) => c.decision === 'direct').length,

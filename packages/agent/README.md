@@ -4,7 +4,7 @@
 
 [Execution Runtime](src/execution-runtime/README.md)统一装配执行计划与后端，协调启动、观察、取消、端口和单次恢复。原 Job 继续持有持久身份，内核不引入宿主 I/O。
 
-普通 Shell 和其他工具不发起模型审批。宿主按[权限策略](src/permissions/README.md)决定允许、询问或拒绝，实际进程由[Job](src/jobs/README.md)约束。[Store](src/storage/README.md)在派发事务中拒绝旧审批依据。
+普通 Shell 和已核实的常规操作直接执行。默认 Auto 为已登记的[风险操作](src/permissions/action-risk.ts)复用同一条审核和派发链路，按执行领域选用独立材料。宿主按[权限策略](src/permissions/README.md)决定允许、询问或拒绝，实际进程由[Job](src/jobs/README.md)约束。[Store](src/storage/README.md)在派发事务中拒绝旧审批依据。
 
 ## 从一次请求定位实现
 

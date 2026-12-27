@@ -28,6 +28,7 @@ import {
   type ResolveInput,
   readServiceRecoverySnapshot,
   savedBatchFetch,
+  savedToolReview,
 } from './shared';
 
 export function createConfiguration(
@@ -192,6 +193,9 @@ export function createConfiguration(
             ),
             readOnlyTask: selection.role.toolPolicy === 'read_only',
             readOnlyTaskDescription: selection.role.description,
+            toolReview: input.parentRun
+              ? savedToolReview(savedServiceSnapshot(input.parentRun.configuration)?.toolReview)
+              : undefined,
             defaultAutoReview: input.parentRun
               ? parentAutoReviewContract(input.parentRun.configuration)
               : undefined,

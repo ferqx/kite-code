@@ -108,6 +108,7 @@ function endpoint(
             messages.filter((row) => row.role === 'user').at(-1)?.content ?? '',
           ) as Record<string, unknown>;
           if (
+            parsed?.purpose === 'tool_action' ||
             parsed?.purpose === 'dangerous_shell' ||
             parsed?.purpose === 'authorization_check' ||
             parsed?.purpose === 'shell_risk'
@@ -228,7 +229,9 @@ function endpoint(
                               scopeMatch: review === 'approve_once' ? 'matched' : 'uncertain',
                               reason: 'scope rejected by reviewer',
                             }
-                          : reviewPayload.purpose === 'dangerous_shell' && review !== 'ask_user'
+                          : (reviewPayload.purpose === 'dangerous_shell' ||
+                                reviewPayload.purpose === 'tool_action') &&
+                              review !== 'ask_user'
                             ? {
                                 risk: 'high',
                                 authorization: review === 'approve_once' ? 'medium' : 'none',

@@ -367,6 +367,25 @@ export function createBrowserConfiguration(options: {
     })),
   ];
   return {
+    reviewTarget(
+      sessionId: string,
+      target: { browserId: string; generation: string },
+      seq: string,
+      ref: string,
+    ) {
+      const view = controller?.view(sessionId);
+      if (
+        !view ||
+        view.state !== 'agent' ||
+        view.browserId !== target.browserId ||
+        view.generation !== target.generation ||
+        (seq && view.seq !== seq)
+      )
+        return;
+      const element = ref ? controller?.reviewElement?.(sessionId, target, seq, ref) : undefined;
+      if (ref && !element) return;
+      return { url: view.url, seq: view.seq, role: element?.role ?? '', name: element?.name ?? '' };
+    },
     async clearSiteGrants(storeId: string, sessionId: string) {
       if (desktopPageClient) await desktopPageClient({ op: 'clearSiteGrants', storeId, sessionId });
     },

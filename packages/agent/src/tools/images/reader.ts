@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto';
+import { lstat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { AuthorizationRequest, ToolContext } from '../../extensions';
 import { canonicalJson } from '../../json';
 import type { CapabilityDescription } from '../../permissions';
+import { actionRisk } from '../../permissions/action-risk';
 import { dispatchScopeLeaves } from '../../permissions/dispatch-scope';
 import type { InputFileImport } from '../../storage/input-file-imports';
 import { AgentError, type Json } from '../../storage/types';
@@ -96,9 +98,19 @@ export function createImageFileReads(options: {
       options.protectedRoots(),
       request.signal,
     );
-    return external
-      ? { kind: 'external' as const, ...external }
-      : { kind: 'workspace' as const, path };
+    if (!external) return { kind: 'workspace' as const, path };
+    const stat = external.exists ? await lstat(external.actual, { bigint: true }) : null;
+    if (stat && !stat.isFile()) throw new AgentError('file_not_regular');
+    const stamp = stat
+      ? {
+          device: String(stat.dev),
+          inode: String(stat.ino),
+          size: String(stat.size),
+          mtime: String(stat.mtimeNs),
+          ctime: String(stat.ctimeNs),
+        }
+      : null;
+    return { kind: 'external' as const, ...external, stamp };
   }
   type Target = Awaited<ReturnType<typeof target>>;
   async function targets(request: Request, paths: readonly string[], savedAttachmentOnly = false) {
@@ -114,7 +126,7 @@ export function createImageFileReads(options: {
             if (item.kind === 'input' || item.kind === 'scratch')
               return { kind: item.kind, path: item.path, revision: item.revision };
             if (item.kind === 'external')
-              return { kind: item.kind, path: item.path, actual: item.actual };
+              return { kind: item.kind, path: item.path, actual: item.actual, stamp: item.stamp };
             return { kind: item.kind, path: item.path };
           }),
         ),
@@ -125,7 +137,14 @@ export function createImageFileReads(options: {
     async prepare(paths, context) {
       // Preflight the complete batch once without retaining source bytes; a forbidden sibling denies it all.
       const all = await targets(context, paths);
-      if (all.some((item) => item.kind === 'input' || item.kind === 'scratch')) {
+      if (
+        all.some(
+          (item) =>
+            item.kind === 'input' ||
+            item.kind === 'scratch' ||
+            (item.kind === 'external' && context.dispatchAuthorization?.snapshot),
+        )
+      ) {
         if (!context.dispatchAuthorization?.revision)
           throw new AgentError('file_dispatch_scope_unavailable');
         for (const leaf of dispatchScopeLeaves(
@@ -203,7 +222,12 @@ export function createImageFileReads(options: {
             sharedRead: true,
           });
           const current = await target(request, { path });
-          if (current.kind !== 'external' || current.actual !== selected.actual)
+          if (
+            current.kind !== 'external' ||
+            revision([current]) !== revision([selected]) ||
+            selected.stamp?.device !== value.baseline.device ||
+            selected.stamp.inode !== value.baseline.inode
+          )
             throw new AgentError('file_changed');
           signal.throwIfAborted();
           return { path, bytes: value.bytes, hash: value.baseline.hash };
@@ -218,6 +242,7 @@ export function createImageFileReads(options: {
     async describeRequest(
       request: AuthorizationRequest,
       savedAttachmentOnly = false,
+      reviewExternal = false,
     ): Promise<CapabilityDescription | null> {
       if (
         request.kind !== 'tool' ||
@@ -232,10 +257,22 @@ export function createImageFileReads(options: {
       };
       try {
         const selected = await targets(request, imagePaths(request.input), savedAttachmentOnly);
+        const external = reviewExternal ? selected.filter((item) => item.kind === 'external') : [];
         return {
           ...identity,
           effects: ['read'],
-          safeRead: true,
+          ...(external.length
+            ? {
+                actionRisk: actionRisk(
+                  'images',
+                  'read',
+                  { paths: external.map((item) => item.actual), count: selected.length },
+                  ['scope_change'],
+                  { identity: revision(selected) },
+                ),
+              }
+            : {}),
+          safeRead: !external.length,
           hardAllowed: true,
           revision: revision(selected),
         };

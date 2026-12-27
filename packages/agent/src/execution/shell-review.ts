@@ -1,6 +1,7 @@
 import { type RecoveryProposal, recoveryEvidence } from '../execution-runtime/diagnosis';
 import type { AuthorizationRequest, PermissionDecision, Permissions } from '../extensions';
 import { semanticDigest } from '../json';
+import { type ActionRisk, actionBinding, supportsAction } from '../permissions/action-risk';
 import type {
   ExecutionAdmission,
   ShellReviewInput,
@@ -8,6 +9,12 @@ import type {
   Store,
 } from '../storage/port';
 import { AgentError, type Json, type OwnerRef } from '../storage/types';
+import {
+  actionInstructions,
+  actionSelection,
+  adjudicateAction,
+  privateActionMaterial,
+} from './action-assessment';
 
 import {
   instructions,
@@ -59,8 +66,15 @@ async function complete(
   return { text, usage };
 }
 
-function adjudicate(text: string, context: Json[], incomplete: boolean, recovery: boolean): Result {
+function adjudicate(
+  text: string,
+  context: Json[],
+  incomplete: boolean,
+  recovery: boolean,
+  action?: ActionRisk,
+): Result {
   const { consent, ...assessment } = readAssessment(text, recovery);
+  if (action) return adjudicateAction(action, { ...assessment, consent }, context);
   // Permission expansion always needs affirmative evidence for the whole
   // operation, independent of how the model grades its intrinsic risk.
   const decision =
@@ -88,7 +102,7 @@ function adjudicate(text: string, context: Json[], incomplete: boolean, recovery
 // owner can wait for the stream. An orphaned pending request is never retried.
 const activeReviews = new WeakMap<Store, Map<string, Promise<unknown>>>();
 
-export async function reviewShellJob(
+export async function reviewOperation(
   store: Store,
   reviewer: Reviewer,
   request: AuthorizationRequest,
@@ -98,13 +112,22 @@ export async function reviewShellJob(
   final: boolean,
   signal: AbortSignal,
 ) {
-  const risk = decision.shellRisk!;
+  const action = decision.actionRisk;
+  const risk = action ?? decision.shellRisk;
   if (
-    request.kind !== 'job' ||
-    request.definitionId !== 'shell.command' ||
-    request.definitionVersion !== '1' ||
+    !risk ||
+    (action
+      ? !supportsAction(
+          action.domain,
+          request.kind,
+          request.definitionId,
+          request.definitionVersion,
+        ) || !!decision.shellRisk
+      : request.kind !== 'job' ||
+        request.definitionId !== 'shell.command' ||
+        request.definitionVersion !== '1') ||
     execution.definitionId !== request.definitionId ||
-    execution.kind !== 'job' ||
+    execution.kind !== request.kind ||
     !decision.approval ||
     decision.allowed ||
     decision.grantOffers?.length
@@ -114,8 +137,14 @@ export async function reviewShellJob(
   const binding = await semanticDigest({
     model: reviewer.binding,
     modelId: reviewer.modelId,
-    instructions,
-    selectionInstructions,
+    instructions: action ? actionInstructions : instructions,
+    selectionInstructions: action ? actionSelection : selectionInstructions,
+    ...(action
+      ? {
+          action: actionBinding(action),
+          definition: [request.definitionId, request.definitionVersion],
+        }
+      : {}),
     policy: decision.revision,
     attempt: execution.attempt,
     id: execution.id,
@@ -124,6 +153,7 @@ export async function reviewShellJob(
     session: execution.sessionId,
   });
   const base: ShellReviewInput = {
+    ...(action ? { action: actionBinding(action) } : {}),
     executionId: execution.id,
     expectedStoreId: execution.originStoreId,
     owner,
@@ -158,7 +188,7 @@ async function reserveAndReview(
   reviewer: Reviewer,
   request: AuthorizationRequest,
   base: ShellReviewInput,
-  risk: NonNullable<PermissionDecision['shellRisk']>,
+  risk: NonNullable<PermissionDecision['shellRisk']> | ActionRisk,
   signal: AbortSignal,
 ) {
   const { binding } = base;
@@ -168,7 +198,7 @@ async function reserveAndReview(
   const result = await assessShellProposal(
     reviewer,
     request,
-    base,
+    base.action ? { ...base, definitionId: request.definitionId } : base,
     risk,
     existing,
     signal,
@@ -186,8 +216,8 @@ async function reserveAndReview(
 export async function assessShellProposal(
   reviewer: Reviewer,
   request: Pick<AuthorizationRequest, 'sessionId' | 'input'>,
-  base: Pick<ShellReviewInput, 'executionId' | 'expectedStoreId'>,
-  risk: NonNullable<PermissionDecision['shellRisk']>,
+  base: Pick<ShellReviewInput, 'executionId' | 'expectedStoreId'> & { definitionId?: string },
+  risk: NonNullable<PermissionDecision['shellRisk']> | ActionRisk,
   existing: Pick<ShellReviewRecord, 'context' | 'description' | 'earlierTurns'>,
   signal: AbortSignal,
   revalidate?: () => Promise<void>,
@@ -195,30 +225,48 @@ export async function assessShellProposal(
 ): Promise<Result> {
   const input = request.input as Record<string, Json>;
   const current = Array.isArray(existing.context) ? existing.context : [];
-  const proposal = {
-    purpose: 'dangerous_shell',
-    ...(recovery ? { recovery: recoveryEvidence(recovery) } : {}),
-    context: [],
-    command: input.command,
-    ...(existing.description ? { description: existing.description } : {}),
-    shell: risk.shell,
-    ...(risk.actions ? { actions: risk.actions } : {}),
-    incomplete: risk.incomplete,
-    workdir: risk.cwd,
-    scope:
-      recovery?.grant ??
-      risk.nativeScope ??
-      risk.inferredScope ??
-      input.access ??
-      input.permissions ??
-      'workspace offline',
-    ...(risk.nativeScope ? { windowsNativeUserProcess: true } : {}),
-    reasons: risk.reasons,
-    observations: risk.evidence,
-  };
+  const action = 'domain' in risk ? risk : undefined;
+  const proposal =
+    'domain' in risk
+      ? {
+          purpose: 'tool_action',
+          context: [],
+          domain: risk.domain,
+          operation: risk.operation,
+          target: { definitionId: base.definitionId },
+          reasons: risk.reasons,
+          minimumRisk: risk.floor,
+          requiresExplicitConsent: risk.explicit,
+          incomplete: risk.incomplete,
+          observations: risk.facts,
+        }
+      : {
+          purpose: 'dangerous_shell',
+          ...(recovery ? { recovery: recoveryEvidence(recovery) } : {}),
+          context: [],
+          command: input.command,
+          ...(existing.description ? { description: existing.description } : {}),
+          shell: risk.shell,
+          ...(risk.actions ? { actions: risk.actions } : {}),
+          incomplete: risk.incomplete,
+          workdir: risk.cwd,
+          scope:
+            recovery?.grant ??
+            risk.nativeScope ??
+            risk.inferredScope ??
+            input.access ??
+            input.permissions ??
+            'workspace offline',
+          ...(risk.nativeScope ? { windowsNativeUserProcess: true } : {}),
+          reasons: risk.reasons,
+          observations: risk.evidence,
+        };
   const basePayload = JSON.stringify(proposal);
   if (
     basePayload.length > reviewLimit ||
+    (action &&
+      (privateActionMaterial(basePayload) ||
+        current.some((c) => privateActionMaterial(JSON.stringify(c))))) ||
     privateValue.test(basePayload) ||
     current.some((entry) => privateValue.test(JSON.stringify(entry))) ||
     !current.some((c) => c && typeof c === 'object' && !Array.isArray(c) && c.source === 'user')
@@ -232,6 +280,7 @@ export async function assessShellProposal(
   // Job still has only one decision and is revalidated at settlement.
   async function run(system: string, payload: string, id: string) {
     signal.throwIfAborted();
+    if (action && privateActionMaterial(payload)) throw Error('action_review_private');
     const controller = new AbortController();
     const stop = AbortSignal.any([signal, controller.signal]);
     const timer = setTimeout(() => {
@@ -259,16 +308,23 @@ export async function assessShellProposal(
       controller.abort();
     }
   }
-  const requestId = (recovery ? 'shell-recovery-' : 'shell-review-') + base.executionId;
+  const requestId =
+    (recovery ? 'shell-recovery-' : action ? 'action-review-' : 'shell-review-') + base.executionId;
   try {
     const context = await reviewContext(
       existing.earlierTurns ?? [],
       current,
       reviewLimit - basePayload.length + 1,
-      JSON.stringify([base.expectedStoreId, request.sessionId, reviewer.binding, reviewer.modelId]),
+      JSON.stringify([
+        base.expectedStoreId,
+        request.sessionId,
+        reviewer.binding,
+        reviewer.modelId,
+        ...(action ? [action.domain, actionSelection] : []),
+      ]),
       async (payload) => {
         const answer = await run(
-          selectionInstructions,
+          action ? actionSelection : selectionInstructions,
           payload,
           `${requestId}-context-${++selection}`,
         );
@@ -282,8 +338,12 @@ export async function assessShellProposal(
     const payload = JSON.stringify({ ...proposal, context });
     if (payload.length > reviewLimit || privateValue.test(payload))
       return { decision: 'reject', reason: 'shell_review_private_or_missing_context', usage };
-    const text = await run(recovery ? recoveryInstructions : instructions, payload, requestId);
-    return { ...adjudicate(text, context, risk.incomplete, !!recovery), usage };
+    const text = await run(
+      recovery ? recoveryInstructions : action ? actionInstructions : instructions,
+      payload,
+      requestId,
+    );
+    return { ...adjudicate(text, context, risk.incomplete, !!recovery, action), usage };
   } catch (error) {
     if (error instanceof AgentError && error.code === 'shell_review_target_changed') throw error;
     return {

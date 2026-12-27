@@ -392,7 +392,7 @@ export async function buildDesktopRuntime(
     );
     writeFileSync(
       join(vendor, 'undici.mjs'),
-      `import undici from './undici.cjs';\nexport const { Agent, ProxyAgent } = undici;\n`,
+      `import undici from './undici.cjs';\nexport const { Agent, ProxyAgent, WebSocket } = undici;\n`,
     );
     await bundle(
       join(dirname(privateService.resolve('ws/package.json')), 'wrapper.mjs'),

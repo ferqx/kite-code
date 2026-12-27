@@ -29,7 +29,7 @@ import {
   mcpResourceModelToolIds,
 } from '@kite-ai/agent/mcp';
 import { managedPluginMcpServerId } from '@kite-ai/agent/mcp-entry';
-import { hostReadOnlyTool } from '@kite-ai/agent/permissions';
+import { actionReviewContract, hostReadOnlyTool } from '@kite-ai/agent/permissions';
 import {
   createShellConfiguration,
   linkedGitWrites,
@@ -120,8 +120,9 @@ import {
   readOnlyTaskGuidanceSource,
   type readServiceRecoverySnapshot,
   recoverProjectSkillCapabilityFacts,
+  reviewBindings,
+  reviewCapabilities,
   savedBatchFetch,
-  selectMcpHumanConnectionHandoff,
 } from './shared';
 
 export function createRunBinding(processBindings: ReturnType<typeof createBindings>) {
@@ -181,6 +182,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       optionalProviderTools?: readonly string[];
       readOnlyTask?: boolean;
       readOnlyTaskDescription?: string;
+      toolReview?: boolean;
       defaultAutoReview?: 'shell_risk' | 'deterministic' | 'dangerous_shell' | null;
     },
     recovery?: ReturnType<typeof readServiceRecoverySnapshot>['recovery'] & {
@@ -215,28 +217,19 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       const defaultAutoReviewDigest = recovery?.defaultAutoReviewDigest;
       const businessInputs = readBusinessRunInputs(command.request);
       const activeSnapshot = savedServiceSnapshot(activeRun?.configuration);
-      // Exact old Runs keep their original authorization behavior. New Runs
-      // can bind the same-operation connection proof without changing history.
-      const mcpConnectionReviewHandoff = recovery
-        ? recovery.mcpConnectionReviewHandoff
-        : existingRunIdentity
-          ? activeSnapshot?.mcpConnectionReviewHandoff === true
-          : true;
-      const mcpHumanConnectionReviewHandoff = selectMcpHumanConnectionHandoff(
+      const {
+        toolReview,
+        mcpConnectionReviewHandoff,
+        mcpHumanConnectionReviewHandoff,
+        shellReviewEquivalence,
+        shellReviewWorktree,
+      } = reviewCapabilities(
+        defaultAutoReview === 'dangerous_shell',
         !!existingRunIdentity,
-        activeSnapshot?.mcpHumanConnectionReviewHandoff,
-        recovery?.mcpHumanConnectionReviewHandoff,
+        activeSnapshot,
+        recovery,
+        selection?.toolReview,
       );
-      const shellReviewEquivalence = recovery
-        ? recovery.shellReviewEquivalence
-        : existingRunIdentity
-          ? activeSnapshot?.shellReviewEquivalence === 1
-          : true;
-      const shellReviewWorktree = recovery
-        ? recovery.shellReviewWorktree
-        : existingRunIdentity
-          ? activeSnapshot?.shellReviewWorktree === 1
-          : true;
       const frozenCapabilities = recovery?.actualCapabilities ?? activeSnapshot?.actualCapabilities;
       const hasFrozenTool = (id: string, extensionId: string) =>
         frozenCapabilities &&
@@ -954,6 +947,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           signal?.throwIfAborted();
         }
         return createShellConfiguration({
+          reviewComputer: toolReview,
           automaticShellReview: defaultAutoReview === 'dangerous_shell',
           scriptEngine: sandboxJavaScript(),
           async resolveInput(context, name) {
@@ -1471,13 +1465,14 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         const authorizationCheckPreset = recovery?.authorizationCheckPreset ?? {
           kind: 'disabled',
         };
-        const shellReviewer = {
-          model,
-          modelId: selected.id,
-          binding: modelBindingDigest(selected),
-        };
+        const review = reviewBindings(
+          { model, modelId: selected.id, binding: modelBindingDigest(selected) },
+          toolReview,
+          searchBinding.route,
+          imageExtension ? selected.provider : undefined,
+        );
         const runPermissions = permissionConfiguration.forRun({
-          shellReviewer,
+          ...review,
           command,
           modelId: selected.id,
           models: effective.models,
@@ -1606,7 +1601,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               if (webBinding) nextAssembly.extensions.push(webBinding.extension);
               const extensions = [...builtinExtensions, ...nextAssembly.extensions];
               const permissions = permissionConfiguration.forRun({
-                shellReviewer,
+                ...review,
                 command,
                 modelId: selected.id,
                 models: effective.models,
@@ -1898,6 +1893,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             ...(mcpConnectionReviewHandoff ? { mcpConnectionReviewHandoff: true } : {}),
             ...(mcpHumanConnectionReviewHandoff ? { mcpHumanConnectionReviewHandoff: 1 } : {}),
             ...(shellReviewEquivalence ? { shellReviewEquivalence: 1 } : {}),
+            ...(toolReview ? { toolReview: actionReviewContract } : {}),
             ...(shellReviewWorktree ? { shellReviewWorktree: 1 } : {}),
             ...(!recovery
               ? { contextTokenModelBindingDigest }

@@ -47,6 +47,7 @@ import { decisionSession, withDecisionRoot } from './permission-observation';
 import { readBoundPlanningSuccessor, readPlanningPermissionState } from './planning-configuration';
 import { resolveDecisionRoot, resolveSessionExecutionRoot } from './session-execution-root';
 import type { createTaskConfiguration } from './task-configuration';
+import { classifyToolAction } from './tool-action-risk';
 import type { createWebFetchConfiguration } from './web-fetch-configuration';
 import { webSearchTestActionId, webSearchTestExtensionId } from './web-search-test';
 
@@ -587,6 +588,8 @@ export function createDefaultPermissionConfiguration(options: {
     mcpHumanConnectionReviewHandoff?: boolean;
     shellReviewEquivalence?: boolean;
     shellReviewer?: Permissions['shellReviewer'];
+    toolReview?: boolean;
+    reviewDestinations?: Readonly<Record<string, { adapter: string; binding: string }>>;
     /** Frozen policy marker. Old shell_risk snapshots never reactivate a reviewer. */
     defaultAutoReview?: 'shell_risk' | 'deterministic' | 'dangerous_shell';
     defaultAutoReviewDigest?: string;
@@ -910,6 +913,21 @@ export function createDefaultPermissionConfiguration(options: {
         : toolBehaviorRegistry.get(request);
       // A native read-only handoff only schedules the Job. That Job owns
       // the executable grant, so the Tool has no prefix candidate to resolve.
+      // Reuse the registered worktree adapter's checks for the real parent,
+      // repository and base commit. No reusable grant is offered during review.
+      const worktreeEvidence =
+        input.toolReview &&
+        request.definitionId === 'git.worktree' &&
+        request.input &&
+        typeof request.input === 'object' &&
+        !Array.isArray(request.input) &&
+        request.input.action === 'create' &&
+        typeof request.input.path === 'string';
+      if (worktreeEvidence && policy?.mode === 'auto' && description.hardAllowed) {
+        if (!policy.workspaceTrust) return description;
+        const gate = await planningGate(request);
+        if (!gate.allowed) return { ...description, hardAllowed: false, denialReason: gate.reason };
+      }
       const grantOffers =
         policy !== undefined &&
         behavior?.grantOffers &&
@@ -917,7 +935,7 @@ export function createDefaultPermissionConfiguration(options: {
         !description.requiresApproval &&
         !description.safeRead &&
         !description.readOnlyShellHandoff &&
-        !(behavior.autoReview === 'none' && policy?.mode === 'auto')
+        !(behavior.autoReview === 'none' && policy?.mode === 'auto' && !worktreeEvidence)
           ? await behavior.grantOffers(
               request,
               policy.mode,
@@ -1033,7 +1051,11 @@ export function createDefaultPermissionConfiguration(options: {
                   ? { ...attachment, safeRead: false }
                   : attachment;
               }
-              const scoped = await files.describeRequest(request, policy);
+              const scoped = await files.describeRequest(
+                request,
+                policy,
+                input.toolReview && policy?.mode === 'auto',
+              );
               if (scoped) return scoped;
               if (trusted && defaultAutoReview && policy?.mode === 'auto' && policy.workspaceTrust)
                 return files.workspaceMutationPolicy(request);
@@ -1159,7 +1181,33 @@ export function createDefaultPermissionConfiguration(options: {
             unavailable || webTool ? 'independent-tools' : undefined,
           );
         },
-        describeCapability: (request, policy) => describeRegistered(request, 'ordinary', policy),
+        async describeCapability(request, policy) {
+          const description = await describeRegistered(request, 'ordinary', policy);
+          if (
+            !input.toolReview ||
+            policy?.mode !== 'auto' ||
+            !policy.workspaceTrust ||
+            !description?.hardAllowed ||
+            request.kind !== 'tool' ||
+            description.requiresApproval ||
+            description.browserSiteConsent ||
+            description.guiSession ||
+            !policy.allowed.some(
+              (c) =>
+                c.kind === request.kind &&
+                c.definitionId === request.definitionId &&
+                c.definitionVersion === request.definitionVersion,
+            )
+          )
+            return description;
+          return classifyToolAction(request, description, {
+            browserTarget: browser.reviewTarget,
+            destination: input.reviewDestinations?.[request.definitionId],
+            names: selectedMcp.approvalNames(request, planningRun),
+            command: command.request,
+            readOnly: input.readOnlyTask,
+          });
+        },
       }),
     );
     let planningRun: { runId: string; sessionId: string } | undefined = recoveryRunIdentity;
@@ -1173,45 +1221,46 @@ export function createDefaultPermissionConfiguration(options: {
         revisionOnly: input.revisionOnly,
       });
     const planningOriginStoreId = command.originStoreId;
-    const planningPermissions = createBusinessPermissionPolicy({
-      current: classifiedPermissions,
-      async gate(request) {
-        const runtime = options.readRuntime();
-        const identity = planningRun;
-        if (!runtime || !identity) throw new AgentError('planning_run_scope_unavailable');
-        const state = await readPlanningPermissionState(
-          runtime,
-          planning,
-          request,
-          planningOriginStoreId,
-          identity,
-          input.revisionOnly,
-        );
-        if (requirePlan && state.status === 'disabled')
-          throw new AgentError('planning_run_obligation_unavailable');
-        // These branches of permissionGate depend only on the planning state.
-        // The ordinary policy has already classified the exact command.
-        if (state.status === 'disabled' || state.status === 'approved' || request.kind === 'model')
-          return planning.permissionGate({
-            request,
-            state,
-            identity,
-            planFileEdit: false,
-            capability: null,
-          });
-        const description = await describeRegistered(request, 'planning');
+    async function planningGate(request: AuthorizationRequest) {
+      const runtime = options.readRuntime();
+      const identity = planningRun;
+      if (!runtime || !identity) throw new AgentError('planning_run_scope_unavailable');
+      const state = await readPlanningPermissionState(
+        runtime,
+        planning,
+        request,
+        planningOriginStoreId,
+        identity,
+        input.revisionOnly,
+      );
+      if (requirePlan && state.status === 'disabled')
+        throw new AgentError('planning_run_obligation_unavailable');
+      // These branches of permissionGate depend only on the planning state.
+      // The ordinary policy has already classified the exact command.
+      if (state.status === 'disabled' || state.status === 'approved' || request.kind === 'model')
         return planning.permissionGate({
           request,
           state,
           identity,
-          planFileEdit: await files.isPlanFileEdit(request),
-          interactiveVisual:
-            input.interactivePlan === true &&
-            description?.internalRecordOnly === true &&
-            description.revision === 'builtin.visualize:1:1',
-          capability: description,
+          planFileEdit: false,
+          capability: null,
         });
-      },
+      const description = await describeRegistered(request, 'planning');
+      return planning.permissionGate({
+        request,
+        state,
+        identity,
+        planFileEdit: await files.isPlanFileEdit(request),
+        interactiveVisual:
+          input.interactivePlan === true &&
+          description?.internalRecordOnly === true &&
+          description.revision === 'builtin.visualize:1:1',
+        capability: description,
+      });
+    }
+    const planningPermissions = createBusinessPermissionPolicy({
+      current: classifiedPermissions,
+      gate: planningGate,
     });
     const permissions: RuntimeOptions['permissions'] = {
       ...(!authority.permissions &&

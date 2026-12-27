@@ -49,6 +49,7 @@ export type Program = (
 export async function fixture(options: {
   mode?: 'full' | 'accept_edits' | 'auto';
   editOnly?: boolean;
+  images?: boolean;
   failBatchSnapshot?: boolean;
   afterBatchPublication?: () => Promise<void>;
   afterBatchSettlement?: () => Promise<void>;
@@ -148,15 +149,24 @@ export async function fixture(options: {
         const answer =
           decision === 'invalid'
             ? 'not-json'
-            : JSON.stringify({
-                decision:
-                  decision === 'deny'
-                    ? 'reject'
-                    : decision === 'ask_user'
-                      ? 'ask_user'
-                      : 'approve_once',
-                reason: 'Controlled fixture decision',
-              });
+            : review?.purpose === 'tool_action' && decision !== 'ask_user'
+              ? JSON.stringify({
+                  risk: 'medium',
+                  authorization: 'high',
+                  scopeMatch: decision === 'deny' ? 'limit_violated' : 'matched',
+                  prohibited: decision === 'deny',
+                  reason: 'Controlled fixture decision',
+                  recommendation: 'Inspect the selected target.',
+                })
+              : JSON.stringify({
+                  decision:
+                    decision === 'deny'
+                      ? 'reject'
+                      : decision === 'ask_user'
+                        ? 'ask_user'
+                        : 'approve_once',
+                  reason: 'Controlled fixture decision',
+                });
         return new Response(
           `${frame({ content: answer }, null)}${frame({}, 'stop')}data: [DONE]\n\n`,
           { headers: { 'content-type': 'text/event-stream' } },
@@ -224,7 +234,15 @@ export async function fixture(options: {
       configuration: {
         tools: (options.editOnly
           ? ['files.read', 'files.edit']
-          : ['files.read', 'files.write', 'files.edit', 'task.spawn', 'task.events', 'task.list']
+          : [
+              'files.read',
+              'files.write',
+              'files.edit',
+              'task.spawn',
+              'task.events',
+              'task.list',
+              ...(options.images ? ['files.view_images'] : []),
+            ]
         ).map((id) => ({ id })),
       },
     },

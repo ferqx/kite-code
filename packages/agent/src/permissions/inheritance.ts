@@ -96,10 +96,19 @@ export function intersectPermissionPolicies(
         return { ...injected, ...proof };
       if (injected.allowed) return finish({ ...base, ...proof });
       if (base.allowed) return finish({ ...injected, ...proof });
+      if (
+        base.actionRisk &&
+        injected.actionRisk &&
+        base.actionRisk.fingerprint !== injected.actionRisk.fingerprint
+      )
+        return { allowed: false, reason: 'action_review_target_changed', ...proof };
       const decisions = [base, injected];
       const checks = decisions.filter((decision) => decision.check);
       return finish({
         allowed: false,
+        ...(base.actionRisk && base.actionRisk.fingerprint === injected.actionRisk?.fingerprint
+          ? { actionRisk: base.actionRisk }
+          : {}),
         ...(base.shellRisk && base.shellRisk.fingerprint === injected.shellRisk?.fingerprint
           ? { shellRisk: base.shellRisk }
           : {}),

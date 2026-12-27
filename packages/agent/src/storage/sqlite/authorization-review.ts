@@ -150,6 +150,32 @@ export function executionAuthorizationObservation(
   const observed: ExecutionAuthorizationObservation = { dispatched: Boolean(target.dispatched) };
   const policy = authorizationPolicyObservation(db, target);
   if (policy) observed.policy = policy;
+  if (target.kind === 'tool' || target.adapter_id === 'computer.action') {
+    const action = db.row(
+      'SELECT state,reason FROM shell_review WHERE execution_id=? AND attempt=? AND action_domain IS NOT NULL',
+      target.id!,
+      target.attempt!,
+    );
+    if (action) {
+      const decision =
+        action.state === 'approve_once' || action.state === 'reject' ? action.state : 'unavailable';
+      observed.check = {
+        executionId: String(target.id),
+        status:
+          action.state === 'pending'
+            ? 'running'
+            : action.state === 'failed'
+              ? target.state === 'cancelled'
+                ? 'cancelled'
+                : 'failed'
+              : 'succeeded',
+        decision,
+        requireApproval: false,
+        reason: String(action.reason ?? ''),
+      };
+      return observed;
+    }
+  }
   try {
     const dispatch = target.dispatch_authorization_json
       ? object(JSON.parse(String(target.dispatch_authorization_json)))

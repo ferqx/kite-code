@@ -34,6 +34,7 @@ async function fixture(
   linkedRead = false,
   repeatRejected = false,
   toolName = 'effect',
+  verdict: 'approve' | 'cancel' | 'deny' = 'approve',
 ) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-default-mcp-'))),
     workspace = join(root, 'workspace');
@@ -155,10 +156,28 @@ async function fixture(
         .filter((message) => message.role === 'user' && typeof message.content === 'string')
         .map((message) => message.content as string)
         .map(fixtureReviewRequest)
-        .find((payload) => payload?.purpose === 'authorization_check');
+        .find(
+          (payload) =>
+            payload?.purpose === 'authorization_check' || payload?.purpose === 'tool_action',
+        );
       if (review) {
         reviews.push(review);
-        return new Response('Unexpected authorization request', { status: 400 });
+        if (review.purpose !== 'tool_action')
+          return new Response('Unexpected authorization request', { status: 400 });
+        if (verdict === 'cancel') await Bun.sleep(600);
+        const frame = (delta: unknown, finishReason: string | null) =>
+          `data: ${JSON.stringify({ id: 'review', object: 'chat.completion.chunk', model: 'local', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
+        const content = JSON.stringify({
+          risk: 'medium',
+          authorization: 'high',
+          prohibited: verdict === 'deny',
+          scopeMatch: 'matched',
+          reason: 'Check owned record',
+          recommendation: 'Read the target first.',
+        });
+        return new Response(frame({ content }, null) + frame({}, 'stop') + 'data: [DONE]\n\n', {
+          headers: { 'content-type': 'text/event-stream' },
+        });
       }
       const text = JSON.stringify(body.messages);
       const route = text.includes('remote-b') ? 'remote-b' : text.includes('connect-b') ? 'b' : 'a';
@@ -621,8 +640,19 @@ test('Run selected MCP scope refuses another registered host server without tran
 }, 15000);
 
 for (const outcome of ['approve', 'deny', 'cancel'] as const)
-  test(`Auto requires a real decision for selected remote tools and never submits a review (${outcome})`, async () => {
-    const f = await fixture(false, true, 'local', true);
+  test(`Auto retains connection consent and reviews registered remote calls (${outcome})`, async () => {
+    const f = await fixture(
+      false,
+      true,
+      'local',
+      true,
+      false,
+      0,
+      false,
+      false,
+      'search_records',
+      outcome,
+    );
     try {
       await f.run();
       for (const id of ['mcp.connect', 'mcp.connection.local']) {
@@ -631,12 +661,15 @@ for (const outcome of ['approve', 'deny', 'cancel'] as const)
         expect(f.opens).toBe(0);
         await f.approve(card);
       }
-      const card = await f.pending();
-      expect(f.calls).toBe(0);
-      expect(card.request).toMatchObject({
-        policy: { mcpApprovalNames: { serverName: 'local', toolName: 'effect' } },
+      const deadline = Date.now() + 4000;
+      while (!f.reviews.length && Date.now() < deadline) await Bun.sleep(5);
+      expect(f.reviews).toHaveLength(1);
+      expect(f.reviews[0]).toMatchObject({
+        domain: 'mcp',
+        operation: 'search_records',
+        observations: { service: 'local' },
       });
-      expect(JSON.stringify(card.request)).not.toContain('PRIVATE_SCHEMA_DEFAULT');
+      expect(JSON.stringify(f.reviews)).not.toContain('PRIVATE_SCHEMA_DEFAULT');
       if (outcome === 'cancel')
         await f.runtime.cancelCommand({
           expectedStoreId: f.expectedStoreId,
@@ -645,20 +678,9 @@ for (const outcome of ['approve', 'deny', 'cancel'] as const)
           targetCommandId: 'connect-a',
           commandId: 'cancel',
         });
-      else if (outcome === 'deny')
-        await f.runtime.answerInteraction({
-          expectedStoreId: f.expectedStoreId,
-          subjectId: 'user',
-          commandId: 'deny',
-          presentationSessionId: card.presentationSessionId,
-          interactionId: card.id,
-          expectedRevision: card.revision,
-          answer: { kind: 'approval', decision: 'deny' },
-        });
-      else await f.approve(card);
       await f.runtime.waitForCommand('connect-a', { timeoutMs: 5000 });
       expect(f.calls).toBe(outcome === 'approve' ? 1 : 0);
-      expect(f.reviews).toEqual([]);
+      expect(f.reviews).toHaveLength(1);
       expect(
         (await f.store.listExecutions('a')).filter((e) => e.kind === 'model' && e.runId === null),
       ).toHaveLength(0);
@@ -732,17 +754,11 @@ for (const name of ['search_records', 'update_records', 'delete_records']) {
         expect(card.definitionId).toBe(id);
         await f.approve(card);
       }
-      const first = await f.pending();
-      expect(f.calls).toBe(0);
-      await f.approve(first);
-      const second = await f.pending();
-      expect(second.id).not.toBe(first.id);
-      expect(second.definitionId).toBe(first.definitionId);
-      expect(f.calls).toBe(1);
-      await f.approve(second);
       await f.runtime.waitForCommand('connect-a', { timeoutMs: 5000 });
-      expect(f.calls).toBe(2);
-      expect(f.reviews).toEqual([]);
+      expect(f.reviews).toHaveLength(2);
+      expect(JSON.stringify(f.reviews)).not.toContain('DO_NOT_COPY_THIS_RESULT');
+      // Mutations with no concrete resource cannot inherit the lookup permission.
+      expect(f.calls).toBe(name === 'search_records' ? 2 : 0);
     } finally {
       await f.close();
     }

@@ -13,7 +13,7 @@ const [candidate, home, control, storeId] = process.argv.slice(2) as [
   string,
   string,
 ];
-const cases = ['approved', 'rejected', 'manual', 'unavailable', 'stopped'] as const;
+const cases = ['approved', 'rejected', 'external', 'manual', 'unavailable', 'stopped'] as const;
 const clarified = 'clarified';
 const direct = 'workspace';
 const records: {
@@ -149,7 +149,11 @@ try {
   for (const id of cases) {
     await select(id);
     await selectNativeFixtureModel(page, 'fixed');
-    if (id === 'approved') {
+    const file = id === 'manual' || id === 'external';
+    if (id === 'manual') {
+      await mode(0);
+      await modeRead('accept_edits');
+    } else if (id === 'approved') {
       await mode(1);
       await modeRead('auto');
     } else await modeRead('auto');
@@ -177,36 +181,58 @@ try {
       await until(
         async () => (await fetch(`${control}/held?case=${id}`)).json(),
         Boolean,
-        'original Shell reviewer reached its held provider response',
+        'original reviewer reached its held provider response',
       );
     const pending = await until(
       state,
       (value) =>
         value.selection?.executions.some(
           (execution) =>
-            execution.definitionId === (id === 'manual' ? 'files.write' : 'shell.command') &&
+            execution.definitionId === (file ? 'files.write' : 'shell.command') &&
             !execution.authorization?.dispatched,
         ) === true,
       'exact execution before dispatch',
     );
     const target = pending.selection!.executions.find(
-      (execution) => execution.definitionId === (id === 'manual' ? 'files.write' : 'shell.command'),
+      (execution) => execution.definitionId === (file ? 'files.write' : 'shell.command'),
     )!;
     assert.equal(target.originStoreId, storeId);
     assert.equal(target.sessionId, id);
     assert.equal(target.status, 'planned');
     assert.notEqual(target.authorization?.dispatched, true);
-    const externalPath = join(home, id === 'manual' ? '' : 'workspace', `auto-${id}.txt`);
-    assert.equal(existsSync(externalPath), id !== 'manual');
+    const externalPath = join(home, file ? '' : 'workspace', `auto-${id}.txt`);
+    assert.equal(existsSync(externalPath), !file);
     const runId = parentRun(target, pending.selection!.executions);
     assert.ok(pending.selection!.runs.some((run) => run.id === runId && run.isActive));
     if (id !== 'manual') {
       assert.equal(pending.selection!.interactions.length, 0);
-      await expandRun();
-      await page
-        .locator('.tool-activity')
-        .getByText(`rm auto-${id}.txt`, { exact: true })
-        .waitFor();
+      if (id === 'external') {
+        await until(
+          state,
+          (value) =>
+            value.selection?.executions.some(
+              (e) => e.id === target.id && e.authorization?.check?.status === 'running',
+            ) === true,
+          'external write review in progress',
+        );
+        await page.mouse.move(20, 20);
+        const pendingReview = page
+          .locator('.tool-activity')
+          .getByRole('img', { name: '正在自动审批', exact: true });
+        await pendingReview.waitFor();
+        assert.equal(await pendingReview.count(), 1);
+        assert.equal(
+          await page.getByRole('textbox', { name: '当前会话私有草稿', exact: true }).isVisible(),
+          true,
+        );
+        assert.equal(await page.getByRole('region', { name: '需要人工审批' }).count(), 0);
+      } else {
+        await expandRun();
+        await page
+          .locator('.tool-activity')
+          .getByText(`rm auto-${id}.txt`, { exact: true })
+          .waitFor();
+      }
     }
     console.log(
       JSON.stringify({
@@ -351,15 +377,24 @@ try {
     )!;
     assert.equal(original.runId, target.runId);
     if (id !== 'stopped') await page.getByText(`Original ${id} final`, { exact: true }).waitFor();
-    const effects = id === 'approved' || id === 'manual';
+    const effects = id === 'approved' || file;
     // Session state exposes the final job status. The complete dispatch receipt is checked in the cold Store.
     assert.equal(
       original.status,
       effects ? 'succeeded' : id === 'stopped' ? 'cancelled' : 'failed',
     );
-    assert.equal(existsSync(externalPath), id === 'manual' || !effects);
-    if (id === 'manual')
-      assert.equal(readFileSync(externalPath, 'utf8'), 'Actual manual effect\r\n雪🙂');
+    assert.equal(existsSync(externalPath), file || !effects);
+    if (id === 'external') {
+      assert.equal(await page.getByText('Original external final', { exact: true }).count(), 1);
+      assert.equal(
+        await page
+          .locator('.tool-activity')
+          .getByRole('img', { name: '正在自动审批', exact: true })
+          .count(),
+        0,
+      );
+    }
+    if (file) assert.equal(readFileSync(externalPath, 'utf8'), `Actual ${id} effect\r\n雪🙂`);
     else {
       assert.equal(finished.selection!.interactions.length, 0);
       if (!effects) assert.equal(readFileSync(externalPath, 'utf8'), 'original fixture');
@@ -529,7 +564,7 @@ try {
   );
   assert.equal(answerPosts, 2);
   const beforeCold = await (await fetch(`${control}/count`)).text();
-  assert.equal(beforeCold, '22');
+  assert.equal(beforeCold, '25');
   await app!.evaluate(({ app }) => app.quit());
   await app!.close();
   app = undefined;

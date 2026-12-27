@@ -374,7 +374,7 @@ function* observe(this: SqliteOperations, method: string, args: unknown[]): Read
               lightweight
                 ? `
                 id, session_id, run_id, origin_store_id, root_work_command_id, root_work_seq,
-                parent_execution_id, child_session_id, cancel_with_parent, call_id, kind, adapter_id,
+                parent_execution_id, child_session_id, cancel_with_parent, call_id, attempt, kind, adapter_id,
                 definition_version, state, cancel_requested_at, result_revision, delivery, delivery_reason, dispatched,
                 CASE WHEN kind='tool' AND ${active} AND adapter_id NOT LIKE 'shell.%'
                   AND ${intentBytesSql('intent_json')}<=2048
@@ -417,7 +417,10 @@ function* observe(this: SqliteOperations, method: string, args: unknown[]): Read
                   THEN 1 END AS plan_review_skipped,
                 CASE WHEN kind='job' AND adapter_id='shell.command' AND definition_version='1'
                   AND state='planned' AND NOT dispatched AND parent_execution_id IS NOT NULL
-                  AND json_type(intent_json,'$.gui') IN ('true','text') THEN 1 END AS graphical_shell_review,
+                  AND json_type(intent_json,'$.gui') IN ('true','text') THEN 1
+                WHEN (kind='tool' OR adapter_id='computer.action') AND state='planned' AND NOT dispatched
+                  AND EXISTS(SELECT 1 FROM shell_review ar WHERE ar.execution_id=execution.id AND ar.action_domain IS NOT NULL)
+                  THEN 1 END AS pending_review,
                 ${agentSpawnCalls}, ${mcpLabelSql}
               `
                 : `*, ${mcpLabelSql}`
