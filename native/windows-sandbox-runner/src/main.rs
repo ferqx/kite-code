@@ -167,7 +167,7 @@ fn run() -> i32 {
     // the cancel watcher can consume later cancellation frames.
     let request_frame = {
         let mut stdin = std::io::stdin().lock();
-        decode_frame(&mut stdin)
+        decode_request_frame(&mut stdin)
     };
     let request_payload = match request_frame {
         Ok(payload) => payload,
@@ -345,7 +345,7 @@ fn validate_runtime(request: &InvocationRequest) -> Result<PinnedExecutable, (i3
 
 fn run_cleanup() -> i32 {
     let mut stdin = std::io::stdin().lock();
-    let request_payload = match decode_frame(&mut stdin) {
+    let request_payload = match decode_request_frame(&mut stdin) {
         Ok(payload) => payload,
         Err(error) => {
             eprintln!("kite-windows-runner: cleanup failed to read request frame: {error}");

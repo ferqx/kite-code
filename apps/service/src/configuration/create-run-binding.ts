@@ -93,6 +93,11 @@ import { createWebFetchConfiguration } from '../web-fetch-configuration';
 import { resolveWebTransport } from '../web-fetch-proxy';
 import { type SearchRoute, savedServiceSnapshot } from '../web-search-route';
 import {
+  rememberShellCheckout,
+  workspaceShellEnvironment,
+  workspaceShellRoots,
+} from '../workspace-shell-environment';
+import {
   childUsesSameCheckout,
   createWorktreeHost,
   shellSnapshotForHistory,
@@ -409,6 +414,18 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       else if (selection) current.modelId = titleRole?.target.model ?? selection.modelId;
       else if (request.modelId !== undefined) current.modelId = request.modelId;
       const runShellOptions = await shellForSession(session.rootSessionId);
+      const scopeHostEnvironment = !!(options.ordinaryHostTools || options.shellForSession);
+      const workspaceRoots =
+        scopeHostEnvironment &&
+        runShellOptions &&
+        processBindings.policyRuntime &&
+        !workspaceUnavailable
+          ? await workspaceShellRoots(
+              runShellOptions.platform,
+              processBindings.policyRuntime,
+              signal,
+            )
+          : undefined;
       const runDefaults =
         options.ordinaryHostTools && options.shellForSession
           ? ordinaryHostConfigurationDefaults(
@@ -924,8 +941,19 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         readJob: async (id) => (await processBindings.policyRuntime?.getExecution(id)) ?? null,
       });
       const documentBases = new Map<string, DocumentScope['bases']>();
-      const makeShell = (workspaceRoot: string) =>
-        createShellConfiguration({
+      const makeShell = async (workspaceRoot: string, selection: typeof rootSelection) => {
+        if (workspaceRoots && selection && runShellOptions && processBindings.policyRuntime) {
+          await rememberShellCheckout(
+            workspaceRoots,
+            runShellOptions.platform,
+            processBindings.policyRuntime,
+            selection.binding,
+            workspaceRoot,
+            signal,
+          );
+          signal?.throwIfAborted();
+        }
+        return createShellConfiguration({
           automaticShellReview: defaultAutoReview === 'dangerous_shell',
           scriptEngine: sandboxJavaScript(),
           async resolveInput(context, name) {
@@ -994,6 +1022,18 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             runShellOptions && !workspaceUnavailable
               ? {
                   ...runShellOptions,
+                  ...(scopeHostEnvironment
+                    ? {
+                        env: workspaceShellEnvironment(
+                          runShellOptions.platform,
+                          runShellOptions.env,
+                          workspaceRoot,
+                          workspaceRoots,
+                          workspaceContext?.projectRoot,
+                          options.macosTools,
+                        ),
+                      }
+                    : {}),
                   host: {
                     controlBase: options.profile.coordinationPath,
                     protectedRoots: [],
@@ -1065,12 +1105,27 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           signal,
           worktreeHost,
         });
-      const shell = await makeShell(root);
+      };
+      const shell = await makeShell(root, rootSelection);
       const shellSnapshot = shellSnapshotForHistory(
         shell.snapshot as unknown as Json,
         recovery?.shellSnapshot,
       );
-      const policyShells = new Map<string, Promise<typeof shell>>([[root, Promise.resolve(shell)]]);
+      // Returning to the same directory can have a different set of inherited
+      // tools. Authorization and dispatch must share that exact checkout revision.
+      const shellsByRevision = new Map<string, Promise<typeof shell>>();
+      if (rootSelection) shellsByRevision.set(rootSelection.revision, Promise.resolve(shell));
+      const shellForRoot = (scoped: NonNullable<typeof rootSelection>) => {
+        let candidate = shellsByRevision.get(scoped.revision);
+        if (!candidate) {
+          candidate =
+            scoped.binding.epoch === '0' && childUsesSameCheckout(rootSelection, scoped)
+              ? Promise.resolve(shell)
+              : makeShell(scoped.root, scoped);
+          shellsByRevision.set(scoped.revision, candidate);
+        }
+        return candidate;
+      };
       const shellForRequest = async (
         request: import('@kite-ai/agent/extensions').AuthorizationRequest,
       ) => {
@@ -1081,12 +1136,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           sessionId: request.sessionId,
           executionId: request.executionId,
         });
-        let candidate = policyShells.get(scoped.root);
-        if (!candidate) {
-          candidate = makeShell(scoped.root);
-          policyShells.set(scoped.root, candidate);
-        }
-        return candidate;
+        return shellForRoot(scoped);
       };
       const shellTools = new Map(
         shell.extensions.flatMap((extension) =>
@@ -1542,9 +1592,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               // The child ID is allocated after this Run's initial Shell capture.
               // Epochs are local to a session. Keep the child assembly and policy distinct
               // even when it starts on the same checkout as its parent.
-              const nextShell = childUsesSameCheckout(rootSelection, bound)
-                ? shell
-                : await makeShell(bound.root);
+              const nextShell = await shellForRoot(bound);
               const nextAssembly = await makeAssembly(
                 bound.root,
                 nextShell,

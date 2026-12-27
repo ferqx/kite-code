@@ -92,14 +92,13 @@ import { userConfigurationPath } from './user-configuration-path';
 import {
   accountPaths,
   desktopAccountEnvironment,
-  desktopGitDirectory,
+  desktopGitSearchPath,
   withWindowsProfile,
 } from './windows-desktop-paths';
 import {
   borrowWindowsPairedArtifact,
   retainWindowsPairedArtifact,
 } from './windows-paired-artifact';
-import { boundWindowsEnvironment } from './windows-shell-environment';
 
 type ProcessResources = {
   runtime?: ReturnType<typeof createRuntime>;
@@ -303,6 +302,10 @@ export async function assembleProcessService(
       );
     const deadline = windowsDesktop ? AbortSignal.timeout(2500) : undefined;
     const account = windowsDesktop ? accountPaths() : undefined;
+    const macosTools =
+      process.platform === 'darwin' && process.versions.electron && isDesktopPairedStartup(startup)
+        ? { aliases: new Map<string, string>(), conflicts: [] }
+        : undefined;
     shell = configure
       ? undefined
       : await measureServiceStartup('shell_runtime', () =>
@@ -313,9 +316,7 @@ export async function assembleProcessService(
               startup.desktopBrowser !== undefined
               ? 'auto'
               : 'git-bash',
-            process.platform === 'darwin' &&
-              !!process.versions.electron &&
-              isDesktopPairedStartup(startup),
+            macosTools,
             account,
             deadline,
           ),
@@ -325,11 +326,12 @@ export async function assembleProcessService(
       shell = await withWindowsProfile(baseline, undefined, deadline, account);
       desktopShell = createDesktopShellEnvironments(async (backend) => {
         const signal = AbortSignal.timeout(2500);
+        const currentAccount = accountPaths();
         return withWindowsProfile(
-          await packagedShellAssets(selected, backend, false, account, signal, baseline),
+          await packagedShellAssets(selected, backend, undefined, currentAccount, signal, baseline),
           undefined,
           signal,
-          account,
+          currentAccount,
         );
       });
     }
@@ -338,6 +340,7 @@ export async function assembleProcessService(
         ? await configure(startup, hostContext)
         : createDefaultProcessConfiguration({
             ordinaryHostTools: true,
+            macosTools,
             systemSkills: await initializeSystemSkills(
               dirname(userConfigurationPath(homedir())),
               startup.buildId,
@@ -875,12 +878,13 @@ function macosSearchPath(inherited: string | undefined) {
 async function packagedShellAssets(
   profile: ProfileSelection,
   preference: DesktopShellPreference,
-  macosGui = false,
+  macosTools?: import('./macos-tool-directories').MacToolDiscovery,
   account?: Record<string, string>,
   deadline?: AbortSignal,
   initial?: ShellConfigurationOptions,
 ): Promise<ShellConfigurationOptions | undefined> {
   if (!['darwin', 'win32'].includes(process.platform)) return;
+  const macosGui = !!macosTools;
   const ownedKeys = new Set([
     'KITE_WORKSPACE_DIR',
     'KITE_SCRATCH_DIR',
@@ -902,7 +906,12 @@ async function packagedShellAssets(
   );
   const windowsDesktop = !!account;
   const inherited = windowsDesktop
-    ? (initial?.env ?? desktopAccountEnvironment(parentEnv, account))
+    ? desktopAccountEnvironment(
+        parentEnv,
+        Object.fromEntries(
+          Object.entries(account).filter(([key]) => !ownedKeys.has(key.toUpperCase())),
+        ),
+      )
     : parentEnv;
   let supervisorPath: string;
   let windows: Awaited<ReturnType<typeof windowsShellAssets>> | undefined;
@@ -911,7 +920,7 @@ async function packagedShellAssets(
       windows = await windowsShellAssets(
         join(profile.profilePath, 'windows-sandbox'),
         preference,
-        deadline ? await desktopGitDirectory(inherited.PATH ?? '', deadline) : undefined,
+        deadline ? await desktopGitSearchPath(inherited.PATH ?? '', deadline) : undefined,
       );
     supervisorPath = windows?.runner ?? shellSupervisorAsset();
   } catch (error) {
@@ -928,11 +937,15 @@ async function packagedShellAssets(
       throw error;
     return;
   }
-  // The Service generation already resolved its own helper locations and PATH.
-  // Rediscover the selected interpreter, not unrelated Office and CLI binaries.
+  // Retain verified helpers, but rebuild PATH from the process and this
+  // discovery's account snapshot. A removed registration must not linger.
   if (windows && initial) {
+    const helpers = Object.fromEntries(
+      Object.entries(initial.env).filter(([key]) => ownedKeys.has(key.toUpperCase())),
+    );
     return {
       ...initial,
+      env: { ...withBundledRipgrep(inherited).env, ...helpers },
       configurationId:
         windows.windows.kind === 'powershell'
           ? 'default.windows-powershell'
@@ -964,6 +977,7 @@ async function packagedShellAssets(
         userInfo().shell ?? '',
         inherited.PATH ?? '',
         inherited,
+        macosTools,
       );
       for (const [key, value] of Object.entries(discovered))
         if (key === 'PATH' || !Object.hasOwn(inherited, key)) inherited[key] = value;
@@ -1004,8 +1018,7 @@ async function packagedShellAssets(
         ? 'default.windows-powershell'
         : 'default.windows-host-shell-v1'
       : 'default.macos-host-shell-v1',
-    // Desktop profile expansion still needs SDK roots absent from the initial PATH.
-    env: windows && !windowsDesktop ? boundWindowsEnvironment(env) : env,
+    env,
     supervisorPath,
     bunExecutable: process.execPath,
     shellExecutable: windows?.shell ?? '/bin/sh',

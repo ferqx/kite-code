@@ -130,6 +130,7 @@ interface Binding {
         systemImage: boolean;
         proxy?: string;
         runnerDigest?: string;
+        runnerPath?: string;
         modules: { path: string; digest: string }[];
         control: string;
         root: string;

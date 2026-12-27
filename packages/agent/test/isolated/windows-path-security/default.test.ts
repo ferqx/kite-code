@@ -404,9 +404,21 @@ test.skipIf(process.platform !== 'win32')(
       const sources = readMcpSources(options);
       expect(sources.user.error).toBeNull();
       expect(sources.workspace?.error).toBeNull();
-      expect(sources.registry.servers).toHaveLength(1);
-      expect(sources.registry.servers[0]?.admitted).toBe(false);
-      expect(sources.registry.servers[0]?.reason).toBe('mcp_project_approval_pending');
+      // Both declarations retain their source identity. The pending project
+      // declaration still shadows the user declaration for a bare name.
+      expect(sources.registry.servers).toHaveLength(2);
+      expect(sources.registry.servers[0]).toMatchObject({
+        name: 'same',
+        source: { kind: 'workspace' },
+        admitted: false,
+        reason: 'mcp_project_approval_pending',
+      });
+      expect(sources.registry.servers[1]).toMatchObject({
+        name: 'same',
+        source: { kind: 'user' },
+        admitted: true,
+      });
+      expect(sources.registry.servers[0]?.id).not.toBe(sources.registry.servers[1]?.id);
       // The exact same broad source ACL cannot become private approval metadata authority.
       writeFileSync(join(profilePath, 'mcp-approvals.json'), '{}');
       const widened = spawnSync(

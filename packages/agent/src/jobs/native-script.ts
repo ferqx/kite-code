@@ -308,8 +308,13 @@ export async function runMac(
   }
 }
 
-export function nativeScriptEngine(supervisor: { path: string; digest: string }): ScriptEngine {
-  const path = findExecutable(process.platform === 'win32' ? 'node.exe' : 'node');
+export type ScriptSupervisor = { path: string; digest: string; windowsSearchPath?: string };
+
+export function nativeScriptEngine(supervisor: ScriptSupervisor): ScriptEngine {
+  const path =
+    process.platform === 'win32'
+      ? findExecutable('node.exe', supervisor.windowsSearchPath)
+      : findExecutable('node');
   if (!path || !['win32', 'darwin'].includes(process.platform))
     throw Error('script_engine_unavailable');
   const node = launchIdentity(path, true);

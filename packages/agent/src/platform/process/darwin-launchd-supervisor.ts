@@ -383,23 +383,31 @@ export async function startLaunchdSupervisor(input: {
     if (bootstrapped.code !== 0) throw Error('launchd_bootstrap_failed');
     await ready;
     if (startSignal?.aborted || input.cancelled?.()) throw cancellation;
-    const send = async (frame: Record<string, unknown>): Promise<void> => {
+    const writeFrame = async (frame: Record<string, unknown>, startup = false): Promise<void> => {
       if (!frame || Array.isArray(frame) || frame.nonce !== input.frame.nonce)
         throw Error('launchd_frame_identity_invalid');
       const content = JSON.stringify(frame);
-      if (Buffer.byteLength(content) > frameLimit) throw Error('launchd_frame_overflow');
+      // Only the initial Shell environment travels at its actual serialized size.
+      if (
+        Buffer.byteLength(content) > frameLimit &&
+        (!startup ||
+          kind !== 'shell' ||
+          frame.type !== 'start' ||
+          Buffer.byteLength(JSON.stringify({ ...frame, env: {} })) > frameLimit)
+      )
+        throw Error('launchd_frame_overflow');
       if (finished || terminal || !channel?.writable) throw Error('launchd_guardian_disconnected');
       await new Promise<void>((resolve, reject) =>
         channel!.write(`${content}\n`, (error) => (error ? reject(error) : resolve())),
       );
     };
     businessSent = true;
-    await send(input.frame);
+    await writeFrame(input.frame, true);
     const stop = () =>
       channel?.write(`${JSON.stringify({ type: 'cancel', nonce: input.frame.nonce })}\n`);
     return {
       stop,
-      send,
+      send: (frame) => writeFrame(frame),
       finished: completion.then(
         async () => {
           channel?.end();

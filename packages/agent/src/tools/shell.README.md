@@ -14,6 +14,8 @@ Auto 优先匹配可核实的工作区查询，macOS 的受支持离线脚本和
 
 [模型呈现](../shell-result-presentation.ts)只在核实原数字回执、任务结束且无截断或后续分页时折叠长段连续相同的完整行。`repeated_output_lines` 记录折叠后从 1 开始的行号和包含保留行在内的总次数。换行格式、最后的未完成行、原始存储和续读游标不变。
 
+Windows 命令查找未命中时，`exec_command` 和 `poll_command` 在核实原 Job 的成功或失败终态和最后一页输出后，将[候选路径及来源](../jobs/windows-command-lookup.ts)放入模型回执的 `guidance`。脚本自行处理未命中时也保留原退出码。未派发、记录不匹配、尚在运行或仍需翻页时不附加候选。见[启动和轮询回归](../../test/isolated/tools/shell/model-presentation.test.ts)。
+
 新模型不填写 `key` 或 `cancellation`。内部 key 从已持久化的 Tool execution ID 无损派生为 `sh_` 短句柄，当前 UUID 对应26字符，不建别名表或旧摘要读取分支；同一逻辑 Tool 重入仍走原 `operations.ensure`，新 Tool 即使命令相同也有独立 Job。旧接口返回的 `shell_id` 用于原操作的读取、等待和停止；`execution_id` 是原启动 Tool 的执行记录 ID，用于查询执行证据或引用计划进度，后台受理不因此证明执行成功。当前模型续读已受理命令时使用同一 `session_id` 调用 `poll_command`；即使首次选择后台不符合任务要求，也不能为了改成前台再执行原命令。整数会话通过 `session_id` 关联续读和原 Job。旧句柄的 read/wait/stop 回执仍显示原启动 Tool 的 `execution_id`。模型呈现先核原 owner、引用和身份，不改写 stdout／stderr。结果未知时先核原执行，不能通过新调用找回结果。普通模型前后台均使用 attached 取消关系，原父 Command 取消传播保持。旧 `shell.launch` 内部注册、显式 key、nested permissions、timeoutMs 和 detached 契约保留，新模型目录隐藏这些旧参数；历史模型参数的投影使用原封存 descriptor，不按今日目录重写。恢复仍核原配置与执行来源，不为兼容重新派发未知效果。
 
 `workdir` 只改变本次命令的真实工作目录，省略使用固定 Session cwd。相对值以该 cwd 解析；目录必须真实存在。派发前无法确认工作目录可用时，模型收到检查路径、目录类型和可访问性的说明，只有目标确实是会话默认目录时才可省略 `workdir`。本次命令未启动，宿主不会替换目录重试。[服务回归](../../../../apps/service/test/isolated/shell-configuration.permissions.cases.ts)核对原拒因、零派发和下一模型反馈。风险材料、目录身份、命令语义指纹、父 Tool→Job 证明及最终原生执行均绑定该目录；后续调用和 Files 路径不会因此改变。每个动态目录 Job 的 handle 仍交回创建它的原执行器观察、停止和释放。 会话命令 grant 绑定解析后的目录路径与设备/inode 身份；Tool→Job 父授权继承还比较包含目录身份的语义 review key；Job 启动前将当前身份对应的命令摘要与最终 Store 授权快照逐叶核对，已变化则拒绝启动。此核对不持有 OS 目录句柄，不保证最后一次核对到原生进程打开 cwd 之间的原子性。

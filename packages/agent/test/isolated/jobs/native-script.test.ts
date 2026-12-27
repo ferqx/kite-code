@@ -1,26 +1,69 @@
 import { expect, test } from 'bun:test';
+import { copyFileSync, realpathSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import {
   createPrivateText,
+  privateDirectory,
   removeTemporaryDirectory,
   temporaryDirectory,
 } from '../../../../../tests/fixtures/test-filesystem';
 import { launchIdentity } from '../../../src/jobs/launch-identity';
 import { nativeScriptEngine } from '../../../src/jobs/native-script';
 import { pythonScriptEngine } from '../../../src/jobs/python-script';
+import { previewPlanner } from '../../../src/jobs/static-preview';
+import { findExecutable } from '../../../src/platform/runtime';
 
-function engine(build = nativeScriptEngine) {
+function supervisor() {
   const path = resolve(
     import.meta.dir,
     '../../../dist/platform/process/windows-shell/kite-windows-runner.exe',
   );
-  return build({
+  return {
     path,
     digest: process.platform === 'win32' ? launchIdentity(path, true).digest! : '',
-  });
+  };
+}
+function engine(build = nativeScriptEngine) {
+  return build(supervisor());
 }
 const nativeTest = ['darwin', 'win32'].includes(process.platform) ? test : test.skip;
+test.skipIf(process.platform !== 'win32')(
+  'managed scripts use the bound Windows search path and never fall back to the Service PATH',
+  async () => {
+    const root = realpathSync.native(temporaryDirectory('kite-runtime-path-'));
+    const tools = join(root, '工具 目录');
+    const runner = supervisor();
+    try {
+      privateDirectory(tools);
+      createPrivateText(join(root, 'main.cjs'), 'console.log(process.version)');
+      createPrivateText(join(root, 'main.py'), 'print(1)');
+      const unavailable = previewPlanner(root, { ...runner, windowsSearchPath: '' }, []);
+      for (const name of ['main.cjs', 'main.py'])
+        expect(() => unavailable.previewFor(`kite run ${name}`)).toThrow(
+          'script_engine_unavailable',
+        );
+      const node = join(tools, 'node.exe');
+      copyFileSync(findExecutable('node.exe')!, node);
+      const selected = previewPlanner(root, { ...runner, windowsSearchPath: `.;"${tools}"` }, []);
+      const { engine, preview } = selected.previewFor('kite run main.cjs');
+      expect(JSON.parse(engine!.digest)[0].canonical).toBe(node);
+      expect(preview.engineDigest).toBe(engine!.digest);
+      expect(
+        await engine!.evaluate(
+          'console.log(process.release.name)',
+          null,
+          AbortSignal.timeout(10000),
+        ),
+      ).toBe('node\n');
+      createPrivateText(join(tools, 'python.exe'), 'not a Python installation');
+      expect(() => selected.previewFor('kite run main.py')).toThrow('script_engine_unavailable');
+    } finally {
+      removeTemporaryDirectory(root);
+    }
+  },
+  30000,
+);
 nativeTest(
   'Native Node runs offline with explicit data, no host paths, no network and no inherited secrets',
   async () => {

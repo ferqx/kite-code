@@ -21,7 +21,6 @@ import {
 } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { routeId } from '../../src/user-configuration';
-import { minimalWindowsEnvironment } from '../../src/windows-shell-environment';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 const finish: Extract<ModelEvent, { type: 'finish' }> = {
@@ -130,13 +129,11 @@ server.stop(true);
       if (process.env.KITE_TEST_STANDARD_USER === '1') throw error;
       elevated = true;
     }
-    const environment = minimalWindowsEnvironment(
-      Object.fromEntries(
-        Object.entries(process.env).filter(
-          (entry): entry is [string, string] =>
-            typeof entry[1] === 'string' &&
-            !['HOME', 'USERPROFILE', 'TEMP', 'TMP'].includes(entry[0].toUpperCase()),
-        ),
+    const environment = Object.fromEntries(
+      Object.entries(process.env).filter(
+        (entry): entry is [string, string] =>
+          typeof entry[1] === 'string' &&
+          !['HOME', 'USERPROFILE', 'TEMP', 'TMP'].includes(entry[0].toUpperCase()),
       ),
     );
     const host = createDefaultProcessConfiguration({

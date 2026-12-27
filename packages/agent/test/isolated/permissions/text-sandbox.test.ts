@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
-import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, lstatSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import {
   removeTemporaryDirectory,
   temporaryDirectory,
@@ -154,6 +154,93 @@ test('literal console dispatch neither expands shell syntax nor grants implicit 
     expect(operands(command)).toBeUndefined();
 });
 
+test.skipIf(process.platform !== 'win32')(
+  'a mismatched file-expression Runner is rejected before spawn with no output or retained Job',
+  async () => {
+    const root = temporaryDirectory('kite-worker-mismatch-');
+    try {
+      const identity = lstatSync(root, { bigint: true });
+      const runner = {
+        path: resolve(
+          import.meta.dir,
+          '../../../dist/platform/process/windows-shell/kite-windows-runner.exe',
+        ),
+        digest: '0'.repeat(64),
+      };
+      const planner = directPlanner(runner, root + '-control', root, false, [], true);
+      writeFileSync(join(root, 'a.txt'), 'original');
+      const argv = ['cp', 'a.txt', 'b.txt'];
+      const input = parseShellCommandInput({ command: argv.join(' ') }, 'job', true)!;
+      const plan = planner(
+        input,
+        { path: root, dev: String(identity.dev), ino: String(identity.ino) },
+        true,
+        [argv],
+        {
+          path: 'bash.exe',
+          digest: '1'.repeat(64),
+          powerShell: false,
+          expression: { argv },
+        },
+      );
+      if (!plan || !('interpreter' in plan) || !plan.interpreter)
+        throw Error('missing_expression_plan');
+      expect(plan).toMatchObject({ name: runner.path, digest: runner.digest, interpreter: true });
+      const owners = new WeakMap<JobHandle, JobDefinition>();
+      const handle = await startDirectJob(
+        {} as JobDefinition,
+        {
+          signal: new AbortController().signal,
+          executionId: 'e',
+          sessionId: 's',
+          dispatchAuthorization: {
+            revision: '1',
+            snapshot: {
+              version: '1',
+              namespace: 'builtin.permissions',
+              data: {
+                mode: 'auto',
+                workspaceTrust: true,
+                capability: {
+                  kind: 'job',
+                  definitionId: 'shell.command',
+                  definitionVersion: '1',
+                  hardAllowed: true,
+                  executionScope: input.executionScope,
+                },
+              },
+            },
+          },
+        },
+        root,
+        plan,
+        owners,
+      );
+      const owner = owners.get(handle)!;
+      const events = [];
+      try {
+        for await (const event of owner.observe(handle)) events.push(event);
+      } finally {
+        await owner.dispose(handle);
+      }
+      expect(events).toMatchObject([
+        {
+          type: 'terminal',
+          supervision: 'ended',
+          result: {
+            outcome: 'failed',
+            details: { cleanupConfirmed: true, reason: 'worker_image_changed' },
+          },
+        },
+      ]);
+      expect(readFileSync(join(root, 'a.txt'), 'utf8')).toBe('original');
+      expect(existsSync(join(root, 'b.txt'))).toBeFalse();
+    } finally {
+      removeTemporaryDirectory(root);
+    }
+  },
+);
+
 test('explicit public egress grants no data from argv and cannot escape the accepted Job scope', async () => {
   const root = realpathSync.native(temporaryDirectory('kite-network-binding-'));
   try {
@@ -161,7 +248,8 @@ test('explicit public egress grants no data from argv and cannot escape the acce
     const program = 'app' + crypto.randomUUID() + '.exe';
     writeFileSync(join(root, program), 'image');
     writeFileSync(join(root, 'argument'), 'private data');
-    const planner = directPlanner('a'.repeat(64), root + '-control', root, false, [], true);
+    const runner = { path: join(root, 'kite-windows-runner.exe'), digest: 'a'.repeat(64) };
+    const planner = directPlanner(runner, root + '-control', root, false, [], true);
     const command = './' + program + ' argument unknown';
     for (const kind of ['execute', 'job'] as const) {
       const input = parseShellCommandInput(
@@ -175,7 +263,7 @@ test('explicit public egress grants no data from argv and cannot escape the acce
       expect(publicConsole(plan)).toBeTrue();
       expect(plan).toMatchObject({
         args: ['argument', 'unknown'],
-        original: { files: [program], modules: [], systemImage: false },
+        original: { files: [program], modules: [], systemImage: false, runner },
       });
       expect(publicConsole(planner(input, dir, false))).toBeFalse();
       expect(

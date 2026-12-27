@@ -1,7 +1,6 @@
 import { win32 } from 'node:path';
 import { windowsSystemDirectory } from '@kite-ai/agent/jobs/shell';
 import { dlopen, type Pointer, ptr, toArrayBuffer } from '@kite-ai/agent/native-ffi';
-import { isToolLocationKey } from '@kite-ai/agent/platform-runtime';
 
 // Ask Windows for the logged-in token's current environment independently of
 // Explorer's older process block. Never install it as the Service environment.
@@ -34,7 +33,7 @@ export function windowsAccountPaths(): Record<string, string> {
         if (!user.symbols.CreateEnvironmentBlock(ptr(data), token[0]!, false) || !data[0])
           return {};
         try {
-          const env: Record<string, string> = {};
+          const env: Record<string, string> = Object.create(null);
           let cursor = data[0];
           for (;;) {
             const size = kernel.symbols.lstrlenW(cursor);
@@ -45,14 +44,9 @@ export function windowsAccountPaths(): Record<string, string> {
             cursor += BigInt(2 * (size + 1));
             const split = line.indexOf('=');
             if (split <= 0) continue;
-            const key = line.slice(0, split).toUpperCase();
-            const value = line.slice(split + 1);
-            if (
-              key === 'PATH' ||
-              key === 'PATHEXT' ||
-              (isToolLocationKey(key) && /^[a-z]:[\\/]/i.test(value) && !value.includes(';'))
-            )
-              env[key] = value;
+            const key = line.slice(0, split);
+            const upper = key.toUpperCase();
+            env[upper === 'PATH' || upper === 'PATHEXT' ? upper : key] = line.slice(split + 1);
           }
           return env;
         } finally {

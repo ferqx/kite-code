@@ -32,6 +32,10 @@ test.each([
   8000,
 );
 
+test('Darwin Shell forwards a large startup environment but still bounds controls', () => {
+  expect(runFixture('shell', 'large-environment')).toContain('"terminalDelivered":true');
+});
+
 test('Darwin Shell startup tolerates authentication beyond four seconds', () => {
   const output = runFixture('shell', 'auth-slow', 7000);
   expect(output).toContain('"terminalDelivered":true');

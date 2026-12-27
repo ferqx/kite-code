@@ -23,7 +23,7 @@ import {
   type WindowsOwnedChild,
   WindowsOwnedChildStartError,
 } from '../platform/process/windows-owned-child';
-import { findExecutable } from '../platform/runtime';
+import { defaultWindowsPathExt, windowsEnvironmentPath } from '../platform/runtime';
 import { defaultWindowsPathSecurity, privateDirectory } from '../platform/windows-path-security';
 import type { DesktopShellPreference } from '../storage/types';
 import {
@@ -44,6 +44,7 @@ import {
   captureInstalledWindowsGitBashRuntime,
   captureWindowsGitBashRuntime,
   discoverInstalledWindowsGitBash,
+  discoverWindowsPowerShellGit,
   type InstalledWindowsGitBashRuntime,
   isInstalledWindowsGitBashRuntimeForShell,
   matchesStagedGitBash,
@@ -157,7 +158,8 @@ const canonical = (value: unknown): string =>
     ? `[${value.map(canonical).join(',')}]`
     : value && typeof value === 'object'
       ? `{${Object.entries(value)
-          .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+          // Rust string ordering compares UTF-8 bytes, including supplementary characters.
+          .sort(([a], [b]) => Buffer.compare(Buffer.from(a), Buffer.from(b)))
           .map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`)
           .join(',')}}`
       : JSON.stringify(value);
@@ -175,6 +177,24 @@ export type WindowsShellBackend =
       gitExecutable?: string;
       fullShellExecutable?: never;
     };
+
+// Program evidence and ordinary execution must see the same search order.
+export function windowsShellSearchPath(
+  inherited: string | undefined,
+  ripgrep: string | undefined,
+  runtime: { powerShell: WindowsPowerShell } | { bash: string; git: string },
+) {
+  return [
+    ...(ripgrep ? [dirname(ripgrep)] : []),
+    ...('powerShell' in runtime
+      ? [
+          ...(runtime.powerShell.installation ? [runtime.powerShell.installation.root] : []),
+          runtime.powerShell.systemDirectory,
+        ]
+      : [dirname(runtime.bash), dirname(runtime.git)]),
+    ...(inherited ? [inherited] : []),
+  ].join(';');
+}
 
 // The supervisor owns a separate environment from the command in its request.
 // Keep the Win32 profile and proxy inputs used by build_network_authorized_env_block.
@@ -240,10 +260,7 @@ export async function windowsShellAssets(
     };
   };
   if (preference === 'powershell' || preference === 'powershell-7') {
-    const git = findExecutable('git', searchPath);
-    return powerShellAssets(
-      git && isAbsolute(git) && /^git\.exe$/i.test(basename(git)) ? git : undefined,
-    );
+    return powerShellAssets(discoverWindowsPowerShellGit(searchPath));
   }
   try {
     const bash = discoverInstalledWindowsGitBash(searchPath);
@@ -727,9 +744,7 @@ async function createWindowsShellJobBackend(
           : undefined;
       const cleanup = collection ? async () => {} : () => removeRuntimeTempAsync(tempIdentity);
       const env = { ...(trusted?.env ?? options.env), ...collection?.env };
-      const inheritedPath = Object.hasOwn(env, 'PATH')
-        ? env.PATH
-        : Object.entries(env).find(([name]) => name.toUpperCase() === 'PATH')?.[1];
+      const inheritedPath = windowsEnvironmentPath(env);
       const extensions =
         !trusted && !readOnly
           ? Object.entries(env).find(([key]) => key.toUpperCase() === 'PATHEXT')?.[1]
@@ -761,26 +776,23 @@ async function createWindowsShellJobBackend(
         TEMP: temp,
         TMP: temp,
         HOME: env.HOME ?? env.USERPROFILE ?? temp,
-        PATH: [
-          ...(readOnly?.usesRipgrep === false ? [] : [dirname(search)]),
-          ...(bashRuntime
-            ? [
-                dirname(shell.canonical),
-                dirname(scope.filesystem === 'full_access' ? bashRuntime.fullGit : bashRuntime.git),
-              ]
-            : [
-                ...(powerShell!.installation ? [powerShell!.installation.root] : []),
-                powerShell!.systemDirectory,
-              ]),
-          inheritedPath ?? '',
-        ].join(';'),
+        PATH: windowsShellSearchPath(
+          inheritedPath,
+          readOnly?.usesRipgrep === false ? undefined : search,
+          bashRuntime
+            ? {
+                bash: shell.canonical,
+                git: scope.filesystem === 'full_access' ? bashRuntime.fullGit : bashRuntime.git,
+              }
+            : { powerShell: powerShell! },
+        ),
       });
       if (powerShell)
         Object.assign(env, {
           SystemRoot: dirname(powerShell.systemDirectory),
           windir: dirname(powerShell.systemDirectory),
           ComSpec: join(powerShell.systemDirectory, 'cmd.exe'),
-          PATHEXT: extensions || '.COM;.EXE;.BAT;.CMD',
+          PATHEXT: extensions || defaultWindowsPathExt,
           PSModulePath: join(dirname(shell.canonical), 'Modules'),
           POWERSHELL_TELEMETRY_OPTOUT: '1',
           POWERSHELL_UPDATECHECK: 'Off',
@@ -1138,6 +1150,7 @@ async function createWindowsShellJobBackend(
                   emptyStdout: terminal.stdoutBytes === 0,
                 },
                 env,
+                { cwd: options.cwd, workspaceRoot },
               )
             : undefined;
         const result: ToolResult = {
@@ -1215,7 +1228,11 @@ async function createWindowsShellJobBackend(
       context.signal.addEventListener('abort', abort, { once: true });
       if (context.signal.aborted) abort();
       try {
-        await owner.writeStdin(encode('request', request));
+        const frame = encode('request', request);
+        // Keep each write within the owned pipe queue while preserving one V7 frame.
+        const chunkSize = 512 * 1024;
+        for (let offset = 0; offset < frame.length; offset += chunkSize)
+          await owner.writeStdin(frame.subarray(offset, offset + chunkSize));
       } catch {
         await owner.stop({ graceMs: 0 });
       }

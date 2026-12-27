@@ -19,6 +19,7 @@ type Command = NonNullable<ReturnType<typeof commandRequest>>;
 const limit = 8 * 1024 * 1024;
 
 type Commands = readonly (readonly string[])[] | null | undefined;
+type WindowsRunner = { path: string; digest: string };
 
 // The host only derives the file set. The existing shell evaluates the original
 // command under an offline profile that cannot read or modify the workspace.
@@ -126,7 +127,7 @@ function consolePlan(
   protectedRoots: readonly string[],
   workspace: string,
   control: string,
-  runnerDigest: string,
+  runner: WindowsRunner,
 ) {
   const proxy = value.access?.network === 'public' && Object.keys(value.access).length === 1;
   if (
@@ -251,7 +252,7 @@ function consolePlan(
         files: members.sort(),
         systemImage: !local,
         modules,
-        ...(proxy ? { runnerDigest } : {}),
+        ...(proxy ? { runner } : {}),
       },
     };
   }
@@ -310,7 +311,7 @@ export function literalFileExpression(node: LiteralRead): boolean {
 }
 
 export function directPlanner(
-  windows: string | undefined,
+  windows: WindowsRunner | undefined,
   control: string | undefined,
   ...options: Parameters<typeof textPlanner>
 ) {
@@ -367,8 +368,8 @@ export function directPlanner(
               : ['--file-expression', JSON.stringify(interpreter.expression)];
             if (Buffer.byteLength(args.join(' ')) > 7500) return;
             return {
-              name: interpreter.powerShell ? interpreter.path : 'file-expression',
-              digest: interpreter.powerShell ? interpreter.digest : windows,
+              name: interpreter.powerShell ? interpreter.path : windows.path,
+              digest: interpreter.powerShell ? interpreter.digest : windows.digest,
               args,
               interpreter: true as const,
               inputs: selection.sources.map(({ name, dev, ino, change }) => ({
@@ -404,7 +405,7 @@ export function directPlanner(
   };
 }
 export function publicConsole(plan: ReturnType<ReturnType<typeof directPlanner>>) {
-  return !!plan && 'original' in plan && !!plan.original?.runnerDigest;
+  return !!plan && 'original' in plan && !!plan.original?.runner;
 }
 export function consoleScope(scope: unknown, proxy: boolean) {
   return proxy
@@ -532,9 +533,12 @@ async function execute(cwd: string, plan: Plan, signal: AbortSignal): Promise<Jo
           paths.push(leaf);
           identities.push(file.device + ':' + file.inode);
         }
-        if (plan.original.runnerDigest) proxy = await publicEgress(signal);
+        const runner = plan.original.runner;
+        if (runner) proxy = await publicEgress(signal);
         view = {
-          ...(proxy ? { proxy: proxy.url, runnerDigest: plan.original.runnerDigest } : {}),
+          ...(proxy && runner
+            ? { proxy: proxy.url, runnerDigest: runner.digest, runnerPath: runner.path }
+            : {}),
           control: plan.original.control,
           systemImage: plan.original.systemImage,
           modules: plan.original.modules,
@@ -633,6 +637,8 @@ async function execute(cwd: string, plan: Plan, signal: AbortSignal): Promise<Jo
     const confirmed = [
       'process_cancelled',
       'cancelled_before_spawn',
+      'worker_image_changed',
+      'invalid_operands',
       'directory_limit',
       'directory_scope_denied',
       'process_timeout',

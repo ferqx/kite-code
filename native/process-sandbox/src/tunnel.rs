@@ -4,17 +4,12 @@
 use super::*;
 use kite_windows_runner::{
     appcontainer_profile::TransientStrictAppContainerProfile,
-    network_guard,
     process::{Identity, Launch},
-    quote_argument, sha256_reader,
+    quote_argument,
 };
-use std::{
-    os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
-    thread,
-};
+use std::{os::windows::io::AsRawHandle, thread};
 use windows::Win32::{
     Foundation::{SetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT},
-    Storage::FileSystem::{FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ},
     System::Pipes::PeekNamedPipe,
 };
 
@@ -35,7 +30,7 @@ pub(super) fn open(
     profile: &TransientStrictAppContainerProfile,
     env: &BTreeMap<String, String>,
     url: &str,
-    digest: &str,
+    path: &Path,
     cancel: &AtomicBool,
 ) -> Result<Channel> {
     let (secret, port) = url
@@ -49,18 +44,7 @@ pub(super) fn open(
         "127.0.0.1",
         port.parse().map_err(|_| "invalid_proxy")?,
     )?;
-    let path = network_guard::target().ok_or("proxy_image_missing")?;
-    let image = File::options()
-        .read(true)
-        .share_mode(FILE_SHARE_READ.0)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
-        .open(&path)
-        .map_err(ioerr)?;
-    if !image.metadata().map_err(ioerr)?.is_file()
-        || sha256_reader(&image).map_err(ioerr)? != digest
-    {
-        return Err("proxy_image_changed".into());
-    }
+    // The caller retains both verified Runner handles through Job shutdown.
     let exe = path.to_str().ok_or("proxy_image_invalid")?;
     let cwd = path
         .parent()

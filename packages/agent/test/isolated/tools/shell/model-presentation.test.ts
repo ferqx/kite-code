@@ -163,6 +163,60 @@ test('repeated complete lines compact only in the verified model copy', () => {
   expect(JSON.parse(String(f.result.content))).toEqual(receipt);
 });
 
+for (const poll of [false, true]) {
+  test(
+    'only the final verified numeric ' + (poll ? 'poll' : 'start') + ' presents workspace commands',
+    () => {
+      const f = fixture('failed');
+      const path = 'D:\\Project\\bin\\local.exe';
+      f.operation.result = {
+        outcome: 'failed',
+        content: 'Shell failed',
+        details: {
+          exitCode: 127,
+          commandLookup: { name: 'local', candidates: [{ source: 'workspace', path }] },
+        },
+      };
+      f.observed.result = f.operation.result;
+      const receipt = {
+        session_id: 3,
+        ...(poll ? {} : { execution_id: f.starter.id }),
+        status: 'failed',
+        terminal: true,
+        has_more: false,
+        output: 'command not found',
+        exit_code: 127,
+      };
+      f.result = {
+        outcome: 'succeeded',
+        content: canonicalJson(receipt),
+        details: { ...receipt, ref: f.ref, execution: f.observed },
+      };
+      if (poll) {
+        f.starter.result = { ...f.result, details: { session_id: 3, ref: f.ref } };
+        f.execution = record('numeric-poll', {
+          definitionId: 'shell.read',
+          input: { shellId: 3 },
+          result: f.result,
+        });
+      }
+      const presented = JSON.parse(formatShellResult(f)!);
+      expect(presented).toMatchObject(receipt);
+      expect(presented.guidance).toContain(
+        'Candidate from current workspace: ' + JSON.stringify(path),
+      );
+      expect(JSON.parse(String(f.result.content))).toEqual(receipt);
+      f.observed.result = { ...f.operation.result, details: { exitCode: 127 } };
+      expect(formatShellResult(f) ?? '').not.toContain('Candidate from');
+      f.observed.result = f.operation.result;
+      const partial = { ...receipt, has_more: true };
+      f.result.content = canonicalJson(partial);
+      f.result.details = { ...partial, ref: f.ref, execution: f.observed };
+      expect(formatShellResult(f) ?? '').not.toContain('Candidate from');
+    },
+  );
+}
+
 test('the numeric poll presents actual Windows scope only for the verified original Job', () => {
   const f = fixture('failed');
   f.operation.reference = {
@@ -221,7 +275,14 @@ test.each([
 ] as const)('presents the original Windows lookup for a %s Job with exit %d', (status, exitCode) => {
   const f = fixture(status);
   const path = 'C:\\Local Tools\\portable-cli.exe';
-  const lookup = { name: 'portable-cli', candidates: [{ path, source: 'configured_directory' }] };
+  const local = 'D:\\My checkout\\bin\\portable-cli.exe';
+  const lookup = {
+    name: 'portable-cli',
+    candidates: [
+      { path, source: 'configured_directory' },
+      { path: local, source: 'workspace' },
+    ],
+  };
   f.operation.result = {
     outcome: status,
     content: 'Shell completed',
@@ -233,6 +294,7 @@ test.each([
   expect(body).toContain('did not resolve "portable-cli"');
   expect(body).toContain(`Exit code: ${exitCode}.`);
   expect(body).toContain(`Candidate from configured tool directory: ${JSON.stringify(path)}`);
+  expect(body).toContain(`Candidate from current workspace: ${JSON.stringify(local)}`);
   expect(body).toContain('If the program is still required, check the executable and its runtime');
   expect(body).toContain('Original lookup error');
 

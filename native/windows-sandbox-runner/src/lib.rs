@@ -135,9 +135,11 @@ pub fn quote_argument(argument: &str) -> String {
     if argument.is_empty() {
         return "\"\"".to_string();
     }
+    // MSYS also splits unquoted line breaks. A script made entirely of
+    // one-word commands must still reach bash -c as a single argument.
     let needs_quotes = argument
         .chars()
-        .any(|character| character == ' ' || character == '\t' || character == '"');
+        .any(|character| character.is_whitespace() || character == '"');
     if !needs_quotes {
         return argument.to_string();
     }
@@ -375,6 +377,15 @@ mod tests {
         assert!(line.contains("--norc"));
         assert!(line.contains(" -c \"echo hi\""));
         assert!(!from_stdin);
+    }
+
+    #[test]
+    fn bash_keeps_line_breaks_in_a_single_script_argument() {
+        for script in ["true\nfalse", "true\r\nfalse"] {
+            let (line, from_stdin) = build_bash_command_line("bash.exe", script);
+            assert!(!from_stdin);
+            assert_eq!(line, format!("bash.exe --noprofile --norc -c \"{script}\""));
+        }
     }
 
     #[test]

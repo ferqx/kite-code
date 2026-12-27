@@ -256,7 +256,6 @@ export function startWindowsOwnedChild(input: {
         input.maxProcesses < 1 ||
         input.maxProcesses > 256)) ||
     [input.executable, input.cwd, ...input.argv].some((value) => value.includes('\0')) ||
-    Object.entries(input.env).length > 256 ||
     Object.entries(input.env).some(
       ([key, value]) =>
         !key ||
@@ -280,7 +279,6 @@ export function startWindowsOwnedChild(input: {
     `${keys.map((key) => `${key}=${input.env[key]}`).join('\0')}\0\0`,
     'utf16le',
   );
-  if (environment.length > 1024 * 1024) throw failure('invalid_env');
   const system = native(),
     { api, ptr } = system;
   const handles = new Set<bigint>();

@@ -774,7 +774,7 @@ test('an already planned destructive Tool fences a new root reservation across S
       f.store.createWorkspace({
         expectedStoreId: f.expectedStoreId,
         id,
-        rootUri: 'file:///' + id,
+        rootUri: pathToFileURL(resolve('/', id)).href,
         name: id,
       });
     await rejected(register('linked'), 'execution_root_remove_pending');
@@ -788,7 +788,8 @@ test('an already planned destructive Tool fences a new root reservation across S
       }),
     ).toBeNull();
     f.physical.run(
-      "UPDATE execution SET state='outcome_unknown',intent_json=json_set(intent_json,'$.path','/other') WHERE id='remove-other'",
+      "UPDATE execution SET state='outcome_unknown',intent_json=json_set(intent_json,'$.path',?) WHERE id='remove-other'",
+      [resolve('/other')],
     );
     await rejected(register('other'), 'execution_root_remove_pending');
     f.physical.run("UPDATE execution SET origin_store_id='previous-store' WHERE id='remove-other'");

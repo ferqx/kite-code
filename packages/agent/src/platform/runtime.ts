@@ -1,5 +1,5 @@
 import { accessSync, constants, realpathSync, statSync } from 'node:fs';
-import { delimiter, dirname, extname, isAbsolute, join, resolve } from 'node:path';
+import { delimiter, dirname, extname, isAbsolute, join, resolve, win32 } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 declare const __KITE_DEVELOPMENT_WORKSPACE_LOADER__: string;
@@ -44,53 +44,109 @@ function processEnvironmentValue(name: string): string | undefined {
   return key === undefined ? undefined : process.env[key];
 }
 
-export function findExecutable(name: string, searchPath?: string): string | undefined {
+/** Only absolute drive paths can select a Windows runtime. Never search the working directory. */
+export function windowsSearchDirectory(entry: string) {
+  if (/\p{Cc}/u.test(entry)) return;
+  const path = entry.trim().replace(/^"([^"]+)"$/u, '$1');
+  if (!/^[a-z]:[\\/]/iu.test(path) || /[;:"*?<>|]/u.test(path.slice(2))) return;
+  const dir = win32.normalize(path);
+  return dir.length > 3 && dir.endsWith('\\') ? dir.slice(0, -1) : dir;
+}
+
+export function windowsEnvironmentPath(env: Readonly<Record<string, string | undefined>>) {
+  const path = env.PATH ?? Object.entries(env).find(([key]) => key.toUpperCase() === 'PATH')?.[1];
+  if (!path?.includes('"')) return path;
+  return path
+    .split(';')
+    .map((entry) => (entry.includes('"') ? (windowsSearchDirectory(entry) ?? entry) : entry))
+    .join(';');
+}
+
+export function windowsSearchDirectories(searchPath?: string) {
+  return (searchPath ?? processEnvironmentValue('PATH') ?? '')
+    .split(';')
+    .map(windowsSearchDirectory)
+    .filter((entry): entry is string => !!entry);
+}
+
+export const defaultWindowsPathExt = '.COM;.EXE;.BAT;.CMD';
+
+export function windowsExecutableExtensions(value: string | undefined) {
+  return [
+    ...new Set(
+      (value || defaultWindowsPathExt)
+        .split(';')
+        .map((part) => part.trim().toLowerCase())
+        .filter((ext) => /^\.[a-z0-9_]+$/.test(ext)),
+    ),
+  ];
+}
+
+export function* executablePaths(name: string, searchPath?: string) {
   const windows = process.platform === 'win32';
   const extensions =
     windows && !extname(name)
-      ? (processEnvironmentValue('PATHEXT') ?? '.EXE;.CMD;.BAT;.COM').split(';')
+      ? windowsExecutableExtensions(processEnvironmentValue('PATHEXT'))
       : [''];
   const candidates = isAbsolute(name)
     ? [name]
-    : (searchPath ?? processEnvironmentValue('PATH') ?? '')
-        .split(delimiter)
-        .filter(Boolean)
-        .map((entry) => join(entry, name));
+    : (windows
+        ? windowsSearchDirectories(searchPath)
+        : (searchPath ?? process.env.PATH ?? '').split(delimiter).filter(Boolean)
+      ).map((entry) => join(entry, name));
   for (const candidate of candidates) {
     for (const extension of extensions) {
       const file = candidate + extension;
       try {
         accessSync(file, constants.X_OK);
-        if (statSync(file).isFile()) return file;
+        if (statSync(file).isFile()) yield file;
       } catch {
         // A missing or inaccessible entry cannot be launched.
       }
     }
   }
-  return undefined;
+}
+
+export function findExecutable(name: string, searchPath?: string): string | undefined {
+  const first = executablePaths(name, searchPath).next();
+  return first.done ? undefined : first.value;
 }
 
 export function isRuntimeEntrypoint(url: string): boolean {
   return !!process.argv[1] && pathToFileURL(process.argv[1]).href === url;
 }
 
+const excludedToolKey =
+  /^(?:KITE_|CODEX_|ELECTRON_|LD_|DYLD_|BASH_|XDG_|NPM_(?:PACKAGE|LIFECYCLE)_|NODE_(?:OPTIONS|PATH|EXTRA_CA_CERTS)$|BUN_OPTIONS$|PYTHON(?:PATH|HOME)$|ZDOTDIR$|ENV$|PWD$|OLDPWD$|NPM_CONFIG_LOCAL_PREFIX$|GIT_(?:DIR|COMMON_DIR|PREFIX|EXEC_PATH|TEMPLATE_DIR|CEILING_DIRECTORIES)$)|token|secret|password|credential|private|key|auth|cookie|proxy/i;
+const toolLocation =
+  /^[a-z][a-z0-9_]*(?:_HOME|_PREFIX|_DIR|_SDK|_ENV|ROOT|PATH|_INSTALL|_INSTALLATION|_SYMLINK|_BIN|_TOOLS|_TOOLCHAIN)$/i;
+
+// A variable used in an explicit static PATH expression need not be named
+// like an SDK. This does not by itself make it a tool root or export it.
+export function isSafeToolPathVariable(key: string) {
+  return /^[a-z_][a-z0-9_]*$/i.test(key) && !excludedToolKey.test(key);
+}
+
 export function isToolLocationKey(key: string) {
   return (
-    /^[a-z][a-z0-9_]*(?:_HOME|_ROOT|_PREFIX|_DIR|_SDK|_ENV|ROOT|PATH)$/i.test(key) &&
-    !/^(KITE_|CODEX_|ELECTRON_|NODE_|LD_|DYLD_|BASH_|XDG_|PYTHONPATH$|ZDOTDIR$)|token|secret|password|credential|private|key|auth|cookie|proxy/i.test(
-      key,
-    )
+    toolLocation.test(key) &&
+    isSafeToolPathVariable(key) &&
+    !/^(?:SYSTEMROOT|HOMEPATH|PSMODULEPATH|CDPATH)$/i.test(key)
   );
+}
+
+export const isWindowsToolLocationKey = isToolLocationKey;
+
+// Shared with the fixed PowerShell AST filter, including braced env names.
+export const windowsToolLocationPattern = /^[\p{L}_][\p{L}\p{N}_.() -]*$/u;
+export function isSafeWindowsPathVariable(key: string) {
+  return windowsToolLocationPattern.test(key) && !excludedToolKey.test(key);
 }
 
 // Match an installation selector to the parent of an actual host search
 // directory. A name or an absolute value alone never adds filesystem rights.
 export function hostToolLocations(env: Readonly<Record<string, string | undefined>>) {
-  const path =
-    env.PATH ??
-    (process.platform === 'win32'
-      ? Object.entries(env).find(([name]) => name.toUpperCase() === 'PATH')?.[1]
-      : undefined);
+  const path = process.platform === 'win32' ? windowsEnvironmentPath(env) : env.PATH;
   const roots = new Set<string>();
   for (const entry of new Set(path?.split(delimiter))) {
     if (!isAbsolute(entry)) continue;

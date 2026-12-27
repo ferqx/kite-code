@@ -32,6 +32,91 @@ test('one resolution pins an eligible numeric address and rejects mixed public a
     expect(result.message).toBe('egress_denied');
   }
 });
+test('Windows public CONNECT rechecks only all-Fake-IP answers and validates every final address', async () => {
+  const synthetic = [
+    { address: '198.18.0.31', family: 4 },
+    { address: '2001:2::1f', family: 6 },
+  ];
+  const good = { address: '93.184.216.34', family: 4 as const };
+  const local = { address: '127.0.0.1', family: 4 as const };
+  const queries: string[] = [];
+  const signal = new AbortController().signal;
+  const verify = {
+    signal,
+    async query(hostname: string, request: AbortSignal) {
+      expect(request).toBe(signal);
+      queries.push(hostname);
+      return [good];
+    },
+  };
+  const authority = 'example.org:443';
+  expect(await resolveTunnel(authority, async () => synthetic, verify)).toEqual(good);
+  expect(await resolveTunnel(authority, async () => [good], verify)).toEqual(good);
+  for (const records of [
+    [],
+    [local],
+    [...synthetic, good],
+    [...synthetic, local],
+    [{ address: '198.18.0.31', family: 6 }],
+  ]) {
+    await expect(resolveTunnel(authority, async () => records, verify)).rejects.toThrow(
+      'egress_denied',
+    );
+  }
+  expect(queries).toEqual(['example.org']);
+  await expect(resolveTunnel(authority, async () => synthetic)).rejects.toThrow('egress_denied');
+  for (const answer of [[], [good, local], [{ address: '198.18.0.1', family: 4 as const }]]) {
+    await expect(
+      resolveTunnel(authority, async () => synthetic, { signal, query: async () => answer }),
+    ).rejects.toThrow('egress_denied');
+  }
+  const controller = new AbortController();
+  await expect(
+    resolveTunnel(authority, async () => synthetic, {
+      signal: controller.signal,
+      async query() {
+        controller.abort(Error('cancelled'));
+        return [good];
+      },
+    }),
+  ).rejects.toThrow('cancelled');
+});
+
+test('Windows CONNECT stops waiting for either DNS step and ignores late answers', async () => {
+  const synthetic = [{ address: '198.18.0.31', family: 4 as const }];
+  for (const during of ['lookup', 'verification']) {
+    const started = Promise.withResolvers<void>();
+    const pending = Promise.withResolvers<typeof synthetic>();
+    const controller = new AbortController();
+    let queries = 0;
+    const wait = () => {
+      started.resolve();
+      return pending.promise;
+    };
+    const result = resolveTunnel(
+      'example.org:443',
+      during === 'lookup' ? wait : async () => synthetic,
+      {
+        signal: controller.signal,
+        query: () => {
+          queries++;
+          return wait();
+        },
+      },
+    ).catch((error) => error);
+    await started.promise;
+    const reason = Error('cancelled');
+    controller.abort(reason);
+    try {
+      expect(await Promise.race([result, Bun.sleep(100)])).toBe(reason);
+    } finally {
+      pending.resolve(synthetic);
+      await result;
+    }
+    expect(queries).toBe(during === 'lookup' ? 0 : 1);
+  }
+});
+
 test('tunnel fails before DNS for local names, invalid authorities and unsupported ports', async () => {
   let calls = 0;
   for (const name of [

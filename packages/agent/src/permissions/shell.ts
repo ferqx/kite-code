@@ -34,9 +34,10 @@ import {
   isDiscoveredWindowsPowerShell,
   powerShellLaunchIdentities,
 } from '../jobs/windows-powershell';
-import { runnerStamp, windowsUserLocale } from '../jobs/windows-shell';
+import { runnerStamp, windowsShellSearchPath, windowsUserLocale } from '../jobs/windows-shell';
 import { windowsShellDiagnostic } from '../jobs/windows-shell-diagnostics';
 import type { WorkingEnvironment } from '../model-context';
+import { windowsEnvironmentPath } from '../platform/runtime';
 import { compatibleAccessSchema } from '../shell-access';
 import { computerJobAppSchema, parseShellCommandInput, permissionsSchema } from '../shell-input';
 import { AgentError } from '../storage/types';
@@ -255,11 +256,32 @@ export async function createShellConfiguration(input: {
     const capabilities = detectCapabilities(options);
     const guiAllowed = capabilities.desktop;
     const macosGui = options.platform === 'darwin' && host?.macosGui === true && guiAllowed;
+    const programEnvironment = (scope: { filesystem: string }) => {
+      if (!windows) return options.env;
+      const full = !!native || scope.filesystem === 'full_access';
+      const runtime =
+        windows.kind === 'powershell'
+          ? { powerShell: windows.powerShell }
+          : {
+              bash: full ? windows.fullShellExecutable : shell.path,
+              git: full ? bashRuntime!.fullGit : bashRuntime!.git,
+            };
+      return {
+        PATH: windowsShellSearchPath(
+          windowsEnvironmentPath(options.env),
+          searchAsset.path,
+          runtime,
+        ),
+        PATHEXT:
+          Object.entries(options.env).find(([key]) => key.toUpperCase() === 'PATHEXT')?.[1] ?? '',
+      };
+    };
     const riskOptions = {
       bundledScript: input.bundledScript,
       workspaceRoot: cwd,
       cwd,
       env: options.env,
+      programEnvironment,
       rgPath: searchAsset.path,
       interpreterPaths: [shell.path, bun.path],
       protectedPaths: [...(host?.protectedRoots ?? []), ...(host?.protectedFiles ?? [])],
@@ -338,7 +360,7 @@ export async function createShellConfiguration(input: {
       return resolveDirectory(scratch.directory(session, cwd, parent).root.canonical);
     };
     const directPlan = directPlanner(
-      windows ? supervisor.digest : undefined,
+      windows ? supervisor : undefined,
       host?.controlBase,
       cwd,
       !!powerShell,
@@ -519,7 +541,9 @@ export async function createShellConfiguration(input: {
     const runtime = new ExecutionRuntime(capabilities, (handle) => previews.stop(handle));
     const { previewFor, endpoints } = previewPlanner(
       cwd,
-      supervisor,
+      windows
+        ? { ...supervisor, windowsSearchPath: windowsEnvironmentPath(options.env) ?? '' }
+        : supervisor,
       [...riskOptions.protectedPaths, ...(host ? [host.controlBase] : [])],
       input.scriptEngine,
       runtime.ports,
@@ -1662,8 +1686,9 @@ export async function createShellConfiguration(input: {
             program: await prefixProgramIdentity(
               argv[0]!,
               directory.path,
-              options.env,
+              programEnvironment(value.executionScope),
               request.signal,
+              !!powerShell,
             ),
           }),
         };
