@@ -29,10 +29,7 @@ function archiveProjects(rows: ArchivedChat[], noProject: string) {
   return { chats, options };
 }
 
-export function NativeArchiveSettings({
-  onOpen,
-  ...scope
-}: ArchiveScope & { onOpen?(sessionId: string): void }) {
+export function NativeArchiveSettings(scope: ArchiveScope) {
   const copy = useTranslation('common');
   const language = useLanguage();
   const { snapshot, failed, slow, error, pending, change, reload } = useNativeArchive(scope);
@@ -144,8 +141,6 @@ export function NativeArchiveSettings({
                 title={title}
                 selected={false}
                 status={null}
-                disabled={failed || !onOpen || !!busy}
-                onOpen={() => onOpen?.(row.id)}
                 metadata={
                   <>
                     {row.project}

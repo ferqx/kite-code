@@ -5,43 +5,23 @@
   align-items: center;
   margin-bottom: 12px;
 }
-.kite-client .settings-archive :is(.archive-filter, .archive-search) {
+.kite-client .archive-filters > div {
   position: relative;
   min-width: 0;
 }
-.kite-client .archive-filters :is(.archive-filter, .archive-search) > svg {
+.kite-client .archive-filters svg {
+  color: var(--muted-foreground);
+}
+.kite-client .archive-filters > div > svg {
   position: absolute;
-  inset: 50% auto auto 13px;
+  inset-inline-start: 10px;
+  top: 50%;
   transform: translateY(-50%);
-  height: 15px;
-  width: 15px;
-  z-index: 1;
   pointer-events: none;
 }
-.kite-client .settings-archive .archive-search > svg {
-  color: var(--muted-foreground);
-}
-.kite-client .settings-archive .archive-search input {
+.kite-client .archive-filters .ui-form-control {
   width: 100%;
-  height: 32px;
-  padding-inline-start: 36px;
-  border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--foreground) 18%, transparent);
-  background: var(--field-background);
-}
-.kite-client .settings-archive .archive-filter [data-slot="select-trigger"] {
-  width: 100%;
-  min-width: 0;
-  height: 28px;
-  padding: 0 10px 0 34px;
-  font-size: 13px;
-  border-radius: 10px;
-  border: 1px solid var(--border);
-  background: color-mix(in srgb, var(--foreground) 3%, transparent);
-  box-shadow: none;
-}
-.kite-client .archive-filter [data-slot="select-trigger"] > svg {
-  color: var(--muted-foreground);
+  padding-inline-start: 32px;
 }
 .kite-client .settings-archive [role="status"] {
   color: var(--muted-foreground);

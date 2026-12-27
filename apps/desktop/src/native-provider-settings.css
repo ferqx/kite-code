@@ -671,6 +671,7 @@
   transform: translateY(-50%);
   pointer-events: none;
 }
+:where(.kite-client .desktop-settings) .settings-list-row-content,
 .kite-client .desktop-settings .settings-list-row-trigger {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -782,6 +783,7 @@
   font-size: 11px;
 }
 @container provider-settings (max-width: 540px) {
+  :where(.kite-client .desktop-settings) .settings-list-row-content,
   .kite-client .desktop-settings .settings-list-row-trigger {
     grid-template-columns: minmax(0, 1fr);
   }

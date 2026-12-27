@@ -72,7 +72,6 @@ export function isProfilePluginRequest(request: NativeSettingsRequest) {
 
 export type NativeSettingsIntent =
   | { type: 'close' }
-  | { type: 'openArchived'; generation: number; storeId: string; sessionId: string }
   | { type: 'saved'; commit?: NativeSettingsCommit }
   | { type: 'editor'; editor: DesktopEditor }
   | { type: 'theme'; theme: NativeThemePreference };
@@ -444,11 +443,6 @@ export function isNativeSettingsIntent(v: unknown): v is NativeSettingsIntent {
   return (
     record(v) &&
     ((keys(v, ['type']) && v.type === 'close') ||
-      (v.type === 'openArchived' &&
-        keys(v, ['type', 'storeId', 'sessionId', 'generation']) &&
-        scopeId(v.storeId) &&
-        scopeId(v.sessionId) &&
-        count(v.generation)) ||
       (keys(v, ['type', 'commit']) &&
         v.type === 'saved' &&
         (v.commit === undefined ||

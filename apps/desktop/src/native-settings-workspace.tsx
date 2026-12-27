@@ -102,7 +102,6 @@ type SettingsProps = {
   bridge: NativeSettingsRequestPort;
   state: NativeSettingsState;
   onClose(): void;
-  onOpenArchived?(sessionId: string): void;
   onEditorChange(editor: DesktopEditor): void;
   onThemeChange(theme: ThemePreference): void;
   onSaved(commit?: NativeSettingsCommit): void;
@@ -113,7 +112,6 @@ export function NativeSettingsWorkspace({
   bridge,
   state,
   onClose,
-  onOpenArchived,
   onEditorChange,
   onThemeChange,
   onSaved,
@@ -269,7 +267,6 @@ export function NativeSettingsWorkspace({
                 generation={generation}
                 storeId={storeId}
                 revision={state.archiveRevision}
-                onOpen={onOpenArchived}
               />
             ) : page === 'appearance' ? (
               <section className="general-settings" aria-label={copy('appearanceSettings')}>

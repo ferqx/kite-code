@@ -174,6 +174,34 @@ export async function verifySettingsGeometry(browser: Browser, url: string, arti
       try {
         await page.goto(`${url}?settings-geometry=1`);
         await page.getByRole('button', { name: '打开设置', exact: true }).click();
+        await openSettingsCategory(page, '归档');
+        const filters = page.locator('.archive-filters');
+        await filters.waitFor();
+        const fields = await filters.locator('.ui-form-control').evaluateAll((controls) =>
+          controls.map((node) => {
+            const box = node.getBoundingClientRect();
+            const style = getComputedStyle(node);
+            const icon = node.parentElement!.querySelector('svg')!.getBoundingClientRect();
+            return {
+              top: box.top,
+              height: box.height,
+              radius: style.borderRadius,
+              font: style.fontSize,
+              background: style.backgroundColor,
+              border: style.borderWidth,
+              inset: style.paddingInlineStart,
+              icon: [icon.width, icon.left - box.left, icon.top - box.top],
+            };
+          }),
+        );
+        assert.equal(fields.length, 3);
+        const [search, period, project] = fields;
+        assert.equal(search!.height, 32);
+        assert.equal(search!.radius, '8px');
+        assert.deepEqual(project, period);
+        assert.deepEqual(period, { ...search, top: period!.top });
+        assert.equal(search!.top === period!.top, width !== 500);
+        assert.ok(await filters.evaluate((node) => node.scrollWidth <= node.clientWidth));
         await openSettingsCategory(page, '执行环境');
         await verifySettingsSelectPlacement(page);
         const worktree = page.locator('.settings-worktree-controls');

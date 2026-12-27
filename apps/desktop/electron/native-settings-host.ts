@@ -174,11 +174,6 @@ export function createNativeSettingsHost(options: {
       closing
     )
       return;
-    if (
-      intent.type === 'openArchived' &&
-      (intent.storeId !== state.storeId || intent.generation !== state.generation)
-    )
-      return;
     if (intent.type === 'close') closing = true;
     action({ ...intent, instanceId: state.instanceId });
   };

@@ -906,7 +906,7 @@ export async function invokeSettings(
           if (this.selected === request.sessionId && this.selection === view) {
             this.permissionUnavailable = false;
             const snapshot = this.controller.snapshot;
-            // Archive and search can open a root outside every loaded sidebar page.
+            // Search can open a root outside every loaded sidebar page.
             // Let the directory verify the selected row without delaying its history.
             if (this.directory?.paging && !this.directorySessionIndexes.has(request.sessionId))
               this.scheduleDirectoryRefresh();

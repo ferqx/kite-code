@@ -20,8 +20,8 @@ function archiveFixture() {
     await act(async () => category!.click());
   }
   const titles = () =>
-    [...document.querySelectorAll('.settings-archive .settings-list-row-trigger')].map((row) =>
-      row.getAttribute('aria-label'),
+    [...document.querySelectorAll('.settings-archive .settings-list-row-content strong')].map(
+      (row) => row.textContent,
     );
   return { ...f, enter, button: query, titles };
 }
@@ -85,7 +85,7 @@ test('archive reads only on demand, rejects mixed revisions and shows one list w
   }
 });
 
-test('archive keeps pending chats visible, opens without unarchiving and only removes a row on confirmed success', async () => {
+test('archive keeps pending chats visible, uses static rows and only removes a row on confirmed success', async () => {
   const f = archiveFixture();
   const request = f.bridge.request.bind(f.bridge);
   const base = { generation: 1, expectedStoreId: 'store' };
@@ -157,21 +157,17 @@ test('archive keeps pending chats visible, opens without unarchiving and only re
     );
     await f.enter();
     await f.until(() => f.titles().length === 2);
-    await act(async () =>
-      f.button('.settings-archive .settings-list-row-trigger[aria-label="Session B"]').click(),
+    expect(f.button('.settings-archive .settings-list-row-trigger')).toBeNull();
+    expect(document.querySelectorAll('.settings-archive .settings-list-row-content')).toHaveLength(
+      2,
     );
-    await f.ready('b');
-    expect(f.button('.settings-archive')).toBeNull();
-    expect(sidebar('A')).toBeNull();
-    await f.enter();
-    await f.until(() => f.titles().length === 2);
-    await act(async () =>
-      f.button('.settings-archive .settings-list-row-trigger[aria-label="Session A"]').click(),
+    expect(
+      f.button('.settings-list-row-content :is(button,a,[role="button"],[tabindex])'),
+    ).toBeNull();
+    expect(f.requests.some((input) => input.method === 'select' && input.sessionId === 'b')).toBe(
+      false,
     );
-    await f.ready('a');
     expect(promptValue(f.query('.composer [role="textbox"]'))).toBe('保留这份会话草稿');
-    await f.enter();
-    await f.until(() => f.titles().length === 2);
     await act(async () =>
       f.button('.settings-list-row-actions [data-variant="destructive"]').click(),
     );
@@ -243,7 +239,7 @@ test('archive uses the shared row across projects and keeps search results in ac
     expect(document.querySelectorAll('.settings-archive .settings-list-row-actions')).toHaveLength(
       3,
     );
-    expect(f.button('.settings-list-row-trigger button')).toBeNull();
+    expect(f.button('.settings-archive .settings-list-row-trigger')).toBeNull();
   } finally {
     await f.close();
   }

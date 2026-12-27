@@ -441,6 +441,14 @@ if (settingsGeometry) {
   document.documentElement.dataset.windowMaterial = 'mica';
   const request = control.bridge.request.bind(control.bridge);
   control.bridge.request = async (input) => {
+    if (input.method === 'settings.archive.read')
+      return {
+        kind: 'settings.archive',
+        storeId: input.expectedStoreId,
+        revision: 0,
+        canDelete: true,
+        rows: [],
+      };
     if (input.method === 'scheduled.list') return { kind: 'scheduled.tasks', tasks: [], runs: [] };
     if (input.method === 'directory') {
       const result = await request(input);

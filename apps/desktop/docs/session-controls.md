@@ -240,15 +240,15 @@ Main 对目录与所选会话分别保留一个在途读取和一个后继通知
 
 ### 会话归档
 
-侧栏和会话标题菜单提供单项归档与恢复。[设置 → 应用 → 归档](../src/native-archive-settings.tsx)复用[设置公共列表行](../src/native-settings-list-row.tsx)，所有项目的根会话按最后一条已保存消息的时间倒序排列。行内展示项目名和时间，右侧操作与打开会话相互独立。顶部按标题或项目名搜索，按时间和工作区 ID 筛选。旧版和共享的无项目会话都使用「不关联项目」。没有消息时间的聊天仍计入「全部聊天」。归档不影响打开会话、草稿和运行中的工作。当前选中、运行、排队、待输入和恢复中的会话保留侧栏入口。
+侧栏和会话标题菜单提供单项归档与恢复。[设置 → 应用 → 归档](../src/native-archive-settings.tsx)复用[设置公共列表行](../src/native-settings-list-row.tsx)，所有项目的根会话按最后一条已保存消息的时间倒序排列。使用公共行的静态展示方式，标题、项目名和时间不作为会话入口。顶部按标题或项目名搜索，按时间和工作区 ID 筛选。旧版和共享的无项目会话都使用「不关联项目」。没有消息时间的聊天仍计入「全部聊天」。归档不影响打开会话、草稿和运行中的工作。当前选中、运行、排队、待输入和恢复中的会话保留侧栏入口。
 
-[设置读取](../src/use-native-archive.ts)在页面可见时请求当前 Store 的归档记录。[Main](../electron/caller/archive.ts)每页只查至多 50 个已归档 ID，不依赖侧栏的展开范围。多页须匹配同一代次、Store 和布局修订，穷尽后一起发布。刷新保留上次确认的结果，读取失败可以重试。点击标题由根窗口核对归档成员后沿原会话导航打开。页外会话打开后异步补齐所选行，不阻塞正文。
+[设置读取](../src/use-native-archive.ts)在页面可见时请求当前 Store 的归档记录。[Main](../electron/caller/archive.ts)每页只查至多 50 个已归档 ID，不依赖侧栏的展开范围。多页须匹配同一代次、Store 和布局修订，穷尽后一起发布。刷新保留上次确认的结果，读取失败可以重试。设置窗口不发送打开会话的指令，主窗口也不接受此类指令。
 
 [本机布局](../electron/session-sidebar.ts)按原 Store 和 Session ID 持有可选归档标记，旧布局缺少此标记时按未归档读取。归档和恢复只改这项标记。置顶、分区、人工未读和已读轮次随原布局保留。会话历史、草稿、运行和审批沿原业务流程管理。布局仍在应用用户数据的 `session-sidebar` 下，Profile 离线备份、跨 Store 恢复与业务维护沿[原布局边界](planning-and-settings.md)处理。
 
 「取消归档」通过[原布局操作](../electron/caller/request.ts)检查当前成员、根会话与修订，确认写入后才移出列表。点击「删除」由 Main 将单个页外目标纳入目录观察，按服务端标题弹出[窗口级确认](../electron/native-ipc.ts)。取消不写入。确认后再次检查归档范围，沿用[会话管理](../electron/session-management.ts)的版本核对、已有命令和结果查询。删除失败保留可核对的状态，结果未确认时从项目栏查询，不能因超时重新发命令。
 
-[布局与 IPC](../test/session-sidebar.test.ts)、[分页目录](../test/isolated/native-sidebar-pages.test.ts)、[设置宿主](../test/isolated/native-settings-host.test.ts)和[归档页](../test/isolated/native-archive-settings-dom.test.tsx)覆盖冷读、跨项目排序、修订冲突、失效目标、按项目查找、恢复失败与草稿保留。在 macOS 隔离桌面窗口验证列表悬停、标题和项目搜索、时间与项目筛选、Esc 清空搜索以及窄窗口布局。打开归档会话后返回原会话，草稿保留。取消归档后会话回到原分区。删除确认默认聚焦取消，先取消再确认，仅移除选定的测试会话。
+[布局与 IPC](../test/session-sidebar.test.ts)、[分页目录](../test/isolated/native-sidebar-pages.test.ts)、[设置宿主](../test/isolated/native-settings-host.test.ts)和[归档页](../test/isolated/native-archive-settings-dom.test.tsx)覆盖冷读、跨项目排序、修订冲突、失效目标、按项目查找、恢复失败与草稿保留。在 macOS 隔离桌面窗口验证列表悬停、标题和项目搜索、时间与项目筛选、Esc 清空搜索以及窄窗口布局。查看列表期间原会话与草稿保留。取消归档后会话回到原分区。删除确认默认聚焦取消，先取消再确认，仅移除选定的测试会话。
 
 ## Native 空间批量移除
 

@@ -711,7 +711,7 @@ test('settings overlay cannot request sandbox operations or receive sandbox stat
   ).toBe(false);
 });
 
-test('archive settings only relay scoped display metadata, a single restore and guarded navigation', async () => {
+test('archive settings only relay scoped display metadata, a single restore and reject navigation', async () => {
   const base = { generation: 12, expectedStoreId: 'store' };
   const read = { method: 'settings.archive.read', ...base, offset: 0 };
   const restore = { method: 'settings.archive.restore', ...base, sessionId: 'chat', revision: 1 };
@@ -764,7 +764,7 @@ test('archive settings only relay scoped display metadata, a single restore and 
     await f.request({ ...read, expectedStoreId: 'foreign' });
     expect(f.actions()).toEqual([]);
     f.intent(intent);
-    expect(f.actions()).toEqual([{ ...intent, instanceId: 'first' }]);
+    expect(f.actions()).toEqual([]);
   } finally {
     f.host.dispose();
   }
