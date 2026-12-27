@@ -318,6 +318,7 @@ export function renderNativeToolGroup(
   };
   const childOperation = (model: DesktopMessage) =>
     model.toolName === 'spawn_agent' || model.toolName === 'follow_up_agent';
+  const pauseChildMotion = options.executionUnconfirmed || options.observationUnavailable;
   const waitingForSpawn = (model: DesktopMessage) =>
     model.toolName === 'spawn_agent' &&
     !model.approval &&
@@ -339,6 +340,7 @@ export function renderNativeToolGroup(
         identity: agent.identity,
         name: agent.name,
         knownName: true,
+        executionUnconfirmed: model.executionUnconfirmed,
         status: agent.workStatus,
         onOpen: props?.childDetail?.onOpen,
       };
@@ -355,6 +357,7 @@ export function renderNativeToolGroup(
       identity: agent?.identity,
       name: name ?? displayText('activity', 'subagent'),
       knownName: name !== undefined,
+      executionUnconfirmed: model.executionUnconfirmed,
       status:
         liveStart && (!agent?.workStatus || agent.workStatus === 'planned')
           ? ('running' as const)
@@ -365,7 +368,8 @@ export function renderNativeToolGroup(
   };
   const agentTool = (model: DesktopMessage) => {
     const child = savedChildWork(model);
-    if (child) return <ChildAgentCreationLine creations={[child]} />;
+    if (child)
+      return <ChildAgentCreationLine creations={[child]} motionPaused={pauseChildMotion} />;
     if (waitingForSpawn(model)) return null;
     const followUp = model.toolName === 'follow_up_agent';
     const fact = factFor(model);
@@ -420,6 +424,7 @@ export function renderNativeToolGroup(
           return identity ? [identity] : [];
         })}
         pending={pending}
+        members={members}
         expanded={
           controls.expandedItems[id] ??
           members.some((row) => controls.expandedItems[detailKey(row)])
@@ -477,10 +482,12 @@ export function renderNativeToolGroup(
     return (
       <ChildAgentCreationLine
         creations={creations}
+        motionPaused={pauseChildMotion}
         group={{
           count: creationGroup.expected,
           created: creationGroup.succeeded,
           pending: creationGroup.pending,
+          members: creationGroup.members,
           creationsSettled: creationGroup.creationsSettled,
         }}
         expanded={controls.expandedItems[key]}
@@ -489,7 +496,13 @@ export function renderNativeToolGroup(
         renderDetails={() =>
           steps.map((step) => {
             if (step.kind !== 'wait' && step.creation)
-              return <ChildAgentCreationLine key={step.key} creations={[step.creation]} />;
+              return (
+                <ChildAgentCreationLine
+                  key={step.key}
+                  creations={[step.creation]}
+                  motionPaused={pauseChildMotion}
+                />
+              );
             if (step.kind !== 'wait')
               return <Fragment key={step.key}>{agentTool(step.row)}</Fragment>;
             return (

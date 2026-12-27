@@ -274,37 +274,62 @@
   line-height: 1;
 }
 .kite-client [data-child-color="0"] {
+  --child-agent-face: #4b96d9;
   --child-agent-color: var(--child-agent-blue);
 }
 .kite-client [data-child-color="1"] {
+  --child-agent-face: #9c78ed;
   --child-agent-color: var(--child-agent-purple);
 }
 .kite-client [data-child-color="2"] {
+  --child-agent-face: #4e9f7a;
   --child-agent-color: var(--child-agent-green);
 }
 .kite-client [data-child-color="3"] {
+  --child-agent-face: #c48a3d;
   --child-agent-color: var(--child-agent-amber);
 }
 .kite-client [data-child-color="4"] {
+  --child-agent-face: #df69a8;
   --child-agent-color: var(--child-agent-pink);
 }
 .kite-client [data-child-color="5"] {
+  --child-agent-face: #85a04e;
   --child-agent-color: var(--child-agent-lime);
 }
 .kite-client [data-child-color="6"] {
+  --child-agent-face: #e07f49;
   --child-agent-color: var(--child-agent-orange);
 }
 .kite-client [data-child-color="7"] {
+  --child-agent-face: #4fa5a5;
   --child-agent-color: var(--child-agent-cyan);
 }
 .kite-client [data-child-color="8"] {
+  --child-agent-face: #647fee;
   --child-agent-color: var(--child-agent-indigo);
 }
 .kite-client [data-child-color="9"] {
+  --child-agent-face: #b878cf;
   --child-agent-color: var(--child-agent-orchid);
 }
 .kite-client .approval-child-icon[data-child-color] {
   color: var(--child-agent-color);
+}
+@media (forced-colors: none) {
+  .kite-client .approval-child-icon[data-child-color]:not(.child-agent-icon-slot, [data-neutral]) {
+    --agent-feature: #18171e;
+    --agent-cream: #fff3dd;
+    --agent-bill: #ffca59;
+    --agent-wool: #f797ca;
+    color: var(--child-agent-face);
+    [data-theme="dark"] & {
+      --agent-cream: #fff8e6;
+      --agent-bill: #c06424;
+      --agent-wool: #ffe3eb;
+      color: color-mix(in oklab, var(--child-agent-color) 62%, var(--foreground));
+    }
+  }
 }
 .kite-client .approval-child-icon[data-neutral] {
   color: inherit;
@@ -1010,6 +1035,7 @@
 
 .kite-client .agent-turn-summary,
 .kite-client .conversation-trace-trigger > .conversation-trace-line,
+.kite-client .conversation-reasoning > .conversation-trace-line,
 .kite-client .tool-activity-summary {
   column-gap: 6px;
 }

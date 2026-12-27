@@ -534,7 +534,7 @@ export function desktopToolPresentation(
       : {}),
     ...(known && fact.definitionId === 'web.search' ? { webSearchReceipt: true as const } : {}),
     // Classification follows the original definition, not a remote display name.
-    // It changes only completed Trace summaries, not versioned result rendering.
+    // Trace icons and completed summaries share it. Result readers still check versions.
     ...(mcp
       ? { toolSummaryCategory: 'mcp' as const, ...(app ? { mcpAppId: app.entryId } : {}) }
       : known && fact.definitionId === 'skills.load'

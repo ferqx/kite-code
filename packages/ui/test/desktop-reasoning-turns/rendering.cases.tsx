@@ -1,6 +1,4 @@
 import { expect, test } from 'bun:test';
-import { AiBrain01Icon, BookOpen01Icon, TerminalIcon } from '@hugeicons/core-free-icons';
-import { HugeiconsIcon } from '@hugeicons/react';
 import { JSDOM } from 'jsdom';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -9,6 +7,9 @@ import { BrowserTasksContext } from '../../src/desktop/BrowserTaskCard';
 import { Conversation } from '../../src/desktop/Conversation';
 import { MessageContent } from '../../src/desktop/MessageContent';
 import { ToolActivity } from '../../src/desktop/ToolActivity';
+import { ToolGlyphIcon } from '../../src/desktop/ToolMessageIcon';
+import { type ToolGlyph, toolGlyphs } from '../../src/desktop/tool-glyphs';
+import { toolIconMotion } from '../../src/desktop/tool-icon-motion';
 import type { Message } from '../../src/desktop/types';
 import { desktopStyles } from '../desktop-styles.fixture';
 import {
@@ -22,6 +23,22 @@ import {
 } from './fixture';
 
 export function registerRenderingTests() {
+  test('each tool glyph has one finite animation track per moving part and keeps its drawing at rest', () => {
+    for (const kind of Object.keys(toolGlyphs) as ToolGlyph[]) {
+      const renderIcon = (moving: boolean) =>
+        renderToStaticMarkup(<ToolGlyphIcon kind={kind} moving={moving} />);
+      const active = renderIcon(true);
+      expect(active.replace(' data-moving="true"', ''), kind).toBe(renderIcon(false));
+      const { parts } = toolIconMotion(kind);
+      expect(parts.length, kind).toBeGreaterThan(0);
+      expect(parts.length, kind).toBe(active.match(/data-part=/gu)?.length ?? 0);
+      for (const track of parts) {
+        expect(JSON.stringify(track), kind).not.toMatch(/NaN|Infinity|undefined|null/u);
+        expect(new Set(track.map((frame) => JSON.stringify(frame))).size, kind).toBeGreaterThan(1);
+      }
+    }
+  });
+
   test('tool details keep the actual output without a routine status line', () => {
     for (const status of ['queued', 'running', 'completed'] as const) {
       const message: Message = {
@@ -873,7 +890,7 @@ export function registerRenderingTests() {
     });
   });
 
-  test('conversation trace shows progress on the active header and restores its original icon', () => {
+  test('a trace mirrors the newest running tool and keeps failures local to the failed row', () => {
     const thought = { ...thinking('run'), reasoningSource: 'original-thought' };
     const read: Message = {
       id: 'read',
@@ -927,15 +944,16 @@ export function registerRenderingTests() {
     const summary = '.conversation-trace > button > .conversation-trace-line';
     const paths = (node: ParentNode) =>
       [...node.querySelectorAll('path')].map((path) => path.getAttribute('d'));
-    const expectIcon = (line: Element, icon: typeof AiBrain01Icon) => {
+    const expectIcon = (line: Element, name: string, moving = false) => {
       const marker = line.firstElementChild!;
       expect(line.hasAttribute('data-trace-line')).toBe(true);
       expect(marker.getAttribute('data-slot')).toBe('trace-icon');
       expect(marker.getAttribute('aria-hidden')).toBe('true');
-      expect(marker.querySelector('svg')).not.toBeNull();
-      expect(paths(marker)).toEqual(
-        paths(new JSDOM(renderToStaticMarkup(<HugeiconsIcon icon={icon} />)).window.document),
-      );
+      expect(marker.querySelector('.conversation-trace-progress')).toBeNull();
+      const svg = marker.querySelector('svg')!;
+      expect(svg.getAttribute('data-tool-glyph')).toBe(name);
+      expect(svg.hasAttribute('data-moving')).toBe(moving);
+      return svg;
     };
 
     const expectProgress = (line: Element) => {
@@ -943,35 +961,69 @@ export function registerRenderingTests() {
       expect(marker.getAttribute('data-slot')).toBe('trace-icon');
       expect(marker.getAttribute('aria-hidden')).toBe('true');
       const sparkles = marker.querySelector('svg.conversation-trace-progress')!;
+      expect(sparkles.getAttribute('fill')).toBe('currentColor');
       expect(sparkles.querySelector('path.conversation-trace-star')).not.toBeNull();
       expect(sparkles.querySelector('path.conversation-trace-spark')).not.toBeNull();
       expect(sparkles.querySelector('path.conversation-trace-dot')).not.toBeNull();
     };
-    expectProgress(traceHeadings(renderTrace([thought]))[0]!);
+    const activeThought = traceHeadings(renderTrace([thought]))[0]!;
+    expectProgress(activeThought);
     const completedThought = traceHeadings(renderTrace([complete(thought)]))[0]!;
     expect(completedThought.textContent).toBe('已思考');
-    expectIcon(completedThought, AiBrain01Icon);
-    expectIcon(traceHeadings(renderTrace([complete(read)]))[0]!, BookOpen01Icon);
+    expect(completedThought.querySelector('.conversation-trace-progress')).toBeNull();
+    expect(completedThought.querySelector('.trace-thought')?.getAttribute('fill')).toBe(
+      'currentColor',
+    );
+    expect(completedThought.querySelector('.conversation-trace-star')?.outerHTML).toBe(
+      activeThought.querySelector('.conversation-trace-star')?.outerHTML,
+    );
+    expect(paths(completedThought)).toEqual(paths(activeThought));
+    expectIcon(traceHeadings(renderTrace([complete(read)]))[0]!, 'read');
     const running = renderTrace([complete(thought), read, shell]).querySelector(summary)!;
     expect(running.textContent).toBe('运行命令');
     expect(running.getAttribute('data-status')).toBe('running');
-    expectProgress(running);
-    expectProgress(renderTrace([complete(thought), read, complete(shell)]).querySelector(summary)!);
+    expectIcon(running, 'shell', true);
+    const concurrent = renderTrace([complete(thought), read, shell], true);
+    const outer = expectIcon(concurrent.querySelector(summary)!, 'shell', true);
+    const inner = expectIcon(
+      concurrent.querySelector('.shell-activity .tool-activity-summary')!,
+      'shell',
+      true,
+    );
+    expect(paths(outer)).toEqual(paths(inner));
+    expectIcon(concurrent.querySelector('.tool-activity-step')!, 'read', true);
+    expectIcon(
+      renderTrace([complete(thought), read, complete(shell)]).querySelector(summary)!,
+      'read',
+      true,
+    );
+
+    const failed = { ...complete(read), status: 'failed' as const, text: 'read failed' };
+    for (const last of [shell, complete(shell)]) {
+      const mixed = renderTrace([complete(thought), failed, last], true);
+      const title = mixed.querySelector(summary)!;
+      expect(title.getAttribute('data-status')).not.toBe('error');
+      expect(title.closest('.conversation-trace')!.hasAttribute('data-chain-active')).toBe(
+        !last.settled,
+      );
+      expect(
+        mixed.querySelector('.tool-activity-summary[data-status="error"]')?.textContent,
+      ).toContain('读取');
+      expect(mixed.querySelectorAll('[data-status="error"]')).toHaveLength(1);
+    }
 
     const grouped = renderTrace([complete(thought), complete(read), complete(shell)], true);
-    expectIcon(grouped.querySelector(summary)!, BookOpen01Icon);
+    expectIcon(grouped.querySelector(summary)!, 'read');
     const reasoningLine = grouped.querySelector(
       '.conversation-reasoning .conversation-trace-line',
     )!;
-    expectIcon(reasoningLine, AiBrain01Icon);
+    expect(paths(reasoningLine)).toEqual(paths(completedThought));
+    expect(reasoningLine.querySelector('.conversation-trace-progress')).toBeNull();
     expect(reasoningLine.textContent).toBe('已思考');
-    expectIcon(
-      grouped.querySelector('.conversation-trace-steps .tool-activity-step')!,
-      BookOpen01Icon,
-    );
+    expectIcon(grouped.querySelector('.conversation-trace-steps .tool-activity-step')!, 'read');
     expectIcon(
       grouped.querySelector('.conversation-trace-steps .shell-activity .tool-activity-summary')!,
-      TerminalIcon,
+      'shell',
     );
     const css = desktopStyles();
     const guideSelector = css.match(/([^{}]+)\{\s*--trace-guide-width:/)?.[1];
@@ -1863,7 +1915,16 @@ export function registerRenderingTests() {
       const heading = dom.window.document.querySelector('.conversation-trace > button')!;
       expect(heading.textContent).toBe(expected);
       expect(heading.querySelector('[data-status="running"]')).toBeNull();
-      expect(heading.querySelector('.conversation-trace-progress') !== null).toBe(showProgress);
+      expect(heading.querySelector('.conversation-trace-progress')).toBeNull();
+      expect(heading.getAttribute('aria-description') === '进行中').toBe(showProgress);
+      expect(heading.querySelector('[data-moving]')).toBeNull();
+      const continuing = tail === pending && (status === 'running' || status === 'waiting');
+      expect(heading.closest('.conversation-trace')!.hasAttribute('data-chain-active')).toBe(
+        continuing,
+      );
+      expect(heading.querySelector('svg')!.getAttribute('data-tool-glyph')).toBe(
+        tail === pending && status !== 'completed' ? 'shell' : 'read',
+      );
       dom.window.close();
     }
   });

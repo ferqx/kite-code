@@ -1250,6 +1250,12 @@ test('exact pending answers and approvals outrank parallel activity and withdraw
     );
     const title = traceHeadings(dom.window.document)[0];
     expect(title?.textContent).toBe(expected);
+    if (steps.some((step) => step === approval) && expected === '等待审批') {
+      expect(title?.querySelector('[data-tool-glyph="write"]')).toBeTruthy();
+    }
+    if (expected === '等待回答') {
+      expect(title?.querySelector('[data-tool-glyph="ask"]')).toBeTruthy();
+    }
     if (expected.startsWith('等待') || unconfirmed) {
       expect(title?.getAttribute('data-status')).not.toBe('running');
       expect(title?.querySelector('.conversation-trace-progress')).toBeNull();
@@ -1740,6 +1746,14 @@ test('completed Trace summaries preserve original single-step disclosure and det
     );
     dom.window.close();
   }
+  const recovered = renderSummary([
+    completed('failed', 'read_file', { status: 'failed' }),
+    completed('changed', 'edit_file'),
+  ]);
+  const heading = traceHeadings(recovered.window.document)[0]!;
+  expect(heading.textContent).toBe('编辑了文件');
+  expect(heading.querySelector('[data-tool-glyph="edit"]')).toBeTruthy();
+  recovered.window.close();
   const edits = renderSummary([completed('one', 'edit_file'), completed('two', 'edit_file')]);
   expect(edits.window.document.querySelector('.conversation-trace > button')?.textContent).toBe(
     '编辑了文件',

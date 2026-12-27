@@ -11,7 +11,8 @@ import {
 } from './components/ui/trace';
 import { DeferredProcessContent } from './DeferredProcessContent';
 import { useTranslation } from './i18n';
-import { approvalLabel, computerTargetLabel, ToolApproval, toolIcon } from './tool-activity-labels';
+import { ToolMessageIcon } from './ToolMessageIcon';
+import { approvalLabel, computerTargetLabel, ToolApproval } from './tool-activity-labels';
 import { canDisplayToolOutcome } from './tool-receipt-display';
 import type { Message } from './types';
 
@@ -95,7 +96,7 @@ export function ComputerToolStep({
   const heading = (
     <>
       <TraceIcon>
-        <HugeiconsIcon icon={toolIcon(step)} />
+        <ToolMessageIcon message={step} />
       </TraceIcon>
       <TraceTitle>
         {t('computerOperation')}{' '}

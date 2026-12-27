@@ -9,8 +9,7 @@ import {
   isImageGenerationTool,
   isImageViewTool,
   isStandaloneTraceTool,
-  latestRunningTraceTool,
-  traceInteractionTitle,
+  traceInteraction,
   traceKey,
 } from '../ConversationTrace';
 import { NativeButton } from '../components/ui/button';
@@ -20,10 +19,13 @@ import { GeneratedImageSwitcher } from '../GeneratedImageSwitcher';
 import { useTranslation } from '../i18n';
 import { cn } from '../lib/utils';
 import { mcpLoginTraceOutcome } from '../mcp-login-presentation';
-import { ToolActivity, toolTraceTitle } from '../ToolActivity';
+import { ToolActivity } from '../ToolActivity';
 import {
   completedBrowserTrace,
+  completedToolSummary,
   computerTargetLabel,
+  latestRunningTraceTool,
+  toolTraceParts,
   traceActionSummaries,
   usedBrowserLabel,
 } from '../tool-activity-labels';
@@ -940,7 +942,8 @@ export function useConversationProjection(
           const tools = steps.filter((item) => item.role === 'tool');
           const currentTrace =
             ongoing && !ended && lastTurnEntry && !reply && index === blocks.length - 1;
-          const interaction = turnActive ? traceInteractionTitle(tools) : undefined;
+          const waiting = turnActive ? traceInteraction(tools) : undefined;
+          const interaction = waiting?.title;
           const runningTool = turnActive ? latestRunningTraceTool(tools) : undefined;
           const trailing = block.at(-1);
           const activeReasoning =
@@ -968,18 +971,25 @@ export function useConversationProjection(
               ? headingTool.toolName === 'browser_execute'
               : !hasBrowserTask && !activeReasoning && completedBrowserTrace(tools));
           const computer = isComputerStep(first);
+          const outcome = mcpLoginTraceOutcome(tools, interaction);
+          const parts =
+            !computer && !outcome && headingTool ? toolTraceParts(headingTool) : undefined;
           const summary = computer
             ? [commonText('computerControl'), computerTargetLabel(first.target)].join(' · ')
-            : (mcpLoginTraceOutcome(tools, interaction) ??
-              (headingTool
-                ? toolTraceTitle(headingTool)
-                : activeReasoning
-                  ? uiText('thinking')
-                  : tools.length
-                    ? browserSummary
-                      ? usedBrowserLabel()
-                      : completedToolActions(tools, completedSummary) || uiText('toolExecution')
-                    : uiText('thought')));
+            : (outcome ??
+              parts?.[0] ??
+              (activeReasoning
+                ? uiText('thinking')
+                : tools.length
+                  ? browserSummary
+                    ? usedBrowserLabel()
+                    : completedToolActions(tools, completedSummary) || uiText('toolExecution')
+                  : uiText('thought')));
+          const summaryTool = computer
+            ? (runningTool ?? first)
+            : (waiting?.tool ??
+              headingTool ??
+              (completedSummary && !browserSummary ? tools.find(completedToolSummary) : undefined));
           const boundary = precedingMessage(index);
           const id = computer
             ? `activity-group:${first.presentationKey ?? first.id}`
@@ -999,6 +1009,9 @@ export function useConversationProjection(
               steps={steps}
               label={summary}
               browserSummary={browserSummary}
+              target={parts?.[1]}
+              headingTool={summaryTool}
+              chainActive={currentTrace && turnActive && !activity?.unavailable}
               running={running}
               showProgress={computer ? !!runningTool : showProgress}
               activeReasoning={activeReasoning}

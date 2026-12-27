@@ -286,9 +286,20 @@ try {
     process.exit(0);
   }
   assert.equal((await checkpoint('running')).images, 0);
+  const picture = page.locator('.tool-image-activity svg[data-tool-glyph="view"]');
+  const pictureMotion = () =>
+    picture.evaluate((icon) =>
+      icon
+        .getAnimations({ subtree: true })
+        .some((animation) => animation.effect?.getTiming().iterations === Infinity),
+    );
+  const drawing = await picture.innerHTML();
+  assert.equal(await pictureMotion(), true);
   await page.evaluate(() => window.toolImageFixture.show());
   await page.waitForFunction(() => window.toolImageFixture.snapshot().pending === 1);
   const loading = await checkpoint('loading');
+  assert.equal(await picture.innerHTML(), drawing);
+  assert.equal(await pictureMotion(), false);
   assert.equal(loading.images, 0);
   assert.ok(loading.busy > 0);
   await page.locator('.tool-image-activity > .tool-activity-summary').click();
@@ -429,6 +440,8 @@ try {
   assert.equal((await checkpoint('batch-collapsed')).images, 0);
   await page.evaluate(() => window.toolImageFixture.show('failed'));
   assert.equal((await checkpoint('tool-failed')).images, 0);
+  assert.equal(await picture.innerHTML(), drawing);
+  assert.equal(await pictureMotion(), false);
   await page.evaluate(() => window.toolImageFixture.show('user'));
   await page.waitForFunction(() => window.toolImageFixture.snapshot().pending === 1);
   await page.evaluate(() => window.toolImageFixture.release());
@@ -508,6 +521,14 @@ try {
       15,
   );
   const inProgress = await checkpoint('generation-progress');
+  const generationIcon = page.locator('.image-generation-badge svg[data-tool-glyph="generate"]');
+  const generationMotion = () =>
+    generationIcon.evaluate((svg) => svg.getAnimations({ subtree: true }).length);
+  assert.ok(await generationMotion());
+  assert.match(
+    await generationIcon.evaluate((svg) => getComputedStyle(svg).color),
+    /^rgb\((\d+), \1, \1\)$/u,
+  );
   assert.ok(Number(inProgress.progress) > Number(requested.progress));
   assert.match(inProgress.badge!, /^约\d+%$/);
   await page
@@ -516,6 +537,7 @@ try {
   await showGeneration('generation-unconfirmed');
   const disconnected = await checkpoint('generation-unconfirmed');
   assert.equal(disconnected.badge, '等待确认');
+  assert.equal(await generationMotion(), 0);
   assert.equal(disconnected.progress, null);
   assert.equal(
     await page

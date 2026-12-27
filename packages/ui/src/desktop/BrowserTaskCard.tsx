@@ -1,4 +1,4 @@
-import { ArrowDown01Icon, BrowserIcon, TerminalIcon } from '@hugeicons/core-free-icons';
+import { ArrowDown01Icon, BrowserIcon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
   createContext,
@@ -12,7 +12,6 @@ import {
 } from 'react';
 import { useConversationReadActive } from '../conversation-activity';
 import { BrowserTaskPreview } from './BrowserTaskPreview';
-import { browserControlIcon } from './browser-control-icon';
 import { type BrowserTaskRoute, browserTaskGroups } from './browser-task-groups';
 import { browserTaskRecords } from './browser-task-records';
 import { NativeButton } from './components/ui/button';
@@ -20,6 +19,7 @@ import { TraceCollapsible, TraceIcon } from './components/ui/trace';
 import { DeferredProcessContent } from './DeferredProcessContent';
 import { displayText, useTranslation } from './i18n';
 import type { SessionBrowserTabInfo, SessionTabsModel } from './SessionTabs';
+import { ToolGlyphIcon, ToolMessageIcon } from './ToolMessageIcon';
 import { completedBrowserTool, usedBrowserLabel } from './tool-activity-labels';
 import type { Message } from './types';
 import { useBrowserResultMotion } from './use-browser-result-motion';
@@ -452,7 +452,7 @@ export function BrowserTaskCard({
       ? uiText('restoreBackgroundPage')
       : uiText('viewInBuiltInBrowser');
   const browserIcon = (
-    <HugeiconsIcon icon={browserControlIcon} className="browser-task-icon" aria-hidden="true" />
+    <ToolGlyphIcon kind="browser" className="browser-task-icon" moving={active && live} />
   );
   return (
     <TraceCollapsible
@@ -481,7 +481,7 @@ export function BrowserTaskCard({
         <span className="browser-task-details">
           <span className="browser-task-bar">
             <span className="browser-task-surface">
-              <HugeiconsIcon icon={browserControlIcon} size={20} aria-hidden="true" />
+              <ToolGlyphIcon kind="browser" moving={active && live} size={20} />
               {browserName()}
             </span>
           </span>
@@ -532,11 +532,7 @@ export function BrowserTaskCard({
           <ol className="browser-task-steps">
             {messages.map((item) => (
               <li key={item.presentationKey ?? item.id}>
-                <HugeiconsIcon
-                  icon={item.toolName === 'shell_execute' ? TerminalIcon : browserControlIcon}
-                  size={14}
-                  aria-hidden="true"
-                />
+                <ToolMessageIcon message={item} />
                 <bdi>{stepLabel(item)}</bdi>
               </li>
             ))}

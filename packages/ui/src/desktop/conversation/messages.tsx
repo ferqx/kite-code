@@ -20,7 +20,11 @@ import {
 } from 'react';
 import { useConversationActivity } from '../../conversation-activity';
 import { ChildAgentIcon } from '../ApprovalHeader';
-import { ChildAgentStatusButton, formatChildAgentNames } from '../ChildAgentCreationLine';
+import {
+  ChildAgentIconStrip,
+  ChildAgentStatusButton,
+  formatChildAgentNames,
+} from '../ChildAgentCreationLine';
 import { CodeCopyEligibilityContext } from '../clipboard';
 import { NativeButton } from '../components/ui/button';
 import { Collapsible, CollapsibleTrigger } from '../components/ui/collapsible';
@@ -576,11 +580,11 @@ export function AgentResultNotice({
               title={title}
             >
               <TraceLine className="conversation-trace-line child-agent-creation-line">
-                <span className="child-agent-creation-icons" aria-hidden="true">
+                <ChildAgentIconStrip>
                   {children.map(({ executionId, identity }) => (
                     <ChildAgentIcon key={executionId} identity={identity} />
                   ))}
-                </span>
+                </ChildAgentIconStrip>
                 <TraceTitle>{heading}</TraceTitle>
                 <TraceDescription>· {receiptLabel}</TraceDescription>
                 <TraceIcon className="conversation-trace-chevron">

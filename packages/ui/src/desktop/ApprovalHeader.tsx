@@ -1,56 +1,24 @@
 import {
   AiSearch01Icon,
   AiWebBrowsingIcon,
-  AnchorIcon,
   ArrowLeft01Icon,
   ArrowRight01Icon,
-  BellIcon,
-  CameraIcon,
-  CloudIcon,
   CursorPointer01Icon,
-  DiamondIcon,
   Edit02Icon,
   File01Icon,
-  FlagIcon,
-  FlashIcon,
-  FlowerIcon,
-  GiftIcon,
   GitBranchIcon,
-  KeyIcon,
-  LeafIcon,
-  MoonIcon,
-  MusicNoteIcon,
   PlugSocketIcon,
   Shield01Icon,
-  StarIcon,
-  SunIcon,
   TerminalIcon,
-  UmbrellaIcon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { createContext, type ReactNode, useContext } from 'react';
+import { childAgentGlyphs } from './child-agent-glyphs';
 import { displayText, useTranslation } from './i18n';
+import { iconMotion, useIconMotion } from './icon-motion';
 
 import { Button } from './ui';
 
-const childIcons = [
-  FlowerIcon,
-  StarIcon,
-  DiamondIcon,
-  SunIcon,
-  MoonIcon,
-  LeafIcon,
-  CloudIcon,
-  FlashIcon,
-  MusicNoteIcon,
-  FlagIcon,
-  AnchorIcon,
-  KeyIcon,
-  BellIcon,
-  UmbrellaIcon,
-  GiftIcon,
-  CameraIcon,
-];
 const childColorCount = 10;
 
 /** Verified zero-based child order. A missing entry waits for the host directory. */
@@ -61,7 +29,7 @@ export function childAgentAppearance(identity: string, slot?: number) {
   // A standalone view may only have the child's stable identity.
   let hash = 2166136261;
   for (const character of identity) hash = Math.imul(hash ^ character.charCodeAt(0), 16777619);
-  return { icon: (hash >>> 0) % childIcons.length, color: (hash >>> 8) % childColorCount };
+  return { icon: (hash >>> 0) % childAgentGlyphs.length, color: (hash >>> 8) % childColorCount };
 }
 
 export function useChildAgentAppearance(identity?: string) {
@@ -76,12 +44,27 @@ export function useChildAgentAppearance(identity?: string) {
 export function ChildAgentIcon({
   identity,
   neutral = false,
+  moving = false,
+  fallback,
 }: {
   identity?: string;
   neutral?: boolean;
+  moving?: boolean;
+  fallback?: ReactNode;
 }) {
   const appearance = useChildAgentAppearance(identity);
-  const glyph = appearance ? childIcons[appearance.icon] : identity ? undefined : FlowerIcon;
+  const glyph = appearance
+    ? childAgentGlyphs[appearance.icon]
+    : identity || fallback
+      ? undefined
+      : childAgentGlyphs[0];
+  // Stagger adjacent animals while keeping all views of one child in sync.
+  const phase = ((appearance?.icon ?? 0) * 0.382) % 1;
+  const ref = useIconMotion(
+    moving && glyph ? iconMotion(glyph.duration, glyph.frame) : undefined,
+    phase,
+  );
+  if (!appearance && fallback) return fallback;
   const numbered = !!appearance && !glyph;
   const placeholder = !!identity && !appearance;
   return (
@@ -94,10 +77,26 @@ export function ChildAgentIcon({
       data-child-icon={appearance?.icon}
       data-child-color={appearance?.color}
       data-neutral={neutral || undefined}
+      data-moving={moving || undefined}
       aria-hidden="true"
     >
       {glyph ? (
-        <HugeiconsIcon icon={glyph} size="var(--ui-icon-size, 14px)" aria-hidden="true" />
+        <svg
+          ref={ref}
+          data-agent-glyph={glyph.name}
+          width="14"
+          height="14"
+          viewBox="0 0 24 24"
+          stroke="currentColor"
+          fill="none"
+          strokeWidth="1.95"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+          focusable="false"
+        >
+          {glyph.drawing}
+        </svg>
       ) : (
         numbered && appearance.icon + 1
       )}

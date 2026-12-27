@@ -256,6 +256,7 @@ export {
 export { statusLabel } from './status';
 export { streamingMarkdownBlocks } from './streaming-markdown-blocks';
 export { ToolActivity, ToolRow } from './ToolActivity';
+export { ToolGlyphIcon } from './ToolMessageIcon';
 export * from './trajectory';
 export {
   buildTrajectoryWorkbench,

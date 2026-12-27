@@ -51,87 +51,6 @@
 .kite-client .conversation-trace-line {
   min-height: 32px;
 }
-.kite-client .conversation-trace-progress {
-  color: var(--foreground);
-  overflow: visible;
-}
-.kite-client .conversation-trace-progress > :is(path, g, circle) {
-  transform-box: fill-box;
-  transform-origin: center;
-  rotate: 0deg;
-  scale: 1;
-}
-@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-  .kite-client .conversation-trace-progress {
-    --trace-sparkle-cycle: 2s;
-  }
-  .kite-client .conversation-trace-star {
-    fill: currentColor;
-    fill-opacity: 0.12;
-    animation: conversation-trace-star-turn calc(var(--trace-sparkle-cycle) * 2) ease-in-out
-      infinite;
-  }
-  .kite-client .conversation-trace-spark {
-    animation: conversation-trace-spark-glow var(--trace-sparkle-cycle) ease-in-out infinite;
-  }
-  .kite-client .conversation-trace-dot {
-    animation: conversation-trace-dot-glow var(--trace-sparkle-cycle) ease-in-out infinite;
-  }
-}
-/* Two half-turns advance in the same direction, leaving a rest after each. */
-@keyframes conversation-trace-star-turn {
-  from {
-    rotate: 0deg;
-  }
-  /* Grow only as the tips clear the two smaller stars. */
-  5%,
-  13%,
-  55%,
-  63% {
-    scale: 1;
-  }
-  9%,
-  59% {
-    fill-opacity: 1;
-    scale: 1.18;
-  }
-  18%,
-  50% {
-    rotate: 0.5turn;
-    fill-opacity: 0.12;
-  }
-  68%,
-  to {
-    rotate: 1turn;
-    fill-opacity: 0.12;
-  }
-}
-@keyframes conversation-trace-spark-glow {
-  0%,
-  42%,
-  66%,
-  100% {
-    opacity: 0.35;
-    scale: 0.75;
-  }
-  54% {
-    opacity: 1;
-    scale: 1.65;
-  }
-}
-@keyframes conversation-trace-dot-glow {
-  0%,
-  66%,
-  90%,
-  100% {
-    opacity: 0.35;
-    scale: 0.75;
-  }
-  78% {
-    opacity: 1;
-    scale: 2;
-  }
-}
 .kite-client .conversation-trace-line,
 .kite-client .conversation-turn-notice {
   font-size: var(--conversation-text-size);
@@ -140,6 +59,10 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.kite-client .trace-target-space {
+  display: inline-block;
+  width: 6px;
 }
 .kite-client .conversation-trace-trigger:not(:disabled):hover .conversation-trace-line {
   color: var(--foreground);
@@ -666,7 +589,7 @@
 .kite-client .tool-activity-marker-content {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
@@ -980,7 +903,7 @@
 .kite-client .tool-activity-step {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   padding: var(--conversation-control-padding) 0;
   min-height: 32px;
   color: inherit;
@@ -990,7 +913,7 @@
 .kite-client .tool-step-content {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
   overflow: hidden;
 }
@@ -998,7 +921,7 @@
   display: flex;
   flex-wrap: nowrap;
   align-items: baseline;
-  gap: 8px;
+  gap: 6px;
   line-height: 24px;
   min-width: 0;
   overflow: hidden;
@@ -1007,10 +930,6 @@
 .kite-client .tool-step-title {
   font-weight: 400;
   flex: none;
-}
-.kite-client [data-stable-file-tool] .tool-step-heading,
-.kite-client .tool-activity-marker-content[data-web-fetch] {
-  gap: 6px;
 }
 .kite-client [data-agent-message-send] :is(.tool-activity-title, .tool-step-title) {
   flex-shrink: 1;
@@ -1028,9 +947,6 @@
 }
 .kite-client .tool-activity-summary > .tool-step-preview {
   flex-shrink: 1;
-}
-.kite-client .tool-edit-heading[data-file-edit] .tool-label {
-  min-inline-size: 3em;
 }
 .kite-client .tool-activity .file-link {
   height: auto;

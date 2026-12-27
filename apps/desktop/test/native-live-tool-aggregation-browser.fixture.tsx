@@ -9,6 +9,7 @@ import {
 } from '@kite-ai/client';
 import {
   ChildAgentCreationLine,
+  ChildAgentIconSlotsContext,
   SessionPage,
   ToolActivity,
   type Message as ToolMessage,
@@ -1514,6 +1515,7 @@ export interface ToolScrollIsland {
 declare global {
   interface Window {
     toolScrollIsland: ToolScrollIsland;
+    finishSpacingChild(): void;
   }
 }
 function ToolScrollIslandPage() {
@@ -1697,7 +1699,55 @@ function ToolScrollIslandPage() {
     />
   );
 }
+function ChildIconGroupPage() {
+  const [expanded, setExpanded] = useState(false);
+  const names = [
+    '指标复核',
+    '视觉清单',
+    '主题配色',
+    '搜索核验',
+    '会话样式',
+    '页面状态',
+    '文件审阅',
+  ];
+  const creations = names.map((name) => ({
+    key: name,
+    identity: name,
+    name,
+    status: 'running' as const,
+    onOpen: () => {},
+  }));
+  return (
+    <div className="kite-client">
+      <div className="agent-turn-body" style={{ width: 320 }}>
+        <ChildAgentIconSlotsContext.Provider
+          value={new Map(names.map((name, i) => [name, i === 1 ? 12 : i]))}
+        >
+          <ChildAgentCreationLine
+            creations={creations}
+            group={{
+              count: names.length,
+              created: names.length,
+              pending: false,
+              creationsSettled: true,
+            }}
+            expanded={expanded}
+            onToggle={setExpanded}
+            renderDetails={() =>
+              creations.map((child) => (
+                <ChildAgentCreationLine key={child.key} creations={[child]} />
+              ))
+            }
+          />
+        </ChildAgentIconSlotsContext.Provider>
+      </div>
+    </div>
+  );
+}
+
 function ConversationSpacingPage() {
+  const [childFinished, setChildFinished] = useState(false);
+  window.finishSpacingChild = () => flushSync(() => setChildFinished(true));
   const row = (id: string, fields: Partial<ToolMessage>): ToolMessage => ({
     id,
     turnId: 'spacing-turn',
@@ -1762,9 +1812,19 @@ function ConversationSpacingPage() {
       actions={{}}
       renderToolActivity={(items, options) =>
         items[0]?.toolName === 'spawn_agent' ? (
-          <ChildAgentCreationLine
-            creations={[{ key: 'spacing-child', name: '检查间距', status: 'succeeded' }]}
-          />
+          <ChildAgentIconSlotsContext.Provider value={new Map([['spacing-child', 0]])}>
+            <ChildAgentCreationLine
+              creations={[
+                {
+                  key: 'spacing-child',
+                  identity: 'spacing-child',
+                  name: '指标与风险复核',
+                  status: childFinished ? 'succeeded' : 'running',
+                  onOpen: () => {},
+                },
+              ]}
+            />
+          </ChildAgentIconSlotsContext.Provider>
         ) : (
           <ToolActivity
             {...options}
@@ -1797,6 +1857,8 @@ createRoot(document.getElementById('root')!).render(
     <ToolScrollIslandPage />
   ) : island === 'conversation-spacing' ? (
     <ConversationSpacingPage />
+  ) : island === 'child-icons' ? (
+    <ChildIconGroupPage />
   ) : (
     <NativeDesktop nativeWindow />
   ),

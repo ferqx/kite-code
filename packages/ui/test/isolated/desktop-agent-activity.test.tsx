@@ -10,6 +10,8 @@ import {
   formatChildAgentNames,
 } from '../../src/desktop/ChildAgentCreationLine';
 import { Conversation } from '../../src/desktop/Conversation';
+import { childAgentGlyphs } from '../../src/desktop/child-agent-glyphs';
+import { iconMotion } from '../../src/desktop/icon-motion';
 import { type ChildAgentActivity, ToolActivity } from '../../src/desktop/ToolActivity';
 import type { Message } from '../../src/desktop/types';
 import { desktopStyles } from '../desktop-styles.fixture';
@@ -88,6 +90,9 @@ test('a single child creation reports creation until its actual work status is k
     );
     expect(document.querySelector('button')?.getAttribute('aria-description')).toBe(label);
     expect(document.querySelector('.tool-agent-operation')?.textContent).toBe(label);
+    expect(document.querySelector('[data-tool-glyph="agent"]')?.hasAttribute('data-moving')).toBe(
+      false,
+    );
     dom.window.close();
   }
 });
@@ -110,6 +115,11 @@ test('a working child group keeps its icon order and identifies the result of ea
     ),
   );
   const trigger = dom.window.document.querySelector('button')!;
+  expect(trigger.querySelectorAll('[data-moving]')).toHaveLength(1);
+  expect(
+    trigger.querySelector('[data-child-icon="0"][data-moving] [data-agent-glyph="cat"]'),
+  ).not.toBeNull();
+  expect(trigger.querySelector('[data-tool-glyph="agent"]')).toBeNull();
   const label = '项目入口 已完成 · 客户端测试 工作中 · 核心架构 结果未知';
   expect(trigger.getAttribute('aria-label')).toBe(label);
   expect(trigger.title).toBe(label);
@@ -177,7 +187,14 @@ test('environment child rows share the stable message and approval icon across n
     );
     const icons = dom.window.document.querySelectorAll('[data-child-icon]');
     expect(icons).toHaveLength(3);
+    expect(dom.window.document.querySelector('[data-tool-glyph="agent"]')).toBeNull();
+    expect(icons[0]!.hasAttribute('data-moving')).toBe(false);
+    expect(icons[1]!.hasAttribute('data-moving')).toBe(false);
+    expect(icons[2]!.hasAttribute('data-moving')).toBe(
+      status === 'starting' || status === 'running',
+    );
     for (const icon of icons) {
+      expect(icon.querySelector('svg')?.innerHTML).toBe(icons[0]!.querySelector('svg')!.innerHTML);
       expect(icon.getAttribute('data-child-icon')).toBe(icons[0]!.getAttribute('data-child-icon'));
       expect(icon.getAttribute('data-child-color')).toBe(
         icons[0]!.getAttribute('data-child-color'),
@@ -494,4 +511,55 @@ test('ordinary Agent mail shows the sender and unreadable-body status in its ori
   } finally {
     dom.window.close();
   }
+});
+
+test('each child drawing has a finite animation track per moving part', () => {
+  const names = new Set<string>();
+  for (const { name, drawing, duration, frame } of childAgentGlyphs) {
+    names.add(name);
+    const svg = renderToStaticMarkup(<svg aria-hidden="true">{drawing}</svg>);
+    const { parts } = iconMotion(duration, frame);
+    expect(parts.length, name).toBeGreaterThan(0);
+    expect(parts.length, name).toBe(svg.match(/data-part=/g)?.length ?? 0);
+    for (const track of parts) {
+      expect(JSON.stringify(track), name).not.toMatch(/NaN|Infinity|undefined|null/u);
+      expect(new Set(track.map((part) => JSON.stringify(part))).size, name).toBeGreaterThan(1);
+    }
+  }
+  expect(names.size).toBe(16);
+});
+
+test('creation groups animate only observed workers, even after every spawn receipt has arrived', () => {
+  const render = (paused: boolean) =>
+    renderToStaticMarkup(
+      <ChildAgentCreationLine
+        motionPaused={paused}
+        creations={(
+          [
+            'succeeded',
+            'cancelled',
+            'failed',
+            'outcome_unknown',
+            'planned',
+            'running',
+            'dispatching',
+            'running',
+          ] as const
+        ).map((status, i) => ({
+          status,
+          name: String(i),
+          key: String(i),
+          identity: String(i),
+          executionUnconfirmed: i === 7,
+        }))}
+        group={{ count: 8, created: 8, pending: false, creationsSettled: true }}
+      />,
+    );
+  const dom = new JSDOM(render(false));
+  const { document } = dom.window;
+  expect(document.querySelectorAll('[data-child-icon]')).toHaveLength(8);
+  expect(document.querySelectorAll('[data-moving]')).toHaveLength(2);
+  document.body.innerHTML = render(true);
+  expect(document.querySelector('[data-moving]')).toBeNull();
+  dom.window.close();
 });

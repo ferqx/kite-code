@@ -152,7 +152,7 @@
   border: 1px solid #dedfe2;
   border-radius: 999px;
   background: #fff;
-  color: #0068c5;
+  color: var(--foreground);
   font-variant-numeric: tabular-nums;
   font-size: 20px;
   font-weight: 600;
@@ -176,7 +176,6 @@
 :is(.dark, [data-theme="dark"]) .image-generation-badge {
   border-color: #393939;
   background: #1c1c1c;
-  color: #249dff;
 }
 .kite-client .generated-image[data-revealing] .image-generation-progress {
   opacity: 0;

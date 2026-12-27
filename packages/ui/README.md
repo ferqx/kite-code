@@ -312,9 +312,11 @@ Native 提供 `retainedPresentation` 时，输入区的模型或审核标签可�
 
 桌面会话的运行提示使用 `--conversation-text-size`（默认 14px）。[RunningTurnStatus](src/desktop/conversation/messages.tsx) 中的「进行中」和计时数字不参与扫光。思考和工具标题使用 [shadcn shimmer](https://ui.shadcn.com/docs/utils/shimmer)。[会话样式](src/desktop/styles/markdown-and-panels.css)将 Trace 行的扫光周期设为 1.35 秒，浅色主题用黑色峰值，深色主题用白色峰值。思考标题使用 1.6em 光带，工具动作与描述共用一个 `TraceTitle` 和 3.5em 光带。普通非 Trace 的 `.response-status` 仍使用 1.5 秒周期，附件等其他组件沿用全局参数。
 
-[ConversationTrace](src/desktop/ConversationTrace.tsx) 在活动摘要或单条活动思考的 `TraceIcon` 槽显示 14px「思考火花」。[图标动画](src/desktop/styles/tool-activity.css) 每 2 秒完成一轮，主星转半圈时短暂放大并填实，停住后右上和左下的星点依次放大、亮起。当前段在已核实运行的工具交接期维持图标，标题沿用原动作。静态摘要取第一条可见工具的图标，纯思考使用 AI 大脑图标。工具图标使用 `TraceIcon` 的统一尺寸。思维链中的图标和开合箭头按当前字体度量做视觉对齐，文字沿用原来的行高和间距。折叠箭头保持布局占位，只旋转内部 SVG，并遵循系统的减少动态效果设置。减少动态效果和强制颜色模式均停用思考火花动画和标题扫光。
+[ConversationTrace](src/desktop/ConversationTrace.tsx) 和 [ToolActivity](src/desktop/ToolActivity.tsx) 共用 14px 的 `TraceIcon` 槽。[ToolMessageIcon](src/desktop/ToolMessageIcon.tsx) 按宿主确认的工具身份选取 [SVG 图形](src/desktop/tool-glyphs.tsx)，保留已识别的应用图标。执行中的工具标题和对应步骤按同一文档时钟播放[关键帧](src/desktop/tool-icon-motion.ts)。仅在实际思考时播放[思考火花](src/desktop/styles/tool-icons.css)，每段思考从静止位置起步，展开的步骤跟随标题的动画进度。「思考中」和「已思考」的主星均以当前文字颜色实心填充，减少动态效果和强制颜色模式下也保留实心。主星和两个星点共用 1.5 秒的周期。主星按二次缓出曲线在 0.9 秒内转过四分之一圈，前半程转过 67.5°，最多放大 4%。两颗小星的中心固定在主星的旋转范围外，仅在原位依次缩放、亮起。思考结束时，主星用 280 毫秒回正并静止。图标和开合箭头按当前字体度量对齐，折叠箭头保留布局占位，只旋转内部 SVG。[工具行](src/desktop/styles/tool-activity.css)与聚合标题的图标、动作和目标之间各留 6px。交互标题与图标共用待处理步骤，完成摘要图标取首个贡献摘要文字的步骤。电脑操控按首步确定应用，图标动画跟随当前执行步骤。
 
-`17dcef51f` 加当前工作树在 Windows Chromium 158 运行[会话交互浏览器回归](../../apps/desktop/test/isolated/conversation-interactions-browser.test.ts)的工具过渡场景。深浅主题下逐帧检查工具回执交接、全部工具结算但轮次仍运行、轮次结束，以及 14px 图标槽与标题位置。浏览器还核对了半圈停止与小星点接力、结束时恢复原工具图标，以及减少动态效果下的静态星形。等待与执行权待核实由[思考轮次回归](test/desktop-reasoning-turns.test.tsx)覆盖。
+[会话投影](src/desktop/conversation/use-conversation-projection.tsx) 分别确定当前段是否仍在进行、标题所指的工具和实际思考步骤。工具回执交接或等待操作时，当前段标题继续扫光，已停止的步骤不播放动作。图标和扫光使用主题的中性前景色，失败色留在具体工具行及原错误详情。减少动态效果和强制颜色模式均停用图标动画和扫光。
+
+[会话交互浏览器回归](../../apps/desktop/test/native-aggregation-motion.fixture.ts)在深浅主题下逐帧检查工具交接、步骤展开、图标与标题的位置、动画同步、失败颜色和结束状态，并核对减少动态效果与强制颜色模式。[思考轮次回归](test/desktop-reasoning-turns.test.tsx)覆盖等待、并行工具及执行状态待核实。
 
 [Conversation](src/desktop/Conversation.tsx)在 Native Trace 的摘要位置显示「进行中」。[`RunningTurnStatus`](src/desktop/conversation/messages.tsx) 与终态摘要均按 `turn_timing` 的起点计算，已知时长向上取整到秒，最少显示 1 秒。实时跳秒给在途的结束通知留出 450 毫秒，每次都从原起点计算下一次跳秒，不累计延迟。首次显示、恢复显示、计时上限和终态结算都使用实际时间。宿主可用 `timerActive` 在等待历史时单独更新已核实的当前轮次计时。它不开放资源读取和交互，隐藏的缓存会话与切换期间保留的旧页面停止计时。[轮次回归](test/isolated/desktop-turn-response.test.tsx)核对不足一秒、整秒、跨分钟和接近整秒时结束通知迟到的显示。宿主提供 `TurnActivity.timerUntilMs` 时，运行计时最多显示到该时点，停止后续定时更新；该值仅影响运行中的显示。思考活动和工具随实际记录进入可折叠过程，流式正文直接显示。执行权待核实、进入等待或停止及确认终态时切换到相应的状态。终态摘要以可靠起止时间显示耗时。没有可展开过程时使用静态摘要。普通非 Trace 展示在有明确思考记录且无活动工具时保留「正在思考…」提示，其余活动阶段由轮次摘要表达。
 
@@ -511,7 +513,7 @@ Composer 的图片卡片保持固定预览区域，接受宿主交付的小尺�
 
 子详情标签通过 `SessionChildTabRequest.childAgentIdentity` 与环境卡、工具消息和审批共用 `ChildAgentIcon`。已核实的创建消息用同一身份配色渲染图标和整行标题。身份配色使用独立的深浅主题色槽，异常状态沿共享语义色呈现。后续操作行保留中性色。重命名和同一子会话的不同任务沿用原图标。标签去重及读取按原 Session／Execution 处理，缺身份时使用通用图标。
 
-`BackgroundExecutions` 的每个子 Agent 行在名称前复用 `ChildAgentIcon`；宿主通过 `childAgentIdentity` 交付稳定的原 Store／子 Session 身份，缺身份时使用默认花朵图标，不以标题或任务状态分配外观。详情按钮只给右侧箭头应用辅助色，子 Agent 图标保留共享配色，文字继续单行省略；无详情回调时名称行也保留图标。原详情导航、停止和只读边界保持。
+`BackgroundExecutions` 的每个子 Agent 行在名称前复用 `ChildAgentIcon`；宿主通过 `childAgentIdentity` 交付稳定的原 Store／子 Session 身份，缺身份时使用默认小猫头像，不以标题或任务状态分配外观。摘要中已确认启动和运行的任务使用对应动画，状态过期或核对期间静止。详情按钮只给右侧箭头应用辅助色，子 Agent 图标保留共享配色，文字继续单行省略；无详情回调时名称行也保留图标。原详情导航、停止和只读边界保持。
 
 `ToolActivity` 与轻量 `ToolRow` 显示宿主核实的目标文字，沿原单行布局省略长目标，原生 `title` 保留完整展示文本；网页目标先经原去敏规则再进入文字与悬停提示。目标本身不提供文件或执行权限，原文件打开回调仍由宿主单独授予。Native 的参数来源、版本白名单及父／子详情交接归 [Desktop owner](../../apps/desktop/docs/conversation.md#原工具过程与结果阅读)。
 
@@ -688,9 +690,9 @@ SessionPage 的可选 `covered` 保留主panel树、尺寸和阅读实例，以o
 
 [Clipboard context 与 hook](src/desktop/clipboard.tsx)复用原消息复制生命周期；Conversation 提供宿主 port，正文内的代码复制同时消费原 `copyText` 资格，包含自定义正文 reader 子树。预览或未核实最终回复不提供代码复制，已核实正文关闭后撤销；停用、换文或换 port 的迟到结果失效，已完成反馈沿原两秒截止时间保留。复制不从 DOM 重建文本，不新开宿主或业务接口。
 
-[ToolActivity](src/desktop/ToolActivity.tsx) 的可选 `childAgent` 只消费宿主交付的准确身份和名称，不接收子任务生命周期或新鲜度。Trace 复用彩色图标、14px 单行名称和来自原 Message 的静态工具标题；子任务完成、失败、中断或后续工作不改写历史操作，Trace 状态与运行动画只按该次工具调用的原事实显示，不从子任务派生。图标与 [ApprovalHeader](src/desktop/ApprovalHeader.tsx) 共用 `ChildAgentIcon` 的稳定身份分配，图形使用 Hugeicons 的 16 个轮廓，超出图形库范围按首次创建序号显示；已识别的子 Agent 行使用原生共享 Button，整行调用准确 `childDetail.onOpen`，没有折叠入口、独立详情按钮或回执内容，旧 `expanded=true` 也不挂载原正文 reader。缺少详情回调时禁用整行，普通工具和真实工具失败、取消、结果未知仍沿原披露路径，不建立执行或导航 authority。[消息 DOM 回归](test/isolated/desktop-agent-activity.test.tsx)核创建／继续操作在旧生命周期输入变化后文字、ARIA、DOM 和原工具状态不变，保文本选择、直接导航、旧展开隔离与真实工具失败边界；宿主关联和窗口证据归 [Desktop owner](../../apps/desktop/docs/background.md#native-当前会话环境信息与子详情)。
+[ToolActivity](src/desktop/ToolActivity.tsx) 的可选 `childAgent` 只消费宿主交付的准确身份和名称，不接收子任务生命周期或新鲜度。Trace 复用彩色图标、14px 单行名称和来自原 Message 的静态工具标题；子任务完成、失败、中断或后续工作不改写历史操作，Trace 状态与运行动画只按该次工具调用的原事实显示，不从子任务派生。图标与 [ApprovalHeader](src/desktop/ApprovalHeader.tsx) 共用 `ChildAgentIcon` 的稳定身份分配，采用 [16 个自绘小动物头像](src/desktop/child-agent-glyphs.tsx)，超出图形库范围按首次创建序号显示；已识别的子 Agent 行使用原生共享 Button，整行调用准确 `childDetail.onOpen`，没有折叠入口、独立详情按钮或回执内容，旧 `expanded=true` 也不挂载原正文 reader。缺少详情回调时禁用整行，普通工具和真实工具失败、取消、结果未知仍沿原披露路径，不建立执行或导航 authority。[消息 DOM 回归](test/isolated/desktop-agent-activity.test.tsx)核创建／继续操作在旧生命周期输入变化后文字、ARIA、DOM 和原工具状态不变，保文本选择、直接导航、旧展开隔离与真实工具失败边界；宿主关联和窗口证据归 [Desktop owner](../../apps/desktop/docs/background.md#native-当前会话环境信息与子详情)。
 
-宿主确认同一批次的相邻创建后，以固定阅读身份从首条创建起显示工具组。组头可先显示创建数量和进度，再填入已核实的身份图标、名称和状态。已结束和仍在工作的成员分别使用「已完成」「工作中」标注，沿用同一个默认折叠的 Trace 控件。各子 Agent 的状态行可独立打开详情，宿主核实归属的等待在组内复用原 Tool 行。会话折叠与阅读缓存同时保留组头和组内工具的身份。[Conversation](src/desktop/Conversation.tsx)、[ChildAgentCreationLine](src/desktop/ChildAgentCreationLine.tsx)
+宿主确认同一批次的相邻创建后，以固定阅读身份从首条创建起显示工具组。组头可先显示创建数量和进度，再填入已核实的身份图标、名称和状态。已结束和仍在工作的成员分别使用「已完成」「工作中」标注，沿用同一个默认折叠的 Trace 控件。[创建行](src/desktop/ChildAgentCreationLine.tsx)使用已核实身份的专属图标，身份缺失时用通用机器人。原工具回执到达后，动画继续跟随该次派发的工作状态。批量组头只对工作中的成员播放动画。[共享动画时钟](src/desktop/icon-motion.ts)按头像序号错开起点，展开行与组头保持同步。创建、操作和[结果组](src/desktop/conversation/messages.tsx)共用创建行模块的 `ChildAgentIconStrip`。组头按行宽的 35% 容纳完整图标与「+N」，保留名称、成员顺序和展开内容。状态待核实、审批、报告与详情标签保持静态。各子 Agent 的状态行可独立打开详情，宿主核实归属的等待在组内复用原 Tool 行。会话折叠与阅读缓存同时保留组头和组内工具的身份。[Conversation](src/desktop/Conversation.tsx)、[ChildAgentCreationLine](src/desktop/ChildAgentCreationLine.tsx)
 
 [ConversationTrace](src/desktop/ConversationTrace.tsx) 里的发信保留原工具行的独立折叠。单条发信使用原工具标题作为入口，沿用工具行阅读状态。混合工具段保留外层过程入口，发信正文由组内原行控制。
 
@@ -875,7 +877,7 @@ P3 的 `InteractionCard` 直接消费生成的 Interaction：真实来源 Sessio
 
 宿主已经完成公共 Client 的 EOF／SHA／UTF-8 验证时，可直接提供 `verifiedSnapshot`，组件仍核同一 Store／Session／Run／Execution、complete、正文／reasoning字节数和toolCalls，再呈现原正文或已保存的未完成前缀。关闭后可本地重开，不重复下载；宿主替换 snapshot、暂停、身份替换和卸载均撤销旧读取。该 prop 不接受未验证 transport 数据，也不赋予组件网络或执行权。
 
-Native 主会话启用 [ConversationTrace](src/desktop/ConversationTrace.tsx)，共享 Trace 的折叠根、标题和内容。宿主提供准确的轮次、流式正文、公开思考来源和工具事实。单个工具可在原工具行显示活动标题或完成短语，沿原控件读取目标和结果。只有排除项的已结束段从「工具执行」展开原步骤。单条思考有可读正文时可直接展开。单条与多步组内的思考行共用「思考中」和「已思考」，只有当前已确认的活动思考显示流光。多步思维链的标题控制步骤列表，各项详情独立保存开合状态。已打开的单步思考在新步骤加入后沿原 key 保留正文和阅读位置。[思考轮次回归](test/desktop-reasoning-turns.test.tsx)核对打开多步列表时首条思考保持收起，并核对手动打开单条思考后工具加入时的正文节点。工具标题复用 `ToolActivity` 的图标映射，思考行使用思考图标，含工具的摘要使用首个工具的图标。展开后的 `TraceLine` 共用行内缩进、图标宽度和图文间距。多步列表与各项展开详情分别绘制左侧竖线，详情竖线位于原折叠内容内，随原展开与收起过渡裁切。首次展开前不构造步骤内容。整条思维链与思考正文随会话滚动，单项工具沿各自输出组件处理溢出。[Native 工具回归](../../apps/desktop/test/isolated/native-live-tool-aggregation-dom.test.tsx)覆盖并行顺序、元数据延迟和回执接管。
+Native 主会话启用 [ConversationTrace](src/desktop/ConversationTrace.tsx)，共享 Trace 的折叠根、标题和内容。宿主提供准确的轮次、流式正文、公开思考来源和工具事实。单个工具可在原工具行显示活动标题或完成短语，沿原控件读取目标和结果。只有排除项的已结束段从「工具执行」展开原步骤。单条思考有可读正文时可直接展开。单条与多步组内的思考行共用「思考中」和「已思考」，只有当前已确认的活动思考显示动态火花。多步思维链的标题控制步骤列表，各项详情独立保存开合状态。已打开的单步思考在新步骤加入后沿原 key 保留正文和阅读位置。[思考轮次回归](test/desktop-reasoning-turns.test.tsx)核对打开多步列表时首条思考保持收起，并核对手动打开单条思考后工具加入时的正文节点。工具标题复用 `ToolActivity` 的图标映射，思考行使用思考图标，含工具的摘要使用首个工具的图标。展开后的 `TraceLine` 共用行内缩进、图标宽度和图文间距。多步列表与各项展开详情分别绘制左侧竖线，详情竖线位于原折叠内容内，随原展开与收起过渡裁切。首次展开前不构造步骤内容。整条思维链与思考正文随会话滚动，单项工具沿各自输出组件处理溢出。[Native 工具回归](../../apps/desktop/test/isolated/native-live-tool-aggregation-dom.test.tsx)覆盖并行顺序、元数据延迟和回执接管。
 
 [会话投影](src/desktop/conversation/use-conversation-projection.tsx)确认当前段已结束后，[工具摘要](src/desktop/tool-activity-labels.tsx)才在原组标题按首次出现顺序汇总已核实的动作。主会话的[行为规则](../../docs/handbook/clients/desktop/README.md)定义收录范围。工具身份和回执决定分类。文件读取、修改和创建各自按完整目标路径去重，写入已有文件与编辑合并计数，路径不完整时保留该类的普通动作短语。Shell 只计具备原 Job 结算证据的前台／后台执行，按 Job 身份去重，缺少 Job 身份时使用原步骤身份。命令文本和输出不参与分类或计数。已核实的非零退出计入执行次数，展开的原 Shell 行状态写「已执行 · 非零退出」及退出码，不改写原启动回执。MCP 仅原远端工具调用进入摘要。单项直接展开仍保留原具体工具、问题、命令和结果阅读。含工具且无可汇总动作的段使用「工具执行」，结束后的纯思考段以「已思考」提供阅读入口。[聚合回归](test/isolated/desktop-tool-aggregation.test.tsx)覆盖顺序、去重、类型排除、图像结果、Shell 受理与真实退出及原结果保留。
 

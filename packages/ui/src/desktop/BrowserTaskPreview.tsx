@@ -1,8 +1,7 @@
-import { HugeiconsIcon } from '@hugeicons/react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useConversationResourceRetention } from '../conversation-activity';
-import { browserControlIcon } from './browser-control-icon';
 import type { SessionBrowserPreview } from './SessionTabs';
+import { ToolGlyphIcon } from './ToolMessageIcon';
 
 type ReadFrame = () => Promise<SessionBrowserPreview | null>;
 
@@ -138,7 +137,7 @@ export function BrowserTaskPreview({
           )}
         </span>
       ) : (
-        <HugeiconsIcon icon={browserControlIcon} size={30} />
+        <ToolGlyphIcon kind="browser" moving={active && live} size={30} />
       )}
     </span>
   );

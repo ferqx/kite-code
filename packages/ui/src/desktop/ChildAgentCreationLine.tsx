@@ -1,7 +1,15 @@
 import { ArrowDown01Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { translate } from '@kite-ai/i18n';
-import { Fragment, type ReactNode, useId } from 'react';
+import {
+  Fragment,
+  type ReactElement,
+  type ReactNode,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { ChildAgentIcon, useChildAgentAppearance } from './ApprovalHeader';
 import { NativeButton } from './components/ui/button';
 import {
@@ -19,6 +27,9 @@ import {
   childAgentCreatedLabel,
   childAgentStatusLabels,
 } from './ToolActivity';
+import { ToolGlyphIcon, ToolMessageIcon } from './ToolMessageIcon';
+import { isToolMoving, latestRunningTraceTool } from './tool-activity-labels';
+import type { Message } from './types';
 
 type Creation = {
   key: string;
@@ -26,6 +37,7 @@ type Creation = {
   identity?: string;
   name: string;
   status?: ChildAgentActivity['workStatus'];
+  executionUnconfirmed?: boolean;
   fallbackLabel?: string;
   onOpen?: () => void;
 };
@@ -44,6 +56,40 @@ export function formatChildAgentNames(names: readonly string[], language: Langua
   return names.join(translate(language, 'activity', 'agentListSeparator'));
 }
 
+// Keep the existing 35% limit, but only mount whole 14px avatars with 4px between them.
+function visibleIconCount(width: number, total: number) {
+  const available = Math.floor(width * 0.35);
+  if (total * 18 - 4 <= available) return total;
+  const counterWidth = 22 + Math.max(0, String(total).length - 2) * 7;
+  return Math.max(0, Math.floor((available - counterWidth) / 18));
+}
+
+export function ChildAgentIconStrip({ children }: { children: ReactElement[] }) {
+  const strip = useRef<HTMLSpanElement>(null);
+  const total = children.length;
+  const [visible, setVisible] = useState(total);
+  useLayoutEffect(() => {
+    // The line spans the button. Its size is independent of the avatar count.
+    const line = strip.current?.parentElement;
+    if (!line) return;
+    const update = (width: number) => setVisible(width ? visibleIconCount(width, total) : total);
+    update(line.getBoundingClientRect().width);
+    const Observer = line.ownerDocument.defaultView?.ResizeObserver;
+    if (!Observer) return;
+    const observer = new Observer(([entry]) => {
+      if (entry) update(entry.contentRect.width);
+    });
+    observer.observe(line);
+    return () => observer.disconnect();
+  }, [total]);
+  return (
+    <span ref={strip} className="child-agent-creation-icons" aria-hidden="true">
+      {children.slice(0, visible)}
+      {visible < total && <span className="child-agent-icon-count">+{total - visible}</span>}
+    </span>
+  );
+}
+
 function creationNames(creations: readonly Creation[], separator: string) {
   return creations.map(({ key, name }, index) => (
     <Fragment key={key}>
@@ -60,9 +106,11 @@ function childWorkLabel({ status, fallbackLabel }: Pick<Creation, 'status' | 'fa
 export function ChildAgentStatusButton({
   child,
   receiptLabel,
+  moving = false,
 }: {
   child: Omit<Creation, 'key'>;
   receiptLabel?: string;
+  moving?: boolean;
 }) {
   const uiText = useTranslation('activity');
 
@@ -89,7 +137,11 @@ export function ChildAgentStatusButton({
         }
       >
         <TraceIcon>
-          <ChildAgentIcon identity={child.identity} />
+          <ChildAgentIcon
+            identity={child.identity}
+            moving={moving}
+            fallback={<ToolGlyphIcon kind="agent" moving={moving} />}
+          />
         </TraceIcon>
         <TraceTitle className="tool-agent-name">{child.name}</TraceTitle>
         <span aria-hidden="true">·</span>
@@ -102,13 +154,21 @@ export function ChildAgentStatusButton({
 export function ChildAgentCreationLine({
   creations,
   group,
+  motionPaused = false,
   expanded = false,
   onToggle,
   restoredExpanded,
   renderDetails,
 }: {
   creations: readonly Creation[];
-  group?: { count: number; created: number; pending: boolean; creationsSettled: boolean };
+  motionPaused?: boolean;
+  group?: {
+    count: number;
+    created: number;
+    pending: boolean;
+    creationsSettled: boolean;
+    members?: readonly Message[];
+  };
   expanded?: boolean;
   onToggle?: (open: boolean) => void;
   restoredExpanded?: boolean;
@@ -120,6 +180,9 @@ export function ChildAgentCreationLine({
   const single = !group && creations.length === 1 ? creations[0] : undefined;
   const singleAppearance = useChildAgentAppearance(single?.identity);
   if (!group && creations.length === 0) return null;
+  // The spawn receipt can be settled while its child is still working.
+  const working = ({ status, executionUnconfirmed }: Creation) =>
+    !motionPaused && !executionUnconfirmed && (status === 'running' || status === 'dispatching');
   if (single)
     return (
       <article
@@ -128,9 +191,11 @@ export function ChildAgentCreationLine({
         data-child-color={singleAppearance?.color}
         data-dispatch-id={single.dispatchId}
       >
-        <ChildAgentStatusButton child={single} />
+        <ChildAgentStatusButton child={single} moving={working(single)} />
       </article>
     );
+  const identities = creations.flatMap(({ identity }) => (identity ? [identity] : []));
+  const active = creations.filter(working);
   const created = !group || (!group.pending && group.created === group.count);
   const allNamed = creations.length === (group?.count ?? creations.length);
   const byStatus = new Map<(typeof childSummaryStatuses)[number], Creation[]>();
@@ -192,11 +257,16 @@ export function ChildAgentCreationLine({
       label={groupLabel}
       ariaLabel={created ? uiText('createdSubagents') : uiText('createSubagent')}
       pending={group?.pending}
+      identities={identities}
+      movingIdentities={new Set(active.flatMap(({ identity }) => (identity ? [identity] : [])))}
+      fallbackMoving={
+        active.length > 0 ||
+        !!(!motionPaused && group?.pending && group.members?.some(isToolMoving))
+      }
       expanded={expanded}
       onToggle={onToggle}
       restoredExpanded={restoredExpanded}
       renderDetails={renderDetails}
-      identities={creations.flatMap(({ identity }) => (identity ? [identity] : []))}
     >
       {creations.length
         ? summaries.map(({ children, label, key }, index) => (
@@ -212,6 +282,9 @@ export function ChildAgentCreationLine({
 }
 
 export function ChildAgentOperationGroup({
+  members,
+  movingIdentities,
+  fallbackMoving = false,
   label,
   ariaLabel = label,
   pending,
@@ -230,9 +303,15 @@ export function ChildAgentOperationGroup({
   restoredExpanded?: boolean;
   renderDetails?: () => ReactNode;
   identities?: readonly string[];
+  members?: readonly Message[];
+  movingIdentities?: ReadonlySet<string>;
+  fallbackMoving?: boolean;
   children?: ReactNode;
 }) {
   const panelId = useId();
+  const activeTool = pending && members && latestRunningTraceTool(members);
+  const showIdentities = !activeTool && identities.length > 0;
+  const tool = activeTool || members?.[0];
   return (
     <TraceCollapsible asChild open={expanded} onOpenChange={onToggle}>
       <article
@@ -254,15 +333,23 @@ export function ChildAgentOperationGroup({
             data-grouped
             status={pending ? 'running' : undefined}
           >
-            {identities.length ? (
-              <span className="child-agent-creation-icons" aria-hidden="true">
+            {showIdentities ? (
+              <ChildAgentIconStrip>
                 {Array.from(new Set(identities), (identity) => (
-                  <ChildAgentIcon key={identity} identity={identity} />
+                  <ChildAgentIcon
+                    key={identity}
+                    identity={identity}
+                    moving={movingIdentities?.has(identity)}
+                  />
                 ))}
-              </span>
+              </ChildAgentIconStrip>
             ) : (
               <TraceIcon>
-                <ChildAgentIcon />
+                {tool ? (
+                  <ToolMessageIcon message={tool} moving={!!activeTool} />
+                ) : (
+                  <ToolGlyphIcon kind="agent" moving={fallbackMoving} />
+                )}
               </TraceIcon>
             )}
             <TraceTitle>{children}</TraceTitle>

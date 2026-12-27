@@ -1,9 +1,4 @@
-import {
-  AiElementsIcon,
-  AiVisionRecognitionIcon,
-  ArrowDown01Icon,
-  Tick02Icon,
-} from '@hugeicons/core-free-icons';
+import { ArrowDown01Icon, Tick02Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
   Fragment,
@@ -42,7 +37,7 @@ import { displayText, useLanguage, useTranslation } from './i18n';
 import { imageGenerationIssue } from './image-generation-issue';
 import { McpResultDetail } from './McpResultDetail';
 import { McpSourceList } from './McpSourceList';
-import { PluginIdentity } from './PluginIdentity';
+import { ToolMessageIcon } from './ToolMessageIcon';
 import {
   activityLabel,
   approvalLabel,
@@ -56,6 +51,8 @@ import {
   executionUnconfirmed,
   isMultiPageFetch,
   isShellMessage,
+  isToolMoving,
+  latestRunningTraceTool,
   needsResultDetails,
   shellCommand,
   shellCommandFailureTitle,
@@ -66,7 +63,6 @@ import {
   ToolApproval,
   toolDetailText,
   toolFailureTitle,
-  toolIcon,
   toolTarget,
   toolTextFailed,
   toolTitle,
@@ -368,11 +364,7 @@ export function ToolRow({
         data-agent-message-send={message.toolName === 'send_agent_message' || undefined}
       >
         <TraceIcon>
-          {message.mcpAppId ? (
-            <PluginIdentity id={message.mcpAppId} name={message.title ?? ''} />
-          ) : (
-            <HugeiconsIcon className="tool-step-icon" icon={toolIcon(message)} />
-          )}
+          <ToolMessageIcon className="tool-step-icon" message={message} />
         </TraceIcon>
         <TraceTitle className="tool-step-content" aria-live={label ? 'polite' : undefined}>
           <span className="tool-step-heading">
@@ -874,7 +866,8 @@ export function ToolActivity({
       shellOutcome?.kind === 'shellStopOutcomeUnknown')
       ? shellOutcome.label
       : undefined;
-  const childCreated = message.toolName === 'spawn_agent' && message.status === 'completed';
+  const spawn = message.toolName === 'spawn_agent';
+  const childCreated = spawn && message.status === 'completed';
   const createdChildIdentity = childCreated ? agent?.identity : undefined;
   const createdChildColor = useChildAgentAppearance(createdChildIdentity)?.color;
   const childOperationLabel = agent?.workStatus
@@ -887,10 +880,22 @@ export function ToolActivity({
     !!traceSummaryTitle &&
     traceSummaryTitle !== (webFetchBatch ? summaryLabel : undefined) &&
     (!shell || (!!target && target !== (shellCommand(message) ?? message.shell?.commandPreview)));
+  const marker = grouped ? (latestRunningTraceTool(messages) ?? message) : message;
+  const moving = !unverified && isToolMoving(marker);
   const heading = agent ? (
     <>
       <TraceIcon className="tool-activity-marker-icon">
-        <ChildAgentIcon identity={agent.identity} neutral={!createdChildIdentity} />
+        {spawn ? (
+          <ChildAgentIcon
+            identity={agent.identity}
+            moving={moving}
+            fallback={<ToolMessageIcon message={marker} moving={moving} />}
+          />
+        ) : moving ? (
+          <ToolMessageIcon message={marker} />
+        ) : (
+          <ChildAgentIcon identity={agent.identity} neutral={!createdChildIdentity} />
+        )}
       </TraceIcon>
       <TraceTitle className="tool-activity-marker-content">
         <span className="tool-agent-name tool-label" title={agent.name}>
@@ -903,17 +908,10 @@ export function ToolActivity({
   ) : (
     <>
       <TraceIcon className="tool-activity-marker-icon">
-        {!grouped && !followUp && !unverified && childIconIdentity ? (
+        {!moving && !grouped && !followUp && !unverified && childIconIdentity ? (
           <ChildAgentIcon identity={childIconIdentity} />
-        ) : !grouped && message.mcpAppId ? (
-          <PluginIdentity id={message.mcpAppId} name={label} />
         ) : (
-          <HugeiconsIcon
-            className="tool-activity-kind-icon"
-            icon={
-              imageOnly ? AiVisionRecognitionIcon : grouped ? AiElementsIcon : toolIcon(message)
-            }
-          />
+          <ToolMessageIcon className="tool-activity-kind-icon" message={marker} moving={moving} />
         )}
       </TraceIcon>
       <TraceTitle
@@ -1048,9 +1046,9 @@ export function ToolActivity({
             status={traceStatus(message)}
             className="tool-activity-summary tool-edit-heading"
           >
-            <div data-file-edit={message.toolName === 'edit_file' || undefined}>
+            <div>
               <TraceIcon className="tool-activity-marker-icon">
-                <HugeiconsIcon className="tool-activity-kind-icon" icon={toolIcon(message)} />
+                <ToolMessageIcon className="tool-activity-kind-icon" message={message} />
               </TraceIcon>
               <TraceTitle className="tool-activity-marker-content">
                 <span className="tool-label">{label}</span>
