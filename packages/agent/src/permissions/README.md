@@ -1,5 +1,7 @@
 # 权限策略与 Shell 授权
 
+> 已确认设计，尚未实现。[扩展按需审核的实施计划](../../../../docs/plans/2026-12-27-tool-risk-review.md)说明各工具如何接入原有权限、执行和存储流程。
+
 ## 当前执行
 
 [Shell 配置](shell.ts)负责解析、风险事实与绑定，调用 [Execution Runtime](../execution-runtime/README.md)创建后端并执行。授权交集、运行时补权和进程交接由该运行时统一解释。
