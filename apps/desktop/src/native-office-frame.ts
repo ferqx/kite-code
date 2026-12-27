@@ -59,10 +59,8 @@ export function createOfficePreviewFrame(
       event.source !== frame.contentWindow
     )
       return;
-    if (event.data === 'kite:slides-dirty' || event.data === 'kite:document-dirty')
-      editedSlides.add(frame);
-    if (event.data === 'kite:slides-clean' || event.data === 'kite:document-clean')
-      editedSlides.delete(frame);
+    if (event.data === 'kite:slides-dirty') editedSlides.add(frame);
+    if (event.data === 'kite:slides-clean') editedSlides.delete(frame);
     if (event.data !== officePreviewPointerEnterMessage) return;
     // Chromium can route directly into the opaque frame without a Root pointerout.
     // Notify the splitter's existing boundary handler, which only clears hover.

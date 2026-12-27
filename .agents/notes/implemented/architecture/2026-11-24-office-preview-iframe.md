@@ -10,8 +10,6 @@ Status: implemented
 
 Word、Excel、PPT、PDF 使用沙箱 iframe。Main 按当前 Root、直系子帧节点和单次随机地址限制 `kite-office-preview` 清单；关闭、替换或权限失效撤销该清单。iframe 使用不透明来源和禁脚本 CSP，批准的渲染器与选区控制器放在该帧单独的 JavaScript 世界。Electron 的 WebFrameMain 默认执行接口进入页面世界，Main 通过帧的 DevTools 会话创建专用世界，再在该世界执行固定渲染与交互代码。
 
-Word 和 Excel 直接编辑沿用隔离预览。帧只提出单段或单格修改，原件路径、版本与写入资格留在 Main。直接修改后暂时撤下原选区提交资格，防止把编辑后的正文配给原件摘要。重开目标文件后再取得对应选区。详见[办公预览](../../../../apps/desktop/docs/preview-and-plugins.md)。
-
 ## Alternatives considered
 
 - 保留独立文件视图与更高的透明菜单视图。文件安全边界可复用，但办公浮层仍需跨原生视图编排。

@@ -130,8 +130,6 @@ export type OfficePreviewInteraction = {
   requestOpen?: boolean;
   presentation?: boolean;
   slideEditor?: boolean;
-  documentEditor?: boolean;
-  documentSelection?: boolean;
   zoom?: number | 'fit';
 };
 export type LocalOfficePreviewInteraction = Omit<OfficePreviewInteraction, 'target'> & {
@@ -147,7 +145,6 @@ export type OfficeReferenceControl = {
 export type OfficePreviewControl =
   | OfficeReferenceControl
   | { kind: 'request-edit' }
-  | { kind: 'document-edit' }
   | { kind: 'locate-selection'; selectionSerial: number }
   | { kind: 'zoom'; value: number | 'fit' }
   | { kind: 'slide'; value: number }

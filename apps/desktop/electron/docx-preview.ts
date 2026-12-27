@@ -1,7 +1,10 @@
 import { defaultOptions, parseAsync, renderDocument } from 'docx-preview';
-import { nativeText } from './native-copy';
-import { installDocumentEditor } from './office-document-editor';
-import { splitParagraph } from './office-document-values';
+import {
+  normalizeWordPages,
+  splitOverflowingPage,
+  type WordBlock,
+  type WordStyle,
+} from './docx-pagination';
 import {
   installRenderedOfficeInteraction,
   type WordTextSource,
@@ -11,7 +14,6 @@ import { fitOfficePages, startOfficePreview } from './office-preview-source';
 const wordNamespace = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const marker = '--kite-word-source';
 const blockTypes = { p: 'paragraph', tbl: 'table', altChunk: 'altChunk' } as const;
-type WordBlock = { type: string; children?: WordBlock[]; cssStyle?: Record<string, string> };
 type Source = { element: Element; path: string };
 
 function sourceChildren({ element, path }: Source) {
@@ -98,6 +100,7 @@ startOfficePreview('document.docx', async (root, bytes) => {
   // The version-pinned renderer exposes its parsed model and resolved main part.
   const doc = (await parseAsync(bytes, options)) as {
     documentPart?: { path: string; body: WordBlock };
+    stylesPart?: { styles: WordStyle[] };
     _package: { load(path: string): Promise<string | null> };
   };
   if (!doc.documentPart?.body) throw Error('preview_docx_main_part_missing');
@@ -107,6 +110,7 @@ startOfficePreview('document.docx', async (root, bytes) => {
   const anchors: Source[] = [];
   if (body) pairBlocks(doc.documentPart.body, { element: body, path: '/body' }, anchors);
 
+  normalizeWordPages(doc.documentPart.body, doc.stylesPart?.styles);
   const rendered = new Map<number, Element[]>();
   const sourceNodes = new WeakSet<Node>();
   root.append(
@@ -136,10 +140,6 @@ startOfficePreview('document.docx', async (root, bytes) => {
     })),
   );
   const wordSources = new WeakMap<Element, WordTextSource>();
-  const editableParagraphs = new WeakMap<
-    Element,
-    { path: string; nodes: Text[]; original: string[] }
-  >();
   for (const [id, fragments] of rendered) {
     const source = anchors[id - 1];
     if (!source) continue;
@@ -151,37 +151,6 @@ startOfficePreview('document.docx', async (root, bytes) => {
     ).join('');
     // Validate even one fragment. A saved page break can split a source paragraph.
     if (mapped.map((part) => part.text).join('') !== text) continue;
-    const paragraph = parts[0];
-    if (
-      parts.length === 1 &&
-      paragraph &&
-      doc.documentPart.path === 'word/document.xml' &&
-      /^\/body(?:\/tbl\[\d+\]\/tr\[\d+\]\/tc\[\d+\])*\/p\[\d+\]$/.test(source.path) &&
-      Array.from(source.element.children).every(
-        (run) =>
-          run.namespaceURI === wordNamespace &&
-          (run.localName === 'pPr' ||
-            (run.localName === 'r' &&
-              Array.from(run.children).every(
-                (node) =>
-                  node.namespaceURI === wordNamespace && ['rPr', 't'].includes(node.localName),
-              ))),
-      )
-    ) {
-      const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
-      const nodes: Text[] = [];
-      for (let node = walker.nextNode(); node; node = walker.nextNode())
-        if (sourceNodes.has(node)) nodes.push(node as Text);
-      if (
-        nodes.length &&
-        nodes.length === source.element.getElementsByTagNameNS(wordNamespace, 't').length
-      )
-        editableParagraphs.set(paragraph, {
-          path: source.path,
-          nodes,
-          original: nodes.map((node) => node.data),
-        });
-    }
     let offset = 0;
     for (const [index, fragment] of parts.entries()) {
       const { runs, text: fragmentText } = mapped[index]!;
@@ -228,7 +197,9 @@ startOfficePreview('document.docx', async (root, bytes) => {
   css.textContent = `body{margin:0}.kite-docx-wrapper{padding:10px 10px 0!important;background:transparent!important;align-items:safe center!important}
     .page-wrapper{margin-bottom:14px;flex:none;box-shadow:0 0 2px #0005}
     section.kite-docx.page{width:816px;background-color:#fff;color-scheme:light;font-family:Calibri,Arial,sans-serif}
-    section.kite-docx>.page-body{margin-bottom:auto;z-index:1}`;
+    section.kite-docx>.page-body{margin-bottom:auto;z-index:1}
+    .kite-docx p.kite-word-continuation{display:block;counter-set:none;list-style:none;text-indent:0!important}
+    .kite-docx p.kite-word-continuation::before{content:none;counter-increment:none}`;
   document.head.append(css);
   await Promise.all([
     document.fonts.ready,
@@ -237,58 +208,11 @@ startOfficePreview('document.docx', async (root, bytes) => {
   const metadata = document.documentElement.dataset;
   metadata.kiteWordPaginationState = 'pending';
   let generation = 0;
-  fitOfficePages(root, wrappers, () => {
+  const ordered = wrappers.flatMap(splitOverflowingPage);
+  // Apply the rail gutter before fitting pages, including on subsequent resizes.
+  installRenderedOfficeInteraction('word', root.dataset.requestEdit === 'true', wordSources);
+  fitOfficePages(root, ordered, () => {
     metadata.kiteWordPaginationGeneration = String(++generation);
     metadata.kiteWordPaginationState = 'settled';
   });
-  const editor = installDocumentEditor(root, () => {
-    window.getSelection()?.removeAllRanges();
-    metadata.kiteWordPaginationGeneration = String(++generation);
-  });
-  if (editor) {
-    const open = (node: Node | null) => {
-      const scope = globalThis as typeof globalThis & {
-        kiteOfficeInteraction?: { canEditDocument(): boolean };
-      };
-      if (!scope.kiteOfficeInteraction?.canEditDocument()) return;
-      const paragraph = (node instanceof Element ? node : node?.parentElement)?.closest(
-        'p[data-path]',
-      );
-      if (!paragraph) return;
-      const source = editableParagraphs.get(paragraph);
-      if (!source) return editor.open();
-      const { nodes, path, original } = source;
-      editor.open({
-        path,
-        anchor: paragraph,
-        label: nativeText('editParagraph'),
-        value: nodes.map((text) => text.data).join(''),
-        render(value) {
-          for (const [index, part] of splitParagraph(original, value).entries())
-            nodes[index]!.data = part;
-        },
-      });
-    };
-    const selected = () => {
-      const selection = window.getSelection();
-      const paragraph = (node: Node | null) =>
-        (node instanceof Element ? node : node?.parentElement)?.closest('p[data-path]');
-      const anchor = paragraph(selection?.anchorNode ?? null);
-      return anchor && anchor === paragraph(selection?.focusNode ?? null) ? anchor : null;
-    };
-    editor.canEditSelection = () => {
-      const paragraph = selected();
-      return !!paragraph && editableParagraphs.has(paragraph) && editor.canOpen;
-    };
-    editor.openSelection = () => open(selected());
-    root.addEventListener('dblclick', (event) => {
-      if (event.isTrusted && event.target instanceof Node) open(event.target);
-    });
-    document.addEventListener('keydown', (event) => {
-      if (!event.isTrusted || event.key !== 'F2' || event.repeat || event.isComposing) return;
-      event.preventDefault();
-      editor.openSelection();
-    });
-  }
-  installRenderedOfficeInteraction('word', root.dataset.requestEdit === 'true', wordSources);
 });

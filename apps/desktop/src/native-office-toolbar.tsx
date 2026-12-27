@@ -129,7 +129,6 @@ export function NativePreviewToolbar(props: {
   align?: 'end';
   slideEditor?: boolean;
   editLabel?: string;
-  editDisabled?: boolean;
   onEdit?: () => void;
   onSave?: () => void;
   actions?: NativePreviewActions;
@@ -161,7 +160,6 @@ export function NativePreviewToolbar(props: {
               className="rounded-full"
               aria-label={props.editLabel}
               title={props.editLabel}
-              disabled={props.editDisabled}
               onClick={props.onEdit}
             >
               <PreviewIcon name="edit" />
@@ -243,9 +241,6 @@ export function NativeOfficeToolbar(props: {
   pdf?: boolean;
   powerpoint: boolean;
   slideEditor?: boolean;
-  documentEditor?: boolean;
-  documentSelection?: boolean;
-  onDocumentEdit?: () => void;
   excel?: ExcelContext;
   ready: boolean;
   zoom: number | 'fit';
@@ -256,7 +251,7 @@ export function NativeOfficeToolbar(props: {
   actions?: NativePreviewActions;
 }) {
   const uiText = useTranslation('activity');
-  const nativeText = useTranslation('native');
+
   const cell = selectedCell(props.excel);
   const [expandedSerial, setExpandedSerial] = useState<number | null>(null);
   const expanded = !!cell?.text && expandedSerial === cell.serial;
@@ -285,20 +280,13 @@ export function NativeOfficeToolbar(props: {
   const playLabel = props.presentation ? uiText('endSlideshow') : uiText('present');
   const description = props.pdf
     ? uiText('readOnlyPdfPreview')
-    : props.documentEditor
-      ? nativeText('documentPreviewLayout')
-      : uiText('readOnlyPreviewLayoutMayDifferFrom');
+    : uiText('readOnlyPreviewLayoutMayDifferFrom');
   return (
     <>
       <NativePreviewToolbar
         name={props.name}
         description={description}
         title={`${props.source}。${description}`}
-        onEdit={props.documentEditor ? props.onDocumentEdit : undefined}
-        editLabel={
-          (props.excel ? nativeText('editDocumentCell') : nativeText('editParagraph')) + ' (F2)'
-        }
-        editDisabled={!props.ready || !props.documentSelection}
         onSave={props.onSave}
         actions={props.actions}
         align={props.excel || props.powerpoint ? 'end' : undefined}

@@ -13,9 +13,11 @@ import type {
 } from '../../src/output-files-bridge';
 import { prepareDesktopDom } from '../native-page-dom.fixture';
 
-// Radix chooses its DOM effects when imported. Load it in the browser realm before SSR checks.
+// Radix and React detect DOM and input event support when imported.
 const bootstrap = new JSDOM('<!doctype html>');
+const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
 const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+Object.defineProperty(globalThis, 'window', { configurable: true, value: bootstrap.window });
 Object.defineProperty(globalThis, 'document', {
   configurable: true,
   value: bootstrap.window.document,
@@ -23,6 +25,8 @@ Object.defineProperty(globalThis, 'document', {
 const { NativeOfficeToolbar, NativePreviewToolbar } = await import(
   '../../src/native-office-toolbar'
 );
+if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow);
+else Reflect.deleteProperty(globalThis, 'window');
 if (previousDocument) Object.defineProperty(globalThis, 'document', previousDocument);
 else Reflect.deleteProperty(globalThis, 'document');
 bootstrap.window.close();
@@ -37,38 +41,6 @@ test('Office surfaces use application tokens without dark-only fallback colors',
   for (const name of new Set(names)) expect(theme).toMatch(new RegExp(`${name}:`));
   expect(css).not.toMatch(/var\(--muted[,)]/);
   expect(css).not.toMatch(/var\([^)]*,\s*#/);
-});
-
-test('direct editing is available only for an eligible single selection outside a pending request', () => {
-  for (const [enabled, ready, selected] of [
-    [false, true, true],
-    [true, false, true],
-    [true, true, false],
-    [true, true, true],
-  ] as const) {
-    const markup = renderToStaticMarkup(
-      <NativeOfficeToolbar
-        name="notes.docx"
-        presentation={false}
-        source="file"
-        powerpoint={false}
-        documentEditor={enabled}
-        documentSelection={selected}
-        onDocumentEdit={() => {}}
-        ready={ready}
-        zoom="fit"
-        onZoom={() => {}}
-        onPresentation={() => {}}
-      />,
-    );
-    const dom = new JSDOM(markup);
-    const button = dom.window.document.querySelector<HTMLButtonElement>(
-      'button[aria-label$="(F2)"]',
-    );
-    expect(!!button).toBe(enabled);
-    if (button) expect(button.disabled).toBe(!ready || !selected);
-    dom.window.close();
-  }
 });
 
 test('only an active slide editor shares its row with the file controls', () => {
@@ -456,6 +428,9 @@ test('Read-only Office keeps source selections, viewport movement and late-resul
       selection = value as OfficeSelection;
       actualSlide = 1;
       await render(name);
+      expect(document.querySelector('.native-office-toolbar [aria-label$="(F2)"]')).toBeNull();
+      await act(async () => button('另存为').click());
+      expect(saves.at(-1)).toBe(name);
       inlineRequest = {
         requestId: name,
         prompt: '修改所选内容',

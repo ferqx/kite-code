@@ -14,7 +14,7 @@ import {
 } from '../../../../tests/fixtures/test-filesystem';
 import { buildOfficePreviews } from '../../scripts/build-office-previews';
 
-async function wordWithFootnote() {
+async function wordWithFootnote(multiplePages: boolean) {
   const zip = new JSZip();
   const w = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
   const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -25,15 +25,48 @@ async function wordWithFootnote() {
   );
   zip.file(
     'word/_rels/document.xml.rels',
-    `<Relationships xmlns="${relationships}"><Relationship Id="rId1" Type="${rel}/footnotes" Target="footnotes.xml"/></Relationships>`,
+    `<Relationships xmlns="${relationships}"><Relationship Id="rId1" Type="${rel}/footnotes" Target="footnotes.xml"/>${multiplePages ? `<Relationship Id="rId2" Type="${rel}/numbering" Target="numbering.xml"/>` : ''}</Relationships>`,
   );
   zip.file(
     '[Content_Types].xml',
-    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/></Types>',
+    `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+      <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+      <Default Extension="xml" ContentType="application/xml"/>
+      <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+      <Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/>
+      ${multiplePages ? '<Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>' : ''}
+    </Types>`,
   );
+  const sheet = '<w:pgSz w:w="12240" w:h="15840"/>';
+  let extra = '';
+  if (multiplePages) {
+    zip.file(
+      'word/numbering.xml',
+      `<w:numbering xmlns:w="${w}">
+        <w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/>
+          <w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/>
+        </w:lvl></w:abstractNum>
+        <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>
+      </w:numbering>`,
+    );
+    const num = '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>';
+    extra = `<w:p><w:pPr><w:pageBreakBefore/>${num}<w:sectPr>${sheet}</w:sectPr></w:pPr>
+        <w:bookmarkStart w:id="45" w:name="_Toc45"/>
+        <w:r><w:lastRenderedPageBreak/><w:t>Second</w:t><w:br w:type="page"/><w:t>Third</w:t><w:br w:type="page"/></w:r>
+        <w:r><w:lastRenderedPageBreak/><w:t>Fourth</w:t></w:r><w:bookmarkEnd w:id="45"/></w:p>
+      <w:p><w:pPr>${num}</w:pPr><w:r><w:t>Fifth</w:t></w:r></w:p>`;
+    // A saved boundary earlier in the file must not prevent the remaining text from flowing.
+    for (let n = 1; n <= 60; n++)
+      extra += `<w:p><w:pPr>${n === 1 ? '<w:pageBreakBefore/>' : ''}
+        <w:spacing w:before="240" w:after="240" w:line="360" w:lineRule="exact"/>
+      </w:pPr><w:r><w:t>Line ${n}</w:t></w:r></w:p>`;
+  }
   zip.file(
     'word/document.xml',
-    `<w:document xmlns:w="${w}"><w:body><w:p><w:r><w:t>AB</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r><w:r><w:t>CD</w:t></w:r></w:p><w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:body></w:document>`,
+    `<w:document xmlns:w="${w}"><w:body>
+      <w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>AB</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r><w:r><w:t>CD</w:t></w:r></w:p>
+      <w:p><w:r><w:t>Read only preview</w:t></w:r></w:p>
+      ${extra}<w:sectPr>${sheet}${multiplePages ? '<w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720"/>' : ''}</w:sectPr></w:body></w:document>`,
   );
   zip.file(
     'word/footnotes.xml',
@@ -51,18 +84,13 @@ const windowsCases = [
   ],
   ['Excel reply and upload previews submit their exact selection', 'sources'],
 ] as const;
-const cases: readonly (readonly [
-  string,
-  'host' | 'actions' | 'sources' | 'associations' | 'edit',
-])[] = [
-  ['Word and Excel apply edits, verify save conflicts and retain the copy', 'edit'],
-  ...(process.platform === 'darwin'
-    ? ([
-        ['preview Open menu changes associated apps when switching file types', 'associations'],
+const cases: readonly (readonly [string, 'host' | 'actions' | 'sources' | 'associations'])[] =
+  process.platform === 'darwin'
+    ? [
+        ['Word and Excel stay read-only and switch associated apps by file type', 'associations'],
         ['Excel reply and upload previews submit their exact selection', 'sources'],
-      ] as const)
-    : windowsCases),
-];
+      ]
+    : windowsCases;
 test.skipIf(process.platform !== 'win32' && process.platform !== 'darwin').each(cases)(
   '%s',
   async (_name, mode) => {
@@ -97,19 +125,7 @@ test.skipIf(process.platform !== 'win32' && process.platform !== 'darwin').each(
         fgColor: { argb: 'FFFFFFAA' },
       };
       writeFileSync(join(root, 'fixture.xlsx'), Buffer.from(await workbook.xlsx.writeBuffer()));
-      writeFileSync(join(root, 'fixture.docx'), await wordWithFootnote());
-      if (mode === 'edit') {
-        const word = await JSZip.loadAsync(await wordWithFootnote());
-        const xml = await word.file('word/document.xml')!.async('string');
-        word.file(
-          'word/document.xml',
-          xml.replace('<w:p>', '<w:p><w:r><w:t>First paragraph</w:t></w:r></w:p><w:p>'),
-        );
-        writeFileSync(
-          join(root, 'editable.docx'),
-          await word.generateAsync({ type: 'nodebuffer' }),
-        );
-      }
+      writeFileSync(join(root, 'fixture.docx'), await wordWithFootnote(mode === 'associations'));
       await buildOfficePreviews(root);
       // Require one real Chromium frame before the renderer can report readiness.
       for (const format of ['docx', 'xlsx'])
@@ -197,7 +213,6 @@ test.skipIf(process.platform !== 'win32' && process.platform !== 'darwin').each(
           ...(previewActions ? ['--preview-actions'] : []),
           ...(mode === 'associations' ? ['--preview-associations'] : []),
           ...(selectionSources ? ['--selection-sources'] : []),
-          ...(mode === 'edit' ? ['--edit-documents'] : []),
         ],
         {
           stdio: ['ignore', 'pipe', 'pipe'],
@@ -275,21 +290,6 @@ test.skipIf(process.platform !== 'win32' && process.platform !== 'darwin').each(
       expect(receipt.viewsDestroyed).toBe(true);
       expect(receipt.normalSandbox).toBe(true);
       expect(receipt.previewWasVisible).toBe(true);
-      if (mode === 'edit') {
-        expect(receipt.checks).toEqual(['word-edit', 'excel-edit']);
-        expect(receipt.captures).toContain('excel-conflict-host.png');
-        const word = await JSZip.loadAsync(readFileSync(join(root, 'editable.docx')));
-        expect(await word.file('word/document.xml')!.async('string')).toContain(
-          'Revised &amp; approved',
-        );
-        const copy = new ExcelJS.Workbook();
-        await copy.xlsx.readFile(join(root, 'copy.xlsx'));
-        expect(copy.getWorksheet('S')!.getCell('B2').value).toBe('Latest');
-        expect(copy.getWorksheet('S')!.getCell('D4').formula).toBe('SUM(B2:C3)');
-        expect(copy.getWorksheet('S')!.getCell('D4').result).toBeUndefined();
-        passed = true;
-        return;
-      }
       if (selectionSources) {
         expect(receipt.checks).toEqual([
           'reply-path-excel-selection-cancel-submit-and-revocation',
@@ -302,6 +302,8 @@ test.skipIf(process.platform !== 'win32' && process.platform !== 'darwin').each(
         expect(receipt.checks).toEqual([
           'file-open-pill-and-native-application-icons',
           'file-open-menu-overlay-cancel-and-focus',
+          'word-excel-read-only-double-click-and-f2',
+          'word-page-order-and-navigation',
           'file-open-applications-are-bound-to-the-current-file-type',
         ]);
         passed = true;

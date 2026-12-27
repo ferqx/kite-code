@@ -17,7 +17,7 @@ type Identity = { dev: bigint; ino: bigint; size: bigint; mtimeNs: bigint; ctime
 const identity = (value: Identity) =>
   [value.dev, value.ino, value.size, value.mtimeNs, value.ctimeNs].join(':');
 type Authorize = (consume: (path: string) => Promise<void>) => Promise<void>;
-/** Only the current Office editor may advance the admitted file's baseline. */
+/** Only the current PPTX canvas may advance the admitted file's baseline. */
 export class LocalFilePreview {
   readonly id = randomUUID();
   readonly name: string;
@@ -28,7 +28,6 @@ export class LocalFilePreview {
   private readonly path: string;
   private baseline: string;
   private slideSession?: AbortSignal;
-  private keepEditingSnapshot = false;
   private readonly authorize: Authorize;
   private readonly scope: () => void;
   private constructor(
@@ -53,14 +52,12 @@ export class LocalFilePreview {
     this.check();
   }
   checkCanvas() {
-    if (!this.keepEditingSnapshot || !this.slideSession || this.slideSession.aborted)
-      return this.check();
+    if (!this.slideSession || this.slideSession.aborted) return this.check();
     if (this.released) throw Error('local_preview_released');
     this.scope();
   }
   async verifyCanvasAccess() {
-    if (!this.keepEditingSnapshot || !this.slideSession || this.slideSession.aborted)
-      return this.verifyAccess();
+    if (!this.slideSession || this.slideSession.aborted) return this.verifyAccess();
     // A changed file must not destroy the isolated editing snapshot. Recheck
     // authorization here and enforce the full identity on every disk operation.
     this.checkCanvas();
@@ -72,16 +69,13 @@ export class LocalFilePreview {
     if (!authorized) throw Error('local_preview_unavailable');
     this.checkCanvas();
   }
-  startSlideSession(
-    signal: AbortSignal,
-    sourceHash: string,
-    checkSource?: () => void,
-    kind: 'word' | 'excel' | 'powerpoint' = 'powerpoint',
-  ) {
+  get savesOriginalSlides() {
+    return /\.pptx$/i.test(this.name);
+  }
+  startSlideSession(signal: AbortSignal, sourceHash: string, checkSource?: () => void) {
     this.check();
     signal.throwIfAborted();
     this.slideSession = signal;
-    this.keepEditingSnapshot = kind === 'powerpoint';
     let digest = sourceHash;
     const live = () => {
       signal.throwIfAborted();
@@ -93,8 +87,6 @@ export class LocalFilePreview {
       if (!relative(this.path, path)) throw Error('invalid_path');
     };
     const saveOriginal = async (bytes: Buffer, current: () => void) => {
-      live();
-      this.keepEditingSnapshot = true;
       const check = () => {
         live();
         current();
@@ -119,7 +111,7 @@ export class LocalFilePreview {
           await staged.close();
         }
         const type = await previewSnapshotType(temp, bytes.length, signal);
-        if (officeKindFromMediaType(type ?? '') !== kind) throw Error('invalid_office_document');
+        if (officeKindFromMediaType(type ?? '') !== 'powerpoint') throw Error('invalid_pptx');
         await this.verifyCanvasAccess();
         check();
         const file = await open(this.path, constants.O_RDWR | constants.O_NOFOLLOW);
@@ -155,15 +147,7 @@ export class LocalFilePreview {
         if (!committed) await rm(temp, { force: true }).catch(() => {});
       }
     };
-    const extension = { word: 'docx', excel: 'xlsx', powerpoint: 'pptx' }[kind];
-    return {
-      checkDestination,
-      beginDocumentEdit: () => {
-        live();
-        this.keepEditingSnapshot = true;
-      },
-      saveOriginal: this.name.toLowerCase().endsWith('.' + extension) ? saveOriginal : undefined,
-    };
+    return { checkDestination, saveOriginal: this.savesOriginalSlides ? saveOriginal : undefined };
   }
   async withOriginal<T>(perform: (path: string) => Promise<T>): Promise<T> {
     this.check();

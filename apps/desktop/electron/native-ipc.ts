@@ -701,7 +701,7 @@ export function registerNativeIpc(options: {
           bounds: request.bounds,
           deliverySlides: edited
             ? undefined
-            : (hash, signal, destination, kind) =>
+            : (hash, signal, destination) =>
                 deliverySlideSource(
                   caller,
                   request.generation,
@@ -710,7 +710,6 @@ export function registerNativeIpc(options: {
                   signal,
                   check,
                   destination,
-                  kind,
                 ),
           ...(request.method === 'outputs.office.preview' && edited
             ? {

@@ -16,7 +16,6 @@ export type OfficeInteraction = {
   slideCount?: number;
   presentation?: boolean;
   slideEditor?: boolean;
-  documentSelection?: boolean;
   zoom?: number | 'fit';
   floatingRequest?: number;
   requestInvalidated?: number;
@@ -52,11 +51,6 @@ function installInteraction(
   wordSources?: WeakMap<Element, WordTextSource>,
 ) {
   const scope = globalThis as typeof globalThis & {
-    kiteOfficeDraft?: {
-      editing: boolean;
-      openSelection: () => void;
-      canEditSelection: () => boolean;
-    };
     kiteOfficeInteraction?: ReturnType<typeof controller>;
     kiteDeck?: {
       originalPage: number;
@@ -120,6 +114,7 @@ function installInteraction(
   let requestScopeSerial = 0,
     invalidatedSerial = 0;
   let refreshWordPages = () => {};
+  let currentWordPage: (() => HTMLElement | undefined) | undefined;
   let contextTarget: ScopeTarget | undefined;
   let contextNavigation: number | null = null;
   let requestedSelection: OfficeSelection | undefined;
@@ -228,7 +223,7 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
     element.style.top = `${Math.max(4, Math.min(height - bounds.height - 4, Number.isFinite(y) ? y : 4))}px`;
   }
   function show(rect: DOMRect) {
-    if (!editable || scope.kiteOfficeDraft?.editing) return;
+    if (!editable) return;
     selectionRect = {
       x: rect.left,
       y: rect.top || 0,
@@ -355,14 +350,7 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
   document.addEventListener(
     'contextmenu',
     (event) => {
-      if (
-        !editable ||
-        !event.isTrusted ||
-        pending ||
-        requestScopeSerial ||
-        scope.kiteOfficeDraft?.editing
-      )
-        return;
+      if (!editable || !event.isTrusted || pending || requestScopeSerial) return;
       closeMenu();
       let element = event.target instanceof Element ? event.target : null;
       while (element && !scopeTargets.has(element)) element = element.parentElement;
@@ -441,7 +429,7 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
     if (e.isTrusted) e.preventDefault();
   });
   function requestSelection(allowPage = false) {
-    if (!editable || pending || requestScopeSerial || scope.kiteOfficeDraft?.editing) return;
+    if (!editable || pending || requestScopeSerial) return;
     // Validate the live selection before freezing the exact user-requested context.
     scope.kiteOfficeInteraction?.read(false);
     const canvas = scope.kiteDeck;
@@ -551,10 +539,6 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
   function control(command: OfficePreviewControl) {
     if (command.kind === 'reference-marks') return;
     closeMenu();
-    if (command.kind === 'document-edit') {
-      if (!requestScopeSerial && !pending) scope.kiteOfficeDraft?.openSelection();
-      return;
-    }
     if (command.kind === 'request-edit') {
       requestSelection(true);
       return;
@@ -593,10 +577,18 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
           };
         }
       }
+      const reading = currentWordPage?.();
+      const bounds = reading?.getBoundingClientRect();
       zoom = command.value;
       document.documentElement.dataset.kiteOfficeFit = String(zoom === 'fit');
       document.documentElement.style.zoom = command.value === 'fit' ? '1' : String(command.value);
       window.dispatchEvent(new Event('resize'));
+      if (reading && bounds?.height) {
+        const after = reading.getBoundingClientRect();
+        const fraction = Math.max(0, Math.min(1, (innerHeight / 2 - bounds.top) / bounds.height));
+        const delta = after.top - bounds.top + fraction * (after.height - bounds.height);
+        if (Math.abs(delta) > 0.5) window.scrollBy(0, delta);
+      }
     } else if (kind === 'powerpoint' && slides.length) {
       clear();
       if (command.kind === 'presentation') {
@@ -642,7 +634,6 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
   function controller() {
     return {
       control,
-      canEditDocument: () => !pending && !requestScopeSerial,
       // Highlighting uses the same authored text as selection, excluding
       // generated footnote numbers and other presentation-only characters.
       isWordText(element: Element, node: Node) {
@@ -670,15 +661,6 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
         requestAnchor = undefined;
       },
       read(consume = true): OfficeInteraction {
-        if (scope.kiteOfficeDraft?.editing) {
-          clear();
-          closeMenu();
-          return {
-            selection: null,
-            zoom,
-            documentSelection: scope.kiteOfficeDraft.canEditSelection(),
-          };
-        }
         refreshWordPages();
         if (contextTarget && !validMenu()) closeMenu();
         if (requestScope && !requestScope.valid()) {
@@ -718,10 +700,6 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
         const request = pending;
         const result: OfficeInteraction = {
           selection: selected,
-          ...(scope.kiteOfficeDraft && {
-            documentSelection:
-              !requestScopeSerial && !pending && scope.kiteOfficeDraft.canEditSelection(),
-          }),
           ...(invalidatedSerial ? { requestInvalidated: invalidatedSerial } : {}),
           zoom: scope.kiteDeck?.zoom ?? zoom,
           ...(kind === 'powerpoint'
@@ -767,7 +745,7 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
     installPageRail(rail);
     const css = document.createElement('style');
     css.textContent =
-      'body.kite-word-pages{padding-left:112px!important}.kite-word-page-button{display:block;position:relative;width:100%;max-width:96px;height:128px;margin:0 auto 4px;padding:4px 2px 18px;border:1px solid var(--office-border);border-radius:8px;background:transparent;color:var(--office-muted);cursor:pointer;box-sizing:border-box}.kite-word-page-button:hover{background:var(--office-hover)}.kite-word-page-button:focus-visible{outline:1px solid var(--office-foreground);outline-offset:-2px}.kite-word-visual{position:relative;width:88px;height:104px;overflow:hidden;pointer-events:none}.kite-word-number{position:absolute;bottom:2px;left:0;right:0;text-align:center}body .kite-word-page-button,body .kite-word-number{font:13px var(--office-font)!important}';
+      'body.kite-word-pages{padding-left:112px!important}.kite-word-page-button{display:block;position:relative;width:100%;max-width:96px;height:128px;margin:0 auto 4px;padding:4px 2px 18px;border:1px solid var(--office-border);border-radius:8px;background:transparent;color:var(--office-muted);cursor:pointer;box-sizing:border-box}.kite-word-page-button:hover{background:var(--office-hover)}.kite-word-page-button[aria-current=true]{border-color:var(--office-muted);background:var(--office-selected);color:var(--office-foreground)}.kite-word-page-button:focus-visible{outline:1px solid var(--office-foreground);outline-offset:-2px}.kite-word-visual{position:relative;width:88px;height:104px;overflow:hidden;pointer-events:none}.kite-word-number{position:absolute;bottom:2px;left:0;right:0;text-align:center}body .kite-word-page-button,body .kite-word-number{font:13px var(--office-font)!important}';
     document.head.append(css);
     document.body.classList.add('kite-word-pages');
     type Page = {
@@ -971,6 +949,44 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
         totalNodes += nodes;
       }
     }
+    let active: Page | undefined;
+    let clickedAt: number | undefined;
+    function markCurrent(item: Page) {
+      if (active === item) return;
+      active?.button.removeAttribute('aria-current');
+      active = item;
+      const { button } = item;
+      button.setAttribute('aria-current', 'true');
+      // Only scroll the rail. scrollIntoView on a thumbnail also moves the document.
+      if (button.offsetTop < rail.scrollTop) rail.scrollTop = button.offsetTop;
+      else if (button.offsetTop + button.offsetHeight > rail.scrollTop + rail.clientHeight)
+        rail.scrollTop = button.offsetTop + button.offsetHeight - rail.clientHeight;
+    }
+    function followDocument() {
+      if (!pages.length || !generation || marker() !== generation) return;
+      // A thumbnail click can be clamped at either end of a short document.
+      // Keep its target until the reader scrolls away from that position.
+      if (clickedAt === window.scrollY) return;
+      clickedAt = undefined;
+      const scroller = document.scrollingElement;
+      if (scroller && scroller.scrollHeight > scroller.clientHeight + 1) {
+        if (scroller.scrollTop <= 1) return markCurrent(pages[0]!);
+        if (scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 1)
+          return markCurrent(pages[pages.length - 1]!);
+      }
+      const rect = active?.page.getBoundingClientRect();
+      if (rect && rect.top >= -1 && rect.bottom <= innerHeight + 1) return;
+      let first = 0,
+        last = pages.length - 1;
+      while (first < last) {
+        const mid = (first + last) >> 1;
+        if (pages[mid]!.page.getBoundingClientRect().bottom < innerHeight / 2) first = mid + 1;
+        else last = mid;
+      }
+      markCurrent(pages[first]!);
+    }
+    currentWordPage = () => active?.page;
+    window.addEventListener('scroll', followDocument, { passive: true });
     refreshWordPages = () => {
       const next = marker();
       if (!next) {
@@ -993,6 +1009,9 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
       complex.clear();
       totalNodes = 0;
       pages = [];
+      const previous = active?.page;
+      active = undefined;
+      clickedAt = undefined;
       generation = next;
       const original = originalPages();
       if (!original.length || original.length > 500) return;
@@ -1087,6 +1106,9 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
         else button.title = labels.partial;
       });
       rail.style.display = 'block';
+      const retained = pages.find((item) => item.page === previous) ?? pages[0];
+      if (retained) markCurrent(retained);
+      followDocument();
       renderThumbnails();
     };
     document.addEventListener(
@@ -1101,7 +1123,9 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
         if (!item?.navigable()) return;
         event.preventDefault();
         closeMenu();
+        markCurrent(item);
         item.page.scrollIntoView({ block: 'start', behavior: 'instant' });
+        clickedAt = window.scrollY;
       },
       true,
     );
@@ -1332,7 +1356,7 @@ export function officeInteractionControlScript(command: OfficePreviewControl) {
       throw Error('preview_control_invalid');
     return `globalThis.kiteOfficeInteraction?.control(${JSON.stringify(command)})`;
   }
-  if (command.kind === 'request-edit' || command.kind === 'document-edit') {
+  if (command.kind === 'request-edit') {
     if (Object.keys(command).join(',') !== 'kind') throw Error('preview_control_invalid');
     return `globalThis.kiteOfficeInteraction?.control(${JSON.stringify(command)})`;
   }

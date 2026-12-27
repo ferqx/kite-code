@@ -153,7 +153,6 @@ export class NativeOutputPreview {
     pdfLayerRead?: Promise<number>;
     check?: () => void;
     officeKind?: OfficePreviewKind;
-    documentEditor?: boolean;
     abort: AbortController;
     view?: WebContentsView;
     frame?: ReturnType<typeof leaseOfficePreviewFrame>;
@@ -190,7 +189,6 @@ export class NativeOutputPreview {
       hash: string,
       signal: AbortSignal,
       destination: string,
-      kind?: 'word' | 'excel' | 'powerpoint',
     ) => Promise<
       | (ReturnType<LocalFilePreview['startSlideSession']> & {
           snapshot: { sourceHash: string; size: string };
@@ -275,31 +273,15 @@ export class NativeOutputPreview {
       const office = kind ? officePreviews[kind] : undefined;
       const canRequestEdit = !!active.target || !!active.localEditRequests;
       const canEditSlides = kind === 'powerpoint' && canRequestEdit;
-      const canEditDocument =
-        (kind === 'word' || kind === 'excel') &&
-        canRequestEdit &&
-        Number(file.size) <= 32 * 1024 * 1024;
-      active.documentEditor = canEditDocument;
       let officeSource = source,
         officeSize = Number(file.size);
-      let slides =
-        canEditSlides || canEditDocument
-          ? input.localSlides?.startSlideSession(
-              active.abort.signal,
-              active.sourceHash!,
-              undefined,
-              kind,
-            )
-          : undefined;
-      if (
-        (canEditSlides || canEditDocument) &&
-        !slides &&
-        input.deliverySlides &&
-        file.name.toLowerCase().endsWith('.' + office!.source.split('.').at(-1))
-      ) {
-        const destination = join(active.directory, 'workspace-' + office!.source);
+      let slides = canEditSlides
+        ? input.localSlides?.startSlideSession(active.abort.signal, active.sourceHash!)
+        : undefined;
+      if (canEditSlides && !slides && input.deliverySlides && /\.pptx$/i.test(file.name)) {
+        const destination = join(active.directory, 'workspace.pptx');
         const delivery = await input
-          .deliverySlides(active.sourceHash!, active.abort.signal, destination, kind)
+          .deliverySlides(active.sourceHash!, active.abort.signal, destination)
           .catch(() => undefined);
         current();
         slides = delivery;
@@ -323,7 +305,7 @@ export class NativeOutputPreview {
       if (office) {
         if (officeSize > officePreviewSourceLimit) throw Error('preview_office_source_budget');
         const html = Buffer.from(
-          `<!doctype html><html lang="${nativeLocale()}" class="kite-office-preview-document"><meta charset="utf-8"><style>${isolatedOfficeDocumentCss}</style><body><div id="office-preview" data-request-edit="${canRequestEdit}" data-editable="${canEditSlides}" data-document-editor="${canEditDocument}" data-save-original="${!!slides?.saveOriginal}"></div></body></html>`,
+          `<!doctype html><html lang="${nativeLocale()}" class="kite-office-preview-document"><meta charset="utf-8"><style>${isolatedOfficeDocumentCss}</style><body><div id="office-preview" data-request-edit="${canRequestEdit}" data-editable="${canEditSlides}" data-save-original="${!!slides?.saveOriginal}"></div></body></html>`,
         );
         const path = join(active.directory, 'index.html');
         await writeFile(path, html, { flag: 'wx' });
@@ -796,19 +778,6 @@ export class NativeOutputPreview {
               active.abort.signal,
               () => active.window.getBounds(),
             ).catch(() => {});
-          }
-          if (canEditSlides || canEditDocument) {
-            if (canEditDocument && slides?.beginDocumentEdit) {
-              // Ordinary reads still revoke stale handles. Once the user types,
-              // retain the isolated snapshot for recovery through Save As.
-              void world
-                .evaluate('globalThis.kiteOfficeDraft.edited')
-                .then(() => {
-                  current();
-                  slides.beginDocumentEdit();
-                })
-                .catch(() => {});
-            }
             const writeCopy = slideCopyWriter(
               active.window,
               file.name,
@@ -817,32 +786,22 @@ export class NativeOutputPreview {
                 await input.verifyAccess?.();
               },
               current,
-              canEditDocument
-                ? { kind, source: officeSource, sourceHash: active.sourceHash! }
-                : undefined,
             );
             const saveCopies = async () => {
               while (!active.abort.signal.aborted) {
-                const data = await world.evaluate<string>(
-                  canEditDocument
-                    ? 'globalThis.kiteOfficeDraft.waitForSave()'
-                    : 'globalThis.kiteWaitForSlideCopy()',
-                );
+                const data = await world.evaluate<string>('globalThis.kiteWaitForSlideCopy()');
                 current();
                 let status = 'failed';
                 try {
                   if (active.request) throw Error('preview_request_active');
                   status = await writeCopy(data);
                 } catch (error) {
-                  if (error instanceof Error && error.message === 'office_edit_unsupported')
-                    status = 'unsupported';
                   if ((error as NodeJS.ErrnoException).code === 'EEXIST') status = 'exists';
                   if (error instanceof Error && error.message === 'local_preview_changed')
                     status = 'changed';
                 }
                 current();
-                const result = canEditDocument ? 'kiteOfficeDraft.saved' : 'kiteSlideCopyResult';
-                await world.evaluate(`globalThis.${result}(${JSON.stringify(status)})`);
+                await world.evaluate(`globalThis.kiteSlideCopyResult(${JSON.stringify(status)})`);
               }
             };
             void saveCopies().catch(() => {
@@ -1629,7 +1588,6 @@ export class NativeOutputPreview {
         : {}),
       ...(inlineRequest ? { inlineRequest } : {}),
       requestOpen: !!active.request,
-      ...(active.documentEditor ? { documentEditor: true } : { documentSelection: undefined }),
       previewId: active.id,
       generation: active.generation,
       sourceHash: active.sourceHash!,
@@ -1696,22 +1654,11 @@ export class NativeOutputPreview {
       throw Error('preview_replaced');
     active.check?.();
     if (command.kind === 'save-slide-copy') {
-      if ((active.officeKind === 'word' || active.officeKind === 'excel') && !active.documentEditor)
-        return { kind: 'outputs.preview.slideCopy' as const, handled: false };
-      if (
-        (active.officeKind !== 'powerpoint' && !active.documentEditor) ||
-        active.request ||
-        Object.keys(command).length !== 1
-      )
+      if (active.officeKind !== 'powerpoint' || active.request || Object.keys(command).length !== 1)
         throw Error('preview_control_invalid');
       const handled =
         !!(active.target || active.localEditRequests) &&
-        (await this.runPreview(
-          active,
-          active.documentEditor
-            ? 'globalThis.kiteOfficeDraft?.saveAs()'
-            : 'globalThis.kiteDeck?.saveAs()',
-        )) === true;
+        (await this.runPreview(active, 'globalThis.kiteDeck?.saveAs()')) === true;
       if (this.active !== active || active.abort.signal.aborted) throw Error('preview_replaced');
       return { kind: 'outputs.preview.slideCopy' as const, handled };
     }
@@ -1757,11 +1704,8 @@ export class NativeOutputPreview {
       return;
     }
     const code = officeInteractionControlScript(command);
-    if (command.kind === 'document-edit' && !active.documentEditor)
-      throw Error('preview_control_invalid');
     if (
       !active.target &&
-      command.kind !== 'document-edit' &&
       command.kind !== 'zoom' &&
       !(
         active.localEditRequests &&

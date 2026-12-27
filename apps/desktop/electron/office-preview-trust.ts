@@ -98,11 +98,6 @@ export function readOfficeDescription(
     if (kind !== 'powerpoint' || typeof item.slideEditor !== 'boolean') return fail();
     result.slideEditor = item.slideEditor;
   }
-  if (item.documentSelection !== undefined) {
-    if ((kind !== 'word' && kind !== 'excel') || typeof item.documentSelection !== 'boolean')
-      return fail();
-    result.documentSelection = item.documentSelection;
-  }
   if (item.zoom !== undefined) {
     if (
       !kind ||

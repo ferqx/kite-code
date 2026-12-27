@@ -9,30 +9,26 @@ import type { NativeCaller } from '../../electron/native-caller';
 import { deliverySlideSource } from '../../electron/pptx-delivery-source';
 
 const digest = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
-const deck = (title: string, document = 'ppt/presentation.xml') =>
+const deck = (title: string) =>
   new JSZip()
     .file('[Content_Types].xml', '<Types/>')
     .file('_rels/.rels', '<Relationships/>')
-    .file(document, title)
+    .file('ppt/presentation.xml', title)
     .generateAsync({ type: 'nodebuffer' });
 
-test.each([
-  ['powerpoint', 'pptx', 'ppt/presentation.xml'],
-  ['word', 'docx', 'word/document.xml'],
-  ['excel', 'xlsx', 'xl/workbook.xml'],
-] as const)('%s delivery binds only the proven file and never replaces a newer source', async (kind, extension, part) => {
+test('PPT delivery binds only the proven file and never replaces a newer source', async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'kite-slide-origin-')));
   try {
     const info = await lstat(root, { bigint: true });
     const key = digest(JSON.stringify([root, String(info.dev), String(info.ino)]));
     const folder = join(root, 'slides');
     await mkdir(folder);
-    const name = '设计 演示.' + extension;
+    const name = '设计 演示.pptx';
     const original = join(folder, name),
       decoy = join(root, name);
-    const bytes = await deck('initial', part),
-      edited = await deck('manual', part),
-      newer = await deck('agent', part);
+    const bytes = await deck('initial'),
+      edited = await deck('manual'),
+      newer = await deck('agent');
     await writeFile(original, bytes);
     await writeFile(decoy, bytes);
     const hash = digest(bytes);
@@ -58,14 +54,8 @@ test.each([
         async queryOutputFiles() {
           return { items: [{ ...target, name, fileId: latest }] };
         },
-        async resolveOutputFile(
-          _: unknown,
-          options: {
-            slideOrigin?: (value: string) => void;
-            outputOrigin?: (value: string) => void;
-          },
-        ) {
-          if (proof) (kind === 'powerpoint' ? options.slideOrigin : options.outputOrigin)!(proof);
+        async resolveOutputFile(_: unknown, options: { slideOrigin: (value: string) => void }) {
+          if (proof) options.slideOrigin(proof);
           return { summary: { name, size: String(bytes.length) }, reference: { hash } };
         },
         async getSessionExecutionRoot() {
@@ -76,8 +66,8 @@ test.each([
     const check = () => {};
     let snapshotPath = '';
     const open = () => {
-      snapshotPath = join(root, crypto.randomUUID() + '.' + extension);
-      return deliverySlideSource(caller, 1, target, hash, signal, check, snapshotPath, kind);
+      snapshotPath = join(root, crypto.randomUUID() + '.pptx');
+      return deliverySlideSource(caller, 1, target, hash, signal, check, snapshotPath);
     };
     for (proof of [
       undefined,
@@ -107,12 +97,6 @@ test.each([
     const reopened = await open();
     expect(reopened?.snapshot.sourceHash).toBe(digest(edited));
     expect((await readFile(snapshotPath)).equals(edited)).toBe(true);
-    if (kind !== 'powerpoint') {
-      latest = 'b'.repeat(64);
-      await expect(reopened!.saveOriginal!(bytes, check)).rejects.toThrow('local_preview_changed');
-      expect((await readFile(original)).equals(edited)).toBe(true);
-      latest = target.fileId;
-    }
     await reopened!.saveOriginal!(bytes, check);
     await writeFile(original, newer);
     await expect(reopened!.saveOriginal!(edited, check)).rejects.toThrow('local_preview_changed');

@@ -1,6 +1,6 @@
 # Client
 
-[resolveOutputFile](src/client/session-input.ts) 的可选 `slideOrigin` 回调仅供配对桌面请求 PPTX 来源提示。`outputOrigin` 用于打开、定位各格式的交付原件，也用于核验当前会话最新 Word、Excel 交付的保存来源。两者在连接、目标与响应核实后才交付来源提示。回调缺失时沿用普通交付查询，不改变返回对象。来源提示须由宿主结合执行根、会话和文件版本核实。
+[resolveOutputFile](src/client/session-input.ts) 的可选 `slideOrigin` 回调仅供配对桌面请求 PPTX 来源提示。`outputOrigin` 用于打开、定位各格式的交付原件。两者在连接、目标与响应核实后才交付来源提示。回调缺失时沿用普通交付查询，不改变返回对象。来源提示须由宿主结合执行根、会话和文件版本核实。
 
 [文件恢复查回](src/file-recovery-intent.ts)在原命令明确失败或取消、原恢复日志及其执行记录均为空时，可只读核对该命令对应的原 Job。仅当原 Store、会话、根命令、执行、定义、终态与未派发证明全部吻合时结算为失败。没有未派发证据仍按未知处理，不重新申请，也不授权后续会话分支。
 

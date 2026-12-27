@@ -7,10 +7,8 @@ import { createRoot } from 'react-dom/client';
 import type { OfficePreviewControl, OfficeSelection } from '../src/output-files-bridge';
 import { isolatedPreviewChromeCss as officeChromeCss } from './isolated-preview-chrome';
 import { nativeText } from './native-copy';
-import { installDocumentEditor } from './office-document-editor';
 import type { OfficeInteraction } from './office-preview-interaction';
 import { startOfficePreview } from './office-preview-source';
-import { cellInput } from './xlsx-cell-edits';
 import {
   cellDisplay,
   cellStyle,
@@ -149,8 +147,6 @@ function Preview({ workbook, editable }: { workbook: Workbook; editable: boolean
     anchor: HTMLElement;
   }>();
   const [busy, setBusy] = useState(false);
-  const [editor, setEditor] = useState<ReturnType<typeof installDocumentEditor>>();
-  const [, refreshEdits] = useState(0);
   const rangeRef = useRef<Range | undefined>(undefined);
   const serial = useRef(0);
   const selectionSerial = useRef(0);
@@ -162,10 +158,6 @@ function Preview({ workbook, editable }: { workbook: Workbook; editable: boolean
     { pointerId: number; previous: Range | undefined; previousSerial: number } | undefined
   >(undefined);
   const offsetsBySheet = useRef(new Map<number, { x: number; y: number }>());
-  useLayoutEffect(() => {
-    const root = document.getElementById('office-preview')!;
-    setEditor(installDocumentEditor(root, () => refreshEdits((n) => n + 1)));
-  }, []);
   const snap = (value: number) => Math.round(value * box.pixelRatio) / box.pixelRatio;
   const headerWidth = snap(rowHeader);
   const headerHeight = snap(columnHeader);
@@ -316,8 +308,7 @@ function Preview({ workbook, editable }: { workbook: Workbook; editable: boolean
 
   function requestEdit(selection?: OfficeSelection, element?: HTMLElement) {
     const scope = selection ?? rangeRef.current?.selection;
-    if (!editable || !scope || request.current || drag.current !== undefined || editor?.editing)
-      return;
+    if (!editable || !scope || request.current || drag.current !== undefined) return;
     request.current = {
       serial: ++serial.current,
       selection: scope,
@@ -326,40 +317,6 @@ function Preview({ workbook, editable }: { workbook: Workbook; editable: boolean
     };
     setMenu(undefined);
     setBusy(true);
-  }
-
-  function editableCell(position: SheetPosition | undefined) {
-    if (!editor?.canOpen || !position || request.current || drag.current) return;
-    const address = columnName(position.col) + (position.row + 1);
-    const cell = sheetCell(sheet, position);
-    const value = cell?.value ?? null;
-    if (
-      cell?.isMerged ||
-      cell?.formula ||
-      (value !== null && !['string', 'boolean', 'number'].includes(typeof value))
-    )
-      return;
-    const previous = value as string | boolean | number | null;
-    return { address, previous };
-  }
-
-  function editCell(position: SheetPosition | undefined) {
-    if (!editor || !position || request.current || drag.current) return;
-    const cell = editableCell(position);
-    if (!cell) return editor.open();
-    const { address, previous } = cell;
-    clear();
-    editor.open({
-      anchor: findCell(position),
-      path: '/' + sheet.name + '/' + address,
-      label: nativeText('editCell', { address }),
-      value:
-        typeof previous === 'boolean' ? String(previous).toUpperCase() : String(previous ?? ''),
-      render(next) {
-        const replacement = cellInput(next, previous);
-        sheet.getCell(address).value = replacement;
-      },
-    });
   }
 
   useLayoutEffect(() => {
@@ -372,21 +329,13 @@ function Preview({ workbook, editable }: { workbook: Workbook; editable: boolean
       zoomScale: () => (request.current || drag.current ? undefined : scale),
       read(consume = true): OfficeInteraction {
         const gesture = drag.current;
-        const selection = editor?.editing
-          ? undefined
-          : gesture
-            ? gesture.previous
-            : rangeRef.current;
+        const selection = gesture ? gesture.previous : rangeRef.current;
         const current = request.current;
         const report = current && !current.consumed;
         if (current && consume) current.consumed = true;
         const requestAnchor = current && rectOf(current.anchor ?? findCell(end.current));
         return {
           selection: selection?.selection ?? null,
-          ...(editor && {
-            documentSelection:
-              rangeRef.current?.selection.cells.length === 1 && !!editableCell(anchor.current),
-          }),
           ...(selection
             ? {
                 excelSelection: {
@@ -408,10 +357,6 @@ function Preview({ workbook, editable }: { workbook: Workbook; editable: boolean
           | { kind: 'reference-cell'; sheet: string; row?: number; col?: number },
       ) {
         if (request.current) return;
-        if (command.kind === 'document-edit') {
-          if (rangeRef.current?.selection.cells.length === 1) editCell(anchor.current);
-          return;
-        }
         if (command.kind === 'reference-cell') {
           const next = sheets.find((item) => item.name === command.sheet);
           if (!next || drag.current) return;
@@ -450,16 +395,6 @@ function Preview({ workbook, editable }: { workbook: Workbook; editable: boolean
     Object.assign(globalThis, { kiteOfficeInteraction: controller });
     const keys = (event: KeyboardEvent) => {
       if (!event.isTrusted || request.current) return;
-      if (
-        event.key === 'F2' &&
-        !event.repeat &&
-        !event.isComposing &&
-        rangeRef.current?.selection.cells.length === 1
-      ) {
-        event.preventDefault();
-        editCell(anchor.current);
-        return;
-      }
       if (event.key === 'Escape' && (rangeRef.current || menu || drag.current)) {
         event.preventDefault();
         if (menu) setMenu(undefined);
@@ -471,15 +406,7 @@ function Preview({ workbook, editable }: { workbook: Workbook; editable: boolean
       }
     };
     document.addEventListener('keydown', keys);
-    const viewportElement = viewport.current!;
-    const onDoubleClick = (event: MouseEvent) => {
-      if (event.isTrusted) editCell(cellPosition(event.clientX, event.clientY, viewportElement));
-    };
-    viewportElement.addEventListener('dblclick', onDoubleClick);
-    return () => {
-      document.removeEventListener('keydown', keys);
-      viewportElement.removeEventListener('dblclick', onDoubleClick);
-    };
+    return () => document.removeEventListener('keydown', keys);
   });
 
   const x = (col: number) => columnEdge(col) + (col < frozenCols ? scroll.x : 0);
@@ -490,15 +417,7 @@ function Preview({ workbook, editable }: { workbook: Workbook; editable: boolean
   const hit = range && rectOf(findCell({ row: range.bottom, col: range.right }));
   const frame = viewport.current?.getBoundingClientRect();
   let trigger: { left: number; top: number } | undefined;
-  if (
-    editable &&
-    !busy &&
-    !editor?.editing &&
-    drag.current === undefined &&
-    hit &&
-    frame &&
-    viewport.current
-  ) {
+  if (editable && !busy && drag.current === undefined && hit && frame && viewport.current) {
     const left = frame.left + headerWidth;
     const right = frame.left + viewport.current.clientWidth;
     const top = frame.top + headerHeight;
@@ -658,10 +577,7 @@ function Preview({ workbook, editable }: { workbook: Workbook; editable: boolean
                     return null;
                   rendered.add(key);
                   const source = cell?.master;
-                  const displayed =
-                    source?.formula && editor?.modified
-                      ? { value: '', resultUnavailable: true }
-                      : cellDisplay(source, date1904);
+                  const displayed = cellDisplay(source, date1904);
                   const authored = cellStyle(source, scale, theme);
                   const selected =
                     range &&
@@ -741,8 +657,7 @@ function Preview({ workbook, editable }: { workbook: Workbook; editable: boolean
               setSheet(item);
             }}
             onContextMenu={(event) => {
-              if (!event.nativeEvent.isTrusted || !editable || request.current || editor?.editing)
-                return;
+              if (!event.nativeEvent.isTrusted || !editable || request.current) return;
               event.preventDefault();
               setMenu({
                 sheet: item,

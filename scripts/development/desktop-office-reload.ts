@@ -11,14 +11,6 @@ export function officeChange(root: string, file: string) {
   const path = relative(root, resolve(root, file)).replaceAll('\\', '/');
   if (path === 'apps/desktop/electron/inline-document.ts') return 'both';
   if (
-    path === 'apps/desktop/electron/xlsx-cell-edits.ts' ||
-    path === 'apps/desktop/electron/office-document-values.ts' ||
-    path === 'apps/desktop/electron/office-document-xml.ts'
-  )
-    return 'both';
-  if (path === 'apps/desktop/electron/office-document-edit.ts') return 'main';
-  if (path === 'apps/desktop/electron/office-document-editor.ts') return 'bundle';
-  if (
     /^apps\/desktop\/electron\/(pptx-working-copy|pptx-audience|pptx-delivery-source|inline-ai|output-preview|native-ipc|local-file-preview|office-request-view|office-request-input)\.ts$/.test(
       path,
     )

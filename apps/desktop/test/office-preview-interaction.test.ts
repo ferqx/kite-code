@@ -159,9 +159,7 @@ test('bounded controls reject arbitrary commands and invalid numeric values', ()
     assert.throws(() => officeInteractionControlScript({ kind: 'zoom', value }));
   assert.throws(() => officeInteractionControlScript({ kind: 'slide', value: 1.1 }));
   assert.throws(() => officeInteractionControlScript({ kind: 'eval', value: 'alert(1)' } as never));
-  assert.throws(() =>
-    officeInteractionControlScript({ kind: 'document-edit', path: 'file' } as never),
-  );
+  assert.throws(() => officeInteractionControlScript({ kind: 'document-edit' } as never));
 });
 
 test('Word does not retain an identical quote selected at a different offset', () => {
@@ -793,6 +791,53 @@ test('PPT bottom navigation keeps its height under zoom and releases the gutter 
   f.control({ kind: 'presentation', value: true });
   assert.equal(f.win.document.body.style.paddingBottom, '0px');
   f.win.close();
+});
+
+test('Word starts on page one when several pages fit and follows scrolling and clicks', () => {
+  let scroll = 0;
+  const f = fixture('word', wordPagesHtml(6), (win) => {
+    Object.defineProperty(win, 'scrollY', { get: () => scroll });
+    Object.defineProperty(win.document, 'scrollingElement', {
+      value: {
+        scrollHeight: 1500,
+        clientHeight: win.innerHeight,
+        get scrollTop() {
+          return scroll;
+        },
+      },
+    });
+    const bounds = win.HTMLElement.prototype.getBoundingClientRect;
+    win.HTMLElement.prototype.getBoundingClientRect = function () {
+      if (!this.classList.contains('page')) return bounds.call(this);
+      const index = Array.from(win.document.querySelectorAll('.page')).indexOf(this);
+      return new win.DOMRect(0, 250 * index - scroll, 200, 240);
+    };
+  });
+  try {
+    const buttons = f.win.document.querySelectorAll('.kite-word-page-button');
+    const current = () => f.win.document.querySelector('.kite-word-page-button[aria-current=true]');
+    assert.equal(current(), buttons[0]);
+    f.fire('click', buttons[1]!);
+    assert.equal(current(), buttons[1]);
+    scroll = 500;
+    f.fireWindow('scroll');
+    assert.equal(current(), buttons[3]);
+    scroll = 1500 - f.win.innerHeight;
+    f.fireWindow('scroll');
+    assert.equal(current(), buttons[5]);
+    // A click near the end can be clamped to the same document scroll position.
+    f.fire('click', buttons[4]!);
+    f.fireWindow('scroll');
+    assert.equal(current(), buttons[4]);
+    scroll = 100;
+    f.fireWindow('scroll');
+    assert.equal(current(), buttons[1]);
+    scroll = 0;
+    f.fireWindow('scroll');
+    assert.equal(current(), buttons[0]);
+  } finally {
+    f.close();
+  }
 });
 
 test('Word navigation survives geometry changes without accepting stale modification scope', () => {

@@ -18,8 +18,8 @@ import { readPreviewApplicationIcons } from '../electron/preview-application-ico
 import { NativeUploadedFilePreview } from '../electron/uploaded-file-preview';
 import { parseNativePreviewLayout } from '../src/native-preview-layout-bridge';
 import type { NativeOutputRequest } from '../src/output-files-bridge';
-import { editOfficeDocuments } from './office-document-edit.fixture';
 import { verifyOfficePreviewTheme } from './office-preview-theme.fixture';
+import { verifyWordPages } from './office-word-pages.fixture';
 
 const root = resolve(process.argv[2]!);
 // This fixture can run behind another window on a shared Windows desktop.
@@ -318,12 +318,6 @@ void app
         });
       await window.loadFile(join(root, 'host.html'));
       window.setContentSize(1100, 780);
-      if (process.argv.includes('--edit-documents')) {
-        await editOfficeDocuments(root, window, preview, checks, captures);
-        previewWasVisible = window.isVisible();
-        passed = true;
-        return;
-      }
       const doc = () =>
         primary.webContents.mainFrame.frames.find((frame) =>
           frame.url.startsWith('kite-office-preview:'),
@@ -765,6 +759,63 @@ void app
             Boolean,
           );
         };
+        const clickInDocument = async (point: Point, clickCount = 1) => {
+          const frame = await frameBounds();
+          const pointer = {
+            button: 'left',
+            clickCount,
+            x: Math.round(frame.x + point.x),
+            y: Math.round(frame.y + point.y),
+          };
+          const send = (type: string, buttons: number) =>
+            primary.webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
+              ...pointer,
+              type,
+              buttons,
+            });
+          await send('mouseMoved', 0);
+          await send('mousePressed', 1);
+          await pause();
+          await send('mouseReleased', 0);
+        };
+        const checkReadOnly = async (kind: 'excel' | 'word', selector: string) => {
+          const point = await until<Point | null>(async () => {
+            const frame = doc();
+            if (!frame || frame.url !== (await paintedFrame())) return null;
+            return frame.executeJavaScript(`(() => {
+              const node = document.querySelector(${JSON.stringify(selector)});
+              if (!node) return null;
+              const r = node.getBoundingClientRect();
+              return r.width && r.height ? { x: r.left + 6, y: r.top + r.height / 2 } : null;
+            })()`) as Promise<Point | null>;
+          }, Boolean);
+          assert.ok(point);
+          await focusRoot();
+          await clickInDocument(point);
+          await clickInDocument(point, 2);
+          const stillReading = async () => {
+            await pause();
+            assert.equal(
+              await doc()!.executeJavaScript(
+                `!document.querySelector('[contenteditable="true"], textarea:not([readonly]), [data-editable="true"]')`,
+              ),
+              true,
+            );
+            assert.equal(await onHost(`!!document.querySelector('[aria-label$="(F2)"]')`), false);
+          };
+          await stillReading();
+          key('F2');
+          await stillReading();
+          await until(
+            () => preview.readInteraction(currentId, currentGeneration, false),
+            (state) => state.selection?.kind === kind,
+          );
+          await assert.rejects(
+            preview.control(currentId, currentGeneration, { kind: 'save-slide-copy' }),
+            /preview_control_invalid/,
+          );
+          await capture(kind + '-readonly');
+        };
         const openWithKeyboard = async (label = '表格应用') => {
           await focusRoot();
           await onHost(`document.querySelector('${openButton}').focus()`);
@@ -892,12 +943,23 @@ void app
         checks.push('file-open-menu-overlay-cancel-and-focus');
 
         if (process.argv.includes('--preview-associations')) {
+          await checkReadOnly('excel', '.xlsx-cell[data-row="1"][data-col="1"]');
           await click('#word');
           await until(
             () =>
               onHost('document.querySelector(".native-file-preview")?.getAttribute("aria-label")'),
             (label) => label === '预览 notes.docx',
           );
+          await checkReadOnly('word', '[data-path="/body/p[2]"]');
+          checks.push('word-excel-read-only-double-click-and-f2');
+          await verifyWordPages(
+            doc()!,
+            clickInDocument,
+            async () =>
+              (await preview.readInteraction(currentId, currentGeneration, false)).selection,
+            (value) => preview.control(currentId, currentGeneration, { kind: 'zoom', value }),
+          );
+          checks.push('word-page-order-and-navigation');
           await openWithKeyboard('文档应用');
           const wordOptions = await menuView!.webContents.executeJavaScript(
             '[...document.querySelectorAll("[role=menuitem]")].map(item => item.textContent)',
@@ -937,25 +999,6 @@ void app
           })()`) as Promise<Point | null>,
           Boolean,
         );
-        const clickInDocument = async (point: Point) => {
-          const frame = await frameBounds();
-          const pointer = {
-            button: 'left',
-            clickCount: 1,
-            x: Math.round(frame.x + point.x),
-            y: Math.round(frame.y + point.y),
-          };
-          const send = (type: string, buttons: number) =>
-            primary.webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
-              ...pointer,
-              type,
-              buttons,
-            });
-          await send('mouseMoved', 0);
-          await send('mousePressed', 1);
-          await pause();
-          await send('mouseReleased', 0);
-        };
         assert.ok(corner);
         await focusRoot();
         await clickInDocument(corner);
