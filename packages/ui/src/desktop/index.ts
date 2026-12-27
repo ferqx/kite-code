@@ -292,5 +292,6 @@ export { useDockSectionMotion } from './use-dock-section-motion';
 export { useTerminalText } from './use-terminal-text';
 export { VisualViewer, type VisualViewerState } from './visualize/viewer';
 export { WebSearchSources } from './WebSearchSources';
+export type { WorkbenchOperation, WorkbenchOptions } from './Workbench';
 export { WorktreePreparationActivity } from './WorktreePreparationActivity';
 export * from './web-search-citations';

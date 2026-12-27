@@ -361,7 +361,8 @@
   overflow: auto;
   overscroll-behavior: contain;
   gap: 12px;
-  padding: 10px 7px 7px;
+  margin-inline-end: -8px;
+  padding: 10px 15px 7px 7px;
 }
 .kv-grid > * {
   justify-content: space-between;

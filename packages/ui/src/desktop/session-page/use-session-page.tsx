@@ -934,7 +934,13 @@ export function useSessionPage(
                             backLinkHost={scheduledBackLinkHost}
                           />
                         ) : props.workbench ? (
-                          <Workbench workspaces={props.workspaces} onOpen={props.onOpen} />
+                          <Workbench
+                            workspaces={props.workspaces}
+                            onOpen={props.onOpen}
+                            options={
+                              typeof props.workbench === 'object' ? props.workbench : undefined
+                            }
+                          />
                         ) : (
                           props.diagnosticView
                         )}

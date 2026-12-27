@@ -51,13 +51,18 @@ const windowsCases = [
   ],
   ['Excel reply and upload previews submit their exact selection', 'sources'],
 ] as const;
-const cases: readonly (readonly [string, 'host' | 'actions' | 'sources' | 'associations'])[] =
-  process.platform === 'darwin'
-    ? [
+const cases: readonly (readonly [
+  string,
+  'host' | 'actions' | 'sources' | 'associations' | 'edit',
+])[] = [
+  ['Word and Excel apply edits, verify save conflicts and retain the copy', 'edit'],
+  ...(process.platform === 'darwin'
+    ? ([
         ['preview Open menu changes associated apps when switching file types', 'associations'],
         ['Excel reply and upload previews submit their exact selection', 'sources'],
-      ]
-    : windowsCases;
+      ] as const)
+    : windowsCases),
+];
 test.skipIf(process.platform !== 'win32' && process.platform !== 'darwin').each(cases)(
   '%s',
   async (_name, mode) => {
@@ -93,6 +98,18 @@ test.skipIf(process.platform !== 'win32' && process.platform !== 'darwin').each(
       };
       writeFileSync(join(root, 'fixture.xlsx'), Buffer.from(await workbook.xlsx.writeBuffer()));
       writeFileSync(join(root, 'fixture.docx'), await wordWithFootnote());
+      if (mode === 'edit') {
+        const word = await JSZip.loadAsync(await wordWithFootnote());
+        const xml = await word.file('word/document.xml')!.async('string');
+        word.file(
+          'word/document.xml',
+          xml.replace('<w:p>', '<w:p><w:r><w:t>First paragraph</w:t></w:r></w:p><w:p>'),
+        );
+        writeFileSync(
+          join(root, 'editable.docx'),
+          await word.generateAsync({ type: 'nodebuffer' }),
+        );
+      }
       await buildOfficePreviews(root);
       // Require one real Chromium frame before the renderer can report readiness.
       for (const format of ['docx', 'xlsx'])
@@ -180,6 +197,7 @@ test.skipIf(process.platform !== 'win32' && process.platform !== 'darwin').each(
           ...(previewActions ? ['--preview-actions'] : []),
           ...(mode === 'associations' ? ['--preview-associations'] : []),
           ...(selectionSources ? ['--selection-sources'] : []),
+          ...(mode === 'edit' ? ['--edit-documents'] : []),
         ],
         {
           stdio: ['ignore', 'pipe', 'pipe'],
@@ -257,6 +275,21 @@ test.skipIf(process.platform !== 'win32' && process.platform !== 'darwin').each(
       expect(receipt.viewsDestroyed).toBe(true);
       expect(receipt.normalSandbox).toBe(true);
       expect(receipt.previewWasVisible).toBe(true);
+      if (mode === 'edit') {
+        expect(receipt.checks).toEqual(['word-edit', 'excel-edit']);
+        expect(receipt.captures).toContain('excel-conflict-host.png');
+        const word = await JSZip.loadAsync(readFileSync(join(root, 'editable.docx')));
+        expect(await word.file('word/document.xml')!.async('string')).toContain(
+          'Revised &amp; approved',
+        );
+        const copy = new ExcelJS.Workbook();
+        await copy.xlsx.readFile(join(root, 'copy.xlsx'));
+        expect(copy.getWorksheet('S')!.getCell('B2').value).toBe('Latest');
+        expect(copy.getWorksheet('S')!.getCell('D4').formula).toBe('SUM(B2:C3)');
+        expect(copy.getWorksheet('S')!.getCell('D4').result).toBeUndefined();
+        passed = true;
+        return;
+      }
       if (selectionSources) {
         expect(receipt.checks).toEqual([
           'reply-path-excel-selection-cancel-submit-and-revocation',

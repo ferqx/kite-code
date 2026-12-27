@@ -684,7 +684,7 @@ try {
     await page.getByRole('textbox', { name: '当前会话私有草稿', exact: true }).count(),
     0,
   );
-  assert.equal(await page.getByRole('button', { name: '工作台', exact: true }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: '工作台', exact: true }).count(), 1);
   await schedules.getByRole('button', { name: '新建', exact: true }).click();
   const scheduledEditor = page.getByRole('dialog', { name: '新建定时任务', exact: true });
   await scheduledEditor.getByRole('textbox', { name: '名称', exact: true }).fill('原页面任务草稿');
@@ -692,19 +692,24 @@ try {
     .getByRole('textbox', { name: '任务说明', exact: true })
     .fill('核对原项目\n🙂');
   const projectChoice = scheduledEditor.getByRole('button', { name: '项目', exact: true });
-  await projectChoice.click();
-  const projects = page.getByRole('menuitemradio');
-  const workspace = page.getByRole('menuitemradio', { name: 'Native bundled', exact: true });
-  await workspace.waitFor();
   const current = await observedState(page, (state) => !!state.directory, Date.now() + 10000);
+  if (current.directory!.canStartProjectless) {
+    assert.equal((await projectChoice.textContent())?.trim(), '不关联项目');
+    assert.equal(await scheduledEditor.getByRole('button', { name: '更多设置' }).count(), 0);
+  }
+  await projectChoice.click();
+  const projectPicker = page.getByRole('dialog', { name: '项目', exact: true });
+  const projects = projectPicker.locator('.project-search-option');
+  const workspace = projectPicker.getByRole('button', { name: 'Native bundled', exact: true });
+  await workspace.waitFor();
   assert.deepEqual(await projects.allTextContents(), [
     'Native bundled',
     ...(current.directory!.canStartProjectless ? ['不关联项目'] : []),
   ]);
   await workspace.click();
   assert.equal((await projectChoice.textContent())?.trim(), 'Native bundled');
-  // The current editor fixes execution to the local environment and has no environment selector.
-  assert.equal(await scheduledEditor.getByRole('combobox', { name: /^运行环境/ }).count(), 0);
+  const location = scheduledEditor.getByRole('button', { name: '运行位置', exact: true });
+  assert.equal(await location.count(), 0);
   await scheduledEditor.getByRole('button', { name: '重复频率', exact: true }).click();
   await page.getByRole('menuitemradio', { name: '每周', exact: true }).click();
   const weekday = scheduledEditor.getByRole('button', { name: /^运行星期：/ });

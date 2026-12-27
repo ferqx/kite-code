@@ -322,6 +322,8 @@ macOS真实代码版本链另由未修改的包内 `bin/kite maintenance backup/
 
 定时任务及嵌套运行快照可保留可选`reasoningEffort`，仅接受`none/minimal/low/medium/high/xhigh/max/ultar`字符串；无字段的旧记录继续有效，不补默认值。原字节备份／恢复保留该值与原Store绑定，数组、未知档位及其他未知字段仍拒绝。此为现有DB10／manifest19的受控可选元数据，不改schema或版本；实际Model覆盖与原请求摘要由Desktop沿既有run.start负责。 定时任务及嵌套快照也验证可选的 `permissionMode`，仅接受 `accept_edits`、`auto` 和 `full` 字符串。备份保留原值，但不在恢复阶段应用权限。任务及运行快照的 `workspaceId` 也可为空值 `null`，表示不绑定普通项目。新无项目运行的记录另保存 `projectless-shared`，旧记录保持原工作区绑定。
 
+任务与冻结快照可选 `independentWorktree: true`，只允许有项目的任务。仅启用独立工作树时可带 `worktreeBranch`，记录本地短分支名。限定为 245 个 UTF-8 字节以内，带 `refs/heads/` 前缀的完整引用须能交给工作树执行器。缺省沿用运行时的 HEAD。`schedule.fixedTimeZone` 若存在，必须等于同一记录的有效 `timeZone`。`schedule.missed` 仅允许 `skip`。缺省仍沿用原项目或共享目录、跟随宿主时区、补最近一次的语义。校验不改写旧记录，DB10 与后续同表资产沿用原版本和容量限制。
+
 [资产验证](assets.ts)在DB9十表上只接受准确的 scheduled_tasks 和 scheduled_task_runs schema；仅暂停且无思考档位的任务允许空模型 ID，运行快照始终要求有效模型 ID。提供商删除或模型移除的本机原意图可包含至多 128 个唯一的 detachModelIds，恢复只保留原数据。[独立行验证](desktop-schedules.ts)核闭合字段、UTF8原字节、SQL主键／task_id／occurrence_at、时区、状态、快照和同任务、同 Store 绑定的活动运行唯一性。频率和状态必须是原枚举字符串，数组等可转为同名文本的值仍拒绝。运行的可选 `settlementVersion: 1` 只记录可信 Main 已核原组的终态结算，不由恢复或终态字符串自动补造；旧缺标识历史保持原样。任务上限128条／1MiB，运行上限10000条／32MiB；坏行、未知字段和超限拒绝发表备份或恢复。manifest v19只接受实际DB10，v2–v18仍按原白名单，不可只修改版本标签升级。
 
 备份和恢复保留原任务 Store 与 Command／Session 身份，不改写为新授权；Native 在新Store拒绝自动和手动执行旧任务。恢复后用户可明确编辑保存任务到当前Store，旧运行结果仍留原身份、只供历史阅读，不阻止新绑定运行。维护仍以原字节容量检查备份；超容量旧历史需先由用户明确清理已结算任务，不能借只读展示兼容性发表超限备份。DB10不新增 Core schema，Core按当前完整迁移链校验。[真实Node DB10备份恢复测试](../../test/isolated/maintenance/desktop-schedules-profile.test.ts)核原文件字节保持、manifest19 inspect、实际新Store恢复、冷读快照及零Service请求，并核完整迁移checksum、原恢复证书与执行来源不重绑、新Store拒绝旧Run接续；[闭合manifest测试](../../test/isolated/maintenance/desktop-schedules.test.ts)覆盖改标签拒绝及严格行格式。

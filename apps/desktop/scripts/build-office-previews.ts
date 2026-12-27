@@ -73,7 +73,7 @@ export async function buildOfficePreviews(outdir: string, development = false) {
           if(event.source!==window.parent || event.data!=='kite:refresh-${format}' || !event.ports[0])return;
           const deck=globalThis.kiteDeck;
           if(!globalThis.kiteOfficeInputBlocked && !document.querySelector('dialog dialog[open]') &&
-            (!deck || deck.canRefresh) && !window.getSelection()?.toString())
+            (!deck || deck.canRefresh) && !globalThis.kiteOfficeDraft?.editing && !window.getSelection()?.toString())
             event.ports[0].postMessage('ready');
         });`
         : '';

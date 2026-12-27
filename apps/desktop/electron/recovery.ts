@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   type AgentClient,
   ClientError,
@@ -9,6 +10,7 @@ import {
 import type {
   NativeRecoveryFacts,
   NativeRecoveryIntent,
+  NativeRecoveryReports,
   NativeRecoverySubmission,
 } from '../src/native-bridge';
 import { currentOperationStatuses, operationRunStatus } from '../src/operation-status';
@@ -31,6 +33,17 @@ export interface NativeRecoveryJournal {
 }
 const unsettled = (state: NativeRecoveryIntent) =>
   ['submitting', 'accepted', 'outcome_unknown'].includes(state.phase);
+
+/** This derives a lookup key only. A pending result need not have a report. */
+export function jobReportCommandId(execution: {
+  originStoreId: string;
+  id: string;
+  resultRevision: string;
+}) {
+  return `report-${createHash('sha256')
+    .update(JSON.stringify([execution.originStoreId, execution.id, execution.resultRevision]))
+    .digest('hex')}`;
+}
 /** Main freezes original IDs. Closing a view read never releases saved mutation identity. */
 export class NativeRecovery {
   private sequence = 0;
@@ -109,6 +122,68 @@ export class NativeRecovery {
     entry.state = saved.phase === next.phase ? next : saved;
     entry.revision++;
     this.notify();
+  }
+  async reports(readId: string): Promise<NativeRecoveryReports> {
+    this.release();
+    const scope = this.current();
+    if (!scope) throw new ClientError('native_selection_changed');
+    const read = { id: readId, abort: new AbortController() };
+    this.read = read;
+    const { storeId, sessionId } = scope;
+    const { signal } = read.abort;
+    const check = () => {
+      if (!this.live(read) || !this.same(scope)) throw new ClientError('native_selection_changed');
+    };
+    try {
+      const view = await this.client.getView(sessionId, { signal });
+      check();
+      if (
+        view.storeId !== storeId ||
+        view.session.id !== sessionId ||
+        view.session.parentSessionId !== null ||
+        view.session.rootSessionId !== sessionId ||
+        view.session.deletedAt !== null
+      )
+        throw new ClientError('recovery_scope_unavailable');
+      const reports: NativeRecoveryReports['reports'] = [];
+      const pending = view.executions.filter(
+        (execution) =>
+          execution.kind === 'job' &&
+          execution.delivery === 'pending' &&
+          execution.originStoreId === storeId &&
+          execution.sessionId === sessionId,
+      );
+      for (const job of pending.slice(-32).reverse()) {
+        const commandId = jobReportCommandId({ ...job, originStoreId: storeId });
+        try {
+          const command = await this.client.getCommand(commandId, { signal });
+          check();
+          if (
+            command.id !== commandId ||
+            command.kind !== 'job.report' ||
+            command.sessionId !== sessionId ||
+            command.originStoreId !== storeId
+          )
+            throw new ClientError('recovery_scope_unavailable');
+          if (command.status !== 'accepted') continue;
+          const createdAt = view.runs.find((run) => run.id === job.runId)?.createdAt;
+          reports.push({ commandId, definitionId: job.definitionId, createdAt });
+        } catch (error) {
+          check();
+          if (
+            !(
+              error instanceof ClientError &&
+              error.status === 404 &&
+              error.code === 'command_not_found'
+            )
+          )
+            throw error;
+        }
+      }
+      return { kind: 'recovery.reports', storeId, sessionId, reports };
+    } finally {
+      if (this.read === read) this.read = undefined;
+    }
   }
   async prepare(
     kind: NativeRecoveryFacts['kind'],

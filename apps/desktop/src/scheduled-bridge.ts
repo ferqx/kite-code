@@ -6,6 +6,7 @@ import type {
 
 export type NativeScheduledRequest =
   | { method: 'scheduled.list'; generation: number }
+  | { method: 'scheduled.branch'; generation: number; workspaceId: string }
   | {
       method: 'scheduled.save';
       generation: number;

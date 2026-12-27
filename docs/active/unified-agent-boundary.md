@@ -226,6 +226,8 @@ Native 长历史的近期预览沿已核实的 Main 选择读取，完整历史�
 
 Native Files 恢复读取将当前 Store 准入与原 Run/Execution 出处分开：plain 原 Message 沿准确原 Run 核 Execution，sealed Fork 严格沿封存原 Session/Run/Store，不从当前 Run 补空来源。GET 原 Run 只核固定身份，不用其后来状态限制已有成功 Files；观察封存原定义、revision 和完整结果的固定摘要，detail/open 再核，同 revision 换绑也拒绝。普通 Markdown 只命名当前文件，有原 Run 时核出处，无 Run 的原用户消息仍沿当前准入的源 View 同项目和物理目标；不能据此取得文件贡献或执行权。完整原结果摘要不额外持久保存正文，实际恢复/冷读与安全范围归上述 Native owner。
 
+桌面文件检查点、手动恢复与公共扩展动作仅由隔离测试制品的诊断侧栏展示。普通窗口不装配该侧栏。查询原文件恢复时，只有失败或取消的准确命令、无恢复日志及完全吻合的原执行未派发证据同时存在，才能将审批前终止的操作结算为失败。含代码的恢复仍需独立审批，两步申请仍以代码已成功及当前文件复核为分支前置。
+
 Native 消息路径仍受当前已读 Message／viewSelection／history epoch 与登记 Workspace 约束，封闭应用枚举和项目内普通文件由 Main 复核；一般 Markdown 路径只命名当前文件，不生成 File receipt／贡献证明。真实 Files 的工具行路径另由原 Execution 定义与成功结果核实，旧完整历史不依赖有界 View 执行列表。原组件接入与常规设置归 [Native owner](../../apps/desktop/docs/conversation.md#原消息文件路径与常规摘要)，生成 API、Core 和私有存储格式保持。
 
 Native 普通工具 metadata 由已读 Message 的唯一 source Execution 沿生成 Client GET 核原身份、tool kind、终态、outcome 与准确 content，不借 Message complete 或重复 callId 判成功。当前活动工具只取同 Store／会话／活动 Run 的已观察 Execution；停止申请与终态分开。请求目标仅作文本，不取得 Files receipt 或宿主动作；未知名称／版本不借旧 UI 分类解释。同一阅读身份的普通事件刷新沿 Main 已验证原视图保留 metadata／消息文件读取，明确选择、reset或Store变化仍撤销。所有所属读取沿当前 generation／viewSelection／history epoch 释放，限定产品行为与证据归 [Native owner](../../apps/desktop/docs/conversation.md#原工具过程与结果阅读)。
@@ -396,6 +398,8 @@ Task carrier成功继续要求原child的attached效果域结算，child Model�
 
 全局 PC 目录复用原 Sidebar 展示，公共 `session_directory_activity` 从同 Store／主体的只读事务提供准确 Run／pending 和最后已保存对话消息的更新时间。SDK 只有穷尽同 upper／snapshotCursor 后才发布，变化丢弃前缀、持续变化明确失败；没有新增 Store schema 或第二个运行索引。Native 全局读取与选中会话正文／草稿分别管理。正文 SSE 唤醒原范围的只读增量。带有同一持久记录的有效时间时，可以更新已核实目录项的排序。目录结果按快照游标接管，缺少时间或范围证明时沿原 GET 核对。Files 收集和交付变更可以带 Store 核实的原 Run ID。Native 只据此缩小列表校准范围，文件及来源仍沿原主体和权限读取。迟到读取按原 attach／Store／epoch 拒绝，失败保上次目录并标明。没有目录事实时不从当前选择推造其他会话状态，目录成功不 ACK 或授予执行／审批权；owner 见[Store](../../packages/agent/src/storage/README.md#目录分页)、[Client](../../packages/client/README.md#完整目录读取)与[Native](../../apps/desktop/docs/session-controls.md#native-项目会话目录)。
 
+[工作台](../../apps/desktop/src/desktop/use-native-workbench.ts)按当前 Store 从原目录补齐分页，批量写入仅影响本机布局。归档不改变服务会话状态、执行权或 Profile 备份内容。
+
 桌面首发通过原创建命令绑定唯一的首条 `run.start`。两个公开会话目录只在同 Store／主体／会话下该命令应用后纳入新会话。精确读取和权限／附件准备沿原 Session 范围。未确认结果沿原标识查询。实现见 [Service owner](../../apps/service/README.md)和 [Desktop owner](../../apps/desktop/docs/session-controls.md#native-项目会话目录)。
 
 Native 只将涉及目录投影的已知变化交给目录核对。已知 Artifact 注册和 Job 输出事件继续计入 SSE 游标。真实文件交付刷新所属视图，待批、生命周期终态、无法识别的事件和断线续读仍沿原准入与目录核对。 [目录 owner](../../apps/desktop/docs/session-controls.md#native-项目会话目录)
@@ -422,7 +426,7 @@ Web 后台目录复用现有 `BackgroundExecutionQuery/Page`，仅增加 Cookie 
 
 原模型浮层接受宿主提供的准确 ID、名称与合法请求档位，再回调原选择；不根据 Provider 或模型能力标记隐藏思考调节。当前 Service 对所有配置可用模型提供 low/medium/high/xhigh/max/ultar 六档并透传，宿主稀疏列表只表示可编码的选择，远端效果由模型服务决定。Native catalogue、原作用域、Session route、临时 effort 与就绪判定仍归 Desktop，详见 [UI owner](../../packages/ui/README.md#原桌面展示层)及 [Native owner](../../apps/desktop/docs/planning-and-settings.md#native-provider-与下一次模型选择)。展示重用不扩大公共管理或运行权限。
 
-定时任务页复用公共表单，由Desktop Main持久化并按本地服务宿主时钟调度，具体运行边界见下文“Desktop 本地定时任务”。UI不自行调度、调用模型或提供未实现的通知入口。页面导航与原 Session 的读取/写入意图分别管理，晚创建回执不能抢占后来页面；返回原会话不以持久草稿覆盖未保存原文。负责实现与当前验收归 [Native owner](../../apps/desktop/docs/background.md#native-定时任务)，不增加 Service 能力或执行权限。
+定时任务页复用公共表单，由Desktop Main持久化并按宿主时钟和任务的时区绑定调度，具体运行边界见下文“Desktop 本地定时任务”。UI不自行调度、调用模型或提供未实现的通知入口。页面导航与原 Session 的读取/写入意图分别管理，晚创建回执不能抢占后来页面；返回原会话不以持久草稿覆盖未保存原文。负责实现与当前验收归 [Native owner](../../apps/desktop/docs/background.md#native-定时任务)，不增加 Service 能力或执行权限。
 
 Native [新对话 Main](../../apps/desktop/electron/conversation.ts)只编排现有创建、私有草稿、permission controller、caller journal 与 input caller。全局准备模型只读观察独立于选中 Session，不授予 Settings 写权限；准备页选择 Workspace 只查询同代次／Store 已观察规范目录的 Git，有限结果不含路径或控制句柄。显式首次分支切换核实际根／HEAD／脏文件、全部活动工作和 trusted Main 的 Profile／制品保护根，不重启 Service。热首次链的原创建身份与新输入 Command 分别固定，权限 controller 不接管阅读选择；额外宿主 read scopes 仍需明确确认。私有原草稿在创建 POST 前保存，输入 journal 在输入 POST 前保存；未知创建／权限／输入仅原 GET，冷行不授予续写资格。UI 的等待消息按实际原 Command，或 sourceIds 加准确原 Run 证明接管，不从文本推导来源。公开 API、私有 SQLite 格式与运行授权保持。已保存草稿的消费与原回执同事务提交；选中草稿读取可带本进程有界、非持久的准确消费凭据，仅用于诊断保存的修订核对，不把其他写入者的空正文视作本次消费，也不授予命令执行权。负责行为和限定验证见 [Native owner](../../apps/desktop/docs/session-controls.md#native-新对话准备与首次发送)。
 
@@ -622,7 +626,7 @@ Service 与 CLI 现在共用 [runtime-assets](../../apps/service/src/runtime-ass
 
 ## 完整申请与事件观察
 
-正式Native公共扩展由固定Main／IPC及原共享表单／PublicView消费，冻结当前完整准入与阅读选择，完整EOF后才可调用已读定义或原结果动作。通用Query与阅读不提交Command；刷新、关闭及切换撤销动作观察，保旧完整结果只读。动作沿原caller首次持久意图与一次热权利，未知和冷记录仅查原Command，generic caller.submit不能绕过扩展观察；受理与准确Execution终态分开。只在Native局部union接公共ExtensionCommandRequest，CLI／TUI原五类不扩大。首次保存惰性DB9，closed manifest v18收集原caller表；旧DB1–8／v2–v17语法保持，新Store不retag或重放。实施与格式分别归[Native](../../apps/desktop/docs/planning-and-settings.md#native-公共扩展完整能力)、[maintenance](../../packages/agent/src/maintenance/README.md#desktop-db9-与-manifest-v18)，持续理由归[决定](../../.agents/notes/implemented/architecture/2026-10-09-native-public-extension-callers.md)；完整阶段与旧writer资格按原退出门禁核对。
+Native 公共扩展由固定 Main／IPC及原共享表单／PublicView消费，冻结当前完整准入与阅读选择，完整EOF后才可调用已读定义或原结果动作。通用Query与阅读不提交Command；刷新、关闭及切换撤销动作观察，保旧完整结果只读。动作沿原caller首次持久意图与一次热权利，未知和冷记录仅查原Command，generic caller.submit不能绕过扩展观察；受理与准确Execution终态分开。只在Native局部union接公共ExtensionCommandRequest，CLI／TUI原五类不扩大。首次保存惰性DB9，closed manifest v18收集原caller表；旧DB1–8／v2–v17语法保持，新Store不retag或重放。实施与格式分别归[Native](../../apps/desktop/docs/planning-and-settings.md#native-公共扩展完整能力)、[maintenance](../../packages/agent/src/maintenance/README.md#desktop-db9-与-manifest-v18)，持续理由归[决定](../../.agents/notes/implemented/architecture/2026-10-09-native-public-extension-callers.md)；完整阶段与旧writer资格按原退出门禁核对。 普通会话面板为已注册公共扩展提供表单。内置操作沿专用入口，面板仅提供当前计划和交互设计的内置只读查询。
 
 桌面计划进度通过固定 Main 读口调用 Planning 的只读 Extension Query。Main 从同一已核实根会话确定主体和范围，Planning 校验原 Run、批准版本及持久步骤，renderer 只接收展示字段。运行中和已结束轮次的读口共用认证和作用域复核，计划审批和 Tool 派发继续使用各自的原证明。见 [Planning owner](../../packages/agent/src/business/planning/README.md) 和 [Desktop owner](../../apps/desktop/docs/planning-and-settings.md#native-计划入口与完整审核)。
 
@@ -699,7 +703,7 @@ Native普通输入区可经已有Tool Message read lease读取该预测的有限
 
 ## Desktop 本地定时任务
 
-Desktop Main在应用存续期内触发本地定时任务，调度元数据属desktop-private DB10／closed manifest19；时钟取本地Service宿主的系统时间，renderer只提交墙钟字段，Main持有时区绑定。绑定变化只重算当前Store的未来安排，冻结运行快照和外来Store不改写；Agent业务执行仍只由普通Session创建与run.start拥有。每次新Session，运行前持久稳定原身份与完整快照。快照中的可选任务权限由Desktop在启动前使用普通Service会话权限接口设置，仅绑定该根会话。DB10备份校验读取原任务和快照中的权限，旧数据缺省保留服务默认。无项目任务的空工作区标识同样随快照保留。新运行登记共享无项目工作区身份，旧运行继续按原会话身份校验既有工作区；冷恢复只读取原会话与结算。未知及冷恢复只查询原申请，不恢复POST权利；新Store不retag原任务，也不自动重放。权限、审批、Agent baseline与schema保持。精确实现和验证归[Desktop owner](../../apps/desktop/docs/background.md#native-定时任务)与[maintenance DB10合同](../../packages/agent/src/maintenance/README.md#desktop-db10-与-manifest-v19)。
+Desktop Main在应用存续期内触发本地定时任务，定时任务表由 desktop-private DB10／manifest19 引入。Main 决定系统时区绑定。Renderer 可提交固定时区，省略时跟随系统。新任务只补最近一次错过的运行。保存时不接受 Renderer 指定补跑策略，旧任务原有的跳过策略由 Main 在编辑时保留。绑定变化只重算当前 Store 中跟随系统的未来安排，冻结运行快照和外来Store不改写；Agent业务执行仍只由普通Session创建与run.start拥有。无项目任务沿用普通会话。关联项目时可选择独立工作树，分支查询不改变新对话的项目或检出。每次运行按冻结快照中的本地分支名或当时的 HEAD 复用配对 Service 的首发预留与检出，核实完成后才派发原请求，分支失效或建树失败不回退原目录。每次新Session，运行前持久稳定原身份与完整快照。快照中的可选任务权限由Desktop在启动前使用普通Service会话权限接口设置，仅绑定该根会话。DB10备份校验读取原任务和快照中的权限，旧数据缺省保留服务默认。无项目任务的空工作区标识同样随快照保留。新运行登记共享无项目工作区身份，旧运行继续按原会话身份校验既有工作区；冷恢复只读取原会话与结算。未知及冷恢复只查询原申请，不恢复POST权利；新Store不retag原任务，也不自动重放。权限、审批、Agent baseline与schema保持。精确实现和验证归[Desktop owner](../../apps/desktop/docs/background.md#native-定时任务)与[maintenance DB10合同](../../packages/agent/src/maintenance/README.md#desktop-db10-与-manifest-v19)。
 
 任务可选`reasoningEffort`与准确Model ID一起进入私有保存和每次运行快照，经原`run.start.reasoningEffort`传递并进入原请求摘要；保存前按当前模型目录核档位。旧任务无此字段时不造覆盖，原摘要不变；编辑后的值不重写已派发快照。DB10与manifest19行白名单仅增加受控可选枚举，原字节预算、坏行拒绝、新Store及冷零POST规则保持，不提升格式或API版本。
 

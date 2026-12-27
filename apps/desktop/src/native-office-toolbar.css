@@ -89,10 +89,15 @@
   border-radius: 999px;
   background: var(--field-background);
 }
-.native-slide-actions:has(.native-slide-play[aria-pressed="false"]:enabled):is(:hover, :has([aria-expanded="true"])) {
+.native-slide-actions:has(.native-slide-play[aria-pressed="false"]:enabled):is(
+  :hover,
+  :has([aria-expanded="true"])
+) {
   background: var(--field-focus-background);
 }
-.native-office-toolbar .native-slide-actions > :is(.native-slide-play[aria-pressed="false"], [data-slot="select-trigger"]) {
+.native-office-toolbar
+  .native-slide-actions
+  > :is(.native-slide-play[aria-pressed="false"], [data-slot="select-trigger"]) {
   border: 0;
   background: transparent;
   box-shadow: none;
@@ -125,12 +130,14 @@
   .native-office-toolbar .native-slide-play span {
     display: none;
   }
-  .native-office-toolbar, .native-office-toolbar .native-preview-capsule {
+  .native-office-toolbar,
+  .native-office-toolbar .native-preview-capsule {
     gap: 4px;
   }
 }
 /* Zoom paints its own single surface, matching the other file controls. */
-.native-preview-toolbar [data-slot="select-trigger"]:not(.native-slide-actions *):hover:not(:disabled) {
+.native-preview-toolbar
+[data-slot="select-trigger"]:not(.native-slide-actions *):hover:not(:disabled) {
   background: var(--field-focus-background);
 }
 .native-preview-toolbar [data-slot="select-trigger"]:focus-visible {
@@ -165,13 +172,17 @@
   .native-preview-toolbar[data-slide-editor] .native-slide-play span {
     display: none;
   }
-  .native-preview-toolbar[data-slide-editor] .native-preview-capsule > [data-slot="select-trigger"] {
+  .native-preview-toolbar[data-slide-editor]
+    .native-preview-capsule
+    > [data-slot="select-trigger"] {
     width: 76px;
     padding-inline: 8px;
   }
 }
 @container office-preview (max-width: 304px) {
-  .native-preview-toolbar[data-slide-editor] .native-preview-file-actions .native-preview-open-trigger {
+  .native-preview-toolbar[data-slide-editor]
+    .native-preview-file-actions
+    .native-preview-open-trigger {
     width: 32px;
     padding: 0;
     justify-content: center;
@@ -182,12 +193,17 @@
   }
 }
 @container office-preview (max-width: 272px) {
-  .native-preview-toolbar[data-slide-editor] .native-preview-capsule > [data-slot="select-trigger"] {
+  .native-preview-toolbar[data-slide-editor]
+    .native-preview-capsule
+    > [data-slot="select-trigger"] {
     width: 48px;
     justify-content: center;
     padding-inline: 2px;
   }
-  .native-preview-toolbar[data-slide-editor] .native-preview-capsule > [data-slot="select-trigger"] svg {
+  .native-preview-toolbar[data-slide-editor]
+    .native-preview-capsule
+    > [data-slot="select-trigger"]
+    svg {
     display: none;
   }
 }

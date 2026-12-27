@@ -464,6 +464,7 @@ async function verifySessionSidebarOrganization(
       '分区',
       '从当前会话创建分支',
       '复制为 Markdown',
+      '归档',
       '永久删除',
     ];
     const open = async (name: string) => {
@@ -945,6 +946,8 @@ async function verifySessionSidebarOrganization(
     await expect(menuItem('重命名')).toBeFocused();
     await page.keyboard.press('End');
     await expect(menuItem('永久删除')).toBeFocused();
+    await page.keyboard.press('ArrowUp');
+    await expect(menuItem('归档')).toBeFocused();
     await page.keyboard.press('ArrowUp');
     await expect(menuItem('复制为 Markdown')).toBeFocused();
     await page.keyboard.press('Enter');

@@ -17,8 +17,19 @@ export interface ScheduledTaskDraft {
     readonly frequency: 'daily' | 'weekdays' | 'weekly';
     readonly time: string;
     readonly weekday?: number;
+    readonly fixedTimeZone?: string;
   };
-  readonly environment: 'local';
+  readonly environment: 'local' | 'worktree';
+  /** A local branch name is pinned across runs. Omit it to use HEAD at run time. */
+  readonly worktreeBranch?: string;
+}
+export interface ScheduledProjectBranches {
+  readonly repository: boolean;
+  readonly hasHead?: boolean;
+  readonly worktreeAvailable?: boolean;
+  readonly current?: string;
+  readonly branches: readonly string[];
+  readonly label: string;
 }
 export interface ScheduledTaskRunSummary {
   readonly id: string;
@@ -42,11 +53,18 @@ export interface ScheduledTaskSummary {
   readonly draft?: ScheduledTaskDraft;
   readonly runs?: readonly ScheduledTaskRunSummary[];
 }
+export function scheduledWorktreeLabel(task: ScheduledTaskSummary) {
+  if (task.environment !== 'worktree') return undefined;
+  return task.draft?.worktreeBranch
+    ? `${displayText('common', 'worktree')} · ${task.draft.worktreeBranch}`
+    : displayText('content', 'isolatedWorktree');
+}
 export type ScheduledTaskMutation = void | Promise<void>;
 export interface ScheduledTasksProps {
   readonly tasks: readonly ScheduledTaskSummary[];
   readonly workspaces: readonly WorkspaceSummary[];
   readonly canStartProjectless?: boolean;
+  readonly readBranches?: (workspaceId: string) => Promise<ScheduledProjectBranches>;
   readonly detailNavigation?: {
     readonly taskId?: string;
     readonly onChange: (taskId: string | undefined) => void;
@@ -77,6 +95,20 @@ export function scheduledTaskError(error: unknown) {
       'connectionOrConfigurationChangedSaveAgain',
     ),
     scheduled_projectless_unavailable: displayText('content', 'couldNotPrepareAnIsolatedFolder'),
+    scheduled_worktree_unavailable: displayText('content', 'scheduleWorktreeUnavailable'),
+    scheduled_branches_unavailable: displayText('content', 'scheduleBranchesUnavailable'),
+    scheduled_worktree_branch_unavailable: displayText(
+      'activity',
+      'baseBranchUnavailableSelectAnother',
+    ),
+    scheduled_worktree_failed: displayText('content', 'scheduleWorktreeFailed'),
+    scheduled_worktree_directory: displayText(
+      'activity',
+      'invalidIndependentWorktreeDestinationCheckDefaultFolder',
+    ),
+    scheduled_workspace_missing: displayText('activity', 'sourceProjectRemovedOrFolderMissing'),
+    not_git_repository: displayText('activity', 'noAccessibleGitRepositoryAtSource'),
+    scheduled_worktree_unconfirmed: displayText('content', 'scheduleWorktreeUnknown'),
     scheduled_reasoning_effort_unavailable: displayText(
       'content',
       'reasoningLevelUnavailableSelectAgain',
@@ -95,9 +127,21 @@ export function validScheduledTaskDraft(draft: ScheduledTaskDraft): boolean {
     !draft.name.trim() ||
     !draft.prompt.trim() ||
     (draft.workspaceId !== null && !draft.workspaceId) ||
+    (draft.environment === 'worktree' && !draft.workspaceId) ||
+    (draft.worktreeBranch !== undefined &&
+      (draft.environment !== 'worktree' || !draft.worktreeBranch)) ||
     !draft.modelId
   )
     return false;
+  if (draft.schedule.fixedTimeZone !== undefined) {
+    const zone = draft.schedule.fixedTimeZone;
+    if (!zone || zone.length > 128 || /^[+-]/.test(zone)) return false;
+    try {
+      new Intl.DateTimeFormat('en', { timeZone: zone });
+    } catch {
+      return false;
+    }
+  }
   if (
     draft.reasoningEffort !== undefined &&
     !['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultar'].includes(

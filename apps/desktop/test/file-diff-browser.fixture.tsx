@@ -142,6 +142,8 @@ const bridge: NativeBridge = {
       return {
         kind: 'workspaceChanges.page',
         readId: request.readId,
+        observationBinding: true,
+        branch: 'main',
         scope: {
           generation: 1,
           viewSelection: request.viewSelection,
@@ -283,6 +285,7 @@ function App() {
     viewGeneration: selection,
     storeId: 'store',
     session: { id: sessionId, workspaceId: 'workspace' },
+    permissions: { trust: { trusted: true } },
   } as NativeSelection;
   const workspaceGit = {
     executionRootUri: target ? 'file:///target-repo' : 'file:///repo',

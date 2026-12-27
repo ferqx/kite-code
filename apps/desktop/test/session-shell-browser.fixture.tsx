@@ -289,6 +289,19 @@ if (new URL(location.href).searchParams.has('utility-layout')) {
       if (result && 'workspaces' in result) return { ...result, canStartProjectless: true };
       return result;
     }
+    if (input.method === 'scheduled.branch') {
+      return {
+        kind: 'conversation.branch',
+        storeId: 'store',
+        workspaceId: input.workspaceId,
+        repository: true,
+        hasHead: true,
+        worktreeAvailable: true,
+        current: 'main',
+        label: 'main',
+        branches: ['main', 'release/next'],
+      };
+    }
     if (input.method === 'outputs.library') {
       await request(input);
       return {

@@ -4,7 +4,7 @@ import {
   inlineContext,
   validateInlineChanges,
 } from '@kite-ai/trajectory';
-import { validData } from './pptx-data';
+import { sameTableDimensions, validData } from './pptx-data';
 import { type Box, type Shape, validBox } from './pptx-edit';
 import { mergeFormat } from './pptx-format';
 import { rotatedBounds } from './pptx-transform';
@@ -98,7 +98,8 @@ export function patchItems(items: Shape[], slide: Box, changes: InlineChanges) {
       const data = original.data!;
       next.data = { ...data, rows: edit.rows ?? data.rows, kind: edit.chart ?? data.kind };
       if (edit.options) next.data.options = { ...data.options, ...edit.options };
-      if (!validData(next.data)) throw Error('invalid_data');
+      if (!validData(next.data) || !sameTableDimensions(data, next.data))
+        throw Error('invalid_data');
     }
     if (edit.move) {
       if (!next.box) throw Error('no_position');

@@ -16,6 +16,7 @@ export type OfficeInteraction = {
   slideCount?: number;
   presentation?: boolean;
   slideEditor?: boolean;
+  documentSelection?: boolean;
   zoom?: number | 'fit';
   floatingRequest?: number;
   requestInvalidated?: number;
@@ -51,6 +52,11 @@ function installInteraction(
   wordSources?: WeakMap<Element, WordTextSource>,
 ) {
   const scope = globalThis as typeof globalThis & {
+    kiteOfficeDraft?: {
+      editing: boolean;
+      openSelection: () => void;
+      canEditSelection: () => boolean;
+    };
     kiteOfficeInteraction?: ReturnType<typeof controller>;
     kiteDeck?: {
       originalPage: number;
@@ -222,7 +228,7 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
     element.style.top = `${Math.max(4, Math.min(height - bounds.height - 4, Number.isFinite(y) ? y : 4))}px`;
   }
   function show(rect: DOMRect) {
-    if (!editable) return;
+    if (!editable || scope.kiteOfficeDraft?.editing) return;
     selectionRect = {
       x: rect.left,
       y: rect.top || 0,
@@ -349,7 +355,14 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
   document.addEventListener(
     'contextmenu',
     (event) => {
-      if (!editable || !event.isTrusted || pending || requestScopeSerial) return;
+      if (
+        !editable ||
+        !event.isTrusted ||
+        pending ||
+        requestScopeSerial ||
+        scope.kiteOfficeDraft?.editing
+      )
+        return;
       closeMenu();
       let element = event.target instanceof Element ? event.target : null;
       while (element && !scopeTargets.has(element)) element = element.parentElement;
@@ -428,7 +441,7 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
     if (e.isTrusted) e.preventDefault();
   });
   function requestSelection(allowPage = false) {
-    if (!editable || pending || requestScopeSerial) return;
+    if (!editable || pending || requestScopeSerial || scope.kiteOfficeDraft?.editing) return;
     // Validate the live selection before freezing the exact user-requested context.
     scope.kiteOfficeInteraction?.read(false);
     const canvas = scope.kiteDeck;
@@ -538,6 +551,10 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
   function control(command: OfficePreviewControl) {
     if (command.kind === 'reference-marks') return;
     closeMenu();
+    if (command.kind === 'document-edit') {
+      if (!requestScopeSerial && !pending) scope.kiteOfficeDraft?.openSelection();
+      return;
+    }
     if (command.kind === 'request-edit') {
       requestSelection(true);
       return;
@@ -625,6 +642,7 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
   function controller() {
     return {
       control,
+      canEditDocument: () => !pending && !requestScopeSerial,
       // Highlighting uses the same authored text as selection, excluding
       // generated footnote numbers and other presentation-only characters.
       isWordText(element: Element, node: Node) {
@@ -652,6 +670,15 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
         requestAnchor = undefined;
       },
       read(consume = true): OfficeInteraction {
+        if (scope.kiteOfficeDraft?.editing) {
+          clear();
+          closeMenu();
+          return {
+            selection: null,
+            zoom,
+            documentSelection: scope.kiteOfficeDraft.canEditSelection(),
+          };
+        }
         refreshWordPages();
         if (contextTarget && !validMenu()) closeMenu();
         if (requestScope && !requestScope.valid()) {
@@ -691,6 +718,10 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
         const request = pending;
         const result: OfficeInteraction = {
           selection: selected,
+          ...(scope.kiteOfficeDraft && {
+            documentSelection:
+              !requestScopeSerial && !pending && scope.kiteOfficeDraft.canEditSelection(),
+          }),
           ...(invalidatedSerial ? { requestInvalidated: invalidatedSerial } : {}),
           zoom: scope.kiteDeck?.zoom ?? zoom,
           ...(kind === 'powerpoint'
@@ -1301,7 +1332,7 @@ export function officeInteractionControlScript(command: OfficePreviewControl) {
       throw Error('preview_control_invalid');
     return `globalThis.kiteOfficeInteraction?.control(${JSON.stringify(command)})`;
   }
-  if (command.kind === 'request-edit') {
+  if (command.kind === 'request-edit' || command.kind === 'document-edit') {
     if (Object.keys(command).join(',') !== 'kind') throw Error('preview_control_invalid');
     return `globalThis.kiteOfficeInteraction?.control(${JSON.stringify(command)})`;
   }

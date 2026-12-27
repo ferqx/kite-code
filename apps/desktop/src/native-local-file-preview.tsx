@@ -68,6 +68,8 @@ function LocalFilePreview({ marks, bridge, generation, target, onRequestEdit, on
   const [requestOpen, setRequestOpen] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [slideEditor, setSlideEditor] = useState<boolean>();
+  const [documentEditor, setDocumentEditor] = useState<boolean>();
+  const [documentSelection, setDocumentSelection] = useState<boolean>();
   const [hash, setHash] = useState<string>();
   useOfficeMarks(bridge, generation, preview.current, hash, requestOpen, marks, () =>
     setIssue('selectionNavigationFailedRetry'),
@@ -140,6 +142,8 @@ function LocalFilePreview({ marks, bridge, generation, target, onRequestEdit, on
     setZoom('fit');
     setPlaying(false);
     setSlideEditor(undefined);
+    setDocumentEditor(undefined);
+    setDocumentSelection(undefined);
     setExcelInteraction(undefined);
     setIssue('');
     void bridge
@@ -241,6 +245,8 @@ function LocalFilePreview({ marks, bridge, generation, target, onRequestEdit, on
           return;
         if (value.presentation !== undefined) setPlaying(value.presentation);
         if (value.slideEditor !== undefined) setSlideEditor(value.slideEditor);
+        setDocumentEditor(value.documentEditor);
+        setDocumentSelection(value.documentSelection);
         if (value.zoom !== undefined) setZoom(value.zoom);
         const edit = requestEdit.current;
         if (!edit) return;
@@ -400,7 +406,7 @@ function LocalFilePreview({ marks, bridge, generation, target, onRequestEdit, on
         },
         onAction: async (action) => {
           const previewId = preview.current;
-          if (action === 'save' && office === 'powerpoint' && status === 'ready' && previewId) {
+          if (action === 'save' && office && office !== 'pdf' && status === 'ready' && previewId) {
             const saved = await bridge.request({
               method: 'outputs.preview.control',
               previewId,
@@ -436,6 +442,9 @@ function LocalFilePreview({ marks, bridge, generation, target, onRequestEdit, on
           pdf={office === 'pdf'}
           powerpoint={office === 'powerpoint' && !!onRequestEdit}
           slideEditor={status === 'ready' && slideEditor !== false}
+          documentEditor={documentEditor}
+          documentSelection={documentSelection}
+          onDocumentEdit={() => void control({ kind: 'document-edit' })}
           excel={
             office === 'excel' && status === 'ready'
               ? {

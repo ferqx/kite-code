@@ -411,6 +411,8 @@ export interface SessionSummary {
   };
   readonly worktreePreparation?: 'creating' | 'cancelling' | 'continuing';
   readonly pinned?: boolean;
+  readonly archived?: boolean;
+  readonly active?: boolean;
   readonly sectionId?: string;
   /** Host-confirmed latest terminal turn has not been read in this client. */
   readonly hasUnreadTurn?: boolean;

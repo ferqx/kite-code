@@ -26,6 +26,7 @@ import {
   type ScheduledTaskSummary,
   type ScheduledTasksProps,
   scheduledTaskError,
+  scheduledWorktreeLabel,
 } from './scheduled-task-types';
 import { Button } from './ui';
 
@@ -41,6 +42,7 @@ export function ScheduledTaskCard({
   onOpenTask: (id: string) => void;
 }) {
   const localize = useTranslation('content');
+  const worktree = scheduledWorktreeLabel(task);
 
   const { onRunNow, onToggle, onDelete } = props;
   const canEdit = !!props.onUpdate && !!task.draft;
@@ -104,7 +106,7 @@ export function ScheduledTaskCard({
           aria-hidden="true"
         />
         <span title={task.workspaceLabel}>{task.workspaceLabel}</span>
-        {task.environment === 'worktree' && <span>{localize('isolatedWorktree')}</span>}
+        {worktree && <span title={worktree}>{worktree}</span>}
       </div>
       <div className="scheduled-card-schedule">
         <span className="scheduled-card-time">{task.scheduleLabel}</span>

@@ -122,6 +122,12 @@
   padding: 1.125rem 1.25rem;
   overscroll-behavior: contain;
 }
+.plugin-skill-dialog .skill-reading {
+  border-radius: 0;
+}
+.plugin-skill-dialog .skill-reading-viewport {
+  padding-inline: calc(2 * var(--skill-dialog-inset));
+}
 .skill-reading-viewport > div {
   table-layout: fixed;
   width: 100%;

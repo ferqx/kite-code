@@ -1051,19 +1051,6 @@
   max-width: 100%;
   max-height: 100%;
 }
-.scheduled-dialog-icon {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: calc(var(--dialog-title-icon-size) + 8px);
-  aspect-ratio: 1;
-  border: 1px solid var(--border);
-  border-radius: 50%;
-}
-.dialog-title > .scheduled-dialog-icon > svg {
-  width: var(--dialog-title-icon-size);
-  height: var(--dialog-title-icon-size);
-}
 .kite-client .scheduled-history-row {
   position: relative;
   display: grid;
@@ -1335,6 +1322,9 @@
   border-radius: 12px;
   background: var(--control-hover);
 }
+.kite-client .scheduled-choice {
+  max-width: min(215px, 46vw);
+}
 .kite-client .scheduled-time-section {
   display: flex;
   flex-direction: column;
@@ -1342,6 +1332,7 @@
 }
 .kite-client .scheduled-time-controls {
   display: flex;
+  min-width: 0;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
@@ -1370,6 +1361,11 @@
 .kite-client .scheduled-setting-value .context-trigger {
   min-width: 0;
   max-width: 100%;
+}
+.kite-client .scheduled-setting-value .new-conversation-worktree-summary {
+  color: var(--muted-foreground);
+  font-size: 13px;
+  white-space: nowrap;
 }
 .kite-client .scheduled-editor .scheduled-prompt-input {
   field-sizing: fixed;

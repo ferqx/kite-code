@@ -16,6 +16,8 @@ Status: implemented
 
 备份只在新文件存在或实际 DB4 时写 closed manifest v6，必须声明独立 `fileRecoveryIntents` 资产；纯旧资产仍写 v5。v2–v5 的字段、树白名单与 DB 版本契约保持准确，不能改 manifest 版本或格式声明来冒充新 schema。源、副本、inspect、restore 核完整 proof、私有 FD 身份、no-follow/单 link、fatal UTF8、全部字段集合、原请求 SHA、SQL PK 和跨行 Command 唯一；DB 以真实 BLOB hex 拒绝替换解码。Agent 维护实现不依赖 Client、CLI、Desktop 或 UI workspace。
 
+桌面审批前退出的实窗中，原文件操作未派发，也没有创建文件日志。仅凭日志为空既不能判成功也不能判失败。原命令已明确失败或取消，且能核对同一执行的身份、定义、终态和未派发事实时，查回可结算为失败。没有这些证据仍保留未知，不能据此继续第二步或重新提交原请求。[查回验证](../../../../packages/client/test/isolated/file-recovery-intent.test.ts)
+
 ## Alternatives considered
 
 - 客户端从原 point、seq 或最深 origin 推断当前 cut：两层 Fork 的 aliases 与当前 selector 需要实际 selected membership，改为 leaf 返回有限且可复核的当前边界。

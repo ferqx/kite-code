@@ -119,7 +119,9 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     (method === 'session.sidebar.change' || method === 'session.window.open') &&
     (!isNativeSessionSidebarId(input.expectedStoreId) ||
       !isNativeSessionSidebarId(input.sessionId) ||
-      (method === 'session.sidebar.change' && !isNativeSessionSidebarChange(input.change)))
+      (method === 'session.sidebar.change' &&
+        (!isNativeSessionSidebarChange(input.change) ||
+          (input.change.kind === 'batch' && input.change.additionalIds.includes(input.sessionId)))))
   )
     throw Error('invalid_native_request');
   if (
@@ -593,6 +595,7 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
   if (
     method.startsWith('scheduled.') &&
     method !== 'scheduled.list' &&
+    method !== 'scheduled.branch' &&
     method !== 'scheduled.save'
   ) {
     if (typeof input.id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(input.id))

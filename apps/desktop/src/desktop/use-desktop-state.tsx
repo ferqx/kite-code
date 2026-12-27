@@ -178,7 +178,9 @@ export function useDesktopState(
   const [browserLeaseRestore, setBrowserLeaseRestore] = useState(0);
   const browserDrafts = useRef(new Map<string, string>());
   const agentBrowserPresentation = useRef(new AgentBrowserPresentation());
-  const [primaryUtility, setPrimaryUtility] = useState<'scheduled' | 'plugins' | 'outputLibrary'>();
+  const [primaryUtility, setPrimaryUtility] = useState<
+    'scheduled' | 'plugins' | 'outputLibrary' | 'workbench'
+  >();
   const [scheduledDetail, setScheduledDetail] = useState<{ storeId: string; taskId: string }>();
   const marketplaceBrowse = useRef<NativeMarketplaceBrowseState>(undefined);
   const pluginNavigation = useRef<PluginPageNavigation | null>(null);

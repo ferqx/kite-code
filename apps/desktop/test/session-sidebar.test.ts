@@ -172,3 +172,85 @@ test('session sidebar IPC admits only typed operations and Store and session ide
     }),
   ).toThrow('invalid_native_request');
 });
+
+test('archiving preserves the original preferences and batch restoration is a single Store-local write', () => {
+  const root = temporaryDirectory('kite-session-archive-');
+  try {
+    const notifications: string[] = [];
+    const sidebar = createNativeSessionSidebar(root, (storeId) => notifications.push(storeId));
+    const sectionId = sidebar.change('store', 'a', { kind: 'create', name: '项目' }).sections[0]!
+      .id;
+    sidebar.change('store', 'a', { kind: 'pin', pinned: true });
+    sidebar.change('store', 'a', { kind: 'unread', unread: true });
+    sidebar.change('store', 'b', { kind: 'move', sectionId });
+    const before = sidebar.read('store');
+    const batch = {
+      kind: 'batch',
+      revision: before.revision!,
+      additionalIds: ['b'],
+      operation: { kind: 'archive', archived: true },
+    } as const;
+    const turns = new Map([
+      ['a', undefined],
+      ['b', undefined],
+    ]);
+    expect(() =>
+      sidebar.change('store', 'a', batch, undefined, new Map([['a', undefined]])),
+    ).toThrow();
+    expect(sidebar.read('store')).toBe(before);
+    const archived = sidebar.change('store', 'a', batch, undefined, turns);
+    expect(archived).toEqual({
+      revision: before.revision! + 1,
+      sections: before.sections,
+      entries: [
+        { sessionId: 'a', pinned: true, unread: true, archived: true, sectionId },
+        { sessionId: 'b', archived: true, sectionId },
+      ],
+    });
+    expect(notifications).toHaveLength(5);
+    expect(() => sidebar.change('store', 'a', batch, undefined, turns)).toThrow(
+      'session_sidebar_changed',
+    );
+    const reopened = createNativeSessionSidebar(root, () => {});
+    expect(reopened.read('store')).toEqual(archived);
+    expect(reopened.read('other').entries).toEqual([]);
+    reopened.changeSection('store', { kind: 'remove', sectionId });
+    expect(reopened.read('store').entries).toContainEqual({ sessionId: 'b', archived: true });
+    reopened.change('store', 'a', { kind: 'archive', archived: false });
+    reopened.change('store', 'b', { kind: 'archive', archived: false });
+    expect(createNativeSessionSidebar(root, () => {}).read('store').entries).toEqual([
+      { sessionId: 'a', pinned: true, unread: true },
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('batch IPC rejects duplicate, oversized, malformed and nested operations', () => {
+  const request = {
+    method: 'session.sidebar.change',
+    generation: 5,
+    expectedStoreId: 'store',
+    sessionId: 'a',
+    change: {
+      kind: 'batch',
+      revision: 1,
+      additionalIds: ['b', 'c'],
+      operation: { kind: 'archive', archived: true },
+    },
+  } as const;
+  expect(decodeNativeRequest(request)).toEqual(request);
+  for (const invalid of [
+    { revision: -1 },
+    { additionalIds: ['a'] },
+    { additionalIds: ['b', 'b'] },
+    { additionalIds: ['../foreign'] },
+    { additionalIds: Array.from({ length: 100 }, (_, i) => `s-${i}`) },
+    { operation: request.change },
+    { operation: { kind: 'archive', archived: true, delete: true } },
+    { operation: { kind: 'move', sectionId: 'dirty/section' } },
+  ])
+    expect(() =>
+      decodeNativeRequest({ ...request, change: { ...request.change, ...invalid } }),
+    ).toThrow('invalid_native_request');
+});

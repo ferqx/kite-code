@@ -608,7 +608,7 @@ profile 生命周期锁接入后的最终完整 Native/共享权限组合实测�
 
 原完整默认的一次历史窗口在完成上述业务后，等待 Electron 退出超过原75秒 driver预算；原红仍保留。fixture 仅增加所属 Electron exit／close、Playwright close及 Main before-quit／will-quit 的有限时间观察，原断言、await和75／90秒期限不变。独立原整窗口一次自然退出需4.217秒、code0／无signal，原Service已dead／双流EOF／Provider0；此前超时开始退出时仅余2.396秒，现有证据不足以确认旧现场的内部退出原因。未据此改变生产关闭逻辑或放宽门禁，实际集成结果归[当前进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-11默认-task-完整回归的父子时序)。
 
-Native 显式恢复由 [main owner](../electron/recovery.ts) 与 [renderer 面板](../src/native-recovery.tsx) 实施有限 `prepare/submit/lookup/close` IPC。用户明确输入原 Run 或原 `job.report` Command ID；interrupt 必须明确勾选确认。main 读取实际根 Session、Store 与原记录，冻结原 ID 和原 Run 的 `originCommandId`，生成恢复 Command ID，并调用公开 SDK 的 `resumeRun`、`resumeJobReport` 或 `recoverSession`。renderer 只有 DTO 与不透明 observation/read ID；它不拥有 profile、token、Runtime 或 execution owner generation，也不从窗口中的有限 Run 列表推断恢复目标。纯 decoder 与原结果 Run 的 Store/Session/origin 核对共同验证回执；`resumed` 表示已核实恢复受理与原绑定，Run 完成仍须读取实际状态。
+Native 显式恢复由 [main owner](../electron/recovery.ts) 与 [renderer 面板](../src/native-recovery.tsx) 实施有限 `reports/prepare/submit/lookup/close` IPC。仅隔离测试制品在「会话工具」装配该面板。[普通窗口回归](../test/isolated/session-actions-dom.test.tsx)核对打开和切换会话都不显示入口、不触发读取。可按时间和状态明确选中已加载的原 Run，选取已核实的待处理报告，或输入原 Run ID、原 `job.report` Command ID。中断遗留执行组必须明确勾选确认。main 读取实际根 Session、Store 与原记录，冻结原 ID 和原 Run 的 `originCommandId`，生成恢复 Command ID，并调用公开 SDK 的 `resumeRun`、`resumeJobReport` 或 `recoverSession`。renderer 只有 DTO 与不透明 observation/read ID；它不拥有 profile、token、Runtime 或 execution owner generation，不会代用户自动选中原执行。纯 decoder 与原结果 Run 的 Store/Session/origin 核对共同验证回执；`resumed` 表示已核实恢复受理与原绑定，Run 完成仍须读取实际状态。 选择报告时只核对当前主会话中最近 32 个待投递 Job 的原命令。推导的 ID 只用于 GET，命令类型、原 Store、会话与受理状态须再次匹配。选择列表不自动提交，手工 ID 仍通过原准备步骤核验。
 
 面板 scope 切换同时清除旧恢复读取、确认、busy 和错误，保留来源明确的已保存原申请；A 的已显示准备错误不能留在 B 的标题下。现有 epoch 隔离迟回，关闭原 read ID 只结束读取，不提交或取消恢复。新增 [实际 ReactDOM 回归](../test/isolated/native-recovery-scope-dom.test.tsx)在旧 production 下核真实失败，再核切 A→B 清旧 alert、保 saved originals、B 当前失败继续显示；另核切换关闭准确 held read ID、迟回零事实/刷新/submit/cancel。它不改变 Main、私有格式或退出生命周期，也不代证自然 HTTP 故障、截图安装包版本或整窗口资格。
 
@@ -619,6 +619,8 @@ Native 显式恢复由 [main owner](../electron/recovery.ts) 与 [renderer 面�
 [配套服务启动恢复](../../../packages/agent/src/runtime/recovery.ts)可以在打开会话前接续可安全恢复的原轮次。此时历史查询只读取已有进度。人工恢复适用于仍需明确处理的原任务，两条路径各自核对命令 ID、原轮次与执行权。
 
 [主进程回归](../test/native-recovery.test.ts)和[私有库回归](../test/isolated/private-data.test.ts)覆盖申请身份、明确中断、重复提交、取消迟到读取及未知回执。[真实窗口](../test/isolated/native-recovery-electron.test.ts)使用两个独立服务。桌面先看到空闲会话，另一服务再开始工作并退出，以核对手动恢复、物理断流和损坏回执。再次终止主进程和配套服务后，新进程核实原手动命令并自动接续原轮次。原审批卡、修订、文件效果与模型请求次数分别核对。报告恢复另核对原 `job.report` 身份和唯一的完成轮次。
+
+2026-12-27，macOS 隔离 Electron 窗口实测选择原执行、选择待处理报告和明确中断。三个场景均断开第一次提交的回复、终止测试进程并重开，验证取消读取与仅查询原申请，未重放写入。测试夹具显式绑定固定本机模型。
 
 Native 普通 Work 与准确单 Job 停止现在通过 [main caller journal](../electron/caller-journal.ts) 和现有 [输入 owner](../src/input.ts) 保存完整的五类公共请求：`run.start`、`input.steer`、`input.follow_up`、`command.cancel`、`execution.cancel`。[私有库](../electron/private-data.ts) schema 3 在事务中迁移 schema 1/2，保留原草稿、创建与恢复记录，新增 `caller_intents(command_id,state)`。每行闭合保存原 Store/Workspace/Session、认证 subject、完整请求与准确目标、本地完整正文 SHA 和公开 canonical request SHA，可独立附加原草稿 identity/revision/text SHA；不保存 token、lease 或执行 authority。合法 `afterRunId:null` 保留原值，steer/follow_up 都核实当前 contextSelectionId，不能借当前 Run 改写原目标。
 
@@ -653,6 +655,10 @@ Native 普通 Work 与准确单 Job 停止现在通过 [main caller journal](../
 [安装版封存正文回归](../test/isolated/native-restored-output-bundle.test.ts)搬迁并安装测试候选，移除构建源后，通过配对服务生成一份含 Unicode 和 CRLF 的正文。分叉后使用安装包中的 CLI 备份并恢复到新 Store。首次与冷启动均核对原消息、模型执行、轮次和存储来源，并比较正文、哈希与字节数。切换会话后旧正文消失。整个场景只产生一次模型请求，阅读不重放业务写入。复制按钮的可用性不证明系统剪贴板写入。[历史验证范围](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-09恢复后封存-model-正文)保留其他组合与平台限制。
 
 ## Native Files 检查点恢复
+
+隔离测试制品可在「会话工具」展开[文件检查点](../src/native-file-recovery.tsx)，按需读取并分页。已载入且身份吻合的用户消息显示时间和片段，缺失时保留原序号。切换目标、范围、标题或关闭面板撤销旧观察和确认。文件冲突阻止含代码的提交。审批与两步恢复各自显示结果。已取消或失败且没有文件日志的申请，须由原命令和准确 Job 的未派发证据一并证实后才标失败。其他未决申请保留查询入口。[检查点组件回归](../test/native-file-recovery-dom.test.tsx)
+
+移除普通窗口入口前，macOS 隔离实窗曾从独立工作树的实际写入读取检查点，初次在待批时退出。重开按原命令查到取消且未派发。再次明确选择「代码与会话」后，经独立审批移除新文件，查询确认代码完成，明确继续才创建并打开原消息之前的会话。读取和分支没有启动额外模型调用。
 
 [Main caller](../electron/file-recovery.ts)通过有限的 `fileRecovery.*` 桥读取真实 checkpoint 目录、完整 preview 与恢复状态，观察绑定当前连接 generation、选择、Store/Session/Workspace/contextSelectionId 和输入 revision。Renderer 不能提交任意 Action、请求、Command ID、授权、Profile 或 token。仅会话、仅代码、代码与会话分别使用公共 SDK 的原意图；所有适用 Command/restore/newSession IDs 在第一次 POST 前一次性保存。代码恢复仍经原普通 Action 和独立的人类审批，保存成功回执不代表其他工具已获授权。
 
@@ -802,7 +808,7 @@ Profile 无三项 raw MCP 文件时，DB6 离线备份使用专属 manifest v14�
 
 Model 输入／输出、人工卡附件、后台子会话与扩展正文的 renderer 分片传输共用私有 [有限字节 reader](../src/native-body-chunks.ts)。它只核原 readId／kind、base64、64KiB 分片、offset 前进与准确 EOF；打开／关闭读取、原 scope／generation／selection、SHA 与 UTF-8／业务身份核验仍归各 reader。扩展保留格式无效与内容不完整两类原错误，不由字节复用授予额外读取或执行权限。[扩展 reader 回归](../test/isolated/native-extensions-dom.test.tsx)覆盖坏 base64、异读身份、零进展、提前／缺失 EOF 和原关闭归属。
 
-[NativeDesktop](../src/native.tsx) 的自动测试侧栏“会话工具→扩展能力”现消费已注册目录、公共 `ActionInputForm` 和 `PublicViewCard`，通过固定 [协议](../src/extensions-bridge.ts)、[IPC](../electron/native-ipc.ts) 与 [Main 叶子](../electron/extensions.ts) 完成动作表单、原 Command／Execution 状态、注册 Query、完整通用结果和原结果动作。没有按参考扩展业务增加 Client／Service／内核方法；参考样本不进入默认装配。
+[NativeDesktop](../src/native.tsx) 的隔离测试侧栏「会话工具 → 扩展能力」使用已注册目录、公共 `ActionInputForm` 和 `PublicViewCard`，通过固定 [协议](../src/extensions-bridge.ts)、[IPC](../electron/native-ipc.ts) 与 [Main 叶子](../electron/extensions.ts) 完成动作表单、原 Command／Execution 状态、注册 Query、完整通用结果和原结果动作。没有按参考扩展业务增加 Client／Service／内核方法；参考样本不进入默认装配。[扩展面板](../src/native-extensions.tsx)按需展开公共扩展表单及计划状态、交互设计的只读查询。内置审批、文件恢复、连接及浏览器等专用路径保留各自的接纳流程。原命令列表只附带扩展和动作名，输入正文不进入列表。已受理或运行中的动作仍可查原命令。完整诊断侧栏只在隔离测试制品中装配。
 
 Main 从当前准入推导 Store／subject／Session／Workspace／contextSelectionId 与 generation／viewSelection／historyEpoch，冻结目录和结果观察。完整 JSON 经每块至多64KiB、准确 offset／EOF／SHA／fatal UTF-8 的 [reader](../src/native-extension-read.ts) 交付，没有全文配额或截断；最多两份在读 body，超界明确拒绝。只有完整 EOF 才取得该观察的动作资格；刷新、关闭和切换撤销观察，旧完整结果可保留供阅读，旧结果动作必须重新查询。Query、阅读和关闭均不提交 Command或取消业务。
 

@@ -19,7 +19,12 @@ export type ChartOptions = {
   grid?: boolean;
   legend?: boolean;
 };
-export type DataBlock = { kind: DataKind; rows: string[][]; options?: ChartOptions };
+export type DataBlock = {
+  kind: DataKind;
+  rows: string[][];
+  options?: ChartOptions;
+  externalTable?: true;
+};
 const ns = 'urn:kite:powerpoint:chart-data:1';
 const p = 'http://schemas.openxmlformats.org/presentationml/2006/main';
 const a = 'http://schemas.openxmlformats.org/drawingml/2006/main';
@@ -88,11 +93,95 @@ export function validData({ kind, rows, options }: DataBlock) {
     (!['line', 'area', 'histogram'].includes(kind) || rows.length >= 2)
   );
 }
+function tableCells(table: Element) {
+  return Array.from(table.getElementsByTagNameNS(a, 'tr'), (row) =>
+    Array.from(row.getElementsByTagNameNS(a, 'tc')),
+  );
+}
+function externalTable(table: Element) {
+  const graphic = table.parentElement;
+  if (
+    graphic?.namespaceURI !== a ||
+    graphic.localName !== 'graphicData' ||
+    graphic.getAttribute('uri') !== 'http://schemas.openxmlformats.org/drawingml/2006/table' ||
+    graphic.children.length !== 1
+  )
+    return;
+  const cells = tableCells(table);
+  if (
+    !cells.length ||
+    table.getElementsByTagNameNS(a, 'gridCol').length !== cells[0]!.length ||
+    cells.flat().some((cell) => {
+      const runs = cell.getElementsByTagNameNS(a, 't');
+      return (
+        runs.length !== 1 ||
+        runs[0]!.parentElement?.localName !== 'r' ||
+        cell.getElementsByTagNameNS(a, 'p').length !== 1 ||
+        cell.getElementsByTagNameNS(a, 'r').length !== 1 ||
+        ['gridSpan', 'rowSpan', 'hMerge', 'vMerge'].some((name) => cell.hasAttribute(name)) ||
+        ['fld', 'br', 'hlinkClick', 'hlinkMouseOver'].some(
+          (tag) => cell.getElementsByTagNameNS(a, tag).length,
+        )
+      );
+    })
+  )
+    return;
+  const rows = cells.map((row) =>
+    row.map((cell) => cell.getElementsByTagNameNS(a, 't')[0]!.textContent ?? ''),
+  );
+  const result: DataBlock = { kind: 'table', rows, externalTable: true };
+  return validData(result) ? result : undefined;
+}
+
+export function sameTableDimensions(source: DataBlock, target: DataBlock) {
+  return (
+    !source.externalTable ||
+    (target.kind === 'table' &&
+      target.rows.length === source.rows.length &&
+      target.rows.every((row, i) => row.length === source.rows[i]?.length))
+  );
+}
+
+function patchExternalTable(node: Element, data: DataBlock, width: number, height: number) {
+  const table = node.getElementsByTagNameNS(a, 'tbl')[0];
+  const source = table && externalTable(table);
+  if (!table || !source || !sameTableDimensions(source, data)) throw Error('pptx_table');
+  for (const [r, row] of tableCells(table).entries()) {
+    for (const [c, cell] of row.entries()) {
+      const value = data.rows[r]![c]!;
+      if (value !== source.rows[r]![c]) cell.getElementsByTagNameNS(a, 't')[0]!.textContent = value;
+    }
+  }
+  const transform = node.getElementsByTagNameNS(p, 'xfrm')[0];
+  const extent = transform?.getElementsByTagNameNS(a, 'ext')[0];
+  if (!extent) throw Error('pptx_table');
+  const resize = (tag: string, field: string, previous: number, target: number) => {
+    if (previous === target) return;
+    const axis = Array.from(table.getElementsByTagNameNS(a, tag));
+    const values = axis.map((part) => Number(part.getAttribute(field)));
+    if (values.some((value) => !Number.isSafeInteger(value) || value < 1))
+      throw Error('pptx_table');
+    const total = values.reduce((sum, value) => sum + value, 0);
+    let offset = 0;
+    let last = 0;
+    for (const [index, item] of axis.entries()) {
+      offset += values[index]!;
+      const next = Math.round((target * offset) / total);
+      if (next <= last) throw Error('pptx_table');
+      item.setAttribute(field, String(next - last));
+      last = next;
+    }
+  };
+  resize('gridCol', 'w', Number(extent.getAttribute('cx')), width);
+  resize('tr', 'h', Number(extent.getAttribute('cy')), height);
+}
+
 export function readData(node: Element): DataBlock | undefined {
   if (node.localName === 'graphicFrame') {
-    if (!node.firstElementChild?.getElementsByTagNameNS(ns, 'table').length) return;
     const table = node.getElementsByTagNameNS(a, 'tbl')[0];
     if (!table) return;
+    if (!node.firstElementChild?.getElementsByTagNameNS(ns, 'table').length)
+      return externalTable(table);
     const rows = Array.from(table.getElementsByTagNameNS(a, 'tr'), (row) =>
       Array.from(row.getElementsByTagNameNS(a, 'tc'), (cell) =>
         Array.from(cell.getElementsByTagNameNS(a, 't'), (t) => t.textContent ?? '').join(''),
@@ -350,6 +439,11 @@ function chartXml(data: DataBlock, allocate: () => number) {
 export function writeData(doc: Document, s: Shape, allocate: () => number, replace?: Element) {
   if (!s.data || !s.box || !validData(s.data) || !/^\d+$/.test(s.id)) throw Error('pptx_data');
   const { w, h, x, y } = s.box;
+  if (s.data.externalTable) {
+    if (!replace || s.data.kind !== 'table') throw Error('pptx_table');
+    patchExternalTable(replace, s.data, w, h);
+    return;
+  }
   const xf = `<a:off x="${x}" y="${y}"/><a:ext cx="${w}" cy="${h}"/>`;
   const nv = `<p:cNvPr id="${s.id}" name="${esc(s.name ?? s.data.kind)}"`;
   const xml =

@@ -250,6 +250,7 @@ export function renderSessionPage(
     openScheduledTasks,
     openPlugins,
     openOutputLibrary,
+    openWorkbench,
     openConversation,
     chooseWorkspace,
     addWorkspace,
@@ -308,6 +309,7 @@ export function renderSessionPage(
   const firstVisible = firstSubmission && inputVisible;
   const {
     sidebarWorkspaces,
+    workbench,
     firstHeaderTitle,
     agentGroups,
     forkDivider,
@@ -898,6 +900,8 @@ export function renderSessionPage(
                 ...(directory?.sessionSidebar
                   ? {
                       setPinned: (id, pinned) => updateSessionSidebar(id, { kind: 'pin', pinned }),
+                      setArchived: (id, archived) =>
+                        updateSessionSidebar(id, { kind: 'archive', archived }),
                       setUnread: (id, unread) =>
                         updateSessionSidebar(id, { kind: 'unread', unread }),
                       moveToSection: (id, sectionId) =>
@@ -926,6 +930,7 @@ export function renderSessionPage(
             displayText('activity', 'checkRemovalResult'),
           ),
         settings: () => openSettings(),
+        workbench: directory?.sessionSidebar ? openWorkbench : undefined,
         scheduledTasks: openScheduledTasks,
         plugins: openPlugins,
         outputLibrary: openOutputLibrary,
@@ -987,6 +992,7 @@ export function renderSessionPage(
             }
           : undefined
       }
+      workbench={workbench}
       scheduledTasks={
         primaryUtility === 'scheduled'
           ? {

@@ -1,7 +1,10 @@
 import { expect, test } from 'bun:test';
+import { rmSync } from 'node:fs';
 import type { AgentClient } from '@kite-ai/client';
+import { temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { SidebarPages, sidebarPages } from '../../electron/caller/sidebar-pages';
 import { NativeCaller } from '../../electron/native-caller';
+import { createNativeSessionSidebar } from '../../electron/session-sidebar';
 
 const workspaces = Array.from({ length: 21 }, (_, i) => ({
   id: `w-${i + 1}`,
@@ -322,4 +325,56 @@ test('a known newer directory cursor skips the doomed continuation and loads the
   expect(requests).toEqual([
     { workspaceId: 'w-1', limit: 15, order: 'recent', sessionIds: undefined },
   ]);
+});
+
+test('workbench batches validate targets outside the visible pages before one layout write', async () => {
+  const root = temporaryDirectory('kite-workbench-batch-');
+  const { client, requests } = fixture(2);
+  const port = Object.assign(client, {
+    serverInfo: { storeId: 'store', capabilities: ['sessions'] },
+    disposeNetwork() {},
+  });
+  const caller = new NativeCaller(port as unknown as AgentClient, () => {});
+  const sidebar = createNativeSessionSidebar(root, (storeId) => caller.sidebarChanged(storeId));
+  Object.assign(caller, { sessionSidebar: sidebar });
+  caller.generation = 1;
+  caller.directoryEnabled = true;
+  sidebarPages(caller, true);
+  const request = {
+    method: 'session.sidebar.change',
+    generation: 1,
+    expectedStoreId: 'store',
+    sessionId: 'w-1-s-20',
+    change: {
+      kind: 'batch',
+      revision: 0,
+      additionalIds: ['w-2-s-21'],
+      operation: { kind: 'pin', pinned: true },
+    },
+  } as const;
+  try {
+    const initial = await caller.readDirectory();
+    expect(initial.sessions.some(({ id }) => id === request.sessionId)).toBe(false);
+    await caller.invoke(request);
+    expect(requests.some(({ sessionIds }) => sessionIds === 'w-1-s-20,w-2-s-21')).toBe(true);
+    expect(sidebar.read('store').revision).toBe(1);
+    await caller.directoryRefreshing;
+    const updated = caller.directoryState()!;
+    expect(updated.sessions.map(({ id }) => id)).toContain('w-1-s-20');
+    expect(updated.sessions.map(({ id }) => id)).toContain('w-2-s-21');
+    expect(updated.paging?.workspaces.every((row) => row.more)).toBe(true);
+    const before = sidebar.read('store');
+    await expect(caller.invoke(request)).rejects.toThrow('session_sidebar_changed');
+    await expect(caller.invoke({ ...request, expectedStoreId: 'foreign' })).rejects.toThrow();
+    await expect(
+      caller.invoke({
+        ...request,
+        change: { ...request.change, revision: 1, additionalIds: ['w-3-s-14'] },
+      }),
+    ).rejects.toThrow('session_scope_unavailable');
+    expect(sidebar.read('store')).toBe(before);
+  } finally {
+    await caller.close();
+    rmSync(root, { recursive: true, force: true });
+  }
 });

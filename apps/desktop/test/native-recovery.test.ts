@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { AgentClient, Command } from '@kite-ai/client';
 import { decodeNativeRequest } from '../electron/native-ipc';
-import { NativeRecovery } from '../electron/recovery';
+import { jobReportCommandId, NativeRecovery } from '../electron/recovery';
 import { memoryPrivateData } from './private-data.fixture';
 
 function gate<T>() {
@@ -89,6 +89,71 @@ function fixture() {
     },
   };
 }
+test('report choices come only from exact pending jobs and original accepted commands without posting', async () => {
+  const f = fixture();
+  const request = { method: 'recovery.reports', generation: 1, readId: 'read' } as const;
+  expect(decodeNativeRequest(request)).toEqual(request);
+  expect(() => decodeNativeRequest({ ...request, sessionId: 'other' })).toThrow(
+    'invalid_native_request',
+  );
+  const job = {
+    id: 'job',
+    originStoreId: 'store',
+    kind: 'job',
+    sessionId: 's',
+    runId: 'original-run',
+    delivery: 'pending',
+    resultRevision: '1',
+    definitionId: 'agent/reader',
+  };
+  const report = jobReportCommandId(job);
+  const getView = f.client.getView.bind(f.client);
+  Object.assign(f.client, {
+    async getView() {
+      const view = await getView('s');
+      return {
+        ...view,
+        session: { ...view.session, deletedAt: null },
+        runs: [{ ...f.run, createdAt: 101 }],
+        executions: [
+          job,
+          { ...job, id: 'settled' },
+          { ...job, originStoreId: 'other' },
+          { ...job, sessionId: 'other' },
+          { ...job, delivery: 'consumed' },
+        ],
+      };
+    },
+  });
+  const lookups: string[] = [];
+  f.client.getCommand = async (id) => {
+    lookups.push(id);
+    return {
+      ...f.response(id),
+      kind: 'job.report',
+      status: id === report ? 'accepted' : 'applied',
+    };
+  };
+  expect((await f.owner.reports('read')).reports).toEqual([
+    { commandId: report, definitionId: job.definitionId, createdAt: 101 },
+  ]);
+  expect(lookups).toHaveLength(2);
+  expect(f.posts).toBe(0);
+  expect(f.journal.recoveries()).toEqual([]);
+  f.client.getCommand = async (id) => ({
+    ...f.response(id),
+    kind: 'job.report',
+    sessionId: 'other',
+    status: 'accepted',
+  });
+  await expect(f.owner.reports('changed')).rejects.toThrow('recovery_scope_unavailable');
+  f.client.getCommand = async (id) => {
+    f.switch();
+    return { ...f.response(id), kind: 'job.report', status: 'accepted' };
+  };
+  await expect(f.owner.reports('late')).rejects.toThrow('native_selection_changed');
+});
+
 test('original observation shares one POST, journal exists before wire, unknown only queries original Command', async () => {
   const f = fixture();
   const facts = await f.owner.prepare('run', 'original-run', 'read');

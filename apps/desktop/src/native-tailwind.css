@@ -978,7 +978,9 @@ html[data-native-window][data-platform="macos"]
 
 /* Electron drag regions swallow outside clicks while the title menu is open. */
 html[data-native-window] .native-window-titlebar:has(.session-title-menu[aria-expanded="true"]),
-html[data-native-window][data-platform] .kite-client .session-header:has(.session-title-menu[aria-expanded="true"]) {
+html[data-native-window][data-platform]
+  .kite-client
+  .session-header:has(.session-title-menu[aria-expanded="true"]) {
   -webkit-app-region: no-drag;
 }
 

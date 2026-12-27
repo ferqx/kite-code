@@ -227,8 +227,8 @@ export class NativeConversation {
       throw new ClientError('workspace_directory_unavailable');
     }
   }
-  branch(workspaceId: string, onWorkspaceObserved: () => void): Promise<NativeBranchFacts> {
-    const pending = this.readBranch(workspaceId, onWorkspaceObserved);
+  branch(workspaceId: string, purpose: 'scheduled' | (() => void)): Promise<NativeBranchFacts> {
+    const pending = this.readBranch(workspaceId, purpose);
     this.branchReads.add(pending);
     void pending.then(
       () => this.branchReads.delete(pending),
@@ -238,15 +238,18 @@ export class NativeConversation {
   }
   private async readBranch(
     workspaceId: string,
-    onWorkspaceObserved: () => void,
+    purpose: 'scheduled' | (() => void),
   ): Promise<NativeBranchFacts> {
     const scope = this.current();
     if (this.closed || !scope) throw new ClientError('native_generation_changed');
     const path = await this.path(workspaceId);
     this.check(scope);
-    onWorkspaceObserved();
-    // Git is optional. A failed probe must not prevent an ordinary directory conversation.
-    const branch = await this.git.listBranches(path).catch(() => undefined);
+    if (purpose !== 'scheduled') purpose();
+    // A failed probe must not prevent an ordinary directory conversation.
+    const branch = await this.git.listBranches(path).catch(() => {
+      if (purpose === 'scheduled') throw new ClientError('scheduled_branches_unavailable');
+      return undefined;
+    });
     this.check(scope);
     return {
       kind: 'conversation.branch',

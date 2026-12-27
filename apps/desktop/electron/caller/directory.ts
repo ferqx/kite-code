@@ -167,7 +167,18 @@ export function requireSidebarSession(
 }
 
 export function sidebarChanged(this: NativeCaller, storeId: string) {
-  if (this.directory?.storeId === storeId) this.changed();
+  if (this.directory?.storeId !== storeId) return;
+  if (
+    this.directory.paging &&
+    this.directoryState()?.sessionSidebar?.entries.some(
+      (entry) =>
+        !entry.archived &&
+        (entry.pinned || entry.sectionId) &&
+        !this.directorySessionIndexes.has(entry.sessionId),
+    )
+  )
+    this.scheduleDirectoryRefresh();
+  this.changed();
 }
 
 export function workspaceFolderPath(
@@ -806,7 +817,14 @@ export async function readSidebarSearchDirectory(this: NativeCaller): Promise<Na
   if (storeId !== this.client.serverInfo?.storeId || this.observationUnavailable)
     throw new ClientError('directory_identity_conflict');
   const directory = this.directoryState();
-  return { ...directory, storeId, workspaces: registered, sessions, paging: undefined };
+  const display = new Map(directory?.workspaces.map(({ id, name }) => [id, name]));
+  const workspaces = registered.map((workspace) => ({
+    ...workspace,
+    name: isProjectlessWorkspace(workspace.id)
+      ? projectlessWorkspaceLabel
+      : (display.get(workspace.id) ?? workspace.name),
+  }));
+  return { ...directory, storeId, workspaces, sessions, paging: undefined };
 }
 
 export async function readDirectory(
@@ -862,7 +880,16 @@ export async function readDirectory(
   const snapshot = async (): Promise<NativeDirectory> => {
     const revision = this.directoryRevision;
     const selected = this.controller.snapshot?.view.session;
-    const page = pager ? await pager.read(this.client, storeId, selected, abort.signal) : undefined;
+    const namedIds = pager
+      ? this.directoryState()
+          ?.sessionSidebar?.entries.filter(
+            (entry) => !entry.archived && (entry.pinned || entry.sectionId),
+          )
+          .map((entry) => entry.sessionId)
+      : undefined;
+    const page = pager
+      ? await pager.read(this.client, storeId, selected, abort.signal, namedIds)
+      : undefined;
     const registeredWorkspaces =
       page?.workspaces ??
       (await this.client.listAllWorkspaces({
@@ -968,7 +995,9 @@ export function scheduleDirectoryRefresh(this: NativeCaller) {
   if (!this.directoryEnabled || this.closed) return;
   this.directoryRefreshRequested = true;
   if (this.directoryRefreshing || this.directoryRefreshTimer) return;
-  this.directoryRefreshRequested = false;
+  // A direct read may have started before the new selection or layout. Join it
+  // first and ensure one successor observes the newly named rows.
+  this.directoryRefreshRequested = !!this.directoryRead;
   const generation = this.generation;
   const refresh = this.readDirectory().then(
     () => {},

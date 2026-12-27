@@ -159,6 +159,9 @@ test('bounded controls reject arbitrary commands and invalid numeric values', ()
     assert.throws(() => officeInteractionControlScript({ kind: 'zoom', value }));
   assert.throws(() => officeInteractionControlScript({ kind: 'slide', value: 1.1 }));
   assert.throws(() => officeInteractionControlScript({ kind: 'eval', value: 'alert(1)' } as never));
+  assert.throws(() =>
+    officeInteractionControlScript({ kind: 'document-edit', path: 'file' } as never),
+  );
 });
 
 test('Word does not retain an identical quote selected at a different offset', () => {

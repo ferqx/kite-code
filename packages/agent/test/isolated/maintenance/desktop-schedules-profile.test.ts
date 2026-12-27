@@ -97,7 +97,7 @@ import {ScheduledTaskRunner} from ${JSON.stringify(resolve('apps/desktop/electro
 const input=JSON.parse(process.argv[2]);const lease=await acquireDesktopProfileAccess(input.access);let data;
 try {data=openPrivateData(input.profilePath,lease);
 if(input.action==='seed') {
- data.saveScheduledTask({id:'daily',name:'Daily review',prompt:'Original é🙂 task',workspaceId:'workspace',modelId:'model',reasoningEffort:'high',storeId:input.storeId,enabled:true,schedule:{frequency:'daily',time:'09:00',timeZone:'UTC'}},0);
+ data.saveScheduledTask({id:'daily',name:'Daily review',prompt:'Original é🙂 task',workspaceId:'workspace',independentWorktree:true,worktreeBranch:'release/修复',modelId:'model',reasoningEffort:'high',storeId:input.storeId,enabled:true,schedule:{frequency:'daily',time:'09:00',timeZone:'UTC'}},0);
  const run=data.claimScheduledTask('daily',Date.parse('2026-10-14T12:00Z'),{storeId:input.storeId});
  data.updateScheduledTaskRun(run.id,{status:'unknown'});
  data.saveScheduledTask({id:'unclaimed',name:'Unclaimed',prompt:'No restored automatic authority',workspaceId:'workspace',modelId:'model',storeId:input.storeId,enabled:true,schedule:{frequency:'daily',time:'09:00',timeZone:'UTC'}},0);
@@ -112,7 +112,7 @@ if(input.action==='foreign'){
 }
 if(input.action==='rebind') {
  const client={serverInfo:{storeId:input.storeId},listAllWorkspaces:async()=>[{id:'workspace'}],getModelSettings:async()=>({models:[{id:'model',enabled:true,configured:true,reasoningEffortChoices:['high']}]})};
- const runner=new ScheduledTaskRunner(client,data,{timeZone:()=> 'UTC',clock:{now:()=>Date.parse('2026-10-15T08:00Z'),setTimeout:()=>0,clearTimeout:()=>{}}});
+ const runner=new ScheduledTaskRunner(client,data,{worktree:async()=>{throw Error('unexpected_worktree_request')},timeZone:()=> 'UTC',clock:{now:()=>Date.parse('2026-10-15T08:00Z'),setTimeout:()=>0,clearTimeout:()=>{}}});
  const {nextRunAt,createdAt,updatedAt,...task}=data.scheduledTasks().find(t=>t.id==='daily');
  await runner.save({...task,storeId:input.storeId},'update');
  const run=data.claimScheduledTask('daily',Date.parse('2026-10-15T09:00Z'),{storeId:input.storeId});
@@ -278,6 +278,11 @@ console.log(JSON.stringify({tasks:data.scheduledTasks(),runs:data.scheduledTaskR
     const cold = await node('read', restoredId);
     expect(cold.tasks).toEqual(seeded.tasks);
     expect(cold.runs).toEqual(seeded.runs);
+    expect(cold.tasks.find((task: { id: string }) => task.id === 'daily')).toMatchObject({
+      independentWorktree: true,
+      worktreeBranch: 'release/修复',
+    });
+    expect(cold.runs[0].task.worktreeBranch).toBe('release/修复');
     expect(readFileSync(path)).toEqual(restoredBytes);
     const foreign = await node('foreign', restoredId);
     expect(foreign.requests).toBe(0);
@@ -292,9 +297,8 @@ console.log(JSON.stringify({tasks:data.scheduledTasks(),runs:data.scheduledTaskR
       rebound.runs.find((run: { task: { storeId: string } }) => run.task.storeId === storeId),
     ).toEqual(seeded.runs[0]);
     expect(
-      rebound.runs.find((run: { task: { storeId: string } }) => run.task.storeId === restoredId)
-        .status,
-    ).toBe('queued');
+      rebound.runs.find((run: { task: { storeId: string } }) => run.task.storeId === restoredId),
+    ).toMatchObject({ status: 'queued', task: { worktreeBranch: 'release/修复' } });
     const reboundBackup = await createProfileBackup({
       profile,
       destinationRoot: join(root, 'rebound-backups'),

@@ -22,6 +22,7 @@ import type {
 } from '../SessionTabs';
 import { type PageActions, Sidebar } from '../Sidebar';
 import type { Message, TurnActivity, WorkspaceSummary } from '../types';
+import type { WorkbenchOptions } from '../Workbench';
 
 const SESSION_HEADER_LABEL_LIMIT = 10;
 export const NAVIGATION_MIN_WIDTH = 200;
@@ -120,6 +121,8 @@ export function useNavigationCallbacks(
       ) => committed.current.props.actions.manageSessionSection?.(...args),
       setSessionPinned: (id: string, pinned: boolean) =>
         committed.current.props.actions.sessionMenu?.setPinned?.(id, pinned),
+      setSessionArchived: (id: string, archived: boolean) =>
+        committed.current.props.actions.sessionMenu?.setArchived?.(id, archived),
       setSessionUnread: (id: string, unread: boolean) =>
         committed.current.props.actions.sessionMenu?.setUnread?.(id, unread),
       moveSessionToSection: (id: string, sectionId: string | null) =>
@@ -164,6 +167,7 @@ export function useNavigationCallbacks(
   } = props.actions;
   const supportsSessionMenu = !!props.actions.sessionMenu;
   const canPin = !!props.actions.sessionMenu?.setPinned;
+  const canArchive = !!props.actions.sessionMenu?.setArchived;
   const canMarkUnread = !!props.actions.sessionMenu?.setUnread;
   const canMoveToSection = !!props.actions.sessionMenu?.moveToSection;
   const canCreateSection = !!props.actions.sessionMenu?.createSection;
@@ -175,6 +179,7 @@ export function useNavigationCallbacks(
       supportsSessionMenu
         ? {
             setPinned: canPin ? callbacks.setSessionPinned : undefined,
+            setArchived: canArchive ? callbacks.setSessionArchived : undefined,
             setUnread: canMarkUnread ? callbacks.setSessionUnread : undefined,
             moveToSection: canMoveToSection ? callbacks.moveSessionToSection : undefined,
             createSection: canCreateSection ? callbacks.createSessionSection : undefined,
@@ -187,6 +192,7 @@ export function useNavigationCallbacks(
       callbacks,
       supportsSessionMenu,
       canPin,
+      canArchive,
       canMarkUnread,
       canMoveToSection,
       canCreateSection,
@@ -449,7 +455,7 @@ export interface SessionPageProps {
   childConversationCache?: SessionTabsProps['childConversationCache'];
   onChildSessionChange?: (target: SessionChildTarget | undefined) => void;
   newConversation?: NewConversationProps;
-  workbench?: boolean;
+  workbench?: boolean | WorkbenchOptions;
   scheduledTasks?: ScheduledTasksProps;
   pluginsPage?: ReactNode;
   pluginBackLink?: { label: string; disabled: boolean; onBack(): void };

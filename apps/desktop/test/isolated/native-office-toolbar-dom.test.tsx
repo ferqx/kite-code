@@ -39,6 +39,38 @@ test('Office surfaces use application tokens without dark-only fallback colors',
   expect(css).not.toMatch(/var\([^)]*,\s*#/);
 });
 
+test('direct editing is available only for an eligible single selection outside a pending request', () => {
+  for (const [enabled, ready, selected] of [
+    [false, true, true],
+    [true, false, true],
+    [true, true, false],
+    [true, true, true],
+  ] as const) {
+    const markup = renderToStaticMarkup(
+      <NativeOfficeToolbar
+        name="notes.docx"
+        presentation={false}
+        source="file"
+        powerpoint={false}
+        documentEditor={enabled}
+        documentSelection={selected}
+        onDocumentEdit={() => {}}
+        ready={ready}
+        zoom="fit"
+        onZoom={() => {}}
+        onPresentation={() => {}}
+      />,
+    );
+    const dom = new JSDOM(markup);
+    const button = dom.window.document.querySelector<HTMLButtonElement>(
+      'button[aria-label$="(F2)"]',
+    );
+    expect(!!button).toBe(enabled);
+    if (button) expect(button.disabled).toBe(!ready || !selected);
+    dom.window.close();
+  }
+});
+
 test('only an active slide editor shares its row with the file controls', () => {
   for (const [powerpoint, presentation, editor, shared] of [
     [true, false, true, true],

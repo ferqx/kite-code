@@ -656,17 +656,68 @@
   margin-inline: auto;
   padding: 28px 0 32px;
 }
+.kite-client .workbench-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 12px 0;
+  background: var(--background);
+}
+.kite-client .workbench-controls,
+.kite-client .workbench-actions,
+.kite-client .workbench-error {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.kite-client .workbench .workbench-controls button[aria-pressed="true"],
+.kite-client .workbench-row[data-selected] {
+  background: var(--control-selected);
+}
+.kite-client .workbench-controls input {
+  margin-left: auto;
+  flex: 0 1 260px;
+  min-width: 0;
+}
+.kite-client .workbench-actions,
+.kite-client .workbench-error {
+  margin-top: 12px;
+}
+.kite-client .workbench-actions {
+  min-height: 32px;
+}
+.kite-client .workbench-error {
+  color: var(--destructive);
+}
+.kite-client .workbench-empty {
+  margin: 48px 0;
+  text-align: center;
+  color: var(--muted-foreground);
+}
+.kite-client .workbench-row {
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius);
+  padding-inline-start: 12px;
+  gap: 6px;
+}
+.kite-client .workbench-row input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  accent-color: var(--primary);
+}
 .kite-client .workbench-section {
   margin-bottom: 16px;
 }
 .kite-client .workbench-section > header {
   display: flex;
-  align-items: flex-start;
+  align-items: baseline;
   gap: 8px;
   height: 32px;
 }
 .kite-client .workbench-section h2 {
-  width: 472px;
   margin: 0;
   font-size: 14px;
   font-weight: var(--font-weight-semibold);
@@ -680,14 +731,15 @@
 .kite-client .workbench-items {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 2px;
 }
 .kite-client .workbench-item {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   min-height: 48px;
   justify-content: flex-start;
   gap: 8px;
-  padding: 4px 12px 4px 32px;
+  padding: 4px 12px;
   border: 0;
   background: transparent;
   border-radius: var(--radius);
@@ -735,10 +787,6 @@
 @media (max-width: 600px) {
   .kite-client .workbench {
     padding: 20px 12px;
-  }
-  .kite-client .workbench-section h2 {
-    width: auto;
-    flex: 1;
   }
 }
 @media (max-width: 600px) {

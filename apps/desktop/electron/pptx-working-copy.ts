@@ -5,6 +5,7 @@ import { dialog } from 'electron';
 import type { LocalFilePreview } from './local-file-preview';
 import { nativeLocale } from './native-language-host';
 import type { NativeRootWindow } from './native-root-window';
+import { type DocumentKind, editDocument } from './office-document-edit';
 import { assertOfficeArchive } from './office-preview-source';
 
 const hash = (data: Buffer) => createHash('sha256').update(data).digest('hex');
@@ -14,22 +15,26 @@ export function slideCopyWriter(
   local: ReturnType<LocalFilePreview['startSlideSession']> | undefined,
   authorize: () => Promise<void>,
   current: () => void,
+  document?: { kind: DocumentKind; source: string; sourceHash: string },
 ) {
   const cn = nativeLocale().startsWith('zh');
   let original = local?.saveOriginal;
+  const extension =
+    document?.kind === 'word' ? 'docx' : document?.kind === 'excel' ? 'xlsx' : 'pptx';
+  const format = { docx: 'Word', xlsx: 'Excel', pptx: 'PowerPoint' }[extension];
   const stem =
     Array.from(name.replace(/\.[^.]*$/, '').replace(/[<>:"/\\|?*\p{Cc}\p{Cf}]/gu, '_'))
       .slice(0, 48)
-      .join('') || 'PPT';
+      .join('') || format;
   let copy: { path: string; dev: bigint; ino: bigint; digest: string } | undefined;
   async function choosePath(defaultPath: string) {
     const result = await dialog.showSaveDialog(window, {
       defaultPath,
-      filters: [{ name: 'PowerPoint', extensions: ['pptx'] }],
+      filters: [{ name: format, extensions: [extension] }],
     });
     current();
     if (result.canceled) return;
-    if (!/\.pptx$/i.test(result.filePath)) throw Error('invalid_path');
+    if (!result.filePath.toLowerCase().endsWith('.' + extension)) throw Error('invalid_path');
     local?.checkDestination(result.filePath);
     return result.filePath;
   }
@@ -53,12 +58,19 @@ export function slideCopyWriter(
     const saveAs = request.startsWith('save-as:');
     if (!exporting && !saveAs && !request.startsWith('save:')) throw Error('invalid_copy_command');
     if (!exporting && !saveAs && !original && !copy) return 'source-unavailable';
-    const bytes = Buffer.from(request.slice(request.indexOf(':') + 1), 'base64');
+    const payload = request.slice(request.indexOf(':') + 1);
+    let bytes: Buffer;
+    if (document) {
+      if (payload.length > 2_000_000) throw Error('office_edit_unsupported');
+      const source = await readFile(document.source);
+      if (hash(source) !== document.sourceHash) throw Error('local_preview_changed');
+      bytes = await editDocument(source, document.kind, JSON.parse(payload));
+    } else bytes = Buffer.from(payload, 'base64');
     if (!bytes.length || bytes.length > 32 * 1024 * 1024) throw Error('preview_invalid');
     await assertOfficeArchive(new Uint8Array(bytes).buffer);
     current();
     if (exporting) {
-      const path = await choosePath(stem + '-edited.pptx');
+      const path = await choosePath(stem + '-edited.' + extension);
       if (!path) return 'cancel';
       await authorize();
       current();
@@ -80,7 +92,7 @@ export function slideCopyWriter(
       }
     }
     if (saveAs) {
-      const path = await choosePath(stem + (cn ? '-副本.pptx' : '-copy.pptx'));
+      const path = await choosePath(stem + (cn ? '-副本.' : '-copy.') + extension);
       if (!path) return 'cancel';
       await authorize();
       current();

@@ -14,6 +14,8 @@ Status: implemented
 
 [Automations文档](https://learn.chatgpt.com/docs/automations?surface=app)用于产品行为对照。
 
+[桌面任务运行选项](2026-12-27-desktop-schedule-run-options.md)补充固定时区、过期跳过和首发独立工作树。原普通项目调用、生命周期和未知申请不重放仍适用。
+
 ## Alternatives considered
 
 - 在当前活动会话发送：可能变成steer或混入已有上下文，结果归属不明确，未采用。

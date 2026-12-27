@@ -80,7 +80,13 @@ try {
     };})()`,
   );
   await page.getByLabel('恢复操作', { exact: true }).selectOption(kind!);
-  if (kind !== 'interrupt') await page.getByLabel('原恢复 ID', { exact: true }).fill(runId!);
+  if (kind === 'report') {
+    await page.getByLabel('选择待处理报告', { exact: true }).selectOption({ index: 1 });
+    assert.equal(await page.getByLabel('原恢复 ID', { exact: true }).inputValue(), runId);
+  } else if (kind === 'run') {
+    await page.getByLabel('选择原执行', { exact: true }).selectOption(runId!);
+    assert.equal(await page.getByLabel('原恢复 ID', { exact: true }).inputValue(), runId);
+  }
   console.error('native checkpoint prepare');
   await page.getByRole('button', { name: '准备恢复原操作', exact: true }).click();
   const submit = page.getByRole('button', { name: '仅提交一次原恢复请求', exact: true });

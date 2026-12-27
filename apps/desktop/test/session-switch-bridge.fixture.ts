@@ -88,6 +88,7 @@ export function sessionSwitchBridge(
   let unknownSessionMutation = false;
   let sidebarWriteFailed = false;
   let sidebar: NonNullable<NativeDirectory['sessionSidebar']> = {
+    revision: 0,
     sections: [],
     entries: [],
   };
@@ -383,34 +384,51 @@ export function sessionSwitchBridge(
               sidebarWriteFailed = false;
               throw Error('fixture_sidebar_write_failed');
             }
-            const previous = sidebar.entries.find((entry) => entry.sessionId === sessionId);
-            const next = { ...previous, sessionId };
+            const ids =
+              change.kind === 'batch' ? [sessionId, ...change.additionalIds] : [sessionId];
+            if (
+              change.kind === 'batch' &&
+              (change.revision !== sidebar.revision ||
+                ids.some((id) => !directory().sessions.some((row) => row.id === id)))
+            )
+              throw Error('session_sidebar_changed');
+            const operation = change.kind === 'batch' ? change.operation : change;
             let sections = sidebar.sections;
-            switch (change.kind) {
-              case 'pin':
-                next.pinned = change.pinned ? true : undefined;
-                break;
-              case 'unread':
-                next.unread = change.unread ? true : undefined;
-                if (!change.unread) {
-                  const turn = turns.get(sessionId);
-                  if (turn && !turn.isActive)
-                    next.readTurn = JSON.stringify([turn.id, turn.status]);
+            const entries = sidebar.entries.filter((entry) => !ids.includes(entry.sessionId));
+            for (const id of ids) {
+              const previous = sidebar.entries.find((entry) => entry.sessionId === id);
+              const next = { ...previous, sessionId: id };
+              switch (operation.kind) {
+                case 'archive':
+                  next.archived = operation.archived ? true : undefined;
+                  break;
+                case 'pin':
+                  next.pinned = operation.pinned ? true : undefined;
+                  break;
+                case 'unread':
+                  next.unread = operation.unread ? true : undefined;
+                  if (!operation.unread) {
+                    const turn = turns.get(id);
+                    if (turn && !turn.isActive)
+                      next.readTurn = JSON.stringify([turn.id, turn.status]);
+                  }
+                  break;
+                case 'move':
+                  next.sectionId = operation.sectionId ?? undefined;
+                  break;
+                case 'create': {
+                  const section = { id: `section-${sections.length + 1}`, name: operation.name };
+                  sections = [...sections, section];
+                  next.sectionId = section.id;
+                  break;
                 }
-                break;
-              case 'move':
-                next.sectionId = change.sectionId ?? undefined;
-                break;
-              case 'create': {
-                const section = { id: `section-${sections.length + 1}`, name: change.name };
-                sections = [...sections, section];
-                next.sectionId = section.id;
-                break;
               }
+              entries.push(next);
             }
             sidebar = {
+              revision: (sidebar.revision ?? 0) + 1,
               sections,
-              entries: [...sidebar.entries.filter((entry) => entry.sessionId !== sessionId), next],
+              entries,
             };
             send();
             return directory();
@@ -466,7 +484,7 @@ export function sessionSwitchBridge(
                 );
               }
             }
-            sidebar = { sections, entries };
+            sidebar = { revision: (sidebar.revision ?? 0) + 1, sections, entries };
             send();
             return directory();
           });

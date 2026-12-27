@@ -4,12 +4,16 @@ export type ScheduledTaskSchedule = {
   time: string;
   weekday?: number;
   timeZone: string;
+  fixedTimeZone?: string;
+  missed?: 'skip';
 };
 export type ScheduledTaskInput = {
   id?: string;
   name: string;
   prompt: string;
   workspaceId: string | null;
+  independentWorktree?: true;
+  worktreeBranch?: string;
   modelId: string;
   reasoningEffort?: StartCommandRequest['reasoningEffort'];
   permissionMode?: PermissionModeState['mode'];
@@ -17,9 +21,27 @@ export type ScheduledTaskInput = {
   schedule: ScheduledTaskSchedule;
   enabled: boolean;
 };
-/** Renderer supplies wall-clock fields; the scheduling host owns the time zone. */
+/** The startup worker receives the literal refs/heads/ name within its 256-byte baseRef limit. */
+export function validWorktreeBranch(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length > 0 &&
+    value.length <= 245 &&
+    new TextEncoder().encode(value).length <= 245 &&
+    value !== 'HEAD' &&
+    value !== '@' &&
+    !value.startsWith('-') &&
+    !value.startsWith('refs/') &&
+    !value.endsWith('.') &&
+    !value.includes('..') &&
+    !value.includes('@{') &&
+    !/[\p{Cc}\p{Cf}\p{Cs}\s~^:?*\\[]/u.test(value) &&
+    value.split('/').every((part) => part && !part.startsWith('.') && !part.endsWith('.lock'))
+  );
+}
+/** Only the host resolves system time. Explicit IANA zones survive a host zone change. */
 export type ScheduledTaskSaveInput = Omit<ScheduledTaskInput, 'schedule'> & {
-  schedule: Omit<ScheduledTaskSchedule, 'timeZone'>;
+  schedule: Omit<ScheduledTaskSchedule, 'timeZone' | 'missed'>;
 };
 export type ScheduledTask = Omit<ScheduledTaskInput, 'id'> & {
   id: string;

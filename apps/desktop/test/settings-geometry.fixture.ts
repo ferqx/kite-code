@@ -96,14 +96,32 @@ export async function verifyPromptLayout(page: Page) {
         const body = el.querySelector<HTMLElement>('.dialog-body')!;
         const content = body.getBoundingClientRect();
         const footer = rect('.dialog-footer');
+        const icon = el.querySelector('.dialog-title > :first-child')!;
+        const iconStyle = getComputedStyle(icon);
+        const logo = icon.querySelector('.kite-plugin-brand-icon');
+        const mark = logo && getComputedStyle(logo);
         body.scrollTop = body.scrollHeight;
         return {
           width: el.getBoundingClientRect().width,
           title: rect('.dialog-title').height,
           titleSize: getComputedStyle(el.querySelector('.dialog-title')!).fontSize,
-          icon: rect('.dialog-title > :first-child').width,
+          icon: icon.getBoundingClientRect().width,
+          visibleMark: mark
+            ? mark.maskImage !== 'none' && mark.backgroundColor === iconStyle.color
+            : icon instanceof SVGSVGElement,
+          unframed:
+            iconStyle.borderTopWidth === '0px' &&
+            iconStyle.boxShadow === 'none' &&
+            iconStyle.backgroundColor === 'rgba(0, 0, 0, 0)' &&
+            iconStyle.color === getComputedStyle(icon.parentElement!).color,
           input: rect('input').height,
           gaps: [content.top - header.bottom, footer.top - content.bottom],
+          atRightEdge: [content, header].every(
+            (box) =>
+              Math.abs(
+                box.right - el.getBoundingClientRect().left - el.clientLeft - el.clientWidth,
+              ) < 1,
+          ),
           buttons: Array.from(
             el.querySelectorAll('.dialog-footer > button'),
             (b) => b.getBoundingClientRect().height,
@@ -125,9 +143,12 @@ export async function verifyPromptLayout(page: Page) {
         width: Math.min(608, width - 32),
         title: 32,
         titleSize: '18px',
-        icon: width >= 640 ? 28 : 24,
+        icon: width >= 640 ? 20 : 16,
+        visibleMark: true,
+        unframed: true,
         input: 32,
         gaps: [gap, gap],
+        atRightEdge: true,
         buttons: [32, 32],
         fixed: true,
         visible: true,

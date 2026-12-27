@@ -164,6 +164,40 @@ test('DB10 maintenance preserves unknown and unverified terminal metadata withou
   });
 });
 
+test('DB10 maintenance independently checks the named local branch on tasks and snapshots', () => {
+  scheduleRows((db) => {
+    const task = { ...scheduleTask(), independentWorktree: true, worktreeBranch: 'release/修复' };
+    const run = { ...scheduleRun(), task: { ...task, worktreeBranch: 'old/topic' } };
+    db.query('UPDATE scheduled_tasks SET state=?').run(JSON.stringify(task));
+    db.query('UPDATE scheduled_task_runs SET state=?').run(JSON.stringify(run));
+    verifyDesktopScheduleRows(db);
+    expect(db.query('SELECT state FROM scheduled_tasks').get()).toEqual({
+      state: JSON.stringify(task),
+    });
+    expect(db.query('SELECT state FROM scheduled_task_runs').get()).toEqual({
+      state: JSON.stringify(run),
+    });
+    for (const invalid of [
+      { ...task, independentWorktree: undefined },
+      { ...task, workspaceId: null },
+      { ...task, worktreeBranch: ['main'] },
+      { ...task, worktreeBranch: 'HEAD^' },
+      { ...task, worktreeBranch: 'refs/heads/main' },
+      { ...task, worktreeBranch: 'foo.lock/bar' },
+      { ...task, worktreeBranch: '分'.repeat(82) },
+    ]) {
+      db.query('UPDATE scheduled_tasks SET state=?').run(JSON.stringify(invalid));
+      expect(() => verifyDesktopScheduleRows(db)).toThrow('backup_ui_invalid');
+      db.query('UPDATE scheduled_tasks SET state=?').run(JSON.stringify(task));
+      db.query('UPDATE scheduled_task_runs SET state=?').run(
+        JSON.stringify({ ...run, task: invalid }),
+      );
+      expect(() => verifyDesktopScheduleRows(db)).toThrow('backup_ui_invalid');
+      db.query('UPDATE scheduled_task_runs SET state=?').run(JSON.stringify(run));
+    }
+  });
+});
+
 test('DB10 maintenance rejects coercible enum arrays, unknown fields and invalid settlement markers', () => {
   for (const frequency of [['daily'], ['weekly'], 'future'])
     scheduleRows((db) => {

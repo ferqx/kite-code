@@ -1,4 +1,5 @@
 import {
+  AiSchedulingIcon,
   ArrowDown01Icon,
   Clock01Icon,
   CommentAdd01Icon,
@@ -60,6 +61,7 @@ import { useSidebarSessionWindow } from './sidebar-session-window';
 import { sessionStatusLabel } from './status';
 import type { WorkspaceSummary } from './types';
 import { Button } from './ui';
+import { sessionInProgress } from './Workbench';
 
 function updatedTime(value?: string) {
   const time = Date.parse(value ?? '');
@@ -433,7 +435,12 @@ function useSessionActions(
       sessionMenu?.createSection ||
       (sessionMenu?.moveToSection && (sessionSections.length > 0 || session.sectionId))
     );
-  const hasBasicActions = !!(onManage || canPin || sessionMenu?.setUnread);
+  const hasBasicActions = !!(
+    onManage ||
+    canPin ||
+    sessionMenu?.setUnread ||
+    sessionMenu?.setArchived
+  );
   const hasAdditionalActions = !!(canOrganize || sessionMenu?.fork || sessionMenu?.copyMarkdown);
   const hasMenu = hasBasicActions || hasAdditionalActions;
   const {
@@ -540,6 +547,14 @@ function useSessionActions(
         label: copy('copyMd'),
         icon: 'copy',
         select: () => sessionMenu.copyMarkdown?.(session.sessionId),
+      });
+    if (sessionMenu?.setArchived)
+      items.push({
+        id: 'archive',
+        label: copy(session.archived ? 'unarchiveChat' : 'archiveChat'),
+        icon: session.archived ? 'unarchive' : 'archive',
+        select: () =>
+          applyLayoutAction(() => sessionMenu.setArchived?.(session.sessionId, !session.archived)),
       });
     if (onManage) {
       if (sessionMenu) items.push(null);
@@ -699,6 +714,7 @@ const SessionRow = memo(function SessionRow(props: SessionRowProps) {
                 awaitingInteraction ? copy('awaiting') : statusLabel,
                 session.hasUnreadTurn && unreadLabel,
                 showPinned && copy('pinned'),
+                session.archived && copy('archivedChats'),
               ]
                 .filter(Boolean)
                 .join('，') || undefined
@@ -1115,6 +1131,7 @@ function organizeSessionDirectory(
   workspaces: readonly WorkspaceSummary[],
   sections: readonly SessionSection[],
   ordered: ReturnType<typeof createSessionOrder>,
+  selected?: string,
 ) {
   const grouped: SessionSummary[] = [];
   const pinned: SessionSummary[] = [];
@@ -1126,6 +1143,8 @@ function organizeSessionDirectory(
     const ungrouped = workspace.sessions.filter((session) => {
       if (session.pendingFirstSend) return true;
       if (session.sectionId && session.hasUnreadTurn) unreadSections.add(session.sectionId);
+      if (session.archived && session.sessionId !== selected && !sessionInProgress(session))
+        return false;
       const destination = session.pinned ? pinned : groups.get(session.sectionId ?? '');
       if (!destination) return true;
       grouped.push(session);
@@ -1319,6 +1338,7 @@ export interface PageActions {
   manageSession?: (id: string, kind: 'rename' | 'delete', trigger: HTMLButtonElement) => void;
   sessionMenu?: {
     setPinned?(id: string, pinned: boolean): void;
+    setArchived?(id: string, archived: boolean): void;
     setUnread?(id: string, unread: boolean): void;
     moveToSection?(id: string, sectionId: string | null): void;
     createSection?(id: string, trigger: HTMLButtonElement): void;
@@ -1385,9 +1405,14 @@ export function Sidebar({
   const organization = useMemo(
     () =>
       actions.sessionSections
-        ? organizeSessionDirectory(props.workspaces, actions.sessionSections, ordered)
+        ? organizeSessionDirectory(
+            props.workspaces,
+            actions.sessionSections,
+            ordered,
+            props.selected,
+          )
         : undefined,
-    [actions.sessionSections, props.workspaces, ordered],
+    [actions.sessionSections, props.workspaces, ordered, props.selected],
   );
   useLayoutEffect(() => {
     const trigger = removedSectionTrigger.current;
@@ -1619,15 +1644,13 @@ export function Sidebar({
             </SidebarNavigationAction>
           )}
           {actions.workbench && (
-            <SidebarNavigationButton
-              variant="ghost"
-              className={activePage === 'workbench' ? 'selected' : undefined}
+            <SidebarNavigationAction
               aria-current={activePage === 'workbench' ? 'page' : undefined}
               onClick={actions.workbench}
+              icon={<PrimaryNavigationIcon icon={Home03Icon} />}
             >
-              <HugeiconsIcon data-icon="inline-start" icon={Home03Icon} />
               {copy('workbench')}
-            </SidebarNavigationButton>
+            </SidebarNavigationAction>
           )}
           {actions.outputLibrary && (
             <SidebarNavigationAction
@@ -1644,7 +1667,7 @@ export function Sidebar({
               className="scheduled-tasks-navigation"
               aria-current={activePage === 'scheduledTasks' ? 'page' : undefined}
               onClick={actions.scheduledTasks}
-              icon={<PrimaryNavigationIcon icon={Clock01Icon} />}
+              icon={<PrimaryNavigationIcon icon={AiSchedulingIcon} />}
             >
               {copy('schedule')}
             </SidebarNavigationAction>

@@ -1,3 +1,4 @@
+import { displayText } from '@kite-ai/ui/desktop/messages';
 import type { NativeBridge } from './native-bridge';
 import {
   type OfficePreviewFrameClosed,
@@ -13,14 +14,7 @@ export function confirmSlideLeave() {
       continue;
     }
     const view = frame.ownerDocument.defaultView;
-    if (
-      !view?.confirm(
-        frame.ownerDocument.documentElement.lang.startsWith('zh')
-          ? 'PPT 有未保存的修改。确定要放弃修改并离开吗？'
-          : 'Discard unsaved changes to this presentation and leave?',
-      )
-    )
-      return false;
+    if (!view?.confirm(displayText('native', 'discardDocumentChanges'))) return false;
   }
   return true;
 }
@@ -65,8 +59,10 @@ export function createOfficePreviewFrame(
       event.source !== frame.contentWindow
     )
       return;
-    if (event.data === 'kite:slides-dirty') editedSlides.add(frame);
-    if (event.data === 'kite:slides-clean') editedSlides.delete(frame);
+    if (event.data === 'kite:slides-dirty' || event.data === 'kite:document-dirty')
+      editedSlides.add(frame);
+    if (event.data === 'kite:slides-clean' || event.data === 'kite:document-clean')
+      editedSlides.delete(frame);
     if (event.data !== officePreviewPointerEnterMessage) return;
     // Chromium can route directly into the opaque frame without a Root pointerout.
     // Notify the splitter's existing boundary handler, which only clears hover.

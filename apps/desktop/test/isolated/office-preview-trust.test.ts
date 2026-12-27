@@ -50,6 +50,19 @@ test('descriptive projection drops forged submission, ownership and privileged c
     expect(() => readOfficeDescription(value, 'powerpoint', hash)).toThrow();
 });
 test('actual Office kind gates both current and frozen selections; non-Office cannot request', () => {
+  expect(
+    readOfficeDescription(
+      { selection: null, documentEditor: true, documentSelection: true },
+      'word',
+      hash,
+    ),
+  ).toEqual({ selection: null, documentSelection: true });
+  expect(() =>
+    readOfficeDescription({ selection: null, documentSelection: true }, 'powerpoint', hash),
+  ).toThrow();
+  expect(() =>
+    readOfficeDescription({ selection: null, documentSelection: 'true' }, 'excel', hash),
+  ).toThrow();
   for (const kind of ['word', 'excel', undefined] as const)
     for (const value of [
       { selection: pptSelection },

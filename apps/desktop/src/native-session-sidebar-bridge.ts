@@ -4,17 +4,29 @@ export type NativeSessionSidebarLayout = {
   readonly entries: readonly {
     sessionId: string;
     pinned?: true;
+    archived?: true;
     sectionId?: string;
     unread?: true;
     readTurn?: string;
   }[];
 };
 
-export type NativeSessionSidebarChange =
+export type NativeSessionSidebarOperation =
   | { kind: 'pin'; pinned: boolean }
+  | { kind: 'archive'; archived: boolean }
   | { kind: 'unread'; unread: boolean }
-  | { kind: 'move'; sectionId: string | null }
-  | { kind: 'create'; name: string };
+  | { kind: 'move'; sectionId: string | null };
+
+export const SIDEBAR_BATCH_LIMIT = 100;
+export type NativeSessionSidebarChange =
+  | NativeSessionSidebarOperation
+  | { kind: 'create'; name: string }
+  | {
+      kind: 'batch';
+      revision: number;
+      additionalIds: readonly string[];
+      operation: NativeSessionSidebarOperation;
+    };
 
 export type NativeSessionSectionChange =
   | { kind: 'create'; name: string }
@@ -35,13 +47,15 @@ export function isNativeSessionSectionName(value: unknown): value is string {
   );
 }
 
-export function isNativeSessionSidebarChange(value: unknown): value is NativeSessionSidebarChange {
+function isSidebarOperation(value: unknown): value is NativeSessionSidebarOperation {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const input = value as Record<string, unknown>;
   const keys = Object.keys(input).sort().join(',');
   switch (input.kind) {
     case 'pin':
       return keys === 'kind,pinned' && typeof input.pinned === 'boolean';
+    case 'archive':
+      return keys === 'archived,kind' && typeof input.archived === 'boolean';
     case 'unread':
       return keys === 'kind,unread' && typeof input.unread === 'boolean';
     case 'move':
@@ -49,11 +63,30 @@ export function isNativeSessionSidebarChange(value: unknown): value is NativeSes
         keys === 'kind,sectionId' &&
         (input.sectionId === null || isNativeSessionSidebarId(input.sectionId))
       );
-    case 'create':
-      return keys === 'kind,name' && isNativeSessionSectionName(input.name);
     default:
       return false;
   }
+}
+
+export function isNativeSessionSidebarChange(value: unknown): value is NativeSessionSidebarChange {
+  if (isSidebarOperation(value)) return true;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const input = value as Record<string, unknown>;
+  const keys = Object.keys(input).sort().join(',');
+  if (input.kind === 'create')
+    return keys === 'kind,name' && isNativeSessionSectionName(input.name);
+  return (
+    input.kind === 'batch' &&
+    keys === 'additionalIds,kind,operation,revision' &&
+    typeof input.revision === 'number' &&
+    Number.isSafeInteger(input.revision) &&
+    input.revision >= 0 &&
+    Array.isArray(input.additionalIds) &&
+    input.additionalIds.length < SIDEBAR_BATCH_LIMIT &&
+    input.additionalIds.every(isNativeSessionSidebarId) &&
+    new Set(input.additionalIds).size === input.additionalIds.length &&
+    isSidebarOperation(input.operation)
+  );
 }
 
 export function isNativeSessionSectionChange(value: unknown): value is NativeSessionSectionChange {

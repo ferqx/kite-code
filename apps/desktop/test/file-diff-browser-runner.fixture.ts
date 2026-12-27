@@ -409,6 +409,16 @@ try {
   assert.equal(await workspace.getByText(/不代表 Agent 的贡献/).count(), 0);
   const standardOpen = await checkpoint('changes-standard-window-open');
   const bar = sourceToggle.locator('..');
+  assert.equal(await toolbar.getByRole('button', { name: 'Git 操作' }).count(), 0);
+  await bar.locator('[aria-haspopup="menu"]').click();
+  await page.getByRole('menuitem', { name: '复制相对路径', exact: true }).waitFor();
+  assert.deepEqual(await page.getByRole('menuitem').allTextContents(), [
+    '复制相对路径',
+    '复制文件名',
+  ]);
+  await checkpoint('read-only-file-menu');
+  await page.keyboard.press('Escape');
+  await page.getByRole('menu').waitFor({ state: 'detached' });
   const testFileHover = async () => {
     const bounds = (await bar.boundingBox())!;
     const viewport = (await list.boundingBox())!;

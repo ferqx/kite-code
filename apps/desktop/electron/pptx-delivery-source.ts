@@ -52,7 +52,8 @@ async function deliverySource(
   hash: string,
   signal: AbortSignal,
   check: () => void,
-  slide: boolean,
+  editing: boolean,
+  kind: 'powerpoint' | 'word' | 'excel' = 'powerpoint',
 ) {
   if (!caller.localFileReferences || target.locator.kind !== 'delivery') return;
   const { sessionId, storeId } = target;
@@ -78,13 +79,17 @@ async function deliverySource(
     };
     const { summary, reference } = await caller.client.resolveOutputFile(target, {
       signal: lookup,
-      ...(slide ? { slideOrigin: receive } : { outputOrigin: receive }),
+      ...(editing && kind === 'powerpoint' ? { slideOrigin: receive } : { outputOrigin: receive }),
     });
     if (
       !proof ||
       !/^[a-f0-9]{64}\./.test(proof) ||
       reference.hash !== hash ||
-      (slide && (!/\.pptx$/i.test(summary.name) || BigInt(summary.size) > 33554432n))
+      (editing &&
+        (!summary.name
+          .toLowerCase()
+          .endsWith('.' + { powerpoint: 'pptx', word: 'docx', excel: 'xlsx' }[kind]) ||
+          BigInt(summary.size) > 33554432n))
     )
       throw Error('local_preview_changed');
     const parts = decodeURIComponent(proof.slice(65)).split('/');
@@ -125,7 +130,7 @@ async function deliverySource(
       if (
         stat.isSymbolicLink() ||
         (path === source.path
-          ? !stat.isFile() || stat.nlink !== 1n || (slide && stat.size > 33554432n)
+          ? !stat.isFile() || stat.nlink !== 1n || (editing && stat.size > 33554432n)
           : !stat.isDirectory())
       )
         throw Error('local_preview_changed');
@@ -160,13 +165,19 @@ export async function deliverySlideSource(
   signal: AbortSignal,
   check: () => void,
   destination: string,
+  kind: 'powerpoint' | 'word' | 'excel' = 'powerpoint',
 ) {
-  const binding = await deliverySource(caller, generation, target, hash, signal, check, true);
+  const binding = await deliverySource(caller, generation, target, hash, signal, check, true, kind);
   if (!binding) return;
   const { source, resolve, validate, current } = binding;
   let admitted = false;
   const handle = await LocalFilePreview.create(async (use) => {
     if (admitted) {
+      if (
+        kind !== 'powerpoint' &&
+        !(await latestDelivery(caller, target, basename(source.path), signal, source.proof))
+      )
+        throw Error('local_preview_changed');
       const fresh = await resolve();
       if (
         fresh.revision !== source.revision ||
@@ -179,10 +190,19 @@ export async function deliverySlideSource(
     await use(source.path);
   }, current);
   const snapshot = await handle.materialize(destination, signal);
-  if (snapshot.sourceHash !== hash) {
-    if (!(await latestDelivery(caller, target, basename(source.path), signal))) return;
+  if (kind !== 'powerpoint' || snapshot.sourceHash !== hash) {
+    if (
+      !(await latestDelivery(
+        caller,
+        target,
+        basename(source.path),
+        signal,
+        kind === 'powerpoint' ? undefined : source.proof,
+      ))
+    )
+      return;
     const type = await previewSnapshotType(destination, Number(snapshot.size), signal);
-    if (officeKindFromMediaType(type ?? '') !== 'powerpoint') return;
+    if (officeKindFromMediaType(type ?? '') !== kind) return;
     const fresh = await resolve();
     if (
       fresh.revision !== source.revision ||
@@ -193,5 +213,5 @@ export async function deliverySlideSource(
   }
   validate();
   admitted = true;
-  return { ...handle.startSlideSession(signal, snapshot.sourceHash, validate), snapshot };
+  return { ...handle.startSlideSession(signal, snapshot.sourceHash, validate, kind), snapshot };
 }

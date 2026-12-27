@@ -21,6 +21,8 @@ const activeMenus = new WeakMap<BaseWindow, Promise<void>>();
 
 // Only the host resolves icon identifiers. Never give Electron a renderer-supplied path.
 const sidebarIcons = {
+  archive: true,
+  unarchive: true,
   folder: true,
   edit: true,
   trash: true,

@@ -8,6 +8,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { NativeBridge, NativeDirectory } from './native-bridge';
 import { renderModelProviderIcon } from './native-provider-mark';
 import type { NativeScheduledRequest, NativeScheduledResult } from './scheduled-bridge';
+import { validWorktreeBranch } from './scheduled-task-types';
 
 const readCompletionLimit = 512;
 const runTime = () =>
@@ -226,6 +227,23 @@ export function useNativeScheduledTasks(options: {
       sequence.current++;
     };
   }, [active, identity, bridge, generation, storeId, scope, publish]);
+  const readBranches = useCallback(
+    async (workspaceId: string) => {
+      const result = await bridge.request({ method: 'scheduled.branch', generation, workspaceId });
+      if (
+        !result ||
+        !('kind' in result) ||
+        result.kind !== 'conversation.branch' ||
+        !('branches' in result) ||
+        result.workspaceId !== workspaceId ||
+        result.storeId !== storeId ||
+        current.current !== identity
+      )
+        throw Error('scheduled_tasks_scope_changed');
+      return { ...result, branches: result.branches.filter(validWorktreeBranch) };
+    },
+    [bridge, generation, storeId, identity],
+  );
   async function mutate(request: NativeScheduledRequest) {
     const original = identity;
     const sequenceId = ++sequence.current;
@@ -286,6 +304,11 @@ export function useNativeScheduledTasks(options: {
         name: draft.name,
         prompt: draft.prompt,
         workspaceId: draft.workspaceId,
+        ...(draft.environment === 'worktree' && { independentWorktree: true as const }),
+        ...(draft.environment === 'worktree' &&
+          draft.worktreeBranch && {
+            worktreeBranch: draft.worktreeBranch,
+          }),
         modelId: draft.modelId,
         ...(draft.reasoningEffort === undefined ? {} : { reasoningEffort: draft.reasoningEffort }),
         ...(draft.permissionMode === undefined ? {} : { permissionMode: draft.permissionMode }),
@@ -298,6 +321,7 @@ export function useNativeScheduledTasks(options: {
   }
   return {
     workspaces,
+    readBranches,
     canStartProjectless: options.canStartProjectless,
     models,
     renderProviderIcon: renderModelProviderIcon,
@@ -328,8 +352,9 @@ export function useNativeScheduledTasks(options: {
                 ),
               })) +
         ' ' +
-        task.schedule.time,
-      environment: 'local',
+        task.schedule.time +
+        (task.schedule.fixedTimeZone ? ' · ' + task.schedule.fixedTimeZone : ''),
+      environment: task.independentWorktree ? 'worktree' : 'local',
       hasUnreadCompletion: unreadCompletions.has(task.id),
       status: task.enabled && task.storeId === storeId ? 'active' : 'paused',
       nextRunAt:
@@ -350,9 +375,11 @@ export function useNativeScheduledTasks(options: {
         schedule: {
           frequency: task.schedule.frequency,
           time: task.schedule.time,
+          ...(task.schedule.fixedTimeZone && { fixedTimeZone: task.schedule.fixedTimeZone }),
           ...(task.schedule.weekday === undefined ? {} : { weekday: task.schedule.weekday }),
         },
-        environment: 'local',
+        environment: task.independentWorktree ? 'worktree' : 'local',
+        ...(task.worktreeBranch && { worktreeBranch: task.worktreeBranch }),
       },
       runs: (facts?.runs ?? [])
         .filter((run) => run.taskId === task.id)

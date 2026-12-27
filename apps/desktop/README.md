@@ -28,6 +28,7 @@
 - [会话、工具与消息渲染](docs/conversation.md)
 - [生成图片与原图预览](docs/conversation.md#生成图片)
 - [审批、输入区与会话目录](docs/session-controls.md)
+- [工作台、批量整理与本机归档](docs/session-controls.md#工作台与会话归档)
 - [定时任务、子会话与后台工作](docs/background.md)
 - [计划、草稿、模型与设置](docs/planning-and-settings.md)
 - [浏览器控制与验证边界](docs/browser.md)

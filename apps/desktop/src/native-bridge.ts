@@ -253,6 +253,8 @@ export type NativeCallerMetadata = Omit<NativeCallerIntent, 'request' | 'queuedR
   attachmentDraft?: { sessionId: string; workspaceId: string; revision: number; ids: string[] };
   request: Pick<NativeCallerCommandRequest, 'kind' | 'commandId' | 'expectedStoreId'> & {
     queuedInputCommandId?: string;
+    extensionId?: string;
+    actionId?: string;
   };
   phase: NativeCallerRecord['phase'];
   /** Set only after Main checks a rejected queue input's original public receipt. */
@@ -583,6 +585,12 @@ export function isPendingSessionMutation(phase: NativeSessionSubmission['phase']
   return phase === 'saved' || phase === 'submitting' || phase === 'unknown';
 }
 
+export type NativeRecoveryReports = {
+  kind: 'recovery.reports';
+  storeId: string;
+  sessionId: string;
+  reports: { commandId: string; definitionId: string; createdAt?: number }[];
+};
 export type NativeRecoveryFacts = {
   observationId: number;
   storeId: string;
@@ -1221,6 +1229,7 @@ export type NativeRequest =
       modelId: string;
     }
   | { method: 'settings.models.lookup'; generation: number; commandId: string }
+  | { method: 'recovery.reports'; generation: number; readId: string }
   | {
       method: 'recovery.prepare';
       generation: number;
@@ -1674,6 +1683,7 @@ export type NativeResult =
   | FileRecoveryIntent
   | FileRecoveryIntent[]
   | NativeRecoveryFacts
+  | NativeRecoveryReports
   | NativeRecoverySubmission
   | NativeModelSettingsFacts
   | { kind: 'settings.general.mcpTls'; storeId: string; enabled: boolean }

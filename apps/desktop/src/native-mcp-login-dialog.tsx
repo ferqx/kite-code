@@ -71,7 +71,7 @@ export function NativeMcpLoginDialog({
           <DialogDescription asChild>
             <div>
               <bdi className="block font-medium">{prompt.name}</bdi>
-              <div className="mt-1 h-[3lh] overflow-y-auto">
+              <div className="dialog-scroll mt-1 h-[3lh]">
                 {error ? (
                   <span role="alert" className="text-destructive">
                     {error}

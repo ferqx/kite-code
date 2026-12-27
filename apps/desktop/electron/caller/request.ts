@@ -386,8 +386,46 @@ export async function invoke(
       break;
     }
     case 'session.sidebar.change': {
-      const session = this.requireSidebarSession(request);
       if (!this.sessionSidebar) throw new ClientError('session_sidebar_unavailable');
+      if (request.change.kind === 'batch') {
+        const { change, expectedStoreId, sessionId } = request;
+        const ids = [sessionId, ...change.additionalIds];
+        this.requireSidebarDirectory(request);
+        const turns = new Map<string, string | undefined>();
+        const signal = AbortSignal.timeout(15_000);
+        // Workbench can select roots outside the visible sidebar pages. Check the
+        // exact targets against Service before publishing the single layout write.
+        for (let i = 0; i < ids.length; i += 50) {
+          const scope = ids.slice(i, i + 50);
+          const page = await this.client.listSessionDirectory(
+            { storeId: expectedStoreId, sessionIds: scope.join(','), limit: scope.length },
+            { signal },
+          );
+          const directory = this.requireSidebarDirectory(request);
+          if (
+            page.storeId !== expectedStoreId ||
+            page.nextAfterSeq ||
+            page.items.length !== scope.length
+          )
+            throw new ClientError('session_scope_unavailable');
+          for (const { session, activity } of page.items) {
+            if (
+              !scope.includes(session.id) ||
+              turns.has(session.id) ||
+              session.deletedAt !== null ||
+              session.parentSessionId !== null ||
+              !directory.workspaces.some(({ id }) => id === session.workspaceId)
+            )
+              throw new ClientError('session_scope_unavailable');
+            turns.set(session.id, sessionSidebarTerminalTurn(activity?.run));
+          }
+        }
+        signal.throwIfAborted();
+        this.sessionSidebar.change(expectedStoreId, sessionId, change, undefined, turns);
+        result = this.directoryState()!;
+        break;
+      }
+      const session = this.requireSidebarSession(request);
       this.sessionSidebar.change(
         request.expectedStoreId,
         session.id,
@@ -839,6 +877,11 @@ export async function invoke(
       this.imageReads.close(request.readId);
       result = null;
       break;
+    case 'scheduled.branch':
+      // Reading a schedule's project must not select it for the new conversation draft.
+      if (!this.scheduledTasks) throw new ClientError('scheduled_tasks_unavailable');
+      result = await this.conversation.branch(request.workspaceId, 'scheduled');
+      break;
     case 'scheduled.list':
     case 'scheduled.save':
     case 'scheduled.toggle':
@@ -850,6 +893,14 @@ export async function invoke(
         await this.serializeSettingsMutation(async () => {
           this.assertGeneration(generation);
           this.providers.assertSchedulingAllowed();
+          const { independentWorktree, workspaceId, worktreeBranch } = request.input;
+          if (independentWorktree && workspaceId) {
+            const branch = await this.conversation.branch(workspaceId, 'scheduled');
+            this.assertGeneration(generation);
+            if (!branch.worktreeAvailable) throw new ClientError('scheduled_worktree_unavailable');
+            if (worktreeBranch && !branch.branches.includes(worktreeBranch))
+              throw new ClientError('scheduled_worktree_branch_unavailable');
+          }
           return tasks.save(request.input, request.operation);
         });
       else if (request.method === 'scheduled.toggle')

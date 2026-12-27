@@ -306,6 +306,57 @@ test('hot permission is one attempt after durable submitting; pending and applie
   expect(noStatus.code!.phase).toBe('unknown');
 });
 
+test('a cancelled approval needs the exact undispatched terminal job before a missing journal can settle as failed', async () => {
+  const i = await plan('both');
+  const receipt = {
+    executionId: 'original-job',
+    preparingNextAttempt: false,
+    status: 'cancelled',
+    finalizationDigest: 'b'.repeat(64),
+  };
+  const job = {
+    id: receipt.executionId,
+    status: receipt.status,
+    originStoreId: i.storeId,
+    sessionId: i.sessionId,
+    runId: null,
+    rootWorkCommandId: i.code!.request.commandId,
+    parentExecutionId: null,
+    definitionId: 'builtin.files/files.checkpoint.restore',
+    definitionVersion: i.code!.request.definitionVersion,
+    kind: 'job',
+    authorization: { dispatched: false },
+    result: null,
+    resultRevision: '1',
+    cancelRequestedAt: null,
+  };
+  const lookup = (change: object) =>
+    lookupFileRecoveryLeg(i, 'code', identity, {
+      getCommand: async () => ({ ...command(i, 'code'), receipt }),
+      getRestoreStatus: async () => ({
+        storeId: i.storeId,
+        sessionId: i.sessionId,
+        workspaceId: i.workspaceId,
+        payload: { journal: null, execution: null },
+      }),
+      getExecution: async () => ({ ...job, ...change }),
+    });
+  const cancelled = await lookup({});
+  expect(cancelled.code!.phase).toBe('failed');
+  expect(cancelled.fork!.phase).toBe('not_started');
+  for (const change of [
+    { authorization: { dispatched: true } },
+    { authorization: undefined },
+    { originStoreId: 'other' },
+    { sessionId: 's2' },
+    { rootWorkCommandId: 'other' },
+    { definitionId: 'other' },
+    { id: 'other' },
+    { status: 'succeeded' },
+  ])
+    expect((await lookup(change)).code!.phase).toBe('unknown');
+});
+
 test('failed persistence or injected POST uncertainty never grants replay; cold prepared/submitting/unknown use only original GET', async () => {
   const i = await plan('code'),
     hot = prepareFileRecoveryLeg(i, 'code', identity, { explicitContinue: true });

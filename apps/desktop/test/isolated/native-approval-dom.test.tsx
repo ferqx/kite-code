@@ -77,6 +77,41 @@ const card: Interaction = {
 
 type ApprovalJson = NonNullable<Interaction['request']>;
 
+test('checkpoint approval identifies a verified restore without changing the offered decision', async () => {
+  const f = fixture();
+  const definitionId = 'builtin.files/files.checkpoint.restore';
+  const request = {
+    definitionId,
+    definitionVersion: '1',
+    options: [{ optionId: 'once', kind: 'once', presentation: { label: '仅此次', details: [] } }],
+    policy: {
+      reason: 'owner_execution_confirmation',
+      confirmation: { reason: 'explicit_file_restore' },
+    },
+  };
+  const render = async (definitionVersion: string) =>
+    act(async () =>
+      f.root.render(
+        <InteractionCard
+          compactApproval
+          interaction={{ ...card, definitionId, definitionVersion, request }}
+          onAnswer={() => {}}
+          renderApproval={(props) => <NativeApproval {...props} embedded />}
+        />,
+      ),
+    );
+  try {
+    await render('1');
+    expect(f.host.textContent).toContain('文件检查点恢复');
+    expect(f.host.textContent).toContain('按已确认的文件预览还原内容或移除新增文件');
+    expect(f.host.textContent).toContain('仅此次');
+    await render('2');
+    expect(f.host.textContent).not.toContain('文件检查点恢复');
+  } finally {
+    await f.close();
+  }
+});
+
 test('the external file read label follows the exact frozen parent and child approval policies', async () => {
   const f = fixture();
   const path = '/finance-archive/guangzhou/签字底稿.md';

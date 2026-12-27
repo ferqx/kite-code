@@ -389,8 +389,9 @@ test('scheduled page reads do not navigate; create retry reuses identity and res
       modelId: 'fixed',
       reasoningEffort: 'high',
       permissionMode: 'accept_edits',
-      environment: 'local',
-      schedule: { frequency: 'daily', time: '09:00' },
+      environment: 'worktree',
+      worktreeBranch: 'release/next',
+      schedule: { frequency: 'daily', time: '09:00', fixedTimeZone: 'UTC' },
     };
     await act(async () => {
       await expect(Promise.resolve(props!.onCreate!(draft))).rejects.toThrow('reply_lost');
@@ -405,6 +406,10 @@ test('scheduled page reads do not navigate; create retry reuses identity and res
     expect(saves[0]!.input.id).toBe(saves[1]!.input.id);
     expect(saves[1]!.input.reasoningEffort).toBe('high');
     expect(saves[1]!.input.permissionMode).toBe('accept_edits');
+    expect(saves[1]!.input.independentWorktree).toBe(true);
+    expect(saves[1]!.input.worktreeBranch).toBe('release/next');
+    expect(saves[1]!.input.schedule).toEqual(draft.schedule);
+    expect(props!.tasks[0]!.draft).toEqual(draft);
     expect(saves[1]!.input.schedule).not.toHaveProperty('timeZone');
     expect(props!.tasks[0]!.draft!.schedule).not.toHaveProperty('timeZone');
     expect(props!.tasks[0]!.draft!.reasoningEffort).toBe('high');

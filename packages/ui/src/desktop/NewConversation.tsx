@@ -182,86 +182,88 @@ export function ProjectSelector(props: {
   const matches = props.projects.filter((project) =>
     project.label.toLocaleLowerCase().includes(query),
   );
-  if (props.onAddProject)
-    return (
-      <div className="context-selector">
-        <Popover
-          modal
-          open={open}
-          onOpenChange={(next) => {
-            setOpen(next);
-            if (next) setSearch('');
-          }}
-        >
-          <PopoverTrigger asChild>
-            <PillSelectTrigger
-              className="context-trigger"
-              aria-label={copy('projects')}
-              title={label}
-              disabled={props.disabled}
-              leading={<HugeiconsIcon icon={icon} aria-hidden="true" />}
-            >
-              {label}
-            </PillSelectTrigger>
-          </PopoverTrigger>
-          <PopoverContent
-            variant="selection"
-            className="context-menu project-search-menu"
+  return (
+    <div className="context-selector">
+      <Popover
+        modal
+        open={open}
+        onOpenChange={(next) => {
+          setOpen(next);
+          if (next) setSearch('');
+        }}
+      >
+        <PopoverTrigger asChild>
+          <PillSelectTrigger
+            className="context-trigger"
             aria-label={copy('projects')}
-            align="start"
-            side="top"
-            sideOffset={6}
-            collisionPadding={16}
+            title={label}
+            disabled={props.disabled}
+            leading={<HugeiconsIcon icon={icon} aria-hidden="true" />}
           >
-            <div className="project-search-field">
-              <HugeiconsIcon icon={Search01Icon} aria-hidden="true" />
-              <Input
-                aria-label={copy('searchProject')}
-                placeholder={copy('searchProject')}
-                value={search}
-                onChange={(event) => setSearch(event.currentTarget.value)}
-                onKeyDown={(event) => {
-                  if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
-                  event.preventDefault();
-                  if (!query || matches.length !== 1 || props.disabled) return;
-                  setOpen(false);
-                  props.onChange(matches[0]!.id);
-                }}
-              />
-            </div>
-            <Separator className="selection-divider" />
-            {(matches.length > 0 || query) && (
-              <>
-                <div data-slot="selection-menu-viewport">
-                  {matches.map((project) => (
-                    <button
-                      key={project.id}
-                      type="button"
-                      className="selection-option context-menu-item project-search-option"
-                      title={project.label}
-                      aria-pressed={props.value === project.id}
-                      disabled={props.disabled}
-                      onClick={() => {
-                        setOpen(false);
-                        props.onChange(project.id);
-                      }}
-                    >
-                      <HugeiconsIcon icon={Folder01Icon} aria-hidden="true" />
-                      <span>{project.label}</span>
-                      {props.value === project.id && (
-                        <HugeiconsIcon icon={Tick02Icon} aria-hidden="true" />
-                      )}
-                    </button>
-                  ))}
-                  {query && !matches.length && (
-                    <p className="project-search-empty" role="status">
-                      {copy('noMatch')}
-                    </p>
-                  )}
-                </div>
+            {label}
+          </PillSelectTrigger>
+        </PopoverTrigger>
+        <PopoverContent
+          variant="selection"
+          className="context-menu project-search-menu"
+          aria-label={copy('projects')}
+          align="start"
+          side="top"
+          sideOffset={6}
+          collisionPadding={16}
+        >
+          <div className="project-search-field">
+            <HugeiconsIcon icon={Search01Icon} aria-hidden="true" />
+            <Input
+              aria-label={copy('searchProject')}
+              placeholder={copy('searchProject')}
+              value={search}
+              onChange={(event) => setSearch(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+                event.preventDefault();
+                if (!query || matches.length !== 1 || props.disabled) return;
+                setOpen(false);
+                props.onChange(matches[0]!.id);
+              }}
+            />
+          </div>
+          <Separator className="selection-divider" />
+          {(matches.length > 0 || query) && (
+            <>
+              <div data-slot="selection-menu-viewport">
+                {matches.map((project) => (
+                  <button
+                    key={project.id}
+                    type="button"
+                    className="selection-option context-menu-item project-search-option"
+                    title={project.label}
+                    aria-pressed={props.value === project.id}
+                    disabled={props.disabled}
+                    onClick={() => {
+                      setOpen(false);
+                      props.onChange(project.id);
+                    }}
+                  >
+                    <HugeiconsIcon icon={Folder01Icon} aria-hidden="true" />
+                    <span>{project.label}</span>
+                    {props.value === project.id && (
+                      <HugeiconsIcon icon={Tick02Icon} aria-hidden="true" />
+                    )}
+                  </button>
+                ))}
+                {query && !matches.length && (
+                  <p className="project-search-empty" role="status">
+                    {copy('noMatch')}
+                  </p>
+                )}
+              </div>
+              {(props.onAddProject || props.projectless) && (
                 <Separator className="selection-divider" />
-              </>
-            )}
+              )}
+            </>
+          )}
+          {props.onAddProject && (
             <button
               type="button"
               className="selection-option context-menu-item project-search-option"
@@ -274,45 +276,26 @@ export function ProjectSelector(props: {
               <HugeiconsIcon icon={Add01Icon} aria-hidden="true" />
               <span>{copy('addProjectMenu')}</span>
             </button>
-            {props.projectless && (
-              <button
-                type="button"
-                className="selection-option context-menu-item project-search-option"
-                aria-pressed={props.projectless.selected}
-                disabled={props.disabled}
-                onClick={() => {
-                  setOpen(false);
-                  props.projectless?.onSelect();
-                }}
-              >
-                <HugeiconsIcon icon={ComputerIcon} aria-hidden="true" />
-                <span>{copy('noProject')}</span>
-                {props.projectless.selected && (
-                  <HugeiconsIcon icon={Tick02Icon} aria-hidden="true" />
-                )}
-              </button>
-            )}
-          </PopoverContent>
-        </Popover>
-      </div>
-    );
-  return (
-    <ContextMenu
-      name={copy('projects')}
-      label={label}
-      icon={icon}
-      selected={props.projectless?.selected ? '' : props.value}
-      options={[
-        ...props.projects.map((project) => ({ value: project.id, label: project.label })),
-        ...(props.projectless ? [{ value: '', label: copy('noProject') }] : []),
-      ]}
-      singleLine
-      disabled={!!props.disabled}
-      onSelect={(id) => {
-        if (id === '') props.projectless?.onSelect();
-        else props.onChange(id);
-      }}
-    />
+          )}
+          {props.projectless && (
+            <button
+              type="button"
+              className="selection-option context-menu-item project-search-option"
+              aria-pressed={props.projectless.selected}
+              disabled={props.disabled}
+              onClick={() => {
+                setOpen(false);
+                props.projectless?.onSelect();
+              }}
+            >
+              <HugeiconsIcon icon={ComputerIcon} aria-hidden="true" />
+              <span>{copy('noProject')}</span>
+              {props.projectless.selected && <HugeiconsIcon icon={Tick02Icon} aria-hidden="true" />}
+            </button>
+          )}
+        </PopoverContent>
+      </Popover>
+    </div>
   );
 }
 
@@ -322,31 +305,37 @@ function BranchSelector({
   onBranch,
   onRefresh,
   worktree,
+  followLabel,
   inSettings = false,
-}: Pick<NewConversationProps, 'busy' | 'onBranch' | 'worktree'> & {
+}: Pick<NewConversationProps, 'busy' | 'worktree'> & {
   branch: NonNullable<NewConversationProps['branch']>;
+  onBranch?: NewConversationProps['onBranch'];
+  followLabel?: string;
   onRefresh?: () => void;
   inSettings?: boolean;
 }) {
   const copy = useTranslation('common');
 
   const currentBranch = worktree?.currentBranch;
-  const headLabel = currentBranch ?? copy('commit');
+  const headLabel = followLabel ?? currentBranch ?? copy('commit');
   const selected = worktree
-    ? worktree.branch === currentBranch
+    ? !followLabel && worktree.branch === currentBranch
       ? ''
       : (worktree.branch ?? '')
     : branch.current;
   const options: ContextMenuOption[] = branch.branches
     .filter((name) => name !== currentBranch)
     .map((name) => ({ value: name, label: name }));
+  // A recurring task may pin today's branch or follow the checkout on each run.
+  if (followLabel && currentBranch && branch.branches.includes(currentBranch))
+    options.unshift({ value: currentBranch, label: currentBranch, suffix: copy('currentBranch') });
   if (inSettings && selected && !branch.branches.includes(selected))
     options.unshift({ value: selected, label: selected, disabled: true });
   if (worktree)
     options.unshift({
       value: '',
       label: headLabel,
-      suffix: currentBranch ? copy('currentBranch') : undefined,
+      suffix: !followLabel && currentBranch ? copy('currentBranch') : undefined,
     });
   return (
     <ContextMenu
@@ -356,21 +345,25 @@ function BranchSelector({
       selected={selected}
       options={options}
       singleLine
-      disabled={busy || (inSettings && !branch.branches.length)}
-      onSelect={worktree ? (value) => worktree.onBranch(value || undefined) : onBranch}
+      disabled={busy || (inSettings && !branch.branches.length && !onRefresh)}
+      onSelect={(value) => (worktree ? worktree.onBranch(value || undefined) : onBranch?.(value))}
       action={onRefresh && { label: copy('refreshBranch'), run: onRefresh }}
     />
   );
 }
 
-function NewConversationSettings({
+export function ProjectSettings({
   branch,
   branchBusy,
   busy,
   onBranch,
   worktree,
   workspace,
-}: NewConversationProps) {
+  schedule,
+}: Pick<NewConversationProps, 'branch' | 'branchBusy' | 'busy' | 'worktree' | 'workspace'> & {
+  onBranch?: NewConversationProps['onBranch'];
+  schedule?: { followLabel: string; refresh: () => void };
+}) {
   const copy = useTranslation('common');
 
   const switchId = useId();
@@ -390,7 +383,7 @@ function NewConversationSettings({
         </Button>
       </PopoverTrigger>
       <PopoverContent
-        align="start"
+        align={schedule ? 'end' : 'start'}
         aria-label={copy('moreSettings')}
         className="new-conversation-settings-popover"
         collisionPadding={16}
@@ -411,7 +404,7 @@ function NewConversationSettings({
             onCheckedChange={worktree.onEnabledChange}
           />
         </label>
-        {branch?.repository && (
+        {branch?.repository && (worktree.enabled || !schedule) && (
           <div className="new-conversation-settings-row">
             <span className="new-conversation-settings-label">
               <HugeiconsIcon icon={GitBranchIcon} aria-hidden="true" />
@@ -423,12 +416,30 @@ function NewConversationSettings({
               inSettings
               onBranch={onBranch}
               worktree={worktree.enabled ? worktree : undefined}
+              followLabel={schedule?.followLabel}
+              onRefresh={schedule?.refresh}
             />
           </div>
         )}
-        {worktree.issue && <p className="new-conversation-settings-note">{worktree.issue}</p>}
+        {worktree.issue && (!schedule || !worktree.enabled) && (
+          <p className="new-conversation-settings-note">{worktree.issue}</p>
+        )}
+        {schedule && worktree.issue && (!branch?.repository || !worktree.enabled) && (
+          <Button variant="ghost" size="sm" disabled={branchBusy} onClick={schedule.refresh}>
+            {copy('refreshBranch')}
+          </Button>
+        )}
       </PopoverContent>
     </>
+  );
+}
+
+export function WorktreeSummary({ label }: { label: string }) {
+  return (
+    <span className="new-conversation-worktree-summary" title={label}>
+      <HugeiconsIcon icon={GitForkIcon} aria-hidden="true" />
+      <span>{label}</span>
+    </span>
   );
 }
 
@@ -459,10 +470,7 @@ export function NewConversationContext(props: NewConversationProps) {
               projectless={props.projectless}
             />
             {worktreeLabel ? (
-              <span className="new-conversation-worktree-summary" title={worktreeLabel}>
-                <HugeiconsIcon icon={GitForkIcon} aria-hidden="true" />
-                <span>{worktreeLabel}</span>
-              </span>
+              <WorktreeSummary label={worktreeLabel} />
             ) : props.workspace && props.branch?.repository === true ? (
               <BranchSelector
                 branch={props.branch}
@@ -471,7 +479,7 @@ export function NewConversationContext(props: NewConversationProps) {
                 onRefresh={props.onRefreshBranch}
               />
             ) : null}
-            <NewConversationSettings {...props} />
+            <ProjectSettings {...props} />
           </div>
           {notice && (
             <div className="new-conversation-sandbox">

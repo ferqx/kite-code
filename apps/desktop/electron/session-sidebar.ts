@@ -7,6 +7,7 @@ import {
   type NativeSessionSectionChange,
   type NativeSessionSidebarChange,
   type NativeSessionSidebarLayout,
+  type NativeSessionSidebarOperation,
 } from '../src/native-session-sidebar-bridge';
 import { nativeDisplayPreferences } from './model-preference';
 
@@ -36,6 +37,7 @@ function isLayout(value: unknown): value is NativeSessionSidebarLayout {
         !isNativeSessionSidebarId(entry.sessionId) ||
         sessions.has(entry.sessionId) ||
         (entry.pinned !== undefined && entry.pinned !== true) ||
+        (entry.archived !== undefined && entry.archived !== true) ||
         (entry.sectionId !== undefined && !sections.has(entry.sectionId)) ||
         (entry.unread !== undefined && entry.unread !== true) ||
         (entry.readTurn !== undefined &&
@@ -49,6 +51,30 @@ function isLayout(value: unknown): value is NativeSessionSidebarLayout {
       return true;
     })
   );
+}
+
+type Entry = NativeSessionSidebarLayout['entries'][number];
+
+function hasPreference(entry: Entry) {
+  return entry.pinned || entry.sectionId || entry.unread || entry.readTurn || entry.archived;
+}
+
+function updateEntry(entry: Entry, operation: NativeSessionSidebarOperation, turn?: string) {
+  switch (operation.kind) {
+    case 'pin':
+      entry.pinned = operation.pinned ? true : undefined;
+      break;
+    case 'archive':
+      entry.archived = operation.archived ? true : undefined;
+      break;
+    case 'move':
+      entry.sectionId = operation.sectionId ?? undefined;
+      break;
+    case 'unread':
+      entry.unread = operation.unread ? true : undefined;
+      if (!operation.unread && turn) entry.readTurn = turn;
+      break;
+  }
 }
 
 /** All roots in Main apply narrow updates to the latest confirmed Store-scoped layout. */
@@ -80,41 +106,45 @@ export function createNativeSessionSidebar(directory: string, updated: (storeId:
     sessionId: string,
     operation: NativeSessionSidebarChange,
     currentTurn?: string,
+    batchTurns?: ReadonlyMap<string, string | undefined>,
   ) => {
     if (!isNativeSessionSidebarId(sessionId) || !isNativeSessionSidebarChange(operation))
       throw Error('session_sidebar_invalid');
     const previous = read(storeId);
-    const entries = previous.entries.filter((entry) => entry.sessionId !== sessionId);
-    const entry = {
-      ...(previous.entries.find((entry) => entry.sessionId === sessionId) ?? { sessionId }),
-    };
-    let sections = previous.sections;
-    switch (operation.kind) {
-      case 'pin':
-        entry.pinned = operation.pinned ? true : undefined;
-        break;
-      case 'unread':
-        entry.unread = operation.unread ? true : undefined;
-        if (!operation.unread && currentTurn) entry.readTurn = currentTurn;
-        break;
-      case 'move':
-        if (
-          operation.sectionId !== null &&
-          !sections.some((section) => section.id === operation.sectionId)
-        )
-          throw Error('session_section_unavailable');
-        entry.sectionId = operation.sectionId ?? undefined;
-        break;
-      case 'create': {
-        if (sections.some((section) => section.name === operation.name))
-          throw Error('session_section_name_exists');
-        const section = { id: randomUUID(), name: operation.name };
-        sections = [...sections, section];
-        entry.sectionId = section.id;
-        break;
-      }
+    const ids = operation.kind === 'batch' ? [sessionId, ...operation.additionalIds] : [sessionId];
+    if (operation.kind === 'batch') {
+      if (
+        operation.revision !== previous.revision ||
+        operation.additionalIds.includes(sessionId) ||
+        !batchTurns ||
+        batchTurns.size !== ids.length ||
+        !ids.every((id) => batchTurns.has(id))
+      )
+        throw Error('session_sidebar_changed');
     }
-    if (entry.pinned || entry.sectionId || entry.unread || entry.readTurn) entries.push(entry);
+    const selected = new Set(ids);
+    const entries = previous.entries.filter((entry) => !selected.has(entry.sessionId));
+    const original = new Map(previous.entries.map((entry) => [entry.sessionId, entry]));
+    let sections = previous.sections;
+    let action = operation.kind === 'batch' ? operation.operation : operation;
+    if (action.kind === 'create') {
+      const name = action.name;
+      if (sections.some((section) => section.name === name))
+        throw Error('session_section_name_exists');
+      const section = { id: randomUUID(), name };
+      sections = [...sections, section];
+      action = { kind: 'move', sectionId: section.id };
+    }
+    if (action.kind === 'move' && action.sectionId !== null) {
+      const sectionId = action.sectionId;
+      if (!sections.some((section) => section.id === sectionId))
+        throw Error('session_section_unavailable');
+    }
+    for (const id of ids) {
+      const entry = { ...(original.get(id) ?? { sessionId: id }) };
+      updateEntry(entry, action, operation.kind === 'batch' ? batchTurns?.get(id) : currentTurn);
+      if (hasPreference(entry)) entries.push(entry);
+    }
     return save(storeId, previous, sections, entries);
   };
   const changeSection = (
@@ -158,7 +188,7 @@ export function createNativeSessionSidebar(directory: string, updated: (storeId:
         entries.flatMap((entry) => {
           if (entry.sectionId !== target.id) return [entry];
           const { sectionId: _sectionId, ...remaining } = entry;
-          return remaining.pinned || remaining.unread || remaining.readTurn ? [remaining] : [];
+          return hasPreference(remaining) ? [remaining] : [];
         }),
       );
     }

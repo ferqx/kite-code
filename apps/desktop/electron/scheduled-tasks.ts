@@ -1,14 +1,15 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { sharedProjectlessWorkspaceId } from '../src/native-projectless';
-import type {
-  ScheduledTask,
-  ScheduledTaskInput,
-  ScheduledTaskRun,
-  ScheduledTaskRunStatus,
-  ScheduledTaskRunUpdate,
-  ScheduledTaskSaveInput,
-  ScheduledTaskSchedule,
+import {
+  type ScheduledTask,
+  type ScheduledTaskInput,
+  type ScheduledTaskRun,
+  type ScheduledTaskRunStatus,
+  type ScheduledTaskRunUpdate,
+  type ScheduledTaskSaveInput,
+  type ScheduledTaskSchedule,
+  validWorktreeBranch,
 } from '../src/scheduled-task-types';
 
 export type NativeScheduledTaskData = {
@@ -72,12 +73,13 @@ export function parseScheduledTaskSaveInput(value: unknown): ScheduledTaskSaveIn
     !schedule ||
     typeof schedule !== 'object' ||
     Array.isArray(schedule) ||
-    'timeZone' in schedule
+    'timeZone' in schedule ||
+    'missed' in schedule
   )
     fail();
   const clean = parseScheduledTaskInput({
     ...(value as ScheduledTaskSaveInput),
-    schedule: { ...schedule, timeZone: 'UTC' },
+    schedule: { ...schedule, timeZone: schedule.fixedTimeZone ?? 'UTC' },
   });
   const { timeZone: _zone, ...wallClock } = clean.schedule;
   return { ...clean, schedule: wallClock };
@@ -97,6 +99,8 @@ function parseTaskFields(value: unknown, allowUnbound: boolean): ScheduledTaskIn
           'name',
           'prompt',
           'workspaceId',
+          'independentWorktree',
+          'worktreeBranch',
           'modelId',
           'reasoningEffort',
           'permissionMode',
@@ -112,7 +116,9 @@ function parseTaskFields(value: unknown, allowUnbound: boolean): ScheduledTaskIn
     !schedule ||
     typeof schedule !== 'object' ||
     Array.isArray(schedule) ||
-    Object.keys(schedule).some((k) => !['frequency', 'time', 'weekday', 'timeZone'].includes(k))
+    Object.keys(schedule).some(
+      (k) => !['frequency', 'time', 'weekday', 'timeZone', 'fixedTimeZone', 'missed'].includes(k),
+    )
   )
     fail();
   return validateTask(value as ScheduledTaskInput, allowUnbound);
@@ -127,6 +133,10 @@ function validateTask(input: ScheduledTaskInput, allowUnbound: boolean): Schedul
     typeof input !== 'object' ||
     (input.id !== undefined && !idValid(input.id)) ||
     (input.workspaceId !== null && !idValid(input.workspaceId)) ||
+    (input.independentWorktree !== undefined &&
+      (input.independentWorktree !== true || input.workspaceId === null)) ||
+    (input.worktreeBranch !== undefined &&
+      (input.independentWorktree !== true || !validWorktreeBranch(input.worktreeBranch))) ||
     !idValid(input.storeId) ||
     typeof input.modelId !== 'string' ||
     (!(
@@ -157,6 +167,8 @@ function validateTask(input: ScheduledTaskInput, allowUnbound: boolean): Schedul
   const s = input.schedule;
   if (
     !s ||
+    (s.fixedTimeZone !== undefined && s.fixedTimeZone !== s.timeZone) ||
+    (s.missed !== undefined && s.missed !== 'skip') ||
     !['daily', 'weekdays', 'weekly'].includes(s.frequency) ||
     typeof s.time !== 'string' ||
     !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(s.time) ||
@@ -177,6 +189,8 @@ function validateTask(input: ScheduledTaskInput, allowUnbound: boolean): Schedul
     name: input.name,
     prompt: input.prompt,
     workspaceId: input.workspaceId,
+    ...(input.independentWorktree && { independentWorktree: true as const }),
+    ...(input.worktreeBranch !== undefined && { worktreeBranch: input.worktreeBranch }),
     modelId: input.modelId,
     ...(input.reasoningEffort === undefined ? {} : { reasoningEffort: input.reasoningEffort }),
     ...(input.permissionMode === undefined ? {} : { permissionMode: input.permissionMode }),
@@ -186,6 +200,8 @@ function validateTask(input: ScheduledTaskInput, allowUnbound: boolean): Schedul
       frequency: s.frequency,
       time: s.time,
       timeZone: s.timeZone,
+      ...(s.fixedTimeZone && { fixedTimeZone: s.fixedTimeZone }),
+      ...(s.missed && { missed: s.missed }),
       ...(s.weekday !== undefined ? { weekday: s.weekday } : {}),
     },
   };
@@ -291,6 +307,8 @@ export function createScheduledTaskData(database: () => DatabaseSync): NativeSch
             'name',
             'prompt',
             'workspaceId',
+            'independentWorktree',
+            'worktreeBranch',
             'modelId',
             'reasoningEffort',
             'permissionMode',
@@ -452,7 +470,12 @@ export function createScheduledTaskData(database: () => DatabaseSync): NativeSch
       }
       transaction(() => {
         for (const task of tasks()) {
-          if (task.storeId !== storeId || task.schedule.timeZone === timeZone) continue;
+          if (
+            task.storeId !== storeId ||
+            task.schedule.fixedTimeZone ||
+            task.schedule.timeZone === timeZone
+          )
+            continue;
           const schedule = { ...task.schedule, timeZone };
           // A changed clock binding starts at the next local occurrence, never a retroactive run.
           // Original run snapshots and restored Store bindings remain untouched.
@@ -555,7 +578,9 @@ export function createScheduledTaskData(database: () => DatabaseSync): NativeSch
             nextRunAt: nextScheduledOccurrence(task.schedule, now),
             updatedAt: now,
           });
+        // Wall-clock schedules are minute-granular. A normal poll within the minute is on time.
         if (
+          (!options.manual && task.schedule.missed === 'skip' && now - occurrenceAt >= 60_000) ||
           history.some(
             (r) => r.taskId === id && r.task.storeId === task.storeId && !terminal(r.status),
           )

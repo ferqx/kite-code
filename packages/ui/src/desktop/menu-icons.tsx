@@ -1,5 +1,7 @@
 import {
   Add01Icon,
+  Archive01Icon,
+  ArchiveRestoreIcon,
   Cancel01Icon,
   ClipboardPasteIcon,
   Copy01Icon,
@@ -20,6 +22,8 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import { BackspaceIcon, PushPinSimpleIcon } from '@phosphor-icons/react';
 
 export const sidebarMenuIcons = {
+  archive: Archive01Icon,
+  unarchive: ArchiveRestoreIcon,
   folder: Folder01Icon,
   edit: PencilEdit02Icon,
   trash: Delete02Icon,

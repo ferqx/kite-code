@@ -684,6 +684,7 @@ export async function lookupFileRecoveryLeg(
   port: {
     getCommand: (commandId: string) => Promise<unknown>;
     getRestoreStatus: (sessionId: string, pointId: string, restoreId: string) => Promise<unknown>;
+    getExecution?: (executionId: string) => Promise<unknown>;
   },
 ): Promise<FileRecoveryIntent> {
   if (!validatedIntents.has(intent) || !isFileRecoveryIdentity(intent, actual) || !intent[leg])
@@ -701,6 +702,46 @@ export async function lookupFileRecoveryLeg(
         intent.checkpoint.id,
         (intent.code!.request.input as { restoreId: string }).restoreId,
       );
+    // An approval can be denied or cancelled before the file adapter creates
+    // a journal. Absence of that journal alone never proves non-dispatch.
+    const receipt = c.receipt;
+    if (
+      port.getExecution &&
+      c.status === 'applied' &&
+      receipt &&
+      typeof receipt === 'object' &&
+      !Array.isArray(receipt) &&
+      (receipt.status === 'cancelled' || receipt.status === 'failed') &&
+      receipt.preparingNextAttempt === false &&
+      typeof receipt.finalizationDigest === 'string' &&
+      /^[a-f0-9]{64}$/.test(receipt.finalizationDigest) &&
+      typeof receipt.executionId === 'string'
+    ) {
+      const status = decodeResponse('FileRestoreStatus', restoreStatus);
+      if (
+        status.storeId === intent.storeId &&
+        status.sessionId === intent.sessionId &&
+        status.workspaceId === intent.workspaceId &&
+        status.payload.journal === null &&
+        status.payload.execution === null
+      ) {
+        const job = decodeResponse('Execution', await port.getExecution(receipt.executionId));
+        if (
+          job.id === receipt.executionId &&
+          job.status === receipt.status &&
+          job.originStoreId === intent.storeId &&
+          job.sessionId === intent.sessionId &&
+          job.rootWorkCommandId === c.id &&
+          job.runId === null &&
+          job.parentExecutionId === null &&
+          job.kind === 'job' &&
+          job.definitionId === 'builtin.files/files.checkpoint.restore' &&
+          job.definitionVersion === intent.code!.request.definitionVersion &&
+          job.authorization?.dispatched === false
+        )
+          return phase(intent, leg, 'failed');
+      }
+    }
     return observeFileRecoveryLeg(intent, leg, actual, { command: c, restoreStatus });
   } catch {
     return phase(intent, leg, 'unknown');

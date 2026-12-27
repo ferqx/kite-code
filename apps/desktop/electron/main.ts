@@ -691,6 +691,7 @@ async function openCaller(): Promise<NativeCaller> {
       selection: callerSelectionHint,
     });
     scheduledTasks = new ScheduledTaskRunner(paired.client, privateData, {
+      worktree: paired.startupWorktree,
       projectlessRoot: join(app.getPath('userData'), 'projectless'),
     });
     caller.setScheduledTasks(scheduledTasks);

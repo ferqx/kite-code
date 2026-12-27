@@ -252,6 +252,9 @@ export function callerMetadata(row: NativeCallerRecord): NativeCallerMetadata {
       kind: request.kind,
       commandId: request.commandId,
       expectedStoreId: request.expectedStoreId,
+      ...(request.kind === 'extension.invoke'
+        ? { extensionId: request.extensionId, actionId: request.actionId }
+        : {}),
       ...(request.kind === 'input.steer' && request.queuedInputCommandId
         ? { queuedInputCommandId: request.queuedInputCommandId }
         : {}),

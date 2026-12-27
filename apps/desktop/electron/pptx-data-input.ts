@@ -1,5 +1,5 @@
 import { actionControl, control, element, zh } from './pptx-controls';
-import { type DataBlock, type DataKind, validData } from './pptx-data';
+import { type DataBlock, type DataKind, sameTableDimensions, validData } from './pptx-data';
 
 const names = {
   bar: ['条形图', 'Bar'],
@@ -75,10 +75,21 @@ export function dataInput(
   };
   submit.onclick = (e) => {
     if (!e.isTrusted) return;
-    const lines = field.value.replace(/\r/g, '').replace(/\n+$/, '').split('\n');
+    const content = field.value.replace(/\r/g, '');
+    const lines = (source?.externalTable ? content : content.replace(/\n+$/, '')).split('\n');
     const rows = lines.map((line) =>
-      line.includes('\t') ? line.split('\t') : line.split(/[,，]/).map((cell) => cell.trim()),
+      line.includes('\t') || source?.externalTable
+        ? line.split('\t')
+        : line.split(/[,，]/).map((cell) => cell.trim()),
     );
+    if (source?.externalTable && !sameTableDimensions(source, { kind, rows })) {
+      field.setAttribute('aria-invalid', 'true');
+      field.focus({ preventScroll: true });
+      problem.textContent = cn
+        ? '请保留原表格的行列数。'
+        : 'Keep the original number of rows and columns.';
+      return;
+    }
     if (!validData({ kind, rows })) {
       field.setAttribute('aria-invalid', 'true');
       field.focus({ preventScroll: true });
@@ -93,7 +104,7 @@ export function dataInput(
       return;
     }
     dialog.close();
-    apply({ kind, rows, options: source?.options });
+    apply({ ...source, kind, rows, options: source?.options });
   };
   dialog.onclose = () => dialog.remove();
   dialog.showModal();

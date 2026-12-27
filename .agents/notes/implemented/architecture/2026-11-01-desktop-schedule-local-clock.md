@@ -14,6 +14,8 @@ renderer 保存频率、时分与可选星期，不提交时区；封闭 IPC 拒
 
 此决定补充并限定[原本地调度决定](2026-10-15-desktop-local-scheduled-tasks.md)的时钟和补跑适用范围。原普通会话执行、权限、稳定身份、冷恢复零重放、Store隔离和容量边界继续适用。当前产品与实现分别归[Desktop手册](../../../../docs/handbook/clients/desktop/README.md)和[Native owner](../../../../apps/desktop/docs/background.md#native-定时任务)。
 
+自 2026-12-27 起，上述统一宿主时钟与补跑规则作为默认值保留。固定时区、兼容旧任务的跳过策略及每次独立检出的取舍见[桌面任务运行选项](2026-12-27-desktop-schedule-run-options.md)。主进程继续控制有效时间绑定，旧运行快照与原 Store 约束保持。
+
 ## Alternatives considered
 
 - 只隐藏 UI 时区：旧任务仍沿原绑定执行，不能满足统一宿主时间的要求，未采用。

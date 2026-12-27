@@ -512,6 +512,11 @@ export function NativeApproval({
       ? input.command
       : undefined;
   const tool = `${interaction.definitionId}@${interaction.definitionVersion}`;
+  const restore =
+    exact &&
+    tool === 'builtin.files/files.checkpoint.restore@1' &&
+    policy?.reason === 'owner_execution_confirmation' &&
+    object(policy.confirmation)?.reason === 'explicit_file_restore';
   const fileEdit =
     exact &&
     typeof input?.path === 'string' &&
@@ -681,13 +686,14 @@ export function NativeApproval({
             String(object(item)?.contractId),
           ),
         )));
-  const target =
-    webTarget ??
-    (typeof input?.path === 'string'
-      ? input.path
-      : typeof policy?.reason === 'string'
-        ? policy.reason
-        : undefined);
+  const target = restore
+    ? displayText('recovery', 'restoreApproval')
+    : (webTarget ??
+      (typeof input?.path === 'string'
+        ? input.path
+        : typeof policy?.reason === 'string'
+          ? policy.reason
+          : undefined));
   const summary =
     imagePrompt ??
     (search
@@ -781,7 +787,7 @@ export function NativeApproval({
         }
         command={application ? undefined : command}
         summary={batch ? undefined : summary}
-        toolLabel={toolLabel}
+        toolLabel={restore ? displayText('content', 'restoreFileCheckpoint') : toolLabel}
         editRows={batch}
         tooltipText={batch || application ? undefined : tooltipText}
         attachment={attachment}

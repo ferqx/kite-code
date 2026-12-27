@@ -18,6 +18,7 @@ import { readPreviewApplicationIcons } from '../electron/preview-application-ico
 import { NativeUploadedFilePreview } from '../electron/uploaded-file-preview';
 import { parseNativePreviewLayout } from '../src/native-preview-layout-bridge';
 import type { NativeOutputRequest } from '../src/output-files-bridge';
+import { editOfficeDocuments } from './office-document-edit.fixture';
 import { verifyOfficePreviewTheme } from './office-preview-theme.fixture';
 
 const root = resolve(process.argv[2]!);
@@ -317,6 +318,12 @@ void app
         });
       await window.loadFile(join(root, 'host.html'));
       window.setContentSize(1100, 780);
+      if (process.argv.includes('--edit-documents')) {
+        await editOfficeDocuments(root, window, preview, checks, captures);
+        previewWasVisible = window.isVisible();
+        passed = true;
+        return;
+      }
       const doc = () =>
         primary.webContents.mainFrame.frames.find((frame) =>
           frame.url.startsWith('kite-office-preview:'),

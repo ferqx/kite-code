@@ -289,9 +289,7 @@ export function ScheduledTasks(props: ScheduledTasksProps & { backLinkHost?: HTM
               >
                 <DialogHeader>
                   <DialogTitle>
-                    <span className="scheduled-dialog-icon" aria-hidden="true">
-                      <HugeiconsIcon icon={AiSchedulingIcon} />
-                    </span>
+                    <HugeiconsIcon icon={AiSchedulingIcon} aria-hidden="true" />
                     {editor.task ? localize('editScheduledTask') : localize('newScheduledTask')}
                   </DialogTitle>
                 </DialogHeader>

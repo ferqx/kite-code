@@ -68,6 +68,7 @@ import type { useConversationSummary } from './use-conversation-summary';
 import type { useDesktopNavigation } from './use-desktop-navigation';
 import type { useDesktopState } from './use-desktop-state';
 import type { useDesktopWorkspace } from './use-desktop-workspace';
+import { useNativeWorkbench } from './use-native-workbench';
 import type { useSessionSelection } from './use-session-selection';
 
 // Keep the memoized lookup outside the full transcript closure. Otherwise
@@ -1911,6 +1912,12 @@ export function useTranscript(
         ]
       : projects;
   }, [rawSidebarWorkspaces, noProjectLabel, directory?.paging]);
+  const workbench = useNativeWorkbench(
+    desktopState,
+    sidebarWorkspaces,
+    navigationActions.changeWorkbenchSessions,
+    () => report(readDirectory),
+  );
   const firstHeaderTitle =
     firstTitleScope && (firstVisible || firstSidebarSelection === firstTitleScope.sessionId)
       ? (sidebarWorkspaces
@@ -1946,6 +1953,7 @@ export function useTranscript(
       ? scheduledDetail.taskId
       : undefined;
   return {
+    workbench,
     scheduledTaskProps,
     scheduledDetailId,
     messagesById,

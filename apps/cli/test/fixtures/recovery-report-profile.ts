@@ -224,6 +224,7 @@ await runServiceProcess({configure(startup){
       title: 'Original report',
     });
     await client.startRun('s', {
+      modelId: routeId('local', 'parent'),
       kind: 'run.start',
       expectedStoreId: storeId,
       commandId: 'work',

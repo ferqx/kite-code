@@ -1,5 +1,5 @@
 import { dialogLanguage } from '@kite-ai/i18n/locale';
-import { type ReactNode, useId, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { DialogFooter } from './components/ui/dialog';
 import {
   DropdownMenu,
@@ -10,6 +10,7 @@ import {
 } from './components/ui/dropdown-menu';
 import { Input } from './components/ui/input';
 import { PillSelectTrigger } from './components/ui/pill-select-trigger';
+import { Popover } from './components/ui/popover';
 import { ButtonSpinner } from './components/ui/spinner';
 import { TimePicker } from './components/ui/time-picker';
 import { displayText, useLanguage, useTranslation } from './i18n';
@@ -18,9 +19,10 @@ import {
   type ModelEffortSelectorProps,
   resolveThinkingEffort,
 } from './ModelEffortSelector';
-import { ProjectSelector } from './NewConversation';
+import { ProjectSelector, ProjectSettings, WorktreeSummary } from './NewConversation';
 import { PermissionSelector } from './PermissionSelector';
 import {
+  type ScheduledProjectBranches,
   type ScheduledTaskDraft,
   type ScheduledTaskReasoningEffort,
   type ScheduledTaskSummary,
@@ -29,6 +31,105 @@ import {
   validScheduledTaskDraft,
 } from './scheduled-task-types';
 import { Button, Textarea } from './ui';
+
+function useScheduledBranches(
+  workspaceId: string | null,
+  read: ScheduledTasksProps['readBranches'],
+) {
+  const [revision, setRevision] = useState(0);
+  const [snapshot, setSnapshot] = useState<{
+    workspaceId: string;
+    read: typeof read;
+    revision: number;
+    branch?: ScheduledProjectBranches;
+  }>();
+  useEffect(() => {
+    setSnapshot((current) =>
+      current?.workspaceId === workspaceId && current.read === read ? current : undefined,
+    );
+    if (!workspaceId || !read) return;
+    let active = true;
+    const publish = (branch?: ScheduledProjectBranches) => {
+      if (active) setSnapshot({ workspaceId, read, revision, branch });
+    };
+    void read(workspaceId).then(publish, () => publish());
+    return () => {
+      active = false;
+    };
+  }, [workspaceId, read, revision]);
+  const current =
+    snapshot?.workspaceId === workspaceId && snapshot.read === read ? snapshot : undefined;
+  return {
+    branch: current?.branch,
+    pending: !!workspaceId && !!read && current?.revision !== revision,
+    failed: !!current && !current.branch,
+    refresh: () => setRevision((value) => value + 1),
+  };
+}
+
+function worktreeIssue(branches: ReturnType<typeof useScheduledBranches>, selected?: string) {
+  if (branches.failed) return displayText('content', 'scheduleBranchesUnavailable');
+  const { branch } = branches;
+  if (!branch)
+    return branches.pending ? undefined : displayText('content', 'scheduleWorktreeUnavailable');
+  if (!branch.worktreeAvailable) {
+    return branch.hasHead
+      ? displayText('activity', 'cannotCreateAWorktreeInThisProject')
+      : displayText('activity', 'thisProjectHasNoCommitToCreate');
+  }
+  if (selected && !branch.branches.includes(selected)) {
+    return displayText('activity', 'baseBranchUnavailableSelectAnother');
+  }
+  return undefined;
+}
+
+function ScheduleZone({
+  value,
+  onChange,
+  disabled,
+}: {
+  value: string;
+  onChange: (zone: string) => void;
+  disabled: boolean;
+}) {
+  const t = useTranslation('content');
+  const [zones] = useState(() =>
+    Array.from(
+      new Set([
+        'UTC',
+        Intl.DateTimeFormat().resolvedOptions().timeZone,
+        ...(value ? [value] : []),
+        ...Intl.supportedValuesOf('timeZone'),
+      ]),
+    ),
+  );
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <PillSelectTrigger
+          aria-label={t('scheduleZone')}
+          title={value || undefined}
+          disabled={disabled}
+          className="scheduled-choice"
+        >
+          {value || t('systemZone')}
+        </PillSelectTrigger>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" collisionPadding={16}>
+        <DropdownMenuRadioGroup value={value} onValueChange={onChange}>
+          <DropdownMenuRadioItem value="" indicatorPosition="end">
+            {t('systemZone')}
+          </DropdownMenuRadioItem>
+          {zones.map((zone) => (
+            <DropdownMenuRadioItem key={zone} value={zone} indicatorPosition="end">
+              {zone}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
 
 function EditorSection({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -57,6 +158,7 @@ export function ScheduledTaskEditor({
   onSavingChange?: (saving: boolean) => void;
 }) {
   const localize = useTranslation('content');
+  const common = useTranslation('common');
 
   const weekdays = [
     displayText('content', 'sun'),
@@ -85,7 +187,9 @@ export function ScheduledTaskEditor({
   const [workspaceId, setWorkspaceId] = useState<ScheduledTaskDraft['workspaceId']>(
     initial
       ? initial.workspaceId
-      : (props.workspaces[0]?.id ?? (props.canStartProjectless ? null : '')),
+      : props.canStartProjectless
+        ? null
+        : (props.workspaces[0]?.id ?? ''),
   );
   const validWorkspace =
     workspaceId === null
@@ -109,10 +213,30 @@ export function ScheduledTaskEditor({
     initial?.schedule.frequency ?? 'weekdays',
   );
   const [time, setTime] = useState(initial?.schedule.time ?? '09:00');
+  const [zone, setZone] = useState(initial?.schedule.fixedTimeZone ?? '');
+  const [error, setError] = useState<string>();
+  const [worktree, setWorktree] = useState<{ branch?: string } | undefined>(
+    initial?.environment === 'worktree' ? { branch: initial.worktreeBranch } : undefined,
+  );
+  const chooseProject = (next: string | null) => {
+    if (next === workspaceId) return;
+    setWorkspaceId(next);
+    setWorktree(undefined);
+    setError(undefined);
+  };
+  const branches = useScheduledBranches(validWorkspace ? workspaceId : null, props.readBranches);
+  const { branch } = branches;
+  const showSettings =
+    validWorkspace &&
+    (!!worktree ||
+      branches.failed ||
+      (branch?.repository && (branch.hasHead || branch.branches.length > 0)));
+  const followLabel =
+    branch?.hasHead && !branch.current ? common('commit') : localize('followCurrentBranch');
+  const issue = worktreeIssue(branches, worktree?.branch);
   const [weekday, setWeekday] = useState(initial?.schedule.weekday ?? 1);
   const [pending, setPending] = useState(false),
     pendingRef = useRef(false);
-  const [error, setError] = useState<string>();
   const modelSelection: ModelEffortSelectorProps = {
     model: selectedModel,
     models: props.models ?? [],
@@ -137,13 +261,16 @@ export function ScheduledTaskEditor({
     schedule: {
       frequency,
       time,
+      ...(zone && { fixedTimeZone: zone }),
       ...(frequency === 'weekly' ? { weekday } : {}),
     },
-    environment: 'local',
+    environment: worktree ? 'worktree' : 'local',
+    ...(worktree?.branch && { worktreeBranch: worktree.branch }),
   };
   const valid =
     validScheduledTaskDraft(draft) &&
     validWorkspace &&
+    (!worktree || (!branches.pending && !!branch?.worktreeAvailable && !issue)) &&
     !!selectedModel &&
     (effort === undefined ||
       selectedModel.reasoningEffortChoices === undefined ||
@@ -194,6 +321,7 @@ export function ScheduledTaskEditor({
               value={name}
               disabled={pending}
               onChange={(event) => setName(event.target.value)}
+              placeholder={localize('enterTaskName')}
               required
             />
           </div>
@@ -246,6 +374,7 @@ export function ScheduledTaskEditor({
               disabled={pending}
               form={formId}
             />
+            <ScheduleZone value={zone} disabled={pending} onChange={setZone} />
             {frequency === 'weekly' && (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
@@ -282,30 +411,65 @@ export function ScheduledTaskEditor({
               disabled={pending || (!props.workspaces.length && !props.canStartProjectless)}
               projectless={
                 props.canStartProjectless
-                  ? { selected: workspaceId === null, onSelect: () => setWorkspaceId(null) }
+                  ? {
+                      selected: workspaceId === null,
+                      onSelect: () => chooseProject(null),
+                    }
                   : undefined
               }
-              onChange={setWorkspaceId}
+              onChange={chooseProject}
             />
+            {showSettings && workspaceId && (
+              <>
+                {worktree && (
+                  <WorktreeSummary
+                    label={common('worktree') + ' · ' + (worktree.branch ?? followLabel)}
+                  />
+                )}
+                <Popover key={workspaceId}>
+                  <ProjectSettings
+                    workspace={workspaceId}
+                    busy={pending}
+                    branchBusy={branches.pending}
+                    branch={branch}
+                    schedule={{ followLabel, refresh: branches.refresh }}
+                    worktree={{
+                      enabled: !!worktree,
+                      available: !!branch?.worktreeAvailable,
+                      branch: worktree?.branch,
+                      currentBranch: branch?.current,
+                      issue,
+                      onEnabledChange: (enabled) => {
+                        setWorktree(enabled ? {} : undefined);
+                        setError(undefined);
+                      },
+                      onBranch: (branch) => {
+                        setWorktree({ branch });
+                        setError(undefined);
+                      },
+                    }}
+                  />
+                </Popover>
+              </>
+            )}
           </EditorRow>
-          {!validWorkspace && (
+          {!validWorkspace ? (
             <small className="scheduled-field-hint">{localize('chooseAProject')}</small>
-          )}
+          ) : worktree && issue ? (
+            <small className="scheduled-field-hint" role="alert">
+              {issue}
+            </small>
+          ) : null}
           <EditorRow label={localize('model')}>
-            <ModelEffortSelector {...modelSelection} mode="model" />
+            <ModelEffortSelector {...modelSelection} />
           </EditorRow>
           {props.modelError ? (
             <small className="scheduled-field-hint" role="alert">
               {scheduledTaskError(props.modelError)}
             </small>
-          ) : !selectedModel ? (
-            <small className="scheduled-field-hint">
-              {props.models?.length ? localize('chooseAModel') : localize('noModelsAvailable')}
-            </small>
+          ) : !props.models?.length ? (
+            <small className="scheduled-field-hint">{localize('noModelsAvailable')}</small>
           ) : null}
-          <EditorRow label={localize('reasoningEffort')}>
-            <ModelEffortSelector {...modelSelection} mode="effort" />
-          </EditorRow>
           <EditorRow label={localize('permissions')}>
             <PermissionSelector
               language={dialogLanguage(locale)}

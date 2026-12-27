@@ -179,6 +179,80 @@ test('schedule draft validates HH:mm, weekly weekday without a renderer time zon
   }
   expect(validScheduledTaskDraft({ ...draft, modelId: '' })).toBe(false);
 });
+const gitProject = {
+  repository: true,
+  hasHead: true,
+  worktreeAvailable: true,
+  current: 'main',
+  label: 'main',
+  branches: ['main', 'release/next'],
+};
+async function openScheduleMenu(label: string) {
+  await act(async () => {
+    document
+      .querySelector('button[aria-label="' + label + '"]')!
+      .dispatchEvent(
+        new dom.window.MouseEvent('pointerdown', { bubbles: true, button: 0, ctrlKey: false }),
+      );
+  });
+}
+async function chooseScheduleOption(label: string, value: string) {
+  if (label === '项目') await click(label);
+  else await openScheduleMenu(label);
+  await click(value);
+  await act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
+}
+test('editor persists the inline schedule zone and isolated project execution', async () => {
+  const saved: ScheduledTaskDraft[] = [];
+  const props = {
+    ...base,
+    readBranches: async () => gitProject,
+    onUpdate: (_id: string, value: ScheduledTaskDraft) => {
+      saved.push(value);
+    },
+  };
+  await render(<ScheduledTaskEditor task={task} props={props} onClose={() => {}} />);
+  const controls = document.querySelector('.scheduled-time-controls')!;
+  expect(controls.querySelector('input[type="time"]')!.nextElementSibling).toBe(
+    controls.querySelector('button[aria-label="时区"]'),
+  );
+  expect(document.querySelector('[aria-label="错过运行时"]')).toBeNull();
+  expect(document.querySelector('[aria-label="运行位置"]')).toBeNull();
+  await chooseScheduleOption('时区', 'Asia/Shanghai');
+  await click('更多设置');
+  expect(document.querySelector('[aria-label="起始分支"]')).toBeNull();
+  await click('新建工作树');
+  expect(document.querySelector('button[aria-label="起始分支"]')?.textContent).toBe('跟随当前分支');
+  await chooseScheduleOption('起始分支', 'release/next');
+  expect(document.querySelector('.new-conversation-worktree-summary')?.textContent).toBe(
+    '工作树 · release/next',
+  );
+  await submit();
+  expect(saved[0]).toEqual({
+    ...draft,
+    reasoningEffort: 'low',
+    environment: 'worktree',
+    worktreeBranch: 'release/next',
+    schedule: { ...draft.schedule, fixedTimeZone: 'Asia/Shanghai' },
+  });
+  await act(async () =>
+    root!.render(
+      <ScheduledTaskEditor
+        key="reopen"
+        task={{ ...task, draft: saved[0] }}
+        props={props}
+        onClose={() => {}}
+      />,
+    ),
+  );
+  expect(document.querySelector('[aria-label="错过运行时"]')).toBeNull();
+  expect(document.querySelector('button[aria-label="时区"]')?.textContent).toBe('Asia/Shanghai');
+  await submit();
+  expect(saved[1]).toEqual(saved[0]);
+  expect(validScheduledTaskDraft({ ...saved[0]!, environment: 'local' })).toBe(false);
+  expect(validScheduledTaskDraft({ ...saved[0]!, workspaceId: null })).toBe(false);
+});
+
 test('async edit preserves complete fields on failure, blocks duplicate save, and closes only on success', async () => {
   let reject!: (error: Error) => void;
   let resolve!: () => void;
@@ -261,7 +335,9 @@ test.each([
       onClose={() => {}}
     />,
   );
-  expect(document.querySelector('[data-effort-trigger]')?.textContent).toBe(label);
+  expect(document.querySelector('[data-model-trigger] .model-effort-summary')?.textContent).toBe(
+    label,
+  );
   expect(document.body.textContent).not.toContain('未指定');
   await submit();
   expect(saved).toEqual([{ ...draft, reasoningEffort: expected }]);
@@ -427,6 +503,11 @@ async function selectTaskModel() {
   expect(trigger.textContent).toBe('选择模型');
   await act(async () => trigger.click());
   await act(async () => document.querySelector<HTMLElement>('[aria-label="选择模型 m"]')!.click());
+  await act(async () => {
+    document
+      .querySelector('.model-effort-popover')!
+      .dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
   await act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
 }
 test('a projectless host can create a task without any registered project', async () => {
@@ -455,6 +536,115 @@ test('a projectless host can create a task without any registered project', asyn
   await submit();
   expect(saved).toHaveLength(1);
   expect(saved[0]!.workspaceId).toBeNull();
+});
+
+test('new tasks default to a chat even with projects and clear the branch when leaving a project', async () => {
+  const saved: ScheduledTaskDraft[] = [];
+  const probes: string[] = [];
+  await render(
+    <ScheduledTaskEditor
+      props={{
+        ...base,
+        canStartProjectless: true,
+        readBranches: async (workspace) => {
+          probes.push(workspace);
+          return gitProject;
+        },
+        onCreate: (draft) => {
+          saved.push(draft);
+        },
+      }}
+      onClose={() => {}}
+    />,
+  );
+  expect(document.querySelector('button[aria-label="项目"]')?.textContent).toBe('不关联项目');
+  expect(document.querySelector('[aria-label="更多设置"]')).toBeNull();
+  expect(probes).toEqual([]);
+  await changeField('input[name="name"]', 'Chat');
+  await changeField('textarea[name="prompt"]', 'Summarize');
+  await selectTaskModel();
+  await chooseScheduleOption('项目', 'Project');
+  await click('更多设置');
+  await click('新建工作树');
+  await chooseScheduleOption('起始分支', 'main（当前分支）');
+  await submit();
+  expect(saved[0]).toMatchObject({
+    workspaceId: 'w',
+    environment: 'worktree',
+    worktreeBranch: 'main',
+  });
+  await chooseScheduleOption('项目', '不关联项目');
+  expect(document.querySelector('[aria-label="更多设置"]')).toBeNull();
+  await submit();
+  expect(saved[1]).toMatchObject({
+    name: 'Chat',
+    prompt: 'Summarize',
+    workspaceId: null,
+    modelId: 'm',
+    environment: 'local',
+  });
+  expect(saved[1]).not.toHaveProperty('worktreeBranch');
+  expect(probes).toEqual(['w']);
+});
+
+test('saved worktree tasks keep their branch through failed reads and require a live selection', async () => {
+  const saved: ScheduledTaskDraft[] = [];
+  let reads = 0;
+  await render(
+    <ScheduledTaskEditor
+      task={{ ...task, draft: { ...draft, environment: 'worktree', worktreeBranch: 'deleted' } }}
+      props={{
+        ...base,
+        readBranches: async () => {
+          if (++reads === 1) throw Error('unavailable');
+          return gitProject;
+        },
+        onUpdate: (_id, draft) => {
+          saved.push(draft);
+        },
+      }}
+      onClose={() => {}}
+    />,
+  );
+  await submit();
+  expect(saved).toHaveLength(0);
+  expect(document.querySelector('.new-conversation-worktree-summary')?.textContent).toContain(
+    'deleted',
+  );
+  await click('更多设置');
+  await click('刷新分支');
+  expect(document.querySelector('button[aria-label="起始分支"]')?.textContent).toBe('deleted');
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('所选起始分支已不可用');
+  await submit();
+  expect(saved).toHaveLength(0);
+  await chooseScheduleOption('起始分支', '跟随当前分支');
+  await submit();
+  expect(saved[0]?.environment).toBe('worktree');
+  expect(saved[0]).not.toHaveProperty('worktreeBranch');
+  await click('新建工作树');
+  await submit();
+  expect(saved[1]?.environment).toBe('local');
+  expect(saved[1]).not.toHaveProperty('worktreeBranch');
+});
+
+test('late branch replies from a previous project cannot enable a worktree on a plain folder', async () => {
+  const pending = Promise.withResolvers<typeof gitProject>();
+  await render(
+    <ScheduledTaskEditor
+      task={task}
+      props={{
+        ...base,
+        workspaces: [...base.workspaces, { ...base.workspaces[0]!, id: 'plain', label: 'Plain' }],
+        readBranches: async (id) =>
+          id === 'plain' ? { repository: false, branches: [], label: '' } : pending.promise,
+      }}
+      onClose={() => {}}
+    />,
+  );
+  await chooseScheduleOption('项目', 'Plain');
+  await act(async () => pending.resolve(gitProject));
+  expect(document.querySelector('[aria-label="更多设置"]')).toBeNull();
+  expect(document.querySelector('button[aria-label="项目"]')?.textContent).toBe('Plain');
 });
 
 test('a removed project cannot save', async () => {
@@ -622,18 +812,21 @@ test('shared project and model-effort selectors save selected IDs and effort wit
   ).toBe(false);
   expect(document.querySelector('[aria-label="运行设置"]')!.textContent).toContain('项目');
   expect(document.querySelector('[aria-label="运行设置"]')!.textContent).toContain('模型');
-  expect(document.querySelector('[aria-label="运行设置"]')!.textContent).toContain('思考程度');
-  await act(async () =>
-    document
-      .querySelector('button[aria-label="项目"]')!
-      .dispatchEvent(
-        new dom.window.MouseEvent('pointerdown', { bubbles: true, button: 0, ctrlKey: false }),
-      ),
+  expect(document.querySelector('[data-effort-trigger]')).toBeNull();
+  expect(document.querySelector('[aria-label="运行设置"]')!.textContent).not.toContain(
+    '请选择模型。',
   );
-  await click('Backend');
+  await click('项目');
+  const search = document.querySelector<HTMLInputElement>('.project-search-field input')!;
+  await changeField('.project-search-field input', '  ACKenD  ');
+  expect(document.querySelector('.project-search-option')?.textContent).toBe('Backend');
   await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    search.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   });
+  await act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
+  expect(document.querySelector('.project-search-menu')).toBeNull();
+  expect(document.querySelector('button[aria-label="项目"]')?.textContent).toBe('Backend');
+  expect(saved).toHaveLength(0);
   await act(async () => document.querySelector<HTMLElement>('[data-model-trigger]')!.click());
   expect(document.querySelector('.model-effort-switch')).toBeNull();
   await act(async () =>
@@ -641,24 +834,22 @@ test('shared project and model-effort selectors save selected IDs and effort wit
       .find((item) => item.textContent === 'Second model')!
       .click(),
   );
-  expect(document.querySelector('[data-model-trigger]')!.textContent).toBe('Second model');
-  // Let the closed model popover release its focus scope before the next user action.
+  const model = document.querySelector('[data-model-trigger]')!;
+  expect(model.getAttribute('aria-label')).toBe('模型：Second model，思考程度：轻度');
+  const slider = document.querySelector('[role="slider"]')!;
+  expect(slider.getAttribute('aria-valuetext')).toBe('轻度');
   await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    slider.dispatchEvent(
+      new dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }),
+    );
   });
-  await act(async () =>
-    document
-      .querySelector('[data-effort-trigger]')!
-      .dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })),
-  );
-  expect(document.querySelector('[role="slider"]')).toBeNull();
-  expect(
-    [...document.querySelectorAll('[role="menuitemradio"]')].map((item) => item.textContent),
-  ).toEqual(['轻度', '高']);
-  await click('高');
-  expect(document.querySelector('[role="menu"]')).toBeNull();
-  expect(document.querySelector('[data-model-trigger]')!.textContent).toBe('Second model');
-  expect(document.querySelector('[data-effort-trigger]')!.textContent).toBe('高');
+  expect(slider.getAttribute('aria-valuetext')).toBe('高');
+  expect(model.getAttribute('aria-label')).toBe('模型：Second model，思考程度：高');
+  await act(async () => {
+    slider.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  expect(document.querySelector('.model-effort-popover')).toBeNull();
+  await act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
   await act(async () =>
     document
       .querySelector('button[aria-label="重复频率"]')!

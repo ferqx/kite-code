@@ -375,6 +375,7 @@
   line-height: round(nearest, 1.65em, 1px);
 }
 .kite-client.plugin-skill-dialog {
+  --skill-dialog-inset: 1.25rem;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -384,10 +385,16 @@
   border-color: var(--border);
   height: min(clamp(44rem, 84dvh, 68rem), calc(100dvh - 2rem));
   border-radius: 1.25rem;
-  padding: 0 1rem;
+  padding: 0;
   overflow: hidden;
   background: var(--page-background);
   color: var(--foreground);
+}
+.plugin-skill-dialog .plugin-entry {
+  padding-inline: 0;
+}
+.plugin-skill-dialog .plugin-entry > :not(.skill-reading) {
+  margin-inline: var(--skill-dialog-inset);
 }
 .plugin-skill-dialog .plugin-entry:has(> .skill-reading) .plugin-entry-source {
   padding-inline-end: 8.5rem;

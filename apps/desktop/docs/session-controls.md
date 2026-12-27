@@ -183,6 +183,8 @@ Renderer按generation、Store和history epoch清空有界显示缓存，按会�
 
 ## Native 项目会话目录
 
+冷启动恢复上次会话时，Git 分支读取可能与审批或权限变化并发。若原快照已撤销且替代读取在等待合并计时器，[选择流程](../electron/caller/settings.ts)在同一连接和选择下提前执行已排队的 GET，仍按原截止时间等待。不会二次激活会话或从旧快照恢复操作权限。[冷启动回归](../test/native-caller.test.ts)复现了原先的 `native_selection_changed`。macOS 普通窗口从文件恢复分支连续两次重开均进入原会话。
+
 
 长会话目录沿原侧栏滚动区虚拟化。单组超过 24 条已呈现记录时，只挂载视口附近的会话行，保留全部滚动高度；项目多时，短会话组距离视口较远则保留其位置，不挂载组内行。标题、原分组与顺序、展开状态和「显示更多」不变。所选、聚焦、有菜单或正在移动的会话仍有准确操作目标；方向键和 Home／End 按组内的原顺序跨过未挂载行，不改变会话状态。[列表入口](../../../packages/ui/src/desktop/sidebar-session-window.tsx) · [隔离回归](../../../packages/ui/test/isolated/desktop-sidebar-render.test.tsx)
 
@@ -235,6 +237,18 @@ Workspace/Session 完整目录分别读取；其间新登记的项目可能还�
 [目录 DOM](../test/native-directory.test.tsx)与[草稿 DOM](../test/isolated/native-drafts-dom.test.tsx)已直接核已有 Sidebar/实际 NativeDesktop：同名会话准确项目/原 ID、空项目、独立折叠零写、项目列表焦点零选择、创建期间阅读、晚项目保留与迟到创建保后来选择/草稿。新目录 DOM 另核真实时间排序、5/+10 展示、全局待输入／普通运行状态和旧事实保留；Main 有限 port 核第201项之后的非选中变化、失败保目录、慢读取不挡选择及 detach 迟到拒绝。源码外默认 macOS [窗口](../test/isolated/native-bundle.test.ts)实际核审批期间切到另一会话、原目录 Badge／准确 Run／时间／排序、原卡返回、Provider 不增加与冷时间保留。具体输入和结果归[本片进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-08原-pc-全局会话状态与时间排序)，不以有限 DOM 宣称完整 installed/跨平台资格。
 
 Main 对目录与所选会话分别保留一个在途读取和一个后继通知位，读取结束后合并100ms内的连续变化。普通正文保存通过选择范围内的游标通知唤醒历史增量，历史 reader 合并在途的后续游标。较新正文的已核保存时间可直接更新目录顺序，目录呈现最多每250ms通知一次。目录完整读取按快照游标接管，保留后续已核时间。旧 Service 缺少同一时间事实时继续读取目录。显式选择与原命令操作不等待该合并窗口，慢目录仍不阻塞所选会话。reset 后先读原事实与历史，ready 高水位等于该 baseline 时不重复读取，也不将 snapshot 当作已应用事件游标。同一阅读范围的历史刷新保留原消息组件和已展开全文，真实 attach／选择／history epoch 变化才释放原全文状态；加载中写资格仍按原门禁撤除。取舍见[刷新修复](../../../.agents/notes/implemented/bug-fix/2026-10-08-native-observation-output-refresh.md)，原17MiB管理窗口与直接回归结果见[本轮进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-08native-大输出刷新与全文保留)。
+
+### 工作台与会话归档
+
+[工作台](../../../packages/ui/src/desktop/Workbench.tsx)在普通桌面窗口按当前 Store 汇总各项目的根会话。「全部会话」优先显示正在推进的会话，随后列出最近会话。「已归档」按同一规则列出归档会话。搜索匹配会话标题和项目名称，切换标签或修改查询时清空勾选。每组先显示 50 条，继续展开每次增加 50 条。点击会话沿原选择和草稿流程打开。归档中的运行、排队、待输入和恢复中会话仍在「正在推进」中，当前打开的归档会话保留侧栏入口。其他归档会话可在工作台和全局搜索中打开。
+
+[目录观察](../src/desktop/use-native-workbench.ts)仅在工作台可见且侧栏分页时用既有 `directory.search` 补全目录，按 generation 和 Store 丢弃迟到结果。目录刷新期间保留上一份已确认列表。读取失败时停用操作并给出重试。打开未加载页的会话后，[Main](../electron/caller/settings.ts)异步刷新已选行，正文读取无需等待侧栏。页外置顶或分区归属变化通过[目录刷新](../electron/caller/directory.ts)补齐对应行。
+
+[本机布局](../electron/session-sidebar.ts)按原 Store 和 Session ID 持有可选归档标记，旧布局缺少此标记时按未归档读取。归档和恢复只改这项标记。置顶、分区、人工未读和已读轮次随原布局保留。会话历史、草稿、运行和审批沿原业务流程管理。布局仍在应用用户数据的 `session-sidebar` 下，Profile 离线备份、跨 Store 恢复与业务维护沿[原布局边界](planning-and-settings.md)处理。
+
+侧栏与标题菜单沿用单项布局操作。工作台「整理」一次最多选择 100 个会话，支持归档、恢复归档、置顶、取消置顶、标记已读或未读、移入既有分区或移出分区。[Main](../electron/caller/request.ts)按每组最多 50 个 ID 核对当前 Store 已登记项目中的有效根会话，校验布局修订后一次原子写入。目标失效、修订冲突或写入失败时保留上次确认的布局，刷新目录并保留仍可操作的勾选。
+
+[布局与 IPC](../test/session-sidebar.test.ts)、[分页目录](../test/isolated/native-sidebar-pages.test.ts)和[桌面 DOM](../test/isolated/native-workbench-dom.test.tsx)核对冷读、Store 隔离、页外目标、批量失败、运行及待答状态和草稿。2026-12-27 在 macOS arm64／Electron 44.3.0 独立目录下用两个项目共 16 个会话实测。各取第 8 条，批量置顶、标记未读和已读、取消置顶后归档。退出重开时工作台仍为 14 条未归档和 2 条已归档。缩至 820px 后打开页外会话，标题菜单提供恢复入口。后退并批量恢复，列表回到 16 条，原草稿仍在。初次实窗发现页外会话缺少标题菜单，补齐目录刷新后重复验证通过。实窗使用本机隔离 Service，运行和待答场景由 DOM 夹具验证。
 
 ## Native 空间批量移除
 

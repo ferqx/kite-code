@@ -101,7 +101,7 @@ function FilePreview(props: Props) {
           onAction: async (action) => {
             if (action === 'save') {
               const previewId = preview.current;
-              if (office === 'powerpoint' && status === 'ready' && previewId) {
+              if (office && office !== 'pdf' && status === 'ready' && previewId) {
                 const saved = await bridge.request({
                   method: 'outputs.preview.control',
                   previewId,
@@ -434,6 +434,9 @@ function FilePreview(props: Props) {
           pdf={office === 'pdf'}
           powerpoint={office === 'powerpoint'}
           slideEditor={status === 'ready' && interaction?.slideEditor !== false}
+          documentEditor={interaction?.documentEditor}
+          documentSelection={interaction?.documentSelection}
+          onDocumentEdit={() => void control({ kind: 'document-edit' })}
           excel={
             office === 'excel'
               ? {

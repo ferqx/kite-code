@@ -24,6 +24,19 @@ const schema = {
 };
 const catalogue = [
   {
+    extensionId: 'builtin.files',
+    version: '1',
+    actions: [
+      {
+        id: 'files.checkpoint.restore',
+        version: '1',
+        description: 'Bypass preview',
+        inputSchema: schema,
+      },
+    ],
+    queries: [],
+  },
+  {
     extensionId: 'public-extension',
     version: '1',
     actions: [{ id: 'save', version: '1', description: 'Save', inputSchema: schema }],
@@ -134,6 +147,8 @@ test('real panel reads query and complete public view, invokes exact offered inp
       details.dispatchEvent(new dom.window.Event('toggle'));
     });
     expect(host.body.textContent).toContain('Save');
+    expect(host.body.textContent).not.toContain('Bypass preview');
+    expect(host.body.textContent).not.toContain('builtin.files');
     const actionForm = [...host.querySelectorAll('form')].find((form) =>
       form.textContent?.includes('执行动作'),
     )!;
@@ -180,7 +195,7 @@ test('real panel reads query and complete public view, invokes exact offered inp
     await flush(() => oldAction.click());
     expect(calls.filter((call) => call.method === 'extensions.invoke')).toHaveLength(1);
     expect(calls.filter((call) => call.method === 'extensions.lookup')).toHaveLength(0);
-    expect(host.body.textContent).not.toContain('unknown');
+    expect(host.body.textContent).not.toContain('结果待核实');
     await flush(() =>
       queryForm.dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true })),
     );
@@ -201,7 +216,7 @@ test('real panel reads query and complete public view, invokes exact offered inp
       viewIndex: 0,
       actionIndex: 0,
     });
-    expect(host.body.textContent).toContain('unknown');
+    expect(host.body.textContent).toContain('结果待核实');
     await flush(() =>
       [...host.querySelectorAll('button')]
         .find((button) => button.textContent === '查询原命令')!

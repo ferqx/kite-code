@@ -19,6 +19,7 @@ import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import type { Store } from '@kite-ai/agent/storage';
 import { launchPairedService } from '@kite-ai/service/paired';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { routeId } from '../../../service/src/user-configuration';
 import {
   localModelConfiguration,
   ownedUserConfiguration,
@@ -212,6 +213,7 @@ async function qualify(scenario: 'normal' | 'drift' | 'kill') {
       ['second', 'New task: SECOND_ACTUAL_RUN: read then update original and create second file'],
     ] as const) {
       await client.startRun('s', {
+        modelId: routeId('fixed', 'fixed'),
         expectedStoreId: storeId,
         commandId,
         kind: 'run.start',

@@ -1,6 +1,8 @@
 # Client
 
-[resolveOutputFile](src/client/session-input.ts) 的可选 `slideOrigin` 回调仅供配对桌面请求 PPTX 来源提示。`outputOrigin` 用于打开、定位各格式的交付原件。两者在连接、目标与响应核实后才交付来源提示。回调缺失时沿用普通交付查询，不改变返回对象。来源提示须由宿主结合执行根、会话和文件版本核实。
+[resolveOutputFile](src/client/session-input.ts) 的可选 `slideOrigin` 回调仅供配对桌面请求 PPTX 来源提示。`outputOrigin` 用于打开、定位各格式的交付原件，也用于核验当前会话最新 Word、Excel 交付的保存来源。两者在连接、目标与响应核实后才交付来源提示。回调缺失时沿用普通交付查询，不改变返回对象。来源提示须由宿主结合执行根、会话和文件版本核实。
+
+[文件恢复查回](src/file-recovery-intent.ts)在原命令明确失败或取消、原恢复日志及其执行记录均为空时，可只读核对该命令对应的原 Job。仅当原 Store、会话、根命令、执行、定义、终态与未派发证明全部吻合时结算为失败。没有未派发证据仍按未知处理，不重新申请，也不授权后续会话分支。
 
 [AgentClient.editInline](src/client/core.ts) 只向已连接的本机配对服务请求局部编辑。独立校验 Store、连接代际、取消信号与返回目标，不使用主会话 submit。成功时可从 x-kite-inline-cache 读取成对的缓存命中与输入 Token 数，缺失时不推算。返回值区分纯文字回答、澄清问题和选区变更数组。失败时解析标准 Problem 并保留错误码，让预览区区分无改动、结果无效、超时和模型不可用。
 

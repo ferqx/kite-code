@@ -17,6 +17,7 @@ import { launchPairedService } from '@kite-ai/service/paired';
 import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { loopbackModelEnvironment } from '../../../../tests/fixtures/loopback-model-environment';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { routeId } from '../../../service/src/user-configuration';
 import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
 import type { CLIServiceArtifact } from '../../host';
 import {
@@ -317,6 +318,7 @@ function configure(startup, context) {
     if (options.beforeWork)
       await options.beforeWork({ root, profile, artifact, userConfiguration });
     await client.startRun('s', {
+      modelId: routeId('local', 'fixed'),
       kind: 'run.start',
       expectedStoreId: storeId,
       commandId: 'work',

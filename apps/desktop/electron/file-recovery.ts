@@ -311,6 +311,7 @@ export class NativeFileRecovery {
       if (submitted.response !== undefined) {
         next = await lookupFileRecoveryLeg(next, leg, actual, {
           getCommand: (key) => this.client.getCommand(key),
+          getExecution: (key) => this.client.getExecution(key),
           getRestoreStatus: (s, p, r) => this.client.getFileRestoreStatus(s, p, r),
         });
         next = await this.save(next, this.entries.get(id)!);
@@ -347,6 +348,7 @@ export class NativeFileRecovery {
       if (value[leg] && value[leg]!.phase !== 'not_started')
         value = await lookupFileRecoveryLeg(value, leg, actual, {
           getCommand: (key) => this.client.getCommand(key, { signal: read.abort.signal }),
+          getExecution: (key) => this.client.getExecution(key, { signal: read.abort.signal }),
           getRestoreStatus: (s, p, r) =>
             this.client.getFileRestoreStatus(s, p, r, { signal: read.abort.signal }),
         });

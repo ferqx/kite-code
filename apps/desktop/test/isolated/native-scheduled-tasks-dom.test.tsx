@@ -162,7 +162,7 @@ function fixture(failedResult = false, scheduledRun?: Run) {
           ...draft,
         };
       }
-      if (input.method === 'conversation.branch')
+      if (input.method === 'conversation.branch' || input.method === 'scheduled.branch')
         return {
           kind: 'conversation.branch',
           storeId: 'store',
@@ -342,7 +342,12 @@ test('Native reuses the scheduled page and editor with real projects, model vali
     const expectResumedReads = (count: number) => {
       const calls = f.calls
         .slice(baseline)
-        .filter((call) => !['scheduled.list', 'conversation.models.read'].includes(call.method));
+        .filter(
+          (call) =>
+            !['scheduled.list', 'conversation.models.read', 'scheduled.branch'].includes(
+              call.method,
+            ),
+        );
       const writes = calls.filter(({ method }) => method === 'draft.write');
       expect(writes).toEqual([
         expect.objectContaining({
@@ -421,22 +426,20 @@ test('Native reuses the scheduled page and editor with real projects, model vali
     );
     await f.edit(editor.querySelector<HTMLInputElement>('[name="name"]')!, '原页面草稿');
     await f.edit(editor.querySelector<HTMLTextAreaElement>('[name="prompt"]')!, '检查提交\n🙂');
-    await act(async () =>
-      editor
-        .querySelector('[aria-label="项目"]')!
-        .dispatchEvent(
-          new f.dom.window.MouseEvent('pointerdown', { bubbles: true, button: 0, ctrlKey: false }),
-        ),
-    );
+    await act(async () => editor.querySelector<HTMLButtonElement>('[aria-label="项目"]')!.click());
+    const menu = f.host.querySelector('.project-search-menu')!;
     expect(
-      [...editor.querySelectorAll('[role="menuitemradio"]')].map((item) => item.textContent),
+      [...menu.querySelectorAll('.project-search-option')].map((item) => item.textContent),
     ).toEqual(['Actual Workspace', 'Empty Workspace']);
+    await f.edit(menu.querySelector('input')!, 'empty');
+    expect(menu.querySelectorAll('.project-search-option')).toHaveLength(1);
+    expect(menu.textContent).not.toContain('添加项目');
     await act(async () =>
-      [...editor.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
-        .find((item) => item.textContent === 'Empty Workspace')!
-        .click(),
+      menu.querySelector<HTMLButtonElement>('[title="Empty Workspace"]')!.click(),
     );
     expect(editor.querySelector('[aria-label="项目"]')!.textContent).toBe('Empty Workspace');
+    expect(editor.querySelector('[aria-label="更多设置"]')).toBeNull();
+    expect(editor.querySelector('[aria-label="运行位置"]')).toBeNull();
     expect(editor.querySelector('[data-model-trigger]')!.textContent).toBe('选择模型');
     expect(f.button('创建')!.disabled).toBe(true);
     await act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
@@ -447,14 +450,16 @@ test('Native reuses the scheduled page and editor with real projects, model vali
         .click(),
     );
     await act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
-    expect(editor.querySelector('[data-model-trigger]')!.textContent).toBe('model');
-    // Let the closing project menu restore focus before opening the next popover.
-    await act(() => nextDesktopPresentation(f.dom));
-    await act(async () => editor.querySelector<HTMLButtonElement>('[data-model-trigger]')!.click());
-    expect(f.host.querySelector('.model-group-heading .provider-symbol-codex svg')).not.toBeNull();
-    await act(async () =>
-      f.host.querySelector<HTMLButtonElement>('[aria-label="选择模型 model"]')!.click(),
+    expect(editor.querySelector('[data-model-trigger]')!.getAttribute('aria-label')).toBe(
+      '模型：model，思考程度：中',
     );
+    expect(f.host.querySelector('.model-group-heading .provider-symbol-codex svg')).not.toBeNull();
+    expect(f.host.querySelector('.model-effort-panel')).not.toBeNull();
+    await act(async () => {
+      f.host
+        .querySelector('.model-effort-popover')!
+        .dispatchEvent(new f.dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
     await act(() => nextDesktopPresentation(f.dom));
     expect(editor.querySelector('select')).toBeNull();
     await act(async () =>
@@ -479,13 +484,18 @@ test('Native reuses the scheduled page and editor with real projects, model vali
       '检查提交\n🙂',
     );
     expect(f.button('创建')!.disabled).toBe(false);
-    expect(editor.querySelector('[aria-label="时区"]')).toBeNull();
+    expect(
+      editor.querySelector('.scheduled-time-controls button[aria-label="时区"]')?.textContent,
+    ).toBe('跟随系统');
+    expect(editor.querySelector('button[aria-label="错过运行时"]')).toBeNull();
     expect(f.host.querySelector('.scheduled-page')!.textContent).not.toContain(
       '仅在应用运行时执行',
     );
     expect(f.calls.slice(baseline).map((call) => call.method)).toEqual([
       'scheduled.list',
       'conversation.models.read',
+      'scheduled.branch',
+      'scheduled.branch',
     ]);
     expect(
       Array.from(document.querySelectorAll('button')).some((button) =>

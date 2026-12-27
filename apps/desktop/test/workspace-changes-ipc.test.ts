@@ -76,6 +76,32 @@ test('workspace Git IPC accepts only IDs and current generation/selection, never
     expect(() => decodeNativeRequest(request)).toThrow();
 });
 
+test('workspace changes reject retired Git writes on every checkout', () => {
+  const token = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+  for (const side of [undefined, 'worktree', 'source']) {
+    for (const action of [
+      { kind: 'stage', changeId: 'change' },
+      { kind: 'unstage', changeId: 'change' },
+      { kind: 'discard', changeId: 'change' },
+      { kind: 'commit' },
+      { kind: 'push' },
+      { kind: 'confirm', token },
+      { kind: 'cancel', token },
+    ]) {
+      expect(() =>
+        decodeNativeRequest({
+          method: 'workspaceChanges.action',
+          generation: 1,
+          viewSelection: 1,
+          readId: 'read',
+          ...(side && { side }),
+          action,
+        }),
+      ).toThrow('invalid_native_request');
+    }
+  }
+});
+
 test('file snapshot detail accepts explicit diff or snapshot but no unknown view', () => {
   const detail = {
     method: 'fileChanges.detail',

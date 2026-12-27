@@ -15,6 +15,39 @@ import { listProjectSkills } from './project-skills';
 import type { RequestContext } from './request';
 import { sidebarPages } from './sidebar-pages';
 
+// An approval or permission change can revoke the snapshot while Git is
+// loading. The replacement GET may still be waiting behind the refresh timer.
+async function joinSelectionRefresh(
+  caller: NativeCaller,
+  generation: number,
+  selection: number,
+  sessionId: string,
+) {
+  const signal = caller.observer?.signal;
+  const until = Date.now() + 2500;
+  while (
+    !caller.controller.snapshot &&
+    caller.generation === generation &&
+    caller.selection === selection &&
+    caller.selected === sessionId &&
+    signal &&
+    !signal.aborted &&
+    !caller.closed &&
+    !caller.observationUnavailable
+  ) {
+    const remaining = until - Date.now();
+    if (remaining <= 0) throw Error('native_read_timeout');
+    if (!caller.refreshing && !caller.executionRefreshing && caller.refreshRequested) {
+      clearTimeout(caller.refreshTimer);
+      caller.refreshTimer = undefined;
+      caller.scheduleSelectionRefresh(signal);
+    }
+    const pending = caller.refreshing ?? caller.executionRefreshing;
+    if (!pending) break;
+    await nativeReadDeadline(pending, remaining);
+  }
+}
+
 /** The same local evidence as the composer. A failed read leaves status unknown. */
 async function readyPluginServers(
   caller: NativeCaller,
@@ -496,6 +529,9 @@ export async function invokeSettings(
       }
       break;
     }
+    case 'recovery.reports':
+      result = await this.recovery.reports(request.readId);
+      break;
     case 'recovery.prepare':
       result = await this.recovery.prepare(request.kind, request.targetId, request.readId);
       break;
@@ -869,6 +905,10 @@ export async function invokeSettings(
           if (this.selected === request.sessionId && this.selection === view) {
             this.permissionUnavailable = false;
             const snapshot = this.controller.snapshot;
+            // Workbench and search can open a root outside every loaded sidebar page.
+            // Let the directory verify the selected row without delaying its history.
+            if (this.directory?.paging && !this.directorySessionIndexes.has(request.sessionId))
+              this.scheduleDirectoryRefresh();
             if (snapshot?.sessionId === request.sessionId)
               this.contextWorkspace = {
                 sessionId: request.sessionId,
@@ -921,9 +961,8 @@ export async function invokeSettings(
         !this.observationUnavailable;
       if (!canPresent) await this.drainRefresh(true);
       await branchPreparation;
-      // While Git is reading, a same-session observation may temporarily withdraw
-      // the snapshot. Join that read before checking the original selection.
-      if (!this.controller.snapshot) await nativeReadDeadline(this.drainRefresh(), 2500);
+      if (!this.controller.snapshot)
+        await joinSelectionRefresh(this, generation, view, request.sessionId);
       this.assertGeneration(generation);
       if (this.selected !== request.sessionId || view !== this.selection)
         throw new ClientError('native_selection_changed');

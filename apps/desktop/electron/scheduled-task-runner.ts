@@ -15,13 +15,16 @@ import type {
   ScheduledTaskRunUpdate,
   ScheduledTaskSaveInput,
 } from '../src/scheduled-task-types';
+import type { StartupWorktreePort } from './conversation-worktree';
 import type { PrivateData } from './private-data';
 import { registerProjectlessWorkspace } from './projectless-workspace';
+import { jobReportCommandId } from './recovery';
 import {
   type NativeScheduledTaskData,
   parseScheduledTaskInput,
   validateScheduledTaskInput,
 } from './scheduled-tasks';
+import { scheduledWorktree, worktreeError, worktreeProgress } from './scheduled-worktree';
 
 export type ScheduledTaskClock = {
   now(): number;
@@ -76,6 +79,7 @@ export class ScheduledTaskRunner {
     Pick<PrivateData, 'begin' | 'finish'> &
     Partial<Pick<PrivateData, 'configurations'>>;
   private readonly options: {
+    worktree?: StartupWorktreePort;
     clock?: ScheduledTaskClock;
     timeZone?: () => string;
     pollMs?: number;
@@ -88,6 +92,7 @@ export class ScheduledTaskRunner {
       Pick<PrivateData, 'begin' | 'finish'> &
       Partial<Pick<PrivateData, 'configurations'>>,
     options: {
+      worktree?: StartupWorktreePort;
       clock?: ScheduledTaskClock;
       timeZone?: () => string;
       pollMs?: number;
@@ -155,7 +160,10 @@ export class ScheduledTaskRunner {
     const candidate = structuredClone(input);
     const original = parseScheduledTaskInput({
       ...candidate,
-      schedule: { ...candidate.schedule, timeZone: this.localTimeZone() },
+      schedule: {
+        ...candidate.schedule,
+        timeZone: candidate.schedule.fixedTimeZone ?? this.localTimeZone(),
+      },
     });
     const resolveSaveInput = () => {
       const existing = this.data.scheduledTasks().find((task) => task.id === original.id);
@@ -166,7 +174,15 @@ export class ScheduledTaskRunner {
       const permissionMode =
         original.permissionMode ??
         (operation === 'update' ? existing?.permissionMode : defaultMode);
-      const resolved = validateScheduledTaskInput({ ...original, permissionMode });
+      const resolved = validateScheduledTaskInput({
+        ...original,
+        permissionMode,
+        schedule: {
+          ...original.schedule,
+          // Editing an older task must not turn a skipped occurrence into a catch-up run.
+          missed: operation === 'update' ? existing?.schedule.missed : undefined,
+        },
+      });
       if (
         operation === 'create' &&
         existing &&
@@ -181,6 +197,8 @@ export class ScheduledTaskRunner {
     };
     resolveSaveInput();
     this.assertStore(original.storeId);
+    if (original.independentWorktree && !this.options.worktree)
+      throw Error('scheduled_worktree_unavailable');
     if (original.workspaceId === null && !this.options.projectlessRoot)
       throw Error('scheduled_projectless_unavailable');
     const [workspaces, models] = await Promise.all([
@@ -204,7 +222,13 @@ export class ScheduledTaskRunner {
     // deleted target after their read-only validation, including outside NativeCaller.
     const resolved = resolveSaveInput();
     this.data.saveScheduledTask(
-      { ...resolved, schedule: { ...resolved.schedule, timeZone: this.localTimeZone() } },
+      {
+        ...resolved,
+        schedule: {
+          ...resolved.schedule,
+          timeZone: resolved.schedule.fixedTimeZone ?? this.localTimeZone(),
+        },
+      },
       this.clock.now(),
     );
     this.changed();
@@ -418,12 +442,24 @@ export class ScheduledTaskRunner {
     let mutation: 'create' | 'start' | undefined;
     try {
       this.assertStore(run.task.storeId);
+      if (run.task.independentWorktree && !this.options.worktree) {
+        this.update(run, {
+          status: 'failed',
+          error: 'scheduled_worktree_unavailable',
+          settlementVersion: 1,
+        });
+        return;
+      }
+      const tree = run.task.independentWorktree
+        ? scheduledWorktree(run, this.options.worktree)
+        : undefined;
       const input = {
         expectedStoreId: run.task.storeId,
         commandId: run.createCommandId,
         sessionId: run.sessionId,
         workspaceId: runWorkspaceId(run),
         title: run.task.name,
+        ...(tree && { firstInputCommandId: run.startCommandId }),
       };
       this.update(run, { status: 'creating' });
       const intent = this.data.begin(input);
@@ -448,7 +484,19 @@ export class ScheduledTaskRunner {
         }
       }
       mutation = 'create';
-      const session = await this.client.createSession(intent.value.input);
+      const reservation = await tree?.reserve();
+      if (reservation && reservation.phase !== 'reserved') {
+        await this.observe(run);
+        return;
+      }
+      if (reservation) {
+        mutation = undefined;
+        this.data.finish(run.createCommandId, 'created');
+      }
+      const view = tree ? await this.client.getView(run.sessionId) : undefined;
+      if (tree && (!view || view.storeId !== run.task.storeId || view.session.deletedAt !== null))
+        throw Error('scheduled_identity_mismatch');
+      const session = view ? view.session : await this.client.createSession(intent.value.input);
       mutation = undefined;
       this.assertStore(run.task.storeId);
       if (
@@ -457,15 +505,25 @@ export class ScheduledTaskRunner {
         session.parentSessionId !== null
       )
         throw Error('scheduled_identity_mismatch');
-      this.data.finish(run.createCommandId, 'created');
+      if (!reservation) this.data.finish(run.createCommandId, 'created');
       // A shutdown between effects must not start new model work. Recovery is GET-only.
       if (this.stopped) {
+        if (tree) {
+          await tree.fail('scheduled_stopped_before_start');
+          await this.observe(run);
+          return;
+        }
         this.update(run, { status: 'unknown', error: 'scheduled_stopped_before_start' });
         return;
       }
       if (run.task.permissionMode !== undefined) {
         const error = await this.applyRunPermission(run, run.task.permissionMode);
         this.assertStore(run.task.storeId);
+        if (tree && (error || this.stopped)) {
+          await tree.fail(error ?? 'scheduled_stopped_before_start');
+          await this.observe(run);
+          return;
+        }
         if (this.stopped) {
           this.update(run, { status: 'unknown', error: 'scheduled_stopped_before_start' });
           return;
@@ -478,17 +536,42 @@ export class ScheduledTaskRunner {
       }
       this.update(run, { status: 'starting' });
       mutation = 'start';
+      if (tree) {
+        const row = await tree.submit(startRequest(run));
+        this.assertStore(run.task.storeId);
+        const progress = worktreeProgress(row);
+        if (progress) this.update(run, progress);
+        else await this.observeCommand(run, await this.client.getCommand(run.startCommandId));
+        return;
+      }
       const command = await this.client.startRun(run.sessionId, startRequest(run));
       mutation = undefined;
       await this.observeCommand(run, command);
     } catch (error) {
       if (run.task.storeId !== this.client.serverInfo?.storeId) return;
-      const known = mutation !== undefined && rejected(error);
+      const code = (error as { code?: unknown } | null)?.code;
+      const refused =
+        run.task.independentWorktree &&
+        mutation === 'create' &&
+        typeof code === 'string' &&
+        [
+          'workspace_missing',
+          'workspace_removed',
+          'workspace_untrusted',
+          'workspace_access_unavailable',
+        ].includes(code);
+      const known =
+        refused || (!run.task.independentWorktree && mutation !== undefined && rejected(error));
+      const reason = refused
+        ? worktreeError(code)
+        : run.task.independentWorktree
+          ? 'scheduled_worktree_unconfirmed'
+          : errorCode(error);
       if (mutation === 'create')
-        this.data.finish(run.createCommandId, known ? 'rejected' : 'unknown', errorCode(error));
+        this.data.finish(run.createCommandId, known ? 'rejected' : 'unknown', reason);
       this.update(run, {
         status: known ? 'failed' : 'unknown',
-        error: errorCode(error),
+        error: reason,
         ...(known ? { settlementVersion: 1 as const } : {}),
       });
     }
@@ -530,6 +613,17 @@ export class ScheduledTaskRunner {
     try {
       this.assertStore(run.task.storeId);
       if (!run.serviceRunId) {
+        if (run.task.independentWorktree) {
+          const row = await scheduledWorktree(run, this.options.worktree).lookup();
+          this.assertStore(run.task.storeId);
+          this.data.finish(run.createCommandId, 'created');
+          const progress = worktreeProgress(row);
+          if (progress) {
+            if (run.status !== progress.status || progress.error !== (run.error ?? null))
+              this.update(run, progress);
+            return;
+          }
+        }
         const creation = await this.client.getCommand(run.createCommandId);
         this.assertStore(run.task.storeId);
         if (
@@ -662,15 +756,7 @@ export class ScheduledTaskRunner {
         // Their report is registered atomically with settlement; ordinary pending
         // results have no report and must not permanently block future occurrences.
         if (item.execution.delivery === 'pending') {
-          const reportId = `report-${createHash('sha256')
-            .update(
-              JSON.stringify([
-                item.execution.originStoreId,
-                item.execution.id,
-                item.execution.resultRevision,
-              ]),
-            )
-            .digest('hex')}`;
+          const reportId = jobReportCommandId(item.execution);
           try {
             const report = await this.client.getCommand(reportId);
             this.assertStore(run.task.storeId);

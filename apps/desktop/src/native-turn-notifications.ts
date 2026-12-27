@@ -144,20 +144,30 @@ export function useNativeTurnNotifications(
   );
   return useMemo(() => {
     const unread = new Set<string>(JSON.parse(unreadKey));
-    return workspaces.map((workspace) => {
-      let changed = false;
-      const sessions = workspace.sessions.map((session) => {
-        const entry = sidebar.get(session.sessionId);
-        if (!entry?.pinned && !entry?.sectionId && !unread.has(session.sessionId)) return session;
-        changed = true;
-        return {
-          ...session,
-          ...(entry?.pinned ? { pinned: true } : {}),
-          ...(entry?.sectionId ? { sectionId: entry.sectionId } : {}),
-          ...(unread.has(session.sessionId) ? { hasUnreadTurn: true } : {}),
-        };
-      });
-      return changed ? { ...workspace, sessions } : workspace;
-    });
+    return projectSidebarPreferences(workspaces, sidebar, unread);
   }, [workspaces, unreadKey, sidebar]);
+}
+
+export function projectSidebarPreferences(
+  workspaces: readonly WorkspaceSummary[],
+  sidebar: ReadonlyMap<string, NonNullable<NativeDirectory['sessionSidebar']>['entries'][number]>,
+  unread: ReadonlySet<string>,
+) {
+  return workspaces.map((workspace) => {
+    let changed = false;
+    const sessions = workspace.sessions.map((session) => {
+      const entry = sidebar.get(session.sessionId);
+      if (!entry?.archived && !entry?.pinned && !entry?.sectionId && !unread.has(session.sessionId))
+        return session;
+      changed = true;
+      return {
+        ...session,
+        ...(entry?.archived ? { archived: true } : {}),
+        ...(entry?.pinned ? { pinned: true } : {}),
+        ...(entry?.sectionId ? { sectionId: entry.sectionId } : {}),
+        ...(unread.has(session.sessionId) ? { hasUnreadTurn: true } : {}),
+      };
+    });
+    return changed ? { ...workspace, sessions } : workspace;
+  });
 }

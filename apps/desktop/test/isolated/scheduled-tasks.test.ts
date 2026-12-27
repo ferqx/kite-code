@@ -7,8 +7,9 @@ import {
   latestScheduledOccurrence,
   nextScheduledOccurrence,
   parseScheduledTaskInput,
+  parseScheduledTaskSaveInput,
 } from '../../electron/scheduled-tasks';
-import type { ScheduledTaskInput } from '../../src/scheduled-task-types';
+import { type ScheduledTaskInput, validWorktreeBranch } from '../../src/scheduled-task-types';
 
 const schedule = { frequency: 'daily' as const, time: '02:30', timeZone: 'America/New_York' };
 const at = (s: string) => Date.parse(s);
@@ -57,6 +58,124 @@ test('host clock rebinding changes only current task metadata and preserves unkn
   } finally {
     db.close();
   }
+});
+test('fixed zone, isolated runs and skip policy survive clock rebinding, persistence and maintenance', () => {
+  const { db, data } = fixture();
+  try {
+    const now = at('2026-10-15T00:00Z');
+    const fixed = {
+      ...input,
+      independentWorktree: true as const,
+      schedule: {
+        ...input.schedule,
+        timeZone: 'Asia/Shanghai',
+        fixedTimeZone: 'Asia/Shanghai',
+        missed: 'skip' as const,
+      },
+    };
+    data.saveScheduledTask(fixed, now);
+    data.syncScheduledTaskTimeZone('America/New_York', now + 60000, 'store');
+    expect(data.scheduledTasks()[0]).toMatchObject({
+      ...fixed,
+      nextRunAt: at('2026-10-15T02:00Z'),
+    });
+    expect(data.claimScheduledTask('task', at('2026-10-18T02:01Z'))).toBeNull();
+    expect(data.scheduledTaskRuns()).toHaveLength(0);
+    expect(data.scheduledTasks()[0]!.nextRunAt).toBe(at('2026-10-19T02:00Z'));
+    const run = data.claimScheduledTask('task', at('2026-10-19T02:00:59Z'));
+    expect(run?.occurrenceAt).toBe(at('2026-10-19T02:00Z'));
+    expect(run?.task).toMatchObject(fixed);
+    expect(data.claimScheduledTask('task', at('2026-10-20T02:00Z'))).toBeNull();
+    expect(() => verifyDesktopScheduleRows(db)).not.toThrow();
+    expect(() => parseScheduledTaskInput({ ...fixed, workspaceId: null })).toThrow();
+    expect(() =>
+      parseScheduledTaskInput({ ...fixed, schedule: { ...fixed.schedule, fixedTimeZone: 'UTC' } }),
+    ).toThrow();
+    expect(() =>
+      parseScheduledTaskInput({ ...fixed, schedule: { ...fixed.schedule, missed: 'replay' } }),
+    ).toThrow();
+  } finally {
+    db.close();
+  }
+});
+test('the named worktree branch survives storage, edits and the original run snapshot', () => {
+  const { db, data } = fixture();
+  try {
+    const now = at('2026-10-15T00:00Z');
+    const task = { ...input, independentWorktree: true as const, worktreeBranch: 'release/修复' };
+    const { timeZone: _zone, ...schedule } = task.schedule;
+    expect(parseScheduledTaskSaveInput({ ...task, schedule })).toEqual({ ...task, schedule });
+    data.saveScheduledTask(task, now);
+    const run = data.claimScheduledTask('task', now, { manual: true })!;
+    expect(run.task.worktreeBranch).toBe(task.worktreeBranch);
+    const history = db.query('SELECT state FROM scheduled_task_runs').get();
+    data.saveScheduledTask({ ...task, worktreeBranch: 'next' }, now + 1);
+    expect(data.scheduledTasks()[0]?.worktreeBranch).toBe('next');
+    data.saveScheduledTask(input, now + 2);
+    expect(data.scheduledTasks()[0]).not.toHaveProperty('worktreeBranch');
+    expect(db.query('SELECT state FROM scheduled_task_runs').get()).toEqual(history);
+    expect(data.scheduledTaskRuns()[0]?.task.worktreeBranch).toBe(task.worktreeBranch);
+    verifyDesktopScheduleRows(db);
+    db.exec(
+      "UPDATE scheduled_task_runs SET state=json_set(state,'$.task.worktreeBranch','HEAD~1')",
+    );
+    expect(() => data.scheduledTaskRuns()).toThrow('scheduled_task_invalid');
+    expect(() => verifyDesktopScheduleRows(db)).toThrow('backup_ui_invalid');
+  } finally {
+    db.close();
+  }
+});
+test('scheduled worktree branches are literal short names within the qualified UTF-8 limit', () => {
+  const task = { ...input, independentWorktree: true as const };
+  for (const worktreeBranch of ['main', 'feature/修复', 'x'.repeat(245), `${'分'.repeat(81)}ab`]) {
+    expect(validWorktreeBranch(worktreeBranch)).toBe(true);
+    expect(parseScheduledTaskInput({ ...task, worktreeBranch }).worktreeBranch).toBe(
+      worktreeBranch,
+    );
+  }
+  for (const worktreeBranch of [
+    '',
+    null,
+    ['main'],
+    'HEAD',
+    '@',
+    '-option',
+    'refs/heads/main',
+    'refs/remotes/origin/main',
+    'topic~2',
+    'topic^',
+    'topic@{1}',
+    'topic:path',
+    'a..b',
+    'topic/*',
+    'a?b',
+    'a[b',
+    'a\\b',
+    '/main',
+    'main/',
+    'a//b',
+    'a/.git',
+    'a.lock/b',
+    'topic.',
+    'a b',
+    'a\nb',
+    'a\u0000b',
+    'a\u202eb',
+    '\ud800',
+    'x'.repeat(246),
+    '分'.repeat(82),
+  ]) {
+    expect(validWorktreeBranch(worktreeBranch)).toBe(false);
+    expect(() => parseScheduledTaskInput({ ...task, worktreeBranch })).toThrow(
+      'scheduled_task_invalid',
+    );
+  }
+  for (const invalid of [
+    { ...input, worktreeBranch: 'main' },
+    { ...task, workspaceId: null, worktreeBranch: 'main' },
+    { ...task, workspaceId: '', worktreeBranch: 'main' },
+  ])
+    expect(() => parseScheduledTaskInput(invalid)).toThrow('scheduled_task_invalid');
 });
 test('recurrence skips DST gaps and uses first overlap only', () => {
   expect(new Date(nextScheduledOccurrence(schedule, at('2026-03-07T08:00Z'))).toISOString()).toBe(

@@ -71,6 +71,7 @@ async function providerLifecycle(page: import('playwright').Page) {
   await editor.locator('[data-model-trigger]').click();
   await page.getByText(label, { exact: true }).click();
   await page.getByText('First alias', { exact: true }).last().click();
+  await page.getByRole('dialog', { name: '模型与思考程度', exact: true }).press('Escape');
   await editor.getByRole('button', { name: '创建', exact: true }).click();
   await editor.waitFor({ state: 'hidden' });
   const task = page.locator('.scheduled-card').filter({ hasText: 'Fixture schedule' });

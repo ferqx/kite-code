@@ -52,6 +52,7 @@ function desktopSessionSummary(
     return {
       sessionId: session.id,
       displayName: session.title || displayText('activity', 'newChat'),
+      ...(run?.isActive || queued || compressionActive ? { active: true } : {}),
       ...(worktreePreparation && { worktreePreparation }),
       status: directory.unavailable
         ? displayText('activity', 'lastConfirmedState')
@@ -74,6 +75,7 @@ function desktopSessionSummary(
   return {
     sessionId: session.id,
     displayName: session.title || displayText('activity', 'newChat'),
+    ...(active || compressionActive ? { active: true } : {}),
     ...(worktreePreparation && { worktreePreparation }),
     status: !observed
       ? displayText('activity', 'awaitingStatus')
@@ -149,6 +151,7 @@ function sameSessionSummary(left: SessionSummary | undefined, right: SessionSumm
       left.sessionId === right.sessionId &&
       left.displayName === right.displayName &&
       left.status === right.status &&
+      left.active === right.active &&
       left.updatedAt === right.updatedAt &&
       left.worktreePreparation === right.worktreePreparation &&
       left.pendingInteractions === right.pendingInteractions)

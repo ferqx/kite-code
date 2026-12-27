@@ -167,7 +167,7 @@ Desktop 给会话绑定 `firstInputCommandId` 时，Store 按原输入、当前 
 - [Store 端口](src/storage/port.ts)：宿主使用的具名查询和事务；[记录](src/storage/types.ts)保存业务事实，非完整内存 State。
 - [上下文选择与结果](src/storage/sqlite/context/README.md)：当前选择、完整历史和准确结果引用分开保存；双游标读取固定同一选择与顺序上界。
 - [Profile 入口](src/profile.ts)：`selectProfile({dataRoot, profile})` 只读确定规范 data-root、逻辑名称与稳定 `profileAccessKey`，供 launcher 在启动前固定目标；import 与选择均不创建目录、取得锁或打开数据库。
-- [离线维护入口](src/maintenance/README.md)负责显式备份、恢复和 GC。当前 Desktop DB11–13 的完整私有资产由 [manifest v21](src/maintenance/README.md#desktop-db1113-与-manifest-v21)承载。维护连接或句柄关闭未确认时，保留原资源、临时目录与 Profile 排他权至宿主实际退出。
+- [离线维护入口](src/maintenance/README.md)负责显式备份、恢复和 GC。当前 Desktop DB11–13 的完整私有资产由 [manifest v21](src/maintenance/README.md#desktop-db1113-与-manifest-v21)承载。维护连接或句柄关闭未确认时，保留原资源、临时目录与 Profile 排他权至宿主实际退出。 [定时任务的离线校验](src/maintenance/desktop-schedules.ts)同时核对任务和运行快照的固定时区、错过处理和工作树选项。调度仍归 Desktop Main。
 - [Profile 使用权入口](src/platform/README.md)供 SQLite 等宿主显式取得共享使用权。Electron Node 宿主调用原生锁端口，Desktop 的可信一次性 helper 可把同一锁交给 Main 持有的继承 fd。纯身份入口只做规范路径和 Profile 标识解析。
 - [制品使用权入口](src/artifact-access.ts)：显式候选 shared/exclusive OS 使用锁，import 不 acquire，不授予 Profile/Store/执行权限；终端安装器与运行中的宿主共享此协议。
 - [资源入口](src/resources.ts)：`createWorkspaceSerialLocks(profile)` 显式建立同 profile/Workspace 的共享 OS 串行键后端，宿主注入 Runtime；import 不打开资源，普通扩展不取得锁对象。

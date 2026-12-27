@@ -1,6 +1,24 @@
 import type { Database } from '../storage/sqlite/driver';
 import { MaintenanceError } from './types';
 
+/** Match Desktop's short local ref input, including the worker's 256-byte qualified ref limit. */
+function validWorktreeBranch(value: unknown) {
+  return (
+    typeof value === 'string' &&
+    value.length > 0 &&
+    Buffer.byteLength(value) <= 245 &&
+    value !== 'HEAD' &&
+    value !== '@' &&
+    !value.startsWith('-') &&
+    !value.startsWith('refs/') &&
+    !value.endsWith('.') &&
+    !value.includes('..') &&
+    !value.includes('@{') &&
+    !/[\p{Cc}\p{Cf}\p{Cs}\s~^:?*\\[]/u.test(value) &&
+    value.split('/').every((part) => part && !part.startsWith('.') && !part.endsWith('.lock'))
+  );
+}
+
 /** Frozen DB10 caller metadata. Restore retains original Store binding; never dispatches work. */
 export function verifyDesktopScheduleRows(db: Database) {
   const id = (v: unknown) => typeof v === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(v);
@@ -34,11 +52,15 @@ export function verifyDesktopScheduleRows(db: Database) {
         'createdAt',
         'updatedAt',
       ],
-      ['reasoningEffort', 'permissionMode'],
+      ['reasoningEffort', 'permissionMode', 'independentWorktree', 'worktreeBranch'],
     );
     if (
       ![t.id, t.storeId].every(id) ||
       (t.workspaceId !== null && !id(t.workspaceId)) ||
+      (t.independentWorktree !== undefined &&
+        (t.independentWorktree !== true || t.workspaceId === null)) ||
+      (t.worktreeBranch !== undefined &&
+        (t.independentWorktree !== true || !validWorktreeBranch(t.worktreeBranch))) ||
       typeof t.modelId !== 'string' ||
       (!(
         allowUnbound &&
@@ -69,13 +91,15 @@ export function verifyDesktopScheduleRows(db: Database) {
     )
       throw Error();
     const s = object(t.schedule);
-    keys(s, ['frequency', 'time', 'timeZone'], ['weekday']);
+    keys(s, ['frequency', 'time', 'timeZone'], ['weekday', 'fixedTimeZone', 'missed']);
     if (
       typeof s.frequency !== 'string' ||
       !['daily', 'weekdays', 'weekly'].includes(s.frequency) ||
       typeof s.time !== 'string' ||
       !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(s.time) ||
       typeof s.timeZone !== 'string' ||
+      (s.fixedTimeZone !== undefined && s.fixedTimeZone !== s.timeZone) ||
+      (s.missed !== undefined && s.missed !== 'skip') ||
       s.timeZone.length > 128 ||
       /^[+-]/.test(s.timeZone) ||
       (s.weekday !== undefined &&

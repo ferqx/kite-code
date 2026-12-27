@@ -14,7 +14,11 @@ import { ScrollArea } from './components/ui/scroll-area';
 import { useTranslation } from './i18n';
 
 import { ScheduledTaskHistory } from './ScheduledTaskHistory';
-import type { ScheduledTaskSummary, ScheduledTasksProps } from './scheduled-task-types';
+import {
+  type ScheduledTaskSummary,
+  type ScheduledTasksProps,
+  scheduledWorktreeLabel,
+} from './scheduled-task-types';
 import { UtilityBackLink } from './UtilityBackLink';
 import { Button } from './ui';
 
@@ -36,6 +40,8 @@ export function ScheduledTaskDetails({
   onOpenRun?: ScheduledTasksProps['onOpenRun'];
 }) {
   const localize = useTranslation('content');
+  const worktree = scheduledWorktreeLabel(task);
+  const project = worktree ? `${task.workspaceLabel} · ${worktree}` : task.workspaceLabel;
 
   const headingId = useId();
   const promptId = useId();
@@ -86,7 +92,7 @@ export function ScheduledTaskDetails({
                 />
                 <span className="sr-only">{localize('project')}</span>
               </dt>
-              <dd>{task.workspaceLabel}</dd>
+              <dd title={project}>{project}</dd>
             </div>
             <div>
               <dt>

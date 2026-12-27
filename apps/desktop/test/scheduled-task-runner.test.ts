@@ -99,6 +99,38 @@ test('list bounds actual escaped JSON bytes for maximal control-character run er
   }
 });
 
+test('edits preserve legacy skip while new tasks catch up only the latest occurrence', async () => {
+  const f = fixture(),
+    c = fakeClient(f);
+  Object.assign(c.client, {
+    listAllWorkspaces: async () => [{ id: 'workspace' }],
+    getModelSettings: async () => ({ models: [{ id: 'fixed', enabled: true, configured: true }] }),
+  });
+  const runner = new ScheduledTaskRunner(c.client, f.data, {
+    clock: f.clock,
+    timeZone: () => 'UTC',
+  });
+  const { nextRunAt, createdAt: _created, updatedAt: _updated, ...input } = f.task;
+  try {
+    f.data.saveScheduledTask(
+      { ...input, schedule: { ...input.schedule, missed: 'skip' } },
+      f.clock.now(),
+    );
+    const draft = { ...input, schedule: { frequency: 'daily' as const, time: '09:00' } };
+    await runner.save({ ...draft, name: 'Renamed' }, 'update');
+    await runner.save({ ...draft, id: 'new-task' }, 'create');
+    const day = 24 * 60 * 60 * 1000;
+    f.advance(2 * day + 3 * 60_000);
+    expect(f.data.claimScheduledTask('task', f.clock.now())).toBeNull();
+    expect(f.data.claimScheduledTask('new-task', f.clock.now())?.occurrenceAt).toBe(
+      nextRunAt! + 2 * day,
+    );
+    expect(c.posts).toEqual([]);
+  } finally {
+    f.db.close();
+  }
+});
+
 test('an edit deleted during read-only validation cannot become a new enabled task', async () => {
   const f = fixture(),
     c = fakeClient(f);

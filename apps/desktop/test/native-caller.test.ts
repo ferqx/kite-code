@@ -37,6 +37,50 @@ registerJournalTests();
 registerObservationTests();
 registerSubmissionTests();
 
+test('cold attach waits for the queued same-session refresh after approval invalidation during Git preparation', async () => {
+  const connection = client();
+  connection.serverInfo!.capabilities.push('session_state', 'session_reconciliation');
+  let activations = 0;
+  connection.reconcileSessionState = (id) => {
+    activations++;
+    return connection.getView(id);
+  };
+  connection.getSessionState = (id) => connection.getView(id);
+  const caller = new NativeCaller(connection, () => {});
+  const ready = Promise.withResolvers<void>();
+  const branch = Promise.withResolvers<void>();
+  try {
+    caller.prepareWorkspaceBranch = async () => {
+      ready.resolve();
+      await branch.promise;
+    };
+    const attaching = caller.invoke({
+      method: 'attach',
+      sidebarPaging: true,
+      restoreSidebarSelection: { storeId: 'store', sessionId: 's' },
+    });
+    await ready.promise;
+    await caller.drainRefresh();
+    const signal = caller.observer!.signal;
+    caller.scheduleSelectionRefresh(signal);
+    caller.controller.invalidateSelection();
+    caller.permissionUnavailable = true;
+    caller.scheduleSelectionRefresh(signal);
+    await caller.drainRefresh();
+    expect(caller.controller.snapshot).toBeUndefined();
+    expect(caller.refreshRequested).toBe(true);
+    branch.resolve();
+    const state = (await attaching) as NativeState;
+    expect(state.selection?.session.id).toBe('s');
+    expect(state.selection?.permissionUnavailable).toBe(false);
+    expect(activations).toBe(1);
+    expect(connection.writes).toBe(0);
+  } finally {
+    branch.resolve();
+    await caller.close();
+  }
+});
+
 test('dedicated preview geometry channel rejects foreign frames and cannot acknowledge a missing view or start caller', async () => {
   const auth = authority();
   const handlers = new Map<string, (event: IpcMainInvokeEvent, value: unknown) => unknown>();

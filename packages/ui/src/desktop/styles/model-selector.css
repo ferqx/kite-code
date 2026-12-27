@@ -71,7 +71,8 @@
     (var(--select-line-height) + 12px + var(--selection-panel-padding))
   );
   min-height: 0;
-  flex: 0 1 clamp(58px, var(--model-rows) + var(--group-rows), 236px);
+  /* Reserve one provider heading and three options when there is room. */
+  flex: 0 1 clamp(124px, var(--model-rows) + var(--group-rows), 236px);
 }
 .model-list-scroll [data-slot="scroll-area-viewport"] {
   overscroll-behavior: contain;

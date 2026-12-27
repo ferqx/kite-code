@@ -11,6 +11,7 @@ import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import type { Store } from '@kite-ai/agent/storage';
 import { launchPairedService } from '@kite-ai/service/paired';
 import { directoryLink, privateDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { routeId } from '../../../service/src/user-configuration';
 import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeDesktop } from '../../scripts/build-native';
 import { assertNativeFileRead } from '../native-file-result.fixture';
@@ -199,6 +200,7 @@ test.skipIf(process.platform !== 'darwin')(
         ['second', 'New task: SECOND_ACTUAL_RUN: read then update original and create second file'],
       ] as const) {
         await client.startRun('s', {
+          modelId: routeId('fixed', 'fixed'),
           expectedStoreId: storeId,
           commandId,
           kind: 'run.start',

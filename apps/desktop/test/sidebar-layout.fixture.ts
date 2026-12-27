@@ -330,43 +330,130 @@ export async function verifyScheduledTaskLayout(browser: Browser, url: string, a
       await expect(dot).toHaveCount(0);
       await expect(moreIcon).toBeVisible();
       await expect(search).toHaveValue('每周报告');
-      await page.setViewportSize({ width: 510, height: 630 });
+      await page.setViewportSize({ width: 510, height: 500 });
       const create = page.getByRole('button', { name: '新建', exact: true });
       await create.click();
       const createDialog = page.getByRole('dialog', { name: '新建定时任务' });
-      await expect(createDialog.getByRole('textbox', { name: /名称/ })).toBeFocused();
+      const taskName = createDialog.getByRole('textbox', { name: /名称/ });
+      await expect(taskName).toBeFocused();
+      await expect(taskName).toHaveAttribute('placeholder', '输入任务名称');
+      await expect(taskName).toHaveValue('');
+      await taskName.fill('晨间问候');
+      await expect(createDialog.locator('input[name="name"]:placeholder-shown')).toHaveCount(0);
+      await taskName.clear();
+      await expect(createDialog.locator('input[name="name"]:placeholder-shown')).toBeVisible();
+      const createProject = createDialog.getByRole('button', { name: '项目', exact: true });
+      const settings = createDialog.getByRole('button', { name: '更多设置', exact: true });
+      await expect(createProject).toHaveText('不关联项目');
+      await expect(settings).toHaveCount(0);
+      await expect(createDialog.getByText('运行位置')).toHaveCount(0);
+      const picker = page.getByRole('dialog', { name: '项目', exact: true });
+      const projectSearch = picker.getByRole('textbox', { name: '搜索项目' });
+      const noProject = picker.getByRole('button', { name: '不关联项目', exact: true });
+      await createProject.click();
+      await expect(projectSearch).toBeFocused();
+      await expect(noProject).toHaveAttribute('aria-pressed', 'true');
+      await projectSearch.fill('missing');
+      await expect(picker.getByRole('button', { name: /添加项目/ })).toHaveCount(0);
+      await expect(picker.getByText('没有匹配的项目')).toBeVisible();
+      await expect(noProject).toBeVisible();
+      await projectSearch.press('Escape');
+      await expect(createProject).toBeFocused();
+      await createProject.click();
+      await expect(projectSearch).toHaveValue('');
+      await projectSearch.fill('  WORKSpacE ');
+      await projectSearch.press('Enter');
+      await expect(createProject).toHaveText('Workspace');
+      await expect(createProject).toBeFocused();
+      await expect(createDialog).toBeVisible();
+      await settings.click();
+      const options = page.getByRole('dialog', { name: '更多设置', exact: true });
+      const tree = options.getByRole('switch', { name: '新建工作树' });
+      const branch = options.getByRole('button', { name: '起始分支' });
+      await expect(tree).not.toBeChecked();
+      await expect(branch).toHaveCount(0);
+      await tree.click();
+      await expect(branch).toHaveText('跟随当前分支');
+      await branch.click();
+      await expect(page.getByRole('menuitemradio', { name: /main/ })).toHaveCount(1);
+      await page.getByRole('menuitemradio', { name: 'release/next' }).click();
+      await expect(branch).toHaveText('release/next');
+      await expect(branch).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(options).toHaveCount(0);
+      await expect(settings).toBeFocused();
+      await expect(createDialog.getByText('工作树 · release/next')).toBeVisible();
+      await page.screenshot({ path: path.join(artifact, `scheduled-branch-${platform}.png`) });
+      await createProject.click();
+      await noProject.click();
+      await expect(settings).toHaveCount(0);
+      await expect(createDialog.getByText('工作树 · release/next')).toHaveCount(0);
+      const scrollport = async (dialog: Locator) => {
+        await expect(dialog.getByRole('button', { name: '错过运行时' })).toHaveCount(0);
+        const time = (await dialog.locator('input[type="time"]').boundingBox())!;
+        const zone = (await dialog.getByRole('button', { name: '时区' }).boundingBox())!;
+        expect(zone.x).toBeGreaterThan(time.x + time.width);
+        expect(Math.abs(zone.y - time.y)).toBeLessThan(1);
+        const result = await dialog.evaluate((node) => {
+          const body = node.querySelector<HTMLElement>('.dialog-body')!;
+          const footer = node.querySelector('.dialog-footer')!;
+          const top = footer.getBoundingClientRect().top;
+          body.scrollTop = body.scrollHeight;
+          return {
+            gap:
+              node.getBoundingClientRect().left +
+              node.clientLeft +
+              node.clientWidth -
+              body.getBoundingClientRect().right,
+            horizontalOverflow: body.scrollWidth - body.clientWidth,
+            scrolled: body.scrollTop > 0,
+            fixed: footer.getBoundingClientRect().top === top,
+          };
+        });
+        expect(Math.abs(result.gap)).toBeLessThan(1);
+        expect(result.horizontalOverflow).toBe(0);
+        expect(result.scrolled).toBe(true);
+        expect(result.fixed).toBe(true);
+      };
+      await scrollport(createDialog);
       await expect(
-        createDialog.getByRole('button', { name: '权限：自动执行', exact: true }),
-      ).toHaveText('自动执行');
+        createDialog.getByRole('button', { name: '权限：自动审批', exact: true }),
+      ).toHaveText('自动审批');
       const taskModel = createDialog.locator('[data-model-trigger]');
-      const taskEffort = createDialog.locator('[data-effort-trigger]');
+      await expect(createDialog.locator('[data-effort-trigger]')).toHaveCount(0);
+      await expect(createDialog.getByText('请选择模型。')).toHaveCount(0);
       await taskModel.click();
-      const models = page.getByRole('dialog', { name: '模型', exact: true });
-      await expect(models.getByRole('combobox')).toBeFocused();
+      const models = page.getByRole('dialog', { name: '模型与思考程度', exact: true });
+      const modelSearch = models.getByRole('combobox');
+      const modelList = models.locator('[data-model-scroll]');
+      await expect(modelSearch).toBeFocused();
+      await expect(modelList).toHaveCSS('height', '124px');
       await expect(models.getByRole('slider')).toHaveCount(0);
       await models.getByRole('option', { name: '选择模型 model-b' }).click();
+      const effort = models.getByRole('slider', { name: '思考程度' });
+      await expect(effort).toHaveAttribute('aria-valuetext', '中');
+      await expect(modelList).toHaveCSS('height', '124px');
+      await modelSearch.fill('no-such-model');
+      await expect(models.getByRole('option')).toHaveCount(0);
+      await expect(modelList).toHaveCSS('height', '124px');
+      await expect(effort).toBeInViewport({ ratio: 1 });
+      await modelSearch.clear();
+      await effort.press('End');
+      await expect(effort).toHaveAttribute('aria-valuetext', '高');
+      await page.screenshot({ path: path.join(artifact, `scheduled-effort-${platform}.png`) });
+      await page.keyboard.press('Escape');
       await expect(models).toHaveCount(0);
       await expect(taskModel).toBeFocused();
-      await expect(taskModel).toContainText('Model B');
-      await taskEffort.press('ArrowDown');
-      const effortMenu = page.getByRole('menu', { name: '思考程度' });
-      await expect(effortMenu.getByRole('menuitemradio')).toHaveText(['轻度', '中', '高']);
-      await expect(effortMenu.getByRole('menuitemradio', { checked: true })).toHaveText('中');
-      await page.screenshot({ path: path.join(artifact, `scheduled-effort-${platform}.png`) });
-      await page.keyboard.press('End');
-      await expect(
-        effortMenu.getByRole('menuitemradio', { name: '高', exact: true }),
-      ).toBeFocused();
-      await page.keyboard.press('Enter');
-      await expect(taskEffort).toBeFocused();
-      await expect(taskEffort).toHaveText('高');
-      await expect(taskModel).toContainText('Model B');
+      await expect(taskModel).toHaveAccessibleName(
+        '模型：Model B Extended Reasoning Route，思考程度：高',
+      );
       await page.keyboard.press('Escape');
       await expect(create).toBeFocused();
 
       await more.click();
       await page.getByRole('menuitem', { name: '编辑', exact: true }).click();
       const editDialog = page.getByRole('dialog', { name: '编辑定时任务' });
+      await scrollport(editDialog);
       const permissions = editDialog.getByRole('button', { name: /^权限：(跟随默认|完全访问)$/ });
       await expect(permissions).toHaveText('跟随默认');
       await permissions.click();
@@ -376,7 +463,7 @@ export async function verifyScheduledTaskLayout(browser: Browser, url: string, a
       await expect(permissionMenu.getByRole('menuitemradio')).toHaveText([
         '跟随默认',
         '工作区内修改',
-        '自动执行',
+        '自动审批',
         '完全访问',
       ]);
       await permissionMenu.screenshot({
@@ -405,7 +492,9 @@ export async function verifyScheduledTaskLayout(browser: Browser, url: string, a
       await expect(editDialog.getByRole('textbox', { name: /名称/ })).toHaveValue('每周报告');
       const project = editDialog.getByRole('button', { name: '项目', exact: true });
       await project.click();
-      await page.getByRole('menuitemradio', { name: '不关联项目', exact: true }).click();
+      await expect(projectSearch).toBeFocused();
+      await expect(picker.getByRole('button', { name: /添加项目/ })).toHaveCount(0);
+      await noProject.click();
       await expect(project).toHaveText('不关联项目');
       await page.screenshot({ path: path.join(artifact, `scheduled-permissions-${platform}.png`) });
       await editDialog.getByRole('button', { name: '保存', exact: true }).click();

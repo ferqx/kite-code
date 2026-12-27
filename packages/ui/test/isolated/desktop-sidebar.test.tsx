@@ -354,7 +354,14 @@ test('sidebar selection follows the visible page without highlighting a retained
     const current = document.querySelectorAll('.sidebar [aria-current="page"]');
     expect(current).toHaveLength(1);
     expect(current[0]!.textContent).toBe(page.label);
-    const flatAction = page.label === '新对话' || page.label === '定时任务';
+    if (page.props.scheduledTasks) {
+      const paths = (icon: Element) =>
+        Array.from(icon.querySelectorAll('path'), (path) => path.getAttribute('d'));
+      const emptyIcon = paths(document.querySelector('.scheduled-empty-icon svg')!);
+      expect(emptyIcon.length).toBeGreaterThan(0);
+      expect(paths(current[0]!.querySelector('svg')!)).toEqual(emptyIcon);
+    }
+    const flatAction = ['新对话', '定时任务', '工作台'].includes(page.label);
     expect(current[0]!.classList.contains('sidebar-navigation-action')).toBe(flatAction);
     if (flatAction) {
       expect(current[0]!.getAttribute('data-variant')).toBe('plain');
