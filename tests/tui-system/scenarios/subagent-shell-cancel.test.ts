@@ -36,7 +36,19 @@ type Run = {
 
 test('cancels an executing child process and persists cleanup before the successor', async () => {
   const workspace = createTestWorkspace({
-    configOverrides: { language: 'en-US', interactionMode: 'full', sandbox: { enabled: false } },
+    configOverrides: {
+      language: 'en-US',
+      interactionMode: 'full',
+      sandbox: { enabled: false },
+      tools: [
+        'task.spawn',
+        'task.list',
+        'task.events',
+        'shell.execute',
+        'shell.read',
+        'shell.stop',
+      ],
+    },
   });
   const server = createMockModelServer();
   let tui: PtyProcess | undefined;
@@ -76,8 +88,7 @@ writeFileSync('late-side-effect.txt', 'unexpected completion');
               name: 'spawn_agent',
               args: {
                 task_name: 'Cancellable shell child',
-                preset: 'code',
-                prompt: 'Run the heartbeat command.',
+                message: 'Run the heartbeat command.',
               },
             },
           ],
@@ -89,8 +100,8 @@ writeFileSync('late-side-effect.txt', 'unexpected completion');
           tool_calls: [
             {
               id: 'child-shell',
-              name: 'shell.execute',
-              args: { key: 'original-child-shell', command, timeoutMs: 60_000 },
+              name: 'exec_command',
+              args: { cmd: command },
             },
           ],
         },
@@ -223,7 +234,7 @@ writeFileSync('late-side-effect.txt', 'unexpected completion');
         const saved = observe();
         return (
           saved?.root.status === 'cancelled' &&
-          saved.child?.state === 'cancelled' &&
+          saved.child?.completed_cursor != null &&
           saved.childRun?.status === 'cancelled' &&
           saved.shell?.state === 'cancelled'
         );
@@ -237,15 +248,40 @@ writeFileSync('late-side-effect.txt', 'unexpected completion');
     expect(stopped.task?.state).toBe('succeeded');
     expect(JSON.parse(stopped.task!.result_json!)).toMatchObject({
       outcome: 'succeeded',
-      details: { accepted: true, agent_id: stopped.child!.child_session_id, state: 'queued' },
+      details: {
+        accepted: true,
+        agent_id: stopped.child!.child_session_id,
+        state: expect.stringMatching(/^(queued|running)$/),
+      },
     });
     expect(JSON.parse(stopped.shell!.result_json!)).toMatchObject({
       outcome: 'cancelled',
-      details: { groupStopped: true },
+      details:
+        process.platform === 'win32'
+          ? {
+              processTreeStopped: true,
+              cleanupConfirmed: true,
+              ownedProcesses: { closed: true, job: { activeProcesses: 0, treeStopped: true } },
+            }
+          : { groupStopped: true },
     });
+    // The heartbeat is an actual effect. An interrupted foreground Tool may
+    // settle before the Job's stop proof and must retain that uncertainty.
+    const unknown = stopped.shellTool?.state === 'outcome_unknown';
+    if (unknown) {
+      expect(JSON.parse(stopped.shellTool!.result_json!)).toMatchObject({
+        outcome: 'outcome_unknown',
+        details: { code: 'cancel_requested', adapterAttempted: true, dispatchCommitted: true },
+      });
+    }
+    const outcome = unknown ? 'outcome_unknown' : 'cancelled';
+    expect(stopped.child!.state).toBe(outcome);
     expect(JSON.parse(stopped.child!.result_json!)).toMatchObject({
-      outcome: 'cancelled',
+      outcome,
       details: {
+        ...(unknown
+          ? { childSettlement: 'attached_effect_unknown', originalOutcome: 'cancelled' }
+          : {}),
         childSessionId: stopped.child!.child_session_id,
         runId: stopped.childRun!.id,
         status: 'cancelled',

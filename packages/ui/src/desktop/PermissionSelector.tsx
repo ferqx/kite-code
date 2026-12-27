@@ -10,7 +10,6 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuGroup,
-  DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
@@ -44,7 +43,7 @@ const permissionModes = [
 type PermissionMode = PermissionModeState['mode'];
 
 interface PermissionSelectorProps {
-  sandboxGuard?: { busy: boolean; enable(): void };
+  sandboxGuard?: { busy: boolean };
   mode?: PermissionMode;
   language: DialogLanguage;
   onChange: (mode: PermissionMode) => void;
@@ -74,14 +73,11 @@ export function PermissionSelector({
 }: PermissionSelectorProps) {
   const locale = normalizeDialogLanguage(language);
   const followDefault = field?.onFollowDefault;
-  const label =
-    sandboxGuard && mode === 'accept_edits'
-      ? translate(locale, 'settings', 'sandboxGuardAsk')
-      : translate(
-          locale,
-          'permissions',
-          mode ? `${mode}Label` : followDefault ? 'followDefault' : 'placeholder',
-        );
+  const label = translate(
+    locale,
+    'permissions',
+    mode ? `${mode}Label` : followDefault ? 'followDefault' : 'placeholder',
+  );
   const accessibleLabel = translate(
     locale,
     'permissions',
@@ -135,20 +131,13 @@ export function PermissionSelector({
         sideOffset={6}
         aria-label={translate(locale, 'permissions', 'name')}
       >
-        {!field && (
-          <DropdownMenuLabel className="permission-menu-heading">
-            <span>{translate(locale, 'permissions', 'heading')}</span>
-            <small>{translate(locale, 'permissions', 'helper')}</small>
-          </DropdownMenuLabel>
-        )}
         <DropdownMenuRadioGroup
           value={value}
           onValueChange={(selection) => {
             if (selection === 'default') followDefault?.();
             else {
               const option = permissionModes.find(({ value }) => value === selection);
-              if (option?.value === 'auto' && sandboxGuard) sandboxGuard.enable();
-              else if (option) onChange(option.value);
+              if (option) onChange(option.value);
             }
           }}
         >
@@ -181,16 +170,13 @@ export function PermissionSelector({
                 >
                   <HugeiconsIcon icon={option.icon} aria-hidden="true" />
                   <span className="permission-menu-copy">
-                    <span>
-                      {sandboxGuard && option.value !== 'full'
-                        ? translate(
-                            locale,
-                            'settings',
-                            option.value === 'auto' ? 'sandboxGuardEnable' : 'sandboxGuardAsk',
-                          )
-                        : translate(locale, 'permissions', `${option.value}MenuLabel`)}
-                    </span>
-                    {!field && (!sandboxGuard || option.value === 'full') && (
+                    <span>{translate(locale, 'permissions', `${option.value}MenuLabel`)}</span>
+                    {sandboxGuard && option.value === 'auto' && (
+                      <span className="permission-menu-requirement">
+                        {translate(locale, 'settings', 'sandboxGuardRequired')}
+                      </span>
+                    )}
+                    {!field && (
                       <small>{translate(locale, 'permissions', `${option.value}Detail`)}</small>
                     )}
                   </span>

@@ -22,7 +22,12 @@ import {
   replyPreviewResponse,
 } from './desktop-reply-preview';
 import { desktopRuntime } from './desktop-runtime';
-import { desktopShellSettingsPath, desktopShellSettingsSchema } from './desktop-shell';
+import {
+  desktopSandboxPath,
+  desktopSandboxReply,
+  desktopShellSettingsPath,
+  desktopShellSettingsSchema,
+} from './desktop-shell';
 import {
   desktopStartupWorktreePath,
   type StartupWorktreeRequest,
@@ -952,6 +957,21 @@ export async function launchPairedService(options: PairedServiceOptions) {
             }
           : undefined,
       desktopShell,
+      desktopSandbox:
+        options.windowsDesktop && bootstrap.storeId
+          ? async (enabled?: boolean) => {
+              if (closing) throw new PairedServiceError('service_draining');
+              const response = await fetch(new URL(desktopSandboxPath, endpoint), {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ expectedStoreId: bootstrap.storeId, enabled }),
+                redirect: 'error',
+                signal: AbortSignal.timeout(10000),
+              });
+              if (!response.ok) throw new PairedServiceError('sandbox_guard_unavailable');
+              return desktopSandboxReply.parse(await response.json());
+            }
+          : undefined,
       desktopWorktreeSettings,
       startupWorktree,
       registryMcpCredential,

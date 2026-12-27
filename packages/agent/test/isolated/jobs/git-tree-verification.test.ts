@@ -43,6 +43,40 @@ test('late joins wrap around and different identities never share', async () => 
   expect(other).toBe(3);
 });
 
+test('a stalled batch keeps its own handles while late readers complete a fresh full pass', async () => {
+  const verify = createGitTreeVerifier();
+  const held = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  const offsets: number[] = [];
+  let closed = false;
+  const controller = new AbortController();
+  const first = verify(
+    'same',
+    201,
+    async () => {
+      started.resolve();
+      await held.promise;
+      closed = true;
+    },
+    controller.signal,
+  );
+  await started.promise;
+  try {
+    const read = async (offset: number) => {
+      offsets.push(offset);
+    };
+    await Promise.all([verify('same', 201, read), verify('same', 201, read)]);
+    expect(offsets).toEqual([0, 100, 200]);
+    expect(closed).toBeFalse();
+    controller.abort(Error('cancel original'));
+    expect(closed).toBeFalse();
+  } finally {
+    held.resolve();
+  }
+  await expect(first).rejects.toThrow('cancel original');
+  expect(closed).toBeTrue();
+});
+
 test('one cancellation does not cancel peers, failures reject all and allow fresh checks', async () => {
   const verify = createGitTreeVerifier();
   const controller = new AbortController();

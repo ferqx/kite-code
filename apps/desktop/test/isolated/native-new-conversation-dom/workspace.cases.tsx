@@ -7,6 +7,165 @@ import { nextDesktopPresentation, promptValue } from '../../native-page-dom.fixt
 import { chatRunConfiguration, fixture, NativeDesktop } from './fixture';
 
 export function registerWorkspaceTests() {
+  test('Windows retries an interrupted startup read once and keeps a failed offer actionable', async () => {
+    const f = fixture(false, true, 'accept_edits', { withoutSelection: true });
+    const bridge = f.dom.window.kiteNative! as NativeBridge;
+    const request = bridge.request;
+    f.host.documentElement.dataset.platform = 'windows';
+    let reads = 0;
+    let attempts = 0;
+    bridge.request = async (input) => {
+      if (input.method === 'settings.general.sandbox.read') {
+        if (++reads === 1) throw Error('temporarily unavailable');
+        return { kind: 'settings.general.sandbox', status: 'offer' };
+      }
+      if (input.method === 'settings.general.sandbox.enable') {
+        if (++attempts === 1) throw Error('setup failed');
+        return { kind: 'settings.general.sandbox', status: 'ready' };
+      }
+      return request(input);
+    };
+    const focus = () =>
+      act(async () => {
+        f.dom.window.dispatchEvent(new f.dom.window.Event('focus'));
+      });
+    const notice = () => f.host.querySelector('.new-conversation-sandbox');
+    try {
+      await act(async () => f.root.render(<NativeDesktop nativeWindow />));
+      expect(attempts).toBe(0);
+      await focus();
+      expect(attempts).toBe(1);
+      await focus();
+      expect(attempts).toBe(1);
+      await act(async () => notice()!.querySelector('button')!.click());
+      expect(attempts).toBe(2);
+      expect(notice()).toBeNull();
+    } finally {
+      await f.close();
+    }
+  });
+
+  test('Windows sandbox notice shares the project row and dismissing it keeps the menu and draft', async () => {
+    const f = fixture(false, true, 'accept_edits', { withoutSelection: true });
+    const bridge = f.dom.window.kiteNative! as NativeBridge;
+    const request = bridge.request;
+    f.host.documentElement.dataset.platform = 'windows';
+    let calls = 0;
+    const activation = Promise.withResolvers<void>();
+    bridge.request = async (input) => {
+      if (input.method === 'settings.general.sandbox.enable') {
+        calls++;
+        await activation.promise;
+        return { kind: 'settings.general.sandbox', status: 'hidden' };
+      }
+      if (input.method === 'settings.general.sandbox.read')
+        return { kind: 'settings.general.sandbox', status: 'hidden' };
+      return request(input);
+    };
+    try {
+      await act(async () => f.root.render(<NativeDesktop nativeWindow />));
+      const row = f.host.querySelector('.new-conversation-context')!;
+      const notice = () => row.querySelector('.new-conversation-sandbox');
+      expect(row.querySelector('[aria-label="项目"]')).not.toBeNull();
+      expect(row.lastElementChild).toBe(notice());
+      expect(notice()?.querySelector('span')?.textContent).toBe('启用沙盒开启自动授权');
+      expect(notice()?.querySelector('.sandbox-notice-short')?.textContent).toBe('启用沙盒');
+      const input = f.input()!;
+      await f.edit('未发送的草稿');
+      const allow = notice()!.querySelector('button')!;
+      expect(allow.textContent).toBe('允许');
+      expect(allow.dataset.size).toBe('xs');
+      await act(async () => allow.click());
+      expect(allow.disabled).toBe(true);
+      await act(async () => allow.click());
+      expect(calls).toBe(1);
+      await act(async () => activation.resolve());
+      expect(allow.disabled).toBe(false);
+      const dismiss = notice()!.querySelector<HTMLButtonElement>('[aria-label="关闭提示"]')!;
+      await act(async () => dismiss.click());
+      await act(async () => {
+        f.dom.window.dispatchEvent(new f.dom.window.Event('focus'));
+      });
+      expect(notice()).toBeNull();
+      expect(f.input()).toBe(input);
+      expect(promptValue(input)).toBe('未发送的草稿');
+      expect(calls).toBe(1);
+      expect(f.calls.some((call) => call.method === 'permission.mode')).toBe(false);
+      await act(async () => {
+        f.host
+          .querySelector('[data-permission-trigger]')!
+          .dispatchEvent(
+            new f.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+          );
+      });
+      expect(f.host.querySelector('.permission-menu-requirement')?.textContent).toBe('需启用沙盒');
+    } finally {
+      await f.close();
+    }
+  });
+
+  test.each([
+    'notice',
+    'menu',
+  ])('Windows sandbox setup via %s respects the new draft choice', async (source) => {
+    const f = fixture(false, true, 'accept_edits', { withoutSelection: true });
+    Object.assign(f.dom.window.kiteNative!, {
+      confirmFullPermission: async () => true,
+      cancelFullPermissionConfirmation() {},
+    });
+    const bridge = f.dom.window.kiteNative! as NativeBridge;
+    const request = bridge.request;
+    f.host.documentElement.dataset.platform = 'windows';
+    const checked = Promise.withResolvers<void>();
+    let ready = false;
+    bridge.request = async (input) => {
+      if (input.method === 'settings.general.sandbox.read') {
+        await checked.promise;
+        return { kind: 'settings.general.sandbox', status: ready ? 'ready' : 'hidden' };
+      }
+      if (input.method === 'settings.general.sandbox.enable') {
+        ready = true;
+        return { kind: 'settings.general.sandbox', status: 'ready' };
+      }
+      return request(input);
+    };
+    try {
+      await act(async () => f.root.render(<NativeDesktop nativeWindow />));
+      const notice = () => f.host.querySelector('.new-conversation-sandbox');
+      expect(notice()).toBeNull();
+      await act(async () => checked.resolve());
+      const input = f.input();
+      const permission = () =>
+        f.host.querySelector<HTMLButtonElement>('[data-permission-trigger]')!;
+      async function choose(index: number) {
+        await act(async () => {
+          permission().focus();
+          permission().dispatchEvent(
+            new f.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+          );
+        });
+        await act(async () =>
+          f.host.querySelectorAll<HTMLElement>('[role="menuitemradio"]')[index]!.click(),
+        );
+      }
+      expect(notice()).not.toBeNull();
+      // Pin an explicit manual choice instead of inheriting a suspended Auto default.
+      await choose(2);
+      expect(permission().textContent).toBe('完全访问');
+      await choose(0);
+      expect(permission().textContent).toBe('工作区内修改');
+      if (source === 'menu') await choose(1);
+      else await act(async () => notice()!.querySelector('button')!.click());
+      expect(ready).toBe(true);
+      expect(permission().textContent).toBe(source === 'menu' ? '自动审批' : '工作区内修改');
+      expect(notice()).toBeNull();
+      expect(f.input()).toBe(input);
+      expect(f.calls.some((call) => call.method === 'permission.mode')).toBe(false);
+    } finally {
+      await f.close();
+    }
+  });
+
   test('startup preparation selects the default first space after directory loading and leaves an empty directory unselected', async () => {
     for (const workspaceIds of [['empty', 'w'], []] as const) {
       const f = fixture(false, true, 'accept_edits', {
@@ -605,7 +764,7 @@ export function registerWorkspaceTests() {
       expect(confirmations[0]!.request.language).toBe('zh');
       expect(f.host.querySelector('.full-permission-dialog')).toBeNull();
       await act(async () => confirmations[0]!.resolve(false));
-      expect(permission().getAttribute('aria-label')).toBe('权限：自动执行');
+      expect(permission().getAttribute('aria-label')).toBe('权限：自动审批');
       await chooseFull();
       expect(confirmations).toHaveLength(2);
       await act(async () => confirmations[1]!.resolve(true));

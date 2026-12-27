@@ -39,6 +39,18 @@ export async function runCLIProcess(
     }
     const { windowsSandboxGuard } = await import('@kite-ai/agent/jobs/shell');
     const code = await windowsSandboxGuard(action);
+    if (
+      (action === 'enable' && (code === 0 || code === 3)) ||
+      (action === 'remove' && code === 0)
+    ) {
+      const { saveWindowsSandboxEnabled } = await import('@kite-ai/agent/config');
+      try {
+        saveWindowsSandboxEnabled(action === 'enable' && code === 0);
+      } catch {
+        process.stderr.write('Could not save sandbox.enabled in kite-code.jsonc.\n');
+        return 1;
+      }
+    }
     process.stderr.write(
       code === 3
         ? 'Cancelled.\n'

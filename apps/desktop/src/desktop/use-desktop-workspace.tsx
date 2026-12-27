@@ -675,14 +675,17 @@ export function useDesktopWorkspace(
     bridge,
     state?.generation,
     desktopState.nativeWindow && document.documentElement.dataset.platform === 'windows',
-    async () => {
-      if (!state?.selection) return;
-      const intent = viewIntent.current;
-      const result = await bridge.request({
-        method: 'permission.refresh',
-        generation: state.generation,
-      });
-      if (intent === viewIntent.current && state.generation === generation.current) apply(result);
+    {
+      onFailure: () => showOperationMessage(displayText('settings', 'sandboxGuardFailed')),
+      async refreshPermission() {
+        if (!state?.selection) return;
+        const intent = viewIntent.current;
+        const result = await bridge.request({
+          method: 'permission.refresh',
+          generation: state.generation,
+        });
+        if (intent === viewIntent.current && state.generation === generation.current) apply(result);
+      },
     },
   );
   const preferred = permissionFacts?.mode.mode;

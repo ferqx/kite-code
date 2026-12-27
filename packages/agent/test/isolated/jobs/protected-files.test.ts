@@ -1,7 +1,11 @@
 import { expect, test } from 'bun:test';
-import { chmodSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { temporaryDirectory } from '../../../../../tests/fixtures/test-filesystem';
+import {
+  directoryLink,
+  removeTemporaryDirectory,
+  temporaryDirectory,
+} from '../../../../../tests/fixtures/test-filesystem';
 import { launchIdentity } from '../../../src/jobs/launch-identity';
 import { captureProtectedFiles } from '../../../src/jobs/protected-files';
 
@@ -23,7 +27,7 @@ test('private names preserve strict directory identity without reading or hashin
     renameSync(rotated, file);
     protection.verify();
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    removeTemporaryDirectory(root);
   }
 });
 
@@ -39,9 +43,9 @@ test('a missing credential directory may appear later while private canonical re
     protection.verify();
     const moved = join(root, 'elsewhere');
     renameSync(home, moved);
-    symlinkSync(moved, home);
+    directoryLink(moved, home);
     expect(() => protection.verify()).toThrow('shell_protected_file_changed');
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    removeTemporaryDirectory(root);
   }
 });

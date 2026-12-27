@@ -531,7 +531,11 @@ original_console 支持两种只读范围。在一级工作子目录运行显式
 
 ## 可选网络防护服务
 
-[安装入口](../../native/windows-sandbox-runner/src/guard_setup.rs)仅接受固定动作。当前用户的注册表选择区分未选择、已关闭与已启用。主动启用时才请求安装。宿主读取默认或会话权限时重查个人选择和真实租约，未就绪的 Auto 暂按请求批准处理，保留 Full。安装目标是系统 Program Files 中独占新建的 KiteSandboxGuard.exe，服务以 LocalSystem 运行，SCM 记录固定参数。状态读取要求匹配服务 PID 且取得真实 WFP 租约。旧 managed-network 状态不参与判断。
+[安装入口](../../native/windows-sandbox-runner/src/guard_setup.rs)仅接受固定动作。桌面端由 Main 提供当前运行时根目录，[运行器加载](../../packages/agent/src/jobs/windows-shell.ts)按固定相对路径校验清单、系统基线、运行器和兼容 DLL 的摘要，安装与卸载时再校验对应的授权程序。渲染端不能传入路径。[运行时选择](../../native/windows-sandbox-runner/src/network_guard.rs)在 Service 启动时读取用户主配置的 `sandbox.enabled`。开发版与正式版使用同一个开关。手动编辑文件只在客户端重启后生效。客户端内启用成功后，当前配对 Service 在保存开关、核实文件值并取得有效租约后立即激活。其他进程不跟随切换。字段缺失时只读兼容旧注册表选择，不再写注册表。显式关闭、文件损坏或类型不合法都不能激活 Auto。桌面工作区启动时只对未选择的用户主动尝试启用一次。启动、权限菜单重试和交互终端启用都先验证服务租约。服务可用时由桌面配对 Service 或 CLI [保存用户选择](../../packages/agent/src/config/windows-sandbox.ts)，需要安装或修复时直接请求 Windows UAC，成功后复核租约。取消后立即清除当前进程的启用选择和租约并记录已关闭，可从权限菜单重试。交互终端显式卸载共享服务时直接请求 Windows 提权，不显示 Kite 确认框。取消卸载不改写用户开关，卸载成功后才将开关写为关闭。
+
+卸载先停止服务，独占打开固定目录中的服务文件，再删除服务登记并按句柄移除文件。文件仍被占用时保留登记供重试。若登记已不存在，安装只自动清理与当前安装程序长度和 SHA-256 均相同的单链接普通文件，拒绝重解析点、硬链接、只读文件和内容不一致的文件。重建时新文件继承受保护目录的权限。
+
+宿主读取默认或会话权限时使用本进程的选择，实时重查服务和真实租约。未就绪的 Auto 暂用工作区内修改模式，原有工作区内修改和完全访问模式的权限不变。需要真实网络租约的原生控制台仍需独立核验租约。安装目标是系统 Program Files 中独占新建的 KiteSandboxGuard.exe，服务以 LocalSystem 运行，SCM 记录固定参数。状态读取要求匹配服务 PID 且取得真实 WFP 租约。旧 managed-network 状态不参与判断。
 
 [服务端](../../native/windows-sandbox-runner/src/guard_service.rs)拒绝远程管道，普通客户端只有读取权。服务生成随机身份并给对应离线 AppContainer 的 IPv4 和 IPv6 连接与接收添加非回环阻断，管道关闭后释放动态 WFP 会话。每个原生控制台 Job 独立持有[租约](../../native/windows-sandbox-runner/src/network_guard.rs)。服务停止时运行中的基础隔离仍独立生效，新控制台请求缺少租约会停止，服务不添加回环豁免，不接受命令、文件、端口或外部 SID。此路径没有开放通用出网或跨身份开发服务访问。服务选择不替代操作授权。
 

@@ -1,9 +1,9 @@
 import { dlopen, ptr } from 'bun:ffi';
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { windowsSystemDirectory } from '../../packages/agent/src/jobs/windows-powershell';
 
-function kiteVersion() {
+function kiteVersion(name: string) {
   const wide = (s: string) => Buffer.from(`${s}\0`, 'utf16le');
   const align = (b: Buffer) => Buffer.concat([b, Buffer.alloc(-b.length & 3)]);
   // VERSIONINFO lengths are bytes except for UTF-16 string values.
@@ -32,9 +32,9 @@ function kiteVersion() {
     '040904B0',
     empty,
     true,
-    block('FileDescription', wide('Kite'), true),
+    block('FileDescription', wide(name), true),
     block('FileVersion', wide(version), true),
-    block('ProductName', wide('Kite'), true),
+    block('ProductName', wide(name), true),
   );
   return block(
     'VS_VERSION_INFO',
@@ -77,9 +77,12 @@ function electronVersion(path: string) {
 
 export function brandWindowsExecutable(
   path: string,
-  kind: 'electron' | 'launcher' | 'runner',
+  kind: 'electron' | 'launcher' | 'runner' | 'guard',
 ): void {
-  const info = kind === 'electron' ? electronVersion(path) : kiteVersion();
+  const info =
+    kind === 'electron'
+      ? electronVersion(path)
+      : kiteVersion(kind === 'guard' ? basename(path, '.exe') : 'Kite');
   const kernel = dlopen(join(windowsSystemDirectory(), 'kernel32.dll'), {
     BeginUpdateResourceW: { args: ['ptr', 'i32'], returns: 'ptr' },
     UpdateResourceW: { args: ['ptr', 'ptr', 'ptr', 'u16', 'ptr', 'u32'], returns: 'i32' },

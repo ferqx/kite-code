@@ -785,7 +785,9 @@
   max-width: 100%;
 }
 .kite-client .new-conversation-context {
+  container: conversation-context / inline-size;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   margin: 0 0 -6px;
@@ -795,6 +797,66 @@
   color: var(--foreground);
   font-size: var(--select-font-size);
   line-height: var(--select-line-height);
+}
+.kite-client .new-conversation-target {
+  display: flex;
+  align-items: center;
+  flex: 1 1 112px;
+  min-inline-size: 0;
+  gap: 6px;
+}
+.kite-client .new-conversation-target:has(> :nth-child(2)) {
+  flex-basis: 230px;
+}
+.kite-client .new-conversation-sandbox {
+  display: flex;
+  align-items: center;
+  margin-inline-start: auto;
+  flex: 0 0 auto;
+  max-inline-size: 100%;
+  gap: 4px;
+  padding: 3px 3px 3px 10px;
+  border-radius: var(--button-radius);
+  background: rgb(128 128 128 / 14%);
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  --button-radius: 9999px;
+  --icon-button-size-xs: 20px;
+}
+.kite-client .new-conversation-sandbox > span {
+  min-inline-size: 0;
+  margin-inline-end: 5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kite-client .new-conversation-sandbox > .sandbox-notice-short {
+  display: none;
+}
+@container conversation-context (max-width: 480px) {
+  .kite-client .new-conversation-sandbox > span:first-child {
+    display: none;
+  }
+  .kite-client .new-conversation-sandbox > .sandbox-notice-short {
+    display: block;
+  }
+}
+.kite-client .new-conversation-sandbox [data-size="xs"] {
+  min-height: 0;
+  height: 20px;
+  padding: 0 7px;
+  border: 0;
+  background: rgb(35 132 255 / 16%);
+  color: var(--info-foreground);
+  font-size: 12px;
+  line-height: 18px;
+}
+.kite-client .new-conversation-sandbox [data-size="xs"]:hover:enabled {
+  background: rgb(35 132 255 / 24%);
+}
+.kite-client .new-conversation-sandbox [data-size="icon-xs"]:not(:hover) {
+  color: inherit;
 }
 .kite-client .new-conversation-worktree-summary {
   display: inline-flex;
@@ -886,6 +948,9 @@
   position: relative;
   min-width: 0;
   max-width: 240px;
+}
+.kite-client .new-conversation-target > .context-selector {
+  min-inline-size: min(62px, 35%);
 }
 .context-trigger:disabled:not([data-read-gated="true"]) {
   opacity: 1;

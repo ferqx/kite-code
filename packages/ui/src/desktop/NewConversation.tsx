@@ -1,5 +1,6 @@
 import {
   Add01Icon,
+  Cancel01Icon,
   ComputerIcon,
   Folder01Icon,
   GitBranchIcon,
@@ -33,6 +34,7 @@ export interface NewConversationProps {
   projects: readonly { path: string; label: string }[];
   workspace: string;
   sessionBound?: boolean;
+  sandboxNotice?: { busy: boolean; enable(): void; dismiss(): void };
   branch?: { current?: string; branches: readonly string[]; label: string; repository: boolean };
   worktree?: {
     enabled: boolean;
@@ -432,6 +434,10 @@ function NewConversationSettings({
 
 export function NewConversationContext(props: NewConversationProps) {
   const copy = useTranslation('common');
+  const activity = useTranslation('activity');
+  const settings = useTranslation('settings');
+  const notice = props.sandboxNotice;
+  const hintId = useId();
 
   const worktreeLabel = props.worktree?.enabled
     ? `${copy('worktree')} · ${props.worktree.branch ?? props.worktree.currentBranch ?? copy('commit')}`
@@ -440,31 +446,62 @@ export function NewConversationContext(props: NewConversationProps) {
     <Popover>
       <PopoverAnchor asChild>
         <div className="new-conversation-context">
-          <ProjectSelector
-            projects={props.projects.map((project) => ({
-              id: project.path,
-              label: project.label,
-            }))}
-            value={props.workspace}
-            disabled={props.busy}
-            onChange={props.onProject}
-            onAddProject={props.onAddProject}
-            projectless={props.projectless}
-          />
-          {worktreeLabel ? (
-            <span className="new-conversation-worktree-summary" title={worktreeLabel}>
-              <HugeiconsIcon icon={GitForkIcon} aria-hidden="true" />
-              <span>{worktreeLabel}</span>
-            </span>
-          ) : props.workspace && props.branch?.repository === true ? (
-            <BranchSelector
-              branch={props.branch}
-              busy={props.busy || !!props.branchBusy}
-              onBranch={props.onBranch}
-              onRefresh={props.onRefreshBranch}
+          <div className="new-conversation-target">
+            <ProjectSelector
+              projects={props.projects.map((project) => ({
+                id: project.path,
+                label: project.label,
+              }))}
+              value={props.workspace}
+              disabled={props.busy}
+              onChange={props.onProject}
+              onAddProject={props.onAddProject}
+              projectless={props.projectless}
             />
-          ) : null}
-          <NewConversationSettings {...props} />
+            {worktreeLabel ? (
+              <span className="new-conversation-worktree-summary" title={worktreeLabel}>
+                <HugeiconsIcon icon={GitForkIcon} aria-hidden="true" />
+                <span>{worktreeLabel}</span>
+              </span>
+            ) : props.workspace && props.branch?.repository === true ? (
+              <BranchSelector
+                branch={props.branch}
+                busy={props.busy || !!props.branchBusy}
+                onBranch={props.onBranch}
+                onRefresh={props.onRefreshBranch}
+              />
+            ) : null}
+            <NewConversationSettings {...props} />
+          </div>
+          {notice && (
+            <div className="new-conversation-sandbox">
+              <span id={hintId} title={settings('sandboxGuardNotice')}>
+                {settings('sandboxGuardNotice')}
+              </span>
+              <span className="sandbox-notice-short" title={settings('sandboxGuardNotice')}>
+                {settings('sandboxGuardNoticeShort')}
+              </span>
+              <Button
+                size="xs"
+                variant="secondary"
+                aria-describedby={hintId}
+                aria-busy={notice.busy || undefined}
+                disabled={notice.busy || props.busy}
+                onClick={notice.enable}
+              >
+                {activity('allow')}
+              </Button>
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label={activity('dismiss')}
+                aria-describedby={hintId}
+                onClick={notice.dismiss}
+              >
+                <HugeiconsIcon icon={Cancel01Icon} size={13} aria-hidden="true" />
+              </Button>
+            </div>
+          )}
         </div>
       </PopoverAnchor>
     </Popover>

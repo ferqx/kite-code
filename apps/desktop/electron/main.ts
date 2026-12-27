@@ -3,7 +3,7 @@ import { realpathSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { connect } from 'node:net';
 import { homedir, release } from 'node:os';
-import { basename, isAbsolute, join } from 'node:path';
+import { basename, dirname, isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { privateDirectory } from '@kite-ai/agent/windows-path-security';
@@ -1735,6 +1735,18 @@ function createDesktopRoot(
       ...(process.platform === 'win32'
         ? {
             vscodeExecutable: previewFiles.vscodeExecutable,
+            desktopSandboxRoot: () =>
+              formalAssets?.terminalRoot ?? dirname(activeAssets.serviceEntrypoint),
+            desktopSandbox(host, enabled) {
+              if (
+                host !== currentCaller() ||
+                quitting ||
+                switchingService ||
+                !paired?.desktopSandbox
+              )
+                throw Error('sandbox_guard_unavailable');
+              return paired.desktopSandbox(enabled);
+            },
             desktopShell(host, preference) {
               if (host !== currentCaller() || quitting || switchingService || !paired?.desktopShell)
                 throw Error('desktop_shell_settings_unavailable');

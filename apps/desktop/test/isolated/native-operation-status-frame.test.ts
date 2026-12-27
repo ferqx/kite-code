@@ -7,7 +7,7 @@ import { NativeRecovery } from '../../electron/recovery';
 import { nativeChannel } from '../../src/native-bridge';
 import { memoryPrivateData } from '../private-data.fixture';
 
-const frame = { url: 'file:///tmp/native/index.html' },
+const frame = { url: new URL('./index.html', import.meta.url).href },
   contents = { mainFrame: frame };
 const event = { sender: contents, senderFrame: frame };
 const view = { storeId: 'store', session: { id: 's', rootSessionId: 's', parentSessionId: null } };

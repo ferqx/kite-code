@@ -25,20 +25,23 @@ if (process.platform === 'win32') {
   const output = resolve(destination, 'windows-shell');
   mkdirSync(output, { recursive: true });
   const files: Record<string, string> = {};
+  const runner = resolve(
+    root,
+    'native/windows-sandbox-runner/target/release/kite-windows-runner.exe',
+  );
   for (const [name, source] of [
-    [
-      'kite-windows-runner.exe',
-      resolve(root, 'native/windows-sandbox-runner/target/release/kite-windows-runner.exe'),
-    ],
+    ['kite-windows-runner.exe', runner],
+    ['Install Kite Sandbox Server.exe', runner],
+    ['Uninstall Kite Sandbox Server.exe', runner],
     ['ktipc.dll', resolve(root, 'native/windows-msys-compat/target/release/ktipc.dll')],
   ] as const) {
     const target = resolve(output, name);
     copyFileSync(source, target);
-    if (name === 'kite-windows-runner.exe') {
+    if (source === runner) {
       const { brandWindowsExecutable } = await import(
         '../../../../scripts/release/windows-executable-icon'
       );
-      brandWindowsExecutable(target, 'runner');
+      brandWindowsExecutable(target, name === 'kite-windows-runner.exe' ? 'runner' : 'guard');
     }
     files[name] = createHash('sha256').update(readFileSync(target)).digest('hex');
   }

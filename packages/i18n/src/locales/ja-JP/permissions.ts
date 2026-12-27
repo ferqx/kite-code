@@ -1,15 +1,13 @@
 export default {
   'placeholder': '承認モード',
-  'heading': '操作の承認方法を選択',
-  'helper': 'このチャットの承認モードを選択',
   'followDefault': '既定の設定を使用',
   'accept_editsLabel': 'ワークスペース内の編集',
   'accept_editsMenuLabel': 'ワークスペース内の編集',
   'accept_editsDetail':
     'ワークスペース内の通常ファイルは読み書きできます。外部ファイルへのアクセスとネット接続には承認が必要です。',
-  'autoLabel': '自動実行',
-  'autoMenuLabel': '自動実行',
-  'autoDetail': '確認済みの操作を直接実行し、追加の権限が必要な場合は確認します。',
+  'autoLabel': '自動承認',
+  'autoMenuLabel': '自動承認',
+  'autoDetail': '通常の操作はそのまま実行し、リスクのあるコマンドは Kite が自動で審査します。',
   'fullLabel': 'フルアクセス',
   'fullMenuLabel': 'フルアクセス',
   'fullDetail':

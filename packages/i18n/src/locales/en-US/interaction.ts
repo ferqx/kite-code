@@ -35,7 +35,7 @@ export default {
   'loadCompleteAttachment': 'Load complete attachment',
   'cancelLoading': 'Cancel attachment loading',
   'requestApproval': 'Workspace edits',
-  'automaticReview': 'Auto-execute',
+  'automaticReview': 'Auto-approval',
   'fullAccess': 'Full access',
   'applicationUnconfirmedCheckTheOriginalReceiptOr':
     'Could not confirm the change. Your original selection is preserved. Check the original receipt or reload before choosing again.',

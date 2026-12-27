@@ -40,6 +40,7 @@ Native 的直接图片输入会把原图作为模型 user 消息的一部分交�
 | `agent.tools`、`agent.skills`、`agent.mcp` | all，限宿主已提供且符合准入条件的资源 | 与用户选择取交集 |
 | `agent.webSearch` | mode 为 auto，亦可设为 disabled 或 provider 并填写 providerId | 禁止 |
 | `network` | 模型使用系统代理策略，网页使用自动出口 | 禁止 |
+| `sandbox.enabled` | Windows 沿用已有选择，尚未选择时桌面端首次启动尝试启用。开发版与正式版共享。手动编辑文件后需重启客户端，在客户端内启用则立即生效。见[沙箱服务](tools-and-approvals.md#windows-沙箱服务) | 禁止 |
 | `ui` | TUI 语言 system、主题 dark、配色 blue | 禁止 |
 | `skillSources` | 空数组，按 ID 登记技能目录，保留来源校验 | 可登记项目技能 |
 

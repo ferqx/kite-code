@@ -2,6 +2,7 @@ import { mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { privateDirectory } from '../maintenance/files';
 import {
   type LaunchIdentity,
   launchIdentity,
@@ -49,7 +50,13 @@ export class ShellScratch {
     const key = JSON.stringify([session, workspace]);
     let entry = this.entries.get(key);
     if (!entry) {
-      const parent = contains(workspace, base) ? realpathSync.native(tmpdir()) : base;
+      // Windows recovery verifies the profile's coordination root. A custom
+      // Runner control directory only owns the per-process temporary files.
+      const staging =
+        process.platform === 'win32' && this.owner
+          ? privateDirectory(this.owner.coordinationPath)
+          : base;
+      const parent = contains(workspace, staging) ? realpathSync.native(tmpdir()) : staging;
       if (contains(workspace, parent)) throw Error('shell_scratch_overlaps_workspace');
       const path = mkdtempSync(join(parent, 'kite-scratch-'));
       const root = launchIdentity(path);

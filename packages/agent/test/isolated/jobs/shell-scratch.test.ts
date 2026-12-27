@@ -1,20 +1,14 @@
 import { expect, test } from 'bun:test';
+import { existsSync, mkdirSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+  removeTemporaryDirectory,
+  temporaryDirectory,
+} from '../../../../../tests/fixtures/test-filesystem';
 import { ShellScratch } from '../../../src/jobs/shell-scratch';
 
 test('scratch follows command, session and workspace and waits for every stop proof', async () => {
-  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'shell-scratch-test-')));
+  const root = temporaryDirectory('shell-scratch-test-');
   const workspace = join(root, 'workspace');
   mkdirSync(workspace);
   const owner = new ShellScratch();
@@ -48,12 +42,12 @@ test('scratch follows command, session and workspace and waits for every stop pr
     expect(existsSync(source)).toBeTrue();
   } finally {
     await other.dispose();
-    rmSync(root, { recursive: true, force: true });
+    removeTemporaryDirectory(root);
   }
 });
 
 test('scratch refuses to reuse or remove a substituted root', async () => {
-  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'shell-scratch-test-')));
+  const root = temporaryDirectory('shell-scratch-test-');
   try {
     const owner = new ShellScratch();
     const get = () => owner.directory('one', join(root, 'workspace'), root);
@@ -70,15 +64,15 @@ test('scratch refuses to reuse or remove a substituted root', async () => {
     await expect(owner.dispose()).rejects.toThrow('confined_runtime_changed');
     expect(existsSync(original)).toBeTrue();
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    removeTemporaryDirectory(root);
   }
 });
 
 test('cold cleanup requires the original stopped execution, including after the recovery window', async () => {
   const { recoverShellScratch } = await import('../../../src/jobs/scratch-recovery');
-  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'scratch-cold-')));
-  const staging = process.platform === 'win32' ? root : join(root, 'shell-staging');
-  if (staging !== root) mkdirSync(staging, { mode: 0o700 });
+  const root = temporaryDirectory('scratch-cold-');
+  const staging = join(root, process.platform === 'win32' ? 'runner-control' : 'shell-staging');
+  mkdirSync(staging, { mode: 0o700 });
   try {
     const module = join(import.meta.dir, '../../../src/jobs/shell-scratch.ts');
     const child = Bun.spawnSync([
@@ -95,6 +89,7 @@ test('cold cleanup requires the original stopped execution, including after the 
     expect(child.exitCode, child.stderr.toString()).toBe(0);
     const draft = child.stdout.toString().trim();
     expect(existsSync(draft)).toBeTrue();
+    expect(dirname(draft)).toBe(process.platform === 'win32' ? root : staging);
     const job = {
       rootWorkCommandId: 't',
       sessionId: 's',
@@ -120,14 +115,14 @@ test('cold cleanup requires the original stopped execution, including after the 
     expect(existsSync(draft)).toBeFalse();
     expect((await recoverShellScratch(root, async () => null, later)).removed).toBe(0);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    removeTemporaryDirectory(root);
   }
 });
 
 test('scratch admission counts only owned regular files and never removes a live allocation under pressure', async () => {
   const { truncate, unlink } = await import('node:fs/promises');
   const { scratchLimits } = await import('../../../src/jobs/scratch-capacity');
-  const base = realpathSync.native(mkdtempSync(join(tmpdir(), 'scratch-quota-')));
+  const base = temporaryDirectory('scratch-quota-');
   const staging = process.platform === 'win32' ? base : join(base, 'shell-staging');
   if (staging !== base) mkdirSync(staging, { mode: 0o700 });
   const owner = new ShellScratch({
@@ -150,6 +145,6 @@ test('scratch admission counts only owned regular files and never removes a live
     await current.check!(signal);
   } finally {
     await owner.dispose();
-    rmSync(base, { recursive: true, force: true });
+    removeTemporaryDirectory(base);
   }
 });

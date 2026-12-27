@@ -73,10 +73,12 @@ export function processLoopback(address: { address: string; port: number }) {
     throw Error('invalid_loopback_endpoint');
   return load().processLoopback(address.address, address.port);
 }
-export async function windowsGuardStatus(): Promise<'ready' | 'hidden' | 'offer'> {
+export async function windowsGuardStatus(
+  decision?: boolean,
+): Promise<'ready' | 'hidden' | 'offer'> {
   if (process.platform !== 'win32') return 'ready';
   try {
-    const value = await load().guardStatus?.();
+    const value = await load().guardStatus?.(decision);
     return value === 2 ? 'ready' : value === 0 ? 'offer' : 'hidden';
   } catch {
     return 'hidden';
@@ -113,7 +115,7 @@ interface Binding {
     stdout: number,
     stderr: number,
   ): number;
-  guardStatus?(): Promise<number>;
+  guardStatus?(decision?: boolean): Promise<number>;
   consoleDigest?(name: string): string | null;
   ConsoleExecution?: new () => {
     stop(): void;

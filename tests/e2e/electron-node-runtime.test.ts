@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   constants,
@@ -37,6 +38,44 @@ const repository = resolve(import.meta.dir, '../..');
 const entries = join(repository, 'dist/node-development');
 const loader = join(entries, 'node-workspaces.js');
 const responseChunks = ['Electron Node completed ', 'the streamed reply.'];
+
+function expectSandboxBrand(image: string, name: string) {
+  const metadata = execFileSync(
+    join(process.env.SystemRoot!, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      `$ErrorActionPreference = 'Stop'
+       [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+       Add-Type -AssemblyName System.Drawing
+       function Get-IconPixels($path) {
+         $icon = [System.Drawing.Icon]::ExtractAssociatedIcon($path)
+         $stream = [System.IO.MemoryStream]::new()
+         $icon.ToBitmap().Save($stream, [System.Drawing.Imaging.ImageFormat]::Png)
+         [Convert]::ToBase64String($stream.ToArray())
+       }
+       if ((Get-IconPixels $env:KITE_IMAGE) -cne (Get-IconPixels $env:KITE_ICON)) {
+         throw 'Sandbox icon does not match Kite'
+       }
+       (Get-Item -LiteralPath $env:KITE_IMAGE).VersionInfo |
+         Select-Object FileDescription,ProductName | ConvertTo-Json`,
+    ],
+    {
+      env: {
+        ...process.env,
+        KITE_IMAGE: image,
+        KITE_ICON: join(repository, 'apps/desktop/app-icon.ico'),
+      },
+      encoding: 'utf8',
+      windowsHide: true,
+    },
+  );
+  expect(JSON.parse(metadata)).toEqual({
+    FileDescription: name,
+    ProductName: name,
+  });
+}
 
 async function run(
   executable: string,
@@ -424,11 +463,59 @@ export function registerDevelopmentWorkspaces(_, generations) { register(${JSON.
       expect(readFileSync(join(agent, guardian), 'utf8')).toContain('KITE_DESKTOP_WORKTREE_GATE');
       expect(existsSync(join(agent, runner, 'obsolete.dll'))).toBe(false);
       const manifest = JSON.parse(readFileSync(join(agent, runner, 'manifest.json'), 'utf8'));
-      for (const name of ['kite-windows-runner.exe', 'ktipc.dll']) {
+      const guards = ['Install Kite Sandbox Server', 'Uninstall Kite Sandbox Server'];
+      for (const name of [
+        'kite-windows-runner.exe',
+        ...guards.map((label) => label + '.exe'),
+        'ktipc.dll',
+      ]) {
         const bytes = readFileSync(join(agent, runner, name));
         expect(bytes.subarray(0, 2).toString()).toBe('MZ');
         expect(sha256(bytes)).toBe(manifest.files[name]);
       }
+      for (const label of guards) expectSandboxBrand(join(agent, runner, label + '.exe'), label);
+      await run(
+        developmentElectronExecutable(repository),
+        [
+          '--input-type=module',
+          '--eval',
+          `
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { windowsShellAssets } from '@kite-ai/agent/jobs/shell';
+const [dir, state] = process.argv.slice(1);
+const shell = () => windowsShellAssets(state, 'powershell');
+for (const name of ['Install Kite Sandbox Server.exe', 'Uninstall Kite Sandbox Server.exe']) {
+  const guard = join(dir, name);
+  const original = readFileSync(guard);
+  for (const damaged of [false, true]) {
+    if (damaged) writeFileSync(guard, 'damaged');
+    else unlinkSync(guard);
+    assert.equal((await shell()).runner, join(dir, 'kite-windows-runner.exe'));
+  }
+  writeFileSync(guard, original);
+}
+const dll = join(dir, 'ktipc.dll');
+const library = readFileSync(dll);
+unlinkSync(dll);
+writeFileSync(dll, 'damaged');
+await assert.rejects(shell(), /windows_shell_asset_changed/);
+writeFileSync(dll, library);
+`,
+          join(agent, runner),
+          join(root, 'shell-state'),
+        ],
+        {
+          PATH: process.env.PATH ?? '',
+          SystemRoot: process.env.SystemRoot!,
+          USERPROFILE: root,
+          HOME: root,
+          TEMP: root,
+          TMP: root,
+        },
+        join(output, 'services', generation.id, 'workspace-loader.js'),
+      );
     }
     const verify = () =>
       verifyRuntimeDependencies({

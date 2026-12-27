@@ -181,7 +181,7 @@ export interface ComposerProps {
   onReasoningEffortChange?: (effort: ThinkingEffort) => void;
   onModelChange?: (provider: string, name: string) => void;
   modelDisabled?: boolean;
-  sandboxGuard?: { show: boolean; busy: boolean; failed: boolean; enable(): void; dismiss(): void };
+  sandboxGuard?: { busy: boolean; enable(selectAuto: () => void): void };
   permission?: 'accept_edits' | 'auto' | 'full';
   fullPermissionScope?: string;
   onPermissionChange?: (permission: 'accept_edits' | 'auto' | 'full') => void;
@@ -215,10 +215,9 @@ export interface ComposerProps {
   /** Tool approvals retain an existing confirmation without offering another mode change. */
   permissionWhenPromptHidden?: boolean | 'confirmation-only';
 }
-function canConfirmFull(props: ComposerProps) {
+function canChoosePermission(props: ComposerProps) {
   return (
     !!props.permission &&
-    props.permission !== 'full' &&
     !!props.onPermissionChange &&
     !props.disabled &&
     !props.readOnly &&
@@ -228,6 +227,9 @@ function canConfirmFull(props: ComposerProps) {
     !props.fullPermissionRequest?.pending &&
     (!props.promptHidden || !!props.permissionWhenPromptHidden)
   );
+}
+function canConfirmFull(props: ComposerProps) {
+  return props.permission !== 'full' && canChoosePermission(props);
 }
 function samePermissionContext(original: ComposerProps, latest: ComposerProps) {
   return (
@@ -294,6 +296,7 @@ export function Composer(incoming: ComposerProps) {
     sideOffset: 6,
   });
   const current = useRef(props);
+  const autoChoice = useRef<symbol | undefined>(undefined);
   const filePick = useRef<AbortController | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const fileDialog = useRef<ComposerProps | null>(null);
@@ -302,6 +305,8 @@ export function Composer(incoming: ComposerProps) {
   const [fileError, setFileError] = useState<string>();
   const [previewImageId, setPreviewImageId] = useState<string | null>(null);
   useLayoutEffect(() => {
+    if (autoChoice.current && !samePermissionContext(current.current, props))
+      autoChoice.current = undefined;
     if (current.current.scopeKey !== props.scopeKey) {
       fileDialog.current = null;
       filePick.current?.abort();
@@ -360,6 +365,7 @@ export function Composer(incoming: ComposerProps) {
   }, [attachmentMenuOpen]);
   useLayoutEffect(
     () => () => {
+      autoChoice.current = undefined;
       filePick.current?.abort();
       filePick.current = null;
       fileDialog.current = null;
@@ -960,6 +966,7 @@ export function Composer(incoming: ComposerProps) {
         readOnly={props.readOnly}
         readGated={props.readGate?.permission}
         onChange={(value) => {
+          autoChoice.current = undefined;
           if (
             fullConfirmation.current ||
             current.current.fullPermissionRequest?.pending ||
@@ -971,7 +978,17 @@ export function Composer(incoming: ComposerProps) {
             value === current.current.permission
           )
             return;
-          if (value === 'full') {
+          if (value === 'auto' && current.current.sandboxGuard) {
+            const choice = Symbol();
+            autoChoice.current = choice;
+            current.current.sandboxGuard.enable(() => {
+              if (autoChoice.current !== choice) return;
+              autoChoice.current = undefined;
+              const latest = current.current;
+              if (!latest.sandboxGuard && canChoosePermission(latest))
+                latest.onPermissionChange?.('auto');
+            });
+          } else if (value === 'full') {
             void confirmFullPermission();
           } else {
             setFullPermissionError(false);
@@ -1019,32 +1036,6 @@ export function Composer(incoming: ComposerProps) {
   return (
     <ReadGate blocked={props.readOnly}>
       {props.context}
-      {props.sandboxGuard?.show && !props.readOnly && (
-        <div className="flex items-center justify-between gap-2 px-2 py-1 text-sm">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            disabled={props.sandboxGuard.busy}
-            onClick={props.sandboxGuard.enable}
-          >
-            {translate(locale, 'settings', 'sandboxGuardEnable')}
-          </Button>
-          {props.sandboxGuard.failed && (
-            <span role="alert">{translate(locale, 'settings', 'sandboxGuardFailed')}</span>
-          )}
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            disabled={props.sandboxGuard.busy}
-            onClick={props.sandboxGuard.dismiss}
-            aria-label={translate(locale, 'settings', 'sandboxGuardDismiss')}
-          >
-            <HugeiconsIcon icon={Cancel01Icon} />
-          </Button>
-        </div>
-      )}
       <ImageGallery
         images={(props.images ?? []).map((image) => ({
           id: image.id,

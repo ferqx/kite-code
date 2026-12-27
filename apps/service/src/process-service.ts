@@ -19,6 +19,7 @@ import {
   enableWindowsShellDiagnostics,
   recoverShellScratch,
   shellSupervisorAsset,
+  windowsGuardStatus,
   windowsShellAssets,
   withBundledRipgrep,
 } from '@kite-ai/agent/jobs/shell';
@@ -282,6 +283,8 @@ export async function assembleProcessService(
   const windowsDesktop =
     !configure && startup.windowsDesktop && process.platform === 'win32' && process.arch === 'x64';
   try {
+    // Capture the user's sandbox switch before serving any session or tool.
+    if (process.platform === 'win32' && !configure) await windowsGuardStatus();
     const registryAssets =
       options.registryRuntime?.assets ??
       (startup.runtimeProtection && isDesktopPairedStartup(startup)

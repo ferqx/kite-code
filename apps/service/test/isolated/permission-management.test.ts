@@ -1,9 +1,10 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRuntime, type RuntimeOptions } from '@kite-ai/agent';
+import * as shell from '@kite-ai/agent/jobs/shell';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { createFixedModel } from '@kite-ai/ai';
@@ -12,6 +13,7 @@ import {
   privateDirectory,
 } from '../../../../tests/fixtures/test-filesystem';
 import { createPermissionManagement, effectiveMode } from '../../src/permission-management';
+import { ownedUserConfiguration } from '../fixtures/user-configuration-fixture';
 
 async function expectCode(work: Promise<unknown>, code: string) {
   let actual: unknown;
@@ -152,6 +154,8 @@ async function fixture(child = false) {
 
 test('actual SQLite mode CAS/default/duplicate survive reopening and remain exact Store/subject controls', async () => {
   const f = await fixture();
+  // Both concurrent writes must be eligible so only the revision decides the winner.
+  const guard = spyOn(shell, 'windowsGuardStatus').mockResolvedValue('ready');
   try {
     f.runtime.getView = async () => {
       throw new Error('permission_controls_must_not_read_history');
@@ -243,6 +247,7 @@ test('actual SQLite mode CAS/default/duplicate survive reopening and remain exac
       'accept_edits',
     );
   } finally {
+    guard.mockRestore();
     await f.close();
   }
 });
@@ -398,7 +403,7 @@ test('paired desktop lists registered project skills independently of session tr
   const { startService } = await import('../../src');
   const source = createDefaultSkillCatalogueSource({
     profile: f.profile,
-    userConfiguration: createUserConfiguration(join(f.root, 'user.jsonc')),
+    userConfiguration: createUserConfiguration(ownedUserConfiguration(f.root).path),
     explicit: () => ({}),
   });
   const service = await startService({

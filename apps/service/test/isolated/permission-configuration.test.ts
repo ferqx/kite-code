@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import {
   existsSync,
   mkdirSync,
@@ -14,6 +14,7 @@ import { pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import type { PermissionDecision } from '@kite-ai/agent/extensions';
+import * as shell from '@kite-ai/agent/jobs/shell';
 import type { PermissionPolicySnapshot } from '@kite-ai/agent/permissions';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
@@ -525,6 +526,64 @@ test('default workspace Files run directly in all modes while untrusted scopes s
     } finally {
       await f.close();
     }
+  }
+}, 15000);
+
+test.each([
+  'accept_edits',
+  'full',
+  'auto',
+] as const)('Windows guard loss preserves trusted workspace writes and the saved %s mode', async (mode) => {
+  const f = await fixture(null);
+  const guard = spyOn(shell, 'windowsGuardStatus').mockResolvedValue('ready');
+  try {
+    const scope = { ...(await setManaged(f, mode)), sessionId: 's' };
+    const saved = await f.management.readMode(scope);
+    for (const status of ['offer', 'hidden'] as const) {
+      guard.mockResolvedValue(status);
+      const effective = mode === 'auto' ? 'accept_edits' : mode;
+      expect(await f.management.readMode(scope)).toEqual({
+        ...saved,
+        mode: effective,
+        defaultMode: effective,
+      });
+    }
+    await f.run();
+    const result = await until(async () => {
+      const { interactions } = await f.client.listInteractions('s', { storeId: f.expectedStoreId });
+      if (interactions.length) return 'approval requested';
+      const write = (await f.store.listExecutions('s')).find(
+        (execution) => execution.definitionId === 'files.write',
+      );
+      return write?.result ? write.status : null;
+    });
+    expect(result).toBe('succeeded');
+    await f.runtime.waitForCommand('work', { timeoutMs: 5000 });
+    expect(readFileSync(join(f.workspace, 'output.txt'), 'utf8')).toBe('exact first');
+    expect(f.authReviews).toHaveLength(0);
+    expect(
+      (await f.client.listInteractions('s', { storeId: f.expectedStoreId })).interactions,
+    ).toHaveLength(0);
+
+    const outside = join(f.root, 'external.txt');
+    f.calls.push({ name: 'write_file', input: { path: outside, content: 'external' } }, undefined);
+    await f.run('outside', 'Write the external file');
+    if (mode !== 'full') {
+      const card = await f.pending();
+      expect(card.definitionId).toBe('files.write');
+      expect(existsSync(outside)).toBeFalse();
+      await f.approve(card);
+    }
+    await f.runtime.waitForCommand('outside', { timeoutMs: 5000 });
+    expect(readFileSync(outside, 'utf8')).toBe('external');
+    expect(
+      (await f.client.listInteractions('s', { storeId: f.expectedStoreId })).interactions,
+    ).toHaveLength(mode === 'full' ? 0 : 1);
+    guard.mockResolvedValue('ready');
+    expect(await f.management.readMode(scope)).toEqual(saved);
+  } finally {
+    guard.mockRestore();
+    await f.close();
   }
 }, 15000);
 

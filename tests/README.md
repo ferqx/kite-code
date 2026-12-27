@@ -4,6 +4,12 @@
 
 [客户端交互验收适用项](../docs/development/subsystems/clients.md#交互变更验收)。
 
+## Windows 原生 Shell 回归
+
+从[平台探测](../.github/workflows/platform-capability-probe.yml)的 Windows 步骤进入。先按当前源码构建 Runner、Files 和 Shell 资源，在普通用户环境核对 [Git Bash](../apps/service/test/isolated/windows-original-bash-consent.test.ts)、[PowerShell 和受限 Git Bash](../apps/service/test/isolated/windows-shell-auto.test.ts)及[进程契约](../native/process-sandbox/tests/process.rs)。`KITE_EXPECT_GUARD` 仅选择测试预期和探测范围，不能启用服务。公网用例检查 GitHub 的 HTTPS 隧道，系统解析为保留地址时应核对[真实解析与拒绝规则](../packages/agent/src/execution-runtime/network-broker.ts)，不能用省略公网探测的结果替代。
+
+[跨会话调度](../apps/service/test/isolated/shell-verification-scheduling.test.ts)挂起一次真实的 Git Bash 资源读取，核对其他会话能停止原进程、独立启动和结算，最后验证被取消的读取先关闭再释放。另测[会话并发](../apps/service/test/isolated/shell-concurrency-configuration.test.ts)与[私有草稿的冷恢复](../packages/agent/test/isolated/jobs/shell-scratch.test.ts)。[真实终端取消](tui-system/scenarios/subagent-shell-cancel.test.ts)核对进程出生身份、心跳、整树停止、工具效果与后续请求顺序。PowerShell 或 Git Bash 进程关闭不代表已写入的数据被撤销。
+
 ## macOS 原生 Shell 回归
 
 [跨平台执行运行时](../packages/agent/test/isolated/jobs/execution-runtime.test.ts)覆盖并发会话、重复启动、清理未确认、拒绝旧批准、端口关闭及 Windows 原 Job 的监听观察。macOS 的进程组端口观察在 [Host Shell 用例](../packages/agent/test/isolated/jobs/macos-host-shell.test.ts)中运行。平台联验沿用 [Platform Capability Probe](../.github/workflows/platform-capability-probe.yml)。

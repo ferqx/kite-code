@@ -245,9 +245,9 @@ test('plan review hides permissions while ordinary questions retain their scoped
     const editor = document.querySelector('[aria-label="当前会话私有草稿"]');
     expect(editor).not.toBeNull();
     for (const [next, label] of [
-      ['auto', '自动执行'],
+      ['auto', '自动审批'],
       ['full', '完全访问'],
-      ['auto', '自动执行'],
+      ['auto', '自动审批'],
       ['accept_edits', '工作区内修改'],
       ['full', '完全访问'],
       ['accept_edits', '工作区内修改'],
@@ -283,7 +283,7 @@ test('plan review hides permissions while ordinary questions retain their scoped
 
     expect(document.querySelector('[aria-label="当前会话私有草稿"]')).not.toBeNull();
     expect(document.querySelector('[data-permission-trigger]')).not.toBeNull();
-    await choose('自动执行');
+    await choose('自动审批');
     await settle();
     expect(state().selection!.permissions!.mode.mode).toBe('auto');
     expect(answers).toBe(0);
@@ -317,7 +317,84 @@ test('plan review hides permissions while ordinary questions retain their scoped
   }
 });
 
-test('Windows desktop re-reads the current session after opt-in and foreground service changes', async () => {
+test('Windows Auto selection waits for successful setup and updates only the current manual session', async () => {
+  const { fixture } = await import('./native-session-shell-dom.fixture');
+  const f = fixture({ active: false }, false, undefined, true);
+  const request = f.bridge.request.bind(f.bridge);
+  let attempts = 0;
+  let writes = 0;
+  let refreshed = false;
+  f.bridge.request = async (input) => {
+    if (input.method === 'settings.general.sandbox.enable') attempts++;
+    if (
+      input.method === 'settings.general.sandbox.read' ||
+      input.method === 'settings.general.sandbox.enable'
+    )
+      return { kind: 'settings.general.sandbox', status: attempts >= 2 ? 'ready' : 'hidden' };
+    if (input.method === 'permission.mode') {
+      expect(refreshed).toBe(true);
+      expect(input.mode).toBe('auto');
+      expect(input.makeDefault).toBe(false);
+      writes++;
+      return {
+        commandId: 'auto',
+        kind: 'permission.mode',
+        state: 'applied',
+        receipt: {
+          status: 'applied',
+          mode: 'auto',
+          revision: '2',
+          makeDefault: false,
+          defaultRevision: '1',
+        },
+      };
+    }
+    if (input.method === 'permission.refresh') refreshed = true;
+    const result = await request(
+      input.method === 'permission.refresh'
+        ? { method: 'state', generation: input.generation }
+        : input,
+    );
+    if (result && 'selection' in result && result.selection?.permissions) {
+      const copy = structuredClone(result);
+      const mode = copy.selection!.permissions!.mode;
+      mode.mode = writes ? 'auto' : 'accept_edits';
+      mode.revision = writes ? '2' : '1';
+      return copy;
+    }
+    return result;
+  };
+  const trigger = () => f.query('[data-permission-trigger]');
+  const selectAuto = async () => {
+    await act(async () => {
+      trigger().dispatchEvent(
+        new f.dom.window.KeyboardEvent('keydown', {
+          key: 'Enter',
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    const item = document.querySelector<HTMLElement>('.permission-menu-requirement')!;
+    await act(async () => item.click());
+  };
+  try {
+    await f.render();
+    await f.ready('a');
+    await selectAuto();
+    expect(attempts).toBe(1);
+    expect(writes).toBe(0);
+    expect(trigger().textContent).toBe('工作区内修改');
+    await selectAuto();
+    await f.until(() => trigger().textContent === '自动审批');
+    expect(attempts).toBe(2);
+    expect(writes).toBe(1);
+  } finally {
+    await f.close();
+  }
+});
+
+test('Windows desktop asks on startup, retries in the permission menu and re-reads the original session', async () => {
   const { fixture } = await import('./native-session-shell-dom.fixture');
   const f = fixture({ active: false }, false, undefined, true);
   let status = 'offer',
@@ -330,8 +407,8 @@ test('Windows desktop re-reads the current session after opt-in and foreground s
       input.method === 'settings.general.sandbox.enable'
     ) {
       if (input.method === 'settings.general.sandbox.enable') {
-        status = 'ready';
         enables++;
+        status = enables === 1 ? 'hidden' : 'ready';
       }
       return { kind: 'settings.general.sandbox', status: status as 'ready' | 'offer' | 'hidden' };
     }
@@ -360,24 +437,39 @@ test('Windows desktop re-reads the current session after opt-in and foreground s
     });
   try {
     await f.render();
-    expect(label()).toBe('请求批准');
-    expect(enables).toBe(0);
-    const enable = [...f.host.querySelectorAll('button')].find(
-      (item) => item.textContent === '启用沙箱',
+    await f.until(() => enables === 1);
+    expect(label()).toBe('工作区内修改');
+    expect(f.host.textContent).not.toContain('启用沙箱');
+    await foreground();
+    expect(enables).toBe(1);
+    expect(refreshes).toBe(0);
+    await act(async () =>
+      f.query('[data-permission-trigger]').dispatchEvent(
+        new f.dom.window.KeyboardEvent('keydown', {
+          key: 'Enter',
+          bubbles: true,
+          cancelable: true,
+        }),
+      ),
+    );
+    const enable = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(
+      (item) => item.querySelector('.permission-menu-copy > span')?.textContent === '自动审批',
     )!;
+    expect(enable.querySelector('.permission-menu-requirement')?.textContent).toBe('需启用沙盒');
+    expect(enable.querySelector('small')?.textContent).toBe('自动审核有风险的命令');
     await act(async () => enable.click());
-    await f.until(() => label() === '自动执行');
+    await f.until(() => label() === '自动审批');
     expect(refreshes).toBe(1);
     status = 'hidden';
     await foreground();
-    await f.until(() => label() === '请求批准');
+    await f.until(() => label() === '工作区内修改');
     await f.click('b');
     await f.ready('b');
     expect(label()).toBe('完全访问');
     status = 'ready';
     await foreground();
     expect(label()).toBe('完全访问');
-    expect(enables).toBe(1);
+    expect(enables).toBe(2);
     expect(f.requests.filter((r) => r.method === 'permission.mode')).toHaveLength(0);
   } finally {
     await f.close();

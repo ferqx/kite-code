@@ -27,7 +27,7 @@ pub mod system_image;
 #[cfg(windows)]
 mod tunnel;
 #[cfg(windows)]
-pub use kite_windows_runner::network_guard::status as guard_status;
+pub use kite_windows_runner::network_guard::{check_service as check_guard, status as guard_status};
 #[cfg(any(windows, feature = "native-test"))]
 pub use streams::{Chunk, Stream, Streams};
 pub type Result<T> = std::result::Result<T, String>;

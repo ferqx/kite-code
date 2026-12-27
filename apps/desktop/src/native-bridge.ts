@@ -1092,7 +1092,6 @@ export type NativeRequest =
       enabled: boolean;
     }
   | { method: 'settings.general.sandbox.read'; generation: number }
-  | { method: 'settings.general.sandbox.dismiss'; generation: number }
   | { method: 'settings.general.sandbox.enable'; generation: number }
   | { method: 'settings.general.shell.read'; generation: number }
   | { method: 'settings.general.fileApplications.read'; generation: number }

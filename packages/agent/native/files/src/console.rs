@@ -188,18 +188,20 @@ impl ConsoleExecution {
     }
 }
 
-pub struct GuardStatus;
+pub struct GuardStatus {
+    decision: Option<bool>,
+}
 impl Task for GuardStatus {
     type Output = u32;
     type JsValue = u32;
     fn compute(&mut self) -> Result<u32> {
-        Ok(kite_process_sandbox::guard_status())
+        Ok(kite_process_sandbox::check_guard(self.decision))
     }
     fn resolve(&mut self, _: Env, value: u32) -> Result<u32> {
         Ok(value)
     }
 }
 #[napi]
-pub fn guard_status() -> AsyncTask<GuardStatus> {
-    AsyncTask::new(GuardStatus)
+pub fn guard_status(decision: Option<bool>) -> AsyncTask<GuardStatus> {
+    AsyncTask::new(GuardStatus { decision })
 }

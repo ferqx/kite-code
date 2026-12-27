@@ -1,6 +1,10 @@
 import { AgentError } from '@kite-ai/agent';
+import { saveWindowsSandboxEnabled } from '@kite-ai/agent/config';
+import { windowsGuardStatus } from '@kite-ai/agent/jobs/shell';
 import { replyPreviewPath, replyPreviewRequest } from '../../desktop-reply-preview';
 import {
+  desktopSandboxPath,
+  desktopSandboxRequest,
   desktopShellSaveSchema,
   desktopShellSettingsPath,
   desktopShellSettingsSchema,
@@ -248,6 +252,29 @@ export function registerLifecycle(
           throw new HttpFailure(error.code, 400);
         throw error;
       }
+    });
+  }
+  if (options.desktopPaired && options.desktopShell && runtime && process.platform === 'win32') {
+    // Only a successful Main request can change the running client's selection.
+    // Status polling must not apply manual configuration edits.
+    app.post(desktopSandboxPath, async (context) => {
+      context.header('cache-control', 'no-store');
+      if (context.req.header('origin') !== undefined) throw new HttpFailure('invalid_origin', 403);
+      if (new URL(context.req.url).search) throw new HttpFailure('invalid_request', 400);
+      const input = await readBusinessBody(context.req.raw, desktopSandboxRequest, 1024);
+      if ((await runtime.getMetadata()).storeId !== input.expectedStoreId)
+        throw new HttpFailure('store_identity_mismatch', 409);
+      if (input.enabled === false) {
+        // Revoke the live choice even if persisting the user's refusal fails.
+        await windowsGuardStatus(false);
+        saveWindowsSandboxEnabled(false);
+        return context.json('hidden');
+      }
+      if (input.enabled) saveWindowsSandboxEnabled(true);
+      const status = await windowsGuardStatus(input.enabled);
+      if (input.enabled && status !== 'ready')
+        throw new HttpFailure('sandbox_guard_unavailable', 503);
+      return context.json(status);
     });
   }
   if (options.desktopShell) {
