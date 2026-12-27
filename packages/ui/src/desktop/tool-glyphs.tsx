@@ -61,6 +61,14 @@ export const toolGlyphs = {
       </g>
     </>
   ),
+  reconnect: (
+    <>
+      <circle className="glyph-dot" cx="12" cy="18.6" r="1.65" />
+      <path data-part="" d="M8.6 15.1a4.9 4.9 0 0 1 6.8 0" />
+      <path data-part="" d="M5.35 11.85a9.5 9.5 0 0 1 13.3 0" />
+      <path data-part="" d="M2.1 8.6a14.1 14.1 0 0 1 19.8 0" />
+    </>
+  ),
   resource: (
     <>
       <path data-part="" className="glyph-face" d="m2.5 9 9.5-5 9.5 5-9.5 5Z" />

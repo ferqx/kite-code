@@ -163,6 +163,8 @@ export interface Message {
       readonly recoveryEntry: 'none' | 'retry' | 'reconcile' | 'new_run' | 'operator_action';
     };
   };
+  /** Run of the latest network retry. The row stays in the first retry's segment. */
+  readonly modelReconnectTurnId?: string;
   /** Human-readable terminal transport facts; never raw Provider errors or logs. */
   readonly modelReconnectCause?: Message['modelConnectionFailure'];
   readonly modelConnectionFailure?: { readonly description: string; readonly suggestion?: string };

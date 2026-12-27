@@ -8,6 +8,7 @@ import {
 import { TraceIcon, TraceLine, TraceTitle } from './components/ui/trace';
 import { useTranslation } from './i18n';
 import { cn } from './lib/utils';
+import { ToolGlyphIcon } from './ToolMessageIcon';
 import type { Message } from './types';
 import { Button } from './ui';
 
@@ -30,7 +31,11 @@ export function ModelConnection({
   const content = (
     <>
       <TraceIcon className="tool-activity-marker-icon">
-        <HugeiconsIcon className="tool-activity-kind-icon" icon={AiCloud01Icon} />
+        {message.modelReconnectTurnId ? (
+          <ToolGlyphIcon className="tool-activity-kind-icon" kind="reconnect" moving={running} />
+        ) : (
+          <HugeiconsIcon className="tool-activity-kind-icon" icon={AiCloud01Icon} />
+        )}
       </TraceIcon>
       <TraceTitle className="tool-label">
         {[message.title, message.text].filter(Boolean).join(' · ')}
@@ -54,7 +59,11 @@ export function ModelConnection({
       >
         {failure ? (
           <CollapsibleTrigger asChild>
-            <TraceLine asChild className="tool-activity-summary">
+            <TraceLine
+              asChild
+              className="tool-activity-summary"
+              status={running ? 'running' : undefined}
+            >
               <Button
                 variant="ghost"
                 aria-label={`${expanded ? uiText('collapse') : uiText('expand')}${failureDetailsLabel}`}

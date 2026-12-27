@@ -816,6 +816,142 @@ export async function verifyMotion(sample: {
     JSON.stringify(continuityFrames),
   );
 
+  await page.goto(`${server.url}?tool-motion`);
+  await page.getByRole('button', { name: 'Session A', exact: true }).click();
+  await dismissSummary();
+  const draft = page.getByRole('textbox', { name: '当前会话私有草稿' });
+  await draft.fill('重连期间保留的草稿');
+  const retryRow = page.locator('.model-connection');
+  const retryTitle = retryRow.locator('[data-slot="trace-title"]');
+  const signal = retryRow.locator('[data-tool-glyph="reconnect"]');
+  await stage('reconnect-initial-thought', () =>
+    window.liveAggregationFixture.model('retry-1', 'reasoning'),
+  );
+  await stage('reconnect-wait', () => window.liveAggregationFixture.modelAttempt(1, 'failed'));
+  assert.equal(await retryRow.count(), 0);
+  await stage('reconnect-first', () => window.liveAggregationFixture.modelAttempt(2, 'running'));
+  await checkShimmer(retryTitle, '3.5em');
+  await checkNeutralIcon(signal);
+  assert.ok(await draft.evaluate((node) => node === document.activeElement));
+  const waves = await signal.evaluate((svg) => {
+    const arcs = [...svg.querySelectorAll('[data-part]')];
+    const tracks = arcs.map((arc) => arc.getAnimations()[0]!);
+    const frames = [0.2, 0.37, 0.6, 1].map((phase) => {
+      for (const track of tracks) {
+        track.pause();
+        track.currentTime = Number(track.effect!.getTiming().duration) * phase;
+      }
+      return arcs.map((arc) => Number(getComputedStyle(arc).opacity) > 0.8);
+    });
+    for (const track of tracks) track.play();
+    return frames;
+  });
+  assert.deepEqual(waves, [
+    [true, false, false],
+    [true, true, false],
+    [true, true, true],
+    [false, false, false],
+  ]);
+  const details = retryRow.locator('button');
+  await details.press('Enter');
+  const cause = retryRow.locator('.turn-failure-details');
+  await cause.getByText(/连接在传输过程中中断/u).waitFor();
+  const retryFrames = await retryRow.evaluateHandle((row) => {
+    const state = { frames: 0, stable: true, stop: false };
+    const tracks = row
+      .getAnimations({ subtree: true })
+      .filter((track) => track.effect?.getTiming().iterations === Infinity);
+    const sample = () => {
+      if (state.stop) return;
+      state.frames++;
+      state.stable &&=
+        row.isConnected &&
+        document.querySelectorAll('.model-connection').length === 1 &&
+        tracks.length === 4 &&
+        tracks.every((track) => track.playState === 'running');
+      requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+    return state;
+  });
+  await stage('reconnect-backoff', () => window.liveAggregationFixture.modelAttempt(2, 'failed'));
+  await checkShimmer(retryTitle, '3.5em');
+  assert.match(await cause.innerText(), /连接在传输过程中中断/u);
+  await stage('reconnect-next', () => window.liveAggregationFixture.modelAttempt(3, 'running'));
+  await cause.getByText(/连接模型服务超时/u).waitFor();
+  const uninterrupted = await retryFrames.evaluate((state) => {
+    state.stop = true;
+    return state.stable && state.frames > 1;
+  });
+  assert.ok(uninterrupted, 'The same reconnect row, shimmer and signal should survive retries');
+  assert.equal(await retryRow.count(), 1);
+  assert.equal(await details.getAttribute('aria-expanded'), 'true');
+  assert.ok(await details.evaluate((node) => node === document.activeElement));
+  await checkShimmer(retryTitle, '3.5em');
+  assert.equal(await retryRow.locator('[data-moving]').count(), 1);
+  for (const media of [
+    { reducedMotion: 'reduce' },
+    { reducedMotion: 'no-preference', forcedColors: 'active' },
+  ] as const) {
+    await page.emulateMedia(media);
+    await checkShimmer(retryTitle);
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll('.model-connection [data-part]')].every(
+        (arc) => !arc.getAnimations().length,
+      ),
+    );
+  }
+  await page.emulateMedia({ forcedColors: 'none' });
+  await checkShimmer(retryTitle, '3.5em');
+  await stage('reconnect-output', () =>
+    window.liveAggregationFixture.model('retry-3', 'reasoning'),
+  );
+  await page.getByText('思考中', { exact: true }).first().waitFor();
+  assert.equal(await retryRow.count(), 1);
+  await checkShimmer(retryTitle);
+  assert.equal(await signal.evaluate((svg) => svg.getAnimations({ subtree: true }).length), 0);
+  await details.press('Enter');
+  await cause.waitFor({ state: 'hidden' });
+  const resumedThought = page.locator('.conversation-trace-trigger').last();
+  await resumedThought.press('Enter');
+  const resumedBody = page.getByText('原思考正文。', { exact: true });
+  await resumedBody.waitFor();
+  const reading = await resumedBody.evaluateHandle((body) => {
+    const focus = document.activeElement;
+    const row = document.querySelector('.model-connection')!;
+    const state = { stop: false, frames: 0, stable: true };
+    const sample = () => {
+      if (state.stop) return;
+      state.frames++;
+      state.stable &&=
+        document.activeElement === focus &&
+        body.isConnected &&
+        body.getBoundingClientRect().height > 0 &&
+        row.isConnected &&
+        document.querySelectorAll('.model-connection').length === 1 &&
+        !!(row.compareDocumentPosition(body) & Node.DOCUMENT_POSITION_FOLLOWING);
+      requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+    return state;
+  });
+  await stage('reconnect-interrupted-again', () =>
+    window.liveAggregationFixture.modelAttempt(3, 'failed'),
+  );
+  await checkShimmer(retryTitle);
+  await stage('reconnect-resumed', () => window.liveAggregationFixture.modelAttempt(4, 'running'));
+  await checkShimmer(retryTitle, '3.5em');
+  assert.equal(await resumedThought.getAttribute('aria-expanded'), 'true');
+  assert.ok(
+    await reading.evaluate((state) => {
+      state.stop = true;
+      return state.stable && state.frames > 1;
+    }),
+    'Reading an open thought must survive the next disconnect and retry',
+  );
+  assert.equal(await draft.inputValue(), '重连期间保留的草稿');
+  assert.equal(await page.getByText(/草稿尚未确认保存/u).count(), 0);
+
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto(`${server.url}?island=conversation-spacing`);
   const turn = page.locator('.conversation-trace-turn:has(.agent-turn-summary)');

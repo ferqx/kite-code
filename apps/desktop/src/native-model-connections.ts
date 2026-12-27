@@ -141,6 +141,24 @@ function retryable(execution: NativeToolExecution) {
   );
 }
 
+function hasModelOutput(message: Message, execution: NativeToolExecution) {
+  return (
+    message.role === 'assistant' &&
+    !message.originMessage &&
+    !message.compression &&
+    message.sessionId === execution.sessionId &&
+    message.runId === execution.runId &&
+    message.sourceIds?.includes(execution.id) &&
+    (message.firstOutput ||
+      message.content ||
+      message.toolCalls?.length ||
+      (message.outputBody?.executionId === execution.id &&
+        (message.outputBody.contentBytes !== '0' ||
+          message.outputBody.reasoningBytes !== '0' ||
+          message.outputBody.toolCallCount > 0)))
+  );
+}
+
 export function modelReconnectInProgress(
   latest: NativeToolExecution,
   messages: readonly Message[],
@@ -156,25 +174,10 @@ export function modelReconnectInProgress(
     !['planned', 'dispatching', 'running'].includes(latest.status)
   )
     return false;
-  return !messages.some(
-    (message) =>
-      message.role === 'assistant' &&
-      !message.originMessage &&
-      !message.compression &&
-      message.sessionId === latest.sessionId &&
-      message.runId === latest.runId &&
-      message.sourceIds?.includes(latest.id) &&
-      (message.firstOutput ||
-        message.content ||
-        message.toolCalls?.length ||
-        (message.outputBody?.executionId === latest.id &&
-          (message.outputBody.contentBytes !== '0' ||
-            message.outputBody.reasoningBytes !== '0' ||
-            message.outputBody.toolCallCount > 0))),
-  );
+  return !messages.some((message) => hasModelOutput(message, latest));
 }
 
-/** Place actual reconnect attempts, empty replies and terminal failures in their original Turn. */
+/** Place one reconnect row, empty replies and terminal failures in their original Turn. */
 export function nativeModelConnections(
   modeled: DesktopMessage[],
   messages: readonly Message[],
@@ -183,6 +186,10 @@ export function nativeModelConnections(
   storeId: string,
   sessionId: string,
   identity: (runId: string) => string,
+  reconnect: {
+    current: NativeToolExecution | undefined;
+    owner: (runId: string) => string | undefined;
+  },
 ) {
   const models = executions.filter(
     (execution) =>
@@ -201,7 +208,11 @@ export function nativeModelConnections(
       retry: NonNullable<NativeToolExecution['modelRetry']>;
     }
   >();
-  const reconnects = new Map<string, NativeToolExecution>();
+  const reconnectByTurn = new Map<
+    string,
+    { first: NativeToolExecution; latest: NativeToolExecution }
+  >();
+  let activeReconnect: NativeToolExecution | undefined;
   const latestByRun = new Map<string, NativeToolExecution>();
   const byId = new Map(models.map((execution) => [execution.id, execution]));
   for (const execution of models) {
@@ -223,12 +234,21 @@ export function nativeModelConnections(
         execution.status === 'succeeded' ||
         !!retryable(execution));
     if (
-      dispatched &&
-      (retry.maxAttempts === null ||
-        (retry.reason === 'connection_failed' &&
-          modelFailureDetail(previous) === 'connection_interrupted'))
-    )
-      reconnects.set(execution.id, execution);
+      retry.maxAttempts === null ||
+      (retry.reason === 'connection_failed' &&
+        modelFailureDetail(previous) === 'connection_interrupted')
+    ) {
+      // Moving the row across resumed output would merge previously separate traces.
+      // The first dispatch anchors the row. Only the latest owns details and motion.
+      const owner = reconnect.owner(execution.runId!);
+      if (owner && dispatched) {
+        const row = reconnectByTurn.get(owner);
+        if (row) row.latest = execution;
+        else reconnectByTurn.set(owner, { first: execution, latest: execution });
+      }
+      if (owner && execution === reconnect.current && execution.cancelRequestedAt === null)
+        activeReconnect = dispatched ? execution : previous;
+    }
     const root =
       retry.attempt === 2
         ? retry.previousExecutionId
@@ -250,7 +270,7 @@ export function nativeModelConnections(
       )
       .map((run) => [run.id, latestByRun.get(run.id)]),
   );
-  if (!retries.size && !reconnects.size && !terminalFailures.size) return;
+  if (!retries.size && !reconnectByTurn.size && !terminalFailures.size) return;
 
   const firstExecution = new Map<string, number>(),
     lastExecution = new Map<string, number>(),
@@ -267,6 +287,9 @@ export function nativeModelConnections(
     [...retries.values()].map(({ execution }) => [execution.id, execution.runId]),
   );
   for (const message of messages) {
+    // A second interruption after partial output must not reactivate an earlier row.
+    if (activeReconnect?.status === 'failed' && hasModelOutput(message, activeReconnect))
+      activeReconnect = undefined;
     let latestSource = -1;
     for (const id of message.sourceIds ?? []) {
       latestSource = Math.max(latestSource, lastExecution.get(id) ?? -1);
@@ -313,24 +336,27 @@ export function nativeModelConnections(
     }
   };
   const positioned: { row: DesktopMessage; turnId: string; firstFollowing: number }[] = [];
-  for (const execution of reconnects.values()) {
-    const previous = byId.get(execution.modelRetry!.previousExecutionId);
-    const turnId = identity(execution.runId!);
+  for (const [owner, { first, latest }] of reconnectByTurn) {
+    const previous = byId.get(latest.modelRetry!.previousExecutionId);
+    const turnId = identity(first.runId!);
+    const running = latest === activeReconnect;
     positioned.push({
       row: {
-        id: `native-model-reconnect:${turnId}:${execution.id}`,
+        id: `native-model-reconnect:${identity(owner)}`,
         turnId,
         role: 'system',
         systemKind: 'model_connection',
+        modelReconnectTurnId: identity(latest.runId!),
         title: displayText('settings', 'reconnecting'),
         ...(previous && retryable(previous)
           ? { modelReconnectCause: readableFailure(previous) }
           : {}),
         text: '',
-        settled: true,
+        settled: !running,
+        ...(running && { status: 'running' }),
       },
       turnId,
-      firstFollowing: firstExecution.get(execution.id)!,
+      firstFollowing: firstExecution.get(first.id)!,
     });
   }
   for (const [key, { execution, retry }] of retries) {

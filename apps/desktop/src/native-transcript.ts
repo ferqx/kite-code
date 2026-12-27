@@ -1645,6 +1645,10 @@ export function desktopTranscript({
       settled: false,
     });
   }
+  const reconnecting =
+    active?.status === 'running' && lastModel && modelReconnectInProgress(lastModel, messages)
+      ? lastModel
+      : undefined;
   nativeModelConnections(
     modeled,
     messages,
@@ -1653,6 +1657,14 @@ export function desktopTranscript({
     storeId,
     sessionId,
     identity,
+    {
+      current: reconnecting,
+      // A summary may belong to a newer user Turn than the Run that spawned the child.
+      owner: (runId) =>
+        turnsWaitingForOpening.has(identity(runId))
+          ? undefined
+          : (conversationTurnByRun.get(runId) ?? runId),
+    },
   );
   return {
     messages: modeled.filter(
@@ -1669,11 +1681,7 @@ export function desktopTranscript({
       ? {
           turnActivity: {
             turnId: identity(active.id),
-            ...(active.status === 'running' &&
-            lastModel &&
-            modelReconnectInProgress(lastModel, messages)
-              ? { responsePhase: 'reconnecting' as const }
-              : {}),
+            ...(reconnecting ? { responsePhase: 'reconnecting' as const } : {}),
             ...(compressing && active.id === compressionRun.id ? { hideRunningStatus: true } : {}),
             ...(traceTurns && continuationByRun.has(active.id)
               ? { automaticAgentSummary: true as const }

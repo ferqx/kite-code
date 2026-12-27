@@ -81,18 +81,33 @@ function executionMetadata(previous: Transcript, current: Transcript): Transcrip
     : undefined;
   if (!turns.size && !openedSummaries.size && !awaitingOpening) return previous.messages;
   const fresh = new Map(current.messages.map((message) => [message.id, message]));
-  const unchangedTerminalTurns = new Set(
-    previous.messages.flatMap((message) =>
+  const unchangedTerminalTurns = new Set<string>();
+  const regrouped = new Set<string>();
+  for (const message of previous.messages) {
+    if (!message.turnId) continue;
+    if (
       message.systemKind === 'turn_terminal' &&
-      message.turnId &&
       message.turnTerminalStatus &&
       fresh.get(message.id)?.turnTerminalStatus === message.turnTerminalStatus
-        ? [message.turnId]
-        : [],
-    ),
-  );
+    )
+      unchangedTerminalTurns.add(message.turnId);
+    if (message.systemKind === 'turn_timing') {
+      const timing = fresh.get(message.id);
+      if (timing && timing.conversationTurnId !== message.conversationTurnId)
+        regrouped.add(message.turnId);
+    }
+  }
   const messages = previous.messages.flatMap((message) => {
     const next = fresh.get(message.id);
+    // Let the ordered merge below place the verified reconnect. A late summary
+    // owner can absorb a formerly independent row even if both Runs have ended.
+    if (
+      message.modelReconnectTurnId &&
+      (next ||
+        regrouped.has(message.modelReconnectTurnId) ||
+        (message.turnId && regrouped.has(message.turnId)))
+    )
+      return [];
     if (awaitingOpening && message.turnId === awaitingOpening && message.role !== 'user') return [];
     if (
       message.systemKind !== 'agent_result' &&
