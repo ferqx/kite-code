@@ -33,11 +33,18 @@ import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from './compon
 import { ScrollArea } from './components/ui/scroll-area';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './components/ui/tooltip';
 import { effortNames, GemSlider } from './GemSlider';
-import { useTranslation } from './i18n';
+import { displayText, useTranslation } from './i18n';
 import { useReadGate } from './ReadGate';
 
 const effortValues = ['low', 'medium', 'high', 'xhigh', 'max', 'ultar'] as const;
 export type ThinkingEffort = (typeof effortValues)[number];
+
+/** Format an observed value without applying the picker's default. */
+export function thinkingEffortLabel(effort: string, names = effortNames()) {
+  const index = (effortValues as readonly string[]).indexOf(effort);
+  return names[index] ?? (effort === 'none' ? displayText('common', 'off') : effort);
+}
+
 /** Resolve the value displayed and submitted by desktop callers, including legacy configured values. */
 export function resolveThinkingEffort<T extends string>(
   effort: T | null | undefined,
@@ -409,8 +416,7 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
   );
   const effortIndex = (effortValues as readonly string[]).indexOf(configuredEffort);
   const names = effortNames();
-  const effortLabel =
-    names[effortIndex] ?? (configuredEffort === 'none' ? copy('off') : configuredEffort);
+  const effortLabel = thinkingEffortLabel(configuredEffort, names);
   const choices = effortValues.filter(
     (value) =>
       selected?.reasoningEffortChoices === undefined ||

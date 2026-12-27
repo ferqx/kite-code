@@ -9,6 +9,7 @@ import { readNativeBodyChunks } from './native-body-chunks';
 import type { NativeBridge } from './native-bridge';
 import { decodeNativeChildHistory } from './native-child-history-decode';
 import { nativeHistoryStart } from './native-history-pages';
+import { nativeReasoningEffort } from './native-model-preference-bridge';
 import { NativeAgentReadWorkers, type NativeReadWorkerScope } from './native-read-worker';
 import {
   childShellJobMatches,
@@ -413,6 +414,7 @@ export async function readNativeBackgroundChild(
                 key !== 'runs' &&
                 key !== 'tools' &&
                 key !== 'executions' &&
+                key !== 'dispatchModel' &&
                 !(
                   body.presentation?.window === true &&
                   (key === 'window' ||
@@ -562,6 +564,21 @@ export async function readNativeBackgroundChild(
         )
       )
         throw new ClientError('background_child_history_mismatch');
+      const model = body.presentation.dispatchModel;
+      if (model) {
+        if (
+          !item.childRun ||
+          model.runId !== item.childRun.id ||
+          typeof model.name !== 'string' ||
+          !model.name.trim()
+        )
+          delete body.presentation.dispatchModel;
+        else if (
+          model.reasoningEffort !== undefined &&
+          !nativeReasoningEffort(model.reasoningEffort)
+        )
+          delete model.reasoningEffort;
+      }
       const opening = body.presentation.openingOutputs;
       if (
         opening !== undefined &&

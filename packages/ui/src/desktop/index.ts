@@ -162,6 +162,7 @@ export {
   type ModelOption,
   resolveThinkingEffort,
   type ThinkingEffort,
+  thinkingEffortLabel,
 } from './ModelEffortSelector';
 export {
   type DesktopMarkdownTree,

@@ -6,6 +6,7 @@ import {
   getDesktopMarkdownParse,
   PromptMarkdown,
   ReadingStateCache,
+  thinkingEffortLabel,
 } from '@kite-ai/ui/desktop';
 import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import {
@@ -98,6 +99,7 @@ export function NativeChildDetail({
   outputCache,
 }: NativeChildDetailProps) {
   const uiText = useTranslation('activity');
+  const common = useTranslation('common');
 
   const diagnostics = useNativeDiagnostics();
   const localReadings = useRef<ReadingStateCache | undefined>(undefined);
@@ -151,6 +153,9 @@ export function NativeChildDetail({
     [uiText, parentSessionId, savedMessages, steeringDispatches],
   );
   const run = facts?.item.childRun;
+  const dispatchModel = facts?.presentation?.dispatchModel;
+  const model = dispatchModel && dispatchModel.runId === run?.id ? dispatchModel : undefined;
+  const effort = model?.reasoningEffort && thinkingEffortLabel(model.reasoningEffort);
   const exactDispatchRun =
     executionId &&
     run?.sessionId === sessionId &&
@@ -718,6 +723,22 @@ export function NativeChildDetail({
   };
   return (
     <section className="native-child-detail" aria-label={uiText('childDetailSubagentDetails')}>
+      {model && (
+        <header className="native-child-model">
+          <span
+            className="native-child-model-name"
+            title={common('namedModel', { name: common('modelName'), model: model.name })}
+          >
+            {model.name}
+          </span>
+          {effort && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span title={common('effortValue', { value: effort })}>{effort}</span>
+            </>
+          )}
+        </header>
+      )}
       {facts?.item.execution.status === 'outcome_unknown' && (
         <p className="native-child-terminal-status">{uiText('outcomeUnknown')}</p>
       )}

@@ -11,6 +11,31 @@ import { fixture, pendingChildDirectoryFixture } from './native-background/fixtu
 
 registerDirectoryTests();
 
+function childConfiguration(model: string, reasoningEffort: string) {
+  return {
+    modelId: 'route',
+    snapshot: {
+      roleId: 'general',
+      roleVersion: '1',
+      configuration: {
+        version: 1,
+        digest: 'snapshot',
+        configuration: {
+          models: [
+            {
+              id: 'other',
+              model: 'unused',
+              options: { reasoningEffort: 'low' },
+              credentialRef: 'other-ref',
+            },
+            { id: 'route', model, options: { reasoningEffort }, credentialRef: 'private-ref' },
+          ],
+        },
+      },
+    },
+  };
+}
+
 test.each([
   'legacy',
   'complete output window',
@@ -100,7 +125,9 @@ test.each([
         highWaterSeq: '211',
         nextBeforeSeq: complete ? null : '209',
         messages: [...(complete ? [f.rows[0]!] : []), tool, { ...tail, seq: '210' }, recentInput],
-        runs: [f.item.childRun!],
+        runs: [
+          { ...f.item.childRun!, configuration: childConfiguration('child-preview', 'xhigh') },
+        ],
         tools: [{ messageId: tool.id, execution }],
         models: [],
         reviews: [],
@@ -150,6 +177,12 @@ test.each([
     });
     expect(detail.presentation?.fileTargets).toBeUndefined();
     expect(detail.presentation?.window).toBe(window ? true : undefined);
+    expect(detail.presentation?.dispatchModel).toEqual(
+      window
+        ? { runId: f.item.childRun!.id, name: 'child-preview', reasoningEffort: 'xhigh' }
+        : undefined,
+    );
+    expect(JSON.stringify(detail)).not.toContain('private-ref');
     if (mode === 'scoped output window' || complete)
       expect(detail.presentation?.openingOutputs?.pages).toEqual([
         {
@@ -166,6 +199,72 @@ test.each([
     expect(f.calls).not.toContain('GET execution parent-tool');
     expect(f.calls).not.toContain(`GET execution ${execution.id}`);
     expect(f.calls).not.toContain('GET child-view child');
+  } finally {
+    f.environment.release();
+    f.main.release();
+  }
+});
+
+test('child model belongs to the opened dispatch even when another run is active', async () => {
+  const f = pendingChildDirectoryFixture();
+  const run = {
+    ...f.item.childRun!,
+    status: 'completed' as const,
+    isActive: false,
+    configuration: childConfiguration('original', 'high'),
+  };
+  const later = {
+    ...f.item.childRun!,
+    id: 'later-run',
+    originCommandId: 'child-start-later',
+    createdAt: 10,
+    configuration: childConfiguration('later', 'max'),
+  };
+  const visibleRuns = [run, later];
+  f.port.getView = async () =>
+    ({
+      storeId: 'store',
+      session: f.item.childSession!,
+      runs: visibleRuns,
+      executions: [],
+    }) as never;
+  try {
+    const directory = await f.environment.open('model');
+    const read = () => f.oldChild(directory.observationId);
+    const child = await read();
+    expect(child.presentation?.dispatchModel).toEqual({
+      runId: run.id,
+      name: 'original',
+      reasoningEffort: 'high',
+    });
+    expect(JSON.stringify(child)).not.toContain('private-ref');
+    expect(f.calls).not.toContain(`GET run ${run.id}`);
+    run.configuration = childConfiguration('original', 'unsupported');
+    expect((await read()).presentation?.dispatchModel).toEqual({ runId: run.id, name: 'original' });
+    run.originCommandId = later.originCommandId;
+    expect((await read()).presentation?.dispatchModel).toBeUndefined();
+
+    // A bounded history can have only the newer task's messages and run.
+    visibleRuns.shift();
+    f.port.listMessages = async () => f.rows.map((row) => ({ ...row, runId: later.id }));
+    f.port.getRun = async (id) => {
+      expect(id).toBe(run.id);
+      return { ...f.item.childRun!, configuration: childConfiguration('archived', 'none') };
+    };
+    const archived = await read();
+    expect(archived.presentation?.dispatchModel).toEqual({
+      runId: run.id,
+      name: 'archived',
+      reasoningEffort: 'none',
+    });
+    expect(archived.presentation?.runs.map(({ id }) => id)).toEqual([later.id]);
+    f.port.getRun = async () => {
+      throw Error('run_unavailable');
+    };
+    const unavailable = await read();
+    expect(unavailable.presentation?.dispatchModel).toBeUndefined();
+    expect(unavailable.presentation?.unavailable).toBeUndefined();
+    expect(unavailable.messages).toEqual(archived.messages);
   } finally {
     f.environment.release();
     f.main.release();

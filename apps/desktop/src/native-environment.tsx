@@ -147,12 +147,23 @@ function retainChildDisplay(next: NativeBackgroundChild, previous?: NativeBackgr
       presentation.reviews ??
       previous.presentation.reviews?.filter((review) => unchanged.has(review.executionId));
     const openingOutputs = presentation.openingOutputs ?? previous.presentation.openingOutputs;
+    const priorModel = previous.presentation.dispatchModel;
+    const dispatchModel =
+      presentation.dispatchModel ??
+      (priorModel?.runId === next.item.childRun?.id ? priorModel : undefined);
     if (
       tools.size !== presentation.tools.length ||
       reviews !== presentation.reviews ||
+      dispatchModel !== presentation.dispatchModel ||
       openingOutputs !== presentation.openingOutputs
     )
-      presentation = { ...presentation, tools: [...tools.values()], reviews, openingOutputs };
+      presentation = {
+        ...presentation,
+        tools: [...tools.values()],
+        reviews,
+        openingOutputs,
+        dispatchModel,
+      };
   }
   if (sameOutputs && sameMessages) {
     const {

@@ -181,6 +181,41 @@ async function fixture(
   }
 }
 
+test('child model header localizes only the observed effort and stays outside the transcript', async () =>
+  fixture(async (f) => {
+    const facts = childFacts();
+    const runId = facts.item.childRun!.id;
+    const executionId = facts.item.execution.id;
+    const header = () => f.host.querySelector('.native-child-detail > header');
+    await f.render(facts, { executionId });
+    expect(header()).toBeNull();
+    const conversation = f.host.querySelector('.conversation');
+    const show = async (
+      model: NonNullable<NativeBackgroundChild['presentation']>['dispatchModel'],
+    ) =>
+      f.render(
+        { ...facts, presentation: { ...facts.presentation!, dispatchModel: model } },
+        { executionId },
+      );
+    const name = 'long-model-name-'.repeat(6);
+    await show({ runId, name, reasoningEffort: 'xhigh' });
+    const first = header();
+    expect(first?.textContent).toBe(`${name}·极高`);
+    expect(first?.querySelector('.native-child-model-name')?.getAttribute('title')).toBe(
+      `模型：${name}`,
+    );
+    expect(first?.querySelector('button')).toBeNull();
+    expect(conversation?.textContent).not.toContain(name);
+    await show({ runId, name, reasoningEffort: 'none' });
+    expect(header()).toBe(first);
+    expect(header()?.textContent).toBe(`${name}·关闭`);
+    await show({ runId, name });
+    expect(header()?.textContent).toBe(name);
+    await show({ runId: 'different-run', name: 'other', reasoningEffort: 'high' });
+    expect(header()).toBeNull();
+    expect(f.host.querySelector('.conversation')).toBe(conversation);
+  }));
+
 test('child history places assignments and delivered guidance in their original message order', async () =>
   fixture(async (f) => {
     const facts = childFacts();

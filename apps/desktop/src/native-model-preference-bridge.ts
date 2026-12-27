@@ -8,6 +8,10 @@ import type {
 export const chatEffortLevels = ['low', 'medium', 'high', 'xhigh', 'max', 'ultar'] as const;
 const efforts = ['none', 'minimal', ...chatEffortLevels] as const;
 
+export function nativeReasoningEffort(value: unknown): NativeReasoningEffort | undefined {
+  return efforts.find((effort) => effort === value);
+}
+
 /** Restrict the conversation picker without changing saved runs or the provider's wire vocabulary. */
 type ProviderPreferences = Pick<NativeModelSettingsFacts, 'providerEfforts'> | undefined;
 export function configuredProviderEfforts(
@@ -72,6 +76,5 @@ export function previousSessionEffort(
   if (!Array.isArray(models)) return;
   const matches = models.filter((model) => object(model)?.id === modelId);
   if (matches.length !== 1) return;
-  const effort = object(object(matches[0])?.options)?.reasoningEffort;
-  return efforts.find((value) => value === effort);
+  return nativeReasoningEffort(object(object(matches[0])?.options)?.reasoningEffort);
 }

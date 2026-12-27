@@ -303,7 +303,15 @@ test('an exact child opens during parent re-selection and keeps cursor updates t
             ...baseline,
             preview: true,
             beforeSeq: null,
-            presentation: { ...baseline.presentation!, window: true },
+            presentation: {
+              ...baseline.presentation!,
+              window: true,
+              dispatchModel: {
+                runId: item.childRun!.id,
+                name: 'child-model',
+                reasoningEffort: 'low',
+              },
+            },
           };
         } else if (request.changes) {
           expect(request.observationId).toBeUndefined();
@@ -421,6 +429,7 @@ test('an exact child opens during parent re-selection and keeps cursor updates t
     expect(condition()).toBe(true);
   }
   const row = () => dom.window.document.querySelector('article[data-message-id="stream-reply"]');
+  const model = () => dom.window.document.querySelector('.native-child-model');
   const userRow = () =>
     dom.window.document.querySelector('article[data-message-id="saved-assignment"]');
   const open = () => environment.openChild('child', item.execution.id);
@@ -447,17 +456,22 @@ test('an exact child opens during parent re-selection and keeps cursor updates t
     expect(cursors).toEqual(['10']);
     expect(previews).toBe(1);
     expect(fullReads).toBe(0);
+    const initialModel = model();
+    expect(initialModel?.textContent).toBe('child-model·轻度');
     const initialInput = userRow();
     parentReady = true;
     await act(async () => root.render(<Harness />));
     await until(() => environment.child?.loading === false);
     await until(() => environment.approvalOwners.some(({ sessionId }) => sessionId === 'child'));
     expect(fullReads).toBe(1);
+    expect(model()).toBe(initialModel);
     expect(userRow()).toBe(initialInput);
     latest = '12';
     await act(async () => environment.closeChild());
     await act(async () => open());
     expect(row()?.textContent).toContain('prefix 11');
+    const cachedModel = model();
+    expect(cachedModel?.textContent).toBe('child-model·轻度');
     const cachedRow = row();
     const cachedInput = userRow();
     expect(cachedInput?.textContent).toContain(input.content);
@@ -503,6 +517,7 @@ test('an exact child opens during parent re-selection and keeps cursor updates t
     await act(async () => open());
     await until(() => row()?.textContent?.includes('prefix 16') === true);
     expect(cursors.at(-1)).toBe('15');
+    expect(model()).toBe(cachedModel);
     expect(previews).toBe(1);
     expect(fullReads).toBe(3);
     expect(row()).toBe(cachedRow);

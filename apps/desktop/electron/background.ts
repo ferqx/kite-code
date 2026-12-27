@@ -32,6 +32,7 @@ import {
   nativeToolMessagePageBytes,
   presentableRun,
 } from '../src/tool-messages-bridge';
+import { nativeChildModel } from './child-model';
 import { ChildReplyPreviews } from './child-reply-preview';
 import {
   nativeConversationOpening,
@@ -972,7 +973,7 @@ export class NativeBackground {
           )
         : undefined;
       let afterSeq = baseSeq;
-      const windowRuns = new Map<string, NonNullable<typeof window>['runs'][number]>();
+      const receiptRuns = new Map<string, NonNullable<typeof window>['runs'][number]>();
       const windowExecutions = new Map<
         string,
         NonNullable<typeof window>['tools'][number]['execution']
@@ -1056,7 +1057,7 @@ export class NativeBackground {
             ids.add(message.id);
             messages.push(message);
           }
-          for (const run of page.runs) windowRuns.set(run.id, run);
+          for (const run of page.runs) receiptRuns.set(run.id, run);
           for (const { execution, deferred } of page.tools)
             if (!deferred) windowExecutions.set(execution.id, execution);
         }
@@ -1156,6 +1157,10 @@ export class NativeBackground {
         return exact ? { messageId: message.id, dispatchId: carrier } : undefined;
       };
       let presentation: NativeBackgroundChild['presentation'];
+      if (!changePage) {
+        for (const run of final.runs)
+          if (!preview || presentableRun(run, scope.storeId, childId)) receiptRuns.set(run.id, run);
+      }
       if (changePage) {
         presentation = {
           runs: final.runs
@@ -1166,9 +1171,8 @@ export class NativeBackground {
         };
       } else if (preview && window) {
         const rows = [...(openingInputs ?? []), ...messages];
-        const runs = new Map(window.runs.map((run) => [run.id, run]));
         const steering = rows.flatMap((message) => {
-          const source = steeringSource(message, runs.get(message.runId ?? ''));
+          const source = steeringSource(message, receiptRuns.get(message.runId ?? ''));
           return source ? [source] : [];
         });
         presentation = {
@@ -1193,11 +1197,6 @@ export class NativeBackground {
           openingOutputs: this.openingOutputs?.(window, item),
         };
       } else if (preview) {
-        const receiptRuns = new Map(
-          final.runs
-            .filter((run) => presentableRun(run, lease.scope.storeId, childId))
-            .map((run) => [run.id, run]),
-        );
         const executions = final.executions.filter(
           (execution) =>
             execution.kind === 'tool' &&
@@ -1242,8 +1241,6 @@ export class NativeBackground {
         };
       }
       if (lease.scope.rootSessionId && !preview && !changePage) {
-        const receiptRuns = new Map(windowRuns);
-        for (const run of final.runs) receiptRuns.set(run.id, run);
         const runs = new Map(
           [...receiptRuns.values()]
             .filter((run) => presentableRun(run, lease.scope.storeId, childId))
@@ -1274,6 +1271,9 @@ export class NativeBackground {
             ),
           );
           const ids = [...runIds];
+          // An older dispatch can fall outside both the view and the loaded message suffix.
+          const original = item.childRun?.id;
+          if (original && !runs.has(original) && !runIds.has(original)) ids.push(original);
           for (let offset = 0; offset < ids.length; offset += childHistoryReaders) {
             const batch = ids.slice(offset, offset + childHistoryReaders);
             const results = await Promise.allSettled(
@@ -1281,12 +1281,15 @@ export class NativeBackground {
             );
             this.check(lease);
             for (const [index, result] of results.entries()) {
-              if (result.status === 'rejected') throw result.reason;
+              if (result.status === 'rejected') {
+                if (!runIds.has(batch[index]!)) continue;
+                throw result.reason;
+              }
               const run = result.value;
               if (run.id !== batch[index] || run.sessionId !== childId)
                 throw new ClientError('background_child_history_mismatch');
               if (presentableRun(run, lease.scope.storeId, childId)) {
-                runs.set(run.id, nativeRunFact(run));
+                if (runIds.has(run.id)) runs.set(run.id, nativeRunFact(run));
                 receiptRuns.set(run.id, run);
               }
             }
@@ -1503,6 +1506,8 @@ export class NativeBackground {
           throw new ClientError('background_child_binding_changed');
       }
       const confirmed = (preview && window) || changePage ? item : await this.freshChild(lease);
+      if (presentation && !changePage)
+        presentation.dispatchModel = nativeChildModel(confirmed, receiptRuns);
       if (
         preview &&
         (confirmed.childSession?.contextSelectionId !== session.contextSelectionId ||

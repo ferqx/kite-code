@@ -10,6 +10,7 @@ import type {
 import type { ConversationHistoryStart } from '@kite-ai/ui/desktop';
 import type { NativeFileChange } from './file-changes-bridge';
 import type { NativeJobOutputPage } from './job-output-bridge';
+import type { NativeReasoningEffort } from './native-bridge';
 import type {
   NativeRunFact,
   NativeToolExecution,
@@ -169,6 +170,7 @@ export type NativeBackgroundChild = {
   presentation?: {
     unavailable?: true;
     window?: true;
+    dispatchModel?: { runId: string; name: string; reasoningEffort?: NativeReasoningEffort };
     openingOutputs?: import('./output-files-bridge').NativeOpeningOutputs;
     reviews?: import('@kite-ai/client').Interaction[];
     runs: NativeRunFact[];

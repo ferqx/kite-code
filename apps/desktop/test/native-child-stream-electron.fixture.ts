@@ -95,6 +95,7 @@ try {
         observations: number;
         welcomeFrames: number;
         duplicateFrames: number;
+        incorrectModelFrames: number;
         rawFrames: number;
         stages: { phase: string; text: string; busy: string | null }[];
       };
@@ -105,6 +106,7 @@ try {
       painted: 0,
       welcomeFrames: 0,
       duplicateFrames: 0,
+      incorrectModelFrames: 0,
       rawFrames: 0,
       stages: [] as { phase: string; text: string; busy: string | null }[],
     };
@@ -114,6 +116,11 @@ try {
       if (!child) return;
       process.observations++;
       const text = child.textContent ?? '';
+      if (/CHILD_[AB]_INITIAL_TAIL/.test(text)) {
+        const models = document.querySelectorAll('.session-tab-child .native-child-model');
+        if (models.length !== 1 || models[0]?.textContent !== 'fixture·中')
+          process.incorrectModelFrames++;
+      }
       if (/# CHILD_[AB]\s/.test(text)) process.rawFrames++;
       if (child.querySelector('.welcome')) process.welcomeFrames++;
       if (
@@ -163,6 +170,7 @@ try {
             observations: number;
             welcomeFrames: number;
             duplicateFrames: number;
+            incorrectModelFrames: number;
             rawFrames: number;
             stages: { phase: string; text: string; busy: string | null }[];
           };
@@ -178,6 +186,11 @@ try {
     if (stage === 'complete')
       assert.ok(result.painted > 100, 'sampled live and cached child frames');
     assert.equal(result.rawFrames, 0, 'child Markdown never falls back to raw source');
+    assert.equal(result.incorrectModelFrames, 0, 'each visible reply retains its model and effort');
+    assert.equal(
+      await childPane.locator('.session-tab-child .native-child-model').textContent(),
+      'fixture·中',
+    );
     assert.ok(
       await childPane.locator('.session-tab-child .conversation h1').count(),
       'child heading is formatted',
@@ -730,6 +743,11 @@ try {
     await page.screenshot({ path: screenshot });
     console.log(JSON.stringify({ screenshot }));
     await fetch(`${control}/finish`);
+    await until(content, (text) => text.includes(`${firstChild}_DONE`), 'live child completes');
+    await close();
+    await open(0);
+    await until(content, (text) => text.includes(`${firstChild}_DONE`), 'completed child reopens');
+    await capture('complete');
   } else {
     await close();
     await open(1);
