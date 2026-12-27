@@ -1016,12 +1016,10 @@ export function registerTabsTests() {
       await f.click('Original');
       // Ordinary busy sends now select a model for the queued next Run.
       await f.click('选择模型');
-      for (const label of ['选择模型，当前 未选择', '选择模型 model']) {
-        await until(() => !!f.host.ownerDocument.querySelector(`[aria-label="${label}"]`));
-        await act(async () =>
-          f.host.ownerDocument.querySelector<HTMLElement>(`[aria-label="${label}"]`)!.click(),
-        );
-      }
+      await until(() => !!f.host.ownerDocument.querySelector('[aria-label="选择模型 model"]'));
+      await act(async () =>
+        f.host.ownerDocument.querySelector<HTMLElement>('[aria-label="选择模型 model"]')!.click(),
+      );
       await act(async () =>
         f.host.ownerDocument.querySelector('[aria-label="模型与思考程度"]')!.dispatchEvent(
           new f.host.ownerDocument.defaultView!.KeyboardEvent('keydown', {

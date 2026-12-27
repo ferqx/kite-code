@@ -89,7 +89,7 @@ Composer 的普通文件和图片附件可接收宿主提供的 `error`，在保
 
 ## 选择器浮层
 
-Select、DropdownMenu 和选择型 Popover 复用面板及基础选项样式。沿用桌面规范中的主题底色、边框、阴影、圆角和排版。Radix 提供锚点、可用尺寸和键盘语义。Select 的长列表在 Viewport 内滚动，弹层宽度根据触发器、选项和可用空间确定。菜单的勾选位按书写方向为文字留出空间。模型双栏分别滚动。页面侧可以指定所需的对齐、分组和宽度上限。 [共享样式](src/desktop/selection-popup.css) · [桌面规范](../../docs/handbook/clients/desktop/README.md#选择器浮层)
+Select、DropdownMenu 和选择型 Popover 复用面板及基础选项样式。沿用桌面规范中的主题底色、边框、阴影、圆角和排版。Radix 提供锚点、可用尺寸和键盘语义。Select 的长列表在 Viewport 内滚动，弹层宽度根据触发器、选项和可用空间确定。菜单的勾选位按书写方向为文字留出空间。模型选择器的提供商分组共用一个滚动区，搜索框和思考滑块保持可见。页面侧可以指定所需的对齐、分组和宽度上限。 [共享样式](src/desktop/selection-popup.css) · [桌面规范](../../docs/handbook/clients/desktop/README.md#选择器浮层)
 
 项目、分支和起始分支的滚动区内收至面板留白。共享 Select 与模型列表使用桌面的 8px 主题滚动条。恢复、插件 MCP 参数和独立图片预览保留 HTML Select，由[原生选择器样式](src/desktop/native-select.css)约束弹层的位置和高度。同一选项组承载内部滚动，在 Chromium 中沿用 8px 轨道，强制颜色模式使用系统配色。
 
@@ -579,9 +579,9 @@ Conversation 的 `systemKind:agent_result` 消费宿主已核实的报告来源�
 
 共享 [Composer](src/desktop/Composer.tsx)把内嵌菜单的鼠标事件留给菜单自身处理，菜单项及其文字不触发输入区空白处的输入框聚焦逻辑。审批触发器以 `permissionPending` 提供 `aria-busy`、`aria-disabled` 和切换中标签，保留原按钮与键盘焦点。触发、菜单选项和提交回调都检查等待状态，继续阻止重复切换。会话权限事实由 Native 宿主更新。
 
-[PillSelectTrigger](src/desktop/components/ui/pill-select-trigger.tsx)复用共享 Button，统一13px/18px、28px高与胶囊圆角，传透按钮属性及ref供Radix Trigger使用；支持前置图标、后缀和向下/向右指示图标。项目/分支入口、模型入口与思考面板模型按钮共用该组件，标签可截断，后缀保持可见，展开反馈与减少动态效果集中维护。
+[PillSelectTrigger](src/desktop/components/ui/pill-select-trigger.tsx)复用共享 Button，统一13px/18px、28px高与胶囊圆角，传透按钮属性及ref供Radix Trigger使用；支持前置图标、后缀和向下/向右指示图标。项目/分支入口、模型入口与独立思考菜单入口共用该组件，标签可截断，后缀保持可见，展开反馈与减少动态效果集中维护。
 
-选择器尺寸规范由[共享样式](src/desktop/style.css)的 `:root` 中 `--select-*` 参数统一拥有。项目／分支入口和选项、模型入口／思考面板／双栏列表共用这些参数；Composer 模型与审批触发器及审批菜单主文本也消费相同的字号与行高。新增紧凑选择器应复用 `PillSelectTrigger` 和这些参数，不在业务选择器中复制字号或行高。调整默认密度只改该参数源；主题覆盖也应放在根或主题根，确保 body Portal 与页面内菜单取得相同值。
+选择器尺寸规范由[共享样式](src/desktop/style.css)的 `:root` 中 `--select-*` 参数统一拥有。项目／分支入口和选项、模型入口／思考面板／分组列表共用这些参数；Composer 模型与审批触发器及审批菜单主文本也消费相同的字号与行高。新增紧凑选择器应复用 `PillSelectTrigger` 和这些参数，不在业务选择器中复制字号或行高。调整默认密度只改该参数源；主题覆盖也应放在根或主题根，确保 body Portal 与页面内菜单取得相同值。
 
 | 参数 | 默认值 | 用途 |
 | --- | --- | --- |
@@ -726,13 +726,19 @@ ToolActivity／ToolRow 用 TraceLine、Title、Icon、Description 和受控 Coll
 
 SessionPage／Conversation 的 `renderMessageContent` 和 `renderToolActivity` 让宿主复用原消息外层、轮次折叠、最终回复复制和分组阅读状态，工具 slot 接完整分组与原展开控制；原 `renderMessage` 及未传新 slot 的缺省行为保持。已结束的子 Agent 汇总按最终回复身份显示操作栏，正文读取进度不影响操作栏挂载。`copyText=null` 表示当前为可读预览，最终回复的复制按钮此时写入空字符串；`TurnActivity.cancelling/unavailable` 只表达宿主确认的停止中／上次确认状态。ToolActivity 的 `unverified` 不推断缺少的执行状态，“状态待核对”仅在显式测试诊断中显示，已提供的真实执行状态仍优先；独立的 `Message.executionUnconfirmed` 使未结算的活动工具停止执行／审批／等待提示，保留原 status、settled 和已保存输出，普通界面不追加“执行状态待核实”。已结算成功、失败、取消及未知结果不被覆盖；混合聚合与空 Shell 输出由[工具回归](test/isolated/desktop-tool-aggregation.test.tsx)核对。这些标记仅控制展示，不建立执行结果。`openFileForMessage` 保每项独立回调，`ask.cancelled` 表达取消信息回答，与工具／Run 终态分开。准确公共 Run、原问答结果和完整正文资格归 [Desktop owner](../../apps/desktop/docs/conversation.md#原轮次阅读聚合与问答回执)，纯 UI 不建立来源或业务 authority。
 
-[ModelEffortSelector](src/desktop/ModelEffortSelector.tsx)默认在入口上方居中打开，靠近视口边界时沿原避让规则调整；复用原双栏浮层与 [GemSlider](src/desktop/GemSlider.tsx)。模型浮层统一使用400常规字重，提供商、模型名称与思考面板的模型按钮均继承该字重，选中、悬停或聚焦不加粗。双栏模型浮层默认宽320px，提供商列宽128px，模型列保持原可用宽度；思考面板与双栏切换时先测量当前及目标实际尺寸，以180ms宽高动画衔接，内容以140ms淡入并轻移4px；快速反向从当前动画尺寸继续，模型聚焦不滚动外层浮层。系统减少动态效果时直接切换尺寸并关闭该浮层的开合与内容动画。整体宽度仍不超过窗口宽度减32px。列表为13px／18px，两列容器共用4px外层留白与2px标题／列表间隔；标题使用与权限菜单Label一致的上下6px内边距，标题及条目的左右内边距统一8px。提供商和模型行高28px，与Composer内选择器高度一致，条目上下内边距4px；两列列表上下留白与项间距均为2px，首行、标题与条目文字对齐；仍保留288px默认高度及原Radix可用高度限制，两列各自滚动。内嵌Command使用 `rounded-none`，避免默认16px容器圆角裁切首项；浮层保持16px，提供商与模型项的四角均为8px。模型项默认沿用未选中提供商的 `--muted-foreground`，仅实际 `selected` 模型的 `data-current` 使用 `--foreground` 并显示勾选图标；不提供常驻选中底色，cmdk的第一项及导航态 `data-selected` 不改变文字颜色或产生背景。提供商与所有模型项均由各自的 `:hover` 沿用 `--control-hover`，移开后恢复透明背景。键盘导航在模型列获焦时保留独立细线焦点提示，Enter仍提交准确导航项。思考面板与选择器文字同为13px，采用12px外层留白，标题组内8px间隔、模型按钮至滑块操作区4px间隔，使模型文字上下两段可见间距一致。浮层内滑轨高24px且无边框，保留32px操作区域与22px白色按钮；按钮在悬停和拖动时通过变换放大25%，结束后恢复，不改变布局或档位映射。仅在允许动态效果时使用150ms过渡。选中模型且宿主提供变更回调时即可调整思考程度，不接收模型支持能力开关。六档「轻度、中、高、极高、Max、Ultar」分别回调 `low/medium/high/xhigh/max/ultar`，不提供配置默认或关闭思考按钮及回调。模型按钮、浮层顶部和滑块无障碍值显示同一档位；纯函数resolveThinkingEffort供选择器、Native宿主与定时任务表单共用：已有明确值优先，缺省为medium；稀疏目录不含medium时选择六档中最低的可选项。选中模型后标题、摘要和滑块直接显示同一具体默认值，不显示“未指定”；宿主发送或保存同一个解析结果，无需先调整滑块，也不在挂载时伪造用户变更回调。旧none/minimal等明确值不在六档位置时，GemSlider保留中性轨道；用户点选或键盘操作后才替换成六档值。档位变化只经onValueChange交付一次，不在松手时重复回调。宿主可传准确 `ModelOption.id` 与 `reasoningEffortChoices`；选择、列表键和当前标记按 ID 区分，同一提供商内同名模型补显示 ID。滑块映射宿主提供的六档子集；一档用按钮，零档不造滑块。旧 none/minimal 可作为已配置值显示，不生成额外选项。宿主可通过 `modelSelectionHint` 在右侧“模型”标题旁显示11px纯文本说明。窄窗口中说明可在同一列内换行。说明位于滚动区域上方，沿用原浮层高度。宿主还可通过 `roleSummary` 在模型列顶部显示模型角色用途摘要，并在 `ModelOption.roleBadges` 传入只读角色徽标；这些只用于展示，不改变模型候选、档位回调或请求路由。宿主可传 `inherit` 在模型列顶部提供继承项（含标签、选中状态与选择回调），用于展示“跟随默认／快速”并在选择后清除显式模型；未选模型且提供该项时入口显示其标签并直接打开双栏模型列表，选择继承项关闭浮层。`container` 将浮层挂到宿主给定容器以留在对话框的焦点与主题边界内，`label` 为同页多个选择器提供无障碍名称前缀，`side` 可把首选展开方向改为下方（默认上方，仍按碰撞避让翻转；模型角色页使用下方）。模型候选和协议校验由宿主与后端负责。[浮层回归](test/isolated/model-effort.test.tsx)核无能力元数据的模型可调整、缺失路由及默认档位首次显示、键盘调节；[Native DOM](../../apps/desktop/test/isolated/native-model-picker-dom.test.tsx)核 Ultar 回调、稀疏档位、两按钮缺席、旧 none 配置及切换模型后清除临时值。
+[ModelEffortSelector](src/desktop/ModelEffortSelector.tsx) 默认在入口上方居中展开。Radix 按可用空间避让。`side` 指定首选方向，`container` 指定挂载容器，`label` 为入口提供无障碍名称前缀。搜索框聚焦后按提供商、别名、原名与准确 ID 筛选，按目录顺序分组。分组按未筛选的目录统计重名，搜索只剩一项时也保留 ID。候选资格和协议过滤仍归宿主与后端。
+
+[模型菜单样式](src/desktop/styles/model-selector.css) 复用 `selection-popup`、`selection-option` 和末尾勾选位。面板宽度上限 338px，使用原生主题滚动条。列表按完整目录确定高度，上限 236px，受 Radix 可用高度限制。筛选和键盘定位只移动列表内部。实际选中项和键盘高亮分别用勾选与底色表示。按 Esc 先清空筛选，再关闭。挂起重读保留已打开的面板并阻止提交，切换作用域关闭面板。宿主传入 `modelSelectionHint` 时，搜索框最右侧显示 14px 信息图标，悬停或键盘聚焦时通过共享 Tooltip 展示说明。清空按钮在图标左侧，筛选时信息图标保持原位。`roleSummary` 和 `roleBadges` 保留宿主给出的展示信息。`inherit` 在未筛选时提供清除显式选择的入口。
+
+`combined` 用于提示词输入框。鼠标选模保留面板，Enter 确认选项后关闭。选中模型且有回调时，底部标题行左侧显示星光图标和「思考程度」，右侧显示当前档位。搜索时在档位前补充当前模型名。多档时滑块在标题下方占满一行，切换档位不改变轨道长度。[GemSlider](src/desktop/GemSlider.tsx) 沿用 Radix 的指针、键盘和无障碍值，以所选档位在可用子集中的位置确定轨道填充，覆盖到透明方钮的右缘。24px 折面轨道保留 32px 操作区，26px 方钮在悬停或拖动时放大 8%。方钮中的 15px K 与[侧栏](src/desktop/session-page/use-session-page.tsx)复用[品牌轮廓](src/desktop/kite-mark.ts)。滑钮分开绘制四片，按下时略微展开，松开时收拢。选中点由 K 取代，旧配置不对应可选档位时保留空心方钮。装饰图形不接收指针事件。浅色主题使用随档位切换的蓝灰或紫色轮廓及轻投影，深色主题使用内侧明暗边缘。组合浮层按打开时的入口宽度和实时右边缘定位，模型名或档位文字变宽时滑轨保持原位。减少动态效果时关闭装饰动画。松手不重复提交档位。
+
+`resolveThinkingEffort` 由选择器、Native 宿主和定时任务共用。已解析的明确值优先，缺省为 medium，稀疏目录不含 medium 时取最低可选档位。底部档位、入口摘要、滑块无障碍值和宿主交付值一致，挂载不会写回。按 `low/medium/high/xhigh/max/ultar` 顺序映射显示的子集。单档直接显示，旧 none/minimal 值不生成新选项，用户可显式改选可用档位。没有选项时不生成滑块。参见[浮层回归](test/isolated/model-effort.test.tsx)与 [Native DOM](../../apps/desktop/test/isolated/native-model-picker-dom.test.tsx)。
 
 2026-11-07，Windows x64／Bun1.4.4／Electron44.3.0，基于`ad9015854`加本次具体默认档位与发送修复：[浮层](test/isolated/model-effort.test.tsx)、[Native模型选择](../../apps/desktop/test/isolated/native-model-picker-dom.test.tsx)、[定时任务](test/isolated/scheduled-tasks.test.tsx)及[完整桌面发送](../../apps/desktop/test/isolated/native-new-conversation-dom.test.tsx)四个完整文件176项／2884断言通过，UI／Desktop类型与定向Biome通过。新增回归核未配置时首次显示中、原配置和会话记忆优先、旧推荐缺档位、稀疏目录、无滑块操作的首条与后续发送、切会话与切模型，以及定时任务默认值保存。实际生产编译样式与NativeModelPicker的隔离 Electron 中也核对了发送意图；下游参数编码复用[输入owner](../../apps/desktop/src/input.README.md)所述Service／SDK物理请求证据，相关源码和schema未变。未调用远端付费模型，也未验收正式安装窗口或其他平台。本机原始证据已缺失。
 
 [Desktop 构建](scripts/build-desktop.ts)在普通 workspace 与源码外候选中均输出实际 desktop/index.js 和原样 desktop/style.css，补齐新增 exports；Native renderer 编译 CSS/字体并纳入原递归 manifest。[原页面测试](test/desktop-page.test.tsx)迁回原 12 项展示断言。正式 macOS 窗口、原身份读写和剩余旧页面迁移范围由 Desktop owner 维护。
 
-上述ModelEffortSelector默认`combined`模式保持输入区的组合入口。可选`model`模式只显示模型名，直接打开原双栏，聚焦当前提供商，选中准确ID后关闭；`effort`模式只显示档位，打开同一思考面板和GemSlider，不附带模型切换按钮。两种模式共用原候选、稀疏档位映射、具体默认档位与禁用规则，不复制浮层实现。无模型、无档位回调或无可选档位时，独立思考入口禁用。[浮层回归](test/isolated/model-effort.test.tsx)核独立入口与原组合模式；[Native DOM](../../apps/desktop/test/isolated/native-model-picker-dom.test.tsx)继续核会话模型／档位契约。
+定时任务使用两个独立入口。`model` 显示同一分组列表，选中即关闭。`effort` 用 `PillSelectTrigger` 与 `DropdownMenuRadioGroup` 展示可选档位，勾选当前值，选择后返回表单。无模型、无回调或无可选档位时禁用该入口。切换到另一模型后采用其配置档位，单独调整档位保留模型 ID。见[定时任务表单回归](test/isolated/scheduled-tasks.test.tsx)。
 
 定时任务模块的侧栏、页面、新建／编辑面板、搜索、筛选、空状态和删除确认统一使用“定时任务”；侧栏、空状态及任务列表复用 `AiSchedulingIcon` 定时任务图标。公共组件接口与宿主调度语义保持。
 

@@ -2,7 +2,6 @@ import { expect, test } from 'bun:test';
 import type { DialogLanguage } from '@kite-ai/i18n/locale';
 import { JSDOM } from 'jsdom';
 import { act } from 'react';
-import { createRoot } from 'react-dom/client';
 import type { PermissionFacts } from '../../src';
 import type { ComposerProps } from '../../src/desktop/Composer';
 
@@ -10,6 +9,7 @@ import type { ComposerProps } from '../../src/desktop/Composer';
 const bootstrap = new JSDOM('<!doctype html><div></div>');
 const priorBootstrap = { window: globalThis.window, document: globalThis.document };
 Object.assign(globalThis, { window: bootstrap.window, document: bootstrap.window.document });
+const { createRoot } = await import('react-dom/client');
 const { PermissionPanel } = await import('../../src');
 Object.assign(globalThis, priorBootstrap);
 bootstrap.window.close();
@@ -359,7 +359,10 @@ test('model popover retains its node through read refresh and rejects gated sele
             mode="model"
             scopeKey={scopeKey}
             model={{ provider: 'test', name: 'Model' }}
-            models={[{ provider: 'test', name: 'Model' }]}
+            models={[
+              { provider: 'test', name: 'Model' },
+              { provider: 'test', name: 'Another' },
+            ]}
             onModelChange={(_provider, name) => changes.push(name)}
           />
         </ReadGate>
@@ -372,12 +375,13 @@ test('model popover retains its node through read refresh and rejects gated sele
     expect(panel).not.toBeNull();
     await show(true);
     expect(document.querySelector('.model-effort-popover') === panel).toBe(true);
-    await act(async () =>
-      document.querySelector<HTMLElement>('[data-slot="command-item"]')!.click(),
-    );
+    const other = panel!.querySelector<HTMLButtonElement>('[aria-selected="false"]')!;
+    expect(other.disabled).toBe(true);
+    await act(async () => other.click());
     expect(changes).toEqual([]);
     await show();
     expect(document.querySelector('.model-effort-popover') === panel).toBe(true);
+    expect(other.disabled).toBe(false);
     await show(false, 'another-session');
     expect(document.querySelector('.model-effort-popover')).toBeNull();
   } finally {

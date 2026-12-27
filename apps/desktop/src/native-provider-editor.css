@@ -133,8 +133,7 @@
   cursor: default;
   color: var(--muted-foreground);
 }
-.kite-client .desktop-settings .provider-model-directory-row:hover {
-  border-radius: 6px;
+.kite-client .desktop-settings .provider-model-directory-row:hover:not(:has(:disabled)) {
   background: var(--control-hover);
 }
 

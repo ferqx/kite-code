@@ -504,7 +504,7 @@ try {
         const errors: string[] = [];
         page.on('pageerror', (error) => errors.push(error.message));
         await page.goto(
-          `${server.url.toString()}?long-history&manage-sessions&workspace-git&metrics=both`,
+          `${server.url.toString()}?long-history&manage-sessions&workspace-git&metrics=both${permissionOnly ? '' : '&model-options'}`,
         );
         const permission = page.locator('[data-permission-trigger]');
         await page.waitForFunction(
@@ -563,6 +563,174 @@ try {
           await page.screenshot({
             path: path.join(artifact, `${theme}-${width}-model-top-center.png`),
           });
+          const search = popover.getByRole('combobox');
+          const slider = popover.getByRole('slider');
+          const rail = popover.locator('.gem-slider');
+          const mark = slider.locator('.gem-kite');
+          const movingPieces = () =>
+            mark.evaluate(
+              (svg) =>
+                [...svg.querySelectorAll('path')].filter(
+                  (p) => getComputedStyle(p).transform !== 'none',
+                ).length,
+            );
+          const current = popover.getByRole('option', { selected: true });
+          assert(await search.evaluate((node) => node === document.activeElement));
+          assert.equal(await popover.getByRole('group').count(), 3);
+          assert.equal(await current.textContent(), 'GPT-5.4 mini');
+          assert.deepEqual(
+            await current.evaluate((node) => {
+              const style = getComputedStyle(node);
+              return [style.fontSize, style.lineHeight, style.height, style.borderRadius];
+            }),
+            ['13px', '18px', '28px', '8px'],
+          );
+          const initial = await popover.boundingBox();
+          const track = (await rail.boundingBox())!;
+          const markBox = (await mark.boundingBox())!;
+          assert.equal(markBox.width, 15);
+          assert.equal(markBox.height, 15);
+          assert.equal(markBox.y + markBox.height / 2, track.y + track.height / 2);
+          assert.equal(await mark.evaluate((svg) => getComputedStyle(svg).pointerEvents), 'none');
+          const heading = popover.locator('.model-effort-heading');
+          const headingBox = (await heading.boundingBox())!;
+          assert.equal(await heading.locator('svg + span').textContent(), '思考程度');
+          assert.equal((await heading.locator('svg').boundingBox())!.width, 14);
+          assert.equal(headingBox.x, track.x);
+          assert.equal(headingBox.width, track.width);
+          assert(headingBox.y + headingBox.height <= track.y);
+          const effort = heading.locator('.effort-value');
+          const checkEffort = async (label: string) => {
+            assert.equal(await slider.getAttribute('aria-valuetext'), label);
+            assert.equal(await effort.textContent(), label);
+            assert(await effort.evaluate((node) => node.scrollWidth <= node.clientWidth));
+            const valueBox = (await effort.boundingBox())!;
+            assert.equal(valueBox.x + valueBox.width, track.x + track.width);
+            assert.equal(valueBox.y, headingBox.y);
+            assert.deepEqual(await heading.boundingBox(), headingBox);
+            assert.deepEqual(await rail.boundingBox(), track);
+          };
+          const notice = '仅显示当前对话可用的模型';
+          const info = popover.getByRole('button', { name: notice, exact: true });
+          const tooltip = page.getByRole('tooltip', { name: notice, exact: true });
+          const infoBox = await info.boundingBox();
+          assert(infoBox);
+          assert.equal(
+            await info.locator('svg').evaluate((icon) => icon.getBoundingClientRect().width),
+            14,
+          );
+          assert.equal(await tooltip.count(), 0);
+          await info.hover();
+          await tooltip.waitFor();
+          await page.screenshot({ path: path.join(artifact, `${theme}-${width}-model-hint.png`) });
+          await search.hover();
+          await tooltip.waitFor({ state: 'hidden' });
+          await search.press('Tab');
+          await tooltip.waitFor();
+          assert(await info.evaluate((node) => node === document.activeElement));
+          await page.keyboard.press('Shift+Tab');
+          await tooltip.waitFor({ state: 'hidden' });
+          assert(await search.evaluate((node) => node === document.activeElement));
+          await search.fill('missing');
+          await popover.getByText('没有匹配的模型').waitFor();
+          const clearBox = await popover.getByRole('button', { name: '清空筛选' }).boundingBox();
+          assert(clearBox && clearBox.x + clearBox.width <= infoBox.x);
+          assert.deepEqual(await info.boundingBox(), infoBox);
+          assert.deepEqual(await popover.boundingBox(), initial);
+          await checkEffort('中');
+          await search.press('Escape');
+          assert.equal(await search.inputValue(), '');
+          await search.press('ArrowUp');
+          await search.press('ArrowUp');
+          const active = await search.getAttribute('aria-activedescendant');
+          assert(active);
+          assert.equal(await page.locator(`[id="${active}"]`).textContent(), 'Local 8');
+          assert(
+            await current.evaluate(
+              (node) => node.closest('[data-slot="scroll-area-viewport"]')!.scrollTop > 0,
+            ),
+          );
+          assert.deepEqual(await popover.boundingBox(), initial);
+          await search.fill('DeepSeek extended');
+          assert.equal(await popover.getByRole('option').count(), 1);
+          await popover.getByRole('option').click();
+          assert.equal(await slider.getAttribute('aria-valuemax'), '1');
+          assert.equal(await current.textContent(), '代码审查');
+          await search.press('Escape');
+          for (const name of ['DeepSeek V4 Pro', 'Qwen3 8B', 'Qwen3 Coder 30B']) {
+            await popover.getByRole('option').filter({ hasText: name }).click();
+            assert.equal(await current.textContent(), name);
+            assert.equal(await slider.getAttribute('aria-valuemax'), '5');
+            await checkEffort('中');
+          }
+          await slider.press('End');
+          await checkEffort('Ultar');
+          await search.focus();
+          await popover.screenshot({
+            animations: 'disabled',
+            path: path.join(artifact, `${theme}-${width}-qwen-effort.png`),
+          });
+          await popover.getByRole('option', { name: '选择模型 model-a' }).click();
+          assert.equal(await slider.getAttribute('aria-valuemax'), '5');
+          assert.deepEqual(await rail.boundingBox(), track);
+          await page.mouse.move(track.x + 2, track.y + track.height / 2);
+          await page.mouse.down();
+          await checkEffort('轻度');
+          await rail.screenshot({
+            animations: 'disabled',
+            path: path.join(artifact, `${theme}-${width}-kite-pressed.png`),
+          });
+          assert.equal(await movingPieces(), 4);
+          const levels = ['中', '高', '极高', 'Max', 'Ultar'];
+          for (const [index, label] of levels.entries()) {
+            const x = track.x + 2 + ((track.width - 4) * (index + 1)) / levels.length;
+            await page.mouse.move(x, track.y + track.height / 2, { steps: 3 });
+            await checkEffort(label);
+          }
+          await page.mouse.up();
+          await page.mouse.move(track.x, track.y - 30);
+          await checkEffort('Ultar');
+          assert.equal(await model.locator('.model-effort-summary').textContent(), 'Ultar');
+          await rail.locator('.gem-release').waitFor({ state: 'detached' });
+          assert.equal(await movingPieces(), 0);
+          assert.deepEqual(await rail.boundingBox(), track);
+          await popover.screenshot({
+            path: path.join(artifact, `${theme}-${width}-glass-purple.png`),
+          });
+          await slider.press('ArrowLeft');
+          await checkEffort('Max');
+          await search.focus();
+          await popover.screenshot({
+            animations: 'disabled',
+            path: path.join(artifact, `${theme}-${width}-glass-blue.png`),
+          });
+          const thumb = (await slider.boundingBox())!;
+          const paint = (await rail.locator('canvas').boundingBox())!;
+          assert.equal(thumb.height, 26);
+          assert.equal(paint.height, 24);
+          assert.equal(paint.y, thumb.y + 1);
+          await slider.hover();
+          await rail.screenshot({
+            animations: 'disabled',
+            path: path.join(artifact, `${theme}-${width}-glass-hover.png`),
+          });
+          assert.deepEqual(await rail.boundingBox(), track);
+          await page.mouse.move(track.x, track.y - 30);
+          await slider.press('Home');
+          await search.focus();
+          await popover.screenshot({
+            path: path.join(artifact, `${theme}-${width}-glass-low.png`),
+          });
+          await slider.press('ArrowRight');
+          await checkEffort('中');
+          await page.emulateMedia({ reducedMotion: 'reduce' });
+          await slider.hover();
+          await page.mouse.down();
+          assert.equal(await movingPieces(), 0);
+          await page.mouse.up();
+          assert.equal(await rail.locator('.gem-release').count(), 0);
+          await checkEffort('中');
+          await page.emulateMedia({ reducedMotion: 'no-preference' });
           await page.keyboard.press('Escape');
           await popover.waitFor({ state: 'hidden' });
         }

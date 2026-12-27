@@ -211,12 +211,6 @@ export function fixture(
         return !!trigger && !trigger.disabled && trigger.dataset.readGated !== 'true';
       });
       await click('选择模型');
-      await until(() => !!dom.window.document.querySelector('[aria-label^="选择模型，当前 "]'));
-      await act(async () =>
-        dom.window.document
-          .querySelector<HTMLButtonElement>('[aria-label^="选择模型，当前 "]')!
-          .click(),
-      );
       await until(() => !!dom.window.document.querySelector('[aria-label="选择模型 model"]'));
       await act(async () =>
         dom.window.document.querySelector<HTMLElement>('[aria-label="选择模型 model"]')!.click(),

@@ -127,10 +127,11 @@ try {
       const trigger = page.locator('[data-model-picker] [data-model-trigger]');
       await trigger.click();
       const popup = page.getByRole('dialog', { name: '模型与思考程度', exact: true });
-      await popup.getByRole('button', { name: /^选择模型，当前/ }).click();
 
-      await popup.getByRole('tab', { name: /^OpenAI$/i }).click();
-      await popup.getByRole('option', { name: '选择模型 ' + process.argv[6], exact: true }).click();
+      await popup
+        .getByRole('group', { name: /^OpenAI$/i })
+        .getByRole('option', { name: `选择模型 ${process.argv[6]}`, exact: true })
+        .click();
       await page.keyboard.press('Escape');
       await popup.waitFor({ state: 'hidden' });
       assert.equal((await trigger.innerText()).trim().split('\n')[0], origin);

@@ -778,7 +778,6 @@ async function verifyMessageFork(theme: 'dark' | 'light') {
     await page.screenshot({ path: path.join(artifact, `${theme}-message-fork-reopened.png`) });
     // Reselecting the same route leaves the inherited effort active even though the choice has no explicit effort.
     await model.click();
-    await page.getByRole('button', { name: /^选择模型，当前 / }).click();
     await page.locator('[aria-label="选择模型 model-a"]').click();
     await page.locator('[aria-label="模型与思考程度"]').press('Escape');
     await model.waitFor();

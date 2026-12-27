@@ -1205,14 +1205,14 @@ test('ordinary Native input queues on the exact Run for held, unheld and unknown
           f.host.querySelector<HTMLButtonElement>('button[aria-label="停止任务"]')?.disabled,
         ).toBe(true);
       await f.click('选择模型');
-      for (const label of ['选择模型，当前 未选择', '选择模型 model']) {
-        await until(() => !!f.host.ownerDocument.querySelector(`[aria-label="${label}"]`));
-        await act(async () => {
-          const choice = f.host.ownerDocument.querySelector<HTMLElement>(`[aria-label="${label}"]`);
-          expect(choice).not.toBeNull();
-          choice!.click();
-        });
-      }
+      await until(() => !!f.host.ownerDocument.querySelector('[aria-label="选择模型 model"]'));
+      await act(async () => {
+        const choice = f.host.ownerDocument.querySelector<HTMLElement>(
+          '[aria-label="选择模型 model"]',
+        );
+        expect(choice).not.toBeNull();
+        choice!.click();
+      });
       await act(async () => {
         const popup = f.host.ownerDocument.querySelector('[aria-label="模型与思考程度"]')!;
         popup.dispatchEvent(

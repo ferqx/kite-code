@@ -243,9 +243,6 @@ export function registerWorktreeTests() {
         f.host.querySelector<HTMLButtonElement>('[data-model-trigger]')!.click(),
       );
       await act(async () =>
-        f.host.querySelector<HTMLButtonElement>('[aria-label^="选择模型，当前 "]')!.click(),
-      );
-      await act(async () =>
         f.dom.window.document
           .querySelector<HTMLElement>(`[aria-label="选择模型 ${modelId}"]`)!
           .click(),

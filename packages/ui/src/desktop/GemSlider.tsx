@@ -1,6 +1,7 @@
 import { type CSSProperties, useEffect, useRef, useState } from 'react';
 import { Slider } from './components/ui/slider';
 import { displayText, useTranslation } from './i18n';
+import { kiteMark } from './kite-mark';
 
 export const effortNames = () => [
   displayText('activity', 'low'),
@@ -11,6 +12,7 @@ export const effortNames = () => [
   'Ultar',
 ];
 const allPositions = [0, 1, 2, 3, 4, 5];
+const particleCount = 10;
 
 export function GemSlider({
   value,
@@ -51,7 +53,6 @@ export function GemSlider({
     const motion = matchMedia('(prefers-reduced-motion: reduce)');
     let width = 0,
       height = 0,
-      thumbSize = 0,
       frame = 0,
       last = 0,
       energy = target.current;
@@ -71,13 +72,9 @@ export function GemSlider({
       const fraction =
         Math.max(0, positions.current.indexOf(target.current)) /
         Math.max(1, positions.current.length - 1);
-      const active = thumbSize / 2 + (width - thumbSize) * fraction;
+      const active = width * fraction;
       const speed = 0.6 + energy * 0.5 + energy * energy * 0.16;
       const staticMode = motion.matches;
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(0, 0, Math.max(0, active - thumbSize / 2), height);
-      ctx.clip();
       if (!staticMode) {
         const depth = 0.045 + 0.018 * Math.cos(last * 0.00037);
         const jewel = ctx.createRadialGradient(
@@ -132,13 +129,11 @@ export function GemSlider({
           ctx.fillRect(point.x - trail, point.y - 0.3, trail, 0.6);
         }
       }
-      ctx.restore();
     }
 
     function resize() {
       width = slider.clientWidth;
       height = slider.querySelector<HTMLElement>('[data-slot="slider-track"]')!.clientHeight;
-      thumbSize = slider.querySelector<HTMLElement>('[data-slot="slider-thumb"]')!.offsetWidth;
       const dpr = Math.min(devicePixelRatio || 1, 2);
       surface.width = width * dpr;
       surface.height = height * dpr;
@@ -202,6 +197,9 @@ export function GemSlider({
     <Slider
       ref={root}
       className="gem-slider"
+      style={
+        { '--gem-position': position / Math.max(1, allowedValues.length - 1) } as CSSProperties
+      }
       data-maximum={value === 5}
       data-unselected={!hasSelection || undefined}
       value={[position]}
@@ -238,37 +236,87 @@ export function GemSlider({
       step={1}
       aria-label={uiText('reasoningEffort')}
       aria-valuetext={valueText}
-      rangeContent={<canvas ref={canvas} tabIndex={-1} aria-hidden="true" />}
+      rangeContent={
+        <>
+          <svg
+            className="gem-facets"
+            viewBox="0 0 308 24"
+            preserveAspectRatio="none"
+            aria-hidden="true"
+          >
+            <path
+              fill="#effbff"
+              opacity=".08"
+              d="M0 0H46L29 24H0ZM85 0H126L109 24H68ZM175 0H221L204 24H158ZM269 0H308V24H252Z"
+            />
+            <path
+              fill="#001676"
+              opacity=".135"
+              d="M0 0H13L30 24H0ZM29 24 46 0H57L40 24ZM109 24 126 0H138L121 24ZM204 24 221 0H232L215 24ZM292 24 308 1V24Z"
+            />
+            <path
+              fill="#efffff"
+              opacity=".13"
+              d="M13 0H46L29 24ZM57 0H85L68 24ZM85 0H126L114 17ZM138 0H175L165 14ZM175 0H221L204 24ZM232 0H269L252 24ZM269 0H308L295 19Z"
+            />
+            <path
+              fill="#021875"
+              opacity=".15"
+              d="M0 24 19 9 29 24ZM40 24 57 0 75 24ZM68 24 78 10 109 24ZM121 24 138 0 156 24ZM158 24 165 14 204 24ZM215 24 232 0 249 24ZM252 24 260 13 292 24Z"
+            />
+            <path
+              fill="#edfcff"
+              opacity=".115"
+              d="M19 9 29 24H2ZM57 0 68 24H75ZM78 10 109 24H84ZM138 0 149 24H156ZM165 14 204 24H172ZM232 0 243 24H249ZM260 13 292 24H268Z"
+            />
+          </svg>
+          <canvas ref={canvas} tabIndex={-1} aria-hidden="true" />
+        </>
+      }
       trackContent={
         <span className="gem-ticks" aria-hidden="true">
           {allowedValues.map((value, index) => (
-            <i key={value} data-passed={hasSelection && index <= position} />
+            <i
+              key={value}
+              data-passed={hasSelection && index <= position}
+              data-current={hasSelection && index === position}
+            />
           ))}
         </span>
       }
       thumbContent={
-        release > 0 && (
-          <span key={release} className="gem-release" aria-hidden="true">
-            {Array.from({ length: 18 }, (_, index) => {
-              const angle = (index / 18) * Math.PI * 2 + Math.sin(index * 4) * 0.13;
-              return (
-                <i
-                  key={index}
-                  className="gem-release-particle"
-                  style={
-                    {
-                      '--x': Math.cos(angle),
-                      '--y': Math.sin(angle),
-                      '--distance': `${32 + (index % 4) * 3}px`,
-                      '--delay': `${index * 4}ms`,
-                    } as CSSProperties
-                  }
-                  onAnimationEnd={index === 17 ? () => setRelease(0) : undefined}
-                />
-              );
-            })}
-          </span>
-        )
+        <>
+          {hasSelection && (
+            <svg className="gem-kite" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path className="gem-kite-wing" d={kiteMark.wing} fillOpacity=".74" />
+              <path className="gem-kite-fold" d={kiteMark.fold} fillOpacity=".57" />
+              <path className="gem-kite-base" d={kiteMark.base} fillOpacity=".97" />
+              <path className="gem-kite-diagonal" d={kiteMark.diagonal} />
+            </svg>
+          )}
+          {release > 0 && (
+            <span key={release} className="gem-release" aria-hidden="true">
+              {Array.from({ length: particleCount }, (_, index) => {
+                const angle = ((index + 0.12) / particleCount) * Math.PI * 2;
+                return (
+                  <i
+                    key={index}
+                    className="gem-release-particle"
+                    style={
+                      {
+                        '--x': Math.cos(angle),
+                        '--y': Math.sin(angle),
+                        '--distance': `${32 + (index % 4) * 3}px`,
+                        '--delay': `${index * 4}ms`,
+                      } as CSSProperties
+                    }
+                    onAnimationEnd={index === particleCount - 1 ? () => setRelease(0) : undefined}
+                  />
+                );
+              })}
+            </span>
+          )}
+        </>
       }
     />
   );

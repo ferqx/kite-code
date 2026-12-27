@@ -335,16 +335,39 @@ export async function verifyScheduledTaskLayout(browser: Browser, url: string, a
       await create.click();
       const createDialog = page.getByRole('dialog', { name: '新建定时任务' });
       await expect(createDialog.getByRole('textbox', { name: /名称/ })).toBeFocused();
-      await expect(createDialog.getByRole('button', { name: '权限', exact: true })).toHaveText(
-        '自动审核',
-      );
+      await expect(
+        createDialog.getByRole('button', { name: '权限：自动执行', exact: true }),
+      ).toHaveText('自动执行');
+      const taskModel = createDialog.locator('[data-model-trigger]');
+      const taskEffort = createDialog.locator('[data-effort-trigger]');
+      await taskModel.click();
+      const models = page.getByRole('dialog', { name: '模型', exact: true });
+      await expect(models.getByRole('combobox')).toBeFocused();
+      await expect(models.getByRole('slider')).toHaveCount(0);
+      await models.getByRole('option', { name: '选择模型 model-b' }).click();
+      await expect(models).toHaveCount(0);
+      await expect(taskModel).toBeFocused();
+      await expect(taskModel).toContainText('Model B');
+      await taskEffort.press('ArrowDown');
+      const effortMenu = page.getByRole('menu', { name: '思考程度' });
+      await expect(effortMenu.getByRole('menuitemradio')).toHaveText(['轻度', '中', '高']);
+      await expect(effortMenu.getByRole('menuitemradio', { checked: true })).toHaveText('中');
+      await page.screenshot({ path: path.join(artifact, `scheduled-effort-${platform}.png`) });
+      await page.keyboard.press('End');
+      await expect(
+        effortMenu.getByRole('menuitemradio', { name: '高', exact: true }),
+      ).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(taskEffort).toBeFocused();
+      await expect(taskEffort).toHaveText('高');
+      await expect(taskModel).toContainText('Model B');
       await page.keyboard.press('Escape');
       await expect(create).toBeFocused();
 
       await more.click();
       await page.getByRole('menuitem', { name: '编辑', exact: true }).click();
       const editDialog = page.getByRole('dialog', { name: '编辑定时任务' });
-      const permissions = editDialog.getByRole('button', { name: '权限', exact: true });
+      const permissions = editDialog.getByRole('button', { name: /^权限：(跟随默认|完全访问)$/ });
       await expect(permissions).toHaveText('跟随默认');
       await permissions.click();
       const permissionMenu = page.getByRole('menu', { name: '权限' });
@@ -353,7 +376,7 @@ export async function verifyScheduledTaskLayout(browser: Browser, url: string, a
       await expect(permissionMenu.getByRole('menuitemradio')).toHaveText([
         '跟随默认',
         '工作区内修改',
-        '自动审核',
+        '自动执行',
         '完全访问',
       ]);
       await permissionMenu.screenshot({

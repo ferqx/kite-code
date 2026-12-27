@@ -353,22 +353,21 @@
   overflow: auto;
   overscroll-behavior: contain;
   list-style: none;
-  padding: 4px;
+  padding: var(--selection-panel-padding);
   margin: 8px 0 0;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--selection-panel-radius);
+  font-size: var(--select-font-size);
+  line-height: var(--select-line-height);
 }
 .kite-client .desktop-settings .provider-model-directory .provider-model-directory-row {
   display: flex;
   align-items: center;
   flex-direction: row;
-  min-height: 30px;
-  padding: 4px 8px;
-  gap: 8px;
+  gap: var(--select-trigger-gap);
   margin: 0;
   cursor: pointer;
-  font-size: var(--ui-text-size);
-  overflow-wrap: anywhere;
+  font: inherit;
 }
 .kite-client .desktop-settings .provider-model-directory input {
   flex: none;

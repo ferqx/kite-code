@@ -71,7 +71,6 @@ try {
   );
   let prompt = page.getByRole('textbox', { name: '当前会话私有草稿' });
   await page.locator('[data-model-trigger]').first().click();
-  await page.getByRole('button', { name: /^选择模型，当前/ }).click();
   await page.getByRole('option').filter({ hasText: 'local' }).last().click();
   await page.keyboard.press('Escape');
   await prompt.fill('hello');

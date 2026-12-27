@@ -1,17 +1,32 @@
-import { Tick02Icon } from '@hugeicons/core-free-icons';
+import {
+  AiCloud01Icon,
+  AiSparklesIcon,
+  Cancel01Icon,
+  ChatGptIcon,
+  DeepseekIcon,
+  InformationCircleIcon,
+  Search01Icon,
+  SquareTerminalIcon,
+  Tick02Icon,
+} from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type CSSProperties, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Badge } from './components/ui/badge';
 import { Button } from './components/ui/button';
-import { Command, CommandGroup, CommandItem, CommandList } from './components/ui/command';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from './components/ui/dropdown-menu';
+import { Input } from './components/ui/input';
 import { PillSelectTrigger } from './components/ui/pill-select-trigger';
-import { Popover, PopoverContent, PopoverTrigger } from './components/ui/popover';
+import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from './components/ui/popover';
 import { ScrollArea } from './components/ui/scroll-area';
-import { Separator } from './components/ui/separator';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from './components/ui/tabs';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './components/ui/tooltip';
 import { effortNames, GemSlider } from './GemSlider';
 import { useTranslation } from './i18n';
-import { cn } from './lib/utils';
 import { useReadGate } from './ReadGate';
 
 const effortValues = ['low', 'medium', 'high', 'xhigh', 'max', 'ultar'] as const;
@@ -46,7 +61,7 @@ export interface ModelEffortSelectorProps {
   onReasoningEffortChange?: (effort: ThinkingEffort) => void;
   modelSelectionHint?: string;
   roleSummary?: string;
-  /** Optional inherited target selectable in the model column to clear an explicit choice. */
+  /** Optional inherited target selectable in the model list to clear an explicit choice. */
   inherit?: {
     readonly label: string;
     readonly selected?: boolean;
@@ -62,45 +77,308 @@ export interface ModelEffortSelectorProps {
   scopeKey?: string;
 }
 
-function popoverSize(element: HTMLElement) {
-  const style = getComputedStyle(element);
-  return { width: Number.parseFloat(style.width), height: Number.parseFloat(style.height) };
-}
-function focusProviderTab(element: HTMLElement | null) {
-  const tab = element?.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]');
-  if (!tab) return false;
-  tab.focus({ preventScroll: true });
-  const viewport = tab.closest<HTMLElement>('[data-slot="scroll-area-viewport"]');
-  if (viewport) {
-    const item = tab.getBoundingClientRect();
-    const area = viewport.getBoundingClientRect();
-    if (item.top < area.top) viewport.scrollTop += item.top - area.top;
-    else if (item.bottom > area.bottom) viewport.scrollTop += item.bottom - area.bottom;
+function providerIcon(provider: string) {
+  switch (provider.toLowerCase()) {
+    case 'openai':
+    case 'chatgpt':
+    case 'chatgpt / codex':
+      return ChatGptIcon;
+    case 'deepseek':
+      return DeepseekIcon;
+    case 'ollama':
+    case 'codex':
+      return SquareTerminalIcon;
+    default:
+      return AiCloud01Icon;
   }
-  return true;
+}
+
+function searchable(value: string) {
+  return value
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[\s._:/-]/g, '');
+}
+
+// Count aliases before filtering. Searching an exact ID must not hide its disambiguator.
+function groupModels(models: readonly ModelOption[], query: string) {
+  const groups = new Map<string, { names: Map<string, number>; items: ModelOption[] }>();
+  const terms = query.trim().split(/\s+/).map(searchable).filter(Boolean);
+  for (const model of models) {
+    let group = groups.get(model.provider);
+    if (!group) {
+      group = { names: new Map(), items: [] };
+      groups.set(model.provider, group);
+    }
+    group.names.set(model.name, (group.names.get(model.name) ?? 0) + 1);
+    if (terms.length) {
+      const text = [model.provider, model.name, model.originalName, model.id]
+        .map((part) => searchable(part ?? ''))
+        .join(' ');
+      if (!terms.every((term) => text.includes(term))) continue;
+    }
+    group.items.push(model);
+  }
+  return {
+    groups: [...groups].filter(([, group]) => group.items.length),
+    providerCount: groups.size,
+  };
+}
+
+const modelKey = (model: ModelOption) => JSON.stringify([model.provider, model.id ?? model.name]);
+
+function ModelList({
+  models,
+  selected,
+  query,
+  onQuery,
+  onChoose,
+  inherit,
+  blocked,
+  hint,
+  roleSummary,
+}: {
+  models: readonly ModelOption[];
+  selected?: ModelOption;
+  query: string;
+  onQuery: (query: string) => void;
+  onChoose: (model: ModelOption, keyboard: boolean) => void;
+  inherit: ModelEffortSelectorProps['inherit'];
+  blocked: boolean;
+  hint?: string;
+  roleSummary?: string;
+}) {
+  const copy = useTranslation('common');
+  const settings = useTranslation('settings');
+  const listId = useId();
+  const search = useRef<HTMLInputElement>(null);
+  const viewport = useRef<HTMLDivElement>(null);
+  const activeRow = useRef<HTMLButtonElement>(null);
+  const [navigation, setNavigation] = useState<{ query: string; key?: string }>();
+  const { groups, providerCount } = groupModels(models, query);
+  const matches = groups.flatMap(([, group]) => group.items);
+  const navigating = navigation?.query === query;
+  const index = navigating
+    ? navigation.key
+      ? matches.findIndex((model) => modelKey(model) === navigation.key)
+      : 0
+    : selected
+      ? matches.indexOf(selected)
+      : -1;
+  const active = matches[index];
+  const activeKey = active && modelKey(active);
+  const activeId = active && `${listId}-${index}`;
+
+  // Keep the scroll local to the list, including when it opens inside a scrolled task dialog.
+  useLayoutEffect(() => {
+    const box = viewport.current;
+    if (!box) return;
+    if (!activeKey || !activeRow.current || index <= 0) {
+      box.scrollTop = 0;
+      return;
+    }
+    const row = activeRow.current.getBoundingClientRect();
+    const area = box.getBoundingClientRect();
+    if (row.top < area.top || row.bottom > area.bottom)
+      box.scrollTop += row.top - area.top - (area.height - row.height) / 2;
+  }, [activeKey, index]);
+
+  function filter(text: string) {
+    setNavigation(text ? { query: text } : undefined);
+    onQuery(text);
+  }
+
+  return (
+    <>
+      <div className="model-search">
+        <HugeiconsIcon icon={Search01Icon} aria-hidden="true" />
+        <Input
+          ref={search}
+          role="combobox"
+          aria-label={settings('searchModelsProvidersOrIDs')}
+          placeholder={settings('searchProvidersOrModels')}
+          aria-expanded="true"
+          aria-autocomplete="list"
+          aria-controls={listId}
+          aria-activedescendant={activeId}
+          autoComplete="off"
+          spellCheck={false}
+          value={query}
+          onChange={(event) => filter(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              if (!event.repeat && active) onChoose(active, true);
+            } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+              event.preventDefault();
+              if (!matches.length) return;
+              const delta = event.key === 'ArrowDown' ? 1 : -1;
+              const next =
+                index < 0 && delta < 0
+                  ? matches.length - 1
+                  : (index + delta + matches.length) % matches.length;
+              setNavigation({ query, key: modelKey(matches[next]!) });
+            }
+          }}
+        />
+        {query && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label={settings('clearFilters')}
+            onClick={() => {
+              filter('');
+              search.current?.focus({ preventScroll: true });
+            }}
+          >
+            <HugeiconsIcon icon={Cancel01Icon} aria-hidden="true" />
+          </Button>
+        )}
+        {hint && (
+          <TooltipProvider delayDuration={200}>
+            <Tooltip disableHoverableContent>
+              <TooltipTrigger asChild>
+                <Button
+                  className="model-selection-hint"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={hint}
+                >
+                  <HugeiconsIcon icon={InformationCircleIcon} aria-hidden="true" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="top" align="end" sideOffset={6} collisionPadding={12}>
+                {hint}
+              </TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
+        )}
+      </div>
+      {roleSummary && (
+        <p className="model-role-summary" role="note">
+          {roleSummary}
+        </p>
+      )}
+      {inherit && !query && (
+        <button
+          type="button"
+          className="selection-option model-effort-option model-effort-inherit"
+          data-selection-indicator="end"
+          aria-pressed={inherit.selected ?? false}
+          disabled={blocked}
+          onClick={inherit.onSelect}
+        >
+          <span className="truncate" title={inherit.label}>
+            {inherit.label}
+          </span>
+          {inherit.selected && (
+            <span className="selection-option-indicator">
+              <HugeiconsIcon icon={Tick02Icon} aria-label={copy('selected')} />
+            </span>
+          )}
+        </button>
+      )}
+      <ScrollArea
+        nativeScrollbars
+        fade="y"
+        viewportRef={viewport}
+        className="model-list-scroll"
+        style={
+          { '--model-count': models.length, '--provider-count': providerCount } as CSSProperties
+        }
+        viewportProps={{ tabIndex: -1 }}
+        data-model-scroll
+      >
+        <div id={listId} role="listbox" aria-label={copy('modelName')}>
+          {groups.map(([provider, { names, items }]) => (
+            <fieldset key={provider} aria-label={provider} className="model-group">
+              <div className="model-group-heading" aria-hidden="true">
+                <HugeiconsIcon icon={providerIcon(provider)} />
+                <span className="truncate" title={provider}>
+                  {provider}
+                </span>
+              </div>
+              {items.map((model) => {
+                const duplicate = model.id && names.get(model.name)! > 1;
+                return (
+                  <button
+                    key={modelKey(model)}
+                    type="button"
+                    role="option"
+                    tabIndex={-1}
+                    id={active === model ? activeId : undefined}
+                    ref={active === model ? activeRow : undefined}
+                    className="selection-option model-effort-option"
+                    data-selection-indicator="end"
+                    data-highlighted={(active === model && navigating) || undefined}
+                    aria-selected={selected === model}
+                    aria-label={model.id ? `${copy('selectModel')} ${model.id}` : undefined}
+                    aria-description={model.id ? model.name : undefined}
+                    disabled={blocked}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => {
+                      setNavigation(undefined);
+                      onChoose(model, false);
+                    }}
+                  >
+                    <span className="truncate" title={model.originalName ?? model.name}>
+                      {model.name}
+                    </span>
+                    {duplicate && (
+                      <small className="truncate" title={model.id}>
+                        {' '}
+                        · {model.id}
+                      </small>
+                    )}
+                    {model.roleBadges?.map((badge) => (
+                      <Badge className="model-role-badge" key={badge}>
+                        {badge}
+                      </Badge>
+                    ))}
+                    {selected === model && (
+                      <span className="selection-option-indicator">
+                        <HugeiconsIcon icon={Tick02Icon} aria-label={copy('currentModel')} />
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </fieldset>
+          ))}
+        </div>
+        {!matches.length && (
+          <p className="model-search-empty" role="status">
+            {query ? settings('noMatchingModels') : settings('noModelsAvailable')}
+          </p>
+        )}
+      </ScrollArea>
+    </>
+  );
 }
 
 export function ModelEffortSelector(props: ModelEffortSelectorProps) {
   const copy = useTranslation('common');
-
   const readGate = useReadGate();
   const mode = props.mode ?? 'combined';
   const [open, setOpen] = useState(false);
-  const scope = useRef(props.scopeKey);
-  useLayoutEffect(() => {
-    if (scope.current !== props.scopeKey) setOpen(false);
-    scope.current = props.scopeKey;
-  }, [props.scopeKey]);
-  const [view, setView] = useState<'effort' | 'models'>(mode === 'model' ? 'models' : 'effort');
-  const [activeProvider, setActiveProvider] = useState('');
-  const modelSwitch = useRef<HTMLButtonElement>(null);
-  const modelView = useRef<HTMLDivElement>(null);
-  const popover = useRef<HTMLDivElement>(null);
-  const previousSize = useRef<
-    { width: number; height: number; view: 'effort' | 'models' } | undefined
-  >(undefined);
-  const resizeAnimation = useRef<Animation | null>(null);
-  const providers = [...new Set(props.models.map((model) => model.provider))];
+  const [query, setQuery] = useState('');
+  const trigger = useRef<HTMLButtonElement>(null);
+  const openingWidth = useRef(0);
+  // The composer button grows to the left. Keep the slider under the pointer as
+  // labels change, while still following the composer on scroll and resize.
+  const composerAnchor = useRef({
+    get contextElement() {
+      return trigger.current ?? undefined;
+    },
+    getBoundingClientRect() {
+      const rect = trigger.current?.getBoundingClientRect();
+      if (!rect) return new DOMRect();
+      const width = openingWidth.current || rect.width;
+      return new DOMRect(rect.right - width, rect.top, width, rect.height);
+    },
+  });
   const selected = props.models.find((model) =>
     props.model?.id !== undefined
       ? model.id === props.model.id
@@ -112,118 +390,98 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
     selected?.reasoningEffortChoices,
   );
   const effortIndex = (effortValues as readonly string[]).indexOf(configuredEffort);
+  const names = effortNames();
   const effortLabel =
-    effortIndex >= 0
-      ? effortNames()[effortIndex]!
-      : configuredEffort === 'none'
-        ? copy('off')
-        : configuredEffort;
+    names[effortIndex] ?? (configuredEffort === 'none' ? copy('off') : configuredEffort);
   const choices = effortValues.filter(
     (value) =>
       selected?.reasoningEffortChoices === undefined ||
       selected.reasoningEffortChoices.includes(value),
   );
   const allowedPositions = choices.map((value) => effortValues.indexOf(value));
-  const disabled = props.disabled || (mode === 'effort' && (!canAdjustEffort || !choices.length));
-  const provider = providers.includes(activeProvider) ? activeProvider : providers[0];
-  const modelLabel =
-    props.model?.name ??
-    (mode !== 'effort' && props.inherit ? props.inherit.label : copy('selectModel'));
-
-  function changeView(next: 'effort' | 'models') {
-    if (next === view) return;
-    const element = popover.current;
-    previousSize.current =
-      element &&
-      typeof element.animate === 'function' &&
-      !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-        ? { ...popoverSize(element), view: next }
-        : undefined;
-    resizeAnimation.current?.cancel();
-    setView(next);
-  }
-
+  const disabled = !!props.disabled || (mode === 'effort' && (!canAdjustEffort || !choices.length));
+  const blocked = disabled || readGate;
+  const modelLabel = props.model?.name ?? props.inherit?.label ?? copy('selectModel');
+  const combined = mode === 'combined' && canAdjustEffort;
+  const scope = useRef(props.scopeKey);
   useLayoutEffect(() => {
-    const from = previousSize.current;
-    previousSize.current = undefined;
-    const element = popover.current;
-    if (!from || from.view !== view || !element) return;
-    const to = popoverSize(element);
-    if (![from.width, from.height, to.width, to.height].every(Number.isFinite)) return;
-    const animation = element.animate(
-      [
-        { width: `${from.width}px`, height: `${from.height}px` },
-        { width: `${to.width}px`, height: `${to.height}px` },
-      ],
-      { duration: 180, easing: 'cubic-bezier(0.2, 0, 0.2, 1)' },
-    );
-    resizeAnimation.current = animation;
-    const release = () => {
-      if (resizeAnimation.current === animation) resizeAnimation.current = null;
-    };
-    animation.onfinish = release;
-    animation.oncancel = release;
-    return () => {
-      animation.cancel();
-      release();
-    };
-  }, [view]);
+    if (disabled || scope.current !== props.scopeKey) setOpen(false);
+    scope.current = props.scopeKey;
+  }, [props.scopeKey, disabled]);
 
-  useEffect(() => {
-    if (view !== 'models') return;
-    focusProviderTab(modelView.current);
-  }, [view]);
-  useEffect(() => {
-    if (disabled) setOpen(false);
-  }, [disabled]);
-
-  function focusModelSwitch() {
-    requestAnimationFrame(() => modelSwitch.current?.focus({ preventScroll: true }));
+  function toggle(next: boolean) {
+    if (next && blocked) return;
+    if (next) {
+      if (mode === 'combined')
+        openingWidth.current = trigger.current?.getBoundingClientRect().width ?? 0;
+      setQuery('');
+    }
+    setOpen(next);
   }
+  function chooseEffort(value: ThinkingEffort) {
+    if (!blocked && choices.includes(value)) props.onReasoningEffortChange?.(value);
+  }
+
+  if (mode === 'effort') {
+    return (
+      <DropdownMenu open={open} onOpenChange={toggle}>
+        <DropdownMenuTrigger asChild>
+          <PillSelectTrigger
+            className="model-effort-trigger"
+            data-effort-trigger
+            aria-label={selected ? copy('effortValue', { value: effortLabel }) : copy('effort')}
+            disabled={disabled}
+          >
+            {selected ? effortLabel : '—'}
+          </PillSelectTrigger>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align="end"
+          side={props.side}
+          container={props.container}
+          collisionBoundary={props.container ?? undefined}
+          aria-label={copy('effort')}
+        >
+          <DropdownMenuRadioGroup value={configuredEffort}>
+            {choices.map((level) => (
+              <DropdownMenuRadioItem
+                key={level}
+                value={level}
+                disabled={blocked}
+                indicatorPosition="end"
+                onSelect={() => chooseEffort(level)}
+              >
+                {names[effortValues.indexOf(level)]}
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    );
+  }
+
   return (
-    <Popover
-      open={open}
-      onOpenChange={(next) => {
-        if (next && (disabled || readGate)) return;
-        setOpen(next);
-        if (next) {
-          setView(
-            mode === 'model' || (!selected && !props.model && props.inherit) ? 'models' : 'effort',
-          );
-          setActiveProvider(props.model?.provider ?? providers[0] ?? '');
-        }
-      }}
-    >
+    <Popover open={open} onOpenChange={toggle}>
+      {mode === 'combined' && <PopoverAnchor virtualRef={composerAnchor} />}
       <PopoverTrigger asChild>
         <PillSelectTrigger
+          ref={trigger}
           className="model-trigger model-effort-trigger"
-          data-model-trigger={mode !== 'effort' || undefined}
-          data-effort-trigger={mode === 'effort' || undefined}
+          data-model-trigger
           aria-label={
-            mode === 'effort'
-              ? copy('effortValue', { value: effortLabel ?? '' })
-              : copy('namedModel', { name: props.label || copy('modelName'), model: modelLabel }) +
-                (mode === 'combined' && canAdjustEffort && effortLabel
-                  ? copy('andEffort', { value: effortLabel })
-                  : '')
+            copy('namedModel', { name: props.label || copy('modelName'), model: modelLabel }) +
+            (combined ? copy('andEffort', { value: effortLabel }) : '')
           }
-          title={
-            mode !== 'effort' && props.model
-              ? `${props.model.provider} / ${props.model.name}`
-              : undefined
-          }
+          title={props.model ? `${props.model.provider} / ${props.model.name}` : undefined}
           disabled={disabled}
           suffix={
-            mode === 'combined' && canAdjustEffort && effortLabel ? (
-              <span className="model-effort-summary">{effortLabel}</span>
-            ) : undefined
+            combined ? <span className="model-effort-summary">{effortLabel}</span> : undefined
           }
         >
-          {mode === 'effort' ? effortLabel : modelLabel}
+          {modelLabel}
         </PillSelectTrigger>
       </PopoverTrigger>
       <PopoverContent
-        ref={popover}
         variant="selection"
         side={props.side ?? 'top'}
         align="center"
@@ -231,234 +489,66 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
         collisionPadding={12}
         collisionBoundary={props.container ?? undefined}
         container={props.container}
-        className={cn('model-effort-popover', view === 'models' && 'model-effort-popover-models')}
-        aria-label={
-          mode === 'combined'
-            ? copy('modelsEffort')
-            : mode === 'model'
-              ? copy('modelName')
-              : copy('effort')
-        }
-        onOpenAutoFocus={(event) => {
-          if (
-            (mode === 'model' || (!selected && !props.model && props.inherit)) &&
-            focusProviderTab(modelView.current)
-          )
-            event.preventDefault();
-        }}
+        className="model-effort-popover"
+        aria-label={mode === 'combined' ? copy('modelsEffort') : copy('modelName')}
         onEscapeKeyDown={(event) => {
-          if (mode === 'combined' && view === 'models' && (props.model || !props.inherit)) {
+          if (event.isComposing || event.keyCode === 229 || query) {
             event.preventDefault();
-            changeView('effort');
-            focusModelSwitch();
+            if (!event.isComposing && event.keyCode !== 229) setQuery('');
           }
         }}
       >
-        {view === 'effort' ? (
-          <div className="model-effort-panel">
-            <div className="flex min-w-0 flex-col items-center gap-2">
-              {canAdjustEffort && effortLabel && (
-                <output
-                  className="effort-value"
-                  data-maximum={effortIndex === 5}
-                  aria-live="polite"
-                >
-                  {effortLabel}
-                </output>
+        <ModelList
+          models={props.models}
+          selected={selected}
+          blocked={blocked}
+          query={query}
+          onQuery={setQuery}
+          hint={props.modelSelectionHint}
+          roleSummary={props.roleSummary}
+          inherit={
+            props.inherit && {
+              ...props.inherit,
+              onSelect: () => {
+                if (blocked) return;
+                if (!props.inherit!.selected) props.inherit!.onSelect();
+                setOpen(false);
+              },
+            }
+          }
+          onChoose={(model, keyboard) => {
+            if (blocked) return;
+            if (model !== selected) props.onModelChange(model.provider, model.name, model.id);
+            if (mode === 'model' || keyboard) setOpen(false);
+          }}
+        />
+        {combined && (
+          <div className="model-effort-panel" data-maximum={effortIndex === 5}>
+            <div className="model-effort-heading">
+              <HugeiconsIcon icon={AiSparklesIcon} aria-hidden="true" />
+              <span>{copy('effort')}</span>
+              {query && (
+                <span className="truncate" title={modelLabel}>
+                  {modelLabel}
+                </span>
               )}
-              {mode === 'combined' && (
-                <PillSelectTrigger
-                  ref={modelSwitch}
-                  className="model-effort-switch"
-                  indicator="right"
-                  onClick={() => {
-                    setActiveProvider(props.model?.provider ?? providers[0] ?? '');
-                    changeView('models');
-                  }}
-                  aria-label={copy('currentSelection', {
-                    model: props.model
-                      ? props.model.provider + ' / ' + props.model.name
-                      : copy('none'),
-                  })}
-                >
-                  {props.model ? `${props.model.provider} / ${props.model.name}` : modelLabel}
-                </PillSelectTrigger>
-              )}
+              <output className="effort-value" aria-live="polite">
+                {effortLabel}
+              </output>
             </div>
-            {canAdjustEffort && (
-              <div className="mt-1">
-                {choices.length > 1 ? (
-                  <GemSlider
-                    value={allowedPositions.includes(effortIndex) ? effortIndex : undefined}
-                    valueText={effortLabel}
-                    allowedValues={allowedPositions}
-                    onValueChange={(value) => {
-                      if (!disabled && !readGate)
-                        props.onReasoningEffortChange?.(effortValues[value]!);
-                    }}
-                  />
-                ) : choices.length === 1 ? (
-                  <Button
-                    variant="ghost"
-                    onClick={() => {
-                      if (!disabled && !readGate) props.onReasoningEffortChange?.(choices[0]!);
-                    }}
-                  >
-                    {effortNames()[allowedPositions[0]!]}
-                  </Button>
-                ) : null}
-              </div>
-            )}
-            {!selected && <p className="model-effort-unavailable">{copy('needModel')}</p>}
+            {choices.length > 1 ? (
+              <GemSlider
+                value={allowedPositions.includes(effortIndex) ? effortIndex : undefined}
+                valueText={effortLabel}
+                allowedValues={allowedPositions}
+                onValueChange={(value) => chooseEffort(effortValues[value]!)}
+              />
+            ) : choices.length === 1 && choices[0] !== configuredEffort ? (
+              <Button type="button" variant="ghost" onClick={() => chooseEffort(choices[0]!)}>
+                {names[allowedPositions[0]!]}
+              </Button>
+            ) : null}
           </div>
-        ) : (
-          <Tabs
-            ref={modelView}
-            orientation="vertical"
-            value={provider}
-            onValueChange={setActiveProvider}
-            className="model-effort-columns"
-          >
-            <div className="flex min-h-0 min-w-0 flex-col gap-0.5 p-1">
-              <span className="px-2 py-1.5 text-muted-foreground">{copy('provider')}</span>
-              <ScrollArea
-                nativeScrollbars
-                type="auto"
-                className="min-h-0 flex-1"
-                data-provider-scroll
-              >
-                <TabsList aria-label={copy('providersList')} className="model-effort-providers">
-                  {providers.map((item) => (
-                    <TabsTrigger key={item} value={item} className="model-effort-provider">
-                      <span className="truncate" title={item}>
-                        {item}
-                      </span>
-                    </TabsTrigger>
-                  ))}
-                </TabsList>
-              </ScrollArea>
-            </div>
-            <Separator orientation="vertical" />
-            <div className="flex min-h-0 min-w-0 flex-col gap-0.5 p-1">
-              <div className="flex flex-wrap items-baseline justify-between gap-x-1 gap-y-0.5 px-2 py-1.5 text-muted-foreground">
-                <span className="shrink-0">{copy('modelName')}</span>
-                {props.modelSelectionHint && (
-                  <span className="model-selection-hint">{props.modelSelectionHint}</span>
-                )}
-              </div>
-              {props.roleSummary && (
-                <p className="model-role-summary" role="note">
-                  {props.roleSummary}
-                </p>
-              )}
-              {props.inherit && (
-                <button
-                  type="button"
-                  className="model-effort-option model-effort-inherit"
-                  data-current={props.inherit.selected || undefined}
-                  aria-pressed={props.inherit.selected ?? false}
-                  disabled={disabled}
-                  onClick={() => {
-                    if (disabled || readGate) return;
-                    if (!props.inherit!.selected) props.inherit!.onSelect();
-                    setOpen(false);
-                  }}
-                >
-                  <span className="model-effort-option-name">
-                    <span className="truncate" title={props.inherit.label}>
-                      {props.inherit.label}
-                    </span>
-                  </span>
-                  {props.inherit.selected && (
-                    <HugeiconsIcon icon={Tick02Icon} aria-label={copy('selected')} />
-                  )}
-                </button>
-              )}
-              {providers.map((item) => (
-                <TabsContent key={item} value={item} tabIndex={-1} className="m-0 min-h-0 flex-1">
-                  <Command
-                    label={copy('providerModels', { name: item })}
-                    className="rounded-none outline-none"
-                    tabIndex={0}
-                    shouldFilter={false}
-                    defaultValue={
-                      props.model?.provider === item
-                        ? (props.model.id ?? props.model.name)
-                        : undefined
-                    }
-                  >
-                    <ScrollArea
-                      nativeScrollbars
-                      type="auto"
-                      className="min-h-0 flex-1"
-                      data-model-scroll
-                    >
-                      <CommandList
-                        label={copy('providerModels', { name: item })}
-                        className="max-h-none overflow-visible"
-                      >
-                        <CommandGroup className="px-0 py-0.5">
-                          {props.models
-                            .filter((model) => model.provider === item)
-                            .map((model) => (
-                              <CommandItem
-                                key={model.id ?? model.name}
-                                value={model.id ?? model.name}
-                                aria-label={
-                                  model.id ? copy('selectModel') + ' ' + model.id : undefined
-                                }
-                                onSelect={() => {
-                                  if (disabled || readGate) return;
-                                  props.onModelChange(model.provider, model.name, model.id);
-                                  if (mode === 'model') setOpen(false);
-                                  else {
-                                    changeView('effort');
-                                    focusModelSwitch();
-                                  }
-                                }}
-                                className="model-effort-option"
-                                data-current={selected === model || undefined}
-                              >
-                                <span className="model-effort-option-name">
-                                  <span
-                                    className="truncate"
-                                    title={model.originalName ?? model.name}
-                                  >
-                                    {model.name}
-                                    {model.id &&
-                                      props.models.filter(
-                                        (entry) =>
-                                          entry.provider === model.provider &&
-                                          entry.name === model.name,
-                                      ).length > 1 && (
-                                        <small className="text-muted-foreground">
-                                          {' '}
-                                          · {model.id}
-                                        </small>
-                                      )}
-                                  </span>
-                                  {model.roleBadges?.map((badge) => (
-                                    <Badge className="model-role-badge" key={badge}>
-                                      {badge}
-                                    </Badge>
-                                  ))}
-                                </span>
-                                {selected === model && (
-                                  <HugeiconsIcon
-                                    icon={Tick02Icon}
-                                    aria-label={copy('currentModel')}
-                                  />
-                                )}
-                              </CommandItem>
-                            ))}
-                        </CommandGroup>
-                      </CommandList>
-                    </ScrollArea>
-                  </Command>
-                </TabsContent>
-              ))}
-            </div>
-          </Tabs>
         )}
       </PopoverContent>
     </Popover>

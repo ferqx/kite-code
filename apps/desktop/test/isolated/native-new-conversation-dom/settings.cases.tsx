@@ -49,9 +49,6 @@ export function registerSettingsTests() {
       await act(async () =>
         f.host.querySelector<HTMLButtonElement>('[data-model-trigger]')!.click(),
       );
-      await act(async () =>
-        f.host.querySelector<HTMLButtonElement>('[aria-label^="选择模型，当前 "]')!.click(),
-      );
       await f.until(() => !!f.host.querySelector('[aria-label="选择模型 fresh"]'));
       await act(async () =>
         f.host.querySelector<HTMLButtonElement>('[aria-label="选择模型 fresh"]')!.click(),

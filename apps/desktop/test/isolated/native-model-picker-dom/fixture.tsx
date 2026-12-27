@@ -57,17 +57,9 @@ export function fixture() {
     button,
     click: async (name: string) =>
       act(async () => {
-        const target =
-          button(name) ??
-          [...element.querySelectorAll<HTMLElement>('[role="tab"], [role="option"]')].find(
-            (entry) => entry.textContent === name || entry.getAttribute('aria-label') === name,
-          )!;
+        const target = button(name);
         expect(target).toBeDefined();
-        if (target.getAttribute('role') === 'tab')
-          target.dispatchEvent(
-            new dom.window.MouseEvent('mousedown', { bubbles: true, button: 0 }),
-          );
-        else target.click();
+        target.click();
       }),
     async close() {
       await act(async () => root.unmount());

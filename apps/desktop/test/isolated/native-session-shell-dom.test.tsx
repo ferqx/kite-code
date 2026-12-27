@@ -434,9 +434,6 @@ for (const initialSelection of [false, true]) {
       const document = f.host.ownerDocument;
       await act(async () => f.query<HTMLButtonElement>('[data-model-trigger]').click());
       await act(async () =>
-        document.querySelector<HTMLButtonElement>('[aria-label^="选择模型，当前 "]')!.click(),
-      );
-      await act(async () =>
         document.querySelector<HTMLElement>('[aria-label="选择模型 model-a"]')!.click(),
       );
       const send = f.query<HTMLButtonElement>('.composer-actions button');

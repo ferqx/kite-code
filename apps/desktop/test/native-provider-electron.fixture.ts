@@ -423,13 +423,12 @@ try {
     const picker = page.getByRole('region', { name: '下一轮模型选择', exact: true });
     const popup = page.getByRole('dialog', { name: '模型与思考程度', exact: true });
     if (!(await popup.count())) await picker.locator('[data-model-trigger]').click();
-    await popup.getByRole('button', { name: /^选择模型，当前/ }).click();
-    await popup
-      .getByRole('tablist', { name: '模型提供商', exact: true })
-      .getByRole('tab', { name: aliases.find(([id]) => id === alias)![1], exact: true })
-      .click();
     const model = models.find((entry) => entry.provider === alias)!;
-    await popup.getByRole('option').getByText(model.model, { exact: true }).click();
+    await popup
+      .getByRole('group', { name: aliases.find(([id]) => id === alias)![1], exact: true })
+      .getByRole('option')
+      .getByText(model.model, { exact: true })
+      .click();
     await popup.press('Escape');
     await popup.waitFor({ state: 'hidden' });
     assert.equal(

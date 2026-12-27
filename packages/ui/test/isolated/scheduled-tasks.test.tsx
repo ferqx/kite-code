@@ -627,7 +627,7 @@ test('shared project and model-effort selectors save selected IDs and effort wit
   await act(async () => document.querySelector<HTMLElement>('[data-model-trigger]')!.click());
   expect(document.querySelector('.model-effort-switch')).toBeNull();
   await act(async () =>
-    [...document.querySelectorAll<HTMLElement>('[cmdk-item]')]
+    [...document.querySelectorAll<HTMLElement>('[role="option"]')]
       .find((item) => item.textContent === 'Second model')!
       .click(),
   );
@@ -636,12 +636,17 @@ test('shared project and model-effort selectors save selected IDs and effort wit
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
-  await act(async () => document.querySelector<HTMLElement>('[data-effort-trigger]')!.click());
   await act(async () =>
     document
-      .querySelector('[role="slider"]')!
-      .dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'End', bubbles: true })),
+      .querySelector('[data-effort-trigger]')!
+      .dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })),
   );
+  expect(document.querySelector('[role="slider"]')).toBeNull();
+  expect(
+    [...document.querySelectorAll('[role="menuitemradio"]')].map((item) => item.textContent),
+  ).toEqual(['轻度', '高']);
+  await click('高');
+  expect(document.querySelector('[role="menu"]')).toBeNull();
   expect(document.querySelector('[data-model-trigger]')!.textContent).toBe('Second model');
   expect(document.querySelector('[data-effort-trigger]')!.textContent).toBe('高');
   await act(async () =>

@@ -81,7 +81,7 @@ function NativeProviderImport({
       >
         {matches.map((model) => (
           <li key={model}>
-            <label className="provider-model-directory-row">
+            <label className="selection-option provider-model-directory-row">
               <input
                 type="checkbox"
                 checked={prior.has(model) || selected.has(model)}

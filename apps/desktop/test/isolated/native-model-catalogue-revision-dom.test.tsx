@@ -77,7 +77,6 @@ test('late durable commit after Settings closes invalidates once and rejects the
     await act(async () => resolveOld(facts));
     expect(chosen).toEqual([]);
     await f.click('模型：选择模型');
-    await f.click('选择模型，当前 未选择');
     await f.click('选择模型 disabled');
     expect(chosen).toEqual([{ modelId: 'disabled' }]);
     expect(reads).toBe(2);

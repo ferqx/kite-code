@@ -19,6 +19,7 @@ import type { CSSProperties } from 'react';
 import { createRoot } from 'react-dom/client';
 import { NativeDesktop } from '../src/native';
 import type { NativeWindowMenuAction, NativeWindowMenuBridge } from '../src/native-menu-bridge';
+import { chatEffortLevels } from '../src/native-model-preference-bridge';
 import type {
   NativeSessionSearchAction,
   NativeSessionSearchPresentation,
@@ -127,6 +128,50 @@ if (platform === 'windows') {
   window.fixtureWindowMenu = menu;
 }
 Object.defineProperty(window, 'kiteNative', { value: control.bridge });
+if (new URL(location.href).searchParams.has('model-options')) {
+  const request = control.bridge.request.bind(control.bridge);
+  control.bridge.request = async (input) => {
+    const result = await request(input);
+    if (
+      input.method !== 'input.models.read' ||
+      !result ||
+      !('kind' in result) ||
+      result.kind !== 'settings.models' ||
+      !('models' in result)
+    )
+      return result;
+    const [first, second] = result.models.map((model) => ({
+      ...model,
+      reasoningEffortChoices: [...chatEffortLevels],
+    }));
+    if (!first || !second) return result;
+    const restrictedConnection = 'a'.repeat(64);
+    return {
+      ...result,
+      providerEfforts: [{ connectionId: restrictedConnection, choices: ['low', 'high'] }],
+      models: [
+        { ...first, id: 'gpt-5.4', provider: 'OpenAI', model: 'GPT-5.4' },
+        { ...first, provider: 'OpenAI', model: 'GPT-5.4 mini' },
+        { ...first, id: 'codex', provider: 'OpenAI', model: 'GPT-5.3 Codex' },
+        { ...second, id: 'deepseek', provider: 'DeepSeek', model: 'DeepSeek V4 Pro' },
+        {
+          ...second,
+          provider: 'DeepSeek',
+          alias: '代码审查',
+          connectionId: restrictedConnection,
+        },
+        { ...second, id: 'qwen3:8b', provider: 'Ollama', model: 'Qwen3 8B' },
+        { ...second, id: 'qwen3-coder:30b', provider: 'Ollama', model: 'Qwen3 Coder 30B' },
+        ...Array.from({ length: 9 }, (_, i) => ({
+          ...second,
+          id: `local-${i}`,
+          provider: 'Ollama',
+          model: `Local ${i}`,
+        })),
+      ],
+    };
+  };
+}
 if (new URL(location.href).searchParams.has('visualize')) {
   const fail = visualFixture(control.bridge);
   if (new URL(location.href).searchParams.has('fail')) fail();

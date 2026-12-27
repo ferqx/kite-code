@@ -13,6 +13,7 @@
 @import "./styles/approval-and-queue.css";
 @import "./styles/dialogs.css";
 @import "./styles/background-and-tabs.css";
+@import "./styles/model-selector.css";
 @import "./styles/trajectory.css";
 @import "./styles/attachments-and-prompt.css";
 @import "./styles/generated-image.css";

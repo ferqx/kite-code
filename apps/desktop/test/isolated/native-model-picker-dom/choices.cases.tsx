@@ -69,8 +69,6 @@ export function registerChoicesTests() {
       expect(ready.at(-1)).toEqual([false, undefined]);
       expect(changes).toEqual([]);
       await f.click('模型：选择模型');
-      await f.click('选择模型，当前 未选择');
-      await f.click('deepseek');
       await f.click('选择模型 b');
       expect(trigger?.textContent).toContain('编程助手');
       expect(changes).toEqual([{ modelId: 'b' }]);
@@ -210,7 +208,6 @@ export function registerChoicesTests() {
       expect(changes).toEqual([]);
       expect(calls).toEqual([]);
       await f.click('模型：选择模型');
-      await f.click('选择模型，当前 未选择');
       await f.click('选择模型 a');
       expect(changes).toEqual([{ modelId: 'a' }]);
       expect(ready.at(-1)).toEqual([true, { modelId: 'a', reasoningEffort: 'low' }]);
@@ -380,7 +377,6 @@ export function registerChoicesTests() {
       await act(async () => f.root.render(<Host />));
       expect(resolved).toBeUndefined();
       await f.click('模型：选择模型');
-      await f.click('选择模型，当前 未选择');
       await f.click('选择模型 a');
       const slider = f.element.querySelector<HTMLElement>('[role="slider"]')!;
       await act(async () => {
@@ -496,8 +492,6 @@ export function registerChoicesTests() {
     try {
       await act(async () => f.root.render(<Host key="old" fresh={false} identity="old" />));
       await f.click('模型：remote-a，思考程度：轻度');
-      await f.click('选择模型，当前 openai / remote-a');
-      await f.click('deepseek');
       await f.click('选择模型 b');
       const slider = f.element.querySelector<HTMLElement>('[role="slider"]')!;
       await act(async () => {
@@ -585,12 +579,12 @@ export function registerChoicesTests() {
         modelId: 'a',
         reasoningEffort: 'high',
       });
-      await f.click('选择模型，当前 openai / remote-a');
       expect(f.element.querySelector('[aria-label="选择模型 disabled"]')).toBeNull();
       expect(f.element.querySelector('[aria-label="选择模型 broken"]')).toBeNull();
-      expect(f.element.querySelectorAll('[data-provider-scroll]').length).toBe(1);
+      expect(
+        [...f.element.querySelectorAll('.model-group-heading')].map((row) => row.textContent),
+      ).toEqual(['openai', 'deepseek']);
       expect(f.element.querySelectorAll('[data-model-scroll]')).toHaveLength(1);
-      await f.click('deepseek');
       await f.click('选择模型 b');
       expect(observed).toEqual({ modelId: 'b' });
       expect(await readNativeRecommendedModel('store')).toEqual({
@@ -1269,7 +1263,6 @@ export function registerChoicesTests() {
       await act(async () => f.root.render(<Host />));
       expect(resolved).toEqual({ modelId: 'second', reasoningEffort: 'high' });
       await f.click('模型：same-name，思考程度：高');
-      await f.click('选择模型，当前 openai / same-name');
       const entries = [...f.element.querySelectorAll('[role="option"]')];
       expect(entries.map((entry) => entry.textContent)).toEqual([
         'same-name · first',
@@ -1295,7 +1288,6 @@ export function registerChoicesTests() {
       expect(f.element.querySelector('.effort-value')?.textContent).toBe('Ultar');
       expect(f.button('关闭思考')).toBeUndefined();
       expect(f.button('配置默认')).toBeUndefined();
-      await f.click('选择模型，当前 openai / same-name');
       await f.click('选择模型 second');
       expect(observed).toEqual({ modelId: 'second' });
       expect(resolved).toEqual({ modelId: 'second', reasoningEffort: 'high' });

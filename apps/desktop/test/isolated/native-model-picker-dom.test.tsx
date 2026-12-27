@@ -70,12 +70,9 @@ test('a provider restricts thinking for all of its models to the checked levels,
     expect(chosen).toEqual([{ modelId: 'a', reasoningEffort: 'xhigh' }]);
     expect(resolved).toEqual(chosen[0]);
     expect(f.element.querySelector('.effort-value')?.textContent).toBe('极高');
-    await f.click('选择模型，当前 openai / remote-a');
     await f.click('选择模型 another');
     expect(resolved).toEqual({ modelId: 'another', reasoningEffort: 'medium' });
     expect(f.element.querySelector('[role="slider"]')?.getAttribute('aria-valuemax')).toBe('1');
-    await f.click('选择模型，当前 openai / another');
-    await f.click('deepseek');
     await f.click('选择模型 b');
     expect(resolved).toEqual({ modelId: 'b', reasoningEffort: 'medium' });
     expect(f.element.querySelector('[role="slider"]')?.getAttribute('aria-valuemax')).toBe('5');
@@ -199,12 +196,12 @@ for (const source of [
       await act(async () => f.root.render(<Host />));
       expect(resolved).toEqual({ modelId: 'first', reasoningEffort: 'low' });
       await f.click('模型：first-model，思考程度：轻度');
-      expect(f.element.querySelector('.model-selection-hint')).toBeNull();
+      expect(f.element.querySelectorAll('.model-selection-hint')).toHaveLength(1);
       expect(f.element.textContent).not.toContain('切换协议请新建会话');
-      await f.click(`选择模型，当前 ${source.provider} / first-model`);
-      expect(f.element.querySelector('.model-selection-hint')?.textContent).toBe(
-        '仅显示当前对话可用的模型',
-      );
+      expect(
+        f.element.querySelector('.model-search .model-selection-hint')?.getAttribute('aria-label'),
+      ).toBe('仅显示当前对话可用的模型');
+      expect(f.element.textContent).not.toContain('仅显示当前对话可用的模型');
       expect(f.element.querySelector('[aria-label="选择模型 opposite"]')).toBeNull();
       expect(f.element.querySelector('[aria-label="选择模型 same"]')).not.toBeNull();
       await f.click('选择模型 same');
@@ -256,8 +253,7 @@ test('an admitted input without an actual Run does not limit protocol choice, in
       expect(f.element.textContent).not.toContain('切换协议请新建会话');
       const trigger = preparing ? '模型：选择模型' : '模型：remote-a，思考程度：轻度';
       await f.click(trigger);
-      await f.click(preparing ? '选择模型，当前 未选择' : '选择模型，当前 openai / remote-a');
-      await f.click('compatible');
+      expect(f.element.querySelector('.model-selection-hint')).toBeNull();
       expect(f.element.querySelector('[aria-label="选择模型 b"]')).not.toBeNull();
       await f.click(trigger);
     }
@@ -302,7 +298,6 @@ test('an existing selected route of the other protocol stays unavailable without
     expect(resolved).toBeUndefined();
     expect(f.element.querySelector('[role="alert"]')).toBeNull();
     await f.click('模型：选择模型');
-    await f.click('选择模型，当前 未选择');
     expect(f.element.querySelector('[aria-label="选择模型 b"]')).toBeNull();
     await f.click('选择模型 a');
     expect(ready).toBe(true);
@@ -889,7 +884,6 @@ test('recommendation save failures use the host while preserving the choice and 
   try {
     await act(async () => f.root.render(<Host generation={1} />));
     await f.click('模型：选择模型');
-    await f.click('选择模型，当前 未选择');
     await f.click('选择模型 a');
     expect(pending).toHaveLength(1);
     await act(async () => pending[0]!(Error('private save failure')));
@@ -996,13 +990,11 @@ test('legacy role settings do not produce labels in the model picker', async () 
     await act(async () => {
       trigger.click();
     });
-    await f.click('选择模型，当前 openai / remote-a');
     expect(f.element.querySelector('.model-role-summary')).toBeNull();
     const badges = [...f.element.querySelectorAll('.model-role-badge')].map(
       (entry) => entry.textContent,
     );
     expect(badges).toEqual([]);
-    await f.click('deepseek');
     expect(f.element.querySelector('[aria-label="选择模型 b"] .model-role-badge')).toBeNull();
   } finally {
     await f.close();

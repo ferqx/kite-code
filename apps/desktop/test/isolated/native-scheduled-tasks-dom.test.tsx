@@ -275,9 +275,6 @@ function fixture(failedResult = false, scheduledRun?: Run) {
         trigger.click();
       });
       await act(async () => {
-        host.querySelector<HTMLButtonElement>('[aria-label^="选择模型，当前 "]')!.click();
-      });
-      await act(async () => {
         const model = host.querySelector<HTMLElement>('[aria-label="选择模型 model"]');
         expect(model).not.toBeNull();
         model!.click();

@@ -82,7 +82,7 @@ async function openSelector() {
   expect(document.querySelector('.model-effort-popover')).not.toBeNull();
 }
 
-test('separate model and effort controls reuse the model columns and sparse gem slider independently', async () => {
+test('separate controls open a grouped model list and a sparse effort menu independently', async () => {
   const modelChanges: string[] = [];
   const effortChanges: string[] = [];
   const models = [
@@ -108,63 +108,165 @@ test('separate model and effort controls reuse the model columns and sparse gem 
   expect(document.querySelector('.model-effort-summary')).toBeNull();
   await openSelector();
   expect(document.querySelector('.model-effort-panel')).toBeNull();
-  expect(document.querySelectorAll('[role="tab"]')).toHaveLength(2);
-  expect(document.activeElement?.textContent).toBe('Gateway');
-  await click(document.querySelector('[aria-label="选择模型 b"]'));
-  expect(modelChanges).toEqual(['b']);
+  expect(document.querySelectorAll('fieldset.model-group')).toHaveLength(2);
+  expect(document.activeElement).toBe(document.querySelector('[role="combobox"]'));
+  expect(document.querySelector('[aria-label="选择模型 b"]')?.getAttribute('aria-selected')).toBe(
+    'true',
+  );
+  await click(document.querySelector('[aria-label="选择模型 a"]'));
+  expect(modelChanges).toEqual(['a']);
   expect(document.querySelector('.model-effort-popover')).toBeNull();
   expect(effortChanges).toEqual([]);
 
   await act(() => root!.render(<ModelEffortSelector {...props} mode="effort" />));
   expect(document.querySelector('[data-model-trigger]')).toBeNull();
   expect(document.querySelector('[data-effort-trigger]')!.textContent).toBe('轻度');
-  await click(document.querySelector('[data-effort-trigger]'));
-  expect(document.querySelector('.model-effort-columns')).toBeNull();
-  expect(document.querySelector('.model-effort-switch')).toBeNull();
-  expect(document.querySelectorAll('.gem-ticks i')).toHaveLength(2);
-  await act(() =>
-    document
-      .querySelector('[role="slider"]')!
-      .dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'End', bubbles: true })),
-  );
-  expect(effortChanges).toContain('high');
-  expect(effortChanges.every((effort) => effort === 'high')).toBe(true);
-  expect(modelChanges).toEqual(['b']);
+  await press(document.querySelector('[data-effort-trigger]')!, 'Enter');
+  expect(document.querySelector('.model-effort-popover')).toBeNull();
+  expect(document.querySelector('[role="slider"]')).toBeNull();
+  const items = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
+  expect(items.map((item) => item.textContent)).toEqual(['轻度', '高']);
+  expect(items.map((item) => item.getAttribute('aria-checked'))).toEqual(['true', 'false']);
+  expect(items.every((item) => item.classList.contains('selection-option'))).toBe(true);
+  await click(items[1]!);
+  expect(document.querySelector('[role="menu"]')).toBeNull();
+  expect(effortChanges).toEqual(['high']);
+  expect(modelChanges).toEqual(['a']);
 });
 
-test('same-name models remain distinct by provider and the popup uses two columns without radio choices', async () => {
+async function press(target: Element, key: string, isComposing = false) {
+  await act(async () => {
+    target.dispatchEvent(
+      new dom.window.KeyboardEvent('keydown', {
+        key,
+        bubbles: true,
+        cancelable: true,
+        isComposing,
+      }),
+    );
+  });
+}
+
+async function filter(input: HTMLInputElement, text: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!.call(
+      input,
+      text,
+    );
+    input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  });
+}
+
+test('the first click shows all provider groups and the slider, including duplicate display names', async () => {
   const selected: Array<[string, string]> = [];
   const models = [
     { provider: 'OpenAI', name: 'shared-model' },
     { provider: 'Gateway', name: 'shared-model' },
+    { provider: 'OpenAI', name: 'another-model' },
   ];
   await render(
     <ModelEffortSelector
-      model={{ provider: 'OpenAI', name: 'shared-model' }}
+      model={models[0]}
       models={models}
       onModelChange={(provider, name) => selected.push([provider, name])}
       onReasoningEffortChange={() => {}}
     />,
   );
   await openSelector();
-  await click(document.querySelector('.model-effort-switch'));
-  expect(document.querySelectorAll('[role="tab"]')).toHaveLength(2);
+  expect(document.querySelectorAll('[role="tab"]')).toHaveLength(0);
   expect(document.querySelectorAll('[role="menuitemradio"]')).toHaveLength(0);
-  expect(document.querySelectorAll('[data-provider-scroll]')).toHaveLength(1);
+  expect(document.querySelectorAll('[data-provider-scroll]')).toHaveLength(0);
   expect(document.querySelectorAll('[data-model-scroll]')).toHaveLength(1);
-  const gateway = [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find(
-    (tab) => tab.textContent === 'Gateway',
-  );
-  if (!gateway) throw new Error('Missing Gateway provider tab');
-  await act(() => {
-    gateway.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true, button: 0 }));
-  });
-  expect(
-    document.querySelector('.model-effort-columns [role="tab"][aria-selected="true"]')?.textContent,
-  ).toBe('Gateway');
-  await click(document.querySelector('.model-effort-columns [cmdk-item]'));
+  expect(document.querySelectorAll('fieldset.model-group')).toHaveLength(2);
+  expect(document.querySelectorAll('[role="option"].selection-option')).toHaveLength(3);
+  const slider = document.querySelector('[role="slider"]');
+  expect(slider?.getAttribute('aria-label')).toBe('思考程度');
+  const heading = document.querySelector('.model-effort-heading')!;
+  expect(heading.querySelector('svg[aria-hidden="true"] + span')?.textContent).toBe('思考程度');
+  expect(heading.querySelector('.effort-value')?.textContent).toBe('中');
+  expect(heading.nextElementSibling?.contains(slider)).toBe(true);
+  expect(document.querySelector('.gem-facets')).not.toBeNull();
+  expect(slider?.querySelectorAll('.gem-kite[aria-hidden="true"] path')).toHaveLength(4);
+  await click(document.querySelector('[aria-label="Gateway"] [role="option"]'));
   expect(selected).toEqual([['Gateway', 'shared-model']]);
-  expect(document.querySelector('.model-effort-panel')).not.toBeNull();
+  expect(document.querySelector('[role="slider"]') === slider).toBe(true);
+});
+
+test('search by provider, alias and original ID preserves exact targets and supports Escape, IME and Enter', async () => {
+  const selected: string[] = [];
+  const models = [
+    { provider: 'ChatGPT', name: '助手', originalName: 'gpt-5.4', id: 'main' },
+    { provider: 'Lab', name: '助手', originalName: 'model-fast', id: 'lab:fast' },
+    { provider: 'Lab', name: '助手', originalName: 'model-slow', id: 'lab:slow' },
+  ];
+  await render(
+    <ModelEffortSelector models={models} onModelChange={(_p, _m, id) => selected.push(id!)} />,
+  );
+  await openSelector();
+  const input = document.querySelector<HTMLInputElement>('[role="combobox"]')!;
+  const options = () =>
+    [...document.querySelectorAll('[role="option"]')].map((item) => item.textContent);
+  expect(input).not.toBeNull();
+  expect(document.querySelector('[role="slider"]')).toBeNull();
+  await filter(input, 'nomatch');
+  expect(options()).toEqual([]);
+  expect(document.querySelector('[role="status"]')?.textContent).toBe('没有匹配的模型');
+  await press(input, 'Enter');
+  await press(input, 'Escape');
+  expect(input.value).toBe('');
+  expect(options()).toHaveLength(3);
+  await filter(input, 'LAB 助手');
+  expect(options()).toEqual(['助手 · lab:fast', '助手 · lab:slow']);
+  await press(input, 'ArrowDown');
+  await press(input, 'Escape');
+  expect(input.value).toBe('');
+  expect(input.hasAttribute('aria-activedescendant')).toBe(false);
+  await press(input, 'Enter');
+  expect(selected).toEqual([]);
+  await filter(input, 'lab:slow');
+  expect(options()).toEqual(['助手 · lab:slow']);
+  await filter(input, 'GPT54');
+  expect(options()).toEqual(['助手']);
+  await press(input, 'Enter', true);
+  expect(selected).toEqual([]);
+  await click(document.querySelector('[aria-label="清空筛选"]'));
+  expect(document.activeElement).toBe(input);
+  await filter(input, 'lab');
+  await press(input, 'ArrowDown');
+  expect(document.getElementById(input.getAttribute('aria-activedescendant')!)?.textContent).toBe(
+    '助手 · lab:slow',
+  );
+  await press(input, 'Enter');
+  expect(selected).toEqual(['lab:slow']);
+  expect(document.querySelector('.model-effort-popover')).toBeNull();
+  await openSelector();
+  expect(options()).toHaveLength(3);
+  await press(document.querySelector('[role="combobox"]')!, 'Escape');
+  expect(document.querySelector('.model-effort-popover')).toBeNull();
+});
+
+test('selecting the same model preserves the effort and showing one level needs no second control', async () => {
+  const model = {
+    id: 'one',
+    name: 'Only',
+    provider: 'Lab',
+    reasoningEffortChoices: ['high'] as const,
+  };
+  const changes: string[] = [];
+  await render(
+    <ModelEffortSelector
+      model={model}
+      models={[model]}
+      onModelChange={(_, name) => changes.push(name)}
+      onReasoningEffortChange={(effort) => changes.push(effort)}
+    />,
+  );
+  await openSelector();
+  await click(document.querySelector('[aria-label="选择模型 one"]'));
+  expect(changes).toEqual([]);
+  expect(document.querySelector('.model-effort-summary')?.textContent).toBe('高');
+  expect(document.querySelector('.effort-value')?.textContent).toBe('高');
+  expect(document.querySelector('.model-effort-panel button, [role="slider"]')).toBeNull();
 });
 
 test('configured effort stays visible and a missing configuration resolves to medium immediately', async () => {
@@ -178,6 +280,7 @@ test('configured effort stays visible and a missing configuration resolves to me
   await render(<ModelEffortSelector {...props} reasoningEffort="legacy-extra" />);
   await openSelector();
   expect(document.querySelector('.effort-value')?.textContent).toBe('legacy-extra');
+  expect(document.querySelector('.gem-kite, .gem-ticks [data-current="true"]')).toBeNull();
   expect(document.querySelector('[role="slider"]')?.getAttribute('aria-valuetext')).toBe(
     'legacy-extra',
   );
@@ -226,8 +329,7 @@ test('every selected model offers effort adjustment without capability metadata;
     slider.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'End', bubbles: true }));
   });
   expect(chosenEffort).toBe('ultar');
-  await click(document.querySelector('.model-effort-switch'));
-  expect(document.querySelector('.model-effort-columns [cmdk-item]')).not.toBeNull();
+  expect(document.querySelector('.model-group [role="option"]')).not.toBeNull();
   await click(document.querySelector('[data-model-trigger]'));
 
   await act(() =>
@@ -235,7 +337,9 @@ test('every selected model offers effort adjustment without capability metadata;
   );
   await openSelector();
   expect(document.querySelector('[role="slider"]')).toBeNull();
-  expect(document.querySelector('.model-effort-unavailable')?.textContent).toBe('请先选择模型');
+  expect(document.querySelector('.model-effort-panel')).toBeNull();
+  expect(document.querySelector('[role="option"]')?.textContent).toBe('chat');
+  expect(document.querySelector('[aria-selected="true"]')).toBeNull();
 });
 
 test.each([
@@ -267,6 +371,7 @@ test.each([
   expect(changes).toEqual([]);
   expect(document.querySelector('.gem-slider')?.hasAttribute('data-unselected')).toBe(false);
   expect(document.querySelectorAll('.gem-ticks [data-passed="true"]')).toHaveLength(2);
+  expect(document.querySelector('.gem-ticks [data-current="true"]:nth-child(2)')).not.toBeNull();
   expect(document.querySelector('.effort-value')?.textContent).toBe('中');
   await act(() =>
     slider.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key, bubbles: true })),
@@ -276,13 +381,14 @@ test.each([
   expect(document.querySelector('.effort-value')?.textContent).toBe('轻度');
   expect(document.querySelector('.model-effort-summary')?.textContent).toBe('轻度');
   expect(slider.getAttribute('aria-valuetext')).toBe('轻度');
+  expect(document.querySelector('.gem-ticks [data-current="true"]:first-child')).not.toBeNull();
   await act(() =>
     slider.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key, bubbles: true })),
   );
   expect(changes).toEqual(['low']);
 });
 
-test('the model availability hint appears beside the model heading and preserves selection and effort controls', async () => {
+test('the availability tooltip stays after the clear button without changing the model or effort', async () => {
   const changes: string[] = [];
   let selectedEffort: string | undefined;
   await render(
@@ -301,23 +407,34 @@ test('the model availability hint appears beside the model heading and preserves
   );
   expect(document.body.textContent).not.toContain('仅显示当前对话可用的模型');
   await openSelector();
-  expect(document.querySelector('.model-selection-hint')).toBeNull();
+  const hint = document.querySelector<HTMLButtonElement>('.model-search .model-selection-hint')!;
+  const input = document.querySelector<HTMLInputElement>('.model-search input')!;
+  expect(hint.getAttribute('aria-label')).toBe('仅显示当前对话可用的模型');
+  expect(hint.previousElementSibling).toBe(input);
+  expect(document.body.textContent).not.toContain('仅显示当前对话可用的模型');
+  await filter(input, 'another');
+  const clear = document.querySelector<HTMLButtonElement>('[aria-label="清空筛选"]')!;
+  expect(clear.nextElementSibling).toBe(hint);
+  await act(async () => hint.focus());
+  expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('仅显示当前对话可用的模型');
+  expect(input.value).toBe('another');
+  await click(clear);
+  expect(document.activeElement).toBe(input);
+  expect(document.querySelector('[role="tooltip"]')).toBeNull();
+  expect(hint.previousElementSibling).toBe(input);
+  expect(changes).toEqual([]);
+  expect(selectedEffort).toBeUndefined();
   const slider = document.querySelector('[role="slider"]')!;
   await act(() =>
     slider.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'End', bubbles: true })),
   );
   expect(selectedEffort).toBe('ultar');
-  await click(document.querySelector('.model-effort-switch'));
-  const hint = document.querySelector('.model-selection-hint');
-  expect(hint?.textContent).toBe('仅显示当前对话可用的模型');
-  expect(hint?.previousElementSibling?.textContent).toBe('模型');
-  expect(hint?.parentElement?.nextElementSibling?.getAttribute('role')).toBe('tabpanel');
   await click(document.querySelector('[aria-label="选择模型 another"]'));
   expect(changes).toEqual(['another-model']);
-  expect(document.querySelector('.model-selection-hint')).toBeNull();
+  expect(document.querySelectorAll('.model-selection-hint')).toHaveLength(1);
 });
 
-test('an inherited target opens the model columns, ports into its container and can clear an explicit choice', async () => {
+test('an inherited target opens the grouped list, ports into its container and can clear an explicit choice', async () => {
   const host = document.createElement('div');
   const inherited: string[] = [];
   const modelChanges: string[] = [];
@@ -362,11 +479,10 @@ test('an inherited target opens the model columns, ports into its container and 
     const inherit = host.querySelector<HTMLButtonElement>('.model-effort-inherit')!;
     expect(inherit.textContent).toBe('跟随默认模型');
     expect(inherit.getAttribute('aria-pressed')).toBe('true');
-    expect(host.querySelectorAll('[role="tab"]')).toHaveLength(1);
+    expect(host.querySelectorAll('fieldset.model-group')).toHaveLength(1);
     await click(host.querySelector('[aria-label="选择模型 a"]'));
     expect(modelChanges).toEqual(['a']);
     expect(document.querySelector('.model-effort-panel')).not.toBeNull();
-    await click(document.querySelector('.model-effort-switch'));
     const clear = host.querySelector<HTMLButtonElement>('.model-effort-inherit')!;
     expect(clear.getAttribute('aria-pressed')).toBe('false');
     await click(clear);

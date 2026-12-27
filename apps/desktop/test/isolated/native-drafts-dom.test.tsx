@@ -169,11 +169,6 @@ test('actual React DOM keeps the new selected view when an original creation rec
       trigger.click();
     });
     await act(async () => {
-      dom.window.document
-        .querySelector<HTMLButtonElement>('[aria-label^="选择模型，当前 "]')!
-        .click();
-    });
-    await act(async () => {
       const model = dom.window.document.querySelector<HTMLElement>('[aria-label="选择模型 model"]');
       expect(model).not.toBeNull();
       model!.click();

@@ -680,7 +680,6 @@ try {
   );
   await picker.getByRole('button', { name: /^模型：/ }).click();
   const modelPopup = page.getByRole('dialog', { name: '模型与思考程度', exact: true });
-  await modelPopup.getByRole('button', { name: /^选择模型，当前/ }).click();
   await modelPopup.getByRole('option', { name: `选择模型 ${B}`, exact: true }).click();
   await modelPopup.press('Escape');
   eq(await picker.getByRole('button', { name: /^模型：fixed-B/ }).isVisible(), true);

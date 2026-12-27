@@ -528,10 +528,6 @@ async function verifySendFeedback(theme: 'light' | 'dark', width: number) {
 
     await page.getByRole('button', { name: '新对话', exact: true }).click();
     await page.locator('[data-model-trigger]').click();
-    await page
-      .getByRole('button', { name: /^选择模型，当前 / })
-      .first()
-      .click();
     await page.locator('[aria-label="选择模型 model-a"]').click();
     const picker = page.locator('[aria-label="模型与思考程度"]');
     if (await picker.isVisible()) await picker.press('Escape');
@@ -602,10 +598,6 @@ async function verifySendingInput(theme: 'light' | 'dark', width: number, summar
       if (first) {
         await page.getByRole('button', { name: '新对话', exact: true }).click();
         await page.locator('[data-model-trigger]').click();
-        await page
-          .getByRole('button', { name: /^选择模型，当前 / })
-          .first()
-          .click();
         await page.locator('[aria-label="选择模型 model-a"]').click();
         await page.locator('[aria-label="模型与思考程度"]').press('Escape');
         const picker = page.locator('[aria-label="模型与思考程度"]');
@@ -1116,10 +1108,6 @@ export async function verifyPlanShortcut(first: boolean) {
       await chip.waitFor();
       assert.equal((await posts()).length, 0, 'a missing model gates sending, not local planning');
       await page.locator('[data-model-trigger]').click();
-      await page
-        .getByRole('button', { name: /^选择模型，当前 / })
-        .first()
-        .click();
       await page.locator('[aria-label="选择模型 model-a"]').click();
       const picker = page.locator('[aria-label="模型与思考程度"]');
       await picker.press('Escape');

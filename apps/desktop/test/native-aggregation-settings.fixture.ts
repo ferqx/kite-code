@@ -43,7 +43,6 @@ export async function verifySettings(sample: {
       () => window.liveAggregationFixture.requests.length,
     );
     await trigger.click();
-    await page.getByRole('button', { name: '选择模型，当前 未选择', exact: true }).click();
     await page.locator('[aria-label="选择模型 model-b"]').click();
     await page.keyboard.press('Escape');
     await stage('settings-input-model-selected');

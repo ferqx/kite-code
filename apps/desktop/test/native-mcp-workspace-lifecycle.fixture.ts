@@ -141,9 +141,8 @@ async function select(name: string, id: string) {
   if (!/gpt-6-luna/.test(await trigger.innerText())) {
     await trigger.click();
     const popup = page.getByRole('dialog', { name: '模型与思考程度', exact: true });
-    await popup.getByRole('button', { name: /^选择模型，当前/ }).click();
-    await popup.getByRole('tab', { name: /ChatGPT \/ Codex/ }).click();
-    await page
+    await popup
+      .getByRole('group', { name: /ChatGPT \/ Codex/ })
       .getByRole('option')
       .filter({ has: page.locator('span[title="gpt-6-luna"]') })
       .click();

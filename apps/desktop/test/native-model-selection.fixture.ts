@@ -28,7 +28,6 @@ export async function selectNativeFixtureModel(
   if (previous === '选择模型' && (await send.count())) assert.equal(await send.isDisabled(), true);
   await trigger.click();
   const popup = page.getByRole('dialog', { name: '模型与思考程度', exact: true });
-  await popup.getByRole('button', { name: /^选择模型，当前/ }).click();
   if (id) await popup.getByRole('option', { name: `选择模型 ${id}`, exact: true }).click();
   else await popup.getByRole('option').getByText(name, { exact: true }).click();
   await page.keyboard.press('Escape');
