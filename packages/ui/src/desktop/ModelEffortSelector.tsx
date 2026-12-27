@@ -568,11 +568,6 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
             <div className="model-effort-heading">
               <HugeiconsIcon {...effortIcon} />
               <span>{copy('effort')}</span>
-              {query && (
-                <span className="truncate" title={modelLabel}>
-                  {modelLabel}
-                </span>
-              )}
               <output className="effort-value" aria-live="polite">
                 {effortLabel}
               </output>

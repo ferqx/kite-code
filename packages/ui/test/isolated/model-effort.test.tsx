@@ -437,12 +437,15 @@ test('the availability tooltip stays after the clear button without changing the
   expect(hint.previousElementSibling).toBe(input);
   expect(document.body.textContent).not.toContain('仅显示当前对话可用的模型');
   await filter(input, 'another');
+  const heading = document.querySelector('.model-effort-heading')!;
+  expect(heading.textContent).toBe('思考程度中');
   const clear = document.querySelector<HTMLButtonElement>('[aria-label="清空筛选"]')!;
   expect(clear.nextElementSibling).toBe(hint);
   await act(async () => hint.focus());
   expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('仅显示当前对话可用的模型');
   expect(input.value).toBe('another');
   await click(clear);
+  expect(heading.textContent).toBe('思考程度中');
   expect(document.activeElement).toBe(input);
   expect(document.querySelector('[role="tooltip"]')).toBeNull();
   expect(hint.previousElementSibling).toBe(input);

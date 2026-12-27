@@ -140,14 +140,8 @@
   padding-inline: 0;
   white-space: nowrap;
 }
-.model-effort-heading .truncate {
+.effort-value {
   margin-inline-start: auto;
-  color: var(--muted-foreground);
-}
-.model-effort-heading .truncate + .effort-value::before {
-  content: "·";
-  margin-inline-end: var(--select-trigger-gap);
-  color: var(--muted-foreground);
 }
 .model-effort-icon,
 .effort-value {
@@ -155,9 +149,6 @@
 }
 [data-theme="dark"] :is(.model-effort-icon, .effort-value) {
   color: hsl(var(--gem-hue, 215) 95% 78%);
-}
-.model-effort-heading :not(.truncate) + .effort-value {
-  margin-inline-start: auto;
 }
 
 /* Radix positions the thumb within the track. Clip the full-width artwork at its far edge. */
