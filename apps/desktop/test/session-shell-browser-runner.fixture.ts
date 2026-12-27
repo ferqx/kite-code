@@ -600,9 +600,21 @@ try {
           assert.equal(headingBox.width, track.width);
           assert(headingBox.y + headingBox.height <= track.y);
           const effort = heading.locator('.effort-value');
+          const glints = rail.locator('.gem-glints');
+          assert.equal(await glints.locator('i').count(), 42);
+          const durations = () =>
+            glints.evaluate((layer) =>
+              layer
+                .firstElementChild!.getAnimations()
+                .map((animation) => animation.effect!.getTiming().duration),
+            );
+          const readColor = (node: Element) => getComputedStyle(node).color;
           const checkEffort = async (label: string) => {
             assert.equal(await slider.getAttribute('aria-valuetext'), label);
             assert.equal(await effort.textContent(), label);
+            const color = await effort.evaluate(readColor);
+            assert.equal(await heading.locator('svg').evaluate(readColor), color);
+            assert.equal(await model.locator('.model-effort-summary').evaluate(readColor), color);
             assert(await effort.evaluate((node) => node.scrollWidth <= node.clientWidth));
             const valueBox = (await effort.boundingBox())!;
             assert.equal(valueBox.x + valueBox.width, track.x + track.width);
@@ -676,6 +688,7 @@ try {
           await page.mouse.move(track.x + 2, track.y + track.height / 2);
           await page.mouse.down();
           await checkEffort('轻度');
+          assert.deepEqual(await durations(), [3500, 10500]);
           await rail.screenshot({
             animations: 'disabled',
             path: path.join(artifact, `${theme}-${width}-kite-pressed.png`),
@@ -691,6 +704,8 @@ try {
           await page.mouse.move(track.x, track.y - 30);
           await checkEffort('Ultar');
           assert.equal(await model.locator('.model-effort-summary').textContent(), 'Ultar');
+          assert.deepEqual(await durations(), [1400, 4200]);
+          const purple = await effort.evaluate(readColor);
           await rail.locator('.gem-release').waitFor({ state: 'detached' });
           assert.equal(await movingPieces(), 0);
           assert.deepEqual(await rail.boundingBox(), track);
@@ -699,13 +714,14 @@ try {
           });
           await slider.press('ArrowLeft');
           await checkEffort('Max');
+          assert.notEqual(await effort.evaluate(readColor), purple);
           await search.focus();
           await popover.screenshot({
             animations: 'disabled',
             path: path.join(artifact, `${theme}-${width}-glass-blue.png`),
           });
           const thumb = (await slider.boundingBox())!;
-          const paint = (await rail.locator('canvas').boundingBox())!;
+          const paint = (await glints.boundingBox())!;
           assert.equal(thumb.height, 26);
           assert.equal(paint.height, 24);
           assert.equal(paint.y, thumb.y + 1);
@@ -724,6 +740,7 @@ try {
           await slider.press('ArrowRight');
           await checkEffort('中');
           await page.emulateMedia({ reducedMotion: 'reduce' });
+          assert.deepEqual(await durations(), []);
           await slider.hover();
           await page.mouse.down();
           assert.equal(await movingPieces(), 0);

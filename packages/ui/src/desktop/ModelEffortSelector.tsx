@@ -399,6 +399,17 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
       selected.reasoningEffortChoices.includes(value),
   );
   const allowedPositions = choices.map((value) => effortValues.indexOf(value));
+  const position = allowedPositions.indexOf(effortIndex);
+  const fraction =
+    allowedPositions.length > 1 && position >= 0
+      ? position / (allowedPositions.length - 1)
+      : effortIndex / (effortValues.length - 1);
+  const gemTone =
+    effortIndex < 0
+      ? undefined
+      : ({
+          '--gem-hue': configuredEffort === 'ultar' ? 270 : 202 + 30 * fraction,
+        } as CSSProperties);
   const disabled = !!props.disabled || (mode === 'effort' && (!canAdjustEffort || !choices.length));
   const blocked = disabled || readGate;
   const modelLabel = props.model?.name ?? props.inherit?.label ?? copy('selectModel');
@@ -475,7 +486,11 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
           title={props.model ? `${props.model.provider} / ${props.model.name}` : undefined}
           disabled={disabled}
           suffix={
-            combined ? <span className="model-effort-summary">{effortLabel}</span> : undefined
+            combined ? (
+              <span className="model-effort-summary" style={gemTone}>
+                {effortLabel}
+              </span>
+            ) : undefined
           }
         >
           {modelLabel}
@@ -523,7 +538,7 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
           }}
         />
         {combined && (
-          <div className="model-effort-panel" data-maximum={effortIndex === 5}>
+          <div className="model-effort-panel" style={gemTone}>
             <div className="model-effort-heading">
               <HugeiconsIcon icon={AiSparklesIcon} aria-hidden="true" />
               <span>{copy('effort')}</span>
@@ -538,7 +553,7 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
             </div>
             {choices.length > 1 ? (
               <GemSlider
-                value={allowedPositions.includes(effortIndex) ? effortIndex : undefined}
+                value={position >= 0 ? effortIndex : undefined}
                 valueText={effortLabel}
                 allowedValues={allowedPositions}
                 onValueChange={(value) => chooseEffort(effortValues[value]!)}

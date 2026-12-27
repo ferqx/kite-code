@@ -13,10 +13,6 @@ Object.defineProperty(dom.window, 'ResizeObserver', {
   configurable: true,
   value: TestResizeObserver,
 });
-Object.defineProperty(dom.window.HTMLCanvasElement.prototype, 'getContext', {
-  configurable: true,
-  value: () => null,
-});
 Object.defineProperty(dom.window.HTMLElement.prototype, 'scrollIntoView', {
   configurable: true,
   value: () => {},
@@ -30,7 +26,6 @@ const globals = {
   HTMLElement: dom.window.HTMLElement,
   HTMLFormElement: dom.window.HTMLFormElement,
   HTMLInputElement: dom.window.HTMLInputElement,
-  HTMLCanvasElement: dom.window.HTMLCanvasElement,
   Node: dom.window.Node,
   NodeFilter: dom.window.NodeFilter,
   Element: dom.window.Element,
