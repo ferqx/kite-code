@@ -81,7 +81,9 @@ test.skipIf(process.platform !== 'darwin')(
               index: 0,
               delta: {
                 role: 'assistant',
-                content: excerpt + '\n\n文件 [报告.docx](report.docx) 的说明',
+                content:
+                  excerpt +
+                  '\n\n文件 [报告.docx](report.docx) 的说明\n\n你好！有什么需要我帮忙的？',
               },
               finish_reason: 'stop',
             },
@@ -128,7 +130,9 @@ test.skipIf(process.platform !== 'darwin')(
         profile: { dataRoot: profile.dataRoot, profile: profile.profile },
       },
       outdir,
-      { testDiagnostics: true },
+      // Extra diagnostic rows between the transcript and the composer change
+      // Chromium's native endpoint when triple-clicking the last paragraph.
+      { testDiagnostics: false },
     );
     const driverPath = await buildNativeDriver(root, 'native-reference-send.fixture.ts');
     directoryLink(resolve(import.meta.dir, '../../../../node_modules'), join(root, 'node_modules'));

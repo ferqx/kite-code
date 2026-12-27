@@ -228,6 +228,33 @@ test('exact message occurrences survive remount, reject stale text and exclude u
     else Reflect.deleteProperty(globalThis, 'document');
   }
 });
+
+test('native selection masks only the overlapping parts of saved quote highlights', async () => {
+  const { quoteHighlightRanges } = await import('../../src/reference-selection');
+  const dom = new JSDOM('<p>甲乙<strong>丙丁</strong>戊己</p><p>另一段</p>');
+  try {
+    const doc = dom.window.document;
+    const ranges = Array.from(doc.querySelectorAll('p'), (p) => {
+      const range = doc.createRange();
+      range.setStart(p.firstChild!, 0);
+      range.setEnd(p.lastChild!, p.lastChild!.textContent!.length);
+      return range;
+    });
+    const selection = dom.window.getSelection()!;
+    const visible = () => quoteHighlightRanges(ranges, selection).map(String);
+    const [first, second] = ranges;
+    selection.setBaseAndExtent(first!.endContainer, 1, first!.startContainer, 1);
+    expect(visible()).toEqual(['甲', '己', '另一段']);
+    expect(selection.toString()).toBe('乙丙丁戊');
+    selection.setBaseAndExtent(first!.startContainer, 0, second!.startContainer, 0);
+    expect(visible()).toEqual(['另一段']);
+    selection.removeAllRanges();
+    expect(visible()).toEqual(['甲乙丙丁戊己', '另一段']);
+  } finally {
+    dom.window.close();
+  }
+});
+
 test('PDF references reserve image positions before normal images and web annotations; same names keep distinct PDF image ordinals', async () => {
   const { annotationFixture } = await import('../browser-annotation.fixture');
   const { saved } = annotationFixture();
