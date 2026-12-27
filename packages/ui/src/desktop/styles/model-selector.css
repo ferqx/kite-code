@@ -8,7 +8,7 @@
 .model-effort-popover {
   display: flex;
   flex-direction: column;
-  inline-size: min(338px, var(--selection-available-width), calc(100vi - 32px));
+  inline-size: min(276px, var(--selection-available-width), calc(100vi - 32px));
   max-block-size: var(--selection-available-height);
   overflow: hidden;
 }
@@ -113,7 +113,7 @@
 }
 .model-effort-option small {
   flex: 0 1 auto;
-  max-inline-size: 55%;
+  max-inline-size: 65%;
   font: inherit;
 }
 @media (hover: hover) {
@@ -134,31 +134,21 @@
 .model-effort-panel {
   flex: none;
   border-block-start: 1px solid var(--border);
-  padding: 10px 10px 6px;
-  --effort-color: var(--info-foreground);
-}
-.model-effort-panel[data-maximum="true"] {
-  --effort-color: var(--important-foreground);
+  padding: 6px 10px 2px;
 }
 .model-effort-heading {
   padding-inline: 0;
   white-space: nowrap;
 }
-.model-effort-heading .truncate {
-  margin-inline-start: auto;
-  color: var(--muted-foreground);
-}
-.model-effort-heading .truncate + .effort-value::before {
-  content: "·";
-  margin-inline-end: var(--select-trigger-gap);
-  color: var(--muted-foreground);
-}
-.model-effort-heading > svg,
 .effort-value {
-  color: var(--effort-color);
-}
-.model-effort-heading :not(.truncate) + .effort-value {
   margin-inline-start: auto;
+}
+.model-effort-icon,
+.effort-value {
+  color: hsl(var(--gem-hue, 215) 78% 38%);
+}
+[data-theme="dark"] :is(.model-effort-icon, .effort-value) {
+  color: hsl(var(--gem-hue, 215) 95% 78%);
 }
 
 /* Radix positions the thumb within the track. Clip the full-width artwork at its far edge. */
@@ -169,7 +159,7 @@
   --gem-depth: #071c82;
   --gem-edge: #426bb775;
   height: 32px;
-  margin-top: 7px;
+  margin-top: 4px;
 }
 .gem-slider[data-maximum="true"] {
   --gem-rim: #e1cfff;
@@ -206,13 +196,45 @@
 .gem-slider[data-maximum="true"] [data-slot="slider-range"]::before {
   opacity: 1;
 }
-.gem-slider canvas,
+.gem-glints,
 .gem-slider .gem-facets {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   pointer-events: none;
+}
+.gem-glints {
+  overflow: hidden;
+}
+.gem-glints i {
+  position: absolute;
+  width: var(--size);
+  height: var(--size);
+  background: #f2fcff;
+  box-shadow: 0 0 4px #efffff;
+  border-radius: 50%;
+  opacity: 0.78;
+  transform: translate(-50%, -50%);
+}
+@keyframes gem-twinkle {
+  0%,
+  100% {
+    opacity: 0.18;
+    transform: translate(-50%, -50%) scale(0.53);
+  }
+  45% {
+    opacity: 0.94;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+@keyframes gem-drift {
+  from {
+    translate: -15px 3px;
+  }
+  to {
+    translate: 15px -3px;
+  }
 }
 .gem-slider [data-slot="slider-thumb"] {
   position: relative;
@@ -339,6 +361,11 @@
   visibility: hidden;
 }
 @media (prefers-reduced-motion: no-preference) {
+  .gem-glints i {
+    animation:
+      gem-twinkle var(--gem-twinkle-time) ease-in-out var(--pause) infinite,
+      gem-drift calc(var(--gem-twinkle-time) * 3) linear var(--pause) infinite;
+  }
   .gem-slider [data-slot="slider-range"]::before {
     transition: opacity 170ms ease;
   }
@@ -390,6 +417,9 @@
 .gem-release-particle:nth-child(3n + 1) {
   width: 5px;
   height: 5px;
+}
+.gem-glints i:nth-child(8n + 1),
+.gem-release-particle:nth-child(3n + 1) {
   clip-path: polygon(50% 0, 62% 36%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 36%);
 }
 @keyframes gem-release {

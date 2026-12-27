@@ -268,8 +268,8 @@ async function composerPermissionFixture(language = 'zh-CN') {
   const choosePermission = async (mode: NonNullable<ComposerProps['permission']>) => {
     await openMenu();
     const labels = language.startsWith('zh')
-      ? { full: '完全访问', auto: '自动执行', accept_edits: '工作区内修改' }
-      : { full: 'Full access', auto: 'Auto-execute', accept_edits: 'Workspace edits' };
+      ? { full: '完全访问', auto: '自动审批', accept_edits: '工作区内修改' }
+      : { full: 'Full access', auto: 'Auto-approval', accept_edits: 'Workspace edits' };
     const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(
       (item) => item.querySelector('.permission-menu-copy > span')?.textContent === labels[mode],
     );
@@ -621,9 +621,9 @@ test('Composer holds permission choices until the pending switch has settled', a
   }
 });
 for (const [locale, triggerName, fullLabel, warning] of [
-  ['zh-TW', '權限：自動執行', '完整存取', '啟用完整存取？'],
-  ['ja-JP', '権限：自動実行', 'フルアクセス', 'フルアクセスを許可しますか？'],
-  ['ko-KR', '권한: 자동 실행', '전체 액세스', '전체 액세스를 허용할까요?'],
+  ['zh-TW', '權限：自動核准', '完整存取', '啟用完整存取？'],
+  ['ja-JP', '権限：自動承認', 'フルアクセス', 'フルアクセスを許可しますか？'],
+  ['ko-KR', '권한: 자동 승인', '전체 액세스', '전체 액세스를 허용할까요?'],
 ] as const) {
   test(`Composer displays the ${locale} permission and both warning risks without sending a decision`, async () => {
     const f = await composerPermissionFixture(locale);
@@ -647,48 +647,90 @@ for (const [locale, triggerName, fullLabel, warning] of [
   });
 }
 
-test('Windows composer shows a dismissible offer above the input and leaves a manual menu action', async () => {
+test('Windows Auto setup applies once and never follows a switch to another conversation', async () => {
   const f = await composerPermissionFixture();
-  let installs = 0,
-    closes = 0;
+  let complete!: () => void;
   const sandboxGuard = {
-    show: true,
     busy: false,
-    failed: false,
-    enable() {
-      installs++;
-    },
-    dismiss() {
-      closes++;
+    enable(selectAuto: () => void) {
+      complete = selectAuto;
     },
   };
   try {
     await f.show({ permission: 'accept_edits', sandboxGuard });
-    expect(f.trigger().textContent).toContain('请求批准');
-    const button = [...f.host.querySelectorAll('button')].find(
-      (b) => b.textContent === '启用沙箱',
-    )!;
-    expect(
-      button.compareDocumentPosition(f.host.querySelector('form')!) &
-        f.dom.window.Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    await act(async () =>
-      f.host.querySelector<HTMLButtonElement>('[aria-label="关闭沙箱提示"]')!.click(),
-    );
-    expect(closes).toBe(1);
-    expect(installs).toBe(0);
-    await f.show({ permission: 'accept_edits', sandboxGuard: { ...sandboxGuard, show: false } });
+    await f.choosePermission('auto');
+    await f.show({ permission: 'accept_edits', scopeKey: 'other' });
+    await act(async () => complete());
+    expect(f.changes).toEqual([]);
+    await f.show({ permission: 'full', sandboxGuard });
+    await f.choosePermission('auto');
+    await f.show({ permission: 'full' });
+    await act(async () => {
+      complete();
+      complete();
+    });
+    expect(f.changes).toEqual(['auto']);
+  } finally {
+    await f.close();
+  }
+});
+
+test('Windows offers sandbox setup only in the Auto menu slot without changing permissions while pending', async () => {
+  const f = await composerPermissionFixture();
+  let installs = 0;
+  const sandboxGuard = {
+    busy: false,
+    enable() {
+      installs++;
+    },
+  };
+  try {
+    await f.show({ permission: 'accept_edits', sandboxGuard, draft: '未发送的草稿' });
+    const editor = f.host.querySelector('textarea')!;
+    expect(f.trigger().textContent).toContain('工作区内修改');
+    expect(f.trigger().getAttribute('aria-label')).toBe('权限：工作区内修改');
     expect(f.host.textContent).not.toContain('启用沙箱');
+    expect(f.host.querySelector('[aria-label="关闭沙箱提示"]')).toBeNull();
+    expect(installs).toBe(0);
     await f.openMenu();
+    expect(document.querySelector('.permission-menu')?.textContent).toStartWith('工作区内修改');
     const items = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
-    expect(items.some((i) => i.textContent?.includes('自动执行'))).toBe(false);
-    await act(async () => items.find((i) => i.textContent?.includes('启用沙箱'))!.click());
+    expect(items[0]!.querySelector('.permission-menu-copy > span')?.textContent).toBe(
+      '工作区内修改',
+    );
+    expect(items[0]!.querySelector('small')?.textContent).toBe('访问外部文件或联网需批准');
+    expect(items[2]!.querySelector('.permission-menu-copy > span')?.textContent).toBe('完全访问');
+    expect(items[2]!.querySelector('small')?.textContent).toBe('可读写外部文件并联网');
+    const auto = items[1]!;
+    expect(auto.querySelector('.permission-menu-copy > span')?.textContent).toBe('自动审批');
+    expect(auto.querySelector('small')?.textContent).toBe('自动审核有风险的命令');
+    expect(auto.querySelector('.permission-menu-requirement')?.textContent).toBe('需启用沙盒');
+    expect(auto.getAttribute('aria-disabled')).not.toBe('true');
+    await act(async () => auto.click());
     expect(installs).toBe(1);
     expect(f.changes).toEqual([]);
-    await f.show({ permission: 'full', sandboxGuard: { ...sandboxGuard, show: false } });
+    await f.show({
+      permission: 'full',
+      sandboxGuard: { ...sandboxGuard, busy: true },
+      draft: '未发送的草稿',
+    });
     expect(f.trigger().textContent).toContain('完全访问');
+    await f.openMenu();
+    const busyItems = document.querySelectorAll<HTMLElement>('[role="menuitemradio"]');
+    const retry = busyItems[1]!;
+    expect(retry.getAttribute('aria-disabled')).toBe('true');
+    for (const index of [0, 2]) {
+      expect(busyItems[index]!.textContent).toBe(items[index]!.textContent);
+      expect(busyItems[index]!.getAttribute('aria-disabled')).not.toBe('true');
+    }
+    await act(async () => retry.click());
+    expect(installs).toBe(1);
+    expect(f.host.querySelector('textarea')).toBe(editor);
+    expect(editor.value).toBe('未发送的草稿');
     await f.show({ permission: 'auto' });
-    expect(f.trigger().textContent).toContain('自动执行');
+    expect(f.trigger().textContent).toContain('自动审批');
+    expect(f.host.textContent).not.toContain('需启用沙盒');
+    expect(f.changes).toEqual([]);
   } finally {
     await f.close();
   }

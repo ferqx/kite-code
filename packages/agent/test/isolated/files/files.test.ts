@@ -4,7 +4,9 @@ import { readdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } fro
 import { join } from 'node:path';
 import {
   createPrivateText,
+  directoryLink,
   privateDirectory,
+  recordReparseEntry,
   removeTemporaryDirectory,
   temporaryDirectory,
 } from '../../../../../tests/fixtures/test-filesystem';
@@ -249,8 +251,17 @@ test('no-follow path chain, non-regular/encoding/size and traversal reject witho
   const other = temporaryDirectory('kite-files-external-');
   roots.push(other);
   writeFileSync(join(other, 'outside'), 'unchanged');
-  symlinkSync(other, join(root, 'escape'));
-  symlinkSync(join(other, 'outside'), join(root, 'link'));
+  directoryLink(other, join(root, 'escape'));
+  const target = join(other, 'outside');
+  const link = join(root, 'link');
+  try {
+    symlinkSync(target, link, 'file');
+  } catch (error) {
+    if (process.platform !== 'win32' || (error as NodeJS.ErrnoException).code !== 'EPERM')
+      throw error;
+    // Non-elevated Windows may only permit a junction at the final component.
+    recordReparseEntry(target, link);
+  }
   for (const path of ['../outside', '/absolute', 'x/../outside', 'escape/outside', 'link']) {
     let failed = false;
     try {
@@ -289,7 +300,7 @@ test('bounded list/search keysets include root files and never traverse symlinks
   privateDirectory(join(root, 'nested'));
   createPrivateText(join(root, 'a'), 'needle\nnone\nneedle');
   createPrivateText(join(root, 'nested', 'b'), 'needle');
-  symlinkSync(join(root, 'nested'), join(root, 'alias'));
+  directoryLink(join(root, 'nested'), join(root, 'alias'));
   const p1 = await files.list({ limit: 2 });
   expect(p1.entries.map((e) => e.name)).toEqual(['a', 'alias']);
   expect(p1.entries[1]?.kind).toBe('symlink');

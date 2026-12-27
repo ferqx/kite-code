@@ -66,7 +66,7 @@ Ordinary builtin Shell publishes its stable prefix live and buffers a bounded su
 
 ## 跨调用临时目录
 
-[ShellScratch](shell-scratch.ts) 由一次 Service 命令绑定持有，按会话和规范工作区根惰性分配随机目录。普通受管 Shell 通过 `KITE_SCRATCH_DIR` 复用它。工作目录变化不影响同一工作区的复用。[权限装配](../permissions/shell.ts)将工作区路径注入 `KITE_WORKSPACE_DIR`，支持显式将任务目录选为进程 cwd，避免 here-document 的本地回退文件落在项目中。目录在工作区外，按宿主目录身份复核。macOS 把该目录加入启动身份与写入范围，沿用临时目录的执行限制。Windows 的可写调用单独授予本次运行的临时权限。命令输入不能指定目录。
+[ShellScratch](shell-scratch.ts) 由一次 Service 命令绑定持有，按会话和规范工作区根惰性分配随机目录。普通受管 Shell 通过 `KITE_SCRATCH_DIR` 复用它。工作目录变化不影响同一工作区的复用。[权限装配](../permissions/shell.ts)将工作区路径注入 `KITE_WORKSPACE_DIR`，支持显式将任务目录选为进程 cwd，避免 here-document 的本地回退文件落在项目中。目录在工作区外，按宿主目录身份复核。macOS 把该目录加入启动身份与写入范围，沿用临时目录的执行限制。Windows 的可写调用单独授予本次运行的临时权限。Service 持有的任务草稿使用冷恢复所核实的私有协调目录。自定义 Runner 控制目录只承载各进程的临时文件，不改变任务草稿的位置。命令输入不能指定目录。
 
 `existingDirectory` 仅向同一绑定中的图片读取提供已分配目录的身份。按会话与规范工作区根查找并复核原目录，缺失或已释放时不再分配。
 
@@ -96,7 +96,7 @@ Windows Git Shell 从 PATH 选定的 Git 安装定位原装 `usr/bin/bash.exe`�
 
 同一轮 Shell 配置只捕获原装 Bash、MSYS 和 Git 主程序身份，原装 Job 复用该捕获。新轮次不递归读取 Git 安装目录。Job 核对捕获所属的解释器与原配置摘要，原装命令派发前核对本次工作目录及 Runner 文件身份，Runner 核对并固定解释器 EXE。普通命令使用的其余工具由 Shell 实际运行并回报退出状态，启动前不逐项检查其余辅助程序或数据。按显式工作目录重建 Job 时沿用同一捕获，并在派发时复核新目录。桌面 Service 启动或主动刷新安装信息时捕获。 [捕获实现](windows-git-bash.ts) · [原装 Job 回归](../../test/isolated/jobs/windows-native-bash.test.ts)
 
-`createWindowsShellJob`、`captureWindowsGitBashRuntime` 的初始捕获异步等待。文件校验在模块初始化时按系统可用逻辑处理器数的一半向下取整，至少两个读取名额；进程内共享该容量，每个原 FD 独占至多1MiB缓冲，读到实际 EOF 并核前后身份、大小与时间，最后复核原路径；不缓存启动所需的内容证明。仍需完整校验的兼容路径对相同安装身份或同一路径、清单与模式的副本采用[分批校验](git-tree-verification.ts)。只有批次开始前已加入的请求可共享本批读取，晚到者回绕补读，每个请求覆盖全部文件。单个取消不撤销其他请求，最后一个取消等待当前读取收尾。[并发回归](../../test/isolated/jobs/git-tree-verification.test.ts)兼容夹具保留[共享准备和取消回归](../../test/isolated/jobs/windows-git-bash-preparation.test.ts)，不参与默认会话装配。
+`createWindowsShellJob`、`captureWindowsGitBashRuntime` 的初始捕获异步等待。文件校验在模块初始化时按系统可用逻辑处理器数的一半向下取整，至少两个读取名额；进程内共享该容量，每个原 FD 独占至多1MiB缓冲，读到实际 EOF 并核前后身份、大小与时间，最后复核原路径；不缓存启动所需的内容证明。仍需完整校验的兼容路径对相同安装身份或同一路径、清单与模式的副本采用[分批校验](git-tree-verification.ts)。只有批次开始前已加入的请求可共享本批读取，晚到者回绕补读，每个请求覆盖全部文件。单批读取超过 250 毫秒时，未参与该批的请求独立开始完整校验。原批次保持原有句柄和取消责任。单个取消不撤销其他请求，最后一个取消等待当前读取收尾。[并发回归](../../test/isolated/jobs/git-tree-verification.test.ts)兼容夹具保留[共享准备和取消回归](../../test/isolated/jobs/windows-git-bash-preparation.test.ts)，不参与默认会话装配。
 
 Windows Shell 的派发计时从 Job 计划写入后开始。首次进入授权、策略调用开始与返回、可选审核开始与返回、最终派发写入开始分别记录累计毫秒数。未经过的阶段不填值，策略阶段总时间可能包含等待审核和授权重试。
 
@@ -136,7 +136,7 @@ Runner 按完整转义命令行的 UTF-8 字节数选择 Git Bash 启动方式�
 
 可写工作区范围仍由 [原生准备层](../../../../native/windows-sandbox-runner/src/direct_workspace.rs) 使用 [Windows 可回调的继承传播](https://learn.microsoft.com/en-us/windows/win32/api/aclapi/nf-aclapi-treesetnamedsecurityinfow)。工作区锁等待和传播均可取消。首次在同一工作区锁内持久写入一次未完成账本，传播后再写完成标记。涉及保护路径快照的修改仍先持久保存快照，根 ACE 已存在也不能代替后代准备完成。取消时未创建业务进程且本次临时 ACL 已撤销，才返回原协议的已取消／清理确认回执，撤销不确定仍保 unknown。首次完整传播随文件数增长，完成后复用原账本，下一条命令补全准备时只运行自身。
 
-历史受限 Bash 夹具的[准备层](windows-git-bash.ts)从宿主 `PATH` 选中的 `git.exe` 定位安装，在该安装内识别 Bash、真实 Git 和配套 `libexec/git-core`。若 `PATH` 指向启动器，安装内须有唯一完整的程序树。Git Bash 启动时依次查找内置 rg、所选 Bash 目录、对应 Git `bin` 和继承路径。只读及工作区写入进程使用采用 [IPC 兼容层](../../../../native/windows-msys-compat/README.md)的副本，以满足受限令牌下的 MSYS 信号管道访问。完整文件范围使用原安装，其 MSYS 对象空间与受限副本分开。Windows Shell 构建携带 Runner、兼容 DLL 与内置 rg。未知关闭保 owner，冷读取不从 PID 重建或重跑。
+历史受限 Bash 夹具的[准备层](windows-git-bash.ts)从宿主 `PATH` 选中的 `git.exe` 定位安装，在该安装内识别 Bash、真实 Git 和配套 `libexec/git-core`。若 `PATH` 指向启动器，安装内须有唯一完整的程序树。Git Bash 启动时依次查找内置 rg、所选 Bash 目录、对应 Git `bin` 和继承路径。只读及工作区写入进程使用采用 [IPC 兼容层](../../../../native/windows-msys-compat/README.md)的副本，以满足受限令牌下的 MSYS 信号管道访问。完整文件范围使用原安装，其 MSYS 对象空间与受限副本分开。Windows Shell 构建携带 Runner、兼容 DLL、沙盒服务管理程序和内置 rg。普通 Shell 解析运行时只校验 Runner 和兼容 DLL 的摘要，安装和卸载操作还需分别校验 `Install Kite Sandbox Server.exe` 和 `Uninstall Kite Sandbox Server.exe`，查询状态不触发提权。打包验收始终检查完整文件集。未知关闭保 owner，冷读取不从 PID 重建或重跑。
 
 旧受限后端的 `stageWindowsGitBash` 是兼容夹具准备入口；当前普通 Git Bash 的 `windowsShellAssets` 不调用它。源文件读取所得的摘要用于核实同一安装，受限副本准备和完整内容校验使用准备层内的并发额度。一个跨进程独占文件锁保护同一摘要目录内的副本和清单，竞争者最多等待 30 秒。准备保留已有文件，排他创建缺失文件，失败时等待已开始的读写结算后释放锁。此前已绑定到旧 Full 副本的低层调用继续核对原路径和摘要。 [准备并发与失败回归](../../test/isolated/jobs/windows-git-bash-race.test.ts)
 
@@ -344,10 +344,12 @@ Windows 项目与解释器槽通过 WindowsPathSecurity 排他创建用户独占
 
 CONNECT 在 DNS 前通过共享 Rust 入口校验 ASCII 域名与固定端口，宿主复核全部解析结果后连接数字地址。预览绑定后、启动处理程序前检查实际回环端点和取消状态。
 
+Windows 的[沙箱开关](../config/windows-sandbox.ts)由开发版与正式版共享。当前进程的选择和实时网络租约共同决定 Auto 的可用性。只有客户端内的显式启用或首次启动启用成功才更新进程内选择，普通状态检查不会重新应用手动修改的文件。运行器只处理固定的系统操作，不修改用户配置。
+
 Windows 受限控制台调用由 [direct-process](../permissions/direct-process.ts) 组装。现有 Shell Job 负责观察、取消和输出，程序不能选择宿主写入路径。独立私有目录中的成功输出只按原授权创建新文件，退出失败不回放。
 
 当从工作区根目录显式运行本地程序并选择现有资源，或指定一级工作子目录并以相对路径启动其中的本地程序时，direct-process 还可以提交原目录与文件身份集合。显式深层文件只固定经过的目录和目标，不为父目录增加列举权。工作子目录与显式目录共用 Rust 目录核验，Files 提供根身份和单独操作数，宿主不传送整树文件列表。原生执行器按当前授权固定已有对象，只允许程序按需读数据，不继承执行权限。只读原目录运行和单独副本在 Job 引用中区分，取消后等待 Rust 回收。
 
 [有限 Shell 结果](shell-completion.ts)统一持有短进程、受限文本创建、单次 GET 和已结束脚本的结果。观察、取消和释放等待同一份完成结果，清理未知不能回报已停止。Rust 编译的字面文本与控制台任务共用 [直接执行入口](../permissions/direct-process.ts)与 Files 资源核验，文本不启动解释器。受管服务仍持有独立长生命周期。端口登记替换会撤销旧绑定和在途请求，原服务结束不能删除新登记。
 
-Windows [Runner 资产检查](windows-shell.ts)也用于沙箱服务的显式配置。原生控制台通过 Rust 获取只增加限制的网络租约，缺少租约时禁止启动。见[服务边界](../../../../docs/active/windows-shell-sandbox.md#可选网络防护服务)。
+Windows [Runner 资产检查](windows-shell.ts)也用于沙箱服务的配置。桌面端首次请求和菜单重试均由 Runner 确认当前用户意愿，服务已安装时也不自动替用户启用。原生控制台通过 Rust 获取只增加限制的网络租约，缺少租约时禁止启动。见[服务边界](../../../../docs/active/windows-shell-sandbox.md#可选网络防护服务)。

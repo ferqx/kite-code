@@ -20,6 +20,8 @@ Windows 桌面 Service 直接定位已安装的 Git Bash。启动和关闭均无
 
 Windows 子 Agent 在同一 Run 初次装配与子会话绑定之间，如果工作区、根路径和目录身份一致，可复用已捕获的 Shell。父子会话的 epoch 独立计数，子会话仍独立装配工具与权限，实际启动仍逐次验明资产。每次权限决定并行读取模式、执行根与信任，等待所有读取结束，派发事务继续核对各自版本。见[运行绑定](src/configuration/create-run-binding.ts)和[权限配置](src/permission-configuration.ts)。
 
+Windows 用户主配置中的 `sandbox.enabled` 在 Service 启动时读取。桌面端通过[配对通道](src/paired.ts)读取同一状态，并在[生命周期路由](src/http/server/register-lifecycle.ts)校验 Store 后保存原生操作结果。客户端内启用成功时，保存后复核开关与租约，立即更新当前进程。拒绝安装时先清除当前进程的启用选择和租约，再保存关闭选择。其他用户恢复系统服务不会重新启用这个进程。手动编辑配置文件要重启客户端，服务失效仍实时生效。开关和沙箱服务仅控制 Auto 的可用性。[权限管理](src/permission-management.ts)在服务未就绪时将已保存或默认的 Auto 映射到 `accept_edits`，保留原选择。[权限配置](src/permission-configuration.ts)使用该有效模式，不根据沙箱服务状态追加人工审批。工作区内外的写入与服务恢复见[权限回归](test/isolated/permission-configuration.test.ts)。
+
 从[服务入口](src/index.ts)进入 [HTTP 服务](src/http/server/create-server.ts)。会话请求归[会话路由](src/http/server/register-sessions.ts)，资源归[资源路由](src/http/server/register-resources.ts)，服务启停归[生命周期](src/http/server/register-lifecycle.ts)。对外数据结构归[同源 schema](src/http/schema/index.ts)。请求行为见 [HTTP 回归](test/isolated/http.test.ts)。
 
 [配置入口](src/configuration.ts)连接[配置构建](src/configuration/create-configuration.ts)与[单次运行绑定](src/configuration/create-run-binding.ts)。MCP 来源和本机插件分别从[来源配置](src/mcp-source-configuration.ts)和[插件存储](src/agent-plugin-store.ts)进入。

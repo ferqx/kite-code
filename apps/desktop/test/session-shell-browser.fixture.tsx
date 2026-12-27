@@ -146,13 +146,23 @@ if (new URL(location.href).searchParams.has('model-options')) {
     }));
     if (!first || !second) return result;
     const restrictedConnection = 'a'.repeat(64);
+    const maxConnection = 'b'.repeat(64);
     return {
       ...result,
-      providerEfforts: [{ connectionId: restrictedConnection, choices: ['low', 'high'] }],
+      providerEfforts: [
+        { connectionId: restrictedConnection, choices: ['low', 'high'] },
+        { connectionId: maxConnection, choices: ['low', 'medium', 'high', 'xhigh', 'max'] },
+      ],
       models: [
-        { ...first, id: 'gpt-5.4', provider: 'OpenAI', model: 'GPT-5.4' },
+        {
+          ...first,
+          id: 'gpt-5.4',
+          provider: 'OpenAI',
+          model: 'GPT-5.4',
+          connectionId: maxConnection,
+        },
         { ...first, provider: 'OpenAI', model: 'GPT-5.4 mini' },
-        { ...first, id: 'codex', provider: 'OpenAI', model: 'GPT-5.3 Codex' },
+        { ...first, id: 'codex', provider: 'ChatGPT / Codex（本机）', model: 'GPT-5.3 Codex' },
         { ...second, id: 'deepseek', provider: 'DeepSeek', model: 'DeepSeek V4 Pro' },
         {
           ...second,
@@ -162,6 +172,13 @@ if (new URL(location.href).searchParams.has('model-options')) {
         },
         { ...second, id: 'qwen3:8b', provider: 'Ollama', model: 'Qwen3 8B' },
         { ...second, id: 'qwen3-coder:30b', provider: 'Ollama', model: 'Qwen3 Coder 30B' },
+        ...['qwen3-coder-plus', 'qwen3-coder-flash'].map((id) => ({
+          ...second,
+          id,
+          provider: 'Ollama',
+          model: id,
+          alias: '代码补全',
+        })),
         ...Array.from({ length: 9 }, (_, i) => ({
           ...second,
           id: `local-${i}`,

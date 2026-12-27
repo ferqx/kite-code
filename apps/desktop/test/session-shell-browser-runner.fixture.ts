@@ -538,18 +538,25 @@ try {
           await popover.waitFor();
           assert.equal(await popover.getAttribute('data-side'), 'top');
           assert.equal(await popover.getAttribute('data-align'), 'center');
-          await page.waitForFunction(() => {
-            const trigger = document.querySelector('[data-model-trigger]')!.getBoundingClientRect();
-            const panel = document.querySelector('.model-effort-popover')!.getBoundingClientRect();
-            const desired = trigger.x + trigger.width / 2 - panel.width / 2;
-            return (
-              panel.x >= 11 &&
-              panel.right <= innerWidth - 11 &&
-              (desired < 12 ||
-                desired + panel.width > innerWidth - 12 ||
-                Math.abs(desired - panel.x) < 1)
-            );
-          });
+          const centered = () =>
+            page.waitForFunction(() => {
+              const trigger = document
+                .querySelector('[data-model-trigger]')!
+                .getBoundingClientRect();
+              const panel = document
+                .querySelector('.model-effort-popover')!
+                .getBoundingClientRect();
+              const desired = trigger.x + trigger.width / 2 - panel.width / 2;
+              return (
+                Math.abs(trigger.top - panel.bottom - 6) < 1 &&
+                panel.x >= 11 &&
+                panel.right <= innerWidth - 11 &&
+                (desired < 12 ||
+                  desired + panel.width > innerWidth - 12 ||
+                  Math.abs(desired - panel.x) < 1)
+              );
+            });
+          await centered();
           await page.evaluate(async () => {
             const panel = document.querySelector('.model-effort-popover')!;
             await Promise.all(
@@ -577,7 +584,26 @@ try {
             );
           const current = popover.getByRole('option', { selected: true });
           assert(await search.evaluate((node) => node === document.activeElement));
-          assert.equal(await popover.getByRole('group').count(), 3);
+          assert.equal(await popover.getByRole('group').count(), 4);
+          for (const [provider, brand] of [
+            ['OpenAI', 'openai'],
+            ['ChatGPT / Codex（本机）', 'codex'],
+            ['DeepSeek', 'deepseek'],
+            ['Ollama', 'ollama'],
+          ] as const) {
+            const symbol = popover
+              .getByRole('group', { name: provider, exact: true })
+              .locator(`.provider-symbol-${brand}`);
+            assert.deepEqual(
+              await symbol.evaluate((node) => [
+                node.clientWidth,
+                node.clientHeight,
+                !!node.querySelector('svg') ||
+                  getComputedStyle(node, '::before').maskImage !== 'none',
+              ]),
+              [14, 14, true],
+            );
+          }
           assert.equal(await current.textContent(), 'GPT-5.4 mini');
           assert.deepEqual(
             await current.evaluate((node) => {
@@ -587,6 +613,7 @@ try {
             ['13px', '18px', '28px', '8px'],
           );
           const initial = await popover.boundingBox();
+          assert.equal(initial?.width, 276);
           const track = (await rail.boundingBox())!;
           const markBox = (await mark.boundingBox())!;
           assert.equal(markBox.width, 15);
@@ -601,9 +628,29 @@ try {
           assert.equal(headingBox.width, track.width);
           assert(headingBox.y + headingBox.height <= track.y);
           const effort = heading.locator('.effort-value');
+          const glints = rail.locator('.gem-glints');
+          assert.equal(await glints.locator('i').count(), 42);
+          const durations = () =>
+            glints.evaluate((layer) =>
+              layer
+                .firstElementChild!.getAnimations()
+                .map((animation) => animation.effect!.getTiming().duration),
+            );
+          const readColor = (node: Element) => getComputedStyle(node).color;
+          const summary = model.locator('.model-effort-summary');
+          const muted = await popover.locator('.model-group-heading').first().evaluate(readColor);
           const checkEffort = async (label: string) => {
             assert.equal(await slider.getAttribute('aria-valuetext'), label);
+            const atEnd =
+              (await slider.getAttribute('aria-valuenow')) ===
+              (await slider.getAttribute('aria-valuemax'));
+            assert.equal(await rail.getAttribute('data-maximum'), String(atEnd));
             assert.equal(await effort.textContent(), label);
+            const color = await effort.evaluate(readColor);
+            assert.equal(await heading.locator('svg').evaluate(readColor), color);
+            assert.notEqual(color, muted);
+            assert.equal(await summary.textContent(), label);
+            assert.equal(await summary.evaluate(readColor), muted);
             assert(await effort.evaluate((node) => node.scrollWidth <= node.clientWidth));
             const valueBox = (await effort.boundingBox())!;
             assert.equal(valueBox.x + valueBox.width, track.x + track.width);
@@ -639,6 +686,15 @@ try {
           assert.deepEqual(await info.boundingBox(), infoBox);
           assert.deepEqual(await popover.boundingBox(), initial);
           await checkEffort('中');
+          await search.fill('代码补全');
+          const ids = popover.getByRole('option').locator('small');
+          assert.equal(await ids.count(), 2);
+          assert(
+            await ids.evaluateAll((nodes) =>
+              nodes.every((node) => node.scrollWidth <= node.clientWidth),
+            ),
+          );
+          assert.deepEqual(await popover.boundingBox(), initial);
           await search.press('Escape');
           assert.equal(await search.inputValue(), '');
           await search.press('ArrowUp');
@@ -666,17 +722,32 @@ try {
           }
           await slider.press('End');
           await checkEffort('Ultar');
+          const purple = await effort.evaluate(readColor);
           await search.focus();
           await popover.screenshot({
             animations: 'disabled',
             path: path.join(artifact, `${theme}-${width}-qwen-effort.png`),
           });
+          await popover.getByRole('option', { name: '选择模型 gpt-5.4', exact: true }).click();
+          assert.equal(await slider.getAttribute('aria-valuemax'), '4');
+          await slider.press('End');
+          await checkEffort('Max');
+          assert.equal(await effort.evaluate(readColor), purple);
+          await search.focus();
+          await popover.screenshot({
+            animations: 'disabled',
+            path: path.join(artifact, `${theme}-${width}-max-purple.png`),
+          });
+          await slider.press('ArrowLeft');
+          await checkEffort('极高');
+          assert.notEqual(await effort.evaluate(readColor), purple);
           await popover.getByRole('option', { name: '选择模型 model-a' }).click();
           assert.equal(await slider.getAttribute('aria-valuemax'), '5');
           assert.deepEqual(await rail.boundingBox(), track);
           await page.mouse.move(track.x + 2, track.y + track.height / 2);
           await page.mouse.down();
           await checkEffort('轻度');
+          assert.deepEqual(await durations(), [3500, 10500]);
           await rail.screenshot({
             animations: 'disabled',
             path: path.join(artifact, `${theme}-${width}-kite-pressed.png`),
@@ -691,7 +762,8 @@ try {
           await page.mouse.up();
           await page.mouse.move(track.x, track.y - 30);
           await checkEffort('Ultar');
-          assert.equal(await model.locator('.model-effort-summary').textContent(), 'Ultar');
+          assert.deepEqual(await durations(), [1400, 4200]);
+          assert.equal(await effort.evaluate(readColor), purple);
           await rail.locator('.gem-release').waitFor({ state: 'detached' });
           assert.equal(await movingPieces(), 0);
           assert.deepEqual(await rail.boundingBox(), track);
@@ -700,13 +772,14 @@ try {
           });
           await slider.press('ArrowLeft');
           await checkEffort('Max');
+          assert.notEqual(await effort.evaluate(readColor), purple);
           await search.focus();
           await popover.screenshot({
             animations: 'disabled',
             path: path.join(artifact, `${theme}-${width}-glass-blue.png`),
           });
           const thumb = (await slider.boundingBox())!;
-          const paint = (await rail.locator('canvas').boundingBox())!;
+          const paint = (await glints.boundingBox())!;
           assert.equal(thumb.height, 26);
           assert.equal(paint.height, 24);
           assert.equal(paint.y, thumb.y + 1);
@@ -725,6 +798,7 @@ try {
           await slider.press('ArrowRight');
           await checkEffort('中');
           await page.emulateMedia({ reducedMotion: 'reduce' });
+          assert.deepEqual(await durations(), []);
           await slider.hover();
           await page.mouse.down();
           assert.equal(await movingPieces(), 0);
@@ -732,6 +806,121 @@ try {
           assert.equal(await rail.locator('.gem-release').count(), 0);
           await checkEffort('中');
           await page.emulateMedia({ reducedMotion: 'no-preference' });
+          await slider.press('Home');
+          await page.keyboard.press('Escape');
+          await popover.waitFor({ state: 'hidden' });
+          assert.equal(await summary.textContent(), '轻度');
+          assert.equal(await summary.evaluate(readColor), muted);
+          if (width === 1440) {
+            await page.locator('.composer-trailing').screenshot({
+              path: path.join(artifact, `${theme}-effort-summary.png`),
+            });
+          }
+
+          const draft = page.locator('.prompt-editor');
+          const icon = model.locator('.pill-select-leading svg');
+          const question = page.locator('.question-interaction');
+          const switchComposer = async (compact: boolean) => {
+            const text = await draft.inputValue();
+            const frames = await page.evaluate(async (compact) => {
+              const button = document.querySelector('[data-model-trigger]')!;
+              const panel = document.querySelector('.model-effort-popover')!;
+              window.sessionShellFixture.setQuestion(compact);
+              const frames = [];
+              for (let frame = 0; frame < 12; frame++) {
+                await new Promise(requestAnimationFrame);
+                const { x, y } = panel.getBoundingClientRect();
+                frames.push({
+                  x,
+                  y,
+                  visible:
+                    button.checkVisibility() && panel.checkVisibility({ visibilityProperty: true }),
+                });
+              }
+              return frames;
+            }, compact);
+            assert(
+              frames.every(({ visible, x, y }) => visible && x >= 11 && y > 100),
+              `model menu stays above the composer throughout the transition: ${JSON.stringify(frames)}`,
+            );
+            await question.waitFor({ state: compact ? 'visible' : 'detached' });
+            await centered();
+            assert.equal(await icon.isVisible(), compact);
+            assert.equal(await model.locator('.pill-select-label').isVisible(), !compact);
+            assert.equal(await model.locator('.pill-select-chevron').isVisible(), !compact);
+            assert.equal(await draft.inputValue(), text);
+          };
+          await draft.fill('保留草稿');
+          assert(await icon.isHidden());
+          await model.click();
+          await search.fill('GPT');
+          await centered();
+          await switchComposer(true);
+          assert.equal((await icon.boundingBox())!.width, 16);
+          assert.match((await model.getAttribute('aria-label'))!, /GPT-5\.4 mini.*轻度/);
+          assert.equal(await search.inputValue(), 'GPT');
+          assert(await search.evaluate((node) => node === document.activeElement));
+          assert.equal(await slider.getAttribute('aria-valuetext'), '轻度');
+          const lowColor = await effort.evaluate(readColor);
+          assert.equal(await icon.evaluate(readColor), lowColor);
+          await search.press('Escape');
+          await search.press('Escape');
+          await popover.waitFor({ state: 'hidden' });
+          const compact = (await model.boundingBox())!;
+          const left = (await permission.boundingBox())!;
+          const right = (await page.locator('.composer-action').boundingBox())!;
+          assert.equal(compact.width, compact.height);
+          assert(left.x + left.width <= compact.x && compact.x + compact.width <= right.x);
+          const center = compact.y + compact.height / 2;
+          assert.equal(center, right.y + right.height / 2);
+          // Check the main star itself, since the small sparkle offsets the combined outline.
+          for (const item of [draft, permission.locator('svg'), icon.locator('path').first()]) {
+            const box = (await item.boundingBox())!;
+            assert.equal(box.y + box.height / 2, center);
+          }
+          await draft.fill('');
+          await draft.click();
+          await page.locator('.composer-action.stop-action').waitFor();
+          assert.deepEqual(await model.boundingBox(), compact);
+          assert.equal(await icon.evaluate(readColor), lowColor);
+          assert(
+            await draft.evaluate((node) => node.scrollHeight <= node.clientHeight),
+            'the compact composer placeholder fits on one line',
+          );
+          await page.locator('.bottom-controls').screenshot({
+            path: path.join(artifact, `${theme}-${width}-question.png`),
+          });
+          await model.click();
+          await search.waitFor();
+          await centered();
+          await slider.press('End');
+          assert.equal(await effort.textContent(), 'Ultar');
+          assert.equal(await icon.evaluate(readColor), purple);
+          await slider.press('ArrowLeft');
+          assert.equal(await effort.textContent(), 'Max');
+          assert.equal(await icon.evaluate(readColor), await effort.evaluate(readColor));
+          assert.notEqual(await icon.evaluate(readColor), purple);
+          await popover.getByRole('option', { name: '选择模型 gpt-5.4', exact: true }).click();
+          await slider.press('End');
+          assert.equal(await effort.textContent(), 'Max');
+          assert.equal(await effort.evaluate(readColor), purple);
+          assert.equal(await icon.evaluate(readColor), purple);
+          await search.focus();
+          await page.screenshot({
+            animations: 'disabled',
+            path: path.join(artifact, `${theme}-${width}-question-menu.png`),
+          });
+          await search.press('Escape');
+          await popover.waitFor({ state: 'hidden' });
+          await model.hover();
+          assert.equal(await icon.evaluate(readColor), purple);
+          await model.click();
+          await search.waitFor();
+          await centered();
+          await switchComposer(false);
+          assert.equal(await current.textContent(), 'GPT-5.4');
+          assert.equal(await summary.textContent(), 'Max');
+          assert.equal(await summary.evaluate(readColor), muted);
           await page.keyboard.press('Escape');
           await popover.waitFor({ state: 'hidden' });
         }
@@ -1122,16 +1311,16 @@ try {
         await page.getByRole('menuitemradio', { name: /工作区内修改/ }).click();
         await checkPermission('工作区内修改', false, false, false, 2);
         await permission.click();
-        await page.getByRole('menuitemradio', { name: /自动执行/ }).click();
-        await checkPermission('自动执行', true, true, false, 3);
+        await page.getByRole('menuitemradio', { name: /自动审批/ }).click();
+        await checkPermission('自动审批', true, true, false, 3);
         await page.evaluate(() => window.permissionSwitch.release(true));
-        await checkPermission('自动执行', false, false, false, 3);
+        await checkPermission('自动审批', false, false, false, 3);
         const transitionFrames = await page.evaluate(() => window.permissionSwitch.finishTrace());
         assert(transitionFrames.length >= permissionFrames.length);
         for (const frame of transitionFrames) {
           assert(frame.same && !frame.disabled && frame.visible === 'visible');
           assert(frame.permissionVisible, 'the permission button remains painted');
-          assert(frame.label && ['工作区内修改', '自动执行', '完全访问'].includes(frame.label));
+          assert(frame.label && ['工作区内修改', '自动审批', '完全访问'].includes(frame.label));
           assert.equal(frame.summary, beforePermission.summary);
           assert.equal(frame.summaryExpanded, beforePermission.summaryExpanded);
           assert.equal(frame.summaryVisible, beforePermission.summaryVisible);
@@ -1150,7 +1339,7 @@ try {
             await checkMode(label, false, attempts);
           };
           // A View refresh leaves the current mode visible and opens the menu without a busy state.
-          await refreshPermission('自动执行', 3);
+          await refreshPermission('自动审批', 3);
           await permission.click({ timeout: 2000 });
           await page.getByRole('menuitemradio', { name: /工作区内修改/ }).click();
           await checkMode('工作区内修改', true, 3);
@@ -1161,8 +1350,8 @@ try {
 
           await refreshPermission('工作区内修改', 4);
           await permission.click({ timeout: 2000 });
-          await page.getByRole('menuitemradio', { name: /自动执行/ }).click();
-          await checkMode('自动执行', true, 4);
+          await page.getByRole('menuitemradio', { name: /自动审批/ }).click();
+          await checkMode('自动审批', true, 4);
           await page.evaluate(() => {
             window.permissionSwitch.advancePermissionRevision();
             window.sessionShellFixture.refresh(false);
@@ -1591,7 +1780,7 @@ try {
         'environmentStop',
       ] as const)
         assert.equal(frame[name].opacity, '1');
-      assert.equal(frame.permission.text, id === 'a' ? '自动执行' : '完全访问');
+      assert.equal(frame.permission.text, id === 'a' ? '自动审批' : '完全访问');
       assert.equal(frame.editor.text, `Draft ${id.toUpperCase()}`);
     }
     // A running empty draft keeps Stop; a normally disabled empty Send stays dim.

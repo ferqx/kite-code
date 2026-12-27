@@ -7,6 +7,12 @@ import type { DesktopShellBackend, DesktopShellPreference, Store } from '@kite-a
 import { z } from 'zod';
 
 export const desktopShellSettingsPath = '/internal/desktop/shell';
+export const desktopSandboxPath = '/internal/desktop/sandbox';
+export const desktopSandboxRequest = z.strictObject({
+  expectedStoreId: z.string().min(1).max(128),
+  enabled: z.boolean().optional(),
+});
+export const desktopSandboxReply = z.enum(['ready', 'hidden', 'offer']);
 export const desktopShellPreferenceSchema = z.enum([
   'auto',
   'git-bash',

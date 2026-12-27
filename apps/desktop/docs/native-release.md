@@ -202,7 +202,7 @@ bun run release:build --product native --desktop-only true --directory <native-d
 
 安装、更新和卸载共用[向导显示代码](../../../scripts/release/windows-setup/location-dialog.cc)。确认和进度页在标题区显示磨砂黑底圆角 Kite 图标，欢迎和完成页将同一[图标](../app-icon.ico)放大并放在左侧。安装程序和维护启动器使用相同的 Windows 图标资源。
 
-Windows 桌面候选在生成文件清单前，将窗口使用的同一份 ICO 嵌入桌面启动器和桌面 Electron 副本的主图标资源。首次安装会将带图标的启动器复制到稳定的 `bin/kite-desktop.exe`。就地更新保留首次安装的启动器，只随候选切换 Electron 子进程的图标。构建输入中的 Electron 与独立 Terminal 运行时保持各自的图标资源。[图标和文件说明写入](../../../scripts/release/windows-executable-icon.ts)
+Windows 桌面候选在生成文件清单前，将窗口使用的同一份 ICO 嵌入桌面启动器、桌面 Electron 副本、`Install Kite Sandbox Server.exe` 和 `Uninstall Kite Sandbox Server.exe`。沙盒服务管理程序与 Shell 执行程序来自同一编译产物，分别写入版本资源并校验摘要。两个管理程序的文件说明和产品名称分别为「Install Kite Sandbox Server」和「Uninstall Kite Sandbox Server」。首次安装会将带图标的启动器复制到稳定的 `bin/kite-desktop.exe`。就地更新保留首次安装的启动器，只随候选切换 Electron 子进程的图标。构建输入中的 Electron 与独立 Terminal 运行时保持各自的图标资源。[图标和文件说明写入](../../../scripts/release/windows-executable-icon.ts)
 
 Windows 任务管理器的“进程”页使用文件说明。新构建的桌面启动器、桌面 Electron 副本和随附的 Shell Runner 将文件说明和产品名统一为 `Kite`，详情页的可执行文件名与启动路径保持不变。就地更新保留旧启动器时，进程组仍可能显示旧名称。
 

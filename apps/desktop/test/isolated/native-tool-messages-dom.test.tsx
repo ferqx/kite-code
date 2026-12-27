@@ -28,6 +28,76 @@ registerCollaborationTests();
 registerShellTests();
 registerStatusTests();
 
+test('desktop actions project to their own animated glyphs without guessing from labels', async () => {
+  const actions = [
+    ['files.read', 'read', '5'],
+    ['files.write', 'write', '3'],
+    ['files.edit', 'edit', '2'],
+    ['files.view_images', 'view'],
+    ['shell.execute', 'shell'],
+    ['git.worktree', 'branch'],
+    ['web.search', 'webSearch'],
+    ['web_fetch', 'fetch'],
+    ['browser.execute', 'browser'],
+    ['computer.execute', 'computer'],
+    ['image.generate', 'generate'],
+    ['visualize', 'visual'],
+    ['task.spawn', 'agent'],
+    ['task.follow_up', 'resume'],
+    ['task.message', 'send'],
+    ['task.list', 'members'],
+    ['task.interrupt', 'interrupt'],
+    ['ask_user', 'ask'],
+    ['planning.write', 'plan'],
+    ['planning.review', 'review'],
+    ['mcp.tools.search', 'find'],
+    ['skills.search', 'findSkill'],
+    ['skills.load', 'skill'],
+    ['mcp.sources.list', 'sources'],
+    ['mcp.connect', 'connect'],
+    [`mcp.notes.${'a'.repeat(32)}`, 'mcp'],
+    ['mcp.result.read', 'result'],
+    ['mcp.resources.list', 'resources'],
+    ['mcp.resources.read', 'resource'],
+    ['mcp.prompts.list', 'prompts'],
+    ['mcp.prompts.get', 'prompt'],
+    ['unknown.tool', undefined],
+  ] as const;
+  const f = fixture();
+  try {
+    for (const status of ['running', 'succeeded'] as const) {
+      await act(async () =>
+        f.root.render(
+          <>
+            {actions.map(([definitionId, , definitionVersion = '1']) => (
+              <div key={definitionId} data-action={definitionId}>
+                <ToolActivity
+                  messages={[
+                    desktopToolMessage(
+                      { definitionId, definitionVersion, status, label: 'read_file' },
+                      definitionId,
+                      '',
+                    ),
+                  ]}
+                  onToggle={() => {}}
+                  renderChildren={() => null}
+                />
+              </div>
+            ))}
+          </>,
+        ),
+      );
+      for (const [id, glyph] of actions) {
+        const icon = f.host.querySelector(`[data-action="${id}"] svg[data-tool-glyph]`);
+        expect(icon?.getAttribute('data-tool-glyph'), id).toBe(glyph);
+        if (glyph) expect(icon?.hasAttribute('data-moving'), id).toBe(status === 'running');
+      }
+    }
+  } finally {
+    await f.close();
+  }
+});
+
 test('verified desktop actions use completed titles only after a successful receipt', async () => {
   const f = fixture();
   try {

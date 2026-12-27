@@ -242,7 +242,7 @@ async function verifyShell() {
   if (process.platform === 'win32') {
     const dir = path('platform/process/windows-shell');
     const manifest = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
-    for (const file of ['kite-windows-runner.exe', 'ktipc.dll'])
+    for (const file of ['kite-windows-runner.exe', 'Install Kite Sandbox Server.exe', 'Uninstall Kite Sandbox Server.exe', 'ktipc.dll'])
       assert.equal(digest(join(dir, file)), manifest.files[file]);
   }
   if (!smoke.includes('shell')) return;

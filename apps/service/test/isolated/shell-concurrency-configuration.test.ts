@@ -18,6 +18,7 @@ import {
 } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
+import { localModelConfiguration } from '../fixtures/user-configuration-fixture';
 
 test.skipIf(process.platform !== 'win32')(
   'Windows Sessions run independent Shell Jobs and isolate state/output/stop while sharing authorized workspace files',
@@ -34,18 +35,12 @@ test.skipIf(process.platform !== 'win32')(
     const user = join(profile.profilePath, 'config.jsonc');
     writeFileSync(
       user,
-      JSON.stringify({
-        modelId: 'fixed',
-        tools: ['shell.execute', 'shell.read', 'shell.stop', 'task.spawn'].map((id) => ({ id })),
-        models: [
-          {
-            id: 'fixed',
-            provider: 'compatible',
-            model: 'unused',
-            baseURL: 'http://127.0.0.1:9/v1',
-          },
-        ],
-      }),
+      JSON.stringify(
+        localModelConfiguration('http://127.0.0.1:9/v1', {
+          id: 'fixed',
+          tools: ['shell.execute', 'shell.read', 'shell.stop', 'task.spawn'],
+        }),
+      ),
     );
     const assets = await windowsShellFixture();
     const host = createDefaultProcessConfiguration({

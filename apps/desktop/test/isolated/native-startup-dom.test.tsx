@@ -121,6 +121,8 @@ test('retained startup hides the entire product until admitted attach and the co
   const f = fixture(
     (request) => {
       if (request.method === 'attach') return attaching;
+      if (request.method === 'settings.general.sandbox.read')
+        return { kind: 'settings.general.sandbox', status: 'ready' };
       if (request.method === 'directory') return reading;
       if (request.method === 'state') return state(1, observed);
       return null;

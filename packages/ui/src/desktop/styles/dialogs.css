@@ -204,11 +204,18 @@
   line-height: 22px;
 }
 
+.compact-dialog.full-permission-dialog .dialog-header {
+  /* Keep the scroll track outside the close button's hit area. */
+  margin-inline-end: 32px;
+  padding-inline-end: 0;
+}
 .full-permission-dialog .full-permission-risks {
   display: grid;
   gap: 4px;
   margin: 8px 0 0;
   padding-inline-start: 18px;
+  /* Windows font fallback can extend the final line past its line box. */
+  padding-block-end: 2px;
   list-style: disc outside;
   color: var(--foreground);
   font-weight: 500;

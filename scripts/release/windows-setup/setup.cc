@@ -632,6 +632,9 @@ std::wstring filesInUseHint(const std::wstring& prefix) {
   do {
     if (_wcsicmp(entry.szExeFile, L"electron.exe") &&
         _wcsicmp(entry.szExeFile, L"kite-desktop.exe") &&
+        _wcsicmp(entry.szExeFile, L"Kite 沙盒服务.exe") &&
+        _wcsicmp(entry.szExeFile, L"Install Kite Sandbox Server.exe") &&
+        _wcsicmp(entry.szExeFile, L"Uninstall Kite Sandbox Server.exe") &&
         _wcsicmp(entry.szExeFile, L"kite-windows-runner.exe")) continue;
     const Handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, entry.th32ProcessID));
     DWORD size = static_cast<DWORD>(path.size());

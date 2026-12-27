@@ -270,37 +270,62 @@
   line-height: 1;
 }
 .kite-client [data-child-color="0"] {
+  --child-agent-face: #4b96d9;
   --child-agent-color: var(--child-agent-blue);
 }
 .kite-client [data-child-color="1"] {
+  --child-agent-face: #9c78ed;
   --child-agent-color: var(--child-agent-purple);
 }
 .kite-client [data-child-color="2"] {
+  --child-agent-face: #4e9f7a;
   --child-agent-color: var(--child-agent-green);
 }
 .kite-client [data-child-color="3"] {
+  --child-agent-face: #c48a3d;
   --child-agent-color: var(--child-agent-amber);
 }
 .kite-client [data-child-color="4"] {
+  --child-agent-face: #df69a8;
   --child-agent-color: var(--child-agent-pink);
 }
 .kite-client [data-child-color="5"] {
+  --child-agent-face: #85a04e;
   --child-agent-color: var(--child-agent-lime);
 }
 .kite-client [data-child-color="6"] {
+  --child-agent-face: #e07f49;
   --child-agent-color: var(--child-agent-orange);
 }
 .kite-client [data-child-color="7"] {
+  --child-agent-face: #4fa5a5;
   --child-agent-color: var(--child-agent-cyan);
 }
 .kite-client [data-child-color="8"] {
+  --child-agent-face: #647fee;
   --child-agent-color: var(--child-agent-indigo);
 }
 .kite-client [data-child-color="9"] {
+  --child-agent-face: #b878cf;
   --child-agent-color: var(--child-agent-orchid);
 }
 .kite-client .approval-child-icon[data-child-color] {
   color: var(--child-agent-color);
+}
+@media (forced-colors: none) {
+  .kite-client .approval-child-icon[data-child-color]:not(.child-agent-icon-slot, [data-neutral]) {
+    --agent-feature: #18171e;
+    --agent-cream: #fff3dd;
+    --agent-bill: #ffca59;
+    --agent-wool: #f797ca;
+    color: var(--child-agent-face);
+    [data-theme="dark"] & {
+      --agent-cream: #fff8e6;
+      --agent-bill: #c06424;
+      --agent-wool: #ffe3eb;
+      color: color-mix(in oklab, var(--child-agent-color) 62%, var(--foreground));
+    }
+  }
 }
 .kite-client .approval-child-icon[data-neutral] {
   color: inherit;
@@ -753,7 +778,9 @@
   max-width: 100%;
 }
 .kite-client .new-conversation-context {
+  container: conversation-context / inline-size;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   margin: 0 0 -6px;
@@ -763,6 +790,66 @@
   color: var(--foreground);
   font-size: var(--select-font-size);
   line-height: var(--select-line-height);
+}
+.kite-client .new-conversation-target {
+  display: flex;
+  align-items: center;
+  flex: 1 1 112px;
+  min-inline-size: 0;
+  gap: 6px;
+}
+.kite-client .new-conversation-target:has(> :nth-child(2)) {
+  flex-basis: 230px;
+}
+.kite-client .new-conversation-sandbox {
+  display: flex;
+  align-items: center;
+  margin-inline-start: auto;
+  flex: 0 0 auto;
+  max-inline-size: 100%;
+  gap: 4px;
+  padding: 3px 3px 3px 10px;
+  border-radius: var(--button-radius);
+  background: rgb(128 128 128 / 14%);
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  --button-radius: 9999px;
+  --icon-button-size-xs: 20px;
+}
+.kite-client .new-conversation-sandbox > span {
+  min-inline-size: 0;
+  margin-inline-end: 5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kite-client .new-conversation-sandbox > .sandbox-notice-short {
+  display: none;
+}
+@container conversation-context (max-width: 480px) {
+  .kite-client .new-conversation-sandbox > span:first-child {
+    display: none;
+  }
+  .kite-client .new-conversation-sandbox > .sandbox-notice-short {
+    display: block;
+  }
+}
+.kite-client .new-conversation-sandbox [data-size="xs"] {
+  min-height: 0;
+  height: 20px;
+  padding: 0 7px;
+  border: 0;
+  background: rgb(35 132 255 / 16%);
+  color: var(--info-foreground);
+  font-size: 12px;
+  line-height: 18px;
+}
+.kite-client .new-conversation-sandbox [data-size="xs"]:hover:enabled {
+  background: rgb(35 132 255 / 24%);
+}
+.kite-client .new-conversation-sandbox [data-size="icon-xs"]:not(:hover) {
+  color: inherit;
 }
 .kite-client .new-conversation-worktree-summary {
   display: inline-flex;
@@ -854,6 +941,9 @@
   position: relative;
   min-width: 0;
   max-width: 240px;
+}
+.kite-client .new-conversation-target > .context-selector {
+  min-inline-size: min(62px, 35%);
 }
 .context-trigger:disabled:not([data-read-gated="true"]) {
   opacity: 1;
@@ -1003,6 +1093,7 @@
 
 .kite-client .agent-turn-summary,
 .kite-client .conversation-trace-trigger > .conversation-trace-line,
+.kite-client .conversation-reasoning > .conversation-trace-line,
 .kite-client .tool-activity-summary {
   column-gap: 6px;
 }

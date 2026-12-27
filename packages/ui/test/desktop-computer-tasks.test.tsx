@@ -65,8 +65,11 @@ test('computer groups have their own disclosure and keep ordered titles across c
       }),
       computerScript: 'await computer.click({name:"<hello>"})',
     };
+    await draw([first, { ...second, status: 'running', settled: false }]);
+    expect(button.querySelector('[data-tool-glyph="computer"][data-moving]')).not.toBeNull();
     await draw([first, { ...second, executionUnconfirmed: true, status: undefined }]);
     expect(groups()[0]).toBe(button);
+    expect(button.querySelector('[data-moving]')).toBeNull();
     expect(titles()).toEqual(['电脑操作 检查计算器', '电脑操作 Calculator']);
     expect(host.querySelector('.computer-tool-result')).toBeNull();
     const toggle = host.querySelector<HTMLButtonElement>('.computer-tool-trigger')!;

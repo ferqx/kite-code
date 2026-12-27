@@ -88,3 +88,4 @@ export {
   type ModelRoleTargetConfiguration,
   type NamedConfiguration,
 } from './types';
+export { saveWindowsSandboxEnabled } from './windows-sandbox';

@@ -1,9 +1,13 @@
 import { Database } from 'bun:sqlite';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { ownedUserConfiguration } from '../../../apps/service/test/fixtures/user-configuration-fixture';
-import { privateDirectory, temporaryDirectory } from '../../fixtures/test-filesystem';
+import {
+  privateDirectory,
+  removeTemporaryDirectory,
+  temporaryDirectory,
+} from '../../fixtures/test-filesystem';
 
 export interface TestWorkspace {
   home: string;
@@ -467,7 +471,7 @@ export function createTestWorkspace(opts?: {
       const errors: unknown[] = [];
       for (const path of [home, workspace])
         try {
-          rmSync(path, { recursive: true, force: true });
+          if (existsSync(path)) removeTemporaryDirectory(path);
         } catch (error) {
           errors.push(error);
         }

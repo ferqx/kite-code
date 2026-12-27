@@ -142,7 +142,7 @@ Native 会话摘要复用当前项目目录与原上下文估算观察。[Git Wo
 
 本轮在 macOS Chrome 的[桌面摘要浏览器回归](../test/isolated/conversation-interactions-browser.test.ts)核对 1600 → 1120 → 1600 px 缩放和右栏开合，摘要在停靠与浮层两态间切换，过程中保留同一摘要、回复和输入节点，草稿保留，缩放前后输入焦点保持。另核手动关闭后切到另一会话并重载，仍保持关闭；窄窗重新打开后重载并切回原会话，仍显示浮层。[首发回归](../test/isolated/native-new-conversation-dom.test.tsx)挂起选择回执，核对摘要在正式接管前隐藏，接管后恢复当前选择。
 
-环境行将原 Store／子 Session 组合交给共享 `ChildAgentIcon`，与工具消息及审批使用相同稳定身份，不按标题、状态或本次 carrier 重新分配。恢复历史沿原 Store 保持外观；无法导航的已知子会话仍显示图标，缺身份时使用默认花朵图标。显示与只读详情仍由原 metadata 和回调决定。
+环境行将原 Store／子 Session 组合交给共享 `ChildAgentIcon`，与工具消息及审批使用相同稳定身份，不按标题、状态或本次 carrier 重新分配。恢复历史沿原 Store 保持外观；无法导航的已知子会话仍显示图标，缺身份时使用默认小猫头像。摘要里已核实的启动和运行状态播放对应动画，图标在任务结束、状态过期或重新核对时静止。显示与只读详情仍由原 metadata 和回调决定。
 
 环境行、工具消息和子结果入口打开详情时，同步把该原身份交给共享SessionTabs的`childAgentIdentity`，标签图标使用同一分配；结果历史沿原消息Store，环境恢复历史沿原Execution Store。该装饰字段不参与Session／Execution去重或读取准入，标签改名仍保留同一图标节点，SVG沿共享14px尺寸。
 

@@ -1,15 +1,13 @@
 export default {
   'placeholder': 'Approval mode',
-  'heading': 'How should Kite approve actions?',
-  'helper': 'Choose an approval mode for this chat',
   'followDefault': 'Use default',
   'accept_editsLabel': 'Workspace edits',
   'accept_editsMenuLabel': 'Workspace edits',
   'accept_editsDetail':
     'Read and edit workspace files. Accessing other files or the internet requires approval.',
-  'autoLabel': 'Auto-execute',
-  'autoMenuLabel': 'Auto-execute',
-  'autoDetail': 'Run verified workspace operations directly. Ask for additional permissions.',
+  'autoLabel': 'Auto-approval',
+  'autoMenuLabel': 'Auto-approval',
+  'autoDetail': 'Routine actions run directly. Kite reviews risky commands automatically.',
   'fullLabel': 'Full access',
   'fullMenuLabel': 'Full access',
   'fullDetail':

@@ -1,6 +1,6 @@
 import { lstat, realpath } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { windowsGuardStatus, windowsSandboxGuard } from '@kite-ai/agent/jobs/shell';
+import { windowsSandboxGuard } from '@kite-ai/agent/jobs/shell';
 import type { IpcMain, IpcMainInvokeEvent } from 'electron';
 import { type DesktopEditor, isDesktopApplicationId } from '../src/file-changes-bridge';
 import {
@@ -277,6 +277,9 @@ export function registerNativeStartupIpc(options: {
   };
 }
 
+// All workspace windows share a single Windows elevation request.
+let sandboxRequest: Promise<number> | undefined;
+
 export function registerNativeIpc(options: {
   ipcMain: IpcMain;
   window: () => BrowserWindow | undefined;
@@ -297,6 +300,11 @@ export function registerNativeIpc(options: {
   openEditorUrl?: (url: string) => Promise<void>;
   previewFiles?: PreviewFileHost;
   vscodeExecutable?: () => Promise<string>;
+  desktopSandboxRoot?: () => string;
+  desktopSandbox?: (
+    caller: NativeCaller,
+    enabled?: boolean,
+  ) => Promise<'ready' | 'offer' | 'hidden'>;
   desktopShell?: (
     caller: NativeCaller,
     preference?: NativeShellPreference,
@@ -946,21 +954,28 @@ export function registerNativeIpc(options: {
         checkSender();
       } else if (
         request.method === 'settings.general.sandbox.enable' ||
-        request.method === 'settings.general.sandbox.dismiss' ||
         request.method === 'settings.general.sandbox.read'
       ) {
-        if (!options.desktopShell || process.platform !== 'win32')
+        if (!options.desktopSandbox || process.platform !== 'win32')
           throw Error('desktop_shell_settings_unavailable');
         caller.assertGeneration(request.generation);
         checkSender();
-        if (request.method !== 'settings.general.sandbox.read') {
-          const code = await windowsSandboxGuard(
-            request.method === 'settings.general.sandbox.enable' ? 'enable' : 'dismiss',
+        let enabled: boolean | undefined;
+        if (request.method === 'settings.general.sandbox.enable') {
+          if (!options.desktopSandboxRoot) throw Error('sandbox_guard_unavailable');
+          sandboxRequest ??= windowsSandboxGuard('request', options.desktopSandboxRoot()).finally(
+            () => {
+              sandboxRequest = undefined;
+            },
           );
+          const code = await sandboxRequest;
           if (code !== 0 && code !== 3) throw Error('sandbox_guard_unavailable');
+          enabled = code === 0;
         }
         checkSender();
-        value = { kind: 'settings.general.sandbox', status: await windowsGuardStatus() };
+        const status = await options.desktopSandbox(caller, enabled);
+        checkSender();
+        value = { kind: 'settings.general.sandbox', status };
       } else if (
         request.method === 'settings.general.shell.read' ||
         request.method === 'settings.general.shell.save'

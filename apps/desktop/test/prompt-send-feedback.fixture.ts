@@ -11,6 +11,13 @@ import {
 import { promptText } from './prompt-editor-text.fixture';
 import type {} from './prompt-send-browser.fixture';
 
+async function waitForUserMessagePop(page: Page) {
+  await page.evaluate(async () => {
+    for (const animation of document.getAnimations())
+      if (animation.id === 'user-message-pop') await animation.finished;
+  });
+}
+
 async function captureMarkdown(locator: Locator) {
   return locator.evaluate((element) => {
     const clone = element.cloneNode(true) as Element;
@@ -121,6 +128,7 @@ async function verifyMarkdownEdges(theme: 'light' | 'dark', width: number) {
       await input.press('Enter');
       const markdown = page.locator('.message.user .typeset-chat');
       await markdown.waitFor();
+      await waitForUserMessagePop(page);
       const edges = await markdown.evaluate((element) => {
         const first = element.firstElementChild!,
           last = element.lastElementChild!,
@@ -415,7 +423,9 @@ function observeCollapsedPrompt() {
       backgroundImage: getComputedStyle(toggle.parentElement!).backgroundImage,
     };
   }
-  const frame: { value?: ReturnType<typeof measure> } = {};
+  const frame: { before: ReturnType<typeof measure>; value?: ReturnType<typeof measure> } = {
+    before: measure(),
+  };
   window.addEventListener(
     'resize',
     () => {
@@ -469,7 +479,9 @@ async function verifySendFeedback(theme: 'light' | 'dark', width: number) {
       ),
       true,
     );
+    await waitForUserMessagePop(page);
     const frame = await page.evaluateHandle(observeCollapsedPrompt);
+    assert.equal(await frame.evaluate(({ before }) => before.partialLineVisible), false);
     await page.setViewportSize({ width, height: 560 });
     const sample = await page.waitForFunction((frame) => frame.value, frame);
     const collapsed = await sample.jsonValue();
@@ -573,10 +585,19 @@ async function verifySendFeedback(theme: 'light' | 'dark', width: number) {
   }
   return { receiptUnconfirmed: true, existingRejection: true, firstRejectionWithoutSession: true };
 }
-async function verifySendingInput(theme: 'light' | 'dark', width: number, summaryHidden = false) {
+async function verifySendingInput(
+  theme: 'light' | 'dark',
+  width: number,
+  summaryHidden = width === 800,
+) {
   const firstHeader = process.argv.includes('--first-header');
   const reconcileFirstInput = firstHeader && width === 1100;
-  const page = await browser.newPage({ viewport: { width, height: 1000 }, colorScheme: theme });
+  const reduce = width === 800 && theme === 'dark';
+  const page = await browser.newPage({
+    viewport: { width, height: 1000 },
+    colorScheme: theme,
+    reducedMotion: reduce ? 'reduce' : 'no-preference',
+  });
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.addInitScript(
@@ -628,6 +649,7 @@ async function verifySendingInput(theme: 'light' | 'dark', width: number, summar
         Object.assign(window, { inputSendingObservation: state });
         const model = document.querySelector('[data-model-trigger]');
         const permission = document.querySelector('[data-permission-trigger]');
+        const pops = new Set<Animation>();
         let firstHeader: Element | null | undefined;
         let firstRow: Element | null | undefined;
         const frame = () => {
@@ -639,6 +661,10 @@ async function verifySendingInput(theme: 'light' | 'dark', width: number, summar
           const title = header?.querySelector('.breadcrumb strong');
           const selected = document.querySelector('.session-row[aria-current="page"]');
           const action = form.querySelector<HTMLButtonElement>('.composer-action');
+          const bubble = document.querySelector('.message.user .user-message-content');
+          const bubbleStyle = bubble && getComputedStyle(bubble);
+          for (const animation of document.getAnimations())
+            if (animation.id === 'user-message-pop') pops.add(animation);
           firstHeader ??= title;
           firstRow ??= selected;
           const rect = (element: Element | null | undefined) => {
@@ -646,6 +672,9 @@ async function verifySendingInput(theme: 'light' | 'dark', width: number, summar
             return bounds && [bounds.x, bounds.y, bounds.width, bounds.height];
           };
           state.frames.push({
+            popCount: pops.size,
+            bubbleOpacity: bubbleStyle && Number(bubbleStyle.opacity),
+            bubbleScale: bubbleStyle && new DOMMatrixReadOnly(bubbleStyle.transform).a,
             same: input === original,
             sameControls:
               model === form.querySelector('[data-model-trigger]') &&
@@ -800,6 +829,7 @@ async function verifySendingInput(theme: 'light' | 'dark', width: number, summar
       if (!first) await page.evaluate(() => window.promptSendFixture.save());
       await page.evaluate(() => window.promptSendFixture.reply());
       await page.locator('.message.assistant').last().waitFor();
+      await waitForUserMessagePop(page);
       if (attachmentSending)
         await page
           .locator('.message.user[data-message-id^="saved-"]')
@@ -814,6 +844,9 @@ async function verifySendingInput(theme: 'light' | 'dark', width: number, summar
             inputSendingObservation: {
               observing: boolean;
               frames: {
+                popCount: number;
+                bubbleOpacity: number | null;
+                bubbleScale: number | null;
                 same: boolean;
                 sameControls: boolean;
                 preparationPage: boolean;
@@ -862,6 +895,25 @@ async function verifySendingInput(theme: 'light' | 'dark', width: number, summar
         JSON.stringify(frames, null, 2),
       );
       assert.ok(frames.length > 1);
+      const bubbles = frames.filter((frame) => frame.bubbleScale !== null);
+      assert.equal(frames.at(-1)!.popCount, reduce ? 0 : 1);
+      assert.equal(bubbles.at(-1)!.bubbleScale, 1);
+      assert.equal(bubbles.at(-1)!.bubbleOpacity, 1);
+      if (reduce) {
+        assert.ok(bubbles.every((frame) => frame.bubbleScale === 1 && frame.bubbleOpacity === 1));
+      } else {
+        assert.ok(
+          bubbles.some(
+            ({ bubbleScale, bubbleOpacity }) =>
+              bubbleScale !== null &&
+              bubbleScale < 1 &&
+              bubbleOpacity !== null &&
+              bubbleOpacity > 0 &&
+              bubbleOpacity < 1,
+          ),
+          'the sending bubble scales and fades in',
+        );
+      }
       if (firstHeader) {
         const headerFrames = frames.filter((frame) => frame.header);
         const headerBounds = headerFrames[0]?.headerBounds;
@@ -1039,6 +1091,11 @@ async function verifySendingInput(theme: 'light' | 'dark', width: number, summar
     await page.getByRole('button', { name: 'Session A', exact: true }).click();
     await page.locator('.message.user[data-message-id^="saved-"]').nth(1).waitFor();
     assert.equal(await page.locator('.message.user').count(), 2);
+    assert.equal(
+      await page.evaluate(() => document.getAnimations().some((a) => a.id === 'user-message-pop')),
+      false,
+      'reopening saved messages skips the send animation',
+    );
     const restored = page.locator('textarea.prompt-editor:not([readonly])');
     await restored.waitFor();
     assert.equal(await promptText(restored), '');
@@ -1331,10 +1388,11 @@ export async function verifyPromptScenarios() {
         const frame = () => {
           const body = document.querySelector('.message.user .prompt-markdown');
           if (body) {
-            const bounds = body.getBoundingClientRect();
+            // Check layout dimensions independently of the sending bubble's visual scale.
+            const style = getComputedStyle(body);
             state.frames.push({
-              width: bounds.width,
-              height: bounds.height,
+              width: Number.parseFloat(style.width),
+              height: Number.parseFloat(style.height),
               image: !!body.querySelector('.markdown-diagram img'),
             });
           }
@@ -1347,6 +1405,7 @@ export async function verifyPromptScenarios() {
       await page.locator('.message.user .prompt-markdown h1').waitFor();
       await page.screenshot({ path: path.join(artifact, `${label}-initial-render.png`) });
       await page.locator('.message.user .markdown-diagram img').waitFor();
+      await waitForUserMessagePop(page);
       const initial = await page.evaluate(async () => {
         await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         const state = (

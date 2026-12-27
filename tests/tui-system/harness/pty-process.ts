@@ -457,6 +457,9 @@ export function spawnTui(opts: PtyProcessOptions = {}): PtyProcess {
     'PATH',
     'SystemRoot',
     'WINDIR',
+    // The Windows fixture builds its own Service and locates vswhere under Program Files.
+    'ProgramFiles',
+    'ProgramFiles(x86)',
     'ComSpec',
     'PATHEXT',
     'TMPDIR',

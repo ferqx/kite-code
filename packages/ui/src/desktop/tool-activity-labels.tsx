@@ -755,6 +755,38 @@ export function toolDetailText(message: Message): string {
     : content;
 }
 
+function isRunningTraceTool(step: Message) {
+  return (
+    step.role === 'tool' &&
+    !step.settled &&
+    step.status === 'running' &&
+    !step.executionUnconfirmed &&
+    step.dispatchCommitted !== false &&
+    !automaticChecking(step) &&
+    step.approval?.state !== 'awaiting_user'
+  );
+}
+
+export function isToolMoving(message: Message) {
+  return (
+    isRunningTraceTool(message) &&
+    !message.toolStopping &&
+    message.questionState !== 'pending' &&
+    message.questionState !== 'submitted' &&
+    message.approval?.state !== 'submitted' &&
+    traceStatus(message) === 'running'
+  );
+}
+
+export function latestRunningTraceTool(steps: readonly Message[]) {
+  let tool: Message | undefined;
+  for (const step of steps) {
+    if (isToolMoving(step) && (!tool || (step.toolStartOrder ?? 0) >= (tool.toolStartOrder ?? 0)))
+      tool = step;
+  }
+  return tool;
+}
+
 export function toolIcon(message: Message) {
   if (isShellMessage(message)) return TerminalIcon;
   switch (message.toolName) {
@@ -912,19 +944,25 @@ export function toolTraceLabel(message: Message): string {
 }
 
 export function toolTraceTitle(message: Message): string {
+  return toolTraceParts(message).filter(Boolean).join(' ');
+}
+
+export function toolTraceParts(message: Message): [string, string?] {
   const batch = webFetchBatchDisplay(message);
   const target = toolTarget(message);
   const multiplePages = isMultiPageFetch(message, batch?.pages.length);
-  if (multiplePages && batch?.succeeded) return batch.label;
+  if (multiplePages && batch?.succeeded) return [batch.label];
   if (multiplePages)
-    return displayText('activity', 'multiplePages', [
-      batch?.label ?? toolFailureTitle(message) ?? displayText('activity', 'readWebPage'),
-    ]);
+    return [
+      displayText('activity', 'multiplePages', [
+        batch?.label ?? toolFailureTitle(message) ?? displayText('activity', 'readWebPage'),
+      ]),
+    ];
   const label =
     batch?.succeeded && !target
       ? displayText('activity', 'webPagesChecked')
       : (batch?.label ?? toolTraceLabel(message));
-  return [label, target?.replace(/\s+/g, ' ').trim().slice(0, 512)].filter(Boolean).join(' ');
+  return [label, target?.replace(/\s+/g, ' ').trim().slice(0, 512)];
 }
 
 export function isMultiPageFetch(message: Message, pageCount?: number) {

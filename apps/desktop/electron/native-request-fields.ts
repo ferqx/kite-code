@@ -244,7 +244,6 @@ export const fields: Record<NativeRequest['method'], readonly string[]> = {
   'settings.general.mcpTls.read': ['expectedStoreId'],
   'settings.general.mcpTls.save': ['expectedStoreId', 'enabled'],
   'settings.general.sandbox.read': [],
-  'settings.general.sandbox.dismiss': [],
   'settings.general.sandbox.enable': [],
   'settings.general.shell.read': [],
   'settings.general.fileApplications.read': [],

@@ -22,7 +22,7 @@ export function captureQuote(
   viewport: Element,
   selection: Selection | null,
 ): { source: QuoteSource; range: Range } | undefined {
-  if (!selection || !selection.rangeCount || selection.isCollapsed) return;
+  if (!selection?.rangeCount || selection.isCollapsed) return;
   const range = selection.getRangeAt(0).cloneRange();
   const first = range.startContainer;
   const article = (
@@ -92,4 +92,29 @@ export function resolveQuote(viewport: Element, source: QuoteSource) {
   return range.toString().replace(/\s/g, '') === source.quote.replace(/\s/g, '')
     ? range
     : undefined;
+}
+
+// Leave the native selection intact for copying. Clip only the painted ranges,
+// so a partial selection doesn't move the badge or hide the rest of a quote.
+export function quoteHighlightRanges(ranges: Range[], selection: Selection | null) {
+  if (!selection?.rangeCount || selection.isCollapsed) return ranges;
+  const selected = selection.getRangeAt(0);
+  return ranges.flatMap((range) => {
+    const start = selected.comparePoint(range.startContainer, range.startOffset);
+    const end = selected.comparePoint(range.endContainer, range.endOffset);
+    if (start > 0 || end < 0) return [range];
+
+    const parts: Range[] = [];
+    if (start < 0) {
+      const before = range.cloneRange();
+      before.setEnd(selected.startContainer, selected.startOffset);
+      parts.push(before);
+    }
+    if (end > 0) {
+      const after = range.cloneRange();
+      after.setStart(selected.endContainer, selected.endOffset);
+      parts.push(after);
+    }
+    return parts;
+  });
 }

@@ -20,7 +20,11 @@ import {
 } from 'react';
 import { useConversationActivity } from '../../conversation-activity';
 import { ChildAgentIcon } from '../ApprovalHeader';
-import { ChildAgentStatusButton, formatChildAgentNames } from '../ChildAgentCreationLine';
+import {
+  ChildAgentIconStrip,
+  ChildAgentStatusButton,
+  formatChildAgentNames,
+} from '../ChildAgentCreationLine';
 import { CodeCopyEligibilityContext } from '../clipboard';
 import { NativeButton } from '../components/ui/button';
 import { Collapsible, CollapsibleTrigger } from '../components/ui/collapsible';
@@ -576,11 +580,11 @@ export function AgentResultNotice({
               title={title}
             >
               <TraceLine className="conversation-trace-line child-agent-creation-line">
-                <span className="child-agent-creation-icons" aria-hidden="true">
+                <ChildAgentIconStrip>
                   {children.map(({ executionId, identity }) => (
                     <ChildAgentIcon key={executionId} identity={identity} />
                   ))}
-                </span>
+                </ChildAgentIconStrip>
                 <TraceTitle>{heading}</TraceTitle>
                 <TraceDescription>· {receiptLabel}</TraceDescription>
                 <TraceIcon className="conversation-trace-chevron">
@@ -666,6 +670,7 @@ export function AgentMailNotice({
 
 export const MessageItem = memo(function MessageItem({
   message,
+  userContentRef,
   expanded,
   onToggle,
   openFile,
@@ -686,6 +691,7 @@ export const MessageItem = memo(function MessageItem({
   turnOutputs,
 }: {
   message: Message;
+  userContentRef?: (node: HTMLDivElement | null) => void;
   expanded?: boolean;
   showProcess?: boolean;
   inlineProcess?: boolean;
@@ -933,29 +939,31 @@ export const MessageItem = memo(function MessageItem({
       aria-label={message.role === 'user' ? uiText('userMessage') : uiText('assistantMessage')}
       tabIndex={-1}
     >
-      {message.role === 'user' && renderAttachments?.(message)}
       <CodeCopyEligibilityContext.Provider value={Boolean(copyText)}>
         {message.role === 'user' ? (
-          <div className="user-message-body">
-            {renderContent ? (
-              renderContent(message)
-            ) : (
-              <>
-                {message.text && <PromptMarkdown text={message.text} openFile={openFile} />}
-                {message.delivery && (
-                  <small
-                    className="delivery-status"
-                    role={message.delivery === 'sending' ? 'status' : 'alert'}
-                  >
-                    {message.delivery === 'sending'
-                      ? uiText('sending')
-                      : message.delivery === 'failed'
-                        ? uiText('sendFailedRetryInTheInputBox')
-                        : uiText('deliveryUnconfirmedCheckChatStatus')}
-                  </small>
-                )}
-              </>
-            )}
+          <div className="user-message-content" ref={userContentRef}>
+            {renderAttachments?.(message)}
+            <div className="user-message-body">
+              {renderContent ? (
+                renderContent(message)
+              ) : (
+                <>
+                  {message.text && <PromptMarkdown text={message.text} openFile={openFile} />}
+                  {message.delivery && (
+                    <small
+                      className="delivery-status"
+                      role={message.delivery === 'sending' ? 'status' : 'alert'}
+                    >
+                      {message.delivery === 'sending'
+                        ? uiText('sending')
+                        : message.delivery === 'failed'
+                          ? uiText('sendFailedRetryInTheInputBox')
+                          : uiText('deliveryUnconfirmedCheckChatStatus')}
+                    </small>
+                  )}
+                </>
+              )}
+            </div>
           </div>
         ) : renderContent ? (
           renderContent(message)

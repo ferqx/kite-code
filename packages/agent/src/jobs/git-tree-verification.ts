@@ -9,6 +9,7 @@ interface Reader {
 export function createGitTreeVerifier() {
   const groups = new Map<string, Set<Reader>>();
   const width = 100;
+  const joinWindowMs = 250;
 
   // A reader joins at the next unopened batch and wraps around to cover the
   // entire tree. Neither finished nor in-flight bytes count for late arrivals.
@@ -50,6 +51,18 @@ export function createGitTreeVerifier() {
       const signals = new Set(batch.map((reader) => reader.signal));
       for (const signal of signals) signal?.addEventListener('abort', abort, { once: true });
       abort();
+      // A late reader cannot use the open batch. If that batch stalls, give
+      // late arrivals a fresh full pass without touching the original I/O.
+      const detach = setTimeout(() => {
+        if (groups.get(key) !== readers) return;
+        groups.delete(key);
+        const waiting = new Set(readers);
+        for (const reader of batch) waiting.delete(reader);
+        if (!waiting.size) return;
+        for (const reader of waiting) readers.delete(reader);
+        groups.set(key, waiting);
+        void drain(key, count, waiting);
+      }, joinWindowMs);
       let failure: { error: unknown } | undefined;
       try {
         controller.signal.throwIfAborted();
@@ -57,6 +70,7 @@ export function createGitTreeVerifier() {
       } catch (error) {
         failure = { error };
       } finally {
+        clearTimeout(detach);
         for (const signal of signals) signal?.removeEventListener('abort', abort);
       }
       for (const reader of batch) {
@@ -68,6 +82,6 @@ export function createGitTreeVerifier() {
       }
       offset = offset + width >= count ? 0 : offset + width;
     }
-    groups.delete(key);
+    if (groups.get(key) === readers) groups.delete(key);
   }
 }

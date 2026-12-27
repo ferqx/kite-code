@@ -949,6 +949,7 @@ export function renderSessionPage(
                   })) ?? [],
               workspace: newWorkspace,
               sessionBound: !!boundWorktreeDraft,
+              sandboxNotice: workspaceView.sandboxGuard?.notice,
               branch: preparationBranch
                 ? {
                     ...preparationBranch,

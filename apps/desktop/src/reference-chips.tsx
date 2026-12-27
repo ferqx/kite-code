@@ -1,12 +1,17 @@
 import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import type { BrowserAnnotationDrafts } from './browser-annotation-drafts';
 import type { ContentReference } from './content-references';
 import { type OutputDraftFile, officeSelectionLabel } from './output-files-bridge';
 import { ReferenceLabel } from './reference-label';
 import { placeReferenceMark, placeReferencePanel, type ReferenceMark } from './reference-layout';
-import { captureQuote, type QuoteSource, resolveQuote } from './reference-selection';
+import {
+  captureQuote,
+  type QuoteSource,
+  quoteHighlightRanges,
+  resolveQuote,
+} from './reference-selection';
 import './reference-chips.css';
 
 type ReferenceAnchor = DOMRect & { preview?: HTMLElement; tracking?: boolean; hidden?: boolean };
@@ -101,15 +106,27 @@ export function ReferenceChips({
     }
     const container = view();
     container?.setAttribute('data-message-references', '');
-    const select = () => {
+    const readSelection = (tripleClick: boolean) => {
+      const viewport = view();
+      const selection = document.getSelection();
+      if (!viewport || !selection) return;
+      const captured = captureQuote(viewport, selection);
+      if (tripleClick && captured) {
+        // Chromium can end the final paragraph beyond the prompt, painting
+        // even its placeholder. Use the verified message endpoint for copying too.
+        const live = selection.getRangeAt(0);
+        if (!viewport.contains(live.endContainer))
+          live.setEnd(captured.range.endContainer, captured.range.endOffset);
+      }
+      return captured;
+    };
+    const select = (tripleClick = false) => {
       if (
         active.current?.stage === 'edit' &&
         (!panel.current?.hidden || window.getSelection()?.isCollapsed)
       )
         return;
-      const viewport = view(),
-        sel = window.getSelection();
-      const captured = viewport && captureQuote(viewport, sel);
+      const captured = readSelection(tripleClick);
       if (!captured) {
         show(undefined);
         return;
@@ -144,12 +161,31 @@ export function ReferenceChips({
       }
       if (e.shiftKey && e.key.startsWith('Arrow')) select();
     };
+    let tripleFrame = 0;
     const beginSelection = (e: MouseEvent) => {
-      if (active.current?.stage === 'offer' && !panel.current?.contains(e.target as Node))
-        show(undefined);
+      cancelAnimationFrame(tripleFrame);
+      const target = e.target;
+      if (!(target instanceof Element) || panel.current?.contains(target)) return;
+      if (active.current?.stage === 'offer') show(undefined);
+      if (e.button !== 0 || e.shiftKey || !container?.contains(target)) return;
+      if (e.detail === 3) {
+        // The user may hold the third press for several frames before mouseup.
+        tripleFrame = requestAnimationFrame(() => readSelection(true));
+        return;
+      }
+      // The non-selectable gaps between messages leave the old range intact.
+      const selection = document.getSelection();
+      if (
+        selection &&
+        !selection.isCollapsed &&
+        container.contains(selection.anchorNode) &&
+        getComputedStyle(target).userSelect === 'none'
+      )
+        selection.removeAllRanges();
     };
     const mouse = (e: MouseEvent) => {
-      if (e.button === 0 && !panel.current?.contains(e.target as Node)) select();
+      cancelAnimationFrame(tripleFrame);
+      if (e.button === 0 && !panel.current?.contains(e.target as Node)) select(e.detail === 3);
     };
     const keyboard = (e: KeyboardEvent) => {
       if (
@@ -166,6 +202,7 @@ export function ReferenceChips({
     document.addEventListener('mouseup', mouse);
     document.addEventListener('keyup', onKey, true);
     return () => {
+      cancelAnimationFrame(tripleFrame);
       container?.removeAttribute('data-message-references');
       document.removeEventListener('keydown', keyboard, true);
       document.removeEventListener('mousedown', beginSelection, true);
@@ -173,21 +210,50 @@ export function ReferenceChips({
       document.removeEventListener('keyup', onKey, true);
     };
   }, [owner, scope, locked, view, attachmentIds]);
-  const source = popup?.item.source;
+  const stage = popup?.stage;
+  const draft = popup?.stage === 'edit' && !popup.existing ? popup.item.source : undefined;
   const adjustPanel = useRef<() => void>(() => {});
   useLayoutEffect(() => {
     const viewport = view();
     if (!viewport) return;
-    if (!refs.length && !source) {
+    if (!refs.length && !stage) {
       setMarks((old) => (old.length ? [] : old));
       return;
     }
     let frame = 0;
+    let ranges: Range[] = [];
+    let painted: Range[] | undefined;
+    const syncSelection = () => {
+      const selection = document.getSelection();
+      if (
+        stage === 'offer' &&
+        selection?.isCollapsed &&
+        panel.current &&
+        !panel.current.contains(document.activeElement)
+      ) {
+        panel.current.hidden = true;
+        show(undefined);
+      }
+      if (typeof Highlight === 'undefined') return;
+      const visible = quoteHighlightRanges(ranges, selection);
+      if (visible === painted) return;
+      painted = visible;
+      if (visible.length) CSS.highlights.set('kite-quotation', new Highlight(...visible));
+      else CSS.highlights.delete('kite-quotation');
+    };
+    // Chromium can move the selection during a drag or collapse it after
+    // mouseup before it delivers selectionchange. Check again before paint.
+    let settle = 0;
+    const beforePaint = (event?: MouseEvent) => {
+      if (event && (!(event.buttons & 1) || !ranges.length)) return;
+      cancelAnimationFrame(settle);
+      settle = requestAnimationFrame(syncSelection);
+    };
     const paint = () => {
       frame = 0;
       const box = viewport.getBoundingClientRect();
-      const ranges: Range[] = [],
-        points: typeof marks = [];
+      ranges = [];
+      const points: typeof marks = [];
       const locate = (s: QuoteSource) => {
         const range = resolveQuote(viewport, s);
         if (range) ranges.push(range);
@@ -198,9 +264,8 @@ export function ReferenceChips({
         const range = locate(r.source);
         if (range) placeReferenceMark(range, box, points, i);
       });
-      if (source?.kind === 'message' && !popup?.existing) locate(source);
-      if (typeof Highlight !== 'undefined')
-        CSS.highlights.set('kite-quotation', new Highlight(...ranges));
+      if (draft?.kind === 'message') locate(draft);
+      syncSelection();
       adjustPanel.current();
       setMarks((old) => (JSON.stringify(old) === JSON.stringify(points) ? old : points));
     };
@@ -209,26 +274,38 @@ export function ReferenceChips({
     };
     const observer = new MutationObserver(schedule);
     observer.observe(viewport, { childList: true, subtree: true, characterData: true });
-    const resize = new ResizeObserver(schedule);
+    // The composer can resize the viewport and move the text as the first
+    // reference chip appears. Keep its badge on the same line in that paint.
+    const resize = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      flushSync(paint);
+    });
     resize.observe(viewport);
     const scroll = () => {
       if (active.current?.stage === 'offer') show(undefined);
       schedule();
     };
     document.addEventListener('scroll', scroll, true);
+    document.addEventListener('selectionchange', syncSelection);
+    document.addEventListener('mousedown', beforePaint);
+    document.addEventListener('mousemove', beforePaint);
     window.addEventListener('resize', schedule);
     paint();
+    if (stage) beforePaint();
     return () => {
+      cancelAnimationFrame(settle);
       cancelAnimationFrame(frame);
       resize.disconnect();
       observer.disconnect();
       document.removeEventListener('scroll', scroll, true);
+      document.removeEventListener('selectionchange', syncSelection);
+      document.removeEventListener('mousedown', beforePaint);
+      document.removeEventListener('mousemove', beforePaint);
       window.removeEventListener('resize', schedule);
       globalThis.CSS?.highlights?.delete('kite-quotation');
     };
-  }, [refs, source, popup?.existing, view]);
-  const rect = popup?.rect,
-    stage = popup?.stage;
+  }, [refs, stage, draft, view]);
+  const rect = popup?.rect;
   useLayoutEffect(() => {
     if (!rect || !panel.current) return;
     const element = panel.current;
@@ -408,6 +485,7 @@ export function ReferenceChips({
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => {
                       setError('');
+                      window.getSelection()?.removeAllRanges();
                       show({ ...popup, stage: 'edit' });
                     }}
                   >

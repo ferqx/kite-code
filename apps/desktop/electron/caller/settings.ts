@@ -590,7 +590,6 @@ export async function invokeSettings(
         request.method === 'settings.general.mcpTls.save' ? request.enabled : undefined,
       );
     case 'settings.general.sandbox.read':
-    case 'settings.general.sandbox.dismiss':
     case 'settings.general.sandbox.enable':
     case 'settings.general.shell.read':
     case 'settings.general.shell.save':

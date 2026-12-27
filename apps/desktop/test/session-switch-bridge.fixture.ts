@@ -6,6 +6,7 @@ import type {
   NativeReasoningEffort,
   NativeRequest,
   NativeResult,
+  NativeSelection,
   NativeSessionSubmission,
   NativeState,
 } from '../src/native-bridge';
@@ -73,6 +74,7 @@ export function sessionSwitchBridge(
   const readTurns = options.readTurns ?? new Map<string, string>();
   const createdWorktrees = new Set<string>();
   const pendingInteractions = new Map<string, number>();
+  let questionSession: string | undefined;
   let receiptFailure = false;
   const completedShells = new Set<string>();
   let startingShell = !!options.shellDetails;
@@ -253,7 +255,7 @@ export function sessionSwitchBridge(
                 }),
             runs: [run()],
             executions: [],
-            interactions: [],
+            interactions: questionSession === selected ? [pendingQuestion(selected)] : [],
             interactionsAfterId: null,
             canReadModelOutput: false,
             viewLoading: refreshing,
@@ -965,6 +967,11 @@ export function sessionSwitchBridge(
       revision++;
       send();
     },
+    setQuestion(visible: boolean) {
+      questionSession = visible ? selected : undefined;
+      revision++;
+      send();
+    },
     refresh(value: boolean) {
       refreshing = value;
       revision++;
@@ -1003,5 +1010,43 @@ export function sessionSwitchBridge(
       releaseDirectory?.();
       releaseDirectory = undefined;
     },
+  };
+}
+
+function pendingQuestion(sessionId: string): NativeSelection['interactions'][number] {
+  return {
+    id: 'async-question',
+    originStoreId: 'store',
+    sessionId,
+    presentationSessionId: sessionId,
+    ancestry: [sessionId],
+    runId: `run-${sessionId}`,
+    executionId: 'question-tool',
+    attempt: 1,
+    kind: 'question',
+    definitionId: 'ask_user',
+    definitionVersion: '1',
+    inputDigest: 'digest',
+    policyRevision: 'information-async-question-2',
+    requiredRefs: [],
+    request: {
+      schema: {
+        oneOf: [
+          {
+            type: 'object',
+            additionalProperties: false,
+            required: ['q1'],
+            properties: {
+              q1: { title: '汇报对象', type: 'string', enum: ['个人', '团队'] },
+            },
+          },
+          { const: null, title: '取消回答' },
+        ],
+      },
+    },
+    answer: null,
+    revision: '1',
+    acceptedDecisionRevision: null,
+    state: 'pending',
   };
 }

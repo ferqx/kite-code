@@ -27,13 +27,13 @@ import {
   type ImportedConnection,
   NativeProviderDirectory,
   type Provider,
-  ProviderMark,
   presetLabel,
   providerPresetOptions,
 } from './native-provider-directory';
 import { NativeProviderImportPanel, type ProviderDirectoryState } from './native-provider-import';
 import { providerKeyHelp } from './native-provider-key-help';
 import { providerDisplayLabel } from './native-provider-labels';
+import { ProviderMark } from './native-provider-mark';
 import {
   modelIdError,
   NativeProviderModelAddRow,

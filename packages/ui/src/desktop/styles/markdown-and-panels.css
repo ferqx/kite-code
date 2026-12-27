@@ -1206,6 +1206,19 @@
   }
 }
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  /* A trace can remain open between two actions. Keep the sweep on the
+     headline only. A single tool still owns its normal error presentation. */
+  .kite-client .conversation-trace[data-chain-active] {
+    & > .conversation-trace-trigger > [data-trace-line],
+    & [data-direct-step] .conversation-reasoning > .conversation-trace-line,
+    & [data-direct-step] .conversation-reasoning > button > .conversation-trace-line,
+    & [data-direct-trace-tool] > .tool-activity > [data-trace-line]:not([data-status="error"]) {
+      & > [data-slot="trace-title"] {
+        @apply shimmer;
+      }
+    }
+  }
+
   .conversation-trace-turn [data-trace-line] {
     --shimmer-duration: 1.35s;
     --shimmer-spread: 3.5em;

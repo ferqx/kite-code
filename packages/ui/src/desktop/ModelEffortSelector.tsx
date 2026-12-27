@@ -1,6 +1,6 @@
 import {
   AiCloud01Icon,
-  AiSparklesIcon,
+  AiMagicIcon,
   Cancel01Icon,
   ChatGptIcon,
   DeepseekIcon,
@@ -10,7 +10,14 @@ import {
   Tick02Icon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { type CSSProperties, useId, useLayoutEffect, useRef, useState } from 'react';
+import {
+  type CSSProperties,
+  type ReactNode,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { Badge } from './components/ui/badge';
 import { Button } from './components/ui/button';
 import {
@@ -56,6 +63,7 @@ export interface ModelEffortSelectorProps {
   mode?: 'combined' | 'model' | 'effort';
   model?: { readonly id?: string; readonly provider: string; readonly name: string };
   models: readonly ModelOption[];
+  renderProviderIcon?: (provider: string) => ReactNode;
   onModelChange: (provider: string, name: string, id?: string) => void;
   reasoningEffort?: string;
   onReasoningEffortChange?: (effort: ThinkingEffort) => void;
@@ -129,6 +137,7 @@ const modelKey = (model: ModelOption) => JSON.stringify([model.provider, model.i
 
 function ModelList({
   models,
+  renderProviderIcon,
   selected,
   query,
   onQuery,
@@ -139,6 +148,7 @@ function ModelList({
   roleSummary,
 }: {
   models: readonly ModelOption[];
+  renderProviderIcon: ModelEffortSelectorProps['renderProviderIcon'];
   selected?: ModelOption;
   query: string;
   onQuery: (query: string) => void;
@@ -295,7 +305,7 @@ function ModelList({
           {groups.map(([provider, { names, items }]) => (
             <fieldset key={provider} aria-label={provider} className="model-group">
               <div className="model-group-heading" aria-hidden="true">
-                <HugeiconsIcon icon={providerIcon(provider)} />
+                {renderProviderIcon?.(provider) ?? <HugeiconsIcon icon={providerIcon(provider)} />}
                 <span className="truncate" title={provider}>
                   {provider}
                 </span>
@@ -365,6 +375,7 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const trigger = useRef<HTMLButtonElement>(null);
+  const compactIcon = useRef<SVGSVGElement>(null);
   const openingWidth = useRef(0);
   // The composer button grows to the left. Keep the slider under the pointer as
   // labels change, while still following the composer on scroll and resize.
@@ -375,7 +386,14 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
     getBoundingClientRect() {
       const rect = trigger.current?.getBoundingClientRect();
       if (!rect) return new DOMRect();
-      const width = openingWidth.current || rect.width;
+      // The same button switches to an icon while a question is pending.
+      // Recenter on it and measure the text button afresh when it returns.
+      if (compactIcon.current?.getClientRects().length) {
+        openingWidth.current = 0;
+        return rect;
+      }
+      openingWidth.current ||= rect.width;
+      const width = openingWidth.current;
       return new DOMRect(rect.right - width, rect.top, width, rect.height);
     },
   });
@@ -399,10 +417,29 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
       selected.reasoningEffortChoices.includes(value),
   );
   const allowedPositions = choices.map((value) => effortValues.indexOf(value));
+  const position = allowedPositions.indexOf(effortIndex);
+  const fraction =
+    allowedPositions.length > 1 && position >= 0
+      ? position / (allowedPositions.length - 1)
+      : effortIndex / (effortValues.length - 1);
+  const gemTone =
+    effortIndex < 0
+      ? undefined
+      : ({
+          '--gem-hue': configuredEffort === choices.at(-1) ? 270 : 202 + 30 * fraction,
+        } as CSSProperties);
   const disabled = !!props.disabled || (mode === 'effort' && (!canAdjustEffort || !choices.length));
   const blocked = disabled || readGate;
   const modelLabel = props.model?.name ?? props.inherit?.label ?? copy('selectModel');
   const combined = mode === 'combined' && canAdjustEffort;
+  // Center the large star at (11, 13) in both the compact button and the effort heading.
+  const effortIcon = {
+    icon: AiMagicIcon,
+    className: combined ? 'model-effort-icon' : undefined,
+    viewBox: '-2 0 26 26',
+    strokeWidth: 1.65,
+    'aria-hidden': true,
+  } as const;
   const scope = useRef(props.scopeKey);
   useLayoutEffect(() => {
     if (disabled || scope.current !== props.scopeKey) setOpen(false);
@@ -412,8 +449,7 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
   function toggle(next: boolean) {
     if (next && blocked) return;
     if (next) {
-      if (mode === 'combined')
-        openingWidth.current = trigger.current?.getBoundingClientRect().width ?? 0;
+      openingWidth.current = 0;
       setQuery('');
     }
     setOpen(next);
@@ -467,6 +503,7 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
         <PillSelectTrigger
           ref={trigger}
           className="model-trigger model-effort-trigger"
+          style={combined ? gemTone : undefined}
           data-model-trigger
           aria-label={
             copy('namedModel', { name: props.label || copy('modelName'), model: modelLabel }) +
@@ -474,6 +511,9 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
           }
           title={props.model ? `${props.model.provider} / ${props.model.name}` : undefined}
           disabled={disabled}
+          leading={
+            mode === 'combined' ? <HugeiconsIcon ref={compactIcon} {...effortIcon} /> : undefined
+          }
           suffix={
             combined ? <span className="model-effort-summary">{effortLabel}</span> : undefined
           }
@@ -500,6 +540,7 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
       >
         <ModelList
           models={props.models}
+          renderProviderIcon={props.renderProviderIcon}
           selected={selected}
           blocked={blocked}
           query={query}
@@ -523,22 +564,17 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
           }}
         />
         {combined && (
-          <div className="model-effort-panel" data-maximum={effortIndex === 5}>
+          <div className="model-effort-panel" style={gemTone}>
             <div className="model-effort-heading">
-              <HugeiconsIcon icon={AiSparklesIcon} aria-hidden="true" />
+              <HugeiconsIcon {...effortIcon} />
               <span>{copy('effort')}</span>
-              {query && (
-                <span className="truncate" title={modelLabel}>
-                  {modelLabel}
-                </span>
-              )}
               <output className="effort-value" aria-live="polite">
                 {effortLabel}
               </output>
             </div>
             {choices.length > 1 ? (
               <GemSlider
-                value={allowedPositions.includes(effortIndex) ? effortIndex : undefined}
+                value={position >= 0 ? effortIndex : undefined}
                 valueText={effortLabel}
                 allowedValues={allowedPositions}
                 onValueChange={(value) => chooseEffort(effortValues[value]!)}

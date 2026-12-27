@@ -1,7 +1,14 @@
-import { AiBrain01Icon, ArrowDown01Icon } from '@hugeicons/core-free-icons';
+import { ArrowDown01Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { Fragment, type ReactNode, useEffect, useId, useLayoutEffect, useRef } from 'react';
-import { browserControlIcon } from './browser-control-icon';
+import {
+  type AnimationEvent,
+  Fragment,
+  type ReactNode,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+} from 'react';
 import { ComputerToolStep } from './ComputerToolStep';
 import { NativeButton } from './components/ui/button';
 import {
@@ -15,7 +22,9 @@ import {
 import { SettledMessageView } from './conversation/SettledMessageView';
 import { DeferredProcessContent } from './DeferredProcessContent';
 import { displayText, useTranslation } from './i18n';
-import { completedToolSummary, toolIcon } from './ToolActivity';
+import { completedToolSummary } from './ToolActivity';
+import { ToolGlyphIcon, ToolMessageIcon } from './ToolMessageIcon';
+import { isToolMoving } from './tool-activity-labels';
 import type { Message } from './types';
 
 export const traceKey = (boundary: Message) =>
@@ -70,25 +79,30 @@ export function isComputerStep(message: Message | undefined) {
 export const isConversationTraceStep = (message: Message) =>
   message.role === 'thinking' || (message.role === 'tool' && !isStandaloneTraceTool(message));
 
-export function traceInteractionTitle(steps: readonly Message[]) {
-  let answer = false;
-  let approval = false;
-  let submitted = false;
-  let loginRequired = false;
-  let loginApproval = false;
-  let loginPreparing = false;
-  let loginRunning = false;
+export function traceInteraction(steps: readonly Message[]) {
+  let answer: Message | undefined;
+  let approval: Message | undefined;
+  let submitted: Message | undefined;
+  let loginRequired: Message | undefined;
+  let loginApproval: Message | undefined;
+  let loginPreparing: Message | undefined;
+  let loginRunning: Message | undefined;
   for (const step of steps) {
     if (step.role !== 'tool' || step.settled || step.executionUnconfirmed) continue;
-    loginRequired ||= step.mcpLogin === 'required';
-    loginApproval ||= step.mcpLogin === 'approval';
-    loginPreparing ||= step.mcpLogin === 'preparing';
-    loginRunning ||= step.mcpLogin === 'authorizing';
-    answer ||= step.questionState === 'pending';
-    approval ||= step.approval?.state === 'awaiting_user' && step.dispatchCommitted !== true;
-    submitted ||= step.questionState === 'submitted' || step.approval?.state === 'submitted';
+    if (step.mcpLogin === 'required') loginRequired ??= step;
+    if (step.mcpLogin === 'approval') loginApproval ??= step;
+    if (step.mcpLogin === 'preparing') loginPreparing ??= step;
+    if (step.mcpLogin === 'authorizing') loginRunning ??= step;
+    if (step.questionState === 'pending') answer ??= step;
+    if (step.approval?.state === 'awaiting_user' && step.dispatchCommitted !== true)
+      approval ??= step;
+    if (step.questionState === 'submitted' || step.approval?.state === 'submitted')
+      submitted ??= step;
   }
-  if (loginRequired || loginApproval || loginPreparing || loginRunning) {
+  const loginTool = loginRequired ?? loginApproval ?? loginRunning ?? loginPreparing;
+  const tool = answer ?? approval ?? loginTool ?? submitted;
+  if (!tool) return;
+  if (loginTool) {
     const login = loginRequired
       ? displayText('activity', 'waitingForSignIn')
       : loginApproval
@@ -96,63 +110,65 @@ export function traceInteractionTitle(steps: readonly Message[]) {
         : loginRunning
           ? displayText('activity', 'authorizing')
           : displayText('activity', 'preparingSignIn');
-    if (answer) return displayText('activity', 'awaitingAnswer', [login]);
-    if (approval) return displayText('activity', 'awaitingApproval', [login]);
-    return login;
+    if (answer) return { tool, title: displayText('activity', 'awaitingAnswer', [login]) };
+    if (approval) return { tool, title: displayText('activity', 'awaitingApproval', [login]) };
+    return { tool, title: login };
   }
-  if (answer && approval) return displayText('activity', 'awaitingAnswerAndApproval');
-  if (answer) return displayText('activity', 'conversationTraceAwaitingAnswer');
-  if (approval) return displayText('activity', 'conversationTraceAwaitingApproval');
-  return submitted ? displayText('activity', 'submittedAwaitingConfirmation') : undefined;
+  if (answer && approval)
+    return { tool, title: displayText('activity', 'awaitingAnswerAndApproval') };
+  if (answer) return { tool, title: displayText('activity', 'conversationTraceAwaitingAnswer') };
+  if (approval)
+    return { tool, title: displayText('activity', 'conversationTraceAwaitingApproval') };
+  return { tool, title: displayText('activity', 'submittedAwaitingConfirmation') };
 }
 
-export function latestRunningTraceTool(steps: readonly Message[]) {
-  let tool: Message | undefined;
-  for (const step of steps) {
-    if (
-      step.role === 'tool' &&
-      !step.settled &&
-      step.status === 'running' &&
-      !step.executionUnconfirmed &&
-      step.dispatchCommitted !== false &&
-      step.approval?.state !== 'checking' &&
-      step.approval?.state !== 'reviewing' &&
-      step.approval?.state !== 'awaiting_user' &&
-      (!tool || (step.toolStartOrder ?? 0) >= (tool.toolStartOrder ?? 0))
-    )
-      tool = step;
-  }
-  return tool;
+export function traceInteractionTitle(steps: readonly Message[]) {
+  return traceInteraction(steps)?.title;
 }
 
-function TraceProgress() {
+function ThoughtIcon({ active }: { active: boolean }) {
+  const star = useRef<SVGPathElement>(null);
+  useLayoutEffect(() => {
+    const path = star.current;
+    if (!path?.animate) return;
+    // Keep the turn until we can sample its last visible pose before paint.
+    if (active) {
+      path.setAttribute('data-turning', '');
+      return;
+    }
+    if (!path.hasAttribute('data-turning')) return;
+    const { rotate, scale } = getComputedStyle(path);
+    path.removeAttribute('data-turning');
+    if (rotate === 'none') return;
+    const rest = Number.parseFloat(rotate) < 45 ? '0deg' : '90deg';
+    const settle = path.animate(
+      [
+        { rotate, scale },
+        { rotate: rest, scale: 1 },
+      ],
+      { duration: 280, easing: 'ease-in-out' },
+    );
+    return () => settle.cancel();
+  }, [active]);
   return (
     <svg
-      className="conversation-trace-progress shrink-0"
+      className={active ? 'trace-thought conversation-trace-progress' : 'trace-thought'}
       viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinejoin="round"
+      fill="currentColor"
+      stroke="none"
       aria-hidden="true"
       focusable="false"
     >
       <path
+        ref={star}
         className="conversation-trace-star"
-        d="M12 3.3 Q12.48 3.3 12.68 4.05 Q13.93 9.62 19.95 11.38 Q20.7 11.58 20.7 12 Q20.7 12.42 19.95 12.62 Q13.93 14.38 12.68 19.95 Q12.48 20.7 12 20.7 Q11.52 20.7 11.32 19.95 Q10.07 14.38 4.05 12.62 Q3.3 12.42 3.3 12 Q3.3 11.58 4.05 11.38 Q10.07 9.62 11.32 4.05 Q11.52 3.3 12 3.3Z"
+        d="M12 3.3Q12.45 3.3 12.65 4.05Q14.15 9.85 19.95 11.35Q20.7 11.55 20.7 12Q20.7 12.45 19.95 12.65Q14.15 14.15 12.65 19.95Q12.45 20.7 12 20.7Q11.55 20.7 11.35 19.95Q9.85 14.15 4.05 12.65Q3.3 12.45 3.3 12Q3.3 11.55 4.05 11.35Q9.85 9.85 11.35 4.05Q11.55 3.3 12 3.3Z"
       />
       <path
         className="conversation-trace-spark"
-        d="M20.25 0.95 Q20.76 3.25 23.05 3.75 Q20.76 4.25 20.25 6.55 Q19.74 4.25 17.45 3.75 Q19.74 3.25 20.25 0.95Z"
-        fill="currentColor"
-        stroke="none"
+        d="M21 0Q21.51 2.49 24 3Q21.51 3.51 21 6Q20.49 3.51 18 3Q20.49 2.49 21 0Z"
       />
-      <path
-        className="conversation-trace-dot"
-        d="M3.4 19.1 L4.7 20.4 3.4 21.7 2.1 20.4Z"
-        fill="currentColor"
-        stroke="none"
-      />
+      <path className="conversation-trace-dot" d="M3 19.45L4.55 21 3 22.55 1.45 21Z" />
     </svg>
   );
 }
@@ -162,7 +178,10 @@ export function ConversationTrace({
   steps,
   id,
   label,
+  target,
   browserSummary,
+  headingTool,
+  chainActive,
   running,
   showProgress,
   activeReasoning,
@@ -180,7 +199,10 @@ export function ConversationTrace({
   steps: readonly Message[];
   id: string;
   label: string;
+  target?: string;
   browserSummary?: boolean;
+  headingTool?: Message;
+  chainActive?: boolean;
   running: boolean;
   showProgress: boolean;
   activeReasoning?: Message;
@@ -209,11 +231,25 @@ export function ConversationTrace({
   const completedTitle =
     summarizeTools && singleTool ? completedToolSummary(singleTool) : undefined;
   const firstTool = steps.find((step) => step.role === 'tool');
-  const summaryIcon = browserSummary
-    ? browserControlIcon
-    : firstTool
-      ? toolIcon(firstTool)
-      : AiBrain01Icon;
+  const summaryTool = headingTool ?? firstTool;
+  const thinkingNow = !!activeReasoning && !headingTool && !interactionTitle;
+  // Start each thought at rest. Newly revealed copies join the same phase
+  // without restarting the independent sweep across the trace title.
+  const thoughtStart = useRef<Animation['startTime']>(null);
+  useLayoutEffect(() => {
+    if (!activeReasoning || !showProgress) thoughtStart.current = null;
+  }, [activeReasoning, showProgress]);
+  function alignTraceAnimation({ animationName, target }: AnimationEvent) {
+    const isStar = animationName.startsWith('conversation-trace-');
+    if (!isStar && animationName !== 'trace-plugin-pulse') return;
+    if (!(target instanceof Element)) return;
+    for (const animation of target.getAnimations()) {
+      if (!('animationName' in animation) || animation.animationName !== animationName) continue;
+      if (!isStar) animation.startTime = 0;
+      else if (thoughtStart.current === null) thoughtStart.current = animation.startTime;
+      else if (animation.playState === 'running') animation.startTime = thoughtStart.current;
+    }
+  }
   const panelId = useId();
   const firstKey = first?.presentationKey ?? first?.id;
   // A running singleton can acquire a group disclosure while its details are
@@ -233,14 +269,33 @@ export function ConversationTrace({
   const summary = (
     <TraceLine
       className="conversation-trace-line"
-      data-reasoning={!firstTool || !!activeReasoning || undefined}
+      data-reasoning={!firstTool || thinkingNow || undefined}
       status={running ? 'running' : undefined}
     >
       <TraceIcon>
-        {showProgress && !browserSummary ? <TraceProgress /> : <HugeiconsIcon icon={summaryIcon} />}
+        {thinkingNow || !summaryTool ? (
+          <ThoughtIcon active={thinkingNow && showProgress} />
+        ) : browserSummary && !headingTool ? (
+          <ToolGlyphIcon kind="browser" moving={false} />
+        ) : (
+          <ToolMessageIcon
+            message={summaryTool}
+            moving={running && showProgress && isToolMoving(summaryTool)}
+          />
+        )}
       </TraceIcon>
-      <TraceTitle title={label} aria-live="polite" aria-atomic="true">
+      <TraceTitle
+        title={target ? label + ' ' + target : label}
+        aria-live="polite"
+        aria-atomic="true"
+      >
         {label}
+        {target && (
+          <>
+            <span className="trace-target-space"> </span>
+            {target}
+          </>
+        )}
       </TraceTitle>
       <TraceIcon className="conversation-trace-chevron">
         <HugeiconsIcon icon={ArrowDown01Icon} />
@@ -250,6 +305,8 @@ export function ConversationTrace({
   return (
     <TraceCollapsible
       className="conversation-trace"
+      data-chain-active={chainActive || undefined}
+      onAnimationStartCapture={chainActive ? alignTraceAnimation : undefined}
       data-restored-expanded={restoredExpanded.has(id) || undefined}
       open={showSteps}
       onOpenChange={(next) => onToggle(id, next)}
@@ -311,11 +368,7 @@ export function ConversationTrace({
                   status={thinking ? 'running' : undefined}
                 >
                   <TraceIcon>
-                    {!grouped && thinking && showProgress ? (
-                      <TraceProgress />
-                    ) : (
-                      <HugeiconsIcon icon={AiBrain01Icon} />
-                    )}
+                    <ThoughtIcon active={thinking && showProgress} />
                   </TraceIcon>
                   <TraceTitle aria-live={grouped ? undefined : 'polite'}>
                     {thinking ? uiText('thinking') : uiText('thought')}

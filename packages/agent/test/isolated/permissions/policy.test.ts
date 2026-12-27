@@ -1123,7 +1123,7 @@ test('only the registered image generator skips routine review after trust and h
   }
 });
 
-test('manual fallback requires approval for workspace effects without granting Full', async () => {
+test('an explicit host approval requirement still applies to workspace processes', async () => {
   const capability = {
     kind: 'job',
     definitionId: 'shell.command',
@@ -1134,7 +1134,7 @@ test('manual fallback requires approval for workspace effects without granting F
       mode: 'accept_edits',
       manualApproval: true,
       workspaceTrust: true,
-      revision: 'guard-off',
+      revision: 'host-requires-approval',
       allowed: [capability],
     }),
     describeCapability: () => ({

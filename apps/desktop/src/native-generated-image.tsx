@@ -1,4 +1,4 @@
-import { useConversationReadActive } from '@kite-ai/ui/desktop';
+import { ToolGlyphIcon, useConversationReadActive } from '@kite-ai/ui/desktop';
 import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { createContext, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 
@@ -83,6 +83,7 @@ function ImageGenerationProgress({
       title={status ?? `${label} · ${description}`}
     >
       <span className="image-generation-badge">
+        <ToolGlyphIcon kind="generate" moving={running} />
         {status ?? (
           <>
             {estimated && <small>{uiText('generatedImageAbout')}</small>}

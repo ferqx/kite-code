@@ -1011,7 +1011,7 @@ try {
           Date.now() + 10000,
         );
         await permission.click();
-        await page.getByRole('menuitemradio', { name: /自动执行/ }).click();
+        await page.getByRole('menuitemradio', { name: /自动审批/ }).click();
         await observedState(
           page,
           (value) =>

@@ -154,17 +154,20 @@ export const PromptMarkdown = memo(function PromptMarkdown({
     // sizes after browser layout, then commit disclosure controls together.
     return observePromptLayout(content, (height) => {
       // The controls retain the CSS crop limit even while the prose is expanded.
-      const style = element.ownerDocument.defaultView!.getComputedStyle(toggle);
+      const view = element.ownerDocument.defaultView!;
+      const style = view.getComputedStyle(toggle);
       const limit = Number.parseFloat(style.maxHeight);
       let next: number | undefined;
       if (height > limit + 1) {
         const button = Number.parseFloat(style.getPropertyValue('--prompt-toggle-height')) || 0;
         const gap = Number.parseFloat(style.getPropertyValue('--prompt-toggle-gap')) || 0;
         const available = limit - button - gap;
-        next = Math.min(
-          available,
-          completeLineTrim(content, viewport.getBoundingClientRect().top + available),
-        );
+        // Line rectangles follow the bubble's visual scale while the crop uses layout pixels.
+        const bounds = viewport.getBoundingClientRect();
+        const scale =
+          bounds.height / Number.parseFloat(view.getComputedStyle(viewport).height) || 1;
+        const cutoff = bounds.top + available * scale;
+        next = Math.min(available, completeLineTrim(content, cutoff) / scale);
       }
       if (next === measuredTrim.current) return undefined;
       measuredTrim.current = next;

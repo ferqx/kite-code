@@ -112,6 +112,7 @@ export function BackgroundExecutions({
         <ExecutionGroup
           label={uiText('backgroundExecutionsSubagent')}
           executions={subagents}
+          stale={stale}
           busy={busy}
           subagentDetails={subagentDetails}
         />
@@ -195,6 +196,7 @@ function ExecutionGroup({
   stopReadOnly,
   shellDetails,
   subagentDetails,
+  stale,
   busy,
 }: {
   readonly label: string;
@@ -204,6 +206,7 @@ function ExecutionGroup({
   readonly stopReadOnly?: boolean;
   readonly shellDetails?: BackgroundExecutionsProps['shellDetails'];
   readonly subagentDetails?: BackgroundExecutionsProps['subagentDetails'];
+  readonly stale?: boolean;
   readonly busy: boolean;
 }) {
   const uiText = useTranslation('activity');
@@ -237,7 +240,14 @@ function ExecutionGroup({
               : undefined;
           const childIcon =
             execution.kind === 'subagent' ? (
-              <ChildAgentIcon identity={execution.childAgentIdentity} />
+              <ChildAgentIcon
+                identity={execution.childAgentIdentity}
+                moving={
+                  !stale &&
+                  !busy &&
+                  (execution.status === 'running' || execution.status === 'starting')
+                }
+              />
             ) : null;
           const row = (
             <>

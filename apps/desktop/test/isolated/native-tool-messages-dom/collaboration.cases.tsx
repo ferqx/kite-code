@@ -659,7 +659,8 @@ export function registerCollaborationTests() {
     const render = (
       started: boolean,
       completed: boolean,
-      workStatus: 'planned' | 'running' = 'running',
+      workStatus: 'planned' | 'running' | 'succeeded' = 'running',
+      observationUnavailable = false,
     ) =>
       act(async () =>
         f.root.render(
@@ -676,14 +677,14 @@ export function registerCollaborationTests() {
                 liveTools: [],
                 activeTurn: 'active-spawn',
                 executionUnconfirmed: false,
-                observationUnavailable: false,
+                observationUnavailable,
                 diagnostics: false,
                 renderOriginal: () => null,
                 agentProps: () =>
                   started
                     ? {
                         childDispatchId: 'spawn-carrier',
-                        childAgent: { name: '对账检查', workStatus },
+                        childAgent: { identity: 'accounting', name: '对账检查', workStatus },
                         childDetail: { label: '对账检查', onOpen: () => opens++ },
                       }
                     : {},
@@ -699,10 +700,28 @@ export function registerCollaborationTests() {
       await render(true, false);
       const row = f.host.querySelector<HTMLButtonElement>('.child-agent-creation-link')!;
       expect(row.textContent).toBe('对账检查·工作中');
+      const icon = row.querySelector(
+        '.child-agent-creation-line > :first-child > [data-child-icon]',
+      )!;
+      const drawing = icon.querySelector('svg[data-agent-glyph]')!;
+      expect(drawing).not.toBeNull();
+      expect(row.querySelector('[data-tool-glyph="agent"]')).toBeNull();
+      expect(icon.hasAttribute('data-moving')).toBe(true);
+      expect(icon.parentElement!.nextElementSibling?.textContent).toBe('对账检查');
       row.focus();
       await render(true, true, 'planned');
       expect(f.host.querySelector('.child-agent-creation-link')).toBe(row);
       expect(row.textContent).toBe('对账检查·工作中');
+      expect(icon.hasAttribute('data-moving')).toBe(true);
+      await render(true, true, 'running', true);
+      expect(icon.hasAttribute('data-moving')).toBe(false);
+      await render(true, true, 'running');
+      expect(icon.hasAttribute('data-moving')).toBe(true);
+      await render(true, true, 'succeeded');
+      expect(row.textContent).toBe('对账检查·已完成');
+      expect(row.querySelector('[data-child-icon]')).toBe(icon);
+      expect(row.querySelector('svg[data-agent-glyph]')).toBe(drawing);
+      expect(icon.hasAttribute('data-moving')).toBe(false);
       expect(row.ownerDocument.activeElement).toBe(row);
       await act(async () => row.click());
       expect(opens).toBe(1);
@@ -754,6 +773,8 @@ export function registerCollaborationTests() {
       await draw([fact]);
       const original = f.host.querySelector<HTMLElement>('.child-agent-creation-line')!;
       expect(original.textContent).toBe('子 Agent·已创建');
+      expect(original.querySelector('[data-tool-glyph="agent"]')).not.toBeNull();
+      expect(original.querySelector('.approval-child-icon, [data-moving]')).toBeNull();
       await draw([]);
       expect(f.host.querySelector('.child-agent-creation-line')).toBe(original);
       expect(f.host.textContent).not.toContain('创建子 Agent');

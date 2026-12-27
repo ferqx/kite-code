@@ -5,10 +5,15 @@ import {
   type JsonObject,
   type McpSourceOptions,
   readMcpSources,
+  saveWindowsSandboxEnabled,
   selectedSources,
   writeMcpSourceEntry,
 } from '@kite-ai/agent/config';
-import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
+import {
+  createPrivateText,
+  privateDirectory,
+  temporaryDirectory,
+} from '../../../../tests/fixtures/test-filesystem';
 import { resolveSettings } from '../../src/configuration/resolve-settings';
 import { projectSettings, readProject, userSettings } from '../../src/configuration-document';
 import { createUserConfiguration, routeId } from '../../src/user-configuration';
@@ -16,6 +21,34 @@ import {
   manualWebSearchConfiguration,
   webSearchPreference,
 } from '../../src/web-search-configuration';
+
+test('sandbox.enabled is user-only and preserves comments and unrelated preferences', () => {
+  const home = temporaryDirectory('kite-sandbox-preference-');
+  const file = join(home, 'kite-code.jsonc');
+  try {
+    createPrivateText(file, '{\n  // keep this\n  "network": { "proxy": "direct" },\n}\n');
+    for (const enabled of [false, true, false]) {
+      saveWindowsSandboxEnabled(enabled, file);
+      const text = readFileSync(file, 'utf8');
+      expect(text).toContain('// keep this');
+      expect(text).toContain('"proxy": "direct"');
+      const user = createUserConfiguration(file).read();
+      expect(userSettings({ sandbox: { enabled } }).sandbox).toEqual({ enabled });
+      expect(user.value.network).toEqual({ proxy: 'direct' });
+      expect(text).toContain('"enabled": ' + enabled);
+      saveWindowsSandboxEnabled(enabled, file);
+      expect(readFileSync(file, 'utf8')).toBe(text);
+    }
+    expect(() => projectSettings({ sandbox: { enabled: true } })).toThrow();
+    expect(() => userSettings({ sandbox: { enabled: 'false' } })).toThrow();
+    const malformed = '{"sandbox":{"enabled":false,"enabled":true}}';
+    writeFileSync(file, malformed);
+    expect(() => saveWindowsSandboxEnabled(true, file)).toThrow();
+    expect(readFileSync(file, 'utf8')).toBe(malformed);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
 
 test('two Profiles share just the global MCP definition and compare the same file revision', () => {
   const base = temporaryDirectory('kite-global-settings-');

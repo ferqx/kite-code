@@ -221,7 +221,7 @@ export async function windowsShellAssets(
   shell: string;
   windows: WindowsShellBackend & { stateRoot: string };
 }> {
-  const { runner } = runnerAsset();
+  const runner = runnerAsset('shell');
   const powerShellAssets = async (gitExecutable?: string) => {
     const powerShell = await discoverPreferredWindowsPowerShell();
     if (gitExecutable) {
@@ -1293,34 +1293,52 @@ export function enableWindowsShellDiagnostics(stateRoot: string) {
   });
 }
 
-function runnerAsset() {
-  if (process.platform !== 'win32' || !import.meta.url.endsWith('.js'))
+const shellFiles = ['kite-windows-runner.exe', 'ktipc.dll'];
+const guardFiles = {
+  install: 'Install Kite Sandbox Server.exe',
+  remove: 'Uninstall Kite Sandbox Server.exe',
+};
+const runtimeFiles = [...shellFiles, ...Object.values(guardFiles)];
+
+function runnerAsset(kind: 'shell' | 'install' | 'remove', desktopRuntimeRoot?: string) {
+  if (process.platform !== 'win32' || (!desktopRuntimeRoot && !import.meta.url.endsWith('.js')))
     throw Error('windows_shell_asset_unavailable');
-  const module = dirname(fileURLToPath(import.meta.url));
+  // Electron Main bundles this module into main.cjs. Only its verified runtime
+  // owns the runner, never the source URL inlined by the bundler.
+  const module = desktopRuntimeRoot
+    ? join(desktopRuntimeRoot, 'code/@kite-ai/agent')
+    : dirname(fileURLToPath(import.meta.url));
   const root = join(
     basename(module) === 'jobs' ? dirname(module) : module,
     'platform/process/windows-shell',
   );
   const manifest = JSON.parse(readFileSync(join(root, 'manifest.json'), 'utf8'));
+  const required = kind === 'shell' ? shellFiles : [...shellFiles, guardFiles[kind]];
   if (
     manifest.protocol !== protocol ||
     manifest.runtime !== 'windows-restricted-token' ||
-    Object.keys(manifest.files).sort().join(',') !== 'kite-windows-runner.exe,ktipc.dll'
+    !manifest.files ||
+    Object.keys(manifest.files).some((file) => !runtimeFiles.includes(file)) ||
+    required.some((file) => !Object.hasOwn(manifest.files, file))
   )
     throw Error('windows_shell_asset_invalid');
   verifyWindowsBaseline(manifest.minimumWindowsVersion, release());
-  const runner = join(root, 'kite-windows-runner.exe');
-  for (const [file, hash] of Object.entries(manifest.files))
-    if (digest(join(root, file)) !== hash) throw Error('windows_shell_asset_changed');
-  return { runner, root };
+  for (const file of required)
+    if (digest(join(root, file)) !== manifest.files[file])
+      throw Error('windows_shell_asset_changed');
+  return join(root, kind === 'shell' ? 'kite-windows-runner.exe' : guardFiles[kind]);
 }
 
-export function windowsSandboxGuard(action: 'dismiss' | 'enable' | 'status' | 'remove') {
+export function windowsSandboxGuard(
+  action: 'enable' | 'request' | 'status' | 'remove',
+  desktopRuntimeRoot?: string,
+) {
   if (process.platform !== 'win32' || process.arch !== 'x64') return Promise.resolve(1);
   const result = new Promise<number>((resolve) => {
-    const { runner } = runnerAsset();
-    const child = spawn(runner, [`--guard-${action}`], {
-      cwd: dirname(runner),
+    const kind = action === 'status' ? 'shell' : action === 'remove' ? 'remove' : 'install';
+    const guard = runnerAsset(kind, desktopRuntimeRoot);
+    const child = spawn(guard, [`--guard-${action}`], {
+      cwd: dirname(guard),
       stdio: 'ignore',
       windowsHide: true,
     });

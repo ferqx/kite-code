@@ -4,6 +4,7 @@ use std::{
     fs::{File, OpenOptions},
     io::Read,
     os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
+    sync::atomic::{AtomicU32, Ordering},
     time::{Duration, Instant},
 };
 use windows::{
@@ -89,7 +90,8 @@ use windows::Win32::System::Registry::*;
 const KEY: windows::core::PCWSTR = w!("Software\\Kite\\SandboxGuard");
 pub const HIDDEN: u32 = 1;
 pub const ENABLED: u32 = 2;
-pub fn choice() -> u32 {
+// Existing Windows installs may not have written a user JSONC preference yet.
+fn legacy_choice() -> u32 {
     let mut value = 0u32;
     let mut size = 4;
     unsafe {
@@ -111,36 +113,110 @@ pub fn choice() -> u32 {
         }
     }
 }
-pub fn remember(value: u32) -> bool {
-    unsafe {
-        let mut key = HKEY::default();
-        if RegCreateKeyExW(
-            HKEY_CURRENT_USER,
-            KEY,
-            0,
-            None,
-            REG_OPTION_NON_VOLATILE,
-            KEY_SET_VALUE,
-            None,
-            &mut key,
-            None,
-        )
-        .is_err()
-        {
-            return false;
+
+// Manual edits take effect at startup. Only an explicit desktop decision
+// updates this process's choice while it is running.
+fn configured_choice(text: &str) -> Result<Option<u32>, ()> {
+    #[derive(serde::Deserialize)]
+    struct Settings {
+        #[serde(default, deserialize_with = "read_switch")]
+        sandbox: Option<bool>,
+    }
+    fn read_switch<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Option<bool>, D::Error> {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Switch {
+            enabled: bool,
         }
-        let result = RegSetKeyValueW(
-            key,
-            None,
-            w!("Choice"),
-            REG_DWORD.0,
-            Some((&value as *const u32).cast()),
-            4,
+        <Switch as serde::Deserialize>::deserialize(de).map(|value| Some(value.enabled))
+    }
+    let options = jsonc_parser::ParseOptions {
+        allow_comments: true,
+        allow_trailing_commas: true,
+        allow_loose_object_property_names: false,
+        allow_missing_commas: false,
+        allow_single_quoted_strings: false,
+        allow_hexadecimal_numbers: false,
+        allow_unary_plus_numbers: false,
+        allow_bare_decimal_point_numbers: false,
+        allow_non_finite_numbers: false,
+        allow_extended_string_escapes: false,
+    };
+    let user: Settings =
+        jsonc_parser::parse_to_serde_value(text.trim_start_matches('\u{feff}'), &options)
+            .map_err(|_| ())?;
+    Ok(user
+        .sandbox
+        .map(|enabled| if enabled { ENABLED } else { HIDDEN }))
+}
+
+fn read_choice() -> Result<Option<u32>, ()> {
+    const LIMIT: u64 = 1024 * 1024;
+    let home = std::env::home_dir()
+        .filter(|path| path.is_absolute())
+        .ok_or(())?;
+    let path = home.join(".kite-code").join("kite-code.jsonc");
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(()),
+    };
+    let info = file.metadata().map_err(|_| ())?;
+    if !info.is_file() || info.len() > LIMIT {
+        return Err(());
+    }
+    let mut text = String::new();
+    file.take(LIMIT + 1)
+        .read_to_string(&mut text)
+        .map_err(|_| ())?;
+    if text.len() as u64 > LIMIT {
+        return Err(());
+    }
+    configured_choice(&text)
+}
+
+fn selection() -> &'static AtomicU32 {
+    static CHOICE: std::sync::OnceLock<AtomicU32> = std::sync::OnceLock::new();
+    CHOICE.get_or_init(|| {
+        AtomicU32::new(match read_choice() {
+            Ok(Some(value)) => value,
+            Ok(None) => legacy_choice(),
+            Err(()) => HIDDEN,
+        })
+    })
+}
+
+pub fn choice() -> u32 {
+    selection().load(Ordering::Acquire)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_a_boolean_user_switch_can_enable_the_sandbox() {
+        assert_eq!(configured_choice(r#"{"providers":{}}"#), Ok(None));
+        assert_eq!(
+            configured_choice(r#"{/*test*/"sandbox":{"enabled":false,},}"#),
+            Ok(Some(HIDDEN))
         );
-        let _ = RegCloseKey(key);
-        result.is_ok()
+        assert_eq!(
+            configured_choice(r#"{"sandbox":{"enabled":true}}"#),
+            Ok(Some(ENABLED))
+        );
+        for broken in [
+            r#"{"sandbox":null}"#,
+            r#"{"sandbox":{"enabled":"true"}}"#,
+            r#"{"sandbox":{"enabled":true,"enabled":false}}"#,
+            r#"{"sandbox":{"enabled":true,"other":1}}"#,
+            r#"{sandbox: {enabled: true}}"#,
+            r#"{"sandbox":{"enabled": true}"#,
+        ] {
+            assert!(configured_choice(broken).is_err(), "{broken}");
+        }
     }
 }
+
 impl Lease {
     pub fn live(&self) -> bool {
         let handle = HANDLE(self.file.as_raw_handle());
@@ -151,24 +227,37 @@ impl Lease {
 // Keep a dedicated, unused identity for liveness only. Recheck the current user,
 // SCM process and the open channel every time. Never pass this identity to a Job.
 pub fn status() -> u32 {
+    check_service(None)
+}
+
+pub fn check_service(decision: Option<bool>) -> u32 {
     static HEALTH: std::sync::Mutex<Option<Lease>> = std::sync::Mutex::new(None);
     let Ok(mut health) = HEALTH.lock() else {
         return HIDDEN;
     };
-    let selection = choice();
-    if selection != ENABLED {
+    if decision == Some(false) {
+        selection().store(HIDDEN, Ordering::Release);
         *health = None;
-        return if selection == 0 { 0 } else { HIDDEN };
+        return HIDDEN;
     }
-    if health.as_ref().is_some_and(Lease::live) {
-        return ENABLED;
+    let current = choice();
+    if decision.is_none() && current != ENABLED {
+        *health = None;
+        return if current == 0 { 0 } else { HIDDEN };
     }
-    *health = acquire();
-    if health.is_some() {
-        ENABLED
-    } else {
-        HIDDEN
+    if !health.as_ref().is_some_and(Lease::live) {
+        *health = acquire();
     }
+    if health.is_none() {
+        return HIDDEN;
+    }
+    if decision == Some(true) {
+        if !matches!(read_choice(), Ok(Some(ENABLED))) {
+            return HIDDEN;
+        }
+        selection().store(ENABLED, Ordering::Release);
+    }
+    ENABLED
 }
 
 pub fn target() -> Option<std::path::PathBuf> {

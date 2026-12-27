@@ -62,6 +62,7 @@ const { windowsShellFixture } = await import(
 );
 const { createDefaultProcessConfiguration } = await import('../../src/configuration');
 const { initializeLivePermissionFixture } = await import('./live-permission-fixture');
+const { localModelConfiguration } = await import('./user-configuration-fixture');
 const workspace = join(root, 'workspace'),
   control = join(root, 'control'),
   stateRoot = join(root, 'state');
@@ -71,12 +72,7 @@ privateDirectory(profile.profilePath);
 const config = join(profile.profilePath, 'config.jsonc');
 writeFileSync(
   config,
-  JSON.stringify({
-    modelId: 'fixed',
-    models: [
-      { id: 'fixed', provider: 'compatible', model: 'unused', baseURL: 'http://127.0.0.1:9/v1' },
-    ],
-  }),
+  JSON.stringify(localModelConfiguration('http://127.0.0.1:9/v1', { id: 'fixed' })),
 );
 const assets = await windowsShellFixture();
 const host = createDefaultProcessConfiguration({

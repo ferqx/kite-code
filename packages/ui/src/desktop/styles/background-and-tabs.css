@@ -1316,13 +1316,20 @@
   flex: none;
   font-size: inherit;
 }
+.kite-client :is(.child-agent-creation-group, .agent-result-group) > .conversation-trace-trigger {
+  inline-size: 100%;
+}
 .kite-client .child-agent-creation-icons {
   display: flex;
   align-items: center;
   flex: none;
   gap: 4px;
-  max-inline-size: 35%;
-  overflow: hidden;
+}
+.kite-client .child-agent-icon-count {
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 .kite-client .child-agent-creation-link {
   width: 100%;

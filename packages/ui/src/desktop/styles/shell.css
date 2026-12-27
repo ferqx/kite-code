@@ -1169,9 +1169,12 @@ body {
     margin-bottom: var(--conversation-message-gap);
     max-width: 85%;
     width: fit-content;
+  }
+  .user-message-content {
     display: flex;
     flex-direction: column;
     align-items: flex-end;
+    transform-origin: right bottom;
   }
   .user-message-body {
     --user-message-padding-block: 12px;

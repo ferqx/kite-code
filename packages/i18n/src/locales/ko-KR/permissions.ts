@@ -1,15 +1,13 @@
 export default {
   'placeholder': '승인 방식',
-  'heading': '작업 요청을 어떻게 승인할까요?',
-  'helper': '현재 채팅의 승인 방식 선택',
   'followDefault': '기본값 사용',
   'accept_editsLabel': '작업 공간 내 편집',
   'accept_editsMenuLabel': '작업 공간 내 편집',
   'accept_editsDetail':
     '작업 공간의 일반 파일을 읽고 쓸 수 있습니다. 외부 파일 접근과 인터넷 사용은 승인이 필요합니다.',
-  'autoLabel': '자동 실행',
-  'autoMenuLabel': '자동 실행',
-  'autoDetail': '확인된 작업은 바로 실행하고 추가 권한이 필요하면 물어봅니다.',
+  'autoLabel': '자동 승인',
+  'autoMenuLabel': '자동 승인',
+  'autoDetail': '일반 작업은 바로 실행하고 위험한 명령은 Kite가 자동으로 검토합니다.',
   'fullLabel': '전체 액세스',
   'fullMenuLabel': '전체 액세스',
   'fullDetail':

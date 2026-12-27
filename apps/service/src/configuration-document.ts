@@ -107,6 +107,7 @@ const workspace = z.strictObject({
   agent: workspaceAgent.optional(),
 });
 const user = workspace.extend({
+  sandbox: z.strictObject({ enabled: z.boolean() }).optional(),
   ui: z
     .strictObject({
       theme: z.enum(['dark', 'light']).optional(),

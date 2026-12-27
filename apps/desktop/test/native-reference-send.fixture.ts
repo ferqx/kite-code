@@ -76,6 +76,12 @@ try {
   await prompt.fill('hello');
   let send = page.getByRole('button', { name: '发送明确的新轮次', exact: true });
   await send.click();
+  function quoteState() {
+    return page.evaluate(() => ({
+      selected: getSelection()?.toString().trim(),
+      highlighted: Array.from(CSS.highlights.get('kite-quotation') ?? [], (r) => r.toString()),
+    }));
+  }
   async function quote(comment = '') {
     const answer = page.locator('article.assistant:not(.responding) .typeset-chat').first();
     await answer.waitFor();
@@ -88,18 +94,57 @@ try {
     assert.equal(await page.locator('.kite-ref-popup').count(), 0);
     const add = page.locator('.kite-ref-popup > button');
     if (!comment) {
+      async function clearAtBottom(selector: string) {
+        const surface = page.locator(selector).first();
+        const box = (await surface.boundingBox())!;
+        await surface.click({ position: { x: box.width / 2, y: box.height - 8 } });
+        await add.waitFor({ state: 'detached' });
+        assert.deepEqual(await quoteState(), { selected: '', highlighted: [] });
+      }
+      await page.locator('article.user .typeset-chat p').first().click({ position, clickCount: 3 });
+      await add.waitFor();
+      assert.deepEqual(await quoteState(), { selected: 'hello', highlighted: [] });
+      await page.keyboard.press('Escape');
       await answer.locator('.file-link').first().click({ clickCount: 3 });
       await add.waitFor();
       await page.waitForTimeout(350);
-      assert.equal(
-        await page.evaluate(() => getSelection()?.toString().trim()),
-        '文件 报告.docx 的说明',
-      );
+      assert.deepEqual(await quoteState(), { selected: '文件 报告.docx 的说明', highlighted: [] });
       assert.equal(await page.getByText(/无法打开文件/).count(), 0);
       await page.keyboard.press('Escape');
+
+      const last = answer.locator('p').last();
+      const lastText = '你好！有什么需要我帮忙的？';
+      await last.click({ position, clickCount: 3 });
+      await add.waitFor();
+      assert.deepEqual(await quoteState(), { selected: lastText, highlighted: [] });
+      // The native range can include the placeholder without including it in toString().
+      assert.equal(await prompt.evaluate((el) => getSelection()?.containsNode(el, true)), false);
+      await clearAtBottom('.conversation-viewport');
+
+      await prompt.fill('保留这份草稿');
+      const bounds = (await last.boundingBox())!;
+      await page.mouse.move(bounds.x + position.x, bounds.y + position.y);
+      for (const clickCount of [1, 2, 3]) {
+        await page.mouse.down({ clickCount });
+        if (clickCount === 3) {
+          const outsidePrompt = await prompt.evaluate(async (el) => {
+            await new Promise(requestAnimationFrame);
+            return !getSelection()?.containsNode(el, true);
+          });
+          assert.ok(outsidePrompt);
+          assert.deepEqual(await quoteState(), { selected: lastText, highlighted: [] });
+        }
+        await page.mouse.up({ clickCount });
+      }
+      await add.waitFor();
+      await clearAtBottom('.conversation-viewport .reading-column');
+      assert.equal(await promptText(prompt), '保留这份草稿');
+      await prompt.fill('');
     }
     await paragraph.click({ position, clickCount: 3 });
     await add.hover();
+    const text = await paragraph.innerText();
+    assert.deepEqual(await quoteState(), { selected: text, highlighted: [] });
     assert.ok(
       await add.evaluate((button) => {
         const panel = button.parentElement!;
@@ -114,22 +159,48 @@ try {
       }),
     );
     await add.click();
-    if (comment) await page.locator('.kite-ref-popup textarea').fill(comment);
+    const editor = page.locator('.kite-ref-popup textarea');
+    await editor.waitFor();
+    assert.deepEqual(await quoteState(), { selected: '', highlighted: [text] });
+    if (comment) await editor.fill(comment);
     await page.locator('.kite-ref-save').click();
     await page.locator('.kite-ref-chip').waitFor();
     assert.equal(await prompt.evaluate((el) => el === document.activeElement), true);
     const badge = page.locator('.kite-ref-mark').first();
     await badge.waitFor();
-    const bounds = await badge.boundingBox();
-    const end = await paragraph.evaluate((el) => {
+    assert.deepEqual(await quoteState(), { selected: '', highlighted: [text] });
+    if (!comment) {
+      await paragraph.click({ position, clickCount: 3 });
+      await add.waitFor();
+      assert.deepEqual(await quoteState(), { selected: text, highlighted: [] });
+      assert.ok(await badge.isVisible());
+      await paragraph.click({ position });
+      await add.waitFor({ state: 'detached' });
+      assert.deepEqual(await quoteState(), { selected: '', highlighted: [text] });
+    }
+    // Adding the chip can resize the viewport. Compare the badge and the
+    // paragraph in the same frame on both sides of the scroll adjustment.
+    const placements = await paragraph.evaluate(async (el) => {
       const range = document.createRange();
       range.selectNodeContents(el);
-      const rects = Array.from(range.getClientRects()).filter((r) => r.width > 0);
-      const last = rects[rects.length - 1]!;
-      return { right: last.right, center: last.top + last.height / 2 };
+      const samples = [];
+      for (let i = 0; i < 3; i++) {
+        if (i) await new Promise(requestAnimationFrame);
+        const bounds = document.querySelector('.kite-ref-mark')!.getBoundingClientRect();
+        const last = Array.from(range.getClientRects())
+          .filter((r) => r.width > 0)
+          .at(-1)!;
+        samples.push({
+          gap: bounds.left - last.right,
+          offset: bounds.y + bounds.height / 2 - (last.top + last.height / 2),
+        });
+      }
+      return samples;
     });
-    assert.ok(bounds && Math.abs(bounds.x - end.right - 5) < 1);
-    assert.ok(Math.abs(bounds.y + bounds.height / 2 - end.center) < 1);
+    for (const { gap, offset } of placements) {
+      assert.ok(Math.abs(gap - 5) < 1);
+      assert.ok(Math.abs(offset) < 1);
+    }
     await badge.click();
     const popup = page.locator('.kite-ref-popup');
     const panel = await popup.boundingBox();

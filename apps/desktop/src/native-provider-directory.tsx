@@ -29,6 +29,7 @@ import {
   type NativeModelSettingsState,
 } from './native-model-settings';
 import { providerDisplayLabel } from './native-provider-labels';
+import { type ProviderBrand, ProviderMark, providerMarkName } from './native-provider-mark';
 import {
   compatibleProviderBrands as brands,
   type CompatibleProviderPreset,
@@ -76,45 +77,6 @@ function protocolLabel(protocol?: Connection['protocol']) {
   return protocol === 'responses' ? 'Responses' : 'Chat Completions';
 }
 
-type Brand = NativeProvider | (typeof brands)[number][0];
-
-function markName(provider: NativeProvider, baseURL?: string, presetId?: string): Brand {
-  if (provider !== 'compatible') return provider;
-  const base = baseURL?.replace(/\/+$/, '');
-  if (base && /^https:\/\/[\w-]+\.openai\.azure\.com\/openai\/v1$/.test(base)) return 'azure';
-  if (base && /^https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/[\w-]+\/ai\/v1$/.test(base))
-    return 'cloudflare';
-  if (base && /^https:\/\/bedrock-runtime\.[\w-]+\.amazonaws\.com\/openai\/v1$/.test(base))
-    return 'bedrock';
-  const id =
-    presetId ?? (base && compatibleProviderPresets.find((item) => item.baseURL === base)?.id);
-  return brands.find(([brand]) => id?.startsWith(`${brand}-`))?.[0] ?? provider;
-}
-
-// Brand presentation is derived locally. It never identifies a route or changes credentials.
-export function ProviderMark({
-  provider,
-  baseURL,
-  presetId,
-}: {
-  provider?: NativeProvider;
-  baseURL?: string;
-  presetId?: string;
-}) {
-  const name = provider ? markName(provider, baseURL, presetId) : 'models';
-  return (
-    <span className={`provider-symbol provider-symbol-${name}`} aria-hidden="true">
-      {name === 'codex' ? (
-        <SettingsActionIcon name="codex" />
-      ) : name === 'compatible' || name === 'models' ? (
-        <SettingsActionIcon name={name} />
-      ) : name === 'llamacpp' || name === 'sglang' ? (
-        <SettingsActionIcon name="compatible" />
-      ) : null}
-    </span>
-  );
-}
-
 // A stable accent follows a connection from the directory into its editor.
 function ConnectionMark({ provider, item }: { provider: Provider; item: Connection }) {
   let tone = 0;
@@ -130,7 +92,7 @@ function match(query: string, ...parts: (string | undefined)[]) {
   return !query || parts.some((value) => value?.toLocaleLowerCase().includes(query));
 }
 
-function suggestions(providers: Provider[], assigned: Set<Brand>, query: string) {
+function suggestions(providers: Provider[], assigned: Set<ProviderBrand>, query: string) {
   const results: { label: string; provider: Provider; preset?: CompatibleProviderPreset }[] = [];
   for (const kind of ['openai', 'deepseek', 'ollama', 'compatible'] as const) {
     const provider = providers.find((entry) => entry.id === kind);
@@ -181,7 +143,7 @@ function connectionStatus(provider: Provider, item: Connection): ConnectionStatu
 
 function catalog(providers: Provider[], models: Model[]) {
   const used = new Set<string>();
-  const configured = new Set<Brand>();
+  const configured = new Set<ProviderBrand>();
   const byId = new Map(models.map((model) => [model.id, model]));
   const entries = providers.flatMap((provider) =>
     provider.connections.map((item) => {
@@ -191,7 +153,7 @@ function catalog(providers: Provider[], models: Model[]) {
         used.add(id);
         return true;
       });
-      const brand = markName(provider.id, item.baseURL);
+      const brand = providerMarkName(provider.id, item.baseURL);
       let status = connectionStatus(provider, item);
       if (
         ['configured', 'credentialAvailable', 'credentialUnverified'].includes(status) &&

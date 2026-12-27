@@ -1,0 +1,147 @@
+.kite-client [data-tool-glyph],
+.kite-client [data-agent-glyph],
+.kite-client .trace-thought {
+  --glyph-ground: var(--background);
+  display: block;
+  flex: none;
+  overflow: visible;
+}
+@media (forced-colors: active) {
+  .kite-client [data-agent-glyph] {
+    forced-color-adjust: none;
+    color: CanvasText;
+    --agent-feature: Canvas;
+    --agent-tongue: Canvas;
+    --agent-light: CanvasText;
+    --agent-beak: Canvas;
+    --agent-mane: CanvasText;
+    --agent-cub: CanvasText;
+  }
+}
+.kite-client [data-tool-glyph] {
+  & .glyph-face {
+    fill: color-mix(in srgb, currentColor 5%, transparent);
+  }
+  & .glyph-paper {
+    fill: var(--glyph-ground);
+  }
+  & .glyph-tint,
+  & .glyph-glass {
+    fill: color-mix(in srgb, currentColor 11%, var(--glyph-ground));
+  }
+  & .glyph-glass {
+    stroke-width: 2.15;
+  }
+  & .glyph-front {
+    fill: color-mix(in srgb, currentColor 8%, var(--glyph-ground));
+  }
+  & .glyph-dot {
+    stroke: none;
+    fill: currentColor;
+  }
+  & .glyph-solid {
+    fill: currentColor;
+  }
+}
+
+.kite-client .trace-thought > path {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.kite-client .conversation-trace-star {
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linejoin: round;
+}
+.kite-client .conversation-trace-spark {
+  scale: 0.82;
+  opacity: 0.82;
+}
+.kite-client .conversation-trace-dot {
+  scale: 0.9;
+  opacity: 0.76;
+}
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .kite-client .child-agent-icon-slot[data-moving],
+  .kite-client [data-slot="trace-icon"] > .kite-plugin-identity[data-moving] {
+    animation: trace-plugin-pulse 2.15s ease-in-out infinite;
+  }
+}
+@keyframes trace-plugin-pulse {
+  0%,
+  100% {
+    scale: 1;
+  }
+  50% {
+    scale: 0.88;
+  }
+}
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .kite-client .trace-thought > path {
+    transition: color 280ms ease-out;
+  }
+  .kite-client [data-slot="trace-icon"] > [data-tool-glyph][data-moving],
+  .kite-client .conversation-trace-progress {
+    color: var(--foreground);
+  }
+  .kite-client .trace-thought {
+    --trace-sparkle-cycle: 1.5s;
+  }
+  .kite-client .conversation-trace-star[data-turning] {
+    /* Quadratic ease-out. The two smaller stars pulse in place on their own curves. */
+    animation: conversation-trace-star-turn var(--trace-sparkle-cycle)
+      cubic-bezier(0.333333, 0.666667, 0.666667, 1) infinite;
+  }
+  .kite-client .conversation-trace-progress .conversation-trace-spark {
+    animation: conversation-trace-spark-glow var(--trace-sparkle-cycle) ease-in-out infinite;
+  }
+  .kite-client .conversation-trace-progress .conversation-trace-dot {
+    animation: conversation-trace-dot-glow var(--trace-sparkle-cycle) ease-in-out infinite;
+  }
+}
+
+/* A quarter turn returns the four-point star to its original silhouette. */
+@keyframes conversation-trace-star-turn {
+  0% {
+    rotate: 0deg;
+    scale: 1;
+  }
+  21% {
+    scale: 1.04;
+  }
+  56%,
+  100% {
+    scale: 1;
+  }
+  60%,
+  100% {
+    rotate: 90deg;
+  }
+}
+@keyframes conversation-trace-spark-glow {
+  0%,
+  38%,
+  66%,
+  100% {
+    opacity: 0.68;
+    scale: 0.82;
+  }
+  53.5% {
+    opacity: 1;
+    scale: 1.46;
+  }
+}
+@keyframes conversation-trace-dot-glow {
+  0%,
+  38%,
+  66%,
+  94.5%,
+  100% {
+    opacity: 0.62;
+    scale: 0.9;
+  }
+  78% {
+    opacity: 1;
+    scale: 1.76;
+  }
+}

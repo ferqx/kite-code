@@ -2,7 +2,15 @@ import { SlackIcon, WpsOfficeIcon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { pluginBrandIdentity } from '@kite-ai/plugins/brand';
 
-export function PluginIdentity({ id, name }: { id: string; name: string }) {
+export function PluginIdentity({
+  id,
+  name,
+  moving,
+}: {
+  id: string;
+  name: string;
+  moving?: boolean;
+}) {
   const app = id.startsWith('kite-apps:') ? id.slice('kite-apps:'.length) : undefined;
   const brand = pluginBrandIdentity(id);
   const inline = brand === 'slack' ? SlackIcon : brand === 'wps-office' ? WpsOfficeIcon : undefined;
@@ -27,6 +35,7 @@ export function PluginIdentity({ id, name }: { id: string; name: string }) {
       data-tone={tone}
       data-app={app}
       data-brand={brand}
+      data-moving={moving || undefined}
       aria-hidden="true"
     >
       {inline ? (

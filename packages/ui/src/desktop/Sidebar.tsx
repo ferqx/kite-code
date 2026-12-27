@@ -1,8 +1,4 @@
 import {
-  AiChat01Icon,
-  AiElementsIcon,
-  AiFolder01Icon,
-  AiSchedulingIcon,
   ArrowDown01Icon,
   Clock01Icon,
   CommentAdd01Icon,
@@ -10,10 +6,13 @@ import {
   Folder02Icon,
   FolderPlusIcon,
   Home03Icon,
+  Layers01Icon,
+  MessageSquarePlusIcon,
   MoreHorizontalIcon,
+  PuzzleIcon,
   Search01Icon,
 } from '@hugeicons/core-free-icons';
-import { HugeiconsIcon } from '@hugeicons/react';
+import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react';
 import { PushPinSimpleIcon } from '@phosphor-icons/react';
 import {
   type KeyboardEvent,
@@ -1347,6 +1346,13 @@ export interface PageActions {
   connection?: { label: string; run: () => void };
   openFile?: (path: string) => void;
 }
+
+function PrimaryNavigationIcon({ icon }: { icon: IconSvgElement }) {
+  return (
+    <HugeiconsIcon icon={icon} strokeWidth={1.75} data-icon="inline-start" aria-hidden="true" />
+  );
+}
+
 export function Sidebar({
   actions,
   connectionLabel,
@@ -1607,7 +1613,7 @@ export function Sidebar({
               aria-current={newConversationSelected ? 'page' : undefined}
               disabled={!actions.resumeNewConversation && (props.busy || props.mutationBusy)}
               onClick={actions.resumeNewConversation ?? actions.newSession}
-              icon={<HugeiconsIcon data-icon="inline-start" icon={AiChat01Icon} />}
+              icon={<PrimaryNavigationIcon icon={MessageSquarePlusIcon} />}
             >
               {copy('newChat')}
             </SidebarNavigationAction>
@@ -1628,7 +1634,7 @@ export function Sidebar({
               className={activePage === 'outputLibrary' ? 'selected' : undefined}
               aria-current={activePage === 'outputLibrary' ? 'page' : undefined}
               onClick={actions.outputLibrary}
-              icon={<HugeiconsIcon data-icon="inline-start" icon={AiFolder01Icon} />}
+              icon={<PrimaryNavigationIcon icon={Layers01Icon} />}
             >
               {copy('library')}
             </SidebarNavigationAction>
@@ -1638,7 +1644,7 @@ export function Sidebar({
               className="scheduled-tasks-navigation"
               aria-current={activePage === 'scheduledTasks' ? 'page' : undefined}
               onClick={actions.scheduledTasks}
-              icon={<HugeiconsIcon data-icon="inline-start" icon={AiSchedulingIcon} />}
+              icon={<PrimaryNavigationIcon icon={Clock01Icon} />}
             >
               {copy('schedule')}
             </SidebarNavigationAction>
@@ -1647,7 +1653,7 @@ export function Sidebar({
             <SidebarNavigationAction
               aria-current={activePage === 'plugins' ? 'page' : undefined}
               onClick={actions.plugins}
-              icon={<HugeiconsIcon data-icon="inline-start" icon={AiElementsIcon} />}
+              icon={<PrimaryNavigationIcon icon={PuzzleIcon} />}
             >
               {copy('plugins')}
             </SidebarNavigationAction>

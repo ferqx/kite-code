@@ -13,10 +13,6 @@ Object.defineProperty(dom.window, 'ResizeObserver', {
   configurable: true,
   value: TestResizeObserver,
 });
-Object.defineProperty(dom.window.HTMLCanvasElement.prototype, 'getContext', {
-  configurable: true,
-  value: () => null,
-});
 Object.defineProperty(dom.window.HTMLElement.prototype, 'scrollIntoView', {
   configurable: true,
   value: () => {},
@@ -30,7 +26,6 @@ const globals = {
   HTMLElement: dom.window.HTMLElement,
   HTMLFormElement: dom.window.HTMLFormElement,
   HTMLInputElement: dom.window.HTMLInputElement,
-  HTMLCanvasElement: dom.window.HTMLCanvasElement,
   Node: dom.window.Node,
   NodeFilter: dom.window.NodeFilter,
   Element: dom.window.Element,
@@ -183,6 +178,8 @@ test('the first click shows all provider groups and the slider, including duplic
   expect(slider?.getAttribute('aria-label')).toBe('思考程度');
   const heading = document.querySelector('.model-effort-heading')!;
   expect(heading.querySelector('svg[aria-hidden="true"] + span')?.textContent).toBe('思考程度');
+  const compactIcon = document.querySelector('[data-model-trigger] .pill-select-leading svg');
+  expect(heading.querySelector('svg')?.isEqualNode(compactIcon)).toBe(true);
   expect(heading.querySelector('.effort-value')?.textContent).toBe('中');
   expect(heading.nextElementSibling?.contains(slider)).toBe(true);
   expect(document.querySelector('.gem-facets')).not.toBeNull();
@@ -267,6 +264,33 @@ test('selecting the same model preserves the effort and showing one level needs 
   expect(document.querySelector('.model-effort-summary')?.textContent).toBe('高');
   expect(document.querySelector('.effort-value')?.textContent).toBe('高');
   expect(document.querySelector('.model-effort-panel button, [role="slider"]')).toBeNull();
+});
+
+test('the highest available stop changes when the connection adds or removes Ultar', async () => {
+  const model = { provider: 'Lab', name: 'model' };
+  const changes: string[] = [];
+  const selector = (choices: readonly ('low' | 'max' | 'ultar')[], effort = 'max') => (
+    <ModelEffortSelector
+      model={model}
+      models={[{ ...model, reasoningEffortChoices: choices }]}
+      reasoningEffort={effort}
+      onModelChange={() => {}}
+      onReasoningEffortChange={(value) => changes.push(value)}
+    />
+  );
+  await render(selector(['max', 'low']));
+  await openSelector();
+  const rail = document.querySelector('.gem-slider')!;
+  expect(rail.getAttribute('data-maximum')).toBe('true');
+  await act(() => root!.render(selector(['low', 'max', 'ultar'])));
+  expect(rail.getAttribute('data-maximum')).toBe('false');
+  expect(document.querySelector('.effort-value')?.textContent).toBe('Max');
+  await act(() => root!.render(selector(['low', 'max', 'ultar'], 'ultar')));
+  expect(rail.getAttribute('data-maximum')).toBe('true');
+  await act(() => root!.render(selector(['low', 'max'], 'ultar')));
+  expect(rail.getAttribute('data-unselected')).toBe('true');
+  expect(rail.getAttribute('data-maximum')).toBe('false');
+  expect(changes).toEqual([]);
 });
 
 test('configured effort stays visible and a missing configuration resolves to medium immediately', async () => {
@@ -413,12 +437,15 @@ test('the availability tooltip stays after the clear button without changing the
   expect(hint.previousElementSibling).toBe(input);
   expect(document.body.textContent).not.toContain('仅显示当前对话可用的模型');
   await filter(input, 'another');
+  const heading = document.querySelector('.model-effort-heading')!;
+  expect(heading.textContent).toBe('思考程度中');
   const clear = document.querySelector<HTMLButtonElement>('[aria-label="清空筛选"]')!;
   expect(clear.nextElementSibling).toBe(hint);
   await act(async () => hint.focus());
   expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('仅显示当前对话可用的模型');
   expect(input.value).toBe('another');
   await click(clear);
+  expect(heading.textContent).toBe('思考程度中');
   expect(document.activeElement).toBe(input);
   expect(document.querySelector('[role="tooltip"]')).toBeNull();
   expect(hint.previousElementSibling).toBe(input);

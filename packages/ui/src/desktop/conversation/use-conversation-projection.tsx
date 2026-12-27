@@ -1,6 +1,6 @@
 import { Link01Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { Fragment, type ReactNode, useContext, useMemo } from 'react';
+import { Fragment, type ReactNode, type RefObject, useContext, useMemo, useRef } from 'react';
 import { BrowserTaskCard, BrowserTasksContext } from '../BrowserTaskCard';
 import {
   ConversationTrace,
@@ -9,8 +9,7 @@ import {
   isImageGenerationTool,
   isImageViewTool,
   isStandaloneTraceTool,
-  latestRunningTraceTool,
-  traceInteractionTitle,
+  traceInteraction,
   traceKey,
 } from '../ConversationTrace';
 import { NativeButton } from '../components/ui/button';
@@ -20,10 +19,13 @@ import { GeneratedImageSwitcher } from '../GeneratedImageSwitcher';
 import { useTranslation } from '../i18n';
 import { cn } from '../lib/utils';
 import { mcpLoginTraceOutcome } from '../mcp-login-presentation';
-import { ToolActivity, toolTraceTitle } from '../ToolActivity';
+import { ToolActivity } from '../ToolActivity';
 import {
   completedBrowserTrace,
+  completedToolSummary,
   computerTargetLabel,
+  latestRunningTraceTool,
+  toolTraceParts,
   traceActionSummaries,
   usedBrowserLabel,
 } from '../tool-activity-labels';
@@ -53,11 +55,40 @@ import { useConversationIndex } from './use-conversation-index';
 import { useConversationRows } from './use-conversation-rows';
 import type { useConversationState } from './use-conversation-state';
 
+function userMessagePopRef(message: Message, lastInput: RefObject<string | undefined>) {
+  // Worktree preparation has its own status and omits the delivery label on the local echo.
+  const sending =
+    message.delivery === 'sending' ||
+    (!message.delivery && message.pendingSave && !message.settled);
+  if (message.role !== 'user' || !sending) return;
+  return (content: HTMLDivElement | null) => {
+    // Cached and virtualized rows can reattach while the same send is in flight.
+    if (!content || lastInput.current === message.id) return;
+    lastInput.current = message.id;
+    const view = content.ownerDocument.defaultView;
+    if (!content.animate || view?.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    // Sample shadcn's Pop spring (stiffness 500, damping 34, mass 0.7) every 20 ms.
+    content.animate(
+      [
+        { opacity: 0, transform: 'translateY(6px) scale(0.94)' },
+        { opacity: 1, transform: 'none' },
+      ],
+      {
+        id: 'user-message-pop',
+        duration: 240,
+        easing:
+          'linear(0, 0.104, 0.303, 0.503, 0.667, 0.789, 0.873, 0.927, 0.961, 0.98, 0.991, 0.997, 1)',
+      },
+    );
+  };
+}
+
 export function useConversationProjection(
   conversationState: ReturnType<typeof useConversationState>,
 ) {
   const uiText = useTranslation('activity');
   const commonText = useTranslation('common');
+  const lastPoppedInput = useRef<string>(undefined);
   // biome-ignore lint/correctness/useExhaustiveDependencies: localized summaries expire with the translator.
   const completedToolActions = useMemo(() => traceActionSummaries(), [uiText]);
 
@@ -368,6 +399,7 @@ export function useConversationProjection(
       ) : (
         <div key={message.presentationKey ?? message.id} className="message-group">
           <MessageItem
+            userContentRef={userMessagePopRef(message, lastPoppedInput)}
             turnDiff={turnDiff}
             turnOutputs={turnOutputs}
             message={childWithUniqueSteps(message)}
@@ -952,7 +984,8 @@ export function useConversationProjection(
           const tools = steps.filter((item) => item.role === 'tool');
           const currentTrace =
             ongoing && !ended && lastTurnEntry && !reply && index === blocks.length - 1;
-          const interaction = turnActive ? traceInteractionTitle(tools) : undefined;
+          const waiting = turnActive ? traceInteraction(tools) : undefined;
+          const interaction = waiting?.title;
           const runningTool = turnActive ? latestRunningTraceTool(tools) : undefined;
           const trailing = block.at(-1);
           const activeReasoning =
@@ -980,18 +1013,25 @@ export function useConversationProjection(
               ? headingTool.toolName === 'browser_execute'
               : !hasBrowserTask && !activeReasoning && completedBrowserTrace(tools));
           const computer = isComputerStep(first);
+          const outcome = mcpLoginTraceOutcome(tools, interaction);
+          const parts =
+            !computer && !outcome && headingTool ? toolTraceParts(headingTool) : undefined;
           const summary = computer
             ? [commonText('computerControl'), computerTargetLabel(first.target)].join(' · ')
-            : (mcpLoginTraceOutcome(tools, interaction) ??
-              (headingTool
-                ? toolTraceTitle(headingTool)
-                : activeReasoning
-                  ? uiText('thinking')
-                  : tools.length
-                    ? browserSummary
-                      ? usedBrowserLabel()
-                      : completedToolActions(tools, completedSummary) || uiText('toolExecution')
-                    : uiText('thought')));
+            : (outcome ??
+              parts?.[0] ??
+              (activeReasoning
+                ? uiText('thinking')
+                : tools.length
+                  ? browserSummary
+                    ? usedBrowserLabel()
+                    : completedToolActions(tools, completedSummary) || uiText('toolExecution')
+                  : uiText('thought')));
+          const summaryTool = computer
+            ? (runningTool ?? first)
+            : (waiting?.tool ??
+              headingTool ??
+              (completedSummary && !browserSummary ? tools.find(completedToolSummary) : undefined));
           const boundary = precedingMessage(index);
           const id = computer
             ? `activity-group:${first.presentationKey ?? first.id}`
@@ -1011,6 +1051,9 @@ export function useConversationProjection(
               steps={steps}
               label={summary}
               browserSummary={browserSummary}
+              target={parts?.[1]}
+              headingTool={summaryTool}
+              chainActive={currentTrace && turnActive && !activity?.unavailable}
               running={running}
               showProgress={computer ? !!runningTool : showProgress}
               activeReasoning={activeReasoning}
