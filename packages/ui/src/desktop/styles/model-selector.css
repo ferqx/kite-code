@@ -151,9 +151,16 @@
   color: hsl(var(--gem-hue, 215) 95% 78%);
 }
 
-/* Radix positions the thumb within the track. Clip the full-width artwork at its far edge. */
+/* The thumb and the full-width artwork share one position, including the snap on release. */
+@property --gem-position {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
 .gem-slider {
   --gem-thumb-size: 26px;
+  --gem-position: var(--gem-drag, var(--gem-stop));
+  container-type: inline-size;
   --gem-rim: #bfddff;
   --gem-shine: #8ddfff;
   --gem-depth: #071c82;
@@ -237,6 +244,8 @@
   }
 }
 .gem-slider [data-slot="slider-thumb"] {
+  /* Radix still anchors the accessible thumb at the selected, discrete stop. */
+  translate: calc((var(--gem-position) - var(--gem-stop)) * (100cqi - var(--gem-thumb-size)));
   position: relative;
   width: var(--gem-thumb-size);
   height: var(--gem-thumb-size);
@@ -338,7 +347,8 @@
 }
 .gem-ticks {
   position: absolute;
-  inset: 0 calc((var(--gem-thumb-size) - 4px) / 2);
+  inset: 0;
+  padding-inline: calc((var(--gem-thumb-size) - 4px) / 2);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -353,14 +363,28 @@
   opacity: 0.65;
 }
 .gem-ticks i[data-passed="true"] {
-  background: #f6fcff;
-  box-shadow: 0 0 3px #d8f4ff80;
-  opacity: 1;
+  --lit: 1;
+  background: color-mix(in srgb, var(--muted-foreground), #f6fcff calc(100% * var(--lit)));
+  box-shadow: 0 0 3px rgb(216 244 255 / calc(0.5 * var(--lit)));
+  opacity: calc(0.65 + 0.35 * var(--lit));
 }
 .gem-ticks i[data-current="true"] {
-  visibility: hidden;
+  /* The nearest tick may still be ahead of the thumb. */
+  --lit: max(0, sign(var(--gem-position) - var(--gem-stop)));
+}
+.gem-slider:not([data-unselected]) .gem-ticks {
+  --center: calc(var(--gem-thumb-size) / 2 + var(--gem-position) * (100% - var(--gem-thumb-size)));
+  mask-image: linear-gradient(
+    to right,
+    black calc(var(--center) - 12px),
+    transparent calc(var(--center) - 10px) calc(var(--center) + 10px),
+    black calc(var(--center) + 12px)
+  );
 }
 @media (prefers-reduced-motion: no-preference) {
+  .gem-slider:has(.gem-release) {
+    transition: --gem-position 130ms ease-out;
+  }
   .gem-glints i {
     animation:
       gem-twinkle var(--gem-twinkle-time) ease-in-out var(--pause) infinite,

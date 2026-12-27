@@ -1,4 +1,4 @@
-import { type CSSProperties, useEffect, useRef, useState } from 'react';
+import { type CSSProperties, type PointerEvent, useEffect, useRef, useState } from 'react';
 import { Slider } from './components/ui/slider';
 import { displayText, useTranslation } from './i18n';
 import { kiteMark } from './kite-mark';
@@ -38,19 +38,21 @@ export function GemSlider({
   valueText,
   onValueChange,
   allowedValues = allPositions,
+  disabled,
 }: {
   value?: number;
   valueText: string;
   onValueChange: (value: number) => void;
   allowedValues?: readonly number[];
+  disabled?: boolean;
 }) {
   const uiText = useTranslation('activity');
 
   const hasSelection = value !== undefined && allowedValues.includes(value);
   const displayValue = hasSelection ? value : allowedValues[0]!;
   const position = allowedValues.indexOf(displayValue);
-  const pressedPointer = useRef<number | null>(null);
-  const pointerChanged = useRef(false);
+  const steps = allowedValues.length - 1;
+  const drag = useRef<{ id: number; origin: number; travel: number; index?: number } | null>(null);
   const [release, setRelease] = useState(0);
   useEffect(() => {
     const motion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
@@ -60,48 +62,93 @@ export function GemSlider({
     return () => motion.removeEventListener('change', stopRelease);
   }, []);
 
+  function followPointer(event: PointerEvent<HTMLSpanElement>) {
+    // Radix rounds pointer input across the full rail. Use the distance between
+    // the end ticks instead, and only update the model when crossing a midpoint.
+    event.preventDefault();
+    const active = drag.current;
+    if (active?.id !== event.pointerId || disabled) return;
+    const fraction = Math.max(0, Math.min(1, (event.clientX - active.origin) / active.travel));
+    event.currentTarget.style.setProperty('--gem-drag', String(fraction));
+    const next = Math.round(fraction * steps);
+    if (next !== (active.index ?? 0)) {
+      active.index = next;
+      onValueChange(allowedValues[next]!);
+    }
+  }
+
+  function endDrag(event: PointerEvent<HTMLSpanElement>) {
+    if (drag.current?.id !== event.pointerId) return;
+    drag.current = null;
+    event.currentTarget.style.removeProperty('--gem-drag');
+  }
+
   return (
     <Slider
       className="gem-slider"
+      disabled={disabled}
       style={
         {
-          '--gem-position': position / Math.max(1, allowedValues.length - 1),
+          '--gem-stop': position / Math.max(1, steps),
           '--gem-twinkle-time': `${3500 - displayValue * 420}ms`,
         } as CSSProperties
       }
-      data-maximum={hasSelection && position === allowedValues.length - 1}
+      data-maximum={hasSelection && position === steps}
       data-unselected={!hasSelection || undefined}
       value={[position]}
       onValueChange={([next]) => {
-        if (next !== undefined && allowedValues[next] !== undefined) {
-          pointerChanged.current = true;
-          onValueChange(allowedValues[next]!);
-        }
+        if (next !== undefined && allowedValues[next] !== undefined)
+          onValueChange(allowedValues[next]);
       }}
       onKeyDown={(event) => {
         // Radix omits changes that stay at the first position; an explicit choice
         // must still replace a legacy configured value outside the six positions.
-        if (!hasSelection && ['Home', 'ArrowLeft', 'ArrowDown', 'PageDown'].includes(event.key))
+        if (
+          !disabled &&
+          !hasSelection &&
+          ['Home', 'ArrowLeft', 'ArrowDown', 'PageDown'].includes(event.key)
+        )
           onValueChange(displayValue);
       }}
       onPointerDown={(event) => {
-        if (event.button === 0) {
-          pressedPointer.current = event.pointerId;
-          pointerChanged.current = false;
+        event.preventDefault();
+        if (disabled || event.button !== 0 || drag.current) return;
+        const rail = event.currentTarget;
+        const thumb = rail.querySelector<HTMLElement>('[role="slider"]')!;
+        const { left, width } = rail.getBoundingClientRect();
+        const size = thumb.offsetWidth;
+        const travel = width - size;
+        if (travel <= 0) return;
+        // Preserve the grab point, including when catching a thumb still snapping into place.
+        let origin = left + size / 2;
+        if (event.target === thumb) {
+          const bounds = thumb.getBoundingClientRect();
+          origin += event.clientX - (bounds.left + bounds.width / 2);
         }
+        drag.current = {
+          id: event.pointerId,
+          origin,
+          travel,
+          index: hasSelection ? position : undefined,
+        };
+        rail.setPointerCapture(event.pointerId);
+        thumb.focus({ preventScroll: true });
+        setRelease(0);
+        followPointer(event);
       }}
+      onPointerMove={followPointer}
       onPointerUp={(event) => {
-        if (pressedPointer.current !== event.pointerId) return;
-        pressedPointer.current = null;
-        if (!hasSelection && !pointerChanged.current) onValueChange(displayValue);
+        if (drag.current?.id !== event.pointerId) return;
+        followPointer(event);
+        if (!disabled && drag.current.index === undefined) onValueChange(displayValue);
+        endDrag(event);
         if (!matchMedia('(prefers-reduced-motion: reduce)').matches)
           setRelease((previous) => previous + 1);
       }}
-      onPointerCancel={() => {
-        pressedPointer.current = null;
-      }}
+      onPointerCancel={endDrag}
+      onLostPointerCapture={endDrag}
       min={0}
-      max={allowedValues.length - 1}
+      max={steps}
       step={1}
       aria-label={uiText('reasoningEffort')}
       aria-valuetext={valueText}

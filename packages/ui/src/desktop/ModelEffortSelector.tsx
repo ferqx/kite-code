@@ -574,6 +574,7 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
             </div>
             {choices.length > 1 ? (
               <GemSlider
+                disabled={blocked}
                 value={position >= 0 ? effortIndex : undefined}
                 valueText={effortLabel}
                 allowedValues={allowedPositions}

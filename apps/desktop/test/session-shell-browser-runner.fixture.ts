@@ -615,6 +615,11 @@ try {
           const initial = await popover.boundingBox();
           assert.equal(initial?.width, 276);
           const track = (await rail.boundingBox())!;
+          const y = track.y + track.height / 2;
+          const thumbCenter = async () => {
+            const box = (await slider.boundingBox())!;
+            return box.x + box.width / 2;
+          };
           const markBox = (await mark.boundingBox())!;
           assert.equal(markBox.width, 15);
           assert.equal(markBox.height, 15);
@@ -713,6 +718,17 @@ try {
           await popover.getByRole('option').click();
           assert.equal(await slider.getAttribute('aria-valuemax'), '1');
           assert.equal(await current.textContent(), '代码审查');
+          const lastTick = rail.locator('.gem-ticks i').last();
+          const tickOpacity = () => lastTick.evaluate((node) => getComputedStyle(node).opacity);
+          const unfilled = await tickOpacity();
+          const midpoint = track.x + track.width / 2;
+          await page.mouse.move((await thumbCenter()) + 6, y);
+          await page.mouse.down();
+          await page.mouse.move(midpoint + 16, y);
+          await checkEffort('高');
+          assert(Math.abs((await thumbCenter()) - midpoint - 10) < 1);
+          assert.equal(await tickOpacity(), unfilled);
+          await page.mouse.up();
           await search.press('Escape');
           for (const name of ['DeepSeek V4 Pro', 'Qwen3 8B', 'Qwen3 Coder 30B']) {
             await popover.getByRole('option').filter({ hasText: name }).click();
@@ -797,12 +813,32 @@ try {
           });
           await slider.press('ArrowRight');
           await checkEffort('中');
+          const start = await thumbCenter();
+          const halfStep = (track.width - thumb.width) / levels.length / 2;
+          await page.mouse.move(start, y);
+          await page.mouse.down();
+          // Move within one interval, cross the midpoint, then reverse before releasing.
+          for (const dx of [4, 12, 20, 24, 36, 16]) {
+            await page.mouse.move(start + dx, y);
+            await checkEffort(dx < halfStep ? '中' : '高');
+            assert(
+              Math.abs((await thumbCenter()) - start - dx) < 1,
+              `thumb should follow a ${dx}px drag`,
+            );
+          }
+          await page.mouse.up();
+          await rail.locator('.gem-release').waitFor({ state: 'detached' });
+          assert(Math.abs((await thumbCenter()) - start) < 1);
+          await checkEffort('中');
           await page.emulateMedia({ reducedMotion: 'reduce' });
           assert.deepEqual(await durations(), []);
           await slider.hover();
           await page.mouse.down();
           assert.equal(await movingPieces(), 0);
+          await page.mouse.move(start + 12, y);
+          assert(Math.abs((await thumbCenter()) - start - 12) < 1);
           await page.mouse.up();
+          assert(Math.abs((await thumbCenter()) - start) < 1);
           assert.equal(await rail.locator('.gem-release').count(), 0);
           await checkEffort('中');
           await page.emulateMedia({ reducedMotion: 'no-preference' });

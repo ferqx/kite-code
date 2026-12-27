@@ -481,7 +481,9 @@ test.each([
     expect(slider.getAttribute('aria-valuetext')).toBe('中');
     expect(rail.dataset.unselected).toBeUndefined();
     expect(rail.querySelectorAll('.gem-ticks [data-passed="true"]')).toHaveLength(2);
-    rail.getBoundingClientRect = () => new f.dom.window.DOMRect(0, 0, 120, 32);
+    // The centers of the outer 26px thumbs are 120px apart.
+    rail.getBoundingClientRect = () => new f.dom.window.DOMRect(-13, 0, 146, 32);
+    Object.defineProperty(slider, 'offsetWidth', { value: 26 });
     Object.assign(rail, {
       setPointerCapture() {},
       hasPointerCapture: () => true,
@@ -500,8 +502,13 @@ test.each([
       });
       rail.dispatchEvent(event);
     };
-    await act(async () => pointer('pointerdown', 24));
-    await act(async () => pointer('pointercancel', 24));
+    for (const stop of ['pointercancel', 'lostpointercapture']) {
+      await act(async () => pointer('pointerdown', 24));
+      await act(async () => pointer('pointermove', 30));
+      expect(rail.style.getPropertyValue('--gem-drag')).toBe('0.25');
+      await act(async () => pointer(stop, 30));
+      expect(rail.style.getPropertyValue('--gem-drag')).toBe('');
+    }
     expect(changes).toEqual([]);
     expect(label()).toBe('中');
     await act(async () => pointer('pointerdown', 0));
@@ -519,8 +526,14 @@ test.each([
     expect(slider.getAttribute('aria-valuetext')).toBe('中');
     expect(changes).toHaveLength(2);
     await act(async () => pointer('pointerdown', 24));
-    await act(async () => pointer('pointermove', 48));
-    await act(async () => pointer('pointerup', 48));
+    await act(async () => pointer('pointermove', 35));
+    expect(changes).toHaveLength(2);
+    await act(async () => pointer('pointermove', 37));
+    expect(changes).toHaveLength(3);
+    expect(slider.getAttribute('aria-valuenow')).toBe('2');
+    await act(async () => pointer('pointermove', 44));
+    await act(async () => pointer('pointerup', 44));
+    expect(rail.style.getPropertyValue('--gem-drag')).toBe('');
     expect(changes.at(-1)).toEqual({ modelId: 'a', reasoningEffort: 'high' });
     expect(resolved).toEqual({ modelId: 'a', reasoningEffort: 'high' });
     expect(label()).toBe('高');
