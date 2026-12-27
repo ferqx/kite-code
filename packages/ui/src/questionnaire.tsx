@@ -98,16 +98,20 @@ export function QuestionNavigation({
   count: number;
   onPrevious?: () => void;
   onNext?: () => void;
-  pendingQuestions?: boolean;
+  pendingQuestions?: boolean | 'groups';
 }) {
   const localize = useTranslation('interaction');
+  const groups = pendingQuestions === 'groups';
   return (
-    <nav className="questionnaire-progress" aria-label={localize('questionNavigation')}>
+    <nav
+      className="questionnaire-progress"
+      aria-label={localize(groups ? 'questionnaire' : 'questionNavigation')}
+    >
       <Button
         type="button"
         variant="ghost"
         size="icon-xs"
-        aria-label={localize('previous')}
+        aria-label={localize(groups ? 'previousQuestionGroup' : 'previous')}
         disabled={!onPrevious}
         onClick={onPrevious}
       >
@@ -116,7 +120,9 @@ export function QuestionNavigation({
       <span
         role="status"
         aria-atomic="true"
-        aria-label={pendingQuestions ? localize('remainingQuestionCount', { count }) : undefined}
+        aria-label={
+          pendingQuestions === true ? localize('remainingQuestionCount', { count }) : undefined
+        }
       >
         {index + 1}/{count}
       </span>
@@ -124,7 +130,7 @@ export function QuestionNavigation({
         type="button"
         variant="ghost"
         size="icon-xs"
-        aria-label={localize(pendingQuestions ? 'next' : 'viewNext')}
+        aria-label={localize(groups ? 'nextQuestionGroup' : pendingQuestions ? 'next' : 'viewNext')}
         disabled={!onNext}
         onClick={onNext}
       >
@@ -191,7 +197,14 @@ export function Questionnaire({
     onDraftChange?.(next);
   }
   function goToStep(step: number) {
-    if (busy.current || step === current.current.step || step < 0 || step >= form.fields.length)
+    if (
+      disabled ||
+      action ||
+      busy.current ||
+      step === current.current.step ||
+      step < 0 ||
+      step >= form.fields.length
+    )
       return;
     focusQuestion.current = true;
     change({ ...current.current, step });
@@ -205,30 +218,33 @@ export function Questionnaire({
     });
   }
   function fieldsForAnswer(value: typeof draft) {
-    return value.fields.map((field, index) => ({
-      ...field,
-      skipped:
-        !form.fields[index]!.required &&
-        field.selected === undefined &&
-        !field.selectedChoices?.length &&
-        (form.fields[index]!.textWithChoices || !field.text.trim()),
-    }));
+    return value.fields.map((field, index) => {
+      const spec = form.fields[index]!;
+      if (spec.required) return field;
+      return {
+        ...field,
+        skipped:
+          field.selected === undefined &&
+          !field.selectedChoices?.length &&
+          (spec.textWithChoices || !field.text.trim()),
+      };
+    });
   }
   const remaining = fieldsForAnswer(draft).filter(
-    (value, index) => !value.skipped && !questionFieldValue(form.fields[index]!, value),
+    (value, index) => !questionFieldValue(form.fields[index]!, value),
   ).length;
   const count = form.fields.length;
   const multiStep = count > 1;
   const lastStep = draft.step === count - 1;
   const field = form.fields[draft.step]!;
-  const input = draft.fields[draft.step]!;
-  const title = field.title ?? form.title ?? localize('answerQuestions');
-  const questionTitle = field.multiple
-    ? title.replace(/\s*[（(]\s*可?多选\s*[）)]\s*[：:。.]?\s*$/u, '') || title
-    : title;
+  const saved = draft.fields[draft.step]!;
+  const skipped = field.skipWithNull && saved.skipped;
+  function visibleInput(input: QuestionFieldDraft): QuestionFieldDraft {
+    return input.skipped ? { text: '' } : input;
+  }
+  const input = visibleInput(saved);
   const hasChoices = field.choices.length > 0;
   const choiceCommits = immediateChoice && !multiStep && hasChoices && !field.multiple;
-  const formTitle = field.title && form.title !== field.title ? form.title : undefined;
   const textLabel = hasChoices ? localize('customInput') : localize('freeResponse');
   const customSelected = input.selected === field.choices.length;
   const lengthError = input.text ? questionLengthError(field, input.text) : undefined;
@@ -247,14 +263,12 @@ export function Questionnaire({
         focusFreeAnswer.current = false;
         element.focus();
       }}
-      onInput={(event) =>
-        edit({ ...current.current.fields[current.current.step]!, text: event.currentTarget.value })
-      }
+      onInput={(event) => edit({ ...input, text: event.currentTarget.value })}
     />
   );
   function choose(selected: number) {
-    if (choiceCommits && (disabled || action || busy.current)) return;
-    const answer = current.current.fields[current.current.step]!;
+    if (disabled || action || busy.current) return;
+    const answer = visibleInput(current.current.fields[current.current.step]!);
     edit(
       field.multiple
         ? {
@@ -282,62 +296,46 @@ export function Questionnaire({
       await send(answer.value as Json);
     }
   }
-  const cancel = form.alternative?.title === 'Cancel answering';
-  return (
-    <form className="questionnaire" aria-label={localize('questionnaire')} onSubmit={submit}>
-      <header className="questionnaire-header">
-        <span className="questionnaire-caption">
-          <HugeiconsIcon icon={MessageCircleQuestionMarkIcon} size={15} aria-hidden="true" />
-          {localize('question')}
-        </span>
-        <h3
-          id={`${formId}-question`}
-          tabIndex={-1}
-          ref={(heading) => {
-            if (!heading || !focusQuestion.current) return;
-            focusQuestion.current = false;
-            heading.focus();
-          }}
-        >
-          {questionTitle}
-        </h3>
-        {hasChoices && (
-          <span className="questionnaire-type">
-            {field.multiple ? (
-              selectedCount ? (
-                <>
-                  {localize('multipleChoices')}{' '}
-                  <span className="questionnaire-count-label">{localize('selected')} </span>
-                  {selectedCount}
-                </>
-              ) : (
-                localize('questionnaireMultipleChoices')
-              )
-            ) : (
-              localize('singleChoice')
-            )}
-          </span>
-        )}
-        {multiStep && (
-          <QuestionNavigation
-            index={draft.step}
-            count={count}
-            onPrevious={
-              action || draft.step === 0 ? undefined : () => goToStep(current.current.step - 1)
-            }
-            onNext={action || lastStep ? undefined : () => goToStep(current.current.step + 1)}
-          />
-        )}
-      </header>
-      {(hasChoices || formTitle || form.description || field.description) && (
-        <div className="questionnaire-content" key={draft.step}>
-          <fieldset aria-labelledby={`${formId}-question`} disabled={disabled || !!action}>
+  const grouped = multiStep && form.fields.every((item) => item.skipWithNull);
+  function heading(step: number) {
+    const field = form.fields[step]!;
+    const title = field.title ?? form.title ?? localize('answerQuestions');
+    const questionTitle = field.multiple
+      ? title.replace(/\s*[（(]\s*可?多选\s*[）)]\s*[：:。.]?\s*$/u, '') || title
+      : title;
+    return (
+      <h3
+        id={`${formId}-question-${step}`}
+        tabIndex={-1}
+        ref={(element) => {
+          if (!element || step !== draft.step || !focusQuestion.current) return;
+          focusQuestion.current = false;
+          element.focus();
+        }}
+      >
+        {questionTitle}
+      </h3>
+    );
+  }
+  function choices(step: number) {
+    const field = form.fields[step]!;
+    const input = visibleInput(draft.fields[step]!);
+    const hasChoices = field.choices.length > 0;
+    const customSelected = input.selected === field.choices.length;
+    const formTitle = field.title && form.title !== field.title ? form.title : undefined;
+    return (
+      (hasChoices || formTitle || form.description || field.description) && (
+        <div className="questionnaire-content" key={step}>
+          <fieldset
+            aria-labelledby={`${formId}-question-${step}`}
+            disabled={disabled || !!action || step !== draft.step}
+          >
             {formTitle && <p className="questionnaire-description">{formTitle}</p>}
             {form.description && <p className="questionnaire-description">{form.description}</p>}
             {field.description && <p className="questionnaire-description">{field.description}</p>}
             {hasChoices && (
               <AnswerChoices
-                name={`${formId}-${draft.step}`}
+                name={`${formId}-${step}`}
                 choices={field.choices}
                 renderDescription={(title, description) => (
                   <TooltipProvider delayDuration={200}>
@@ -370,13 +368,72 @@ export function Questionnaire({
             )}
           </fieldset>
         </div>
+      )
+    );
+  }
+  const cancel = form.alternative?.title === 'Cancel answering';
+  return (
+    <form className="questionnaire" aria-label={localize('questionnaire')} onSubmit={submit}>
+      <header className="questionnaire-header">
+        <span className="questionnaire-caption">
+          <HugeiconsIcon icon={MessageCircleQuestionMarkIcon} size={15} aria-hidden="true" />
+          {localize('question')}
+        </span>
+        {!grouped && heading(draft.step)}
+        {hasChoices && (
+          <span className="questionnaire-type">
+            {field.multiple ? (
+              selectedCount ? (
+                <>
+                  {localize('multipleChoices')}{' '}
+                  <span className="questionnaire-count-label">{localize('selected')} </span>
+                  {selectedCount}
+                </>
+              ) : (
+                localize('questionnaireMultipleChoices')
+              )
+            ) : (
+              localize('singleChoice')
+            )}
+          </span>
+        )}
+        {multiStep && (
+          <QuestionNavigation
+            index={draft.step}
+            count={count}
+            onPrevious={
+              disabled || action || draft.step === 0
+                ? undefined
+                : () => goToStep(current.current.step - 1)
+            }
+            onNext={
+              disabled || action || lastStep ? undefined : () => goToStep(current.current.step + 1)
+            }
+          />
+        )}
+      </header>
+      {grouped ? (
+        <div className="questionnaire-pages">
+          {form.fields.map((item, step) => (
+            <div
+              key={item.key}
+              inert={step !== draft.step}
+              aria-hidden={step !== draft.step || undefined}
+            >
+              {heading(step)}
+              {choices(step)}
+            </div>
+          ))}
+        </div>
+      ) : (
+        choices(draft.step)
       )}
       <footer className="questionnaire-actions">
         {field.text && (
           <fieldset
             key={draft.step}
             className="questionnaire-reply"
-            aria-labelledby={`${formId}-question`}
+            aria-labelledby={`${formId}-question-${draft.step}`}
             disabled={disabled || !!action}
           >
             <div
@@ -402,7 +459,7 @@ export function Questionnaire({
                       else focusFreeAnswer.current = true;
                     }}
                     onChange={(event) => {
-                      const answer = current.current.fields[current.current.step]!;
+                      const answer = visibleInput(current.current.fields[current.current.step]!);
                       edit({
                         ...answer,
                         selected: event.currentTarget.checked ? field.choices.length : undefined,
@@ -419,34 +476,51 @@ export function Questionnaire({
             </div>
           </fieldset>
         )}
-        {form.alternative && (
-          <div className="questionnaire-alternative">
-            <Button
-              className="questionnaire-cancel"
-              variant="ghost"
-              size="sm"
-              type="button"
-              disabled={disabled || !!action}
-              title={
-                cancel ? localize('skipQuestionsAndContinueTask') : form.alternative.description
-              }
-              onClick={() => {
-                setAlternative(true);
-                void send(form.alternative!.value as Json);
-              }}
-            >
-              <ButtonSpinner active={loading && action === 'alternative'} />
-              <span className="button-label">
-                {cancel ? localize('skip') : form.alternative.title}
-              </span>
-            </Button>
-            {!cancel && form.alternative.description && (
-              <ChoiceInformation
-                title={form.alternative.title}
-                description={form.alternative.description}
-              />
-            )}
-          </div>
+        {field.skipWithNull ? (
+          <Button
+            className="questionnaire-cancel"
+            variant="ghost"
+            size="sm"
+            type="button"
+            disabled={disabled || !!action}
+            aria-pressed={!!skipped}
+            onClick={() => {
+              edit({ ...saved, skipped: !skipped });
+              if (!skipped && !lastStep) goToStep(draft.step + 1);
+            }}
+          >
+            {localize(skipped ? 'skipped' : 'skip')}
+          </Button>
+        ) : (
+          form.alternative && (
+            <div className="questionnaire-alternative">
+              <Button
+                className="questionnaire-cancel"
+                variant="ghost"
+                size="sm"
+                type="button"
+                disabled={disabled || !!action}
+                title={
+                  cancel ? localize('skipQuestionsAndContinueTask') : form.alternative.description
+                }
+                onClick={() => {
+                  setAlternative(true);
+                  void send(form.alternative!.value as Json);
+                }}
+              >
+                <ButtonSpinner active={loading && action === 'alternative'} />
+                <span className="button-label">
+                  {cancel ? localize('skip') : form.alternative.title}
+                </span>
+              </Button>
+              {!cancel && form.alternative.description && (
+                <ChoiceInformation
+                  title={form.alternative.title}
+                  description={form.alternative.description}
+                />
+              )}
+            </div>
+          )
         )}
         <div className="questionnaire-navigation">
           {!lastStep ? (
@@ -455,7 +529,7 @@ export function Questionnaire({
               title={localize('next')}
               size="sm"
               type="button"
-              disabled={!!action}
+              disabled={disabled || !!action}
               onClick={() => goToStep(current.current.step + 1)}
             >
               <HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true" />

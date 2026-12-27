@@ -35,7 +35,7 @@ async function until<T>(label: string, read: () => Promise<T | undefined>): Prom
 }
 type Wire = { method: string; path: string; body?: Record<string, unknown> };
 
-test('actual 80x24 ask_user answers and skips independent original cards during one active Run', async () => {
+test('80x24 ask_user keeps edits local across steps and sends one reply to the active Run', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-tui-question-')));
   const evidence = join(tmpdir(), `kite-tui-question-evidence-${randomUUID()}`);
   privateDirectory(evidence);
@@ -67,7 +67,6 @@ test('actual 80x24 ask_user answers and skips independent original cards during 
   const controlWork = new Set<Promise<Response>>();
   const facts: unknown[] = [];
   let original: Interaction | undefined,
-    groupedCards: Interaction[] = [],
     storeId = '',
     sessionId = '';
   let success = false,
@@ -314,47 +313,30 @@ test('actual 80x24 ask_user answers and skips independent original cards during 
         wire().find((row) => row.body?.kind === 'run.start'),
       );
       sessionId = decodeURIComponent(post.path.split('/')[3]!);
-      return until('three original questions', async () => {
-        const cards = (
-          await client.listInteractions(sessionId, { storeId, state: 'pending' })
-        ).interactions.filter((card) => card.kind === 'question');
-        return cards.length === 3 ? cards : undefined;
-      });
+      return until('question', async () =>
+        (await client.listInteractions(sessionId, { storeId, state: 'pending' })).interactions.find(
+          (card) => card.kind === 'question',
+        ),
+      );
     }
     async function controlRequest(request: Request): Promise<Response> {
       try {
         const stage = new URL(request.url).pathname.slice(1);
         if (
-          [
-            'initial',
-            'blank',
-            'route',
-            'text',
-            'text-ctrl-a',
-            'custom-navigation',
-            'detail',
-          ].includes(stage)
+          stage === 'initial' ||
+          stage === 'blank' ||
+          stage === 'route' ||
+          stage === 'back' ||
+          stage === 'text' ||
+          stage === 'text-ctrl-a' ||
+          stage === 'custom-navigation' ||
+          stage === 'retained' ||
+          stage === 'custom'
         ) {
-          if (!groupedCards.length) {
-            const cards = await pending();
-            await until('pending tool result reached provider', async () =>
-              modelRequests.length === 2 ? true : undefined,
-            );
-            const posted = modelRequests[1]!.messages.find((item) => item.role === 'tool')!;
-            const result = JSON.parse(posted.content) as {
-              status: string;
-              questions: { questionId: string; interactionId: string }[];
-            };
-            expect(result.status).toBe('pending');
-            expect(result.questions.map((item) => item.questionId)).toEqual(['q1', 'q2', 'q3']);
-            expect(new Set(result.questions.map((item) => item.interactionId)).size).toBe(3);
-            groupedCards = result.questions.map(({ interactionId }) => {
-              const card = cards.find(({ id }) => id === interactionId);
-              expect(card).toBeDefined();
-              return card!;
-            });
-            original = groupedCards[0]!;
-          }
+          original ??= await pending();
+          expect(original.request).toMatchObject({
+            schema: { oneOf: [{ required: ['q1', 'q2', 'q3'] }, { const: null }] },
+          });
           if (stage === 'initial') {
             const client = await connected();
             const view = await client.getView(sessionId);
@@ -402,88 +384,77 @@ test('actual 80x24 ask_user answers and skips independent original cards during 
           )!.function;
           expect(offered.description).toContain('Submit 1–3 focused questions');
           expect(offered.parameters.required).toEqual(['questions']);
-          const answered = ['initial', 'blank'].includes(stage) ? 0 : stage === 'detail' ? 2 : 1;
-          const client = await connected();
-          await until('exact settlement count', async () => {
-            const rows = await Promise.all(
-              groupedCards.map((card) => client.getInteraction(sessionId, card.id, { storeId })),
-            );
-            return rows.filter((row) => row.state === 'answered').length === answered
-              ? rows
-              : undefined;
-          });
-          expect(answers()).toHaveLength(answered);
+          expect(answers()).toHaveLength(0);
           expect(
             wire().filter((row) => row.method === 'GET' && row.path.includes('/artifacts/')),
           ).toHaveLength(0);
-          for (const [index, card] of groupedCards.entries()) {
-            const actual = await client.getInteraction(sessionId, card.id, { storeId });
-            expect(actual).toMatchObject({
-              state: index < answered ? 'answered' : 'pending',
-              executionId: original!.executionId,
-              runId: original!.runId,
-              definitionId: 'ask_user',
-              definitionVersion: '1',
-              originStoreId: storeId,
-            });
-            if (index >= answered) expect(actual.revision).toBe(card.revision);
-          }
-          expect((await client.getRun(original!.runId!)).status).toBe('running');
+          const actual = await (await connected()).getInteraction(sessionId, original.id, {
+            storeId,
+          });
+          expect(actual.state).toBe('pending');
+          expect(actual.revision).toBe(original.revision);
+          expect(actual.executionId).toBe(original.executionId);
+          expect(actual.runId).toBe(original.runId);
+          expect(actual.definitionId).toBe('ask_user');
+          expect(actual.definitionVersion).toBe('1');
+          expect(actual.originStoreId).toBe(storeId);
+          await until('pending tool result reached provider', async () =>
+            modelRequests.length === 2 ? true : undefined,
+          );
+          expect((await (await connected()).getRun(original!.runId!)).status).toBe('running');
           expect(modelRequests).toHaveLength(2);
-          expect(modelRequests[1]!.messages.some((item) => askUserReply(item.content))).toBe(false);
-          expect((await client.getExecution(original!.executionId!)).status).toBe('succeeded');
-          facts.push({ stage, cardIds: groupedCards.map(({ id }) => id), answerPosts: answered });
-          return Response.json({ checked: true, cardIds: groupedCards.map(({ id }) => id) });
+          const posted = modelRequests[1]!.messages;
+          expect(JSON.parse(posted.find((item) => item.role === 'tool')!.content)).toEqual({
+            status: 'pending',
+            interactionId: original.id,
+          });
+          expect(posted.some((item) => askUserReply(item.content))).toBe(false);
+          expect((await (await connected()).getExecution(original.executionId!)).status).toBe(
+            'succeeded',
+          );
+          facts.push({
+            stage,
+            interactionId: original.id,
+            revision: original.revision,
+            runId: original.runId,
+            executionId: original.executionId,
+            answerPosts: 0,
+          });
+          return Response.json({ checked: true });
         }
         if (stage === 'finish') {
           expect(original).toBeDefined();
-          const client = await connected();
-          const saved = await until('all original question dispositions saved', async () => {
-            const rows = await Promise.all(
-              groupedCards.map((card) => client.getInteraction(sessionId, card.id, { storeId })),
-            );
-            return rows.every((row) => row.state === 'answered') ? rows : undefined;
+          await until('original question answer saved', async () => {
+            const card = await (await connected()).getInteraction(sessionId, original!.id, {
+              storeId,
+            });
+            return card.state === 'answered' ? card : undefined;
           });
-          expect(modelRequests).toHaveLength(2);
-          expect(
-            (
-              await client.listInteractions(sessionId, { storeId, state: 'pending' })
-            ).interactions.filter((row) => groupedCards.some(({ id }) => id === row.id)),
-          ).toEqual([]);
           releasePostedModel();
           const run = await until('completed', async () => {
-            const row = await client.getRun(original!.runId!);
+            const row = await (await connected()).getRun(original!.runId!);
             return row.status === 'completed' ? row : undefined;
           });
           expect(run.isActive).toBe(false);
           const answerPosts = answers();
-          expect(answerPosts).toHaveLength(3);
-          const expected = [{ q1: 'q1-o2' }, { q2: { text: detail } }, null];
-          for (const [index, card] of groupedCards.entries()) {
-            const post = answerPosts[index]!;
-            expect(post.path).toBe(`/v1/sessions/${sessionId}/interactions/${card.id}/answer`);
-            expect(post.body!.expectedStoreId).toBe(storeId);
-            expect(post.body!.expectedRevision).toBe(card.revision);
-            expect(post.body!.answer).toEqual({ kind: 'question', answers: expected[index] });
-            expect(saved[index]).toMatchObject({
-              id: card.id,
-              runId: card.runId,
-              executionId: card.executionId,
-              request: card.request,
-              sessionId: card.sessionId,
-              originStoreId: card.originStoreId,
-            });
-          }
-          const skipPost = answerPosts[2]!.body!;
-          const skipped = saved[2]!;
-          expect(skipped.answer).toEqual({ kind: 'question', answers: null });
-          expect(skipped.acceptedDecisionRevision).toBe(skipped.revision);
-          const skip = await client.getCommand(String(skipPost.commandId));
-          expect(skip.receipt).toMatchObject({
-            interactionId: skipped.id,
-            outcome: 'answer_saved',
+          expect(answerPosts).toHaveLength(1);
+          const post = answerPosts[0]!;
+          expect(post.path).toBe(`/v1/sessions/${sessionId}/interactions/${original!.id}/answer`);
+          expect(post.body!.expectedStoreId).toBe(storeId);
+          expect(post.body!.expectedRevision).toBe(original!.revision);
+          const expected = { q1: 'q1-o2', q2: { text: detail }, q3: { text: custom } };
+          expect(post.body!.answer).toEqual({ kind: 'question', answers: expected });
+          const saved = await (await connected()).getInteraction(sessionId, original!.id, {
+            storeId,
           });
-          expect(skip.receipt).not.toHaveProperty('deliveryCommandId');
+          expect(saved.state).toBe('answered');
+          expect(saved.acceptedDecisionRevision).toBe(saved.revision);
+          expect(Number(saved.acceptedDecisionRevision)).toBe(Number(original!.revision) + 1);
+          expect(saved.runId).toBe(original!.runId);
+          expect(saved.executionId).toBe(original!.executionId);
+          expect(saved.request).toEqual(original!.request);
+          expect(saved.sessionId).toBe(original!.sessionId);
+          expect(saved.originStoreId).toBe(original!.originStoreId);
           expect(titleRequests).toHaveLength(1);
           const titleView = await until('session title generation settled', async () => {
             const view = await (await connected()).getView(sessionId);
@@ -536,44 +507,33 @@ test('actual 80x24 ask_user answers and skips independent original cards during 
           const result = continuation.find((message) => message.role === 'tool');
           expect(JSON.parse(result!.content)).toEqual({
             status: 'pending',
-            questions: groupedCards.map(({ id }, index) => ({
-              questionId: `q${index + 1}`,
-              interactionId: id,
-            })),
+            interactionId: original!.id,
           });
           const delivered = continuation.filter((message) => askUserReply(message.content));
-          expect(delivered).toHaveLength(2);
-          expect(
-            delivered.some((item) => askUserReply(item.content)?.interactionId === skipped.id),
-          ).toBe(false);
-          for (const [index, card] of groupedCards.slice(0, 2).entries()) {
-            const message = delivered.find(
-              (item) => askUserReply(item.content)?.interactionId === card.id,
-            )!;
-            expect(message.role).toBe('user');
-            expect(askUserReply(message.content)).toMatchObject({
-              status: 'answered',
-              questions: [
-                {
-                  questionId: `q${index + 1}`,
-                  question: ['Choose original route', 'Write original detail'][index],
-                  answer: index === 0 ? 'Second original route' : { text: detail },
-                },
-              ],
-            });
-          }
-          const visibleHistory = await client.listMessages(sessionId);
+          expect(delivered).toHaveLength(1);
+          expect(delivered[0]!.role).toBe('user');
+          expect(askUserReply(delivered[0]!.content)).toMatchObject({
+            interactionId: original!.id,
+            status: 'answered',
+            questions: [
+              {
+                questionId: 'q1',
+                question: 'Choose original route',
+                answer: 'Second original route',
+              },
+              { questionId: 'q2', question: 'Write original detail', answer: { text: detail } },
+              { questionId: 'q3', question: 'Choose final delivery', answer: { text: custom } },
+            ],
+          });
+          const visibleHistory = await (await connected()).listMessages(sessionId);
           const stored = visibleHistory.filter((message) => askUserReply(message.content));
-          expect(stored).toHaveLength(2);
-          expect(stored.map(({ content }) => content).sort()).toEqual(
-            delivered.map(({ content }) => content).sort(),
-          );
-          for (const row of stored)
-            expect(row).toMatchObject({
-              role: 'user',
-              runId: original!.runId,
-              inputKind: 'interaction.answer',
-            });
+          expect(stored).toHaveLength(1);
+          expect(stored[0]!.content).toBe(delivered[0]!.content);
+          expect(stored[0]).toMatchObject({
+            role: 'user',
+            runId: original!.runId,
+            inputKind: 'interaction.answer',
+          });
           expect(wire().filter((row) => row.body?.kind === 'run.start')).toHaveLength(1);
           expect(
             wire().filter((row) => row.method === 'GET' && row.path.includes('/artifacts/')),
@@ -582,7 +542,7 @@ test('actual 80x24 ask_user answers and skips independent original cards during 
           const execution = await (await connected()).getExecution(original!.executionId!);
           expect(execution.status).toBe('succeeded');
           expect(execution.definitionId).toBe('ask_user');
-          facts.push({ stage, original, saved, run, answerPosts, execution });
+          facts.push({ stage, original, saved, run, answerPost: post, execution });
           return Response.json({ checked: true });
         }
         throw Error('owned_question_unknown_control');
@@ -651,7 +611,7 @@ test('actual 80x24 ask_user answers and skips independent original cards during 
     expect(serviceReturnedAt).toBeGreaterThanOrEqual(ctrlQAt);
     expect(hostReturnedAt).toBeLessThanOrEqual(hostExitAt);
     expect(hostReturnedAt).toBeLessThanOrEqual(ptyEOFAt);
-    expect(answers()).toHaveLength(3);
+    expect(answers()).toHaveLength(1);
     success = true;
   } catch (error) {
     failure = error;

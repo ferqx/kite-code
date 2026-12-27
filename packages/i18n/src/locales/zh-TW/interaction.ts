@@ -124,6 +124,8 @@ export default {
   'selected': '已選',
   'questionnaireMultipleChoices': '可多選',
   'singleChoice': '單選',
+  'previousQuestionGroup': '上一組問題',
+  'nextQuestionGroup': '下一組問題',
   'questionNavigation': '題目導航',
   'previous': '上一題',
   'viewNext': '查看下一題',

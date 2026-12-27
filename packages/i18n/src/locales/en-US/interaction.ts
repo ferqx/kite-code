@@ -129,6 +129,8 @@ export default {
   'selected': 'Selected',
   'questionnaireMultipleChoices': 'Multiple choices',
   'singleChoice': 'Single choice',
+  'previousQuestionGroup': 'Previous question group',
+  'nextQuestionGroup': 'Next question group',
   'questionNavigation': 'Question navigation',
   'previous': 'Previous',
   'viewNext': 'View next',

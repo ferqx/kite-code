@@ -16,7 +16,7 @@ import { buildNativeCandidate } from '../../scripts/build-native';
 import { withStoppedNativeStore } from '../native-stopped-store.fixture';
 
 test.skipIf(process.platform !== 'darwin')(
-  'relocated actual Native candidate completes the default questionnaire and cancels another questionnaire while each original Run continues',
+  'relocated actual Native candidate sends a single combined answer after completion and skips a second questionnaire',
   async () => {
     const root = realpathSync(temporaryDirectory('kite-native-questionnaire-bundle-'));
     const home = join(root, 'home'),
@@ -101,7 +101,7 @@ test.skipIf(process.platform !== 'darwin')(
           }
           const body = (await request.json()) as (typeof bodies)[number];
           bodies.push(body);
-          const call = bodies.length % 2 === 1;
+          const call = bodies.length === 1 || bodies.length === 4;
           if (call)
             await new Promise<void>((release) => questionsReady.set(bodies.length, release));
           const frame = (delta: unknown, finishReason: string | null) =>
@@ -158,7 +158,12 @@ test.skipIf(process.platform !== 'darwin')(
                       },
                     ],
                   }
-                : { content: 'Original task continued after questionnaire' },
+                : {
+                    content:
+                      bodies.length === 3
+                        ? 'Received the complete answer'
+                        : 'Original task continued after questionnaire',
+                  },
               null,
             ) +
               frame({}, call ? 'tool_calls' : 'stop') +
@@ -269,23 +274,30 @@ test.skipIf(process.platform !== 'darwin')(
       } finally {
         clearTimeout(timer);
       }
-      expect(bodies).toHaveLength(4);
+      expect(bodies).toHaveLength(5);
       for (const body of bodies)
         expect(body.tools?.some((tool) => tool.function.name === 'ask_user')).toBe(true);
       const text = '  q3-o1🙂é\n保持 空格  ';
-      const semantic = [...bodies[1]!.messages]
-        .reverse()
-        .find((message) => message.role === 'tool')!;
-      expect(JSON.parse(semantic.content as string)).toEqual({
-        answer: `First original question?: Alpha\nSecond original question?: q1-o1\nThird original question?: ${text}`,
-        answers: { q1: 'Alpha', q2: 'q1-o1', q3: text },
+      const replies = (index: number) =>
+        bodies[index]!.messages.filter(
+          (message) =>
+            message.role === 'user' &&
+            typeof message.content === 'string' &&
+            message.content.includes('ask_user.reply'),
+        );
+      expect(replies(1)).toHaveLength(0);
+      expect(replies(2)).toHaveLength(1);
+      const reply = replies(2)[0]!.content as string;
+      expect(JSON.parse(reply)).toMatchObject({
+        kind: 'ask_user.reply',
+        status: 'answered',
+        questions: [
+          { questionId: 'q1', question: 'First original question?', answer: 'Alpha' },
+          { questionId: 'q2', question: 'Second original question?', answer: 'q1-o1' },
+          { questionId: 'q3', question: 'Third original question?', answer: { text } },
+        ],
       });
-      expect(
-        JSON.parse(
-          [...bodies[3]!.messages].reverse().find((message) => message.role === 'tool')!
-            .content as string,
-        ),
-      ).toEqual({ cancelled: true });
+      expect(replies(4)).toEqual(replies(2));
       const report = JSON.parse(readFileSync(join(home, 'questionnaire-report.json'), 'utf8')) as {
         cards: { id: string; runId: string; executionId: string; commandId: string }[];
         posts: number;
@@ -313,6 +325,18 @@ test.skipIf(process.platform !== 'darwin')(
               await cold.listInteractions({ expectedStoreId: storeId, sessionId: 'a' })
             ).interactions;
             expect(interactions).toHaveLength(2);
+            const messages = (await cold.listMessages('a')).filter(
+              (message) => message.inputKind === 'interaction.answer',
+            );
+            expect(messages).toHaveLength(1);
+            expect(messages[0]).toMatchObject({
+              content: reply,
+              originCommandId: report.cards[0]!.commandId,
+              sourceIds: [report.cards[0]!.commandId, report.cards[0]!.executionId],
+            });
+            expect(messages[0]!.runId).not.toBe(report.cards[0]!.runId);
+            expect((await cold.getRun(messages[0]!.runId!))?.status).toBe('completed');
+            expect((await cold.getView('a')).runs).toHaveLength(3);
             for (const [index, original] of report.cards.entries()) {
               const card = interactions.find((value) => value.id === original.id)!;
               expect(card).toMatchObject({
@@ -323,7 +347,10 @@ test.skipIf(process.platform !== 'darwin')(
               });
               expect(card.answer).toEqual({
                 kind: 'question',
-                answers: index === 0 ? { q1: 'q1-o1', q2: 'q2-o1', q3: { text } } : null,
+                answers:
+                  index === 0
+                    ? { q1: 'q1-o1', q2: 'q2-o1', q3: { text } }
+                    : { q1: null, q2: null, q3: null },
               });
               expect((await cold.getCommand(original.commandId))?.receipt).toMatchObject({
                 outcome: 'answer_saved',
@@ -333,7 +360,7 @@ test.skipIf(process.platform !== 'darwin')(
               expect((await cold.getRun(original.runId))?.status).toBe('completed');
               expect((await cold.getExecution(original.executionId))?.result).toMatchObject({
                 outcome: 'succeeded',
-                details: index === 0 ? JSON.parse(semantic.content as string) : { cancelled: true },
+                details: { status: 'pending', interactionId: card.id },
               });
               expect(
                 (await cold.listExecutions('a')).filter(
@@ -345,7 +372,7 @@ test.skipIf(process.platform !== 'darwin')(
               (await cold.listInteractions({ expectedStoreId: storeId, sessionId: 'b' }))
                 .interactions,
             ).toHaveLength(0);
-            expect(bodies).toHaveLength(4);
+            expect(bodies).toHaveLength(5);
             expect((await cold.getMetadata()).lastChangeCursor).toBe(cursor);
           } finally {
             await cold.close();

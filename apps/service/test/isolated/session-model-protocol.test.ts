@@ -37,6 +37,7 @@ async function fixture(existingRoot?: string, hostModelId?: string, imageTools =
   const requests: { path: string; body: Record<string, unknown> }[] = [];
   let rejectNext = false;
   let askNext = false;
+  let separateAsks = false;
   let nextResponse: { wait: Promise<void>; phase: 'waiting' | 'reasoning' | 'content' } | undefined;
   let nextFollowUp: Promise<void> | undefined;
   const provider = Bun.serve({
@@ -56,19 +57,21 @@ async function fixture(existingRoot?: string, hostModelId?: string, imageTools =
       }
       const ask = askNext;
       askNext = false;
-      const question = {
-        name: 'ask_user',
-        arguments: JSON.stringify({
-          questions: [{ question: '报告主体？' }, { question: '年度数据？' }],
+      const questions = [{ question: '报告主体？' }, { question: '年度数据？' }];
+      const calls = (separateAsks ? questions.map((question) => [question]) : [questions]).map(
+        (items, index) => ({
+          id: `ask-${index + 1}`,
+          name: 'ask_user',
+          arguments: JSON.stringify({ questions: items }),
         }),
-      };
+      );
       if (path.endsWith('/responses'))
         return new Response(
           encodeFrames(
             responseFrames({
               id: `response-${requests.length}`,
               model: String(body.model),
-              ...(ask ? { calls: [{ id: 'ask-1', ...question }] } : { text: ['Responses reply'] }),
+              ...(ask ? { calls } : { text: ['Responses reply'] }),
             }),
           ),
           {
@@ -93,7 +96,7 @@ async function fixture(existingRoot?: string, hostModelId?: string, imageTools =
       }
       return new Response(
         ask
-          ? `${chunk({ tool_calls: [{ index: 0, id: 'ask-1', type: 'function', function: question }] }, null)}${chunk({}, 'tool_calls')}data: [DONE]\n\n`
+          ? `${chunk({ tool_calls: calls.map(({ id, ...question }, index) => ({ index, id, type: 'function', function: question })) }, null)}${chunk({}, 'tool_calls')}data: [DONE]\n\n`
           : `${chunk({ content: 'Chat reply' }, null)}${chunk({}, 'stop')}data: [DONE]\n\n`,
         {
           headers: { 'content-type': 'text/event-stream' },
@@ -266,7 +269,8 @@ async function fixture(existingRoot?: string, hostModelId?: string, imageTools =
       nextResponse = { wait: barrier.promise, phase };
       return () => barrier.resolve();
     },
-    async askNext() {
+    async askNext(split = false) {
+      separateAsks = split;
       await initializeLivePermissionFixture({
         runtime,
         profile,
@@ -558,29 +562,40 @@ test('a failed Provider attempt still belongs to the first actual Run and keeps 
   }
 });
 
-async function questionPair(f: Awaited<ReturnType<typeof fixture>>, chosen: string) {
-  await f.askNext();
+async function questionPair(
+  f: Awaited<ReturnType<typeof fixture>>,
+  chosen: string,
+  separate = false,
+) {
+  await f.askNext(separate);
   const first = await f.run('ask-pair', chosen, { reasoningEffort: 'high' });
   expect(first.view.runs.at(-1)?.status).toBe('completed');
   const { interactions } = await f.client.listInteractions('s', { storeId: f.storeId });
-  expect(interactions).toHaveLength(2);
-  const answer = async (id: 'q1' | 'q2', text: string | null, onSaved?: () => void) => {
-    const card = interactions.find((item) => {
-      const { schema } = item.request as { schema: { oneOf: [{ required: string[] }] } };
-      return schema.oneOf[0].required[0] === id;
-    })!;
+  expect(interactions).toHaveLength(separate ? 2 : 1);
+  const answer = async (
+    firstText: string | null,
+    secondText: string | null,
+    onSaved?: () => void,
+  ) => {
+    const secondOnly = separate && firstText === null;
+    const card = interactions.find((item) =>
+      JSON.stringify(item.request).includes(secondOnly ? '年度数据？' : '报告主体？'),
+    )!;
+    const value = (text: string | null) => (text === null ? null : { text });
+    const answers: JsonObject = separate
+      ? { q1: value(firstText ?? secondText) }
+      : { q1: value(firstText), q2: value(secondText) };
     const response = await f.client.answerInteraction('s', card.id, {
       expectedStoreId: f.storeId,
-      commandId: `reply-${id}`,
+      commandId: secondOnly ? 'reply-q2' : 'reply-q1',
       expectedRevision: card.revision,
-      answer: { kind: 'question', answers: text === null ? null : { [id]: { text } } },
+      answer: { kind: 'question', answers },
     });
     expect(response).toMatchObject({
       status: 'applied',
       receipt: { outcome: 'answer_saved', interactionId: card.id },
     });
     const delivery = (response.receipt as { deliveryCommandId?: string }).deliveryCommandId;
-    if (text === null) expect(response.receipt).not.toHaveProperty('deliveryTargetRunId');
     onSaved?.();
     if (!delivery) return;
     await f.runtime.waitForCommand(delivery, { timeoutMs: 5000 });
@@ -598,23 +613,18 @@ for (const [chosen, defaultId, model, endpoint] of [
   ['response-a', 'chat-a', 'response-first', '/a/v1/responses'],
   ['chat-b', 'response-a', 'chat-second', '/b/v1/chat/completions'],
 ] as const)
-  test(`late ask_user answers use the selected ${chosen} model when the default is ${defaultId}`, async () => {
+  test(`one late ask_user reply uses the selected ${chosen} model when the default is ${defaultId}`, async () => {
     const f = await fixture();
     try {
       f.config.modelId = defaultId;
       f.save();
       const answer = await questionPair(f, chosen);
-      const first = await answer('q1', '给一份示例');
+      const first = await answer('给一份示例', '随便给');
       expect(first).toMatchObject({ status: 'applied', kind: 'input.follow_up' });
-      expect(await answer('q1', '给一份示例')).toEqual(first);
+      expect(await answer('给一份示例', '随便给')).toEqual(first);
       expect(f.requests).toHaveLength(3);
       expect(JSON.stringify(f.requests[2]?.body)).toContain('给一份示例');
-      expect(JSON.stringify(f.requests[2]?.body)).not.toContain('随便给');
-      expect(await answer('q2', '随便给')).toMatchObject({
-        status: 'applied',
-        kind: 'input.follow_up',
-      });
-      expect(f.requests).toHaveLength(4);
+      expect(JSON.stringify(f.requests[2]?.body)).toContain('随便给');
       for (const entry of f.requests.slice(2)) {
         expect(entry).toMatchObject({
           path: endpoint,
@@ -626,50 +636,53 @@ for (const [chosen, defaultId, model, endpoint] of [
           },
         });
       }
-      expect(JSON.stringify(f.requests[3]?.body)).toContain('随便给');
       const messages = (await f.client.listMessages('s')).filter(
         (m) => m.inputKind === 'interaction.answer',
       );
       expect(messages.map((m) => askUserReply(m.content))).toMatchObject([
-        { questions: [{ questionId: 'q1', answer: { text: '给一份示例' } }] },
-        { questions: [{ questionId: 'q2', answer: { text: '随便给' } }] },
+        {
+          questions: [
+            { questionId: 'q1', answer: { text: '给一份示例' } },
+            { questionId: 'q2', answer: { text: '随便给' } },
+          ],
+        },
       ]);
     } finally {
       await f.close();
     }
   });
 
-test('answers saved before the first delivery starts retain separate receipts and open just one Run', async () => {
+test('a grouped reply retried before delivery retains one receipt and opens one Run', async () => {
   const f = await fixture();
   let release: (() => void) | undefined;
   try {
     const answer = await questionPair(f, 'response-a');
     release = f.holdNextFollowUp();
     const saved = Promise.withResolvers<void>();
-    const first = answer('q1', '先交第一题', saved.resolve);
+    const first = answer('第一题答案', '第二题答案', saved.resolve);
     await saved.promise;
-    const second = answer('q2', '再交第二题', release);
+    const second = answer('第一题答案', '第二题答案', release);
     const deliveries = await Promise.all([first, second]);
     for (const delivery of deliveries)
       expect(delivery).toMatchObject({ kind: 'input.follow_up', status: 'applied' });
-    expect(deliveries[0]!.id).not.toBe(deliveries[1]!.id);
+    expect(deliveries[0]!.id).toBe(deliveries[1]!.id);
     expect(
       (await f.client.listMessages('s'))
         .filter((row) => row.inputKind === 'interaction.answer')
         .map((row) => row.answerDeliveryKind),
-    ).toEqual(['input.follow_up', 'input.follow_up']);
+    ).toEqual(['input.follow_up']);
     const view = await f.client.getView('s');
     expect(view.runs.map((r) => r.status)).toEqual(['completed', 'completed']);
     expect(
       view.messages
         .filter((m) => m.runId === view.runs[1]!.id)
         .map((m) => m.originCommandId ?? m.role),
-    ).toEqual(['reply-q1', 'reply-q2', 'assistant']);
+    ).toEqual(['reply-q1', 'assistant']);
     expect(f.requests).toHaveLength(3);
     const wire = JSON.stringify(f.requests.at(-1)?.body);
-    expect(wire.match(/先交第一题/g)).toHaveLength(1);
-    expect(wire.match(/再交第二题/g)).toHaveLength(1);
-    expect(await answer('q2', '再交第二题')).toEqual(deliveries[1]);
+    expect(wire.match(/第一题答案/g)).toHaveLength(1);
+    expect(wire.match(/第二题答案/g)).toHaveLength(1);
+    expect(await answer('第一题答案', '第二题答案')).toEqual(deliveries[1]);
     expect(f.requests).toHaveLength(3);
   } finally {
     release?.();
@@ -682,13 +695,13 @@ test.each([
   ['chat-b', 'waiting'],
   ['chat-b', 'reasoning'],
   ['chat-b', 'content'],
-] as const)('a second answer interrupts a held first response, steers that run and appears once (%s %s)', async (chosen, phase) => {
+] as const)('an answer from a separate ask_user call interrupts a held first response, steers that run and appears once (%s %s)', async (chosen, phase) => {
   const f = await fixture();
   let release: (() => void) | undefined;
   try {
-    const answer = await questionPair(f, chosen);
+    const answer = await questionPair(f, chosen, true);
     release = f.holdNextResponse(phase);
-    const first = answer('q1', '先交第一题');
+    const first = answer('先交第一题', null);
     await until(
       async () => f.requests.length,
       (n) => n === 3,
@@ -699,7 +712,7 @@ test.each([
         (rows) => rows.some((row) => row.status === 'incomplete' && row.firstOutput === phase),
       );
     // The old response remains held until after the new one has finished.
-    const second = await answer('q2', '再交第二题');
+    const second = await answer(null, '再交第二题');
     expect(await first).toMatchObject({ kind: 'input.follow_up', status: 'applied' });
     expect(second).toMatchObject({ kind: 'input.steer', status: 'applied' });
     const view = await until(
@@ -713,7 +726,10 @@ test.each([
     expect(replies.map((m) => m.runId)).toEqual([view.runs[1]!.id, view.runs[1]!.id]);
     expect(replies.map((m) => m.originCommandId)).toEqual(['reply-q1', 'reply-q2']);
     expect(replies.map((m) => m.answerDeliveryKind)).toEqual(['input.follow_up', 'input.steer']);
-    expect(replies.map((m) => JSON.parse(m.content).questions[0].questionId)).toEqual(['q1', 'q2']);
+    expect(replies.map((m) => JSON.parse(m.content).questions[0].question)).toEqual([
+      '报告主体？',
+      '年度数据？',
+    ]);
     expect(view.messages.filter((m) => m.runId === view.runs[1]!.id).map((m) => m.role)).toEqual([
       'user',
       'user',
@@ -743,13 +759,18 @@ test('a delayed answer follows the last business choice, while skipping and ordi
   try {
     const answer = await questionPair(f, 'response-a');
     await f.run('explicit-switch', 'response-b', { reasoningEffort: 'xhigh' });
-    expect(await answer('q2', '先给通用模板')).toMatchObject({ status: 'applied' });
+    expect(await answer(null, '先给通用模板')).toMatchObject({ status: 'applied' });
     expect(f.requests.at(-1)).toMatchObject({
       path: '/b/v1/responses',
       body: { model: 'response-second', reasoning: { effort: 'xhigh' } },
     });
     const before = f.requests.length;
-    expect(await answer('q1', null)).toBeUndefined();
+    const [sent] = (await f.client.listMessages('s')).filter(
+      (row) => row.inputKind === 'interaction.answer',
+    );
+    expect(askUserReply(sent!.content)?.questions).toEqual([
+      { questionId: 'q2', question: '年度数据？', answer: { text: '先给通用模板' } },
+    ]);
     const ordinary = await f.run('question-reply-ordinary', undefined, { followUp: true });
     expect(ordinary.command.status).toBe('applied');
     expect(f.requests).toHaveLength(before + 1);
@@ -769,12 +790,12 @@ test('a changed endpoint cannot receive a saved answer through a stale model sel
     const before = f.credentialReads;
     f.config.models.find((m) => m.id === 'response-a')!.baseURL += '/different';
     f.save();
-    const rejected = await answer('q1', '原连接限定');
+    const rejected = await answer('原连接限定', null);
     expect(rejected).toMatchObject({
       status: 'rejected',
       receipt: { reason: 'session_model_preference_changed' },
     });
-    expect(await answer('q1', '原连接限定')).toEqual(rejected);
+    expect(await answer('原连接限定', null)).toEqual(rejected);
     expect(f.requests).toHaveLength(2);
     expect(f.credentialReads).toBe(before);
     expect(

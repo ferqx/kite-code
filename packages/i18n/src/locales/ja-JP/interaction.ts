@@ -125,6 +125,8 @@ export default {
   'selected': '選択済み',
   'questionnaireMultipleChoices': '複数選択',
   'singleChoice': '単一選択',
+  'previousQuestionGroup': '前の質問グループ',
+  'nextQuestionGroup': '次の質問グループ',
   'questionNavigation': '質問ナビゲーション',
   'previous': '前の質問',
   'viewNext': '次の質問を表示',

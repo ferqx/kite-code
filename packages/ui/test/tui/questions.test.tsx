@@ -1408,3 +1408,54 @@ test('question language refresh translates owned labels and length hints while p
   expect(f.commandCount()).toBe(1);
   app.unmount();
 });
+
+test('an explicit async skip stays local until the last required question is answered', async () => {
+  const custom = {
+    type: 'object',
+    properties: { text: { type: 'string', minLength: 1, pattern: '\\S' } },
+    required: ['text'],
+    additionalProperties: false,
+  };
+  const f = fixture({
+    oneOf: [
+      {
+        type: 'object',
+        properties: {
+          q1: {
+            title: 'Region?',
+            anyOf: [{ const: 'q1-o1', title: 'West' }, custom, { const: null }],
+          },
+          q2: { title: 'Notes?', anyOf: [custom, { const: null }] },
+        },
+        required: ['q1', 'q2'],
+        additionalProperties: false,
+      },
+      { const: null, title: 'Cancel answering' },
+    ],
+  });
+  await f.controller.select('a');
+  const app = render(<TuiSession controller={f.controller} />);
+  const press = async (value: string) => {
+    app.stdin.write(value);
+    await tick();
+  };
+  try {
+    await tick();
+    expect(app.lastFrame()).toContain('Region?');
+    await press('\r');
+    expect(app.lastFrame()).toContain('Region?');
+    await press('\u001bs');
+    expect(app.lastFrame()).not.toContain('Enter has no answer');
+    await press('\r');
+    expect(app.lastFrame()).toContain('Notes?');
+    await press('  Final notes  ');
+    expect(f.commandCount()).toBe(0);
+    await press('\r');
+    expect(f.answers.map(({ answer }) => answer)).toEqual([
+      { kind: 'question', answers: { q1: null, q2: { text: '  Final notes  ' } } },
+    ]);
+    expect(f.commandCount()).toBe(1);
+  } finally {
+    app.unmount();
+  }
+});

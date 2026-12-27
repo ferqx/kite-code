@@ -12,6 +12,8 @@ export type QuestionField = {
   singleTextItem?: boolean;
   /** The custom-text object also permits the same array of choice IDs. */
   textWithChoices?: true;
+  /** An explicit null answers this required ask_user key without sending its text. */
+  skipWithNull?: true;
   required: boolean;
   minLength?: number;
   maxLength?: number;
@@ -366,10 +368,25 @@ function parseQuestionForm(
     return;
   const fields: QuestionField[] = [];
   for (const [key, value] of Object.entries(schema.properties)) {
+    // Only a grouped ask_user field can turn its explicit null branch into
+    // a per-step skip. Keep ordinary null choices and the root alternative intact.
+    let rule = value;
+    if (
+      askUser &&
+      required.length > 1 &&
+      required.includes(key) &&
+      record(value) &&
+      Array.isArray(value.anyOf)
+    ) {
+      const last = value.anyOf.at(-1);
+      if (record(last) && last.const === null && Object.keys(last).length === 1)
+        rule = { ...value, anyOf: value.anyOf.slice(0, -1) };
+    }
     const parsed =
-      field(value, required.includes(key), key) ??
-      (recoverText ? textFallback(value, required.includes(key), key) : undefined);
+      field(rule, required.includes(key), key) ??
+      (recoverText ? textFallback(rule, required.includes(key), key) : undefined);
     if (!parsed) return;
+    if (rule !== value) parsed.skipWithNull = true;
     const recommended =
       record(recommendedOptions) && Object.hasOwn(recommendedOptions, key)
         ? text(recommendedOptions[key])
@@ -404,6 +421,7 @@ export function questionFieldValue(
   field: QuestionField,
   draft: QuestionFieldDraft,
 ): { value: unknown } | undefined {
+  if (draft.skipped && field.skipWithNull) return { value: null };
   if (draft.skipped && !field.required) return { value: undefined };
   const custom = field.text && (!field.choices.length || draft.selected === field.choices.length);
   const validText = custom && draft.text.trim() && !questionLengthError(field, draft.text);

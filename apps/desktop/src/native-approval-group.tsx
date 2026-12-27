@@ -1,5 +1,5 @@
 import type { Interaction } from '@kite-ai/client';
-import { QuestionNavigation, questionDraftKey } from '@kite-ai/ui';
+import { desktopAskUserForm, QuestionNavigation, questionDraftKey } from '@kite-ai/ui';
 import type { ApprovalHeaderProps } from '@kite-ai/ui/desktop';
 import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 
@@ -83,6 +83,9 @@ function PendingQuestionStack({
   const localize = useTranslation('interaction');
   const keys = questions.map(questionDraftKey);
   const count = questions.length;
+  const hasGroups = questions.some(
+    (card) => (desktopAskUserForm(card.request)?.fields.length ?? 0) > 1,
+  );
   const [selected, setSelected] = useState(() => ({ key: keys[0]!, index: 0 }));
   // Keep the visible question when another answer settles. If it closes, show
   // the next item in the same slot, or the previous one at the end of the list.
@@ -115,22 +118,24 @@ function PendingQuestionStack({
         }
       }}
     >
-      <header className="native-async-question-heading">
-        <span>{localize('question')}</span>
-        {count > 1 ? (
-          <QuestionNavigation
-            pendingQuestions
-            index={index}
-            count={count}
-            onPrevious={previewOnly ? undefined : () => move(-1)}
-            onNext={previewOnly ? undefined : () => move(1)}
-          />
-        ) : (
-          <span role="status" aria-atomic="true">
-            {localize('remainingQuestionCount', { count })}
-          </span>
-        )}
-      </header>
+      {(count > 1 || !hasGroups) && (
+        <header className="native-async-question-heading">
+          <span>{localize(hasGroups ? 'questionnaire' : 'question')}</span>
+          {count > 1 ? (
+            <QuestionNavigation
+              pendingQuestions={hasGroups ? 'groups' : true}
+              index={index}
+              count={count}
+              onPrevious={previewOnly ? undefined : () => move(-1)}
+              onNext={previewOnly ? undefined : () => move(1)}
+            />
+          ) : (
+            <span role="status" aria-atomic="true">
+              {localize('remainingQuestionCount', { count })}
+            </span>
+          )}
+        </header>
+      )}
       {questions.map((card, position) => (
         <div
           key={keys[position]}

@@ -190,15 +190,15 @@ SSE reset 仅重开一条观察：先读取原 Store 全局 snapshotCursor 基�
 
 ## CLI 普通问题 stdin
 
-默认 ask_user 的根 schema 提供闭合题目 object 或 `const:null`。stdio 输入完整一行 `null` 是原 question 的普通信息答案，leaf 返回 `{cancelled:true}` 而不 abort 原 signal；空行／EOF 仍等待，显式 Ctrl+C 仍精确取消原 work。该区别由默认工厂 stdio 用例核对，完整 Native 正常答复与源外 TUI 的原资格仍按下文范围保留。
+默认 ask_user 的根 schema 提供闭合题目 object 或 `const:null`。多题一次提交，每个原题号都要有答案或明确跳过的 `null`。整行 `null` 或逐题全部跳过时，异步卡结算且没有消息或模型请求。同步宿主的 leaf 仍返回 `{cancelled:true}`。空行／EOF 仍等待，显式 Ctrl+C 仍精确取消原 work。该区别由默认工厂 stdio 用例核对，完整 Native 正常答复与源外 TUI 的原资格仍按下文范围保留。
 
-[默认 ask_user stdio 测试](test/isolated/ask-user-stdio.test.ts)沿真实默认 Process configuration、compatible Provider、Service/SQLite、公开 Client/CLI 与注入 Readable 回答 canonical 三题。纯空白先保持原卡 pending、零 Answer；合法输入随后一次提交，持久原选项 ID 和闭合自由对象，第二 Provider 与历史收到文案及原 Unicode、多行和空格。自由原文与选项 ID 同字时仍保留自由输入。EOF、未知 schema 和重复观察不建立新的回答权。该测试使用公开源码入口和有限 Readable。
+[默认 ask_user stdio 测试](test/isolated/ask-user-stdio.test.ts)沿真实默认 Process configuration、compatible Provider、Service/SQLite、公开 Client/CLI 与注入 Readable 回答 canonical 三题。纯空白先保持原卡 pending、零 Answer；合法输入随后一次提交，持久原选项 ID 和闭合自由对象，续答时模型请求和历史记录都包含选项文案及原 Unicode、多行和空格。自由原文与选项 ID 同字时仍保留自由输入。EOF、未知 schema 和重复观察不建立新的回答权。该测试使用公开源码入口和有限 Readable。
 
 [完整 Native 安装 stdin](../../tests/isolated/unified-agent/native-stdin.test.ts)另沿真实包内 `bin/kite`、共享 Daemon 与系统 pipe 验证。无效纯空白和 EOF 退出3并保原卡，随后新 CLI 进程以原 Work 身份提交唯一答案；内部选项 ID 与文案分离，自由原文即使等于 ID 也保持原对象，Provider 与历史保 Unicode、多行和首尾空格。重复行及已完成原 Work 不增 Answer/Run/Provider；共享 Daemon 独立持原候选使用锁，明确停止并确认 absent 后才卸载。此安装证据限 macOS arm64、新 CLI 进程和普通停止，不外推 Daemon 冷重启、丢回复、窗口或其他平台。
 
 ## TUI 普通问题步骤
 
-正式 Terminal 与 `tui:dev` 消费同一个 [TuiSession 问题面板](../../packages/ui/src/tui/README.md)，有限原 schema 可生成单题和多步骤选择/自由回答。默认普通 [ask_user Tool](../../packages/agent/src/tools/ask-user/README.md)生产 1–3 题；请求、schema、内部 ID 与用户原文仍来自原 Interaction，不复用旧 Runtime 的 questions payload。返回上题保留后题草稿，最后一步才通过原 caller host 提交一次 Answer；回执未知仍只查询原命令。选项保原 ID，明确 Custom 保闭合 `{text}` 原对象，避免同字自由文被解释成选项。stdio 仍按其有限 JSON 输入子集传原值。
+正式 Terminal 与 `tui:dev` 消费同一个 [TuiSession 问题面板](../../packages/ui/src/tui/README.md)，有限原 schema 可生成单题和多步骤选择/自由回答。默认普通 [ask_user Tool](../../packages/agent/src/tools/ask-user/README.md)生产 1–3 题；请求、schema、内部 ID 与用户原文仍来自原 Interaction，不复用旧 Runtime 的 questions payload。返回上题保留后题草稿，按 Alt+S 可标记原题跳过，最后一步才通过原 caller host 提交一次 Answer。回执未知仍只查询原命令。选项保原 ID，明确 Custom 保闭合 `{text}` 原对象，避免同字自由文被解释成选项。stdio 仍按其有限 JSON 输入子集传原值。
 
 [源码外真实 PTY](test/isolated/tui-question-pty.test.ts)使用公共 Terminal candidate builder、实际默认 Process configuration 与普通 ask_user、真实 Service/SQLite/Client 和 80×24 键盘。Profile 不显式列出 Tool，键盘确认 Workspace trust 与 Ask；本机 compatible Provider 发出 canonical 三题，并核后续真实请求中的文案与自由原文。测试验证推荐标记、无默认答案、多题回退改选、Unicode/首尾空格/多行 paste、自由 ID 碰撞、各中间步骤零 Answer，以及最终原卡唯一答案、原 Tool/Run 完成、GET-only 观察、正常 Ctrl+Q 和所属 Service 清理。临时 credential backend 不证明 OS vault；不建立收费 Provider、正式安装、异常退出或其他平台资格。
 

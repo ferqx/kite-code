@@ -259,13 +259,14 @@ try {
     assert.equal(await page.getByRole('button', { name: /^取消原申请/ }).count(), 0);
     assert.equal(await page.getByRole('button', { name: /^停止原 Job/ }).count(), 0);
     assert.equal(await promptText(input), originalDraft);
-    const action = page.locator('.composer-actions button');
-    assert.equal(await action.count(), 1);
-    assert.equal(await action.getAttribute('aria-label'), '停止任务');
+    await completed(card.runId!);
+    assert.equal(card.policyRevision, 'information-async-question-2');
+    await page.getByRole('button', { name: '发送明确的新轮次', exact: true }).waitFor();
+    assert.equal(await input.isEditable(), true);
     const composer = page.locator('form.composer');
     assert.equal(await composer.evaluate((el) => el.getBoundingClientRect().height), 44);
     assert.equal(await input.evaluate((el) => el.getBoundingClientRect().height), 20);
-    const choices = page.locator('.questionnaire-content');
+    const choices = page.locator('.questionnaire-content:visible');
     await choices.locator('.questionnaire-choice').last().waitFor();
     assert.ok(await choices.evaluate((list) => list.scrollHeight <= list.clientHeight + 1));
     return card;
@@ -336,8 +337,19 @@ try {
   assert.equal(await posts(), 0);
   await page.getByRole('button', { name: '提交回答', exact: true }).click();
   await page.getByRole('form', { name: '问题表单' }).waitFor({ state: 'detached' });
-  await page.getByText('轮次：completed', { exact: true }).waitFor();
-  await completed(first.runId!);
+  const reply = page.locator('.message.user').filter({ hasText: 'First original question?' });
+  await reply.waitFor();
+  assert.equal(await reply.count(), 1);
+  for (const part of [
+    'Alpha',
+    'Second original question?',
+    'q1-o1',
+    'Third original question?',
+    text,
+  ])
+    assert.ok((await reply.textContent())?.includes(part));
+  await page.getByText('Received the complete answer', { exact: true }).first().waitFor();
+  assert.equal(await reply.count(), 1);
   assert.equal(
     await page.locator('form.composer').evaluate((el) => el.getBoundingClientRect().height),
     124,
@@ -348,15 +360,20 @@ try {
     mainDraft,
   );
   assert.equal(await posts(), 1);
-  assert.equal(await (await fetch(`${control}/count`)).text(), '2');
+  assert.equal(await (await fetch(`${control}/count`)).text(), '3');
   const cancelDraft = '  取消问卷前的主草稿\n雪🙂  ';
   const second = await start(
     '新任务：Cancel only this Native questionnaire and continue its task',
     cancelDraft,
-    3,
+    4,
   );
   assert.notEqual(second.runId, first.runId);
-  await page.getByRole('button', { name: '跳过', exact: true }).click();
+  for (const position of ['1/3', '2/3', '3/3']) {
+    await questionProgress.getByText(position, { exact: true }).waitFor();
+    await page.getByRole('button', { name: '跳过', exact: true }).click();
+    assert.equal(await posts(), 1);
+  }
+  await page.getByRole('button', { name: '提交回答', exact: true }).click();
   await page.getByRole('form', { name: '问题表单' }).waitFor({ state: 'detached' });
   await completed(second.runId!);
   await page.getByRole('textbox', { name: '当前会话私有草稿' }).waitFor();
@@ -365,7 +382,7 @@ try {
     cancelDraft,
   );
   assert.equal(await posts(), 2);
-  assert.equal(await (await fetch(`${control}/count`)).text(), '4');
+  assert.equal(await (await fetch(`${control}/count`)).text(), '5');
   const answerIds = await app.evaluate(
     () => (globalThis as typeof globalThis & { answerIds: Record<string, string> }).answerIds,
   );
@@ -381,8 +398,10 @@ try {
   });
   await select('Question B');
   await select('Question A');
+  await reply.waitFor();
+  assert.equal(await reply.count(), 1);
   assert.equal(await posts(), 2);
-  assert.equal(await (await fetch(`${control}/count`)).text(), '4');
+  assert.equal(await (await fetch(`${control}/count`)).text(), '5');
   const owned = app;
   const exit = new Promise<void>((resolve) => owned.process().once('exit', () => resolve()));
   await owned.evaluate(({ app }) => app.quit());
@@ -400,7 +419,7 @@ try {
       defaultService: true,
       answered: 1,
       informationCancelled: 1,
-      providerRequests: 4,
+      providerRequests: 5,
       originalRunsCompleted: 2,
     }),
   );

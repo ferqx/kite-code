@@ -18,6 +18,7 @@ import {
   isIndividualQuestionRequest,
   queueSessionQuestionReply,
   sessionQuestionPolicyRevision,
+  skippedSessionAnswer,
 } from './async-questions';
 import { filter, selected } from './context-ranges';
 import { executionBehaviorManifest } from './execution-behavior-manifest';
@@ -1072,7 +1073,9 @@ export function callInteraction(
         updated.state === 'answered' &&
         updated.policy_revision === sessionQuestionPolicyRevision;
       const skipped =
-        newSessionAnswer && input.answer.kind === 'question' && input.answer.answers === null;
+        newSessionAnswer &&
+        input.answer.kind === 'question' &&
+        skippedSessionAnswer(input.answer.answers);
       // Closing an unanswered card is not another user input. Settle the exact
       // decision inside this transaction so no worker or Model must adopt it.
       if (skipped)

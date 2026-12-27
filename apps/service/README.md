@@ -1376,7 +1376,7 @@ ChatGPT 会话请求通过 `session-id` 复用缓存路由。SDK 用本机登录
 
 ## 会话模型协议
 
-新会话首次启动需提供 `modelId`。普通 `run.start`、`input.follow_up` 以及原轮结束后 Store 创建的逐题回答续答共用[根模型选择](src/configuration/create-run-binding.ts)。缺省时只查当前 Store、主体、会话和上下文最近的普通业务请求，包括已派发后失败或取消的轮次。没有选择时返回 `model_selection_required`，不发模型请求。沿用的模型和思考强度通过[会话偏好校验](src/session-compression-model.ts)核对历史快照、当前提供商、协议、地址与远端模型。身份变化时需重新选择。凭据、权限与首轮协议仍独立校验。原轮活动时的引导、跳过及普通输入保持原路径。[协议集成测试](test/isolated/session-model-protocol.test.ts)覆盖双向默认协议差异、逐题投递、重复回执及连接变更。
+新会话首次启动需提供 `modelId`。普通 `run.start`、`input.follow_up` 以及原轮结束后 Store 为整组回答创建的续答共用[根模型选择](src/configuration/create-run-binding.ts)。缺省时只查当前 Store、主体、会话和上下文最近的普通业务请求，包括已派发后失败或取消的轮次。没有选择时返回 `model_selection_required`，不发模型请求。沿用的模型和思考强度通过[会话偏好校验](src/session-compression-model.ts)核对历史快照、当前提供商、协议、地址与远端模型。身份变化时需重新选择。凭据、权限与首轮协议仍独立校验。原轮活动时的引导、跳过及普通输入保持原路径。[协议集成测试](test/isolated/session-model-protocol.test.ts)覆盖双向默认协议差异、整组一次投递、不同提问间的引导、重复回执及连接变更。
 
 默认根 resolver 在模型与凭据绑定前，通过[首 Run 协议校验](src/session-model-protocol.ts)读取当前 Store 的原 Session 视图。首个实际 Run 的 `manifest.modelId` 必须唯一对应其封存配置内的模型，version 与配置 digest 均须核实；显式 Responses 与缺省 Chat Completions 沿原 Provider 规则解释，本机只读绑定固定 Responses。后续 `run.start`／`input.follow_up` 不得换另一协议，明确拒绝为 `session_model_protocol_locked`；首配置无法核实为 `session_model_protocol_unavailable`，不从当前默认补旧事实。没有实际 Run 的准备拒绝不锁协议，失败或取消的实际 Run 仍计入。
 

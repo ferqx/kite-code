@@ -35,12 +35,7 @@ async function eventually<T>(read: () => Promise<T | null>): Promise<T> {
     await Bun.sleep(10);
   }
 }
-async function fixture(
-  arguments_: Json = input,
-  generic = false,
-  holdSecondModel = false,
-  legacyGroupedCard = false,
-) {
+async function fixture(arguments_: Json = input, generic = false, holdSecondModel = false) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-ask-user-')));
   const store = await openSqliteStore({ dataRoot: join(root, 'data'), profile: 'new' });
   const model = createFixedModel([
@@ -71,20 +66,6 @@ async function fixture(
       }
     };
   }
-  // Exercise legacy scalar receipts through today's Store without changing production dispatch.
-  const ask = createAskUserExtension();
-  const askExtension = legacyGroupedCard
-    ? {
-        ...ask,
-        tools: ask.tools!.map((tool) => ({
-          ...tool,
-          execute(input: Json, context: ToolContext) {
-            const { postQuestions: _newGroupTransport, ...legacy } = context;
-            return tool.execute(input, legacy);
-          },
-        })),
-      }
-    : ask;
   const runtime = createRuntime({
     store,
     model,
@@ -111,7 +92,7 @@ async function fixture(
             ],
           },
         ]
-      : [askExtension],
+      : [createAskUserExtension()],
   });
   const expectedStoreId = (await store.getMetadata()).storeId;
   await runtime.createWorkspace({
@@ -284,27 +265,22 @@ test('accepted answer validation reads only own exact keys and preserves free te
   ).toEqual({ answer: text, answers: { q1: text } });
 });
 
-test('legacy grouped card: real Core/SQLite asks all questions in one original interaction and returns semantic labels plus full free text', async () => {
-  const f = await fixture(
-    {
-      questions: [
-        question,
-        {
-          ...question,
-          question: 'Other decision?',
-          options: [
-            { ...question.options[0]!, recommended: false },
-            ...question.options.slice(1),
-            { label: 'Fourth', description: 'Fourth explanation', recommended: true },
-          ],
-        },
-        { ...question, question: 'Third?' },
-      ],
-    },
-    false,
-    false,
-    true,
-  );
+test('real Core/SQLite asks all questions in one original interaction and returns semantic labels plus full free text', async () => {
+  const f = await fixture({
+    questions: [
+      question,
+      {
+        ...question,
+        question: 'Other decision?',
+        options: [
+          { ...question.options[0]!, recommended: false },
+          ...question.options.slice(1),
+          { label: 'Fourth', description: 'Fourth explanation', recommended: true },
+        ],
+      },
+      { ...question, question: 'Third?' },
+    ],
+  });
   try {
     const record = await f.pending();
     expect(record.kind).toBe('question');
@@ -340,6 +316,7 @@ test('legacy grouped card: real Core/SQLite asks all questions in one original i
                     required: ['text'],
                     additionalProperties: false,
                   },
+                  { const: null },
                 ],
               },
             },
@@ -390,20 +367,15 @@ test('legacy grouped card: real Core/SQLite asks all questions in one original i
   }
 }, 10000);
 
-test('legacy grouped card: mixed selection modes save distinct IDs and deliver the selected labels to the Model', async () => {
+test('mixed selection modes save distinct IDs and deliver the selected labels to the Model', async () => {
   const multiple = { ...question, multiple: true };
-  const f = await fixture(
-    {
-      questions: [
-        { ...question, question: 'Which approach?：' },
-        { ...multiple, question: 'Which approach?: ：' },
-        multiple,
-      ],
-    },
-    false,
-    false,
-    true,
-  );
+  const f = await fixture({
+    questions: [
+      { ...question, question: 'Which approach?：' },
+      { ...multiple, question: 'Which approach?: ：' },
+      multiple,
+    ],
+  });
   try {
     const record = await f.pending();
     const invalid: Json[] = [
@@ -451,30 +423,25 @@ test('legacy grouped card: mixed selection modes save distinct IDs and deliver t
   }
 }, 10000);
 
-test('legacy grouped card: string labels and descriptive choices share stable IDs without a 3–4 choice constraint', async () => {
-  const f = await fixture(
-    {
-      questions: [
-        { question: 'One?', options: ['Only'] },
-        { question: 'Transit?', options: [' Train ', 'Bus'] },
-        {
-          question: 'Colors?',
-          multiple: true,
-          options: [
-            'Red',
-            'Blue',
-            'Jade',
-            'Amber',
-            { label: ' Purple ', description: ' Deep shade ', recommended: true },
-            'Violet',
-          ],
-        },
-      ],
-    },
-    false,
-    false,
-    true,
-  );
+test('string labels and descriptive choices share stable IDs without a 3–4 choice constraint', async () => {
+  const f = await fixture({
+    questions: [
+      { question: 'One?', options: ['Only'] },
+      { question: 'Transit?', options: [' Train ', 'Bus'] },
+      {
+        question: 'Colors?',
+        multiple: true,
+        options: [
+          'Red',
+          'Blue',
+          'Jade',
+          'Amber',
+          { label: ' Purple ', description: ' Deep shade ', recommended: true },
+          'Violet',
+        ],
+      },
+    ],
+  });
   try {
     const record = await f.pending();
     expect(record.request).toMatchObject({
@@ -483,12 +450,15 @@ test('legacy grouped card: string labels and descriptive choices share stable ID
         oneOf: [
           {
             properties: {
-              q1: { anyOf: [{ const: 'q1-o1', title: 'Only' }, expect.any(Object)] },
+              q1: {
+                anyOf: [{ const: 'q1-o1', title: 'Only' }, expect.any(Object), { const: null }],
+              },
               q2: {
                 anyOf: [
                   { const: 'q2-o1', title: 'Train' },
                   { const: 'q2-o2', title: 'Bus' },
                   expect.any(Object),
+                  { const: null },
                 ],
               },
               q3: {
@@ -507,6 +477,7 @@ test('legacy grouped card: string labels and descriptive choices share stable ID
                     },
                   },
                   expect.any(Object),
+                  { const: null },
                 ],
               },
             },
@@ -533,18 +504,13 @@ test('legacy grouped card: string labels and descriptive choices share stable ID
   }
 }, 10000);
 
-test('legacy grouped card: omitted and empty options create text-only fields that save complete original answers', async () => {
-  const f = await fixture(
-    {
-      questions: [
-        { question: 'What happened?' },
-        { question: 'Where?', options: [], multiple: true },
-      ],
-    },
-    false,
-    false,
-    true,
-  );
+test('omitted and empty options create text-only fields that save complete original answers', async () => {
+  const f = await fixture({
+    questions: [
+      { question: 'What happened?' },
+      { question: 'Where?', options: [], multiple: true },
+    ],
+  });
   try {
     const record = await f.pending();
     const field = {
@@ -559,8 +525,8 @@ test('legacy grouped card: omitted and empty options create text-only fields tha
         oneOf: [
           {
             properties: {
-              q1: { title: 'What happened?', ...field },
-              q2: { title: 'Where?', ...field },
+              q1: { title: 'What happened?', anyOf: [field, { const: null }] },
+              q2: { title: 'Where?', anyOf: [field, { const: null }] },
             },
           },
           { const: null },

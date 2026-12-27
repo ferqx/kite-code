@@ -170,13 +170,21 @@ export function closeOutstandingAsyncQuestions(
   }
 }
 
+/** Called after schema validation. A missing required key is never a skip. */
+export function skippedSessionAnswer(answers: Json): boolean {
+  if (answers === null) return true;
+  const values = Object.values(object(answers) ?? {});
+  return values.length > 1 && values.every((value) => value === null);
+}
+
 function describeAnswer(question: Row): string {
   const answer = object(decode(question.answer_json))?.answers;
   const schema = object(object(decode(question.request_json))?.schema);
   const questionRows = Array.isArray(schema?.oneOf) ? object(schema.oneOf[0]) : schema;
   const properties = object(questionRows?.properties) ?? {};
   const entries = object(answer) ?? {};
-  const questions = Object.entries(properties).map(([id, entry]) => {
+  const answered = Object.entries(properties).filter(([id]) => entries[id] !== null);
+  const questions = answered.map(([id, entry]) => {
     const property = object(entry);
     const options = new Map<string, string>();
     function collect(value: Json) {

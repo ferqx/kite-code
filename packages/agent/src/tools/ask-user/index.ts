@@ -124,6 +124,9 @@ export function createAskUserExtension(): Extension {
       }
       const properties: Record<string, Json> = {};
       const recommendedOptions: Record<string, string> = {};
+      // A multi-question post has one decision. Every key is required, even
+      // when the user explicitly skips that question.
+      const grouped = !!context.postQuestion && parsed.length > 1;
       for (const question of parsed) {
         const recommended = question.choices.find((choice) => choice.recommended);
         if (recommended) recommendedOptions[question.id] = recommended.id;
@@ -147,9 +150,17 @@ export function createAskUserExtension(): Extension {
           required: ['text'],
           additionalProperties: false,
         };
-        properties[question.id] = choices.length
-          ? { title: question.question, anyOf: [...(multiple ? [multiple] : choices), freeText] }
-          : { title: question.question, ...freeText };
+        properties[question.id] =
+          choices.length || grouped
+            ? {
+                title: question.question,
+                anyOf: [
+                  ...(multiple ? [multiple] : choices),
+                  freeText,
+                  ...(grouped ? [{ const: null }] : []),
+                ],
+              }
+            : { title: question.question, ...freeText };
       }
       let accepted: Json;
       try {
@@ -171,6 +182,11 @@ export function createAskUserExtension(): Extension {
             ],
           },
         };
+        if (context.postQuestion) {
+          const details = { status: 'pending', interactionId: await context.postQuestion(request) };
+          return { outcome: 'succeeded', content: canonicalJson(details), details };
+        }
+        // Older hosts may provide only the split-card transport.
         if (context.postQuestions && parsed.length > 1) {
           const ids = await context.postQuestions(
             parsed.map(
@@ -201,10 +217,6 @@ export function createAskUserExtension(): Extension {
               interactionId: ids[index]!,
             })),
           };
-          return { outcome: 'succeeded', content: canonicalJson(details), details };
-        }
-        if (context.postQuestion) {
-          const details = { status: 'pending', interactionId: await context.postQuestion(request) };
           return { outcome: 'succeeded', content: canonicalJson(details), details };
         }
         accepted = await context.requestInput(request);

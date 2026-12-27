@@ -6,9 +6,11 @@ import { createArtifactStore } from '../../../src/artifacts';
 import { createRuntime } from '../../../src/runtime';
 import { openSqliteStore } from '../../../src/sqlite';
 import { createAskUserExtension } from '../../../src/tools/ask-user';
+import { splitAskUser } from '../../fixtures/split-ask-user';
 
 const directory = process.argv[2]!;
-const grouped = process.argv[3] === 'grouped';
+const split = process.argv[3] === 'split';
+const grouped = split || process.argv[3] === 'grouped';
 const profile = { dataRoot: join(directory, 'data'), profile: 'test' };
 const store = await openSqliteStore(profile);
 const expectedStoreId = (await store.getMetadata()).storeId;
@@ -40,7 +42,7 @@ const runtime = createRuntime({
     [{ type: 'text_delta', text: 'Awaiting the final label.' }, finish],
   ]),
   modelId: 'fixture',
-  extensions: [createAskUserExtension()],
+  extensions: [split ? splitAskUser(createAskUserExtension()) : createAskUserExtension()],
   permissions: {
     async authorize() {
       return { allowed: true, revision: 'fixture' };
@@ -75,7 +77,7 @@ for (;;) {
   if (run?.status === 'completed') {
     const cards = (await runtime.listInteractions({ expectedStoreId, sessionId, state: 'pending' }))
       .interactions;
-    const target = grouped ? 'q2' : 'q1';
+    const target = split ? 'q2' : 'q1';
     const card = cards.find(
       (item) =>
         (item.request as { schema: { oneOf: { required: string[] }[] } }).schema.oneOf[0]

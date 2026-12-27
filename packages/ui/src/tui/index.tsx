@@ -808,7 +808,8 @@ function TuiSessionView({
             draft = question.fields[question.step]!;
           const editing = questionEditingText(field, draft);
           const inputLabel = field.textWithChoices ? `[x] ${t('Custom answer')}` : t('Answer');
-          if (key.meta && input.toLowerCase() === 's' && !field.required) {
+          const canSkip = !field.required || field.skipWithNull;
+          if (key.meta && input.toLowerCase() === 's' && canSkip) {
             draft.skipped = !draft.skipped;
             renderQuestion((n) => n + 1);
             return;
@@ -839,7 +840,7 @@ function TuiSessionView({
               draft.selected = editing ? 0 : field.choices.length;
             }
             draft.skipped = false;
-          } else if (key.tab && !field.required) {
+          } else if (key.tab && canSkip) {
             draft.skipped = !draft.skipped;
           } else if (navigateChoice) {
             const count = field.choices.length + (field.text ? 1 : 0);

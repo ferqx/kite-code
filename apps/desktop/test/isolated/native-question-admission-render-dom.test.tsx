@@ -1,4 +1,6 @@
 import { expect, test } from 'bun:test';
+import { createAskUserExtension } from '@kite-ai/agent/ask-user';
+import type { Json, ToolContext } from '@kite-ai/agent/extensions';
 import type { Interaction, Run } from '@kite-ai/client';
 import { act } from 'react';
 import { decodeNativeEvent, type NativeBridge, type NativeRequest } from '../../src/native-bridge';
@@ -520,6 +522,184 @@ function asyncQuestionCards() {
   );
 }
 
+test('one async questionnaire keeps edited answers local through paging, skips and session changes, then publishes one message', async () => {
+  const card = asyncQuestionCards()[0]!;
+  const posted = await createAskUserExtension().tools![0]!.execute(
+    {
+      questions: [
+        { question: '选择区域？', options: ['东区', '西区'] },
+        { question: '补充说明？' },
+        { question: '输出格式？', multiple: true, options: ['表格', '文本'] },
+      ],
+    },
+    {
+      async postQuestion(request: Json) {
+        card.request = request;
+        return card.id;
+      },
+    } as ToolContext,
+  );
+  expect(posted.details).toEqual({ status: 'pending', interactionId: card.id });
+  const options = { interactions: [card] };
+  const f = fixture(true, false, 'auto', options);
+  const bridge = f.dom.window.kiteNative! as NativeBridge;
+  const original = bridge.request;
+  const submissions: Extract<NativeRequest, { method: 'interaction.answer' }>[] = [];
+  let accepted = false;
+  bridge.request = async (input) => {
+    if (input.method === 'interaction.answer') {
+      submissions.push(input);
+      throw Error('response delayed');
+    }
+    const result = await original(input);
+    if (accepted && input.method === 'state' && result && 'generation' in result) {
+      const sent = submissions[0]!;
+      return {
+        ...result,
+        interactionSubmissions: [
+          {
+            interaction: card,
+            phase: 'accepted',
+            intent: {
+              expectedStoreId: 'store',
+              commandId: sent.commandId!,
+              expectedRevision: card.revision,
+              answer: sent.answer,
+            },
+            receipt: {
+              kind: 'interaction.answer',
+              status: 'applied',
+              id: sent.commandId!,
+              originStoreId: 'store',
+              sessionId: 'a',
+              cancelRequestedAt: null,
+              receipt: {
+                outcome: 'answer_saved',
+                cancelled: false,
+                deliveryCommandId: 'delivery',
+                deliveryTargetRunId: null,
+              },
+            },
+          },
+        ],
+      };
+    }
+    return result;
+  };
+  const step = () => f.host.querySelector('.questionnaire-progress [role="status"]')?.textContent;
+  const option = (title: string) =>
+    f.host.querySelector<HTMLInputElement>(`input[aria-label="${title}"]`)!;
+  const pick = async (title: string) => act(async () => option(title).click());
+  const submit = () =>
+    f.host.querySelector<HTMLButtonElement>('.questionnaire button[type="submit"]')!;
+  const replies = () =>
+    [...f.host.querySelectorAll('.message.user')].filter((el) =>
+      el.textContent?.includes('选择区域？'),
+    );
+  try {
+    await act(async () => f.root.render(<NativeDesktop />));
+    await f.click('Original A');
+    await f.until(() => step() === '1/3');
+    expect(f.host.querySelectorAll('.questionnaire-progress')).toHaveLength(1);
+    expect(f.host.body.textContent).not.toContain('待答 1 题');
+    expect(option('表格').matches(':disabled')).toBe(true);
+    await pick('东区');
+    await f.click('下一题');
+    await f.click('查看下一题');
+    await pick('文本');
+    expect(submit().disabled).toBe(true);
+    await f.click('上一题');
+    await f.click('跳过');
+    expect(step()).toBe('3/3');
+    expect(submit().disabled).toBe(false);
+    await f.click('上一题');
+    expect(f.host.querySelector('.questionnaire-cancel')?.getAttribute('aria-pressed')).toBe(
+      'true',
+    );
+    await f.click('上一题');
+    expect(option('东区').checked).toBe(true);
+    await pick('西区');
+    // A different invocation can arrive while the user is still editing this group.
+    options.interactions = [card, asyncQuestionCards()[3]!];
+    await f.refreshFacts();
+    await f.until(() => !!f.host.querySelector('button[aria-label="下一组问题"]'));
+    await f.click('下一组问题');
+    expect(option('西区').closest('[inert]')).not.toBeNull();
+    expect(option('Pick P').closest('[inert]')).toBeNull();
+    await f.click('上一组问题');
+    expect(option('西区').checked).toBe(true);
+    options.interactions = [card];
+    await f.refreshFacts();
+    await f.until(() => !f.host.querySelector('.native-async-question-heading'));
+    await f.click('Other B');
+    await f.until(() => f.selected() === 'b' && !step());
+    await f.click('Original A');
+    await f.until(() => step() === '1/3' && !option('西区').closest('[inert]'));
+    expect(option('西区').checked).toBe(true);
+    await f.click('下一题');
+    await f.click('下一题');
+    expect(option('文本').checked).toBe(true);
+    await pick('表格');
+    expect(submissions).toEqual([]);
+    expect(replies()).toHaveLength(0);
+    const composer = f.input('当前会话私有草稿');
+    await act(async () => {
+      submit().click();
+      submit().click();
+    });
+    await f.until(() => submissions.length === 1 && submit().disabled);
+    expect(submissions[0]).toMatchObject({
+      interactionId: card.id,
+      answer: { kind: 'question', answers: { q1: 'q1-o2', q2: null, q3: ['q3-o1', 'q3-o2'] } },
+    });
+    expect(replies()).toHaveLength(0);
+    await f.click('上一题');
+    expect(step()).toBe('3/3');
+    accepted = true;
+    await f.refreshFacts();
+    await f.until(() => replies().length === 1 && !step());
+    const preview = replies()[0]!;
+    expect(preview.textContent).toBe('选择区域？西区输出格式？表格, 文本');
+    expect(f.input('当前会话私有草稿')).toBe(composer);
+    const command = submissions[0]!.commandId!;
+    options.interactions = [];
+    await f.publishMessages(
+      [
+        {
+          id: 'saved-group',
+          seq: '1',
+          role: 'user',
+          status: 'complete',
+          sessionId: card.sessionId,
+          inputKind: 'interaction.answer',
+          answerDeliveryKind: 'input.follow_up',
+          runId: 'answer-run',
+          originCommandId: command,
+          sourceIds: [command, card.executionId],
+          content: JSON.stringify({
+            kind: 'ask_user.reply',
+            status: 'answered',
+            interactionId: card.id,
+            originRunId: card.runId,
+            questions: [
+              { questionId: 'q1', question: '选择区域？', answer: '西区' },
+              { questionId: 'q3', question: '输出格式？', answer: ['表格', '文本'] },
+            ],
+          }),
+        },
+      ],
+      [],
+    );
+    await f.until(() => !!preview.querySelector('button[aria-label="复制本轮用户消息"]'));
+    expect(replies()).toHaveLength(1);
+    expect(replies()[0] === preview).toBe(true);
+    expect(preview.textContent).not.toContain('补充说明');
+    expect(submissions).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+});
+
 test('late approvals sit above the pending questions and page independently without losing a draft', async () => {
   const questions = asyncQuestionCards().slice(0, 2);
   const run: Run = {
@@ -611,7 +791,7 @@ test('late approvals sit above the pending questions and page independently with
   }
 });
 
-test('stacked questions keep their own drafts, pending submissions and focus when paged or settled', async () => {
+test('legacy split questions keep their own drafts, pending submissions and focus when paged or settled', async () => {
   const cards = asyncQuestionCards();
   const f = fixture(true, false, 'auto', {
     interactions: [cards[2]!, cards[3]!, cards[0]!, cards[1]!],

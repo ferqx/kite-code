@@ -266,14 +266,10 @@ test('only the parent asks; it passes the accepted option on spawn and accepted 
     expect(beforeSpawn.presentationSessionId).toBe('root');
     expect((await store.listExecutions('root')).some((row) => row.childSessionId)).toBe(false);
     const cards = (await store.listInteractions({ ...identity, state: 'pending' })).interactions;
-    expect(cards).toHaveLength(2);
-    const first = cards.find((card) => JSON.stringify(card.request).includes(primaryQuestion))!;
-    const second = cards.find((card) => JSON.stringify(card.request).includes(privateQuestion))!;
-    expect(first.id).not.toBe(second.id);
-    expect(second.executionId).toBe(first.executionId);
-    await answer(second, { q2: { text: rootOnly } });
-    expect((await nextQuestion()).id).toBe(first.id);
-    await answer(first, { q1: 'q1-o2' });
+    expect(cards).toEqual([beforeSpawn]);
+    expect(JSON.stringify(beforeSpawn.request)).toContain(primaryQuestion);
+    expect(JSON.stringify(beforeSpawn.request)).toContain(privateQuestion);
+    await answer(beforeSpawn, { q1: 'q1-o2', q2: { text: rootOnly } });
     const underway = await nextQuestion();
     expect(underway.id).not.toBe(beforeSpawn.id);
     expect(underway.sessionId).toBe('root');

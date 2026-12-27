@@ -8,6 +8,7 @@ import { createArtifactStore } from '../../../../src/artifacts';
 import { createRuntime } from '../../../../src/runtime';
 import { openSqliteStore } from '../../../../src/sqlite';
 import { createAskUserExtension } from '../../../../src/tools/ask-user';
+import { splitAskUser } from '../../../fixtures/split-ask-user';
 
 const finish = {
   type: 'finish',
@@ -266,7 +267,7 @@ for (const variant of ['reverse', 'rollback', 'race-fast', 'race-active'] as con
       ? `two late cards submitted concurrently reach the Model once (${variant})`
       : invalidSecond
         ? 'invalid second question rolls back every row of the atomic group'
-        : 'one grouped ask publishes exact independent cards; q3 then q1 skip never wait for q2',
+        : 'legacy split host publishes exact independent cards; q3 then q1 skip never wait for q2',
     async () => {
       const directory = realpathSync(mkdtempSync(join(tmpdir(), 'kite-async-question-group-')));
       const store = await openSqliteStore({ dataRoot: join(directory, 'data'), profile: 'test' });
@@ -319,7 +320,7 @@ for (const variant of ['reverse', 'rollback', 'race-fast', 'race-active'] as con
             yield finish;
           },
         },
-        extensions: [createAskUserExtension()],
+        extensions: [splitAskUser(createAskUserExtension())],
         permissions: {
           async authorize() {
             return { allowed: true, revision: 'fixture' };

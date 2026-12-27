@@ -213,6 +213,7 @@ export function QuestionPanel({
         <TuiAnswerInput buffer={current.buffer} />
       )}
       {!frozen &&
+        !current.skipped &&
         current.selected === undefined &&
         !current.selectedChoices?.length &&
         field.choices.length > 0 && <Text dimColor>{t('No selection (Enter has no answer)')}</Text>}
@@ -226,7 +227,7 @@ export function QuestionPanel({
           )}
         </Text>
       )}
-      {!frozen && !field.required && (
+      {!frozen && (!field.required || field.skipWithNull) && (
         <Text dimColor>
           {current.skipped ? '› ' : '  '}
           {t(
@@ -237,6 +238,7 @@ export function QuestionPanel({
         </Text>
       )}
       {!frozen &&
+        !current.skipped &&
         editing &&
         lengthError &&
         (current.attempted || current.buffer.text.length > 0) && (
@@ -298,19 +300,19 @@ export function QuestionReviewPanel({
             <Text>
               {answer === undefined
                 ? t('Answer unavailable')
-                : field.multiple && current.selectedChoices?.length
-                  ? [
-                      ...current.selectedChoices.map((index) =>
-                        terminalText(field.choices[index]!.title),
-                      ),
-                      ...(field.textWithChoices && current.selected === field.choices.length
-                        ? [terminalText(current.buffer.text)]
-                        : []),
-                    ].join(', ')
-                  : choice
-                    ? terminalText(choice.title)
-                    : current.skipped
-                      ? t('Skipped')
+                : current.skipped
+                  ? t('Skipped')
+                  : field.multiple && current.selectedChoices?.length
+                    ? [
+                        ...current.selectedChoices.map((index) =>
+                          terminalText(field.choices[index]!.title),
+                        ),
+                        ...(field.textWithChoices && current.selected === field.choices.length
+                          ? [terminalText(current.buffer.text)]
+                          : []),
+                      ].join(', ')
+                    : choice
+                      ? terminalText(choice.title)
                       : terminalText(current.buffer.text)}
             </Text>
           </Box>

@@ -9,15 +9,15 @@ import { createRuntime } from '../../../src/runtime';
 import { openSqliteStore } from '../../../src/sqlite';
 import { createAskUserExtension } from '../../../src/tools/ask-user';
 
-for (const grouped of [false, true])
-  test(`SIGKILL after normal completion retains the pending ${grouped ? 'group' : 'card'}; a late reply starts one new Run without replay`, async () => {
+for (const mode of ['single', 'grouped', 'split'] as const)
+  test(`SIGKILL after normal completion retains the pending ${mode} ask_user; a late reply starts one new Run without replay`, async () => {
     const directory = temporaryDirectory('kite-cold-async-question-');
     const child = Bun.spawn(
       [
         process.execPath,
         fileURLToPath(new URL('./async-question-crash-child.ts', import.meta.url)),
         directory,
-        ...(grouped ? ['grouped'] : []),
+        mode,
       ],
       { stdout: 'pipe', stderr: 'pipe' },
     );
@@ -70,15 +70,16 @@ for (const grouped of [false, true])
         runId,
         status: 'succeeded',
         result: {
-          details: grouped
-            ? {
-                status: 'pending',
-                questions: [
-                  expect.objectContaining({ questionId: 'q1' }),
-                  { questionId: 'q2', interactionId: cardId },
-                ],
-              }
-            : { status: 'pending', interactionId: cardId },
+          details:
+            mode === 'split'
+              ? {
+                  status: 'pending',
+                  questions: [
+                    expect.objectContaining({ questionId: 'q1' }),
+                    { questionId: 'q2', interactionId: cardId },
+                  ],
+                }
+              : { status: 'pending', interactionId: cardId },
         },
       });
       const cards = (await runtime.listInteractions({ ...base, state: 'pending' })).interactions;
@@ -96,7 +97,10 @@ for (const grouped of [false, true])
         expectedRevision: original.revision,
         answer: {
           kind: 'question' as const,
-          answers: { [grouped ? 'q2' : 'q1']: { text: human } },
+          answers:
+            mode === 'grouped'
+              ? { q1: null, q2: { text: human } }
+              : { [mode === 'split' ? 'q2' : 'q1']: { text: human } },
         },
       };
       const receipt = await runtime.answerInteraction(answer);
@@ -124,7 +128,18 @@ for (const grouped of [false, true])
       expect(remaining.map(({ id }) => id)).toEqual(
         (cardIds as string[]).filter((id) => id !== cardId),
       );
-      if (grouped) {
+      if (mode === 'grouped') {
+        expect(cards).toHaveLength(1);
+        expect(JSON.parse(answers[0]!.content).questions).toEqual([
+          {
+            questionId: 'q2',
+            question: 'Which revision goes on the report?',
+            answer: { text: human },
+          },
+        ]);
+        expect(remaining).toEqual([]);
+      }
+      if (mode === 'split') {
         const pending = remaining[0]!;
         const skip = {
           ...base,

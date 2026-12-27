@@ -677,6 +677,36 @@
     font-size: 14px;
     line-height: round(nearest, 1.4em, 1px);
   }
+  /* In a grouped ask the largest step reserves space for every page. */
+  .questionnaire-pages {
+    display: grid;
+    min-height: 0;
+  }
+  .questionnaire-pages > div {
+    display: flex;
+    flex-direction: column;
+    grid-area: 1 / 1;
+    min-width: 0;
+    gap: 12px;
+  }
+  .questionnaire-pages > div[aria-hidden] {
+    visibility: hidden;
+    opacity: 0;
+  }
+  .questionnaire-header:has(+ .questionnaire-pages) .questionnaire-progress {
+    margin-left: auto;
+  }
+  .questionnaire-pages + .questionnaire-actions .questionnaire-navigation {
+    min-height: 34px;
+  }
+  @container questionnaire (max-width: 280px) {
+    .questionnaire-pages {
+      --questionnaire-content-max-height: min(22vh, 180px);
+    }
+    .questionnaire-pages + .questionnaire-actions .questionnaire-reply {
+      flex-basis: 100%;
+    }
+  }
   .questionnaire-header {
     display: flex;
     align-items: flex-start;
@@ -711,7 +741,7 @@
     line-height: 24px;
     font-variant-numeric: tabular-nums;
   }
-  .native-async-question-group .questionnaire-caption {
+  .native-async-question-heading ~ div .questionnaire-caption {
     display: none;
   }
   .questionnaire-type {
@@ -720,13 +750,15 @@
     font-size: 12px;
     line-height: 24px;
   }
-  .questionnaire-header h3,
+  .questionnaire h3,
   .questionnaire-description,
   .questionnaire-error {
     margin: 0;
   }
   .questionnaire-header h3 {
     flex: 1;
+  }
+  .questionnaire h3 {
     min-width: 0;
     max-height: min(12vh, round(nearest, 4.5em, 1px));
     padding-block: 2px;
@@ -737,16 +769,22 @@
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
+  .questionnaire-pages h3 {
+    margin-inline: 4px;
+    font-size: 13px;
+  }
   .questionnaire-header:has(.questionnaire-caption) h3 {
     order: 1;
     flex: 0 0 100%;
     font-size: 13px;
     font-weight: 500;
   }
-  :where(.native-async-question-group) .questionnaire-header:has(.questionnaire-caption) {
+  :where(.native-async-question-heading ~ div) .questionnaire-header:has(.questionnaire-caption) {
     flex-wrap: nowrap;
   }
-  :where(.native-async-question-group) .questionnaire-header:has(.questionnaire-caption) h3 {
+  :where(.native-async-question-heading ~ div)
+    .questionnaire-header:has(.questionnaire-caption)
+    h3 {
     order: 0;
     flex: 1;
   }

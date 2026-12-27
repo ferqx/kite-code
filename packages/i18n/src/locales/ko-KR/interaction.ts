@@ -124,6 +124,8 @@ export default {
   'selected': '선택됨',
   'questionnaireMultipleChoices': '복수 선택',
   'singleChoice': '단일 선택',
+  'previousQuestionGroup': '이전 질문 그룹',
+  'nextQuestionGroup': '다음 질문 그룹',
   'questionNavigation': '질문 탐색',
   'previous': '이전 질문',
   'viewNext': '다음 질문 보기',
