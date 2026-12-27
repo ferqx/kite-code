@@ -20,11 +20,13 @@ function archiveFixture() {
     await act(async () => category!.click());
   }
   const titles = () =>
-    [...document.querySelectorAll('.archive-open')].map((row) => row.getAttribute('aria-label'));
+    [...document.querySelectorAll('.settings-archive .settings-list-row-trigger')].map((row) =>
+      row.getAttribute('aria-label'),
+    );
   return { ...f, enter, button: query, titles };
 }
 
-test('archive reads only on demand, rejects mixed revisions and groups projectless and same-name projects separately', async () => {
+test('archive reads only on demand, rejects mixed revisions and shows one list with inline projects', async () => {
   const f = archiveFixture();
   const request = f.bridge.request.bind(f.bridge);
   const rows: ArchivedChat[] = [
@@ -65,11 +67,18 @@ test('archive reads only on demand, rejects mixed revisions and groups projectle
     }
     await f.until(() => f.titles().length === 4);
     expect(f.titles()).toEqual(['First', 'Second', 'Third', 'Fourth']);
-    expect(document.querySelectorAll('.archive-group')).toHaveLength(3);
-    expect(f.button('.archive-group[aria-label="不关联项目"] small').textContent).toBe('2 个聊天');
-    expect(document.querySelectorAll('.archive-row time')).toHaveLength(1);
-    await act(async () => f.button('.archive-group-heading').click());
-    expect(f.titles()).toEqual(['Second', 'Third', 'Fourth']);
+    expect(document.querySelectorAll('.settings-archive .provider-instance-list')).toHaveLength(1);
+    expect(document.querySelectorAll('.settings-archive .settings-list-row')).toHaveLength(4);
+    expect(f.button('.settings-archive [aria-haspopup="menu"]')).toBeNull();
+    expect(f.button('.settings-archive .native-settings-heading p')).toBeNull();
+    const meta = [...document.querySelectorAll('.settings-archive .provider-instance-info > span')];
+    expect(meta.map((row) => row.textContent?.split(' · ')[0])).toEqual([
+      'Project',
+      'Project',
+      '不关联项目',
+      '不关联项目',
+    ]);
+    expect(document.querySelectorAll('.settings-archive time')).toHaveLength(1);
     expect(calls).toBe(5);
   } finally {
     await f.close();
@@ -148,28 +157,35 @@ test('archive keeps pending chats visible, opens without unarchiving and only re
     );
     await f.enter();
     await f.until(() => f.titles().length === 2);
-    await act(async () => f.button('.archive-open[aria-label="Session B"]').click());
+    await act(async () =>
+      f.button('.settings-archive .settings-list-row-trigger[aria-label="Session B"]').click(),
+    );
     await f.ready('b');
     expect(f.button('.settings-archive')).toBeNull();
     expect(sidebar('A')).toBeNull();
     await f.enter();
     await f.until(() => f.titles().length === 2);
-    await act(async () => f.button('.archive-open[aria-label="Session A"]').click());
+    await act(async () =>
+      f.button('.settings-archive .settings-list-row-trigger[aria-label="Session A"]').click(),
+    );
     await f.ready('a');
     expect(promptValue(f.query('.composer [role="textbox"]'))).toBe('保留这份会话草稿');
     await f.enter();
     await f.until(() => f.titles().length === 2);
-    await act(async () => f.button('.archive-delete').click());
+    await act(async () =>
+      f.button('.settings-list-row-actions [data-variant="destructive"]').click(),
+    );
     expect(deletes).toBe(1);
     expect(f.titles()).toHaveLength(2);
     f.rejectNextSidebarWrite();
     const restore = async () =>
-      act(async () => f.button('.archive-row [data-variant="secondary"]').click());
+      act(async () => f.button('.settings-list-row-actions [data-variant="secondary"]').click());
     await restore();
-    await f.until(() => !!f.button('.archive-group [role="alert"]'));
+    await f.until(() => !!f.button('.settings-list-row [role="alert"]'));
     expect(f.titles()).toHaveLength(2);
     await restore();
     await f.until(() => f.titles().length === 1);
+    expect(f.button('.settings-archive [aria-haspopup="menu"]')).toBeNull();
     await restore();
     await f.until(
       () => f.button('.settings-archive [role="status"]')?.textContent === '暂无归档会话',
@@ -182,7 +198,7 @@ test('archive keeps pending chats visible, opens without unarchiving and only re
   }
 });
 
-test('first archive project menu opens inside Settings without a previous filter change', async () => {
+test('archive uses the shared row across projects and keeps search results in activity order', async () => {
   const f = archiveFixture();
   const request = f.bridge.request.bind(f.bridge);
   f.bridge.request = async (input) => {
@@ -192,39 +208,42 @@ test('first archive project menu opens inside Settings without a previous filter
       storeId: 'store',
       canDelete: true,
       revision: 0,
-      rows: [{ id: 'a', workspaceId: 'w', project: 'kite-code', title: 'Report' }],
+      rows: [
+        { id: 'a', workspaceId: 'work', project: 'kite-code', title: 'Older', updatedAt: 1000 },
+        { id: 'b', workspaceId: 'notes', project: 'notes', title: 'Middle', updatedAt: 2000 },
+        { id: 'c', workspaceId: 'work', project: 'kite-code', title: 'Recent', updatedAt: 3000 },
+      ],
     };
   };
   try {
     await f.render();
     await f.enter();
-    await f.until(() => f.titles().length === 1);
-    const menu = () => f.button('.settings-archive [aria-haspopup="menu"]');
-    const choose = async (label: string) => {
-      await act(async () => {
-        menu().dispatchEvent(new window.MouseEvent('pointerdown', { button: 0, bubbles: true }));
-      });
-      const item = () =>
-        [...document.querySelectorAll<HTMLElement>('[role="dialog"] [role="menuitem"]')].find(
-          (node) => node.textContent === label,
+    await f.until(() => f.titles().length === 3);
+    expect(f.titles()).toEqual(['Recent', 'Middle', 'Older']);
+    const input = document.querySelector<HTMLInputElement>('.settings-archive input[type=search]')!;
+    const search = async (text: string) =>
+      act(async () => {
+        Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(
+          input,
+          text,
         );
-      await f.until(() => !!item());
-      expect(item()?.closest('[role="dialog"]')).toBe(menu().closest('[role="dialog"]'));
-      await act(async () => item()!.click());
-      await f.until(() => menu().getAttribute('aria-expanded') === 'false');
-      await act(
-        async () => new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve())),
+        input.dispatchEvent(new window.Event('input', { bubbles: true }));
+      });
+    await search('KITE');
+    expect(f.titles()).toEqual(['Recent', 'Older']);
+    await search('Middle');
+    expect(f.titles()).toEqual(['Middle']);
+    expect(f.button('.settings-archive .settings-list-row').textContent).toContain('notes');
+    await act(async () => {
+      input.dispatchEvent(
+        new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
       );
-    };
-    expect(f.button('.settings-archive .native-settings-heading p')).toBeNull();
-    await choose('收起分组');
-    expect(f.titles()).toEqual([]);
-    await choose('展开分组');
-    expect(f.titles()).toEqual(['Report']);
-    await choose('只显示此项目');
-    expect(f.button('.archive-filter:last-child button').textContent).toContain('kite-code');
-    await choose('所有项目');
-    expect(f.button('.archive-filter:last-child button').textContent).toContain('所有项目');
+    });
+    expect(f.titles()).toEqual(['Recent', 'Middle', 'Older']);
+    expect(document.querySelectorAll('.settings-archive .settings-list-row-actions')).toHaveLength(
+      3,
+    );
+    expect(f.button('.settings-list-row-trigger button')).toBeNull();
   } finally {
     await f.close();
   }
