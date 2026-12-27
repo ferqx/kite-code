@@ -9,6 +9,7 @@ import {
 import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { DesktopEditor } from './file-changes-bridge';
+import { NativeArchiveSettings } from './native-archive-settings';
 import type {
   NativeSettingsCommit,
   NativeSettingsEditorControl,
@@ -101,6 +102,7 @@ type SettingsProps = {
   bridge: NativeSettingsRequestPort;
   state: NativeSettingsState;
   onClose(): void;
+  onOpenArchived?(sessionId: string): void;
   onEditorChange(editor: DesktopEditor): void;
   onThemeChange(theme: ThemePreference): void;
   onSaved(commit?: NativeSettingsCommit): void;
@@ -111,6 +113,7 @@ export function NativeSettingsWorkspace({
   bridge,
   state,
   onClose,
+  onOpenArchived,
   onEditorChange,
   onThemeChange,
   onSaved,
@@ -259,6 +262,15 @@ export function NativeSettingsWorkspace({
               />
             ) : page === 'network' ? (
               <NativeNetworkSettings bridge={bridge} generation={generation} storeId={storeId} />
+            ) : page === 'archive' ? (
+              <NativeArchiveSettings
+                key={scope}
+                bridge={bridge}
+                generation={generation}
+                storeId={storeId}
+                revision={state.archiveRevision}
+                onOpen={onOpenArchived}
+              />
             ) : page === 'appearance' ? (
               <section className="general-settings" aria-label={copy('appearanceSettings')}>
                 <NativeSettingsHeading title={copy('appearance')} />

@@ -887,6 +887,15 @@ export async function readDirectory(
           )
           .map((entry) => entry.sessionId)
       : undefined;
+    // A confirmed archive deletion uses the normal directory observation, even off page.
+    const target = this.archiveDeletion;
+    if (
+      target?.generation === generation &&
+      target.expectedStoreId === storeId &&
+      namedIds &&
+      !namedIds.includes(target.sessionId)
+    )
+      namedIds.push(target.sessionId);
     const page = pager
       ? await pager.read(this.client, storeId, selected, abort.signal, namedIds)
       : undefined;

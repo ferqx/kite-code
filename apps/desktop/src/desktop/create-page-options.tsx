@@ -55,6 +55,7 @@ export function createPageOptions(
   const settingsSnapshot: Omit<NativeSettingsState, 'instanceId'> = {
     generation: generation.current,
     storeId: directory?.storeId,
+    archiveRevision: directory?.sessionSidebar?.revision,
     selection:
       selection?.storeId && selection.storeId === directory?.storeId
         ? {

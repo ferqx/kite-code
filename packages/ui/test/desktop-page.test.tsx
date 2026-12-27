@@ -250,13 +250,11 @@ test('an unsettled assistant message does not render a separate reply status', (
   expect(settled).not.toContain('response-status');
 });
 
-test('workbench reuses the shared shell and groups only facts present in session summaries', () => {
+test('archived sessions remain accessible while selected, running, waiting or recovering', () => {
   const html = renderToStaticMarkup(
     <SessionPage
       {...base}
-      selected={undefined}
-      actions={{ workbench: () => {} }}
-      workbench
+      actions={{ sessionSections: [], sessionMenu: { setArchived: () => {} } }}
       workspaces={[
         {
           id: 'w',
@@ -264,44 +262,51 @@ test('workbench reuses the shared shell and groups only facts present in session
           state: 'loaded',
           sessionCount: 5,
           sessions: [
+            { sessionId: 's', displayName: 'Session', status: 'idle', archived: true },
             {
               sessionId: 'waiting',
               displayName: '需要确认',
               status: 'waiting',
               pendingInteractions: 1,
+              archived: true,
             },
-            { sessionId: 'running', displayName: '正在测试', status: 'running' },
-            { sessionId: 'recover', displayName: '需要恢复', status: 'recovery_required' },
-            { sessionId: 'idle', displayName: '尚未开始', status: 'idle' },
-            { sessionId: 'done', displayName: '已经结束', status: 'completed' },
+            { sessionId: 'running', displayName: '正在测试', status: 'running', archived: true },
+            {
+              sessionId: 'recover',
+              displayName: '需要恢复',
+              status: 'recovery_required',
+              archived: true,
+            },
+            { sessionId: 'done', displayName: '已经结束', status: 'completed', archived: true },
           ],
         },
       ]}
     />,
   );
-  expect(html).toContain('aria-label="工作台"');
-  expect(html).toContain('data-radix-scroll-area-viewport');
-  expect(html).not.toContain('>全部<');
-  expect(html).not.toContain('最近更新');
-  expect(html).toContain('需要确认');
-  expect(html).toContain('正在测试');
-  expect(html).toContain('需要恢复');
-  expect(html).toContain('尚未开始');
-  expect(html).toContain('已经结束');
-  expect(html).not.toContain('等待下一步');
-  expect(html).not.toContain('已完成');
-  expect(html).not.toContain('需要我处理');
-  expect(html).toContain('最近会话');
-  expect(html).toContain('aria-label="主要导航"');
-  expect(html).not.toContain('任务输入');
+  const dom = new JSDOM(html);
+  try {
+    const { document } = dom.window;
+    const rows = [...document.querySelectorAll('.sidebar .session-row')];
+    expect(rows.map((row) => row.getAttribute('aria-label'))).toEqual([
+      'Session',
+      '需要确认',
+      '正在测试',
+      '需要恢复',
+    ]);
+    expect(rows[0]!.getAttribute('aria-current')).toBe('page');
+    expect(rows[1]!.getAttribute('aria-description')).toContain('待用户输入');
+    expect(document.querySelector('.session-title-menu')).not.toBeNull();
+  } finally {
+    dom.window.close();
+  }
 });
 
-test('scheduled tasks is a first-class page below workbench without inventing saved tasks', () => {
+test('scheduled tasks has a dedicated navigation entry without inventing saved tasks', () => {
   const html = renderToStaticMarkup(
     <SessionPage
       {...base}
       selected={undefined}
-      actions={{ workbench: () => {}, scheduledTasks: () => {} }}
+      actions={{ scheduledTasks: () => {} }}
       scheduledTasks={{ tasks: [], workspaces: base.workspaces }}
     />,
   );
@@ -312,9 +317,8 @@ test('scheduled tasks is a first-class page below workbench without inventing sa
     const names = (button: Element) =>
       button.getAttribute('aria-label') ?? button.textContent?.trim();
     const buttons = [...navigation.querySelectorAll('button')];
-    expect(buttons.map(names)).toEqual(['工作台', '定时任务']);
-    expect(buttons[0]!.hasAttribute('aria-current')).toBe(false);
-    expect(buttons[1]!.getAttribute('aria-current')).toBe('page');
+    expect(buttons.map(names)).toEqual(['定时任务']);
+    expect(buttons[0]!.getAttribute('aria-current')).toBe('page');
     const titles = [...document.querySelectorAll('h1')].filter(
       (heading) => heading.textContent?.trim() === '定时任务',
     );

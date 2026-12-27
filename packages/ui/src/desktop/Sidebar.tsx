@@ -6,7 +6,6 @@ import {
   Folder01Icon,
   Folder02Icon,
   FolderPlusIcon,
-  Home03Icon,
   Layers01Icon,
   MessageSquarePlusIcon,
   MoreHorizontalIcon,
@@ -61,7 +60,6 @@ import { useSidebarSessionWindow } from './sidebar-session-window';
 import { sessionStatusLabel } from './status';
 import type { WorkspaceSummary } from './types';
 import { Button } from './ui';
-import { sessionInProgress } from './Workbench';
 
 function updatedTime(value?: string) {
   const time = Date.parse(value ?? '');
@@ -1127,6 +1125,23 @@ function ManagedSectionHeading({
   );
 }
 
+function sessionInProgress(session: SessionSummary) {
+  return !!(
+    session.active ||
+    session.pendingFirstSend ||
+    session.pendingInteractions ||
+    session.worktreePreparation ||
+    [
+      'queued',
+      'running',
+      'waiting',
+      'waiting_execution',
+      'cancelling',
+      'recovery_required',
+    ].includes(session.status)
+  );
+}
+
 function organizeSessionDirectory(
   workspaces: readonly WorkspaceSummary[],
   sections: readonly SessionSection[],
@@ -1358,7 +1373,6 @@ export interface PageActions {
   sessionMutationResults?: readonly { id: string; label: string }[];
   sessionLookupBusy?: boolean;
   lookupSessionMutation?: (id: string) => void;
-  workbench?: () => void;
   scheduledTasks?: () => void;
   plugins?: () => void;
   outputLibrary?: () => void;
@@ -1381,13 +1395,7 @@ export function Sidebar({
 }: DirectoryProps & {
   actions: PageActions;
   connectionLabel: string;
-  activePage?:
-    | 'conversation'
-    | 'newConversation'
-    | 'workbench'
-    | 'scheduledTasks'
-    | 'plugins'
-    | 'outputLibrary';
+  activePage?: 'conversation' | 'newConversation' | 'scheduledTasks' | 'plugins' | 'outputLibrary';
 }) {
   const copy = useTranslation('common');
 
@@ -1627,7 +1635,6 @@ export function Sidebar({
         props.searchTriggerHost &&
         createPortal(searchButton, props.searchTriggerHost)}
       {(actions.newSession ||
-        actions.workbench ||
         actions.scheduledTasks ||
         actions.plugins ||
         actions.outputLibrary) && (
@@ -1641,15 +1648,6 @@ export function Sidebar({
               icon={<PrimaryNavigationIcon icon={MessageSquarePlusIcon} />}
             >
               {copy('newChat')}
-            </SidebarNavigationAction>
-          )}
-          {actions.workbench && (
-            <SidebarNavigationAction
-              aria-current={activePage === 'workbench' ? 'page' : undefined}
-              onClick={actions.workbench}
-              icon={<PrimaryNavigationIcon icon={Home03Icon} />}
-            >
-              {copy('workbench')}
             </SidebarNavigationAction>
           )}
           {actions.outputLibrary && (

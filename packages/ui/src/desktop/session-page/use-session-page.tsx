@@ -37,7 +37,6 @@ import { SessionTabs } from '../SessionTabs';
 import { SessionTitleMenu } from '../Sidebar';
 import { UtilityBackLink } from '../UtilityBackLink';
 import { Button } from '../ui';
-import { Workbench } from '../Workbench';
 import {
   composerInFooter,
   InitialConversationPresentationContext,
@@ -275,11 +274,9 @@ export function useSessionPage(
                 ? 'plugins'
                 : props.scheduledTasks
                   ? 'scheduledTasks'
-                  : props.workbench
-                    ? 'workbench'
-                    : preparingConversation && !props.sidebarSelected
-                      ? 'newConversation'
-                      : 'conversation'
+                  : preparingConversation && !props.sidebarSelected
+                    ? 'newConversation'
+                    : 'conversation'
           }
           onExpand={navigation.onExpand}
           defaultExpanded={props.defaultExpanded}
@@ -691,9 +688,7 @@ export function useSessionPage(
         >
           {pluginBackLink ? (
             <UtilityBackLink {...pluginBackLink} href="#plugin-directory" />
-          ) : props.scheduledTasks ? null : props.workbench ? (
-            <strong>{copy('workbench')}</strong>
-          ) : titleSession ? (
+          ) : props.scheduledTasks ? null : titleSession ? (
             <SessionTitleMenu
               key={titleSession.sessionId}
               session={titleSession}
@@ -809,7 +804,7 @@ export function useSessionPage(
             aria-hidden={!sidebarOpen}
             inert={!sidebarOpen}
           >
-            <NativeScrollbars enabled={!props.workbench}>{sidebarPanel}</NativeScrollbars>
+            <NativeScrollbars>{sidebarPanel}</NativeScrollbars>
           </div>
         </NavigationPanel>
         <ResizableHandle
@@ -910,9 +905,7 @@ export function useSessionPage(
                             ? 'output-library-page'
                             : props.pluginsPage
                               ? 'plugins-page'
-                              : props.workbench
-                                ? 'workbench-page'
-                                : undefined
+                              : undefined
                     }
                   >
                     {props.notices}
@@ -932,14 +925,6 @@ export function useSessionPage(
                           <ScheduledTasks
                             {...props.scheduledTasks}
                             backLinkHost={scheduledBackLinkHost}
-                          />
-                        ) : props.workbench ? (
-                          <Workbench
-                            workspaces={props.workspaces}
-                            onOpen={props.onOpen}
-                            options={
-                              typeof props.workbench === 'object' ? props.workbench : undefined
-                            }
                           />
                         ) : (
                           props.diagnosticView

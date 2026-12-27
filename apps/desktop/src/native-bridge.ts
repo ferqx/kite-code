@@ -628,6 +628,21 @@ export type NativeDirectoryPageAction =
       kind: 'workspace.open' | 'workspace.close' | 'sessions.more';
       workspaceId: string;
     };
+export type ArchivedChat = {
+  id: string;
+  workspaceId: string;
+  project: string;
+  title: string;
+  updatedAt?: number;
+};
+export type NativeArchivePage = {
+  kind: 'settings.archive';
+  storeId: string;
+  revision: number;
+  canDelete: boolean;
+  rows: ArchivedChat[];
+  nextOffset?: number;
+};
 export type NativeDirectory = {
   paging?: {
     /** Publication order within this caller, independent of Store change cursors. */
@@ -1109,6 +1124,27 @@ export type NativeRequest =
       afterId: string;
     }
   | { method: 'interactions.close'; generation: number; viewGeneration: number }
+  | {
+      method: 'settings.archive.read';
+      generation: number;
+      expectedStoreId: string;
+      offset: number;
+      revision?: number;
+    }
+  | {
+      method: 'settings.archive.delete';
+      generation: number;
+      expectedStoreId: string;
+      sessionId: string;
+      revision: number;
+    }
+  | {
+      method: 'settings.archive.restore';
+      generation: number;
+      expectedStoreId: string;
+      sessionId: string;
+      revision: number;
+    }
   | { method: 'settings.general.mcpTls.read'; generation: number; expectedStoreId: string }
   | {
       method: 'settings.general.mcpTls.save';
@@ -1686,6 +1722,14 @@ export type NativeResult =
   | NativeRecoveryReports
   | NativeRecoverySubmission
   | NativeModelSettingsFacts
+  | NativeArchivePage
+  | {
+      kind: 'settings.archive.deletion';
+      storeId: string;
+      sessionId: string;
+      phase: 'cancelled' | 'applied' | 'unknown';
+    }
+  | { kind: 'settings.archive.restored'; storeId: string; sessionId: string; revision: number }
   | { kind: 'settings.general.mcpTls'; storeId: string; enabled: boolean }
   | NativeShellSettingsFacts
   | DesktopFileApplications

@@ -4,7 +4,7 @@ type NativePageRoute =
   | { kind: 'conversation'; id: string }
   | { kind: 'new'; id: string }
   | { kind: 'scheduled'; id?: string }
-  | { kind: 'plugins' | 'outputLibrary' | 'workbench'; id?: undefined };
+  | { kind: 'plugins' | 'outputLibrary'; id?: undefined };
 
 type Entry = { route: NativePageRoute; intent: number };
 type PageHistory = { storeId?: string; entries: Entry[]; index: number };
@@ -25,7 +25,7 @@ export function useNativePageHistory(
     const route =
       kind === 'scheduled'
         ? { kind, id }
-        : kind === 'plugins' || kind === 'outputLibrary' || kind === 'workbench'
+        : kind === 'plugins' || kind === 'outputLibrary'
           ? { kind }
           : id !== undefined
             ? { kind, id }

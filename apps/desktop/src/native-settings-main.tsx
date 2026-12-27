@@ -42,6 +42,15 @@ function Settings({
       state={state}
       retentionKey={port}
       onClose={() => port.action(instanceId, { type: 'close' })}
+      onOpenArchived={(sessionId) => {
+        if (state.storeId)
+          port.action(instanceId, {
+            type: 'openArchived',
+            generation: state.generation,
+            storeId: state.storeId,
+            sessionId,
+          });
+      }}
       onEditorChange={(editor) => port.action(instanceId, { type: 'editor', editor })}
       onThemeChange={(theme) => port.action(instanceId, { type: 'theme', theme })}
       onSaved={(commit) =>

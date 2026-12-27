@@ -13,6 +13,7 @@ import { visualHistoryPage } from '../../src/visualize/bridge';
 import type { NativeWorkspaceChangeRoot } from '../../src/workspace-changes-bridge';
 import type { StoredPendingAttachment } from '../pending-attachments';
 import { invokeNativeTrace } from '../trace-extensions';
+import { readArchive, restoreArchivedChat } from './archive';
 import type { PreviewRequestInputs } from './contracts';
 import type { NativeCaller } from './core';
 import { invokeSettings } from './settings';
@@ -235,6 +236,8 @@ export async function invoke(
       'workspace.removal.lookup',
       'directory.page',
       'directory.search',
+      'settings.archive.read',
+      'settings.archive.restore',
       'session.directory.observe',
       'session.directory.submit',
       'session.sidebar.change',
@@ -385,6 +388,12 @@ export async function invoke(
       else this.changed();
       break;
     }
+    case 'settings.archive.read':
+      result = await readArchive.call(this, request);
+      break;
+    case 'settings.archive.restore':
+      result = await restoreArchivedChat(this, request);
+      break;
     case 'session.sidebar.change': {
       if (!this.sessionSidebar) throw new ClientError('session_sidebar_unavailable');
       if (request.change.kind === 'batch') {
@@ -393,7 +402,7 @@ export async function invoke(
         this.requireSidebarDirectory(request);
         const turns = new Map<string, string | undefined>();
         const signal = AbortSignal.timeout(15_000);
-        // Workbench can select roots outside the visible sidebar pages. Check the
+        // A batch can include roots outside the visible sidebar pages. Check the
         // exact targets against Service before publishing the single layout write.
         for (let i = 0; i < ids.length; i += 50) {
           const scope = ids.slice(i, i + 50);

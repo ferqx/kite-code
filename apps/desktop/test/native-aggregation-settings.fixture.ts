@@ -167,6 +167,7 @@ export async function verifySettings(sample: {
   assert.deepEqual(navigationLabels, [
     '常规',
     '外观',
+    '归档',
     '工具与能力',
     '执行环境',
     '模型提供商',

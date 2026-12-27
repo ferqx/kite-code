@@ -684,7 +684,7 @@ try {
     await page.getByRole('textbox', { name: '当前会话私有草稿', exact: true }).count(),
     0,
   );
-  assert.equal(await page.getByRole('button', { name: '工作台', exact: true }).count(), 1);
+  assert.equal(await page.getByRole('button', { name: '工作台', exact: true }).count(), 0);
   await schedules.getByRole('button', { name: '新建', exact: true }).click();
   const scheduledEditor = page.getByRole('dialog', { name: '新建定时任务', exact: true });
   await scheduledEditor.getByRole('textbox', { name: '名称', exact: true }).fill('原页面任务草稿');

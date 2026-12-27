@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { EventEmitter } from 'node:events';
 import type { IpcMain, WebContentsView } from 'electron';
+import { decodeNativeRequest } from '../../electron/decode-native-request';
 import { addNativeWindowView } from '../../electron/native-overlay-layer';
 import type { NativeRootWindow } from '../../electron/native-root-window';
 import { createNativeSettingsHost } from '../../electron/native-settings-host';
@@ -708,4 +709,63 @@ test('settings overlay cannot request sandbox operations or receive sandbox stat
       value: { kind: 'settings.general.sandbox', status: 'elevated' },
     }),
   ).toBe(false);
+});
+
+test('archive settings only relay scoped display metadata, a single restore and guarded navigation', async () => {
+  const base = { generation: 12, expectedStoreId: 'store' };
+  const read = { method: 'settings.archive.read', ...base, offset: 0 };
+  const restore = { method: 'settings.archive.restore', ...base, sessionId: 'chat', revision: 1 };
+  for (const request of [
+    read,
+    { ...read, offset: 50, revision: 1 },
+    restore,
+    { ...restore, method: 'settings.archive.delete' },
+  ]) {
+    expect(isNativeSettingsRequest(request)).toBe(true);
+    expect(decodeNativeRequest(request)).toEqual<unknown>(request);
+  }
+  for (const request of [
+    { ...read, offset: -1 },
+    { ...read, offset: 50 },
+    { ...restore, revision: undefined },
+    { ...restore, sessionId: 'a,b' },
+    { ...restore, archived: true },
+  ]) {
+    expect(isNativeSettingsRequest(request)).toBe(false);
+    expect(() => decodeNativeRequest(request)).toThrow('invalid_native_request');
+  }
+  expect(isNativeSettingsRequest({ method: 'directory.search', generation: 12 })).toBe(false);
+  const removed = {
+    kind: 'settings.archive.deletion',
+    storeId: 'store',
+    sessionId: 'chat',
+    phase: 'applied',
+  };
+  expect(isNativeSettingsReply({ ok: true, value: removed })).toBe(true);
+  expect(isNativeSettingsReply({ ok: true, value: { ...removed, phase: 'saved' } })).toBe(false);
+  const row = { id: 'chat', title: 'One', project: 'Project', workspaceId: 'project' };
+  const value = {
+    kind: 'settings.archive',
+    storeId: 'store',
+    canDelete: true,
+    revision: 1,
+    rows: [row],
+  };
+  expect(isNativeSettingsReply({ ok: true, value })).toBe(true);
+  for (const rows of [[{ ...row, rootUri: 'file:///hidden' }], Array(51).fill(row)])
+    expect(isNativeSettingsReply({ ok: true, value: { ...value, rows } })).toBe(false);
+  const f = fixture();
+  try {
+    f.open({ ...state, archiveRevision: 1 });
+    f.ready();
+    const intent = { type: 'openArchived', generation: 12, storeId: 'store', sessionId: 'chat' };
+    f.intent({ ...intent, generation: 11 });
+    f.intent({ ...intent, storeId: 'foreign' });
+    await f.request({ ...read, expectedStoreId: 'foreign' });
+    expect(f.actions()).toEqual([]);
+    f.intent(intent);
+    expect(f.actions()).toEqual([{ ...intent, instanceId: 'first' }]);
+  } finally {
+    f.host.dispose();
+  }
 });

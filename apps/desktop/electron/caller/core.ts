@@ -150,6 +150,7 @@ export class NativeCaller {
   readonly workspaceNamePreferences?: ReturnType<typeof nativeDisplayPreferences<string>>;
   readonly sessionSidebar?: ReturnType<typeof createNativeSessionSidebar>;
   directoryUnavailable = false;
+  archiveDeletion?: { generation: number; expectedStoreId: string; sessionId: string };
   directoryEnabled = false;
   directoryRefreshing?: Promise<void>;
   directoryRefreshRequested = false;

@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { rmSync } from 'node:fs';
 import type { AgentClient } from '@kite-ai/client';
 import { temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { deleteArchivedChat } from '../../electron/caller/archive';
 import { SidebarPages, sidebarPages } from '../../electron/caller/sidebar-pages';
 import { NativeCaller } from '../../electron/native-caller';
 import { createNativeSessionSidebar } from '../../electron/session-sidebar';
@@ -327,8 +328,8 @@ test('a known newer directory cursor skips the doomed continuation and loads the
   ]);
 });
 
-test('workbench batches validate targets outside the visible pages before one layout write', async () => {
-  const root = temporaryDirectory('kite-workbench-batch-');
+test('sidebar batches validate targets outside the visible pages before one layout write', async () => {
+  const root = temporaryDirectory('kite-sidebar-batch-');
   const { client, requests } = fixture(2);
   const port = Object.assign(client, {
     serverInfo: { storeId: 'store', capabilities: ['sessions'] },
@@ -373,6 +374,157 @@ test('workbench batches validate targets outside the visible pages before one la
       }),
     ).rejects.toThrow('session_scope_unavailable');
     expect(sidebar.read('store')).toBe(before);
+  } finally {
+    await caller.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('archive reads only archived roots beyond visible pages and restores exactly one current row', async () => {
+  const root = temporaryDirectory('kite-archive-');
+  const { client, requests } = fixture(2);
+  const port = Object.assign(client, {
+    serverInfo: { storeId: 'store', capabilities: ['sessions', 'session_directory_activity'] },
+    disposeNetwork() {},
+  });
+  const caller = new NativeCaller(port as unknown as AgentClient, () => {});
+  const sidebar = createNativeSessionSidebar(root, (storeId) => caller.sidebarChanged(storeId));
+  const sessionId = 'w-1-s-20';
+  for (let n = 1; n <= 50; n++) {
+    sidebar.change('store', `w-2-s-${n}`, { kind: 'archive', archived: true });
+  }
+  sidebar.change('store', sessionId, { kind: 'archive', archived: true });
+  sidebar.change('store', 'w-3-s-1', { kind: 'archive', archived: true });
+  Object.assign(caller, { sessionSidebar: sidebar });
+  caller.generation = 1;
+  caller.directoryEnabled = true;
+  sidebarPages(caller, true);
+  const read = {
+    method: 'settings.archive.read',
+    generation: 1,
+    expectedStoreId: 'store',
+    offset: 0,
+  } as const;
+  const restore = {
+    method: 'settings.archive.restore',
+    generation: 1,
+    expectedStoreId: 'store',
+    sessionId,
+    revision: 52,
+  } as const;
+  try {
+    const initial = await caller.readDirectory();
+    expect(initial.sessions.some(({ id }) => id === sessionId)).toBe(false);
+    requests.length = 0;
+    const first = await caller.invoke(read);
+    expect(first).toMatchObject({
+      kind: 'settings.archive',
+      storeId: 'store',
+      canDelete: true,
+      revision: 52,
+      nextOffset: 50,
+    });
+    if (!first || !('rows' in first) || !('kind' in first) || first.kind !== 'settings.archive')
+      throw Error('missing_archive_rows');
+    expect(first.rows).toHaveLength(49);
+    expect(first.rows.find((row) => row.id === sessionId)).toEqual({
+      id: sessionId,
+      workspaceId: 'w-1',
+      project: 'Workspace 1',
+      title: sessionId,
+    });
+    expect(requests.map(({ limit }) => limit)).toEqual([50]);
+    expect(await caller.invoke({ ...read, offset: 50, revision: 52 })).toEqual({
+      kind: 'settings.archive',
+      storeId: 'store',
+      canDelete: true,
+      revision: 52,
+      rows: [2, 1].map((n) => ({
+        id: `w-2-s-${n}`,
+        workspaceId: 'w-2',
+        project: 'Workspace 2',
+        title: `w-2-s-${n}`,
+      })),
+    });
+    await expect(caller.invoke({ ...read, expectedStoreId: 'foreign' })).rejects.toThrow();
+    await expect(caller.invoke({ ...restore, revision: 51 })).rejects.toThrow(
+      'session_sidebar_changed',
+    );
+    await expect(caller.invoke({ ...restore, sessionId: 'w-1-s-2' })).rejects.toThrow(
+      'session_sidebar_changed',
+    );
+    await expect(caller.invoke({ ...restore, sessionId: 'w-3-s-1' })).rejects.toThrow(
+      'session_scope_unavailable',
+    );
+    expect(sidebar.read('store').revision).toBe(52);
+    expect(await caller.invoke(restore)).toEqual({
+      kind: 'settings.archive.restored',
+      storeId: 'store',
+      revision: 53,
+      sessionId,
+    });
+    expect(sidebar.read('store').entries.some((entry) => entry.sessionId === sessionId)).toBe(
+      false,
+    );
+    await expect(caller.invoke({ ...read, revision: 52, offset: 50 })).rejects.toThrow(
+      'session_sidebar_changed',
+    );
+    await caller.directoryRefreshing;
+  } finally {
+    await caller.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('archive deletion rechecks a paged target after confirmation and cannot act on a restored chat', async () => {
+  const root = temporaryDirectory('kite-archive-delete-');
+  const { client } = fixture(2);
+  const sessionId = 'w-1-s-20';
+  const port = Object.assign(client, {
+    serverInfo: {
+      storeId: 'store',
+      capabilities: ['sessions', 'session_state', 'session_directory_activity'],
+    },
+    async getSessionState(id: string) {
+      const result = await client.listSessionDirectory({ storeId: 'store', sessionIds: id });
+      return {
+        storeId: 'store',
+        session: { ...result.items[0]!.session, title: 'Verified title' },
+      };
+    },
+    disposeNetwork() {},
+  });
+  const caller = new NativeCaller(port as unknown as AgentClient, () => {});
+  const sidebar = createNativeSessionSidebar(root, (storeId) => caller.sidebarChanged(storeId));
+  sidebar.change('store', sessionId, { kind: 'archive', archived: true });
+  Object.assign(caller, { sessionSidebar: sidebar });
+  caller.generation = 1;
+  caller.directoryEnabled = true;
+  sidebarPages(caller, true);
+  const request = {
+    method: 'settings.archive.delete',
+    generation: 1,
+    expectedStoreId: 'store',
+    sessionId,
+    revision: 1,
+  } as const;
+  try {
+    const initial = await caller.readDirectory();
+    expect(initial.sessions.some((row) => row.id === sessionId)).toBe(false);
+    const cancelled = await deleteArchivedChat(caller, request, async (label) => {
+      expect(label).toBe('Verified title');
+      return false;
+    });
+    expect(cancelled.phase).toBe('cancelled');
+    expect(caller.sessions.submissions).toEqual([]);
+    await expect(
+      deleteArchivedChat(caller, request, async () => {
+        sidebar.change('store', sessionId, { kind: 'archive', archived: false });
+        return true;
+      }),
+    ).rejects.toThrow('session_sidebar_changed');
+    expect(caller.sessions.submissions).toEqual([]);
+    expect(caller.archiveDeletion).toBeUndefined();
   } finally {
     await caller.close();
     rmSync(root, { recursive: true, force: true });

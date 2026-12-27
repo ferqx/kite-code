@@ -41,6 +41,7 @@ export type NativeSettingsState = {
   readonly canReadWebSearch: boolean;
   readonly windowsShell: boolean;
   readonly canConfigureWorktrees?: boolean;
+  readonly archiveRevision?: number;
   readonly editor: DesktopEditor;
   readonly appearance: NativeThemePreference;
   readonly theme: 'light' | 'dark';
@@ -71,6 +72,7 @@ export function isProfilePluginRequest(request: NativeSettingsRequest) {
 
 export type NativeSettingsIntent =
   | { type: 'close' }
+  | { type: 'openArchived'; generation: number; storeId: string; sessionId: string }
   | { type: 'saved'; commit?: NativeSettingsCommit }
   | { type: 'editor'; editor: DesktopEditor }
   | { type: 'theme'; theme: NativeThemePreference };
@@ -105,6 +107,9 @@ declare global {
 
 const methodNames = [
   'state',
+  'settings.archive.read',
+  'settings.archive.restore',
+  'settings.archive.delete',
   'settings.general.fileApplications.read',
   'settings.general.mcpTls.read',
   'settings.general.mcpTls.save',
@@ -189,6 +194,9 @@ const releaseMethods: ReadonlySet<string> = new Set([
   'settings.skills.document.close',
 ]);
 const resultKinds: ReadonlySet<string> = new Set([
+  'settings.archive',
+  'settings.archive.restored',
+  'settings.archive.deletion',
   'settings.general.fileApplications',
   'settings.general.mcpTls',
   'settings.general.shell',
@@ -361,6 +369,7 @@ export function isNativeSettingsState(v: unknown): v is NativeSettingsState {
       'canReadWebSearch',
       'windowsShell',
       'canConfigureWorktrees',
+      'archiveRevision',
       'editor',
       'appearance',
       'theme',
@@ -387,6 +396,7 @@ export function isNativeSettingsState(v: unknown): v is NativeSettingsState {
     typeof v.canReadWebSearch === 'boolean' &&
     typeof v.windowsShell === 'boolean' &&
     (v.canConfigureWorktrees === undefined || typeof v.canConfigureWorktrees === 'boolean') &&
+    (v.archiveRevision === undefined || (scopeId(v.storeId) && count(v.archiveRevision))) &&
     isDesktopEditor(v.editor) &&
     theme(v.appearance) &&
     (v.theme === 'light' || v.theme === 'dark') &&
@@ -404,6 +414,16 @@ export function isNativeSettingsRequest(value: unknown): value is NativeSettings
     text(value.method) &&
     methods.has(value.method) &&
     count(value.generation) &&
+    (value.method !== 'settings.archive.read' ||
+      (keys(value, ['method', 'generation', 'expectedStoreId', 'offset', 'revision']) &&
+        scopeId(value.expectedStoreId) &&
+        count(value.offset) &&
+        ((value.offset === 0 && value.revision === undefined) || count(value.revision)))) &&
+    ((value.method !== 'settings.archive.restore' && value.method !== 'settings.archive.delete') ||
+      (keys(value, ['method', 'generation', 'expectedStoreId', 'sessionId', 'revision']) &&
+        scopeId(value.expectedStoreId) &&
+        scopeId(value.sessionId) &&
+        count(value.revision))) &&
     ((value.method !== 'state' &&
       value.method !== 'settings.general.worktree.pick' &&
       value.method !== 'settings.general.fileApplications.read') ||
@@ -424,6 +444,11 @@ export function isNativeSettingsIntent(v: unknown): v is NativeSettingsIntent {
   return (
     record(v) &&
     ((keys(v, ['type']) && v.type === 'close') ||
+      (v.type === 'openArchived' &&
+        keys(v, ['type', 'storeId', 'sessionId', 'generation']) &&
+        scopeId(v.storeId) &&
+        scopeId(v.sessionId) &&
+        count(v.generation)) ||
       (keys(v, ['type', 'commit']) &&
         v.type === 'saved' &&
         (v.commit === undefined ||
@@ -505,6 +530,19 @@ export function isNativeSettingsReply(v: unknown): v is NativeReply {
   if (!record(v.value)) return false;
   return typeof v.value.kind === 'string'
     ? resultKinds.has(v.value.kind) &&
+        (v.value.kind !== 'settings.archive' || archivePage(v.value)) &&
+        (v.value.kind !== 'settings.archive.deletion' ||
+          (keys(v.value, ['kind', 'storeId', 'sessionId', 'phase']) &&
+            scopeId(v.value.storeId) &&
+            scopeId(v.value.sessionId) &&
+            (v.value.phase === 'cancelled' ||
+              v.value.phase === 'applied' ||
+              v.value.phase === 'unknown'))) &&
+        (v.value.kind !== 'settings.archive.restored' ||
+          (keys(v.value, ['kind', 'storeId', 'revision', 'sessionId']) &&
+            scopeId(v.value.storeId) &&
+            count(v.value.revision) &&
+            scopeId(v.value.sessionId))) &&
         (v.value.kind !== 'settings.general.fileApplications' || fileApplicationsReply(v.value)) &&
         (v.value.kind !== 'settings.general.worktree.picked' ||
           (keys(v.value, ['kind', 'directoryPath']) && text(v.value.directoryPath))) &&
@@ -525,6 +563,29 @@ export function isNativeSettingsReply(v: unknown): v is NativeReply {
             isNativePluginPythonPreparation(v.value.python))) &&
         (v.value.kind !== 'settings.userMcp.submission' || isMcpDisplaySubmission(v.value))
     : recovery(v.value);
+}
+
+function archivePage(value: Record<string, unknown>) {
+  return (
+    keys(value, ['kind', 'storeId', 'revision', 'canDelete', 'rows', 'nextOffset']) &&
+    typeof value.canDelete === 'boolean' &&
+    scopeId(value.storeId) &&
+    count(value.revision) &&
+    (value.nextOffset === undefined || count(value.nextOffset)) &&
+    Array.isArray(value.rows) &&
+    value.rows.length <= 50 &&
+    value.rows.every(
+      (row) =>
+        record(row) &&
+        keys(row, ['id', 'workspaceId', 'project', 'title', 'updatedAt']) &&
+        scopeId(row.id) &&
+        scopeId(row.workspaceId) &&
+        text(row.project) &&
+        typeof row.title === 'string' &&
+        row.title.length <= 4096 &&
+        (row.updatedAt === undefined || count(row.updatedAt)),
+    )
+  );
 }
 
 function fileApplicationsReply(value: Record<string, unknown>) {

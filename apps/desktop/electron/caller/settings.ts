@@ -705,6 +705,7 @@ export async function invokeSettings(
       this.providers.cancelDiscovery(request.readId);
       result = null;
       break;
+    case 'settings.archive.delete':
     case 'settings.providers.remove.confirm':
       throw new ClientError('native_host_operation_unavailable');
     case 'settings.providers.save':
@@ -905,7 +906,7 @@ export async function invokeSettings(
           if (this.selected === request.sessionId && this.selection === view) {
             this.permissionUnavailable = false;
             const snapshot = this.controller.snapshot;
-            // Workbench and search can open a root outside every loaded sidebar page.
+            // Archive and search can open a root outside every loaded sidebar page.
             // Let the directory verify the selected row without delaying its history.
             if (this.directory?.paging && !this.directorySessionIndexes.has(request.sessionId))
               this.scheduleDirectoryRefresh();

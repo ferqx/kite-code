@@ -114,7 +114,6 @@ export function SessionPage(incoming: SessionPageProps) {
   const { props, holding, recordPresentation } = useSessionHandoff(incoming);
   const hasTabs =
     !props.hideSessionPanels &&
-    !props.workbench &&
     !props.scheduledTasks &&
     !props.pluginsPage &&
     !props.outputLibraryPage &&
@@ -136,7 +135,7 @@ export function SessionPage(incoming: SessionPageProps) {
     props.beforeFileLeave,
   );
   return (
-    <NativeScrollbars enabled={!props.workbench && !props.scheduledTasks}>
+    <NativeScrollbars enabled={!props.scheduledTasks}>
       <SessionPageContent
         {...props}
         detailPanel={props.hideSessionPanels ? undefined : props.detailPanel}

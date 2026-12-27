@@ -28,6 +28,7 @@ import {
   nativePreviewLayoutChannel,
   parseNativePreviewLayout,
 } from '../src/native-preview-layout-bridge';
+import { deleteArchivedChat } from './caller/archive';
 import { decodeNativeRequest, exact, record } from './decode-native-request';
 import type { DesktopFileApplicationHost } from './desktop-file-applications';
 import {
@@ -293,6 +294,7 @@ export function registerNativeIpc(options: {
   writeSessionMarkdown?: (text: string) => void;
   assertRequestAllowed?: (request: NativeRequest) => void;
   confirmLibraryRemoval?: (label: string) => Promise<boolean>;
+  confirmArchiveDeletion?: (label: string) => Promise<boolean>;
   confirmWorkspaceRemoval?: (label: string) => Promise<boolean>;
   confirmProviderRemoval?: (summary: { label: string; modelCount: number }) => Promise<boolean>;
   openEditor?: (editor: DesktopEditor, path: string, line?: number) => Promise<void>;
@@ -1041,6 +1043,13 @@ export function registerNativeIpc(options: {
             return confirmed;
           },
         );
+      } else if (request.method === 'settings.archive.delete') {
+        if (!options.confirmArchiveDeletion) throw Error('native_host_operation_unavailable');
+        value = await deleteArchivedChat(caller, request, async (label) => {
+          const confirmed = await options.confirmArchiveDeletion!(label);
+          assertNativeSender(event, options.window(), options.rendererUrl);
+          return confirmed;
+        });
       } else if (request.method === 'settings.providers.remove.confirm') {
         if (!options.confirmProviderRemoval) throw Error('native_host_operation_unavailable');
         const summary = caller.providerRemovalSummary(request);

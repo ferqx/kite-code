@@ -250,7 +250,6 @@ export function renderSessionPage(
     openScheduledTasks,
     openPlugins,
     openOutputLibrary,
-    openWorkbench,
     openConversation,
     chooseWorkspace,
     addWorkspace,
@@ -309,7 +308,6 @@ export function renderSessionPage(
   const firstVisible = firstSubmission && inputVisible;
   const {
     sidebarWorkspaces,
-    workbench,
     firstHeaderTitle,
     agentGroups,
     forkDivider,
@@ -930,7 +928,6 @@ export function renderSessionPage(
             displayText('activity', 'checkRemovalResult'),
           ),
         settings: () => openSettings(),
-        workbench: directory?.sessionSidebar ? openWorkbench : undefined,
         scheduledTasks: openScheduledTasks,
         plugins: openPlugins,
         outputLibrary: openOutputLibrary,
@@ -992,7 +989,6 @@ export function renderSessionPage(
             }
           : undefined
       }
-      workbench={workbench}
       scheduledTasks={
         primaryUtility === 'scheduled'
           ? {

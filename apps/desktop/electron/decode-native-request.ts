@@ -26,6 +26,7 @@ import {
   isNativeSessionSidebarChange,
   isNativeSessionSidebarId,
 } from '../src/native-session-sidebar-bridge';
+import { isNativeSettingsRequest } from '../src/native-settings-bridge';
 import {
   isOfficeEditContext,
   isOutputFileTarget,
@@ -108,6 +109,13 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     method === 'settings.skills.setEnabled' ||
     method === 'webSearch.settings.save' ||
     method === 'webSearch.settings.test';
+  if (
+    (method === 'settings.archive.read' ||
+      method === 'settings.archive.restore' ||
+      method === 'settings.archive.delete') &&
+    !isNativeSettingsRequest(value)
+  )
+    throw Error('invalid_native_request');
   if (
     method === 'session.markRead' &&
     (typeof input.runId !== 'string' ||
@@ -1060,6 +1068,7 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
       method !== 'interaction.admission' &&
       method !== 'background.child.open' &&
       !(stringRevision && key === 'revision') &&
+      !(method === 'settings.archive.read' && input.revision === undefined) &&
       fields[method as NativeRequest['method']].includes(key) &&
       (!Number.isSafeInteger(input[key]) || Number(input[key]) < 0)
     )

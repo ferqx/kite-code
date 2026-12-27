@@ -31,6 +31,7 @@ export type ApplicationConfirmationDialogProps = ConfirmationProps & {
 } & (
     | { kind: 'full-permission'; language: DialogLanguage }
     | { kind: 'library-removal'; label: string }
+    | { kind: 'archive-deletion'; label: string }
     | { kind: 'workspace-removal'; label: string }
     | { kind: 'provider-removal'; label: string; modelCount: number }
     | { kind: 'skill-uninstall'; label: string }
@@ -131,6 +132,13 @@ function confirmationCopy(props: ApplicationConfirmationDialogProps, language: L
       confirm: translate(language, 'native', 'delete'),
     };
   }
+  if (props.kind === 'archive-deletion')
+    return {
+      title: translate(language, 'permissions', 'delete', { name }),
+      description: translate(language, 'activity', 'theChatAndItsHistoryWillBe'),
+      cancel: translate(language, 'permissions', 'cancel'),
+      confirm: translate(language, 'permissions', 'confirm'),
+    };
   if (props.kind === 'workspace-removal')
     return {
       title: translate(language, 'permissions', 'remove', { name }),

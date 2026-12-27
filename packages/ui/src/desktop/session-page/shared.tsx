@@ -22,7 +22,6 @@ import type {
 } from '../SessionTabs';
 import { type PageActions, Sidebar } from '../Sidebar';
 import type { Message, TurnActivity, WorkspaceSummary } from '../types';
-import type { WorkbenchOptions } from '../Workbench';
 
 const SESSION_HEADER_LABEL_LIMIT = 10;
 export const NAVIGATION_MIN_WIDTH = 200;
@@ -134,7 +133,6 @@ export function useNavigationCallbacks(
         committed.current.props.actions.sessionMenu?.copyMarkdown?.(id),
       lookupSessionMutation: (id: string) =>
         committed.current.props.actions.lookupSessionMutation?.(id),
-      workbench: () => committed.current.props.actions.workbench?.(),
       scheduledTasks: () => committed.current.props.actions.scheduledTasks?.(),
       plugins: () => committed.current.props.actions.plugins?.(),
       outputLibrary: () => committed.current.props.actions.outputLibrary?.(),
@@ -201,7 +199,6 @@ export function useNavigationCallbacks(
       permanentDelete,
     ],
   );
-  const workbench = !!props.actions.workbench;
   const scheduledTasks = !!props.actions.scheduledTasks;
   const plugins = !!props.actions.plugins;
   const outputLibrary = !!props.actions.outputLibrary;
@@ -230,7 +227,6 @@ export function useNavigationCallbacks(
       pendingSessionMutationIds,
       sessionLookupBusy,
       sessionMutationResults,
-      workbench: workbench ? callbacks.workbench : undefined,
       scheduledTasks: scheduledTasks ? callbacks.scheduledTasks : undefined,
       plugins: plugins ? callbacks.plugins : undefined,
       outputLibrary: outputLibrary ? callbacks.outputLibrary : undefined,
@@ -260,7 +256,6 @@ export function useNavigationCallbacks(
       pendingSessionMutationIds,
       sessionLookupBusy,
       sessionMutationResults,
-      workbench,
       scheduledTasks,
       plugins,
       outputLibrary,
@@ -455,7 +450,6 @@ export interface SessionPageProps {
   childConversationCache?: SessionTabsProps['childConversationCache'];
   onChildSessionChange?: (target: SessionChildTarget | undefined) => void;
   newConversation?: NewConversationProps;
-  workbench?: boolean | WorkbenchOptions;
   scheduledTasks?: ScheduledTasksProps;
   pluginsPage?: ReactNode;
   pluginBackLink?: { label: string; disabled: boolean; onBack(): void };

@@ -398,7 +398,7 @@ Task carrier成功继续要求原child的attached效果域结算，child Model�
 
 全局 PC 目录复用原 Sidebar 展示，公共 `session_directory_activity` 从同 Store／主体的只读事务提供准确 Run／pending 和最后已保存对话消息的更新时间。SDK 只有穷尽同 upper／snapshotCursor 后才发布，变化丢弃前缀、持续变化明确失败；没有新增 Store schema 或第二个运行索引。Native 全局读取与选中会话正文／草稿分别管理。正文 SSE 唤醒原范围的只读增量。带有同一持久记录的有效时间时，可以更新已核实目录项的排序。目录结果按快照游标接管，缺少时间或范围证明时沿原 GET 核对。Files 收集和交付变更可以带 Store 核实的原 Run ID。Native 只据此缩小列表校准范围，文件及来源仍沿原主体和权限读取。迟到读取按原 attach／Store／epoch 拒绝，失败保上次目录并标明。没有目录事实时不从当前选择推造其他会话状态，目录成功不 ACK 或授予执行／审批权；owner 见[Store](../../packages/agent/src/storage/README.md#目录分页)、[Client](../../packages/client/README.md#完整目录读取)与[Native](../../apps/desktop/docs/session-controls.md#native-项目会话目录)。
 
-[工作台](../../apps/desktop/src/desktop/use-native-workbench.ts)按当前 Store 从原目录补齐分页，批量写入仅影响本机布局。归档不改变服务会话状态、执行权或 Profile 备份内容。
+[设置中的归档](../../apps/desktop/docs/session-controls.md#会话归档)只按当前 Store 的归档标记读取有效根会话的展示字段。归档与取消归档只更新本机布局，不改变服务会话状态、执行权或 Profile 备份内容。删除须由 Main 核对目标、显示独立确认并沿用原会话删除命令。
 
 桌面首发通过原创建命令绑定唯一的首条 `run.start`。两个公开会话目录只在同 Store／主体／会话下该命令应用后纳入新会话。精确读取和权限／附件准备沿原 Session 范围。未确认结果沿原标识查询。实现见 [Service owner](../../apps/service/README.md)和 [Desktop owner](../../apps/desktop/docs/session-controls.md#native-项目会话目录)。
 

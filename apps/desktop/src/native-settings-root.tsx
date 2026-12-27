@@ -55,6 +55,7 @@ export function NativeSettingsRoot({
   bridge,
   state: props,
   onClose,
+  onOpenArchived,
   onEditorChange,
   onThemeChange,
   onSaved,
@@ -64,6 +65,7 @@ export function NativeSettingsRoot({
   bridge: NativeBridge;
   state: Omit<NativeSettingsState, 'instanceId'>;
   onClose(): void;
+  onOpenArchived?(sessionId: string): void;
   onEditorChange(editor: DesktopEditor): void;
   onThemeChange(theme: ThemePreference): void;
   onSaved(commit?: NativeSettingsCommit): void;
@@ -75,6 +77,7 @@ export function NativeSettingsRoot({
   const live = useRef({
     props,
     onClose,
+    onOpenArchived,
     onEditorChange,
     onThemeChange,
     onSaved,
@@ -84,6 +87,7 @@ export function NativeSettingsRoot({
     live.current = {
       props,
       onClose,
+      onOpenArchived,
       onEditorChange,
       onThemeChange,
       onSaved,
@@ -204,6 +208,12 @@ export function NativeSettingsRoot({
             port.reply(instanceId, action.requestId, { ok: false, code });
           }
         })();
+      } else if (action.type === 'openArchived') {
+        if (
+          action.generation === current.props.generation &&
+          action.storeId === current.props.storeId
+        )
+          current.onOpenArchived?.(action.sessionId);
       } else if (action.type === 'saved') current.onSaved(action.commit);
       else if (action.type === 'editor') current.onEditorChange(action.editor);
       else if (action.type === 'theme') current.onThemeChange(action.theme);

@@ -64,6 +64,16 @@ export function renderDesktopWindow(
   const settingsActions = {
     bridge,
     onClose: () => setSettingsOpen(false),
+    onOpenArchived: (sessionId: string) => {
+      if (
+        !directory?.sessionSidebar?.entries.some(
+          (row) => row.sessionId === sessionId && row.archived,
+        )
+      )
+        return;
+      setSettingsOpen(false);
+      navigationActions.openConversation(sessionId);
+    },
     onEditorChange: setEditor,
     onThemeChange: theme.onChange,
     onSaved: settingsSaved,

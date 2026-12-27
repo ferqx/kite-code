@@ -1,0 +1,166 @@
+.kite-client .archive-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 144px 176px;
+  gap: 8px;
+  align-items: center;
+}
+.kite-client .settings-archive :is(.archive-filter, .archive-search) {
+  position: relative;
+  min-width: 0;
+}
+.kite-client .archive-filters :is(.archive-filter, .archive-search) > svg {
+  position: absolute;
+  inset: 50% auto auto 13px;
+  transform: translateY(-50%);
+  height: 15px;
+  width: 15px;
+  z-index: 1;
+  pointer-events: none;
+}
+.kite-client .settings-archive .archive-search > svg {
+  color: var(--muted-foreground);
+}
+.kite-client .settings-archive .archive-search input {
+  width: 100%;
+  height: 32px;
+  padding-inline-start: 36px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--foreground) 18%, transparent);
+  background: var(--field-background);
+}
+.kite-client .settings-archive .archive-filter [data-slot="select-trigger"] {
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0 10px 0 34px;
+  font-size: 13px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--foreground) 3%, transparent);
+  box-shadow: none;
+}
+.kite-client .archive-filter [data-slot="select-trigger"] > svg {
+  color: var(--muted-foreground);
+}
+.kite-client .settings-archive [role="status"] {
+  color: var(--muted-foreground);
+  text-align: center;
+  padding-block: 40px;
+}
+.kite-client .settings-archive [role="alert"] {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  color: var(--destructive);
+  padding-block: 8px;
+}
+.kite-client .archive-group {
+  margin-top: 22px;
+}
+.kite-client .archive-group > header,
+.kite-client .archive-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.kite-client .archive-group > header {
+  min-height: 52px;
+  border-bottom: 1px solid var(--border);
+}
+.kite-client .settings-archive button:is(.archive-group-heading, .archive-open) {
+  justify-content: flex-start;
+  min-width: 0;
+  flex: 1;
+  text-align: start;
+  height: auto;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+.kite-client .settings-archive .archive-group-heading {
+  align-self: stretch;
+  gap: 9px;
+  font-weight: 500;
+}
+.kite-client .settings-archive .archive-group-heading svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+.kite-client .archive-group > header :is(small, [aria-haspopup="menu"]),
+.kite-client .archive-open time {
+  color: var(--muted-foreground);
+  font-size: 13px;
+  font-weight: 400;
+}
+.kite-client .archive-group ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.kite-client .archive-group li {
+  border-bottom: 1px solid var(--border);
+}
+.kite-client .archive-row {
+  min-height: 68px;
+}
+.kite-client .archive-group-heading span,
+.kite-client .archive-open :is(span, time) {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.kite-client .settings-archive button.archive-open {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding-block: 13px;
+  font-size: 13px;
+  line-height: 19px;
+}
+.kite-client .archive-open:enabled:hover > span {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.kite-client .settings-archive .archive-row button:not(.archive-open) {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 13px;
+  border: 0;
+  border-radius: 10px;
+  box-shadow: none;
+  background: color-mix(in srgb, var(--foreground) 6%, transparent);
+}
+.kite-client .settings-archive .archive-row button.archive-delete {
+  color: light-dark(var(--destructive), #ff5549);
+  background: color-mix(in srgb, currentColor 15%, transparent);
+}
+.kite-client .settings-archive .archive-row button:not(.archive-open):enabled:hover,
+.kite-client .settings-archive .archive-filter [data-slot="select-trigger"]:hover {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.kite-client .settings-archive .archive-row button.archive-delete:enabled:hover {
+  background: color-mix(in srgb, var(--destructive) 24%, transparent);
+}
+@container settings-content (width < 560px) {
+  .kite-client .archive-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .kite-client .archive-search {
+    grid-column: 1 / -1;
+  }
+}
+@container settings-content (width < 360px) {
+  .kite-client .archive-row {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    padding-block: 12px;
+  }
+  .kite-client .settings-archive button.archive-open {
+    flex-basis: 100%;
+    padding: 0;
+  }
+}

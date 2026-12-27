@@ -66,6 +66,7 @@ test('all Settings categories render a consistent heading and detail retains its
     const categories = [
       ['常规', '常规'],
       ['外观', '外观'],
+      ['归档', '归档'],
       ['工具与能力', '工具与能力'],
       ['执行环境', '执行环境'],
       ['模型提供商', '模型提供商'],

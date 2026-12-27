@@ -16,6 +16,7 @@ import './native-settings-layout.css';
 export type NativeSettingsPage =
   | 'general'
   | 'appearance'
+  | 'archive'
   | 'network'
   | 'providers'
   | 'tools'
@@ -47,13 +48,14 @@ export function NativeSettingsLayout({
     general: { label: copy('general'), icon: 'preferences' },
     network: { label: copy('network'), icon: 'network' },
     appearance: { label: copy('appearance'), icon: 'appearance' },
+    archive: { label: copy('archiveChat'), icon: 'archive' },
     providers: { label: copy('providers'), icon: 'providers' },
     tools: { label: copy('settingsTools'), icon: 'tools' },
     environment: { label: copy('executionEnvironment'), icon: 'environment' },
   } as const;
 
   const groups = [
-    { label: copy('app'), pages: ['general', 'appearance'] },
+    { label: copy('app'), pages: ['general', 'appearance', 'archive'] },
     { label: copy('settingsAgent'), pages: ['tools', 'environment'] },
     { label: copy('settingsConnections'), pages: ['providers', 'network'] },
   ] as const;
@@ -63,6 +65,7 @@ export function NativeSettingsLayout({
   const keywords = {
     general: [language('language'), copy('openWith')],
     appearance: [copy('theme')],
+    archive: [copy('searchArchive'), copy('archivedChats'), copy('findChat')],
     environment: [copy('shell'), copy('defaultTree')],
     tools: [
       copy('computerControl'),

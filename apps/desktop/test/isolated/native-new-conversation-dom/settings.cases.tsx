@@ -737,6 +737,7 @@ export function registerSettingsTests() {
       expect(navigationButtons.map((button) => button.textContent)).toEqual([
         '常规',
         '外观',
+        '归档',
         '工具与能力',
         '执行环境',
         '模型提供商',

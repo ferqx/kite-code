@@ -23,6 +23,7 @@ function validState(input: unknown): input is NativeGlobalDialogState {
     case 'full-permission':
       return Object.keys(value).length === 4;
     case 'library-removal':
+    case 'archive-deletion':
     case 'workspace-removal':
     case 'provider-removal':
       return (

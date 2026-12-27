@@ -282,7 +282,7 @@ test('empty Native notice fragments preserve the full-height surface and visible
     ),
   });
   expect(document.querySelector(overlaySelector)).toBeNull();
-  await render({ notices: <>{null}</>, workbench: true });
+  await render({ notices: <>{null}</>, scheduledTasks: { tasks: [], workspaces: [] } });
   expect(document.querySelector(overlaySelector)).toBeNull();
   expect(TestResizeObserver.observed.has(footer)).toBe(false);
   await render({ notices: <>{null}</> });
@@ -309,7 +309,7 @@ test('sidebar selection follows the visible page without highlighting a retained
     ],
     selected: 's',
     onOpen: () => {},
-    actions: { newSession: () => {}, scheduledTasks: () => {}, workbench: () => {} },
+    actions: { newSession: () => {}, scheduledTasks: () => {} },
   };
   const newConversation = {
     projects: [
@@ -346,7 +346,6 @@ test('sidebar selection follows the visible page without highlighting a retained
         scheduledTasks: { tasks: [], workspaces: shared.workspaces! },
       },
     },
-    { label: '工作台', props: { workbench: true } },
     { label: '已有会话', props: {} },
   ];
   for (const page of pages) {
@@ -361,7 +360,7 @@ test('sidebar selection follows the visible page without highlighting a retained
       expect(emptyIcon.length).toBeGreaterThan(0);
       expect(paths(current[0]!.querySelector('svg')!)).toEqual(emptyIcon);
     }
-    const flatAction = ['新对话', '定时任务', '工作台'].includes(page.label);
+    const flatAction = ['新对话', '定时任务'].includes(page.label);
     expect(current[0]!.classList.contains('sidebar-navigation-action')).toBe(flatAction);
     if (flatAction) {
       expect(current[0]!.getAttribute('data-variant')).toBe('plain');

@@ -26,7 +26,6 @@ import { nativeReadDeadline } from '../native-read-deadline';
 import type {
   NativeSessionSectionChange,
   NativeSessionSidebarChange,
-  NativeSessionSidebarOperation,
 } from '../native-session-sidebar-bridge';
 import { isNativeWorktreeExitCommand } from '../native-worktree-navigation';
 import { findWorktreePreparation } from '../native-worktree-preparation';
@@ -1095,15 +1094,6 @@ export function useDesktopNavigation(
       setPrimaryUtility('outputLibrary');
     });
   }
-  function openWorkbench() {
-    if (primaryUtility === 'workbench') return;
-    guardPluginNavigation(() => {
-      if (!confirmSlideLeave()) return;
-      departForUtility();
-      setToolsOpen(false);
-      setPrimaryUtility('workbench');
-    });
-  }
   function openLibraryFile(file: OutputLibraryItem, retry = false) {
     const alreadySelected =
       !retry &&
@@ -1263,7 +1253,6 @@ export function useDesktopNavigation(
         else if (route.kind === 'new') beginConversation(route.id || undefined);
         else if (route.kind === 'plugins') openPlugins();
         else if (route.kind === 'outputLibrary') openOutputLibrary();
-        else if (route.kind === 'workbench') openWorkbench();
         else showScheduledTasks(route.id);
       });
   }
@@ -1379,19 +1368,16 @@ export function useDesktopNavigation(
     };
   }
 
-  async function runSidebarOperation(
-    target: SidebarDirectoryTarget & { sessionId: string },
-    task: () => Promise<void>,
-    ids: readonly string[] = [target.sessionId],
-  ) {
+  async function runSidebarOperation(target: DirectorySessionTarget, task: () => Promise<void>) {
     if (!isCurrentRead(target.generation, target.epoch)) throw Error('session_scope_unavailable');
-    if (ids.some((id) => sidebarFlights.current.has(id))) throw Error('session_mutation_pending');
-    for (const id of ids) sidebarFlights.current.add(id);
+    const { sessionId } = target;
+    if (sidebarFlights.current.has(sessionId)) throw Error('session_mutation_pending');
+    sidebarFlights.current.add(sessionId);
     setSidebarPending(new Set(sidebarFlights.current));
     try {
       await task();
     } finally {
-      for (const id of ids) sidebarFlights.current.delete(id);
+      sidebarFlights.current.delete(sessionId);
       setSidebarPending(new Set(sidebarFlights.current));
     }
   }
@@ -1416,37 +1402,6 @@ export function useDesktopNavigation(
     )
       throw Error('session_sidebar_unavailable');
     acceptDirectory(value);
-  }
-
-  async function changeWorkbenchSessions(
-    ids: readonly string[],
-    operation: NativeSessionSidebarOperation,
-  ) {
-    const target = sidebarDirectoryTarget();
-    const revision = directory?.sessionSidebar?.revision;
-    const [sessionId, ...additionalIds] = ids;
-    if (!target || revision === undefined || !sessionId) return false;
-    return (
-      (await report(
-        async () => {
-          await runSidebarOperation(
-            { ...target, sessionId },
-            () =>
-              saveSidebarLayout(target, {
-                method: 'session.sidebar.change',
-                generation: target.generation,
-                expectedStoreId: target.storeId,
-                sessionId,
-                change: { kind: 'batch', revision, additionalIds, operation },
-              }),
-            ids,
-          );
-          return isCurrentRead(target.generation, target.epoch);
-        },
-        true,
-        displayText('activity', 'updateChatList'),
-      )) === true
-    );
   }
 
   function changeSidebarSession(
@@ -1934,8 +1889,6 @@ export function useDesktopNavigation(
     openScheduledTasks,
     openPlugins,
     openOutputLibrary,
-    openWorkbench,
-    changeWorkbenchSessions,
     openConversation,
     addWorkspace,
     chooseProjectless,
