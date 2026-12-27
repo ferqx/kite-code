@@ -1,6 +1,5 @@
 import {
   Add01Icon,
-  AiNetworkIcon,
   ArrowLeft01Icon,
   ArrowRight01Icon,
   Cancel01Icon,
@@ -25,6 +24,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from './components/ui/tabs';
 import { displayText, useTranslation } from './i18n';
 import { RightSidebarCloseButton } from './RightSidebar';
 import { SiteMark } from './SiteMark';
+import { trajectoryIcon } from './trajectory-icon';
 import { Button } from './ui';
 import { type AddressPopup, useBrowserAddressPopup } from './use-browser-address-popup';
 
@@ -223,7 +223,7 @@ type SessionTabsAction =
 const tabIcons = {
   computer: ComputerIcon,
   changes: FileDiffIcon,
-  trajectory: AiNetworkIcon,
+  trajectory: trajectoryIcon,
   file: File01Icon,
   shell: TerminalIcon,
   workspace: Globe02Icon,

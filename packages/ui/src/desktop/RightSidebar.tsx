@@ -1,9 +1,10 @@
-import { AiNetworkIcon, Cancel01Icon, FileDiffIcon } from '@hugeicons/core-free-icons';
+import { Cancel01Icon, FileDiffIcon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import type { ReactNode } from 'react';
 import { ScrollArea } from './components/ui/scroll-area';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './components/ui/tabs';
 import { displayText } from './i18n';
+import { trajectoryIcon } from './trajectory-icon';
 import { Button } from './ui';
 
 export const RIGHT_SIDEBAR_MIN_WIDTH = 320;
@@ -17,7 +18,7 @@ const sessionDockTitles = {
     },
   },
   trajectory: {
-    icon: AiNetworkIcon,
+    icon: trajectoryIcon,
     get label() {
       return displayText('activity', 'executionTrace');
     },

@@ -1,4 +1,4 @@
-import { AiNetworkIcon, FileDiffIcon, ListIcon } from '@hugeicons/core-free-icons';
+import { FileDiffIcon, ListIcon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import type { ComponentProps, CSSProperties } from 'react';
 import {
@@ -35,6 +35,7 @@ import { ReadingStateCache } from '../reading-state';
 import { ScheduledTasks } from '../ScheduledTasks';
 import { SessionTabs } from '../SessionTabs';
 import { SessionTitleMenu } from '../Sidebar';
+import { trajectoryIcon } from '../trajectory-icon';
 import { UtilityBackLink } from '../UtilityBackLink';
 import { Button } from '../ui';
 import {
@@ -638,7 +639,7 @@ export function useSessionPage(
             else openToolPanel('trajectory');
           }}
         >
-          <HugeiconsIcon icon={AiNetworkIcon} aria-hidden="true" />
+          <HugeiconsIcon icon={trajectoryIcon} aria-hidden="true" />
           {toolsInBrowser && <span>{uiText('executionTrace')}</span>}
         </Button>
       )}
