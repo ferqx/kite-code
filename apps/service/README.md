@@ -14,7 +14,9 @@ Windows Electron 的[事件宿主](src/desktop-event-host.ts)在自己的线程�
 
 Windows 桌面 Service 启动时不创建备用 Runner。每条获准执行的 Shell 命令按需启动独立的 [Runner](../../packages/agent/src/jobs/windows-shell.ts)，由该命令负责回收。
 
-Windows 桌面配对 Service 保留启动环境，按当前进程令牌[读取账户环境](src/windows-account-paths.ts)，仅补充本机搜索路径、缺少的 PATHEXT 和匹配安装位置。选定解释器后在同一基础环境上[分别解析配置](src/windows-desktop-paths.ts)。Git Bash 读取首个可用的 .bash_profile、.bash_login 或 .profile 及 .bashrc。PowerShell 读取当前版本对应的用户通用及控制台配置。先解析配置再裁剪超限环境，使初始 PATH 尚未包含的 SDK 目录也能参与解析。可引用已有的本地安装位置，按配置顺序处理 PATH 的前置、追加和覆盖。Git 目录查找和配置发现共用 2.5 秒等待预算，跳过网络共享与非固定盘的工具目录探测。超时保留已有环境，PowerShell 检查进程仍须确认清理。忽略文件缺失、解析失败和动态语句。
+Windows 桌面配对 Service 保留启动环境，按当前进程令牌[读取账户环境](src/windows-account-paths.ts)，按 Windows 名称规则补充缺少的变量，保留启动进程的显式空值。账户 PATH 只补充本机固定盘上的绝对目录。选定解释器后在同一基础环境上[分别解析配置](src/windows-desktop-paths.ts)。Git Bash 读取首个可用的 .bash_profile、.bash_login 或 .profile 及 .bashrc。PowerShell 读取当前版本对应的用户通用及控制台配置。初始 PATH 尚未包含的 SDK 目录也能参与解析。静态 PATH 可以引用自定义本机目录变量，支持 Bash 相邻的引号片段、PowerShell 字符串拼接和花括号变量，按配置顺序处理 PATH 的前置、追加和覆盖。PowerShell 分别解析用户目录 `$HOME` 和继承变量 `$env:HOME`。最后按[目录变量的用途](../../packages/agent/src/platform/runtime.ts)筛选本地安装根，结合 PATHEXT、Shell 方言和[实际文件](src/windows-tool-directories.ts)补充工具路径。只检查根和一层普通子目录，跳过宽泛的系统和用户目录、未选择的版本目录及存在同名命令冲突的候选。同一安装的目录联接与真实路径按一个位置处理，配置中被覆盖的路径不通过该安装的别名补回。安装根和直接子目录分批检查，约束并发与启动等待时间，不按目录项数丢弃已声明的安装。搜索列表型变量按分号分隔，逐项核对本机路径。[扫描回归](test/isolated/windows-tool-directories.test.ts)覆盖大目录、跨批同名冲突和取消。已存在的搜索位置优先，不读取项目配置猜测版本。Git 目录查找和配置发现共用 2.5 秒等待预算，跳过网络共享与非固定盘的工具目录探测。超时保留已有环境及按顺序已核实的 Git 和配置路径，不越过未完成的候选。自动推断未完成时放弃该轮推断，PowerShell 检查进程仍须确认清理。忽略文件缺失、解析失败和动态语句。[环境回归](test/isolated/windows-desktop-paths.test.ts)覆盖清单外的随机命令名和目录名、版本冲突、静态解析、两种解释器的独立配置及真实 Job。
+
+Windows 桌面端只在同一解释器下复用基础环境。通过设置重新探测时，Service 重新读取账户登记的路径，保留已经验证的宿主助手，不叠加上次登记的目录。Windows 与 macOS 默认宿主每次[绑定执行目录](src/configuration/create-run-binding.ts)时，先按当前 Profile 登记的本地工作区、实际执行根和启动进程中的项目线索[隔离项目环境](src/workspace-shell-environment.ts)，再创建 Shell 配置。移除 Git 的仓库与索引定位变量、包脚本上下文，以及可归属于其他项目的工具路径、编译器头文件和库路径。对发现的同名工具，先按已识别的安装路径和别名实际目标排除其他项目的安装，再判断剩余候选是否冲突。保留当前项目及子包已选中的工具和无法归属于其他项目的共享安装。授权和执行共用同一执行根版本的配置。同轮记住已见的工作树，重新打开时按会话读取当前代次之前的执行根，避免把已退出的嵌套工作树误认作当前项目的子包。运行时缓存每个目录首次出现的代次，恢复旧代次时忽略之后才出现的目录。[项目环境回归](test/isolated/workspace-shell-environment.test.ts)覆盖路径列表、虚拟环境和工作树切换。每轮读取一份工作区目录清单，不访问其他项目的文件，不向命令传递清单，也不修改缓存或进程环境。[配对 Service 回归](test/fixtures/windows-desktop-startup.ts)验证两次项目绑定、账户路径刷新及 Agent 收到项目候选后独立调用。
 
 Windows 桌面 Service 直接定位已安装的 Git Bash。启动和关闭均无须准备或等待 Git 安装副本。重新选择解释器时沿用本代 Service 的 Office、文档工具及基础 PATH 位置，实际执行仍核验所需资产。旧记录中的 Git 安装树摘要仅保留为历史数据，恢复不会扫描本机 Git 目录重建或核对该摘要。恢复原步骤及派发前刷新沿用一致的历史字段，当前执行文件仍取自本次绑定。当前命令的授权和实际启动仍按[Shell 运行规则](../../packages/agent/src/jobs/README.md)执行。
 
@@ -561,9 +563,9 @@ Native 的 `/v1/session-directory` 可按单一工作区取近期页，或按原
 
 2026-11-05 Windows x64／Bun1.4.4：计时完整文件2项14断言通过，包含真实开发 builder 的冷启动和普通源码保持零阶段日志／空 stderr；原 paired 完整文件6项68断言通过。扩展执行的 [preparation cleanup](test/isolated/preparation-cleanup-ownership.test.ts)在数据不可用后提前退出并于父清理报 EPIPE，同一用例在 Git HEAD 原 Service 装配实现中复现；保留为既有 Windows 夹具失败，不计为本轮通过或完整恢复资格。
 
-Windows 桌面端的[配对入口](src/paired.ts)直接复制主进程环境，Service 及普通 Shell 可读取自定义变量、凭据和运行时选项。Electron 的进程角色和 Shell 的工具路径、临时目录、网络策略仍由各自启动器设置。[配对回归](test/isolated/paired-proxy.test.ts)在真实子进程检查带括号的变量名、任意值和空值。
+Windows 和 macOS 的[配对入口](src/paired.ts)继承父进程环境，覆盖桌面与终端客户端。配对 Service 和普通命令可读取宿主的自定义变量和凭据。Service 启动时排除 `NODE_OPTIONS`、`BUN_OPTIONS` 和 macOS 的 `DYLD_*`，Electron 进程角色由启动器指定。工具资产、临时目录、网络策略及受限加载器设置仍由执行边界管理。
 
-其他 paired 环境在原 PATH／LANG／HOME（Windows另含USERPROFILE）之外，只继承可信父进程的大小写 `HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY` 以及[配对入口](src/paired.ts)准入的本机凭据目录变量，保留原值、空值和大小写。Windows 也按原值传递显式 `KITE_SHELL_TOOL_DIRS`，供 [Shell 候选查找](../../packages/agent/src/jobs/README.md#默认-windows-git-bash)使用。Bun 解释代理优先级，凭据适配器校验目录路径。模型 key／token、任意秘密和 NODE_OPTIONS／BUN_OPTIONS 等运行注入仍不继承，代理凭据不进入 bootstrap、serverInfo 或诊断。[配对回归](test/isolated/paired-proxy.test.ts)经默认 child 与显式 spawn port 检查 HTTP、HTTPS CONNECT、NO_PROXY 绕过、含空格的目录配置与秘密过滤，只使用 loopback 和合成凭据。
+其他平台沿用显式传递的变量集合。[配对回归](test/isolated/paired-proxy.test.ts)用真实子进程和自定义启动端口核对代理、绕过名单、大量变量、空值与加载器选项。环境值不写入 bootstrap、serverInfo 或启动诊断。
 
 模型连接由 [model-transport.ts](src/model-transport.ts)补齐系统代理自动发现：有显式代理环境时，Electron Node 由本模块选择协议对应的代理并判断绕过条件，Bun 分支沿用自身解释。无环境代理时复用 [系统设置读取](src/web-fetch-proxy.ts)，选择 Windows HKCU／macOS 手动 HTTP(S) 代理及绕过名单，支持主机通配符、端口、IPv6 与 `<local>`。每个绑定固定所用配置和传输，不改写进程环境、不探测常用端口、不执行 PAC/WPAD、不在失败后直连重发。普通 Chat Completions／Responses、本机认证包装和显式提供商目录查询均消费该传输；`webFetch` 用户配置仍仅属于网页工具，MCP 的网络准入保持原边界。
 
@@ -794,9 +796,9 @@ R10 公共上下文使用 `GET /v1/sessions/{id}/context?storeId=&contextSelecti
 
 [公共上下文集成测试](../../tests/isolated/unified-agent/client-context.test.ts) 使用真实 Service、SQLite Worker、固定 Model 与普通 Action/Job 证明空闲选择、原回执幂等、分页、历史不删除、活 Job 拒绝选择、终态结果被 rewind 抑制后明确 include，以及错误身份/revision/context 的局部拒绝。实际新模型请求排除 rewind 前旧消息，按准确 source ID 纳入显式结果并保存原 Store/execution/revision/inclusion；held Model 期间新的 include 返回 input_busy，零命令、零 Job 重放。合法 1 MiB 追加输入的最坏转义正文在 8 MiB context 页与实际新 Model 中完整保留，较小显式预算准确报超限。活动 Run 中显式 include 的 steer 整合不在本切片。
 
-macOS 桌面端在配对 Service 初始化 Shell 时[静态查找安装位置](src/desktop-tool-paths.ts)，不启动登录 Shell。沿用[命令解析器](../../packages/agent/src/permissions/shell-command-policy.ts)区分顶层声明与条件、函数和命令替换。仅接受当前用户所有、其他用户不可写的常规配置文件。保留宿主已指定的工具目录，补充可解析的用户目录、系统管理的 /etc/paths、/etc/paths.d 和默认搜索位置。发现失败或超过 1.5 秒时使用已有环境。静态结果只进入 Shell 启动配置，不修改 Service 进程环境。见[非执行测试](test/isolated/desktop-tool-paths.test.ts)。
+macOS 桌面端在配对 Service 初始化 Shell 时[静态查找安装位置](src/desktop-tool-paths.ts)，不启动登录 Shell。沿用[命令解析器](../../packages/agent/src/permissions/shell-command-policy.ts)区分顶层声明与条件、函数和命令替换。仅接受当前用户所有、其他用户不可写的常规配置文件。同时含系统和自定义目录的 PATH 保留原相对次序。仅有系统目录时按配置补充前置路径。Bash 按优先级选择启动文件，首个文件为空也不读取低优先级文件。可使用静态绝对目录变量展开 PATH，只有已核对的安装位置变量才会额外导出。继续补充可解析的用户目录、系统管理的 /etc/paths、/etc/paths.d 和默认搜索位置。只声明安装根时，也会[检查实际启动文件](src/macos-tool-directories.ts)。只认安装根和直接子目录内带有执行权限的常规文件，跳过扫描到的链接、未选版本及任何用户可写的目录和程序。两端共享[安装根筛选与同名冲突规则](src/tool-directory-selection.ts)。发现失败或超过 1.5 秒时使用已有环境。静态结果只进入 Shell 启动配置，不修改 Service 进程环境。见[非执行测试](test/isolated/desktop-tool-paths.test.ts)。
 
-[配对启动](src/paired.ts)与 Windows 超限环境裁剪共用[安装位置识别](../../packages/agent/src/platform/runtime.ts)。除了既有显式位置，只转交与宿主搜索目录父级匹配的安装位置变量，排除凭据和加载器配置。位置变量本身不授予读取权限。
+[安装位置识别](../../packages/agent/src/platform/runtime.ts)只决定哪些目录可以用来补充工具路径。未被选作安装位置的变量仍可继承，变量本身不授予文件访问权限。
 
 macOS 下，[进程服务](src/process-service.ts)将随 Kite 分发的运行文件和目录登记为 `bundledRuntime`。自定义保护和只读配置单独传递，即使路径重合也会阻止[原生恢复](../../packages/agent/src/execution-runtime/README.md)。
 
@@ -1703,7 +1705,7 @@ Service 按当前工作区将包内 Skill 接入原[知识来源](src/skill-sour
 
 [受管脚本](src/sandbox-javascript.ts)复用随包分发的 QuickJS WASM 并校验固定摘要。每次新建无宿主绑定的实例，内存上限 16 MiB、栈 256 KiB、执行预算 250 毫秒。缺少运行时不回退系统解释器。
 
-Windows 默认 Shell 在绑定前检查继承环境的大小。超过 128 项、64 KiB 或单值 16384 字符时，[环境选择](src/windows-shell-environment.ts)仅保留系统路径、运行时、语言、证书、代理和受管资产变量。保留项仍超限则由原校验拒绝。自定义宿主配置不自动裁剪，运行失败不重放。
+Windows 和 macOS 普通 Shell 的[配置校验](../../packages/agent/src/permissions/shell-assets.ts)不按变量数、总字节数或单值长度删减环境。键名须非空且不含等号，键和值均不能含 NUL。宿主环境和工具目录的[合并结果](src/windows-shell-environment.ts)按实际内容派发，操作系统拒绝启动时不删变量重试。
 
 运行绑定为受管 Shell 输入提供当前附件解析。访问必须追溯到同一会话内的原始工具、活动 Run 及选中上下文。宿主验证文件身份后才向隔离进程提供文本，模型不直接授予文件权限。
 

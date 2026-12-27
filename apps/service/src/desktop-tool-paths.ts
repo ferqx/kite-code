@@ -1,8 +1,13 @@
 import { constants } from 'node:fs';
 import { open, readdir, stat } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path/posix';
 import { staticShellStatements } from '@kite-ai/agent/permissions/shell';
-import { hostToolLocations, isToolLocationKey } from '@kite-ai/agent/platform-runtime';
+import {
+  hostToolLocations,
+  isSafeToolPathVariable,
+  isToolLocationKey,
+} from '@kite-ai/agent/platform-runtime';
+import { type MacToolDiscovery, macInstallationPaths } from './macos-tool-directories';
 
 // Treat startup files as private data. Never start a shell, follow source
 // statements, or evaluate words. Ignore unreadable or non-regular files.
@@ -11,7 +16,7 @@ async function readSettings(path: string) {
     path,
     constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW,
   ).catch(() => null);
-  if (!file) return '';
+  if (!file) return;
   try {
     const info = await file.stat();
     if (
@@ -43,7 +48,7 @@ async function directory(path: string) {
 // NVM's default major/minor alias is data. Do not infer a version from
 // directory timestamps or run the version manager.
 async function defaultNode(root: string) {
-  const alias = (await readSettings(join(root, 'alias/default'))).trim();
+  const alias = (await readSettings(join(root, 'alias/default')))?.trim() ?? '';
   if (!/^v?\d+(?:\.\d+){0,2}$/.test(alias)) return;
   const versions = join(root, 'versions/node');
   const prefix = alias.replace(/^v/, '').split('.');
@@ -85,26 +90,43 @@ export async function desktopToolPaths(
   shell: string,
   inherited: string,
   environment: Readonly<Record<string, string>> = {},
+  discovery?: MacToolDiscovery,
 ): Promise<Record<string, string>> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 1500);
   try {
-    return await Promise.race([
-      discover(home, shell, inherited, controller.signal, environment),
+    const observed: MacToolDiscovery = { aliases: new Map(), conflicts: [] };
+    const result = await Promise.race([
+      discoverMacToolPaths(
+        home,
+        shell,
+        inherited,
+        controller.signal,
+        environment,
+        readSettings,
+        directory,
+        (user, vars, explicit, signal) =>
+          macInstallationPaths(user, vars, explicit, signal, undefined, observed),
+      ),
       new Promise<Record<string, string>>((resolve) =>
         controller.signal.addEventListener('abort', () => resolve({}), { once: true }),
       ),
     ]);
+    if (discovery && !controller.signal.aborted) Object.assign(discovery, observed);
+    return result;
   } finally {
     clearTimeout(timer);
   }
 }
-async function discover(
+export async function discoverMacToolPaths(
   home: string,
   shell: string,
   inherited: string,
   signal: AbortSignal,
   environment: Readonly<Record<string, string>>,
+  read = readSettings,
+  isDirectory = directory,
+  installations = macInstallationPaths,
 ): Promise<Record<string, string>> {
   const names =
     basename(shell) === 'zsh'
@@ -112,22 +134,26 @@ async function discover(
       : basename(shell) === 'bash'
         ? ['.bash_profile', '.bash_login', '.profile']
         : [];
-  if (!names.length) return {};
-  const files = await Promise.all(names.map((name) => readSettings(join(home, name))));
-  const sources = files.filter(Boolean);
-  if (!sources.length) return {};
+  const sources: string[] = [];
+  for (const name of names) {
+    signal.throwIfAborted();
+    const source = await read(join(home, name));
+    if (source === undefined) continue;
+    if (source) sources.push(source);
+    if (basename(shell) === 'bash') break;
+  }
   signal.throwIfAborted();
-  const statements = await staticShellStatements(
-    basename(shell) === 'bash' ? sources.slice(0, 1) : sources,
-  );
+  const statements = sources.length ? await staticShellStatements(sources) : [];
   const vars = new Map([
     ['HOME', home],
     ['PATH', inherited],
   ]);
   const inheritedKeys = new Set(Object.keys(environment));
+  const mentioned = new Set<string>();
   for (const [name, path] of Object.entries(environment)) {
     if (
-      isToolLocationKey(name) &&
+      !vars.has(name) &&
+      isSafeToolPathVariable(name) &&
       isAbsolute(path) &&
       !path.startsWith('//') &&
       !path.includes(':')
@@ -136,17 +162,23 @@ async function discover(
   }
   for (const line of statements) {
     signal.throwIfAborted();
-    const assignment =
-      /^(?:export\s+)?(PATH|[A-Z][A-Z0-9_]*_(?:HOME|ROOT|PREFIX|DIR|ENV|SDK))=(.+)$/.exec(line);
+    const assignment = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.+)$/.exec(line);
     if (assignment) {
       const key = assignment[1]!;
+      if (key === 'HOME' || (key !== 'PATH' && !isSafeToolPathVariable(key))) continue;
+      // A static directory can reference a base directory. Do not multiply
+      // previous expansions in a recursive assignment such as SDK="$SDK$SDK".
+      const pathReferences = assignment[2]!.match(/\$(?:PATH\b|\{PATH\})/g)?.length ?? 0;
+      if (pathReferences > (key === 'PATH' ? 1 : 0)) continue;
+      if (key !== 'PATH' && (assignment[2]!.match(/\$(?:\{\w+\}|\w+)/g)?.length ?? 0) > 1) continue;
       const value = literal(assignment[2]!, vars);
-      if (!value || value.length > 16384) continue;
+      if (!value) continue;
       if (key === 'PATH') {
+        for (const entry of value.split(':')) if (isAbsolute(entry)) mentioned.add(resolve(entry));
         vars.set(key, value);
         continue;
       }
-      if (!isToolLocationKey(key) || !isAbsolute(value) || value.includes(':')) continue;
+      if (!isAbsolute(value) || value.startsWith('//') || value.includes(':')) continue;
       vars.set(key, value);
       if (key === 'NVM_DIR') {
         const bin = await defaultNode(value);
@@ -163,7 +195,7 @@ async function discover(
         (s) => s.isFile(),
         () => false,
       )) &&
-      (await directory(bin))
+      (await isDirectory(bin))
     ) {
       vars.set('VIRTUAL_ENV', dirname(bin));
       vars.set('PATH', bin + ':' + vars.get('PATH'));
@@ -172,15 +204,25 @@ async function discover(
   // Keep explicit host selections ahead of static defaults. A Finder launch
   // normally contains only the four system entries.
   const system = new Set(['/usr/bin', '/bin', '/usr/sbin', '/sbin']);
-  const dirs = new Set(inherited.split(':').filter((p) => isAbsolute(p) && !system.has(p)));
+  const host = inherited.split(':').filter(isAbsolute);
+  const dirs = new Set(host.some((p) => !system.has(p)) ? host : []);
   for (const entry of new Set(vars.get('PATH')!.split(':'))) {
     signal.throwIfAborted();
     if (!isAbsolute(entry) || entry === home || entry === '/' || entry.includes('\n')) continue;
-    if (await directory(entry)) dirs.add(resolve(entry));
+    if (!dirs.has(entry) && (await isDirectory(entry))) dirs.add(resolve(entry));
   }
-  for (const entry of inherited.split(':')) if (isAbsolute(entry)) dirs.add(entry);
+  for (const entry of host) dirs.add(entry);
+  // An installation may declare its root but never export PATH. Keep explicit
+  // search selections first, and never infer a previously removed directory.
+  const roots = new Map([...vars].filter(([key]) => isToolLocationKey(key)));
+  for (const key of roots.keys()) if (inheritedKeys.has(key)) roots.set(key, environment[key]!);
+  const additions = await installations(home, roots, new Set([...dirs, ...mentioned]), signal);
+  if (!statements.length && !additions.length) return {};
+  for (const dir of additions) dirs.add(dir);
   const PATH = [...dirs].join(':');
-  if (!PATH || PATH.length > 16384) return {};
-  for (const key of inheritedKeys) vars.delete(key);
-  return { ...hostToolLocations({ ...Object.fromEntries(vars), PATH }), PATH };
+  if (!PATH) return {};
+  // A variable used only for interpolation is not an exported installation selector.
+  const selectors = [...vars].filter(([key]) => !inheritedKeys.has(key) && isToolLocationKey(key));
+  if (!selectors.length) return { PATH };
+  return { ...hostToolLocations({ ...Object.fromEntries(selectors), PATH }), PATH };
 }

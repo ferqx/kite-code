@@ -1,11 +1,12 @@
 import { expect, test } from 'bun:test';
-import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
   removeTemporaryDirectory,
   temporaryDirectory,
 } from '../../../../../tests/fixtures/test-filesystem';
 import type { ToolResult } from '../../../src/extensions';
+import { windowsCommandLookup } from '../../../src/jobs/windows-command-lookup';
 import {
   discoverPreferredWindowsPowerShell,
   discoverWindowsPowerShell,
@@ -14,6 +15,127 @@ import { createWindowsShellJob } from '../../../src/jobs/windows-shell';
 import { windowsShellFixture } from '../../fixtures/windows-shell-runtime';
 
 const native = process.platform === 'win32' && process.arch === 'x64' ? test : test.skip;
+
+native('lookup filters ordinary files and keeps shell-specific launchers', () => {
+  const cwd = temporaryDirectory('kite-lookup-files-');
+  try {
+    const bin = join(cwd, 'node_modules', '.bin');
+    mkdirSync(bin, { recursive: true });
+    for (const file of ['package.json', 'README.md', 'build.custom', 'build.json.cmd'])
+      writeFileSync(join(cwd, file), '{}');
+    writeFileSync(join(cwd, 'gradlew'), '#!/bin/sh\nexit 0');
+    writeFileSync(join(bin, 'package-tool'), '#!/bin/sh\nexit 0');
+    const lookup = (name: string, powerShell = false, path = '') =>
+      windowsCommandLookup(
+        {
+          stderr: powerShell ? `Kite could not resolve command: ${name}\r\n` : '',
+          powerShell,
+          command: powerShell ? `Get-Command '${name}'` : 'command -v ' + name,
+          exitCode: powerShell ? 127 : 1,
+          emptyStdout: true,
+        },
+        { PATH: path, PATHEXT: '.EXE;.CUSTOM', KITE_SHELL_TOOL_DIRS: cwd },
+        { cwd, workspaceRoot: cwd },
+      )?.candidates;
+    for (const shell of [true, false]) {
+      expect(lookup('package.json', shell)).toEqual([]);
+      expect(lookup('README.md', shell, cwd)).toEqual([]);
+      for (const name of ['build', 'build.custom', 'build.json'])
+        expect(lookup(name, shell)).toEqual([
+          {
+            path: join(cwd, name === 'build.json' ? 'build.json.cmd' : 'build.custom'),
+            source: 'workspace',
+          },
+        ]);
+    }
+    expect(lookup('gradlew')).toEqual([{ path: join(cwd, 'gradlew'), source: 'workspace' }]);
+    expect(lookup('package-tool')).toEqual([
+      { path: join(bin, 'package-tool'), source: 'workspace' },
+    ]);
+    expect(lookup('gradlew', true)).toEqual([]);
+    expect(lookup('package-tool', true)).toEqual([]);
+    const paths = [...Array.from({ length: 70 }, (_, i) => join(cwd, 'missing-' + i)), cwd];
+    const extensions = [...Array.from({ length: 20 }, (_, i) => '.other' + i), '.custom'];
+    expect(
+      windowsCommandLookup(
+        {
+          stderr: '',
+          powerShell: false,
+          command: 'command -v build',
+          exitCode: 1,
+          emptyStdout: true,
+        },
+        { PATH: paths.join(';'), PATHEXT: extensions.join(';') },
+        { cwd, workspaceRoot: cwd },
+      )?.candidates,
+    ).toEqual([{ path: join(cwd, 'build.custom'), source: 'path' }]);
+  } finally {
+    removeTemporaryDirectory(cwd);
+  }
+});
+
+test('PowerShell ignores a literal diagnostic echo but preserves a separate lookup', () => {
+  const marker = 'Kite could not resolve command: kite-missing-test';
+  const echo = `[Console]::Error.WriteLine('${marker}')`;
+  const observe = (command: string, stderr: string) =>
+    windowsCommandLookup({ command, stderr, powerShell: true, exitCode: 0, emptyStdout: true }, {});
+  expect(observe(echo, marker + '\r\n')).toBeUndefined();
+  const probe = "Get-Command 'kite-missing-test' -ErrorAction SilentlyContinue";
+  expect(observe(probe, 'other log\r\n' + marker + '\r\n')?.name).toBe('kite-missing-test');
+  expect(observe(echo + '; ' + probe, marker + '\r\n' + marker + '\r\n')?.name).toBe(
+    'kite-missing-test',
+  );
+});
+
+native('lookup stays in the active checkout, preferring nearer packages and skipping links', () => {
+  const root = temporaryDirectory('kite-local-lookup-');
+  const workspaceRoot = join(root, 'workspace');
+  const pkg = join(workspaceRoot, 'packages', 'nested');
+  const cwd = join(pkg, 'src');
+  const name = 'tool-' + crypto.randomUUID();
+  const launcher = (dir: string) => join(dir, 'node_modules', '.bin', name + '.cmd');
+  try {
+    mkdirSync(cwd, { recursive: true });
+    for (const dir of [root, workspaceRoot, pkg, join(workspaceRoot, 'sibling')]) {
+      mkdirSync(dirname(launcher(dir)), { recursive: true });
+      writeFileSync(join(dir, 'package.json'), '{}');
+      writeFileSync(launcher(dir), 'not executed');
+    }
+    const custom = join(cwd, 'bin', name + '.custom');
+    mkdirSync(dirname(custom));
+    writeFileSync(custom, 'not executed');
+    const venv = join(pkg, '环境 ' + crypto.randomUUID());
+    mkdirSync(join(venv, 'Scripts'), { recursive: true });
+    writeFileSync(join(venv, 'pyvenv.cfg'), 'home = unset');
+    const local = join(venv, 'Scripts', name + '.exe');
+    writeFileSync(local, 'not executed');
+    symlinkSync(venv, join(cwd, 'venv'), 'junction');
+    const lookup = (directory: string) =>
+      windowsCommandLookup(
+        {
+          stderr: '',
+          powerShell: false,
+          command: 'command -v ' + name,
+          exitCode: 1,
+          emptyStdout: true,
+        },
+        { PATH: '', PATHEXT: '.EXE;.CMD;.CUSTOM' },
+        { cwd: directory, workspaceRoot },
+      );
+    expect(lookup(cwd)?.candidates).toEqual(
+      [custom, launcher(pkg), local, launcher(workspaceRoot)].map((path) => ({
+        path,
+        source: 'workspace',
+      })),
+    );
+    expect(lookup(root)?.candidates).toEqual([]);
+    expect(lookup(workspaceRoot)?.candidates).toEqual([
+      { path: launcher(workspaceRoot), source: 'workspace' },
+    ]);
+  } finally {
+    removeTemporaryDirectory(root);
+  }
+});
 
 native(
   'Windows Shell reports actual lookup misses regardless of the final script exit code',
@@ -136,6 +258,26 @@ native(
         expect(before.stdout, label).toContain('local-tool-ok');
         expect(before.details.commandLookup).toBeUndefined();
 
+        const projectName = prefix + '-project';
+        const projectBin = join(cwd, 'node_modules', '.bin');
+        mkdirSync(projectBin, { recursive: true });
+        writeFileSync(join(cwd, 'package.json'), '{}');
+        const local = join(projectBin, projectName + '.exe');
+        copyFileSync(executable, local);
+        const missed = await run(lookup(projectName));
+        expect(missed.details, label).toMatchObject({
+          exitCode: 127,
+          commandLookup: { name: projectName, candidates: [{ path: local, source: 'workspace' }] },
+        });
+        expect(missed.stdout, label).not.toContain('local-tool-ok');
+        const followUp = await run(
+          powerShell
+            ? "& '" + local.replaceAll("'", "''") + "'"
+            : "'" + local.replaceAll('\\', '/') + "'",
+        );
+        expect(followUp.stdout, label).toContain('local-tool-ok');
+        expect(followUp.details.exitCode, label).toBe(0);
+
         expect((await run(lookup(portableName))).details, label).toMatchObject({
           exitCode: 127,
           commandLookup: {
@@ -157,6 +299,11 @@ native(
         });
         if (powerShell) {
           expect(handledResult.stdout.trim()).toBe('missing');
+          const echo = await run(
+            `[Console]::Error.WriteLine("Kite could not resolve command: ${portableName}")`,
+          );
+          expect(echo.stderr, label).toContain(`Kite could not resolve command: ${portableName}`);
+          expect(echo.details.commandLookup, label).toBeUndefined();
           expect(
             (await run(`Get-Command '${portableName}' -ErrorAction Ignore; Write-Output 'ignored'`))
               .details,

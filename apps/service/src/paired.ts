@@ -239,18 +239,31 @@ async function deadline<T>(promise: Promise<T>, milliseconds: number, code: stri
   }
 }
 
-function pairedEnvironment(windowsDesktop?: true): Record<string, string> {
-  if (windowsDesktop && process.platform === 'win32')
-    return { ...process.env } as Record<string, string>;
+function pairedEnvironment(executable: string): Record<string, string> {
+  if (process.platform === 'win32' || process.platform === 'darwin') {
+    // All paired hosts, including CLI and TUI, supply the ordinary Shell environment.
+    // The Service interpreter and dynamic loader must still start under host control.
+    const inherited = Object.fromEntries(
+      Object.entries(process.env).filter((entry): entry is [string, string] => {
+        const key = process.platform === 'win32' ? entry[0].toUpperCase() : entry[0];
+        return (
+          entry[1] !== undefined &&
+          key !== 'NODE_OPTIONS' &&
+          key !== 'BUN_OPTIONS' &&
+          !(process.platform === 'darwin' && key.startsWith('DYLD_'))
+        );
+      }),
+    );
+    return runtimeEnvironment(executable, inherited);
+  }
   const home = homedir();
   const env: Record<string, string> = {
     ...hostToolLocations(process.env),
     PATH: process.env.PATH ?? '',
     LANG: 'C.UTF-8',
     HOME: home,
-    ...(process.platform === 'win32' ? { USERPROFILE: home } : {}),
   };
-  // Preserve the trusted host's network settings, Codex auth and Windows tool directories.
+  // Preserve the trusted host's network settings and Codex auth on other platforms.
   // Keep raw values for the owning readers; inherit no other host inputs.
   for (const key of [
     'HTTP_PROXY',
@@ -274,7 +287,6 @@ function pairedEnvironment(windowsDesktop?: true): Record<string, string> {
     'CONDA_PREFIX',
     'KITE_MARKETPLACE_NPM_REGISTRY',
     'KITE_MARKETPLACE_PYPI_INDEX',
-    ...(process.platform === 'win32' ? ['KITE_SHELL_TOOL_DIRS'] : []),
   ]) {
     const value = process.env[key];
     if (value !== undefined) env[key] = value;
@@ -335,7 +347,7 @@ export async function launchPairedService(options: PairedServiceOptions) {
     }
   }
   const command = [executable, ...(artifact?.arguments ?? []), options.entrypoint];
-  const env = pairedEnvironment(options.windowsDesktop);
+  const env = pairedEnvironment(executable);
   let child: PairedServiceChild;
   try {
     if (options.spawnChild) child = options.spawnChild(command, { env });

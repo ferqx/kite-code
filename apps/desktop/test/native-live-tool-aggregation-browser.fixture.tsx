@@ -34,13 +34,14 @@ import '../src/native-startup.css';
 import '@kite-ai/ui/desktop/style.css';
 
 declare const __KITE_FIXTURE_EMPTY_MODEL_CHOICE__: boolean;
+const toolMotion = new URLSearchParams(location.search).has('tool-motion');
 const control = sessionSwitchBridge({
   active: true,
+  saveDrafts: toolMotion,
   // Model settings also exercise persisted Session and empty preparation drafts.
   manageSessions: __KITE_FIXTURE_EMPTY_MODEL_CHOICE__,
 });
 const base = backgroundItem();
-const toolMotion = new URLSearchParams(location.search).has('tool-motion');
 const motionJob = 'job-native-execute-live';
 const motionOutput = Array.from(
   { length: 10 },
@@ -571,6 +572,7 @@ export interface LiveAggregationFixture {
   ): void;
   flush(): void;
   finish(): void;
+  modelAttempt(attempt: number, status: 'running' | 'failed'): void;
   model(
     id: string,
     phase:
@@ -1332,6 +1334,43 @@ window.liveAggregationFixture = {
         reason: entry.reason,
       })),
     };
+  },
+  modelAttempt(attempt, status) {
+    const execution: Execution = {
+      id: `model-retry-${attempt}`,
+      originStoreId: 'store',
+      sessionId: 'a',
+      runId: run.id,
+      kind: 'model',
+      definitionId: 'model',
+      definitionVersion: '1',
+      status,
+      cancelRequestedAt: null,
+      authorization: { dispatched: true },
+      resultRevision: status === 'failed' ? '1' : '0',
+      result:
+        status === 'failed'
+          ? {
+              code: 'MODEL_ATTEMPT_RETRYABLE_FAILURE:connection_failed',
+              incomplete: true,
+              modelFailure: {
+                detail: attempt === 1 ? 'connection_interrupted' : 'connection_timeout',
+              },
+            }
+          : null,
+      ...(attempt > 1 && {
+        modelRetry: {
+          previousExecutionId: `model-retry-${attempt - 1}`,
+          attempt,
+          maxAttempts: null,
+          reason: 'connection_failed',
+        },
+      }),
+    };
+    const index = executions.findIndex((item) => item.id === execution.id);
+    if (index < 0) executions.push(execution);
+    else executions[index] = execution;
+    control.publish();
   },
   async model(id, phase) {
     const reasoningOnly = phase === 'reasoning' || phase === 'reasoning-complete';

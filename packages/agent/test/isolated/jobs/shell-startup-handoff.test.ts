@@ -21,6 +21,11 @@ process.stdin.setEncoding('utf8');
 process.stdin.on('data',chunk=>{input+=chunk;while(input.includes('\n')){
  const end=input.indexOf('\n'),frame=JSON.parse(input.slice(0,end));input=input.slice(end+1);
  if(frame.type==='start'){
+  if(scenario.startsWith('macos-e2big')){
+   nonce=frame.nonce;
+   send({type:'terminal',outcome:'failed',groupStopped:true,exitCode:null,failureCode:'E2BIG',failureErrno:7,registrationRemoved:true,registration:{removed:true}},()=>process.exit(scenario.endsWith('nonzero')?125:0));
+   continue;
+  }
   if(cancelBeforeStart){nonce=frame.nonce;writeFileSync(root+'/broker-ready',String(process.pid));continue;}
   nonce=frame.nonce;child=spawn('/bin/sleep',['30'],{detached:true,stdio:'ignore'});
   child.once('spawn',()=>{
@@ -87,11 +92,27 @@ const job=(cleanupFixture?createMacosHostShellJob:createShellJob)({cwd:root,env:
 const until=async check=>{const end=Date.now()+7000;while(!await check()){if(Date.now()>end)throw Error('fixture_condition_timeout');await new Promise(r=>originalTimer(r,10));}};
 let handle,store,runtime;
 try{
- if(scenario.startsWith('macos-start-cancelled')){
+ if(scenario.startsWith('macos-start-cancelled')||scenario.startsWith('macos-e2big')){
   const workspace=root+'/workspace';const controlBase=root+'/control';const temporaryRoot=root+'/temp';
   for(const path of [workspace,controlBase,temporaryRoot])mkdirSync(path);
   const options={cwd:workspace,controlBase,temporaryRoot,protectedRoots:[],filesystemScope:'workspace_write',env:{PATH:'/usr/bin:/bin',SCENARIO:scenario,FIXTURE_ROOT:root}};
   const macosJob=createMacosHostShellJob({...options,supervisorPath:root+'/guardian.js'});
+  if(scenario.startsWith('macos-e2big')){
+   const result=await macosJob.start({command:'never executed'},{sessionId:'s',executionId:'startup',signal:new AbortController().signal}).catch(error=>error);
+   const failed=scenario.endsWith('nonzero');
+   assert.equal(result instanceof JobStartError,failed);
+   const original=failed?result.handle:result;
+   const events=[];for await(const event of macosJob.observe(original))events.push(event);
+   assert.equal(events.at(-1).result.outcome,failed?'outcome_unknown':'failed');
+   assert.equal(events.at(-1).supervision,failed?'unknown':'ended');
+   if(!failed){
+    assert.equal(events.at(-1).result.details.supervisorFailure,'E2BIG');
+    assert.equal(events.at(-1).result.details.exitCode,null);
+    await macosJob.dispose(original);
+    assert.deepEqual(readdirSync(temporaryRoot),[]);
+   }
+   process.exit(0);
+  }
   if(scenario!=='macos-start-cancelled'){
    const controller=new AbortController();
    const starting=macosJob.start({command:'never executed'},{sessionId:'s',executionId:'startup',signal:controller.signal}).catch(error=>error);
@@ -259,6 +280,8 @@ posixTest.each([
         'spawn-cleanup-success',
         'spawn-cleanup-unknown',
         'macos-start-cancelled',
+        'macos-e2big',
+        'macos-e2big-nonzero',
         'macos-start-cancelled-wrong-pid',
         'macos-start-cancelled-truncated',
         'macos-start-cancelled-nonzero',

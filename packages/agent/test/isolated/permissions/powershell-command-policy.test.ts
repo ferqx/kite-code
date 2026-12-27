@@ -274,11 +274,14 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
               expect(decision.approval).toBeUndefined();
               expect(decision.check).toBeUndefined();
             } else {
-              expect(decision).toMatchObject({
+              // This standalone policy has no Service-provided automatic
+              // reviewer. An uncertain command still requires approval.
+              expect(decision, powerShell.version).toMatchObject({
                 allowed: false,
-                reason: mode === 'auto' ? 'auto_check_required' : 'approval_required',
+                reason: 'approval_required',
+                approval: { request: { mode, reason: 'approval_required' } },
               });
-              expect(!!decision.check).toBe(mode === 'auto');
+              expect(decision.check).toBeUndefined();
             }
             if (schedulesAttachedJob) {
               const detached = await policy.authorize({

@@ -31,7 +31,7 @@ import {
   managedGet,
   withExternalFile,
 } from './managed-access';
-import { nativeScriptEngine } from './native-script';
+import { nativeScriptEngine, type ScriptSupervisor } from './native-script';
 import { type NodeProject, projectInputs, scriptProject } from './node-project';
 import { dependencyDemand } from './project-demand';
 import { pythonScriptEngine } from './python-script';
@@ -75,7 +75,7 @@ export function resolveFramework(cmd: string, files: NodeProject) {
 }
 export function previewPlanner(
   cwd: string,
-  supervisor: { path: string; digest: string },
+  supervisor: ScriptSupervisor,
   protectedRoots: readonly string[],
   fallback?: ScriptEngine,
   endpoints = new ActiveEndpoints(),
@@ -100,7 +100,7 @@ function resolvePreview(
   access?: ShellAccess,
   owner?: Pick<JobContext, 'sessionId' | 'rootWorkCommandId' | 'executionId'>,
   endpoints?: ActiveEndpoints,
-  supervisor?: { path: string; digest: string },
+  supervisor?: ScriptSupervisor,
 ) {
   const framework = frameworkCommand(command);
   const proxy = scriptFetch(command, access);

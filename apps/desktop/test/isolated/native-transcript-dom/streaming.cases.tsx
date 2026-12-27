@@ -723,7 +723,7 @@ export function registerStreamingTests() {
     }
   });
 
-  test('transport retries keep their dispatch rows and an actual failure keeps its notice', async () => {
+  test('transport retries share one row and an actual failure keeps its notice', async () => {
     const f = fixture();
     const failed = (
       id: string,
@@ -819,14 +819,17 @@ export function registerStreamingTests() {
       expectRetries(await draw(stoppedBeforeDispatch, [partial], stoppedRun));
       expectRetries(await draw([first, failed('second', 2)]), 1);
       expectRetries(await draw([first, second]), 1);
+      const reconnect = f.host.querySelector('.model-connection');
+      expect(reconnect).not.toBeNull();
       const third = { ...failed('third', 3, 'second'), status: 'running' as const, result: null };
-      expectRetries(await draw([first, failed('second', 2), third]), 2);
+      expectRetries(await draw([first, failed('second', 2), third]), 1);
+      expect(f.host.querySelector('.model-connection')).toBe(reconnect);
       const recovered = {
         ...message('reply', 'assistant', '2', '恢复后的回复'),
         sourceIds: ['third'],
         status: 'incomplete' as const,
       };
-      expectRetries(await draw([first, failed('second', 2), third], [recovered]), 2);
+      expectRetries(await draw([first, failed('second', 2), third], [recovered]), 1);
       expect(f.host.textContent).toContain('恢复后的回复');
       expect(f.host.querySelector('.agent-turn-status-label')?.textContent).toContain('进行中');
       expect(f.host.querySelector('.response-status')).toBeNull();
@@ -836,7 +839,7 @@ export function registerStreamingTests() {
         [{ ...recovered, status: 'complete' }],
         completed,
       );
-      expectRetries(finished, 2);
+      expectRetries(finished, 1);
       expect(finished.messages.filter((model) => model.role === 'user')).toHaveLength(1);
       expect(f.host.querySelector('.agent-turn-final')?.textContent).toContain('恢复后的回复');
       expectRetries(
@@ -1485,6 +1488,7 @@ export function registerStreamingTests() {
       const row = f.host.querySelector('.model-connection');
       expect(row?.textContent).toContain('模型未返回回复，正在重试');
       expect(row?.textContent).toContain('第 1/5 次重试');
+      expect(row?.querySelector('[data-tool-glyph="reconnect"]')).toBeNull();
       await draw(
         [
           input,
@@ -1558,7 +1562,7 @@ export function registerStreamingTests() {
     }
   });
 
-  test('each dispatched network retry adds one fixed line in the original Turn', async () => {
+  test('network retries update one row in the original Turn through recovery, stop and reopen', async () => {
     const f = fixture();
     const attempts: NativeToolExecution[] = Array.from({ length: 8 }, (_, index) => ({
       id: `attempt-${index + 1}`,
@@ -1594,6 +1598,7 @@ export function registerStreamingTests() {
       executions: NativeToolExecution[],
       current: NativeRunFact = fact,
       messages = [input],
+      observation: { executionUnconfirmed?: boolean; unavailable?: boolean } = {},
     ) => {
       const transcript = desktopTranscript({
         messages,
@@ -1608,6 +1613,7 @@ export function registerStreamingTests() {
         f.root.render(
           <Conversation
             {...transcript}
+            turnActivity={transcript.turnActivity && { ...transcript.turnActivity, ...observation }}
             traceTurns
             loading={false}
             selected
@@ -1618,15 +1624,22 @@ export function registerStreamingTests() {
       );
       return transcript.messages;
     };
-    const rows = () => [...f.host.querySelectorAll('.model-connection')];
-    const expectAttempts = (
+    const row = () => f.host.querySelector('.model-connection');
+    const expectReconnect = (
       messages: ReturnType<typeof desktopTranscript>['messages'],
-      count: number,
+      state: 'absent' | 'running' | 'static',
     ) => {
+      const count = state === 'absent' ? 0 : 1;
       expect(messages.filter((row) => row.systemKind === 'model_connection')).toHaveLength(count);
-      expect(rows().map((row) => row.textContent)).toEqual(
-        Array.from({ length: count }, () => '正在尝试重连'),
-      );
+      expect(f.host.querySelectorAll('.model-connection')).toHaveLength(count);
+      if (count) {
+        const active = state === 'running';
+        const line = row()!.querySelector('[data-trace-line]')!;
+        expect(line.textContent).toBe('正在尝试重连');
+        const icon = line.querySelector('[data-tool-glyph="reconnect"]')!;
+        expect(line.getAttribute('data-status')).toBe(active ? 'running' : null);
+        expect(icon.hasAttribute('data-moving')).toBe(active);
+      }
       expect(f.host.querySelector('.turn-failure')).toBeNull();
     };
     const expectActive = () => {
@@ -1634,52 +1647,62 @@ export function registerStreamingTests() {
       expect(f.host.querySelector('.agent-turn-status-label')?.textContent).toBe('进行中');
     };
     try {
-      expectAttempts(await draw(attempts.slice(0, 1)), 0);
+      expectReconnect(await draw(attempts.slice(0, 1)), 'absent');
       expectActive();
-      expectAttempts(await draw(attempts.slice(0, 2)), 1);
+      expectReconnect(await draw(attempts.slice(0, 2)), 'running');
       expectActive();
-      const first = rows()[0];
-      expectAttempts(await draw(attempts.slice(0, 6)), 5);
-      expectActive();
-      expect(rows()[0]).toBe(first);
+      const first = row();
+      for (let end = 3; end <= 6; end++) {
+        expectReconnect(await draw(attempts.slice(0, end)), 'running');
+        expectActive();
+        expect(row()).toBe(first);
+      }
       const planned: NativeToolExecution = {
         ...attempts[6]!,
         status: 'planned',
         authorization: { dispatched: false },
         result: null,
       };
-      expectAttempts(await draw([...attempts.slice(0, 6), planned]), 5);
-      expectAttempts(
+      expectReconnect(await draw([...attempts.slice(0, 6), planned]), 'running');
+      expectReconnect(
         await draw([
           ...attempts.slice(0, 6),
           { ...planned, status: 'dispatching', authorization: { dispatched: true } },
         ]),
-        6,
+        'running',
       );
-      const sixth = rows().at(-1);
-      expectAttempts(await draw(attempts.slice(0, 7)), 6);
-      expect(rows().at(-1)).toBe(sixth);
+      expect(row()).toBe(first);
+      expectReconnect(await draw(attempts.slice(0, 7)), 'running');
+      expect(row()).toBe(first);
+      const retry: NativeToolExecution = { ...attempts[7]!, status: 'running', result: null };
+      const dispatched = [...attempts.slice(0, 7), retry];
+      expectReconnect(await draw(dispatched), 'running');
+      expectActive();
+      expect(row()).toBe(first);
+      for (const pause of [{ executionUnconfirmed: true }, { unavailable: true }]) {
+        expectReconnect(await draw(dispatched, fact, [input], pause), 'static');
+        expectReconnect(await draw(dispatched), 'running');
+        expect(row()).toBe(first);
+      }
       const reasoning: Message = {
         ...reply,
         content: '',
         firstOutput: 'reasoning',
         status: 'incomplete',
       };
-      const receiving = await draw(
-        [...attempts.slice(0, 7), { ...attempts[7]!, status: 'running', result: null }],
-        fact,
-        [input, reasoning],
-      );
-      expectAttempts(receiving, 7);
+      const receiving = await draw(dispatched, fact, [input, reasoning]);
+      expectReconnect(receiving, 'static');
+      expect(row()).toBe(first);
       const reasoningIndex = receiving.findIndex((row) => row.reasoningSource === reasoning.id);
       expect(
         receiving.slice(0, reasoningIndex).filter((row) => row.systemKind === 'model_connection'),
-      ).toHaveLength(7);
+      ).toHaveLength(1);
       expect(receiving[reasoningIndex]?.role).toBe('thinking');
+      expectReconnect(await draw(attempts, fact, [input, reasoning]), 'static');
       const final: NativeToolExecution = { ...attempts[7]!, status: 'succeeded', result: null };
       const completed = { ...fact, status: 'completed' as const, isActive: false };
       const saved = await draw([...attempts.slice(0, 7), final], completed, [input, reply]);
-      expectAttempts(saved, 7);
+      expectReconnect(saved, 'static');
       expect(saved.filter(({ role }) => role !== 'system').map(({ id }) => id)).toEqual([
         input.id,
         reply.id,
@@ -1687,25 +1710,39 @@ export function registerStreamingTests() {
       const replyIndex = saved.findIndex((row) => row.id === reply.id);
       expect(
         saved.slice(0, replyIndex).filter((row) => row.systemKind === 'model_connection'),
-      ).toHaveLength(7);
+      ).toHaveLength(1);
       expect(f.host.querySelector('.agent-turn-final')?.textContent).toContain(reply.content);
       await act(async () => f.root.render(null));
-      expectAttempts(await draw([...attempts.slice(0, 7), final], completed, [input, reply]), 7);
+      expectReconnect(
+        await draw([...attempts.slice(0, 7), final], completed, [input, reply]),
+        'static',
+      );
       const stopped = { ...fact, status: 'cancelled' as const, isActive: false };
-      expectAttempts(
+      expectReconnect(
         await draw([...attempts.slice(0, 7), { ...planned, status: 'cancelled' }], stopped),
-        6,
+        'static',
       );
       expect(f.host.textContent).toContain('你已停止');
       await act(async () => f.root.render(null));
-      expectAttempts(await draw(attempts.slice(0, 7), stopped), 6);
+      expectReconnect(await draw(attempts.slice(0, 7), stopped), 'static');
       expect(f.host.textContent).toContain('你已停止');
+      await act(async () => f.root.render(null));
+      // A clipped history may have the dispatched retry without its preceding failure.
+      expectReconnect(await draw([retry]), 'running');
+      const clipped = row();
+      expect(clipped?.querySelector('button')).toBeNull();
+      expectReconnect(await draw(dispatched), 'running');
+      expect(row()).toBe(clipped);
+      expect(row()?.querySelector('button')).not.toBeNull();
+      expectReconnect(await draw([{ ...retry, cancelRequestedAt: 2500 }]), 'static');
+      expectReconnect(await draw([retry], { ...fact, status: 'cancelling' }), 'static');
+      expectReconnect(await draw([retry], stopped), 'static');
     } finally {
       await f.close();
     }
   });
 
-  test('hidden reconnects leave interleaved Turn output in its saved order with a clipped prefix', () => {
+  test('interleaved Turns keep separate reconnect rows and output order with a clipped prefix', () => {
     const attempt = (
       runId: string,
       id: string,
@@ -1738,7 +1775,7 @@ export function registerStreamingTests() {
       runId,
       sourceIds: [sourceId],
     });
-    const transcript = desktopTranscript({
+    const history = {
       storeId: 'store',
       sessionId: 's',
       tools: [],
@@ -1756,12 +1793,39 @@ export function registerStreamingTests() {
         saved('b', 'b-result', '3', 'b-retry'),
         saved('a', 'a-result', '4', 'a-retry'),
       ],
-    });
+    };
+    const transcript = desktopTranscript(history);
     expect(
       transcript.messages
         .filter((row) => row.role === 'assistant' || row.systemKind === 'model_connection')
         .map((row) => row.id),
     ).toEqual(['a-partial', 'c-partial', 'b-result', 'a-result']);
+    const visible = desktopTranscript({
+      ...history,
+      executions: history.executions.map((entry) =>
+        entry.modelRetry
+          ? { ...entry, modelRetry: { ...entry.modelRetry, maxAttempts: null } }
+          : entry,
+      ),
+    }).messages;
+    const reconnects = visible.filter((row) => row.modelReconnectTurnId);
+    expect(reconnects).toHaveLength(3);
+    expect(new Set(reconnects.map((row) => row.id)).size).toBe(3);
+    for (const id of ['a', 'b', 'c']) {
+      const turnId = visible.find(
+        (row) => row.id === `${id}-result` || row.id === `${id}-partial`,
+      )!.turnId;
+      const order = visible
+        .filter(
+          (row) => row.turnId === turnId && (row.role === 'assistant' || row.modelReconnectTurnId),
+        )
+        .map((row) => (row.modelReconnectTurnId ? 'reconnect' : row.id));
+      expect(order).toEqual([
+        ...(id === 'b' ? [] : [`${id}-partial`]),
+        'reconnect',
+        ...(id === 'c' ? [] : [`${id}-result`]),
+      ]);
+    }
   });
 
   test('legacy exhausted connections keep one final failure in their original Turn on reopen', async () => {

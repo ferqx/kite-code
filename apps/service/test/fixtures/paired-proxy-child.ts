@@ -17,7 +17,7 @@ await runServiceProcess({
       'ALL_PROXY',
       'all_proxy',
     ];
-    const forbidden = [
+    const inheritedKeys = [
       'OPENAI_API_KEY',
       'ANTHROPIC_API_KEY',
       'OPENAI_ACCESS_TOKEN',
@@ -80,7 +80,7 @@ await runServiceProcess({
             : createHash('sha256').update(process.env.KITE_SHELL_TOOL_DIRS).digest('hex'),
         rawRegistryMirrors: hashes(rawMirrors),
         registryMirrors: hashes(registryHostMirrors()),
-        forbiddenPresent: forbidden.filter((key) => process.env[key] !== undefined),
+        inheritedKeys: inheritedKeys.filter((key) => process.env[key] !== undefined),
         startupContainsProxyCredential: JSON.stringify(startup).includes('fixture-proxy-password'),
         responses,
       }),

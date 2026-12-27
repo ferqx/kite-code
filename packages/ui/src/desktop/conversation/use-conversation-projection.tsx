@@ -345,6 +345,14 @@ export function useConversationProjection(
           />
         );
       }
+      const pauseReconnect =
+        message.modelReconnectTurnId &&
+        !message.settled &&
+        (turnActivity?.responsePhase !== 'reconnecting' ||
+          turnActivity.turnId !== message.modelReconnectTurnId ||
+          turnActivity.status !== 'running' ||
+          turnActivity.executionUnconfirmed ||
+          turnActivity.unavailable);
       return message.role === 'tool' ? (
         <ToolActivity
           key={activityKey}
@@ -402,7 +410,11 @@ export function useConversationProjection(
             userContentRef={userMessagePopRef(message, lastPoppedInput)}
             turnDiff={turnDiff}
             turnOutputs={turnOutputs}
-            message={childWithUniqueSteps(message)}
+            message={
+              pauseReconnect
+                ? { ...message, executionUnconfirmed: true }
+                : childWithUniqueSteps(message)
+            }
             childDetail={childDetail(message)}
             childTools={
               message.role === 'subagent' ? childTools.get(message.id.slice(9)) : undefined
@@ -511,7 +523,12 @@ export function useConversationProjection(
         lastTurnEntry &&
         !terminalStatus &&
         !processGroups.some((group) =>
-          group.some((message) => message.systemKind === 'model_connection' && !message.settled),
+          group.some(
+            (message) =>
+              message.systemKind === 'model_connection' &&
+              !message.modelReconnectTurnId &&
+              !message.settled,
+          ),
         ) &&
         (activity ? isLiveTurn(activity) : active && !completed && !unsuccessful);
       const waitingForAgents =
@@ -1438,7 +1455,13 @@ export function useConversationProjection(
       if (turnId && !terminal && !final) return;
       if (
         !rows.length ||
-        rows.some((row) => row.delivery || (!terminal && (!row.settled || row.tracePending)))
+        // A completed segment may hold the live reconnect for an automatic summary.
+        rows.some(
+          (row) =>
+            row.delivery ||
+            (row.modelReconnectTurnId && !row.settled) ||
+            (!terminal && (!row.settled || row.tracePending)),
+        )
       )
         return;
 

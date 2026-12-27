@@ -213,6 +213,43 @@ test.skipIf(process.platform !== 'win32')(
 );
 
 test.skipIf(process.platform !== 'win32')(
+  'the native host passes the entire Unicode environment block to CreateProcessW',
+  async () => {
+    const env = Object.fromEntries(
+      Array.from({ length: 360 }, (_, i) => ['DEV_' + i, '中'.repeat(1800)]),
+    );
+    const child = startWindowsOwnedChild({
+      executable: process.execPath,
+      argv: [
+        '-e',
+        "console.log(process.env.DEV_0.length, process.env.DEV_359.length, process.env['CUSTOM.VALUE'] === '')",
+      ],
+      cwd: process.cwd(),
+      env: { SystemRoot: process.env.SystemRoot!, ...env, 'CUSTOM.VALUE': '' },
+      stdin: 'ignore',
+    });
+    const collect = async (stream: AsyncIterable<Uint8Array>) => {
+      let content = '';
+      for await (const chunk of stream) content += Buffer.from(chunk).toString();
+      return content.trim();
+    };
+    const deadline = setTimeout(() => void child.stop({ graceMs: 0 }), 10000);
+    try {
+      const [exit, out, err] = await Promise.all([
+        child.exited,
+        collect(child.stdout),
+        collect(child.stderr),
+      ]);
+      expect({ exit, out, err }).toEqual({ exit: 0, out: '1800 1800 true', err: '' });
+    } finally {
+      clearTimeout(deadline);
+      await child.close();
+    }
+  },
+  15000,
+);
+
+test.skipIf(process.platform !== 'win32')(
   'Windows native original Job observes children and headless console hosts through full cleanup',
   async () => {
     const script = `const c=Bun.spawn([process.execPath,'-e','await Bun.stdin.text()'],{stdin:'pipe',stdout:'ignore',stderr:'ignore',windowsHide:true});console.log(JSON.stringify({pid:c.pid}));await Bun.stdin.text();c.stdin.end();if(await c.exited!==0)process.exit(2);`;

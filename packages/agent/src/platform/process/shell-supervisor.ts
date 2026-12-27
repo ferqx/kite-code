@@ -86,13 +86,12 @@ outgoing.on('error', disconnectParent);
 incoming.setEncoding('utf8');
 incoming.on('data', (chunk: string) => {
   buffer += chunk;
-  if (buffer.length > MAX_FRAME) {
-    parentGone = true;
-    void stop();
-    return;
-  }
-  while (buffer.includes('\n')) {
+  while (true) {
     const boundary = buffer.indexOf('\n');
+    // The private first frame may contain an arbitrarily large Shell environment.
+    // Keep subsequent controls bounded even when coalesced with that frame.
+    if (request && (boundary < 0 ? buffer.length : boundary) > MAX_FRAME) return disconnectParent();
+    if (boundary < 0) return;
     const line = buffer.slice(0, boundary);
     buffer = buffer.slice(boundary + 1);
     try {
@@ -100,6 +99,7 @@ incoming.on('data', (chunk: string) => {
       if (!request) {
         if (
           frame.type !== 'start' ||
+          (line.length > MAX_FRAME && JSON.stringify({ ...frame, env: {} }).length > MAX_FRAME) ||
           !frame.spawnAsset ||
           typeof frame.nonce !== 'string' ||
           typeof frame.executable !== 'string' ||
@@ -139,8 +139,7 @@ incoming.on('data', (chunk: string) => {
       } else if (frame.type === 'cancel' && frame.nonce === request.nonce) void stop();
       else throw new Error('invalid_private_control');
     } catch {
-      parentGone = true;
-      void stop();
+      return disconnectParent();
     }
   }
 });
@@ -345,7 +344,10 @@ async function start(): Promise<void> {
     const code = await childExit;
     // A shell can exit with background descendants. Its terminal includes group cleanup, not pid-only exit.
     await close(code === 0 ? 'succeeded' : 'failed', code);
-  } catch {
+  } catch (error) {
+    // Darwin posix_spawn returned E2BIG before a child or process group existed.
+    if (!child && error instanceof Error && error.message === 'darwin_owned_child_spawn:7')
+      outputFailure = { code: 'E2BIG', errno: 7 };
     await close('failed', null, true);
   }
 }

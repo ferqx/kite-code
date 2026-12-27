@@ -571,7 +571,7 @@ Native 的侧栏打开入口对当前父会话及同一在途选择去重，重�
 
 [Native 选择接管](../src/native.tsx)在 Main 确认冷会话后并行准备模型和已保存草稿，两个结果就绪后仍由同一次选择发布。[上下文估算](../src/native-context-usage.ts)返回同一会话时，在新历史水位读取期间保留已经核实的估算，同时核对 Store、历史范围、上下文选择和模型配置。已保存成功轮次的「用时」可先展开已核实的过程，等待中的工具结果在原位接入。[选择回归](../test/isolated/native-session-shell-dom.test.tsx) · [估算回归](../test/isolated/native-context-usage-dom.test.tsx) · [思考轮次回归](../../../packages/ui/test/desktop-reasoning-turns.test.tsx)
 
-[重连行投影](../src/native-model-connections.ts)按原执行顺序和轮次建立索引，一次合并重连行。原请求缺失时沿已核实的重连关系定位，多个重连仍按各自在轮次中的证据顺序显示。[转写接管](../src/native-transcript-display.ts)一次合并新到的生命周期行，保留已经核实的正文、工具分组和仍适用的原节点身份。[历史缓存](../src/native-history-cache.ts)对未变的消息快照复用原大小估算，更新后的快照仍按同一容量限制计算。
+[重连行投影](../src/native-model-connections.ts)按已核实的用户轮次合并网络重连。首次派发决定行的位置，后续请求只更新详情和动效，避免再次断流时把正在阅读的思考并入前一组。[转写接管](../src/native-transcript-display.ts)按新投影的位置合并重连行，汇总归属补齐时撤下旧分组的记录。已核实的正文和工具分组仍保留原节点。[历史缓存](../src/native-history-cache.ts)对未变的消息快照复用原大小估算，更新后的快照仍按同一容量限制计算。
 
 [历史 Run 核对](../src/native-transcript.ts)沿当前选择分批读取，核实后合并发布一次。实时执行事实沿原观察独立发布，读取失败时保留已经核实的事实，切换后忽略旧选择的迟到结果。输入事实完全相同的转写复用已有投影。阅读定位优先使用可见消息本身的位置，在运行记录改变外层分组时保留原消息。仅在重开或正文及折叠状态变化时同步校对位置，异步正文尺寸仍由视口观察器处理。[分批核对回归](../test/isolated/native-transcript-dom.test.tsx) · [阅读定位回归](../../../packages/ui/test/isolated/desktop-conversation-window.test.ts)
 

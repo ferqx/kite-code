@@ -12,11 +12,13 @@ import type {
 } from '../../src/tool-messages-bridge';
 import { fixture, message, run, tool } from './native-transcript-dom/fixture';
 import { registerHistoryTests } from './native-transcript-dom/history.cases';
+import { registerReconnectTests } from './native-transcript-dom/reconnect.cases';
 import { registerStreamingTests } from './native-transcript-dom/streaming.cases';
 import { registerToolsTests } from './native-transcript-dom/tools.cases';
 
 registerStreamingTests();
 registerHistoryTests();
+registerReconnectTests();
 registerToolsTests();
 
 test('original ask receipts show human answers and cancellation of information without changing a running Tool owner into a stopped Run', async () => {

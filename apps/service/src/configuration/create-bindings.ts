@@ -126,6 +126,8 @@ export function createBindings(
     compressor?: ContextCompressor;
     /** Explicit qualified host Shell assets/environment; JSONC cannot provide these. */
     shell?: ShellConfigurationOptions;
+    /** Private discovery metadata, never passed to commands. */
+    macosTools?: import('../macos-tool-directories').MacToolDiscovery;
     /** Paired Windows Desktop only. Resolve the Store's pinned root-session backend. */
     shellForSession?: (rootSessionId: string) => Promise<ShellConfigurationOptions | undefined>;
     /** Trusted per-hop network policy/admission; JSONC can only select the ordinary Tool. */

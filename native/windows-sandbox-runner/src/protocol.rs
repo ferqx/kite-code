@@ -208,6 +208,24 @@ pub fn encode_frame(value: &impl Serialize) -> std::io::Result<Vec<u8>> {
     Ok(frame)
 }
 
+/// Read only the initial host request, including cleanup invocations. Grow
+/// with bytes delivered by the pipe, never with the advertised size alone.
+pub fn decode_request_frame(reader: &mut impl std::io::Read) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut prefix = [0; 4];
+    reader.read_exact(&mut prefix)?;
+    let length = u32::from_le_bytes(prefix);
+    let mut payload = Vec::new();
+    reader.take(u64::from(length)).read_to_end(&mut payload)?;
+    if payload.len() != length as usize {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::UnexpectedEof,
+            "truncated request frame",
+        ));
+    }
+    Ok(payload)
+}
+
 /// Decode one length-prefixed frame. Oversized and truncated frames fail
 /// closed before any payload is deserialized or dispatched.
 pub fn decode_frame(reader: &mut impl std::io::Read) -> std::io::Result<Vec<u8>> {
@@ -383,6 +401,30 @@ pub fn decode_control_frame<T: DeserializeOwned>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_initial_request_leaves_following_control_frame_bounded() {
+        let size = MAX_FRAME_BYTES + 1;
+        let mut bytes = (size as u32).to_le_bytes().to_vec();
+        bytes.resize(4 + size, b'x');
+        bytes.extend_from_slice(&(size as u32).to_le_bytes());
+        let mut reader = bytes.as_slice();
+        assert_eq!(
+            decode_request_frame(&mut reader).unwrap(),
+            &bytes[4..4 + size]
+        );
+        assert_eq!(
+            decode_frame(&mut reader).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidData
+        );
+        let prefix = u32::MAX.to_le_bytes();
+        assert_eq!(
+            decode_request_frame(&mut prefix.as_slice())
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::UnexpectedEof
+        );
+    }
 
     #[test]
     fn invocation_timeout_requires_explicit_positive_or_null() {

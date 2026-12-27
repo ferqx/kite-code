@@ -1,4 +1,3 @@
-import { readdirSync } from 'node:fs';
 import { lstat, realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, join, win32 } from 'node:path';
 import { dlopen, ptr } from '../platform/native-ffi';
@@ -6,6 +5,7 @@ import {
   startWindowsOwnedChild,
   WindowsOwnedChildStartError,
 } from '../platform/process/windows-owned-child';
+import { windowsEnvironmentPath, windowsToolLocationPattern } from '../platform/runtime';
 import { compareInstalledShellVersions } from './installed-shell-version';
 import {
   type LaunchIdentity,
@@ -13,6 +13,7 @@ import {
   mapAssetVerification,
   verifyLaunchIdentitiesAsync,
 } from './launch-identity';
+import { windowsInstallationEntries } from './windows-installation';
 
 export interface WindowsPowerShell {
   readonly systemDirectory: string;
@@ -197,9 +198,7 @@ function powerShellDirectories(directory: string): string[] {
     );
     // The interpreter also parses commands on the host. Only machine-registered
     // installs and real directories under the system Program Files roots qualify.
-    const inheritedPath =
-      process.env.PATH ??
-      Object.entries(process.env).find(([name]) => name.toUpperCase() === 'PATH')?.[1];
+    const inheritedPath = windowsEnvironmentPath(process.env);
     const pathDirs = (inheritedPath ?? '')
       .split(';')
       .map(localDirectory)
@@ -213,7 +212,7 @@ function powerShellDirectories(directory: string): string[] {
     const programDirectories = systemProgramDirs.flatMap((root) => {
       const parent = join(root, 'PowerShell');
       try {
-        return readdirSync(parent, { withFileTypes: true })
+        return windowsInstallationEntries(parent)
           .filter((entry) => entry.isDirectory())
           .map((entry) => join(parent, entry.name));
       } catch (error) {
@@ -420,7 +419,9 @@ foreach ($name in @('profile.ps1','Microsoft.PowerShell_profile.ps1')) {
  foreach ($s in $tree.EndBlock.Statements) {
   if ($s -is [System.Management.Automation.Language.AssignmentStatementAst] -and
     $s.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and
-    $s.Left.VariablePath.UserPath -match '^env:(Path|[A-Z_][A-Z0-9_]*_(HOME|PREFIX|ROOT|DIR|SDK|ENV))$' -and
+    $s.Left.VariablePath.UserPath -match '^env:' -and
+    ($s.Left.VariablePath.UserPath -eq 'env:Path' -or
+     $s.Left.VariablePath.UserPath.Substring(4) -match '${windowsToolLocationPattern.source}') -and
     $s.Extent.StartLineNumber -eq $s.Extent.EndLineNumber) {
     [Console]::WriteLine($s.Extent.Text)
   }

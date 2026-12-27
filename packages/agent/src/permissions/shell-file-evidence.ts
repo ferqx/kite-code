@@ -1,5 +1,11 @@
-import { realpath, stat } from 'node:fs/promises';
-import { basename, delimiter, resolve } from 'node:path';
+import { constants } from 'node:fs';
+import { access, realpath, stat } from 'node:fs/promises';
+import { basename, delimiter, extname, resolve } from 'node:path';
+import {
+  windowsEnvironmentPath,
+  windowsExecutableExtensions,
+  windowsSearchDirectories,
+} from '../platform/runtime';
 
 // These are investigation hints from a single literal invocation. No program
 // semantics, sensitive-data verdict, or permission is inferred from its spelling.
@@ -92,19 +98,31 @@ export async function prefixProgramIdentity(
   cwd: string,
   env: Readonly<Record<string, string>>,
   signal: AbortSignal,
+  powerShell = false,
 ) {
-  const search = Object.entries(env).find(([key]) => key.toUpperCase() === 'PATH')?.[1] ?? '';
-  const extensions =
-    process.platform === 'win32' && !name.toLowerCase().endsWith('.exe')
-      ? ['.exe', '.cmd', '.bat', '.ps1', '']
-      : [''];
-  for (const dir of search.split(delimiter)) {
+  const windows = process.platform === 'win32';
+  const dirs = windows
+    ? windowsSearchDirectories(windowsEnvironmentPath(env) ?? '')
+    : (env.PATH?.split(delimiter) ?? []);
+  let extensions = [''];
+  if (windows && powerShell) {
+    const pathExt = Object.entries(env).find(([key]) => key.toUpperCase() === 'PATHEXT')?.[1];
+    // PowerShell resolves script files before the native extension list.
+    const suffixes = new Set(['.ps1', ...windowsExecutableExtensions(pathExt)]);
+    if (!suffixes.has(extname(name).toLowerCase())) extensions = [...suffixes];
+  } else if (windows && !name.toLowerCase().endsWith('.exe')) {
+    // Git Bash prefers a shell shim to a neighbouring Win32 executable.
+    extensions.push('.exe');
+  }
+  for (const dir of new Set(dirs)) {
     if (/^[\\/]{2}/u.test(dir)) continue;
     for (const extension of extensions) {
       signal.throwIfAborted();
       try {
         const file = await realpath(resolve(cwd, dir, name + extension));
+        if (!windows) await access(file, constants.X_OK);
         const info = await stat(file, { bigint: true });
+        signal.throwIfAborted();
         if (info.isFile())
           return [
             file,

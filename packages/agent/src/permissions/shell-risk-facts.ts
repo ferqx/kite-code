@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
-import { constants } from 'node:fs';
-import { access, realpath } from 'node:fs/promises';
-import { delimiter, isAbsolute, relative, resolve, sep } from 'node:path';
+import { realpath } from 'node:fs/promises';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
 import type { Json } from '../storage/types';
 import { AgentError } from '../storage/types';
 import { createWorkspaceFiles } from '../tools/files';
@@ -40,6 +39,8 @@ export function createShellRiskPreparer(input: {
   workspaceRoot: string;
   cwd: string;
   env: Readonly<Record<string, string>>;
+  /** Search paths supplied by the actual launcher for the requested scope. */
+  programEnvironment?: (scope: ShellRiskScope) => Readonly<Record<string, string>>;
   rgPath: string;
   interpreterPaths: readonly string[];
   protectedPaths: readonly string[];
@@ -130,22 +131,6 @@ export function createShellRiskPreparer(input: {
       await files.close();
     }
   }
-  async function executable(name: string, signal: AbortSignal) {
-    if (name.includes('/') || name.includes('\\')) {
-      signal.throwIfAborted();
-      return realpath(resolve(input.cwd, name)).catch(() => null);
-    }
-    const path = Object.entries(input.env).find(([key]) => key.toUpperCase() === 'PATH')?.[1] ?? '';
-    for (const directory of path.split(delimiter)) {
-      signal.throwIfAborted();
-      const candidate = resolve(input.cwd, directory, name);
-      try {
-        await access(candidate, constants.X_OK);
-        return await realpath(candidate);
-      } catch {}
-    }
-    return null;
-  }
   return {
     async prepare(command: string, scope: ShellRiskScope, signal: AbortSignal) {
       signal.throwIfAborted();
@@ -161,7 +146,13 @@ export function createShellRiskPreparer(input: {
         (commands?.length === 1 ? commands[0]?.[0] : undefined);
       const programIdentity =
         programName && /^[a-z0-9_.-]+$/iu.test(programName)
-          ? await prefixProgramIdentity(programName, input.cwd, input.env, signal)
+          ? await prefixProgramIdentity(
+              programName,
+              input.cwd,
+              input.programEnvironment?.(scope) ?? input.env,
+              signal,
+              !!classified.powerShell,
+            )
           : null;
       const directScripts: Record<string, Json>[] = [];
       const snapshots: ShellRiskSnapshot[] = [];
@@ -174,7 +165,13 @@ export function createShellRiskPreparer(input: {
         const argv = commands[0]!;
         const name = argv[0]!;
         const rewritten = await input.rewritten(command);
-        const resolved = rewritten ? input.rgPath : await executable(name, signal);
+        const resolved = rewritten
+          ? input.rgPath
+          : name.includes('/') || name.includes('\\')
+            ? await realpath(resolve(input.cwd, name)).catch(() => null)
+            : name === programName
+              ? programIdentity?.[0]
+              : undefined;
         const environmentKnown =
           input.sanitizedEnvironment ||
           !Object.keys(input.env).some((key) => /^(?:BASH_ENV|ENV|ZDOTDIR|BASH_FUNC_)/.test(key));

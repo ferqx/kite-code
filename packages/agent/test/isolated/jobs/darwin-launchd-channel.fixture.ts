@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 // only these two OS imports in a private copy of the production broker source.
 const kind = process.argv[2] as 'browser' | 'mcp' | 'shell';
 const mode = process.argv[3]!;
+const largeEnvironment = mode === 'large-environment' ? '慢'.repeat(400_000) : undefined;
 const heldAuthentication = mode === 'auth-held-timeout';
 const slowAuthentication = mode === 'auth-slow';
 const cleanupUnconfirmed = mode === 'auth-cancel-cleanup-unconfirmed';
@@ -73,6 +74,7 @@ class Channel extends EventEmitter {
     writes.push(value.type);
     queueMicrotask(() => done?.());
     if (value.type === 'start') {
+      if (largeEnvironment) assert.equal(value.env['custom-name'], largeEnvironment);
       setImmediate(() => {
         const line = (v: object) => JSON.stringify({ nonce: 'nonce', ...v }) + '\n';
         const ready = line({ type: 'ready', sequence: 1, content: '慢' });
@@ -151,6 +153,8 @@ fixtureGlobal.fixtureNet = {
 };
 fixtureGlobal.fixtureSpawn = (executable: string, args: string[]) => {
   assert.equal(executable, '/bin/launchctl');
+  // Windows cannot remove the registration while the fixture is inside it.
+  if (windows && args[0] === 'bootout') process.chdir(cwd);
   calls.push([...args]);
   // A delayed identity reply remains the exact successful observation captured
   // before bootout, so rejection cannot rely on that late reply becoming absent.
@@ -205,6 +209,7 @@ fixtureGlobal.fixtureSpawn = (executable: string, args: string[]) => {
   } else queueMicrotask(complete);
   return child;
 };
+const windows = process.platform === 'win32';
 Object.defineProperty(process, 'platform', { value: 'darwin' });
 const supervisor = fileURLToPath(
   new URL('../../../src/platform/process/darwin-launchd-supervisor.ts', import.meta.url),
@@ -217,6 +222,11 @@ assert.ok(
 );
 assert.ok(original.includes("'../../jobs/launch-identity'"));
 const instrumented = original
+  .replace(
+    "!input.controlBase.startsWith('/')",
+    windows ? 'false' : "!input.controlBase.startsWith('/')",
+  )
+  .replaceAll('process.getuid!()', windows ? '501' : 'process.getuid!()')
   .replace("import { spawn } from 'node:child_process';", 'const spawn = globalThis.fixtureSpawn;')
   .replace(
     "import { createConnection, createServer, type Socket } from 'node:net';",
@@ -233,7 +243,11 @@ try {
     kind,
     controlBase: root,
     startSignal: cancellation?.signal,
-    frame: { type: 'start', nonce: 'nonce' },
+    frame: {
+      type: 'start',
+      nonce: 'nonce',
+      ...(largeEnvironment ? { env: { 'custom-name': largeEnvironment } } : {}),
+    },
     async onFrame(frame: Record<string, unknown>) {
       if (mode === 'delayed-handler' && frame.type === 'ready') await onFrameGate;
       frames.push(frame);
@@ -296,6 +310,11 @@ try {
     );
   } else {
     const bridge = await starting;
+    if (largeEnvironment)
+      await assert.rejects(
+        bridge.send({ type: 'cancel', nonce: 'nonce', env: { largeEnvironment } }),
+        /launchd_frame_overflow/,
+      );
     let error: unknown;
     try {
       await Promise.race([
@@ -310,6 +329,7 @@ try {
     clearTimeout(deadline);
     const valid = [
       'valid',
+      'large-environment',
       'delayed-handler',
       'split-utf8',
       'eof-half-close',

@@ -162,6 +162,8 @@ async function exerciseRootSwitch(
 ) {
   const overwriteTask =
     'Inspect both roots and replace inspection.txt in the linked checkout and the original workspace.';
+  const windowsTask =
+    'Inspect the target worktree, replace inspection.txt with the inspection result and render.json with the PDF rendering report, then exit and inspect the original workspace.';
   const root = persistentWorktreeDirectory('session-root-');
   const source = join(root, 'source');
   let target = join(root, 'target');
@@ -290,7 +292,7 @@ async function exerciseRootSwitch(
                 [
                   'exec_command',
                   {
-                    cmd: '"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" pdf-render --input scan.pdf --pages 2 --out .',
+                    cmd: '"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" pdf-render --input scan.pdf --pages 2 --out . > render.json',
                   },
                 ],
                 ['view_images', {}],
@@ -436,6 +438,9 @@ async function exerciseRootSwitch(
         const receipt = create?.result as { details?: { path?: string } } | undefined;
         expect(receipt?.details?.path, JSON.stringify(create?.result)).toBe(target);
         call[1].path = receipt!.details!.path!;
+        // Auto reviews overwrites of existing files, not new output paths.
+        writeFileSync(join(target, 'inspection.txt'), 'prior');
+        writeFileSync(join(target, 'render.json'), '{}');
       }
       if (onWindows && call?.[0] === 'view_images') {
         const rendered = readdirSync(target).filter((name) => name.startsWith('kite-pdf-pages-'));
@@ -696,8 +701,10 @@ async function exerciseRootSwitch(
         content:
           autoCreate === 'shell'
             ? 'Create a linked checkout with Git via Shell, edit only its where.txt and verify both directories.'
-            : mode === 'auto' && !autoCreate && !onWindows
-              ? overwriteTask
+            : mode === 'auto' && !autoCreate
+              ? onWindows
+                ? windowsTask
+                : overwriteTask
               : 'Use the target worktree, read and inspect it, then exit and inspect the original workspace.',
       },
     });
@@ -1142,18 +1149,19 @@ async function exerciseRootSwitch(
       expect(tools[9]!.result).toMatchObject({ modelImages: [{ mediaType: 'image/png' }] });
       expect(tools[10]!.result).toMatchObject({ details: { action: 'exit', cwdChanged: true } });
       expect(tools[11]!.result).toMatchObject({ content: expect.stringContaining('source,17') });
-      const shellReviews = reviews.filter((review) => review.purpose === 'shell_risk');
+      const shellReviews = reviews.filter((review) => review.purpose === 'dangerous_shell');
       expect(shellReviews).toHaveLength(2);
-      for (const review of shellReviews) {
+      for (const [index, review] of shellReviews.entries()) {
         expect(review).toMatchObject({
-          authorizationContext: {
-            workspaceRoot: target,
-            executionBase: { cwd: target },
-            taskInputs: [expect.objectContaining({ commandId: 'switch-run', source: 'user' })],
-          },
+          command: calls[7 + index]![1].cmd,
+          workdir: target,
+          reasons: ['data_loss'],
+          context: [{ source: 'user', text: windowsTask }],
         });
       }
       const shell = tools.slice(7, 9);
+      expect(receipt.receipt).toMatchObject({ runId: shell[0]!.runId });
+      expect(shell[1]!.runId).toBe(shell[0]!.runId);
       expect(shell.every((tool) => tool.authorization?.dispatched)).toBe(true);
       const jobs = rows.filter(
         (row) => row.kind === 'job' && shell.some(({ id }) => row.parentExecutionId === id),
@@ -1166,6 +1174,10 @@ async function exerciseRootSwitch(
       }
       expect(readFileSync(join(target, 'inspection.txt'), 'utf8')).toBe('root-inspected');
       expect(existsSync(join(source, 'inspection.txt'))).toBe(false);
+      expect(JSON.parse(readFileSync(join(target, 'render.json'), 'utf8'))).toMatchObject({
+        success: true,
+      });
+      expect(existsSync(join(source, 'render.json'))).toBe(false);
       expect(existsSync(target)).toBe(true);
       return;
     }

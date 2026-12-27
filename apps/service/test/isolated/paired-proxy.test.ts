@@ -45,6 +45,7 @@ async function environment<T>(values: Record<string, string | undefined>, run: (
   }
 }
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
+const inheritsHost = process.platform === 'win32' || process.platform === 'darwin';
 
 test.skipIf(process.platform !== 'win32')(
   'Windows Desktop inherits the host environment',
@@ -93,7 +94,7 @@ const mirrorEnvironment = {
 test.each([
   'upper',
   'lower',
-] as const)('paired child inherits only supported %s proxy inputs and honors NO_PROXY without publishing credentials', async (casing) => {
+] as const)('paired child inherits %s proxy inputs and honors NO_PROXY without publishing credentials', async (casing) => {
   const root = mkdtempSync(join(tmpdir(), 'kite-paired-proxy-'));
   const codexHome = join(root, 'explicit codex home');
   const bin = mkdtempSync(join(root, 'launchers-'));
@@ -158,7 +159,7 @@ test.each([
       async () => {
         // Windows may expose both spellings for one case-insensitive host key.
         expectedProxies = Object.fromEntries(
-          proxyKeys.slice(0, 6).flatMap((key) => {
+          proxyKeys.slice(0, inheritsHost ? 8 : 6).flatMap((key) => {
             const value = process.env[key];
             return value === undefined ? [] : [[key, value]];
           }),
@@ -187,11 +188,15 @@ test.each([
         Object.entries(expectedProxies).map(([key, value]) => [key, digest(value)]),
       ),
     );
-    expect(report.forbiddenPresent).toEqual([]);
-    expect(report.codexHomeDigest).toBe(digest(codexHome));
-    expect(report.toolDirectoriesDigest).toBe(
-      process.platform === 'win32' ? digest(toolDirectories) : null,
+    expect(report.inheritedKeys).toEqual(
+      inheritsHost
+        ? Object.keys(secretEnvironment).filter(
+            (key) => !['NODE_OPTIONS', 'BUN_OPTIONS'].includes(key),
+          )
+        : [],
     );
+    expect(report.codexHomeDigest).toBe(digest(codexHome));
+    expect(report.toolDirectoriesDigest).toBe(inheritsHost ? digest(toolDirectories) : null);
     expect(report.rawRegistryMirrors).toEqual({
       npm: digest(mirrorEnvironment.KITE_MARKETPLACE_NPM_REGISTRY),
       pypi: digest(mirrorEnvironment.KITE_MARKETPLACE_PYPI_INDEX),
@@ -217,17 +222,24 @@ test.each([
       },
     ]);
     expect(originCalls).toBe(1);
-    expect(service!.diagnostics).toEqual([]);
+    // Source-only checkouts may lack the separately packaged trace runtime.
+    expect(service!.diagnostics.filter((code) => code !== 'trace_unavailable')).toEqual([]);
     const published = JSON.stringify({
       bootstrap: service!.bootstrap,
       info: service!.client.serverInfo,
     });
     expect(published).not.toContain('fixture-proxy-password');
+    for (const value of Object.values(secretEnvironment)) expect(published).not.toContain(value);
     for (const mirror of Object.values(mirrorEnvironment)) {
       expect(reportText.includes(mirror)).toBe(false);
       expect(published.includes(mirror)).toBe(false);
     }
-    if (captured) {
+    if (captured && inheritsHost) {
+      expect(captured.SAMPLE_SECRET_ROOT).toBe(root);
+      expect(captured.KITE_PAIRED_SECRET).toBe(secretEnvironment.KITE_PAIRED_SECRET);
+      expect(captured.NODE_OPTIONS).toBeUndefined();
+      expect(captured.BUN_OPTIONS).toBeUndefined();
+    } else if (captured) {
       expect(Object.keys(captured).sort()).toEqual(
         [
           'PATH',

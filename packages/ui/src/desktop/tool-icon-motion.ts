@@ -241,6 +241,13 @@ const motion: Record<ToolGlyph, [number, IconPose]> = {
       return [move(-gap, 0.36 * c), move(gap, -0.36 * c), line(8 + gap, 12, 8 - 2 * gap)];
     },
   ],
+  reconnect: [
+    1350,
+    (t) =>
+      [0, 0.17, 0.34].map((delay) => ({
+        opacity: 0.26 + 0.74 * (ramp(t, delay, delay + 0.24) - ramp(t, 0.7, 1)),
+      })),
+  ],
   mcp: [
     2150,
     (_t, s) => {

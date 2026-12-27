@@ -590,6 +590,7 @@ function shellJob(
       let buffer = '';
       let brokerFrames = 0;
       let startupCancelled = false;
+      let spawnTooLarge = false;
       let stdoutEnded = false;
       proc.stdin!.on('error', () => {
         const disconnected = () =>
@@ -637,7 +638,8 @@ function shellJob(
           try {
             const frame = JSON.parse(line) as Record<string, unknown>;
             if (frame.nonce !== nonce) throw new Error('invalid_private_identity');
-            if (startupCancelled) throw new Error('invalid_private_frame_after_start_cancelled');
+            if (startupCancelled || spawnTooLarge)
+              throw new Error('invalid_private_frame_after_start');
             if (frame.type === 'start_cancelled') {
               if (
                 !configuration.supervision ||
@@ -734,6 +736,24 @@ function shellJob(
               )
                 throw Error('invalid_private_shell_failure');
               if (configuration.supervision && state.pendingTerminal) continue;
+              // A rejected posix_spawn has no root identity. Require the authenticated
+              // guardian's sole failure receipt, registration removal and clean broker EOF.
+              if (
+                configuration.supervision &&
+                brokerFrames === 1 &&
+                frame.failureCode === 'E2BIG' &&
+                frame.failureErrno === 7 &&
+                frame.outcome === 'failed' &&
+                frame.exitCode === null &&
+                frame.groupStopped === true &&
+                frame.coalitionId === undefined &&
+                frame.nativeRoot === undefined &&
+                frame.registrationRemoved === true &&
+                (frame.registration as { removed?: boolean })?.removed === true
+              ) {
+                spawnTooLarge = true;
+                continue;
+              }
               if (
                 configuration.supervision &&
                 frame.groupStopped &&
@@ -860,13 +880,36 @@ function shellJob(
       superviseProcess(proc, (exit) => {
         state.brokerExit = exit ?? undefined;
         if (
-          startupCancelled &&
+          (startupCancelled || spawnTooLarge) &&
           brokerFrames === 1 &&
           !buffer.length &&
           stdoutEnded &&
           state.brokerExit?.code === 0 &&
           state.brokerExit.signal === null
         ) {
+          if (spawnTooLarge) {
+            try {
+              finish(
+                state,
+                {
+                  outcome: 'failed',
+                  content:
+                    'Shell arguments and environment exceed the operating system limit (E2BIG)',
+                  details: { supervisorFailure: 'E2BIG', supervisorErrno: 7, exitCode: null },
+                },
+                true,
+              );
+              state.acknowledge();
+            } catch {
+              finish(
+                state,
+                { outcome: 'outcome_unknown', content: 'shell_start_cleanup_unconfirmed' },
+                false,
+              );
+              state.rejectReady(new Error('shell_start_cleanup_unconfirmed'));
+            }
+            return;
+          }
           state.startupCancellationProven = true;
           try {
             finish(state, { outcome: 'cancelled', content: 'Shell cancelled' }, true);

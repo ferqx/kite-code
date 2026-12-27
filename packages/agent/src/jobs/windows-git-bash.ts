@@ -1,17 +1,10 @@
 import { createHash } from 'node:crypto';
-import {
-  existsSync,
-  lstatSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, lstatSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { constants, copyFile, lstat, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { acquireFileLock, type FileLock, LockBusyError } from '../platform/locks';
-import { findExecutable } from '../platform/runtime';
+import { executablePaths } from '../platform/runtime';
 import { privateDirectory } from '../platform/windows-path-security';
 import { createGitTreeVerifier } from './git-tree-verification';
 import {
@@ -20,6 +13,7 @@ import {
   verificationLimits,
   verifyLaunchIdentitiesAsync,
 } from './launch-identity';
+import { windowsInstallationEntries } from './windows-installation';
 
 const verifyGitTree = createGitTreeVerifier();
 const stagedCaptures = new WeakMap<
@@ -259,7 +253,7 @@ function discoverGitInstallation(executable: string) {
       lstatSync(join(root, 'bin/git.exe'), { throwIfNoEntry: false })?.isFile() &&
       isDirectory(join(root, 'libexec')) &&
       isDirectory(helpers) &&
-      readdirSync(helpers, { withFileTypes: true }).some((entry) => entry.isFile())
+      windowsInstallationEntries(helpers).some((entry) => entry.isFile())
     );
   };
   const direct = dirname(parent);
@@ -270,7 +264,7 @@ function discoverGitInstallation(executable: string) {
   )
     return { installation, programRoot: direct };
 
-  const candidates = readdirSync(installation, { withFileTypes: true })
+  const candidates = windowsInstallationEntries(installation)
     .filter((entry) => entry.isDirectory())
     .map((entry) => join(installation, entry.name))
     .filter(hasProgram);
@@ -293,15 +287,12 @@ export async function stageWindowsGitBash(
   if (process.platform !== 'win32' || process.arch !== 'x64' || !isAbsolute(stateRoot))
     throw Error('windows_shell_unqualified');
   const concurrency = verificationLimits.warmup;
-  const git = installedShell ?? findExecutable('git');
-  if (!git) throw new WindowsGitBashUnavailable();
-  const gitExecutable = realpathSync.native(git);
-  const discovered = discoverGitInstallation(gitExecutable);
-  if (!discovered) throw new WindowsGitBashUnavailable(gitExecutable);
+  const selectedShell = installedShell ?? discoverInstalledWindowsGitBash().shell;
+  const discovered = discoverGitInstallation(realpathSync.native(selectedShell));
+  if (!discovered) throw new WindowsGitBashUnavailable();
   const { installation, programRoot } = discovered;
   const source = join(installation, 'usr/bin');
-  if (installedShell && installedShell !== join(source, 'bash.exe'))
-    throw Error('windows_git_bash_asset_invalid');
+  if (selectedShell !== join(source, 'bash.exe')) throw Error('windows_git_bash_asset_invalid');
   for (const name of gitBashFiles) {
     const stat = lstatSync(join(source, name));
     if (!stat.isFile() || stat.isSymbolicLink()) throw Error('windows_git_bash_asset_invalid');
@@ -433,16 +424,47 @@ export async function stageWindowsGitBash(
 /** Resolve the installed interpreter without creating a private runtime or executing it.
  * The shell preference screen only discovers files; it does not authorize a command. */
 export function discoverInstalledWindowsGitBash(searchPath?: string) {
+  const { shell } = discoverInstalledGit(searchPath);
+  return { shell, fullShell: shell };
+}
+
+export function discoverWindowsPowerShellGit(searchPath?: string): string | undefined {
+  try {
+    return discoverInstalledGit(searchPath).gitExecutable;
+  } catch (error) {
+    // Git is optional for PowerShell. Only fall back when discovery found no complete install.
+    return error instanceof WindowsGitBashUnavailable ? error.gitExecutable : undefined;
+  }
+}
+
+function discoverInstalledGit(searchPath?: string) {
   if (process.platform !== 'win32' || process.arch !== 'x64')
     throw Error('windows_shell_unqualified');
-  const path = findExecutable('git', searchPath);
-  if (!path) throw new WindowsGitBashUnavailable();
-  const git = realpathSync.native(path);
-  const selected = discoverGitInstallation(git);
-  if (!selected) throw new WindowsGitBashUnavailable(git);
-  const shell = join(selected.installation, 'usr/bin/bash.exe');
-  if (realpathSync.native(shell) !== shell) throw Error('windows_git_bash_asset_invalid');
-  return { shell, fullShell: shell };
+  let firstGit: string | undefined;
+  for (const path of executablePaths('git.exe', searchPath)) {
+    try {
+      const git = realpathSync.native(path);
+      const selected = discoverGitInstallation(git);
+      firstGit ??= git;
+      if (!selected) continue;
+      const shell = join(selected.installation, 'usr/bin/bash.exe');
+      const msys = lstatSync(join(dirname(shell), 'msys-2.0.dll'), { throwIfNoEntry: false });
+      if (!msys) continue;
+      if (!msys.isFile() || realpathSync.native(shell) !== shell)
+        throw Error('windows_git_bash_asset_invalid');
+      return { shell, gitExecutable: join(selected.programRoot, 'bin/git.exe') };
+    } catch (error) {
+      // An unreadable or removed PATH candidate is not a selected runtime.
+      // Never suppress an asset identity failure or retry after dispatch.
+      if (
+        !['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM'].includes(
+          (error as NodeJS.ErrnoException).code ?? '',
+        )
+      )
+        throw error;
+    }
+  }
+  throw new WindowsGitBashUnavailable(firstGit);
 }
 
 const installedGitBashCaptures = new WeakMap<object, string>();

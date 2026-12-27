@@ -1,13 +1,53 @@
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { findExecutable } from '../platform/runtime';
+import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+import { findExecutable, windowsSearchDirectories } from '../platform/runtime';
 import { launchIdentity, verifyLaunchIdentities } from './launch-identity';
-import { runMac, runPythonFetch, runWindows } from './native-script';
+import { runMac, runPythonFetch, runWindows, type ScriptSupervisor } from './native-script';
 import type { NodeProject } from './node-project';
 import type { ScriptEngine } from './static-preview';
+import { windowsInstallationEntries, windowsInstallationRoots } from './windows-installation';
+import { windowsSystemDirectory } from './windows-powershell';
 
-function pythonAssets() {
+function storePythonVersion(directory: string, programs?: string) {
+  if (!programs || dirname(directory).toLowerCase() !== join(programs, 'WindowsApps').toLowerCase())
+    return;
+  return /^PythonSoftwareFoundation\.Python\.(3\.\d{1,2})_\1\.\d+\.\d+_x64__qbz5n2kfra8p0$/iu.exec(
+    basename(directory),
+  )?.[1];
+}
+
+function windowsPython(programs?: string, searchPath?: string) {
+  for (const dir of windowsSearchDirectories(searchPath)) {
+    if (/\\Microsoft\\WindowsApps$/iu.test(dir)) {
+      // Never launch the alias (which may open the Store). Only bind the
+      // official package's matching, ordinary python.exe for the private copy.
+      let target: string;
+      try {
+        target = readlinkSync(join(dir, 'python.exe'));
+      } catch {
+        continue;
+      }
+      const root = dirname(target);
+      const version = storePythonVersion(root, programs);
+      if (!version || !['python.exe', `python${version}.exe`].includes(basename(target))) continue;
+      const selected = launchIdentity(target, true);
+      const exe = launchIdentity(join(root, 'python.exe'), true);
+      if (
+        selected.canonical !== target ||
+        exe.canonical !== exe.path ||
+        selected.digest !== exe.digest
+      )
+        throw Error('script_runtime_changed');
+      return exe;
+    }
+    const path = findExecutable('python.exe', dir);
+    if (path) return launchIdentity(path, true);
+  }
+  throw Error('script_engine_unavailable');
+}
+
+function pythonAssets(searchPath?: string) {
   const locations = [
     '/Applications/Xcode.app/Contents/Developer',
     '/Library/Developer/CommandLineTools',
@@ -29,17 +69,19 @@ function pythonAssets() {
       throw Error('script_engine_unavailable');
     return { exe, framework };
   }
-  const path = findExecutable('python.exe');
-  if (process.platform !== 'win32' || !path) throw Error('script_engine_unavailable');
-  const exe = launchIdentity(path, true);
+  if (process.platform !== 'win32') throw Error('script_engine_unavailable');
+  const system = windowsSystemDirectory();
+  const roots = windowsInstallationRoots(system);
+  const exe = windowsPython(roots.programs, searchPath);
   const base = dirname(exe.canonical);
   const trusted = [
-    process.env.ProgramFiles,
-    process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, 'Programs'),
+    roots.programs,
+    roots.local && join(roots.local, 'Programs'),
     process.env.RUNNER_TOOL_CACHE,
-    process.env.SystemDrive,
+    system.slice(0, 2),
   ];
   if (
+    !storePythonVersion(base, roots.programs) &&
     !trusted.some(
       (dir) =>
         dir &&
@@ -56,7 +98,9 @@ function pythonAssets() {
   const load = (dir: string, pattern: RegExp) => {
     const folder = join(base, dir);
     if (realpathSync.native(folder) !== folder) throw Error('script_runtime_changed');
-    for (const name of readdirSync(folder).sort()) {
+    for (const name of windowsInstallationEntries(folder)
+      .map((entry) => entry.name)
+      .sort()) {
       // This module is outside our selected subset and its filename is
       // intentionally reserved by the project transfer protocol.
       if (!pattern.test(name) || name.toLowerCase() === 'secrets.py') continue;
@@ -104,8 +148,8 @@ function pythonAssets() {
   modules.set('python._pth', Buffer.from('Lib\n'));
   return { exe, modules, hash: hash.digest('hex') };
 }
-export function pythonScriptEngine(supervisor: { path: string; digest: string }): ScriptEngine {
-  const assets = pythonAssets();
+export function pythonScriptEngine(supervisor: ScriptSupervisor): ScriptEngine {
+  const assets = pythonAssets(supervisor.windowsSearchPath);
   const runner = process.platform === 'win32' ? launchIdentity(supervisor.path, true) : undefined;
   if (runner && runner.digest !== supervisor.digest) throw Error('script_runner_changed');
   return {

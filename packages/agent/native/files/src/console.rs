@@ -1,13 +1,13 @@
 use crate::fail;
 use kite_process_sandbox::system_image;
 use napi::{
-    bindgen_prelude::{AsyncTask, Buffer},
     Env, Result, Task,
+    bindgen_prelude::{AsyncTask, Buffer},
 };
 use napi_derive::napi;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc,
+    atomic::{AtomicBool, Ordering},
 };
 
 #[napi]
@@ -43,6 +43,7 @@ pub struct Original {
     pub system_image: bool,
     pub proxy: Option<String>,
     pub runner_digest: Option<String>,
+    pub runner_path: Option<String>,
     pub modules: Vec<ModuleIdentity>,
     pub control: String,
     pub root: String,
@@ -92,9 +93,11 @@ impl Task for Execution {
                     .iter()
                     .map(|m| (m.path.clone(), m.digest.clone()))
                     .collect::<Vec<_>>(),
-                match (&view.proxy, &view.runner_digest) {
-                    (None, None) => None,
-                    (Some(url), Some(hash)) => Some((url.as_str(), hash.as_str())),
+                match (&view.proxy, &view.runner_path, &view.runner_digest) {
+                    (None, None, None) => None,
+                    (Some(url), Some(path), Some(hash)) => {
+                        Some((url.as_str(), path.as_str(), hash.as_str()))
+                    }
                     _ => return Err(fail("proxy_scope_denied")),
                 },
                 &self.stop,

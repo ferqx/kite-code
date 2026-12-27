@@ -16,6 +16,7 @@ const commandCandidateSources = new Map([
   ['user_app_paths', 'user Windows App Paths'],
   ['machine_app_paths', 'machine Windows App Paths'],
   ['configured_directory', 'configured tool directory'],
+  ['workspace', 'current workspace'],
 ]);
 
 function appendCommandLookup(lines: string[], value: Json | undefined) {
@@ -392,6 +393,18 @@ export function formatShellResult(
     )
       guidance =
         'No new output was available at this poll and the command was still running. Use any readiness information already returned to continue. Poll again when you need newer output or the exit status.';
+    if (
+      receipt.terminal &&
+      !receipt.has_more &&
+      (receipt.status === 'failed' || receipt.status === 'succeeded') &&
+      operation.status === receipt.status &&
+      operation.authorization?.dispatched !== false &&
+      isDeepStrictEqual(operation.result, observed.result)
+    ) {
+      const lines: string[] = [];
+      appendCommandLookup(lines, object(object(observed.result)?.details)?.commandLookup);
+      if (lines.length) guidance = [guidance, ...lines].filter(Boolean).join('\n');
+    }
     if (receipt.terminal && object(operation.input)?.workdir === '$KITE_SCRATCH_DIR')
       guidance = [
         guidance,

@@ -1,21 +1,53 @@
 import { randomBytes } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import { createServer } from 'node:http';
-import { connect, type Socket } from 'node:net';
+import { connect, isIP, type Socket } from 'node:net';
 import { processLoopback, processTunnelHost } from '../files-native-binding';
 import { publicAddress } from '../platform/public-address';
+import { isFakeIpAnswer, resolveDefaultWebDns } from '../tools/web-fetch/network';
 import { bindLoopback } from './ports';
 
-// The host resolves once and connects to the selected numeric address. No
-// shell-controlled resolver, upstream proxy, Authorization header or redirects.
+// A system lookup may outlive its caller. Stop waiting on disconnect or
+// timeout even when the underlying resolver does not accept an AbortSignal.
+async function waitForDns<T>(signal: AbortSignal, read: () => Promise<T>) {
+  signal.throwIfAborted();
+  const answer = read();
+  const cancelled = Promise.withResolvers<never>();
+  const abort = () => cancelled.reject(signal.reason);
+  signal.addEventListener('abort', abort, { once: true });
+  try {
+    if (signal.aborted) abort();
+    return await Promise.race([cancelled.promise, answer]);
+  } finally {
+    signal.removeEventListener('abort', abort);
+  }
+}
+
+// Pin the final numeric address. Only an authorized Windows tunnel may
+// recheck an entirely synthetic answer, never a mixed or private answer.
 export async function resolveTunnel(
   authority: string,
   resolve: (name: string) => Promise<{ address: string; family: number }[]> = (name) =>
     lookup(name, { all: true }),
+  verification?: { signal: AbortSignal; query?: typeof resolveDefaultWebDns },
 ) {
   const host = processTunnelHost(authority);
-  const records = await resolve(host);
-  if (!records.length || records.some((record) => !publicAddress(record.address, false)))
+  let records = verification
+    ? await waitForDns(verification.signal, () => resolve(host))
+    : await resolve(host);
+  if (verification && isFakeIpAnswer(host, records)) {
+    const query = verification.query ?? resolveDefaultWebDns;
+    records = await waitForDns(verification.signal, () => query(host, verification.signal));
+  }
+  verification?.signal.throwIfAborted();
+  if (
+    !records.length ||
+    (verification && records.length > 64) ||
+    records.some(
+      ({ address, family }) =>
+        (verification && isIP(address) !== family) || !publicAddress(address, false),
+    )
+  )
     throw Error('egress_denied');
   return records.find((record) => record.family === 4) ?? records[0]!;
 }
@@ -52,8 +84,17 @@ export async function publicEgress(signal: AbortSignal) {
       client.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       return;
     }
+    const disconnected = new AbortController();
+    const abort = () => disconnected.abort();
+    client.once('close', abort);
     try {
-      const { address, family } = await resolveTunnel(req.url ?? '');
+      const { address, family } = await resolveTunnel(
+        req.url ?? '',
+        undefined,
+        process.platform === 'win32'
+          ? { signal: AbortSignal.any([signal, disconnected.signal, AbortSignal.timeout(5000)]) }
+          : undefined,
+      );
       if (closed || client.destroyed) return;
       const upstream = connect({ host: address, family, port: 443 });
       track(upstream);
@@ -72,6 +113,8 @@ export async function publicEgress(signal: AbortSignal) {
     } catch {
       if (closed || client.destroyed) return;
       client.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+    } finally {
+      client.removeListener('close', abort);
     }
   });
   await bindLoopback(server, 0, signal);

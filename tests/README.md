@@ -50,7 +50,7 @@ Worker 故障回归覆盖 [Run 退出取消及结算](../packages/agent/test/iso
 
 仍受支持的旧用法保留兼容覆盖。入口退役时，按现行契约保留适用的拒绝、历史读取或恢复断言。
 
-模型重连沿[真实 HTTP 断流](../apps/service/test/isolated/responses-loop.test.ts)核对至少七次每 5 秒的固定间隔重连和原轮恢复。 [Runtime 重连回归](../packages/agent/test/isolated/execution/model-attempt.test.ts)核对固定间隔中停止以及原工具零效果。 [桌面转写回归](../apps/desktop/test/isolated/native-transcript-dom.test.tsx)核对每次实际派发只产生一条「正在尝试重连」，等待和未派发的停止无额外消息，原轮次状态在重连中无秒数，恢复和停止后的记录及终态可重开读取。 [实际样式浏览器回归](../apps/desktop/test/native-live-tool-aggregation-browser-runner.fixture.ts)比较空回复通知与普通工具的文字颜色及会话间距。
+模型重连沿[真实 HTTP 断流](../apps/service/test/isolated/responses-loop.test.ts)核对至少七次每 5 秒的固定间隔重连和原轮恢复。 [Runtime 重连回归](../packages/agent/test/isolated/execution/model-attempt.test.ts)核对固定间隔中停止以及原工具零效果。 [桌面转写回归](../apps/desktop/test/isolated/native-transcript-dom.test.tsx)核对同轮多次派发复用一条「正在尝试重连」，等待和未派发的停止无额外消息，原轮次状态在重连中无秒数，恢复和停止后重开仍只有一条记录。[重连行回归](../apps/desktop/test/isolated/native-transcript-dom/reconnect.cases.tsx)核对自动汇总归属、历史补读和再次断流时的消息顺序、思考展开状态与焦点。[浏览器动效回归](../apps/desktop/test/native-aggregation-motion.fixture.ts)核对重连标题扫光、Wi-Fi 信号逐层亮起、再次派发时的动画连续性与展开详情更新，以及恢复后动画停止，覆盖深浅主题、减少动态效果与强制颜色模式，并比较空回复通知与普通工具的文字颜色及会话间距。
 
 [Service 范围回归](../apps/service/test/isolated/shell-configuration.test.ts)覆盖三种模式下旧 `gui` 参数均不派发、不申请审批。[开发 Shell 回归](isolated/unified-agent/development-desktop-shell.test.ts)在配对 Service 验证参数错误和零 Job。[电脑操作](../apps/service/test/isolated/computer-execute.test.ts)仍核对独立应用授权。下列图形 Shell 实窗记录是移除该入口前的历史结果。
 

@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import {
   chmodSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
@@ -435,7 +436,7 @@ test('persistent prefix changes identity when the program on PATH changes', asyn
   try {
     const name = windows ? 'fixture.exe' : 'fixture';
     const file = join(f.root, name);
-    writeFileSync(file, 'initial');
+    writeFileSync(file, 'initial', { mode: 0o755 });
     const identity = () => prefixProgramIdentity('fixture', f.root, { PATH: f.root }, signal());
     const old = await identity();
     expect(old).not.toBeNull();
@@ -445,3 +446,38 @@ test('persistent prefix changes identity when the program on PATH changes', asyn
     f.close();
   }
 });
+
+test.skipIf(!windows)(
+  'prefix evidence follows the selected Windows shell, not an empty PATH entry',
+  async () => {
+    const f = fixture();
+    try {
+      const dir = join(f.root, '工具 with space');
+      mkdirSync(dir);
+      const local = join(f.root, 'tool.exe');
+      const exe = join(dir, 'tool.exe');
+      const cmd = join(dir, 'tool.cmd');
+      const ps1 = join(dir, 'tool.ps1');
+      const shim = join(dir, 'tool');
+      for (const path of [local, exe, cmd]) writeFileSync(path, 'fixture');
+      const env = { Path: ';.;"' + dir + '"', PathExt: '.CMD;.EXE' };
+      const identity = (ps: boolean) => prefixProgramIdentity('tool', f.root, env, signal(), ps);
+      expect((await identity(true))?.[0]).toBe(cmd);
+      expect((await identity(false))?.[0]).toBe(exe);
+      env.PathExt = '.EXE;.CMD';
+      expect((await identity(true))?.[0]).toBe(exe);
+      writeFileSync(ps1, 'first');
+      writeFileSync(shim, '#!/bin/sh\nexit 0');
+      const first = await identity(true);
+      expect(first?.[0]).toBe(ps1);
+      expect((await identity(false))?.[0]).toBe(shim);
+      writeFileSync(ps1, 'different script');
+      expect(await identity(true)).not.toEqual(first);
+      env.Path = '';
+      expect(await identity(true)).toBeNull();
+      expect(await identity(false)).toBeNull();
+    } finally {
+      f.close();
+    }
+  },
+);

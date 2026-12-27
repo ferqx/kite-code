@@ -379,6 +379,12 @@ native(
         expect(pipeline.output).toBe('TOOL-PATH');
         expect(readFileSync(join(cwd, 'path.txt'), 'utf8')).toBe('TOOL-PATH');
       }
+      // MSYS splits an unquoted newline even when there are no other spaces.
+      const multiline = await execute('true\nfalse');
+      expect(multiline.result).toMatchObject({
+        outcome: 'failed',
+        details: { exitCode: 1, cleanupConfirmed: true },
+      });
       const denied = await execute('printf forbidden > ../outside.txt');
       expect(denied.result?.outcome).toBe('failed');
       expect(existsSync(join(root, 'outside.txt'))).toBe(false);

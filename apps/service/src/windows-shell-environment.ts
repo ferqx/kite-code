@@ -1,95 +1,73 @@
 import { win32 } from 'node:path';
-import { hostToolLocations, isToolLocationKey } from '@kite-ai/agent/platform-runtime';
+import { isWindowsToolLocationKey, windowsSearchDirectory } from '@kite-ai/agent/platform-runtime';
+import { unambiguousWindowsTools, type WindowsToolDirectory } from './windows-tool-directories';
 
-const systemKeys = new Set([
-  'home',
-  'lang',
-  'lc_all',
-  'lc_ctype',
-  'systemroot',
-  'http_proxy',
-  'https_proxy',
-  'no_proxy',
-  'all_proxy',
-  'ssl_cert_file',
-  'ssl_cert_dir',
-  'node_extra_ca_certs',
-  'requests_ca_bundle',
-  'curl_ca_bundle',
-  'kite_documents_bun',
-  'kite_documents_helper',
-  'kite_documents_node',
-  'kite_office_skills_dir',
-  'kite_office_cli',
-  'windir',
-  'comspec',
-  'path',
-  'pathext',
-  'temp',
-  'tmp',
-  'userprofile',
-  'programfiles',
-  'programfiles(x86)',
-  'programdata',
-  'localappdata',
-  'appdata',
-  'systemdrive',
-  'psmodulepath',
-  'java_home',
-  'android_home',
-  'android_sdk_root',
-  'gopath',
-  'goroot',
-  'rustup_home',
-  'cargo_home',
-  'virtual_env',
-  'conda_prefix',
-  'processor_architecture',
-  'number_of_processors',
-]);
+type Env = Readonly<Record<string, string>>;
+
+export function appendWindowsPath(base: string, entries: readonly string[]) {
+  const seen = new Set(base.split(';').map((p) => windowsSearchDirectory(p)?.toLowerCase()));
+  const result = base ? [base] : [];
+  for (const p of entries) {
+    const dir = windowsSearchDirectory(p);
+    if (!dir || seen.has(dir.toLowerCase())) continue;
+    result.push(dir);
+    seen.add(dir.toLowerCase());
+  }
+  return result.join(';');
+}
 
 // Matching environment strings grants no filesystem access. Avoid resolving
 // every inherited search entry synchronously during Windows desktop startup.
-export function windowsToolLocations(env: Readonly<Record<string, string>>, path: string) {
-  const roots = new Set(
-    path
-      .split(';')
-      .filter((p) => /^[a-z]:[\\/]/i.test(p))
-      .map((p) => win32.dirname(win32.normalize(p)).toUpperCase()),
-  );
+function windowsToolLocations(env: Readonly<Record<string, string>>, path: string) {
+  const roots = new Set<string>();
+  for (const entry of path.split(';')) {
+    const dir = windowsSearchDirectory(entry)?.toUpperCase();
+    if (!dir) continue;
+    roots.add(dir);
+    roots.add(win32.dirname(dir));
+  }
   return Object.fromEntries(
-    Object.entries(env).filter(
-      ([key, value]) =>
-        isToolLocationKey(key) &&
-        /^[a-z]:[\\/]/i.test(value) &&
-        !value.includes(';') &&
-        win32.dirname(value) !== value &&
-        roots.has(win32.normalize(value).toUpperCase()),
-    ),
+    Object.entries(env).filter(([key, value]) => {
+      if (!isWindowsToolLocationKey(key)) return false;
+      const root = windowsSearchDirectory(value);
+      return !!root && win32.dirname(root) !== root && roots.has(root.toUpperCase());
+    }),
   );
 }
 
-// Only the default host may reduce an oversized inherited environment.
-// Preserve each selected value verbatim. The normal Shell validator still
-// checks the resulting environment before binding an execution identity.
-export function minimalWindowsEnvironment(env: Record<string, string>) {
-  const locations =
-    process.platform === 'win32'
-      ? windowsToolLocations(
-          env,
-          Object.entries(env).find(([name]) => name.toUpperCase() === 'PATH')?.[1] ?? '',
-        )
-      : hostToolLocations(env);
-  return Object.fromEntries(
-    Object.entries(env).filter(
-      ([key]) => systemKeys.has(key.toLowerCase()) || Object.hasOwn(locations, key),
-    ),
-  );
+// Keep discovery facts private to the cached desktop environment. They are
+// never copied into the Job, its authorization material or the model context.
+type Discovery = {
+  inherited: Env;
+  selectors: Env;
+  tools: readonly WindowsToolDirectory[];
+  aliases: ReadonlyMap<string, string>;
+};
+const discoveries = new WeakMap<Env, Discovery>();
+
+function select({ inherited, selectors, tools }: Discovery): Record<string, string> {
+  const PATH = appendWindowsPath(inherited.PATH ?? '', unambiguousWindowsTools(tools));
+  const keys = new Set(Object.keys(inherited).map((key) => key.toUpperCase()));
+  const locations = windowsToolLocations(selectors, PATH);
+  for (const key of Object.keys(locations)) if (keys.has(key.toUpperCase())) delete locations[key];
+  return { ...inherited, ...locations, PATH };
 }
-export function boundWindowsEnvironment(env: Record<string, string>) {
-  return Object.keys(env).length > 128 ||
-    Buffer.byteLength(JSON.stringify(env)) > 65536 ||
-    Object.values(env).some((value) => value.length > 16384)
-    ? minimalWindowsEnvironment(env)
-    : env;
+
+export function desktopToolEnvironment(discovery: Discovery) {
+  const env = select(discovery);
+  if (discovery.tools.length || discovery.aliases.size) discoveries.set(env, discovery);
+  return env;
+}
+
+export function windowsToolAliases(env: Env) {
+  return discoveries.get(env)?.aliases;
+}
+
+export function workspaceToolEnvironment(env: Env, foreign: (path: string) => boolean) {
+  const discovery = discoveries.get(env);
+  if (!discovery) return env;
+  const tools = discovery.tools.filter((entry) => !foreign(entry.dir) && !foreign(entry.canonical));
+  // Two installations can conflict at startup but be unambiguous once the
+  // active checkout is known. Reuse the scan, never rescan on each command.
+  return tools.length === discovery.tools.length ? env : select({ ...discovery, tools });
 }

@@ -66,6 +66,63 @@ fn check_pe(file: &mut File, library: bool) -> Result<()> {
 pub fn digest(name: &str) -> Result<String> {
     image(name).map(|v| v.2)
 }
+
+pub(super) struct PinnedImage {
+    source: File,
+    digest: String,
+}
+
+impl PinnedImage {
+    fn interpreter(path: &Path) -> Result<Self> {
+        let mut source = File::options()
+            .read(true)
+            .share_mode(FILE_SHARE_READ.0)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
+            .open(path)
+            .map_err(ioerr)?;
+        let meta = source.metadata().map_err(ioerr)?;
+        if !meta.is_file()
+            || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0
+            || meta.len() > 64 * 1024 * 1024
+        {
+            return Err("invalid_interpreter".into());
+        }
+        check_pe(&mut source, false)?;
+        let digest = sha256_reader(&source).map_err(ioerr)?;
+        Ok(Self { source, digest })
+    }
+
+    // The installed network service can belong to a different build. Only
+    // copy the Runner bound to this command, using the same verified handle.
+    fn runner(name: &str, expected: &str) -> Result<Self> {
+        let path = Path::new(name);
+        let changed = "worker_image_changed";
+        if !path.is_absolute() || path.file_name() != Some("kite-windows-runner.exe".as_ref()) {
+            return Err(changed.into());
+        }
+        let image = Self::interpreter(path).map_err(|_| changed)?;
+        if image.digest != expected {
+            return Err(changed.into());
+        }
+        Ok(image)
+    }
+
+    pub(super) fn copy_to(&self, root: &Path) -> Result<(PathBuf, File)> {
+        use std::io::Seek;
+        let path = root.join("kite-windows-runner.exe");
+        let mut source = &self.source;
+        source.rewind().map_err(ioerr)?;
+        let mut output = private_dir::new_file(&path)?;
+        io::copy(&mut source, &mut output).map_err(ioerr)?;
+        drop(output);
+        let pin = backend::pin(&path, false)?;
+        if sha256_reader(&pin).map_err(ioerr)? != self.digest {
+            return Err("worker_copy_changed".into());
+        }
+        Ok((path, pin))
+    }
+}
+
 pub struct Completion {
     pub code: i32,
     pub stdout: Vec<u8>,
@@ -105,17 +162,10 @@ pub fn execute_private(
     if cancel.load(Ordering::Acquire) {
         return Err("cancelled_before_spawn".into());
     }
-    let (path, _pinned, digest) = if interpreter {
+    let expression = interpreter && args.first().is_some_and(|arg| arg == "--file-expression");
+    let (path, pinned) = if interpreter {
         baseline::require_windows_10_22h2_or_later()?;
-        let expression = name == "file-expression";
-        let path = if expression {
-            if args.len() != 2 || args[0] != "--file-expression" {
-                return Err("invalid_expression".into());
-            }
-            kite_windows_runner::network_guard::target().ok_or("missing_worker")?
-        } else {
-            PathBuf::from(name)
-        };
+        let path = PathBuf::from(name);
         if !path.is_absolute()
             || (!expression
                 && !matches!(
@@ -131,26 +181,20 @@ pub fn execute_private(
         {
             return Err("invalid_interpreter".into());
         }
-        let mut file = File::options()
-            .read(true)
-            .share_mode(FILE_SHARE_READ.0)
-            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
-            .open(&path)
-            .map_err(ioerr)?;
-        let m = file.metadata().map_err(ioerr)?;
-        if !m.is_file()
-            || m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0
-            || m.len() > 64 * 1024 * 1024
-        {
-            return Err("invalid_interpreter".into());
-        }
-        check_pe(&mut file, false)?;
-        let digest = sha256_reader(&file).map_err(ioerr)?;
-        (path, file, digest)
+        let image = if expression {
+            if args.len() != 2 {
+                return Err("invalid_expression".into());
+            }
+            PinnedImage::runner(name, expected)?
+        } else {
+            PinnedImage::interpreter(&path)?
+        };
+        (path, image)
     } else {
-        image(name)?
+        let (path, source, digest) = image(name)?;
+        (path, PinnedImage { source, digest })
     };
-    if digest != expected
+    if pinned.digest != expected
         || args.len() > 32
         || (!interpreter && args.iter().any(|a| !component(a) || !a.is_ascii()))
         || inputs.len() > 16
@@ -182,12 +226,15 @@ pub fn execute_private(
         let mut result = capture(
             &path,
             &cwd,
-            backend::Access::Private(output.map(|_| work.0.as_path())),
+            backend::Access::Private(
+                output.map(|_| work.0.as_path()),
+                expression.then_some(&pinned),
+            ),
             expected,
             args,
             cancel,
             output,
-            interpreter && name != "file-expression",
+            interpreter && !expression,
         )?;
         result.inspected_entries = inputs.len();
         if result.code == 0 && output.is_some() {
@@ -308,7 +355,7 @@ pub fn execute_original(
     system_image: bool,
     prefer_projection: bool,
     modules: &[(String, String)],
-    proxy: Option<(&str, &str)>,
+    proxy: Option<(&str, &str, &str)>,
     cancel: &AtomicBool,
 ) -> Result<Completion> {
     baseline::require_windows_10_22h2_or_later()?;
@@ -331,6 +378,9 @@ pub fn execute_original(
     {
         return Err("directory_scope_denied".into());
     }
+    let worker = proxy
+        .map(|(_, path, digest)| PinnedImage::runner(path, digest))
+        .transpose()?;
     kite_windows_runner::direct_workspace::with_read_lease(
         root,
         &|| cancel.load(Ordering::Acquire),
@@ -472,7 +522,9 @@ pub fn execute_original(
                     control,
                     root: at_root,
                     children: !system_image && at_root,
-                    tunnel: proxy,
+                    tunnel: proxy
+                        .zip(worker.as_ref())
+                        .map(|((url, _, _), image)| (url, image)),
                     view: view.as_ref(),
                 },
                 expected,

@@ -30,56 +30,29 @@ import {
 } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { routeId } from '../../src/user-configuration';
-import {
-  boundWindowsEnvironment,
-  minimalWindowsEnvironment,
-} from '../../src/windows-shell-environment';
+import { desktopAccountEnvironment } from '../../src/windows-desktop-paths';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 function windowsShellEnvironment() {
   return withBundledRipgrep(
-    minimalWindowsEnvironment(
-      Object.fromEntries(
-        Object.entries(process.env).filter((e): e is [string, string] => typeof e[1] === 'string'),
-      ),
+    Object.fromEntries(
+      Object.entries(process.env).filter((e): e is [string, string] => typeof e[1] === 'string'),
     ),
   ).env;
 }
-test('Windows host bounds excessive inherited settings before dispatch without truncating paths', () => {
-  const ordinary = {
-    Path: 'C:/tools',
+
+test('the Windows host preserves long PATH, large values and arbitrary variable counts', () => {
+  const env = {
+    PATH: 'p'.repeat(17000),
     custom: 'yes',
     SystemRoot: 'C:/Windows',
     https_proxy: 'http://proxy.invalid',
+    ...Object.fromEntries(Array.from({ length: 300 }, (_, i) => ['VAR_' + i, String(i)])),
+    payload: '中'.repeat(25000),
+    OTHER_SDK_ROOT: 'D:/portable',
+    EXAMPLE_TOKEN_ROOT: 'dummy',
   };
-  expect(boundWindowsEnvironment(ordinary)).toBe(ordinary);
-  for (const extra of [
-    Object.fromEntries(Array.from({ length: 130 }, (_, i) => ['VAR_' + i, '1'])),
-    { noise: 'x'.repeat(17000) },
-    { payload: '中'.repeat(12000), second: '中'.repeat(12000) },
-  ]) {
-    expect(boundWindowsEnvironment({ ...ordinary, ...extra })).toEqual({
-      Path: ordinary.Path,
-      SystemRoot: ordinary.SystemRoot,
-      https_proxy: ordinary.https_proxy,
-    });
-  }
-  const root = temporaryDirectory('kite-custom-sdk-');
-  try {
-    const bin = join(root, 'commands');
-    privateDirectory(bin);
-    const selected = boundWindowsEnvironment({
-      PATH: bin,
-      OTHER_SDK_ROOT: root,
-      EXAMPLE_TOKEN_ROOT: root,
-      noise: 'x'.repeat(17000),
-    });
-    expect(selected).toEqual({ PATH: bin, OTHER_SDK_ROOT: root });
-  } finally {
-    removeTemporaryDirectory(root);
-  }
-  const path = 'p'.repeat(17000);
-  expect(boundWindowsEnvironment({ Path: path }).Path).toBe(path);
+  expect(desktopAccountEnvironment(env, {})).toEqual(env);
 });
 const finish: Extract<ModelEvent, { type: 'finish' }> = {
   type: 'finish',

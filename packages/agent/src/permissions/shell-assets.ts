@@ -201,17 +201,13 @@ export function assertShellConfiguration(options: ShellConfigurationOptions) {
     throw new AgentError('shell_asset_unavailable');
   if (
     !/^[A-Za-z0-9_.-]{1,128}$/.test(options.configurationId) ||
-    Object.keys(options.env).length > 128 ||
-    Buffer.byteLength(JSON.stringify(options.env)) > 64 * 1024 ||
     Object.entries(options.env).some(
       ([key, value]) =>
-        !(
-          options.platform === 'win32'
-            ? /^[A-Za-z_][A-Za-z0-9_]*(?:\(x86\))?$/
-            : /^[A-Za-z_][A-Za-z0-9_]*$/
-        ).test(key) ||
+        !key ||
+        key.includes('=') ||
+        key.includes('\0') ||
         typeof value !== 'string' ||
-        value.length > 16384,
+        value.includes('\0'),
     )
   )
     throw new AgentError('invalid_shell_configuration');

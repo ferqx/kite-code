@@ -1,20 +1,81 @@
+import { opendirSync } from 'node:fs';
 import { win32 } from 'node:path';
 import { dlopen, ptr } from '../platform/native-ffi';
+import { windowsSearchDirectory } from '../platform/runtime';
 import { windowsSystemDirectory } from './windows-powershell';
 
 const executableExtensions = ['.exe', '.com', '.cmd', '.bat', '.ps1'];
 const appPaths = 'SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths';
 const maximumCandidates = 8;
-const maximumDirectories = 64;
 
-type CandidateSource = 'path' | 'user_app_paths' | 'machine_app_paths' | 'configured_directory';
+type CandidateSource =
+  | 'path'
+  | 'user_app_paths'
+  | 'machine_app_paths'
+  | 'configured_directory'
+  | 'workspace';
 type Candidate = { path: string; source: CandidateSource };
+type Project = { cwd: string; workspaceRoot: string };
 
-function missingCommand(stderr: string, powerShell: boolean): string | undefined {
+// Walk only the Job's working directory and its parents inside this checkout.
+// Do not scan sibling packages, traverse links or evaluate project manifests.
+function* projectDirectories(
+  project: Project,
+  local: (path: string, directory?: boolean) => boolean,
+) {
+  const root = windowsSearchDirectory(project.workspaceRoot);
+  let dir = windowsSearchDirectory(project.cwd);
+  if (!root || !dir || root.length <= 3) return;
+  const relative = win32.relative(root, dir);
+  if (win32.isAbsolute(relative) || relative === '..' || relative.startsWith('..\\')) return;
+  let remaining = 256;
+  for (let depth = 0; depth < 12; depth++) {
+    if (!local(dir, true)) return;
+    yield dir;
+    yield win32.join(dir, 'bin');
+    if (local(win32.join(dir, 'package.json'))) yield win32.join(dir, 'node_modules', '.bin');
+    // Python environments can have any name. Check the standard marker, never
+    // source an activation script or examine the contents of the marker.
+    if (remaining > 0) {
+      try {
+        const entries = opendirSync(dir, { bufferSize: 16 });
+        try {
+          while (remaining > 0) {
+            const child = entries.readSync();
+            if (!child) break;
+            remaining--;
+            if (!child.isDirectory() || child.isSymbolicLink()) continue;
+            const path = win32.join(dir, child.name);
+            if (local(win32.join(path, 'pyvenv.cfg'))) yield win32.join(path, 'Scripts');
+          }
+        } finally {
+          entries.closeSync();
+        }
+      } catch {
+        // A directory may permit exact attribute checks without listing.
+      }
+    }
+    if (dir.toUpperCase() === root.toUpperCase()) break;
+    dir = win32.dirname(dir);
+  }
+}
+
+function missingCommand(stderr: string, powerShell: boolean, command: string): string | undefined {
   const pattern = powerShell
     ? /^Kite could not resolve command: ([^\r\n]+)\r?$/gmu
     : /^(?:[^\r\n]*[\\/])?bash(?:\.exe)?: line \d+: (?:([^\r\n]+): command not found|type: ([^\r\n]+): not found)\r?$/gimu;
-  const match = [...stderr.matchAll(pattern)].at(-1);
+  const matches = [...stderr.matchAll(pattern)];
+  const match = matches.at(-1);
+  // stderr is shared with the script. Discount an explicit literal echo,
+  // keeping the runner's separate report if a lookup also failed.
+  if (powerShell && match) {
+    const echoes = command.matchAll(
+      /\[(?:System\.)?Console\]\s*::\s*Error\s*\.\s*WriteLine\s*\(\s*(['"])([^\r\n]*?)\1\s*\)/giu,
+    );
+    const marker = match[0].trimEnd();
+    const reports = matches.filter((item) => item[1] === match[1]).length;
+    if (reports <= [...echoes].filter((echo) => echo[2] === marker).length) return;
+  }
   return match?.[1] ?? match?.[2];
 }
 
@@ -39,17 +100,19 @@ export function windowsCommandLookup(
     emptyStdout: boolean;
   },
   env: Readonly<Record<string, string>>,
+  project?: Project,
 ): { name: string; candidates: Candidate[] } | undefined {
   const { stderr, powerShell, command, exitCode, emptyStdout } = observation;
   const name =
-    missingCommand(stderr, powerShell) ??
+    missingCommand(stderr, powerShell, command) ??
     (!powerShell && emptyStdout && !stderr ? silentBashProbeMiss(command, exitCode) : undefined);
-  return windowsExecutableCandidates(name, env);
+  return windowsExecutableCandidates(name, env, project && { ...project, powerShell });
 }
 
 export function windowsExecutableCandidates(
   name: string | undefined,
   env: Readonly<Record<string, string | undefined>>,
+  project?: Project & { powerShell: boolean },
 ) {
   if (
     !name ||
@@ -88,7 +151,8 @@ export function windowsExecutableCandidates(
     try {
       const fixedDrives = new Map<string, boolean>();
       const attributes = new Map<string, number>();
-      function isLocalFile(path: string): boolean {
+      function isLocal(path: string, directory = false): boolean {
+        if (path.length > 1024) return false;
         const root = path.slice(0, 3);
         const drive = root.toLowerCase();
         if (!fixedDrives.has(drive))
@@ -106,34 +170,63 @@ export function windowsExecutableCandidates(
           // Stop before traversing a reparse point or examining a remote path.
           if (flags === 0xffffffff || flags & 0x400) return false;
         }
-        return !(flags & 0x10);
+        return !!(flags & 0x10) === directory;
       }
 
       function record(path: string, source: CandidateSource) {
         if (path.length > 1024 || candidates.length >= maximumCandidates) return;
+        if (project) {
+          const ext = win32.extname(path).toLowerCase();
+          // Git Bash launchers such as gradlew and package shims commonly
+          // have no extension. Never read project files to inspect a shebang.
+          if (ext ? !extensions.includes(ext) : project.powerShell) return;
+        }
         const key = path.toLowerCase();
-        if (found.has(key) || !isLocalFile(path)) return;
+        if (found.has(key) || !isLocal(path)) return;
         found.add(key);
         candidates.push({ path, source });
       }
 
-      const hasExecutableExtension = executableExtensions.includes(
-        win32.extname(name).toLowerCase(),
-      );
+      const extensions = project
+        ? [
+            ...new Set([
+              ...executableExtensions,
+              ...(environment.get('PATHEXT') ?? '')
+                .toLowerCase()
+                .split(';')
+                .map((ext) => ext.trim())
+                .filter((ext) => /^\.[a-z0-9_]+$/.test(ext)),
+            ]),
+          ]
+        : executableExtensions;
+      const hasExecutableExtension = extensions.includes(win32.extname(name).toLowerCase());
       const fileNames = hasExecutableExtension
         ? [name]
-        : [...executableExtensions.map((ext) => name + ext), name];
+        : [...extensions.map((ext) => name + ext), name];
       function searchDirectories(value: string | undefined, source: CandidateSource) {
         const directories = (value ?? '')
           .split(';')
           .map(localPath)
           .filter((path) => path !== undefined);
-        for (const directory of directories.slice(0, maximumDirectories)) {
+        for (const directory of new Set(directories)) {
           if (candidates.length >= maximumCandidates) break;
+          if (!isLocal(directory, true)) continue;
           for (const file of fileNames) record(win32.join(directory, file), source);
         }
       }
       searchDirectories(environment.get('PATH'), 'path');
+      // Local launchers are evidence for a separate authorized call. Never
+      // inject a project-controlled executable into the Job's search path.
+      if (project && !name.startsWith('.') && candidates.length < maximumCandidates) {
+        const launchers =
+          project.powerShell || hasExecutableExtension
+            ? fileNames
+            : [name, ...fileNames.slice(0, -1)];
+        for (const directory of projectDirectories(project, isLocal)) {
+          for (const file of launchers) record(win32.join(directory, file), 'workspace');
+          if (candidates.length >= maximumCandidates) break;
+        }
+      }
       if (candidates.length < maximumCandidates) {
         const registry = dlopen(win32.join(windowsSystemDirectory(), 'advapi32.dll'), {
           RegGetValueW: { args: ['u64', 'ptr', 'ptr', 'u32', 'ptr', 'ptr', 'ptr'], returns: 'i32' },

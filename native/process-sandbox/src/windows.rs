@@ -43,16 +43,51 @@ pub fn run(
     )
 }
 
+// Never add an AppContainer SID to the installed application or its parent.
+// The disposable Runner copy is separate from any writable operands.
+struct WorkerCopy<'a> {
+    path: PathBuf,
+    lease: StrictAppContainerAclLease<'a>,
+    file: File,
+    directory: File,
+    root: PrivateDir,
+}
+impl<'a> WorkerCopy<'a> {
+    fn new(
+        profile: &'a TransientStrictAppContainerProfile,
+        image: &system_image::PinnedImage,
+    ) -> Result<Self> {
+        let root = PrivateDir::new()?;
+        let directory = pin(&root.0, true)?;
+        let lease = StrictAppContainerAclLease::readonly(profile, [path(&root.0)?])?;
+        let (path, file) = image.copy_to(&root.0)?;
+        Ok(Self {
+            path,
+            lease,
+            file,
+            directory,
+            root,
+        })
+    }
+
+    fn finish(mut self) -> Result<()> {
+        self.lease.finish()?;
+        drop(self.file);
+        drop(self.directory);
+        self.root.close()
+    }
+}
+
 pub(super) enum Access<'a, 'stop> {
     #[cfg(feature = "native-test")]
     Snapshot(&'a Path),
-    Private(Option<&'a Path>),
+    Private(Option<&'a Path>, Option<&'a system_image::PinnedImage>),
     Original {
         files: &'a [(File, bool)],
         control: &'a Path,
         root: bool,
         children: bool,
-        tunnel: Option<(&'a str, &'a str)>,
+        tunnel: Option<(&'a str, &'a system_image::PinnedImage)>,
         view: Option<&'a projection::View<'stop>>,
     },
 }
@@ -86,11 +121,11 @@ pub(super) fn launch(
     )?)?;
     stats.profile = start.elapsed();
     let grant = Instant::now();
-    if matches!(access, Access::Private(Some(_))) {
+    if matches!(access, Access::Private(Some(_), _)) {
         profile.require_user_owned_output();
     }
     let mut volume_lease = None;
-    let volume = if let Access::Private(Some(base)) = access {
+    let volume = if let Access::Private(Some(base), _) = access {
         let original = pin(base, true)?;
         let alias = kite_windows_runner::private_volume::PrivateVolume::bind(&original, &profile)?;
         if identity(&original)? != identity(&pin(Path::new(&alias.root), true)?)? {
@@ -114,6 +149,7 @@ pub(super) fn launch(
     let mut mount = None;
     let mut working = cwd;
     let mut direct = None;
+    let mut worker = None;
     let mut proxy = None;
     match access {
         #[cfg(feature = "native-test")]
@@ -126,7 +162,10 @@ pub(super) fn launch(
                 req.writable,
             )?)
         }
-        Access::Private(output) => {
+        Access::Private(output, runner) => {
+            worker = runner
+                .map(|image| WorkerCopy::new(&profile, image))
+                .transpose()?;
             lease = Some(StrictAppContainerAclLease::private_operands(
                 &profile,
                 path(cwd)?,
@@ -144,7 +183,10 @@ pub(super) fn launch(
             if tunnel.is_some() && (!root || !children || guard.is_none()) {
                 return Err("proxy_scope_denied".into());
             }
-            proxy = tunnel;
+            if let Some((url, image)) = tunnel {
+                worker = Some(WorkerCopy::new(&profile, image)?);
+                proxy = Some(url);
+            }
             direct = Some(kite_windows_runner::read_lease::ReadLease::create(
                 &profile,
                 files,
@@ -167,7 +209,10 @@ pub(super) fn launch(
     }
     stats.grant = grant.elapsed();
     let cwd = volume.as_ref().map(|v| v.1.as_path()).unwrap_or(working);
-    let image = path(exe)?;
+    let image = match (&worker, proxy) {
+        (Some(copy), None) => path(&copy.path)?,
+        _ => path(exe)?,
+    };
     let args = std::iter::once(image)
         .chain(req.args.iter().map(String::as_str))
         .map(quote_argument)
@@ -175,7 +220,7 @@ pub(super) fn launch(
         .join(" ");
     let mut env = env.clone();
     env.extend(kite_windows_runner::appcontainer_profile::offline_environment(path(cwd)?)?);
-    if matches!(access, Access::Private(_)) && req.children == Children::Inherit {
+    if matches!(access, Access::Private(_, _)) && req.children == Children::Inherit {
         let bin = path(exe.parent().ok_or("invalid_interpreter")?)?;
         let search = env.get("PATH").ok_or("missing_system_path")?;
         env.insert("PATH".into(), format!("{bin};{search}"));
@@ -216,8 +261,8 @@ pub(super) fn launch(
     let mut channel = None;
     let creating = Instant::now();
     let started = (|| {
-        if let Some((url, digest)) = proxy {
-            let relay = crate::tunnel::open(raw, &profile, &env, url, digest, req.cancel)?;
+        if let (Some(url), Some(copy)) = (proxy, &worker) {
+            let relay = crate::tunnel::open(raw, &profile, &env, url, &copy.path, req.cancel)?;
             env.insert("HTTPS_PROXY".into(), relay.url.clone());
             channel = Some(relay);
         }
@@ -308,6 +353,10 @@ pub(super) fn launch(
     }
     drop(volume_lease);
     drop(volume);
+    if let Some(copy) = worker.take() {
+        copy.finish()?;
+    }
+    drop(worker);
     stats.revoke = revoke.elapsed();
     let remove = Instant::now();
     profile.finish()?;
