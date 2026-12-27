@@ -1,7 +1,6 @@
 import {
   AiCloud01Icon,
   AiMagicIcon,
-  AiSparklesIcon,
   Cancel01Icon,
   ChatGptIcon,
   DeepseekIcon,
@@ -29,6 +28,14 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './comp
 import { effortNames, GemSlider } from './GemSlider';
 import { useTranslation } from './i18n';
 import { useReadGate } from './ReadGate';
+
+// Center the large star at (11, 13) in both the compact button and the effort heading.
+const effortIcon = {
+  icon: AiMagicIcon,
+  viewBox: '-2 0 26 26',
+  strokeWidth: 1.65,
+  'aria-hidden': true,
+} as const;
 
 const effortValues = ['low', 'medium', 'high', 'xhigh', 'max', 'ultar'] as const;
 export type ThinkingEffort = (typeof effortValues)[number];
@@ -494,16 +501,7 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
           title={props.model ? `${props.model.provider} / ${props.model.name}` : undefined}
           disabled={disabled}
           leading={
-            mode === 'combined' ? (
-              // The large star is centered at (11, 13). Pad its viewBox for an even pixel grid.
-              <HugeiconsIcon
-                ref={compactIcon}
-                icon={AiMagicIcon}
-                viewBox="-2 0 26 26"
-                strokeWidth={1.65}
-                aria-hidden="true"
-              />
-            ) : undefined
+            mode === 'combined' ? <HugeiconsIcon ref={compactIcon} {...effortIcon} /> : undefined
           }
           suffix={
             combined ? <span className="model-effort-summary">{effortLabel}</span> : undefined
@@ -556,7 +554,7 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
         {combined && (
           <div className="model-effort-panel" style={gemTone}>
             <div className="model-effort-heading">
-              <HugeiconsIcon icon={AiSparklesIcon} aria-hidden="true" />
+              <HugeiconsIcon {...effortIcon} />
               <span>{copy('effort')}</span>
               {query && (
                 <span className="truncate" title={modelLabel}>

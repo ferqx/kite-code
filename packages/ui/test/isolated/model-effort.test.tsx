@@ -178,6 +178,8 @@ test('the first click shows all provider groups and the slider, including duplic
   expect(slider?.getAttribute('aria-label')).toBe('思考程度');
   const heading = document.querySelector('.model-effort-heading')!;
   expect(heading.querySelector('svg[aria-hidden="true"] + span')?.textContent).toBe('思考程度');
+  const compactIcon = document.querySelector('[data-model-trigger] .pill-select-leading svg');
+  expect(heading.querySelector('svg')?.isEqualNode(compactIcon)).toBe(true);
   expect(heading.querySelector('.effort-value')?.textContent).toBe('中');
   expect(heading.nextElementSibling?.contains(slider)).toBe(true);
   expect(document.querySelector('.gem-facets')).not.toBeNull();
