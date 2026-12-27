@@ -149,11 +149,11 @@
   margin-inline-end: var(--select-trigger-gap);
   color: var(--muted-foreground);
 }
-.model-effort-heading > svg,
+.model-effort-icon,
 .effort-value {
   color: hsl(var(--gem-hue, 215) 78% 38%);
 }
-[data-theme="dark"] :is(.model-effort-heading > svg, .effort-value) {
+[data-theme="dark"] :is(.model-effort-icon, .effort-value) {
   color: hsl(var(--gem-hue, 215) 95% 78%);
 }
 .model-effort-heading :not(.truncate) + .effort-value {

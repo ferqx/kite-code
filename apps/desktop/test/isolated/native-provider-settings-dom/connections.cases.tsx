@@ -1,5 +1,7 @@
 import { expect, test } from 'bun:test';
+import { resources } from '@kite-ai/i18n';
 import { act } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import type {
   NativeBridge,
   NativeProviderSettingsFacts,
@@ -15,6 +17,22 @@ import {
 import { facts, fixture, NativeProviderSettings, providerRecoveryClock } from './fixture';
 
 export function registerConnectionsTests() {
+  test('model groups reuse directory marks across localized Codex labels and provider presets', async () => {
+    const { ProviderMark, renderModelProviderIcon } = await import(
+      '../../../src/native-provider-mark'
+    );
+    const codex = renderToStaticMarkup(<ProviderMark provider="codex" />);
+    for (const { settings } of Object.values(resources)) {
+      expect(renderToStaticMarkup(renderModelProviderIcon(settings.chatgptCodexLocal))).toBe(codex);
+    }
+    for (const { id, label } of compatibleProviderPresets) {
+      expect(renderToStaticMarkup(renderModelProviderIcon(label))).toBe(
+        renderToStaticMarkup(<ProviderMark provider="compatible" presetId={id} />),
+      );
+    }
+    expect(renderModelProviderIcon('ChatGPT / Codex Team Gateway')).toBeNull();
+  });
+
   test('model templates have one directory brand, stable IDs and safe defaults for keys and account-specific URLs', () => {
     const brands = compatibleProviderBrands.map(([brand]) => brand);
     const ids = compatibleProviderPresets.map(({ id }) => id);

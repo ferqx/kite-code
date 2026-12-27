@@ -116,6 +116,7 @@ export function ScheduledTaskEditor({
   const modelSelection: ModelEffortSelectorProps = {
     model: selectedModel,
     models: props.models ?? [],
+    renderProviderIcon: props.renderProviderIcon,
     disabled: pending || !props.models?.length,
     reasoningEffort: effort,
     onModelChange: (_provider, _name, id) => {

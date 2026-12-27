@@ -10,7 +10,14 @@ import {
   Tick02Icon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { type CSSProperties, useId, useLayoutEffect, useRef, useState } from 'react';
+import {
+  type CSSProperties,
+  type ReactNode,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { Badge } from './components/ui/badge';
 import { Button } from './components/ui/button';
 import {
@@ -28,14 +35,6 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './comp
 import { effortNames, GemSlider } from './GemSlider';
 import { useTranslation } from './i18n';
 import { useReadGate } from './ReadGate';
-
-// Center the large star at (11, 13) in both the compact button and the effort heading.
-const effortIcon = {
-  icon: AiMagicIcon,
-  viewBox: '-2 0 26 26',
-  strokeWidth: 1.65,
-  'aria-hidden': true,
-} as const;
 
 const effortValues = ['low', 'medium', 'high', 'xhigh', 'max', 'ultar'] as const;
 export type ThinkingEffort = (typeof effortValues)[number];
@@ -64,6 +63,7 @@ export interface ModelEffortSelectorProps {
   mode?: 'combined' | 'model' | 'effort';
   model?: { readonly id?: string; readonly provider: string; readonly name: string };
   models: readonly ModelOption[];
+  renderProviderIcon?: (provider: string) => ReactNode;
   onModelChange: (provider: string, name: string, id?: string) => void;
   reasoningEffort?: string;
   onReasoningEffortChange?: (effort: ThinkingEffort) => void;
@@ -137,6 +137,7 @@ const modelKey = (model: ModelOption) => JSON.stringify([model.provider, model.i
 
 function ModelList({
   models,
+  renderProviderIcon,
   selected,
   query,
   onQuery,
@@ -147,6 +148,7 @@ function ModelList({
   roleSummary,
 }: {
   models: readonly ModelOption[];
+  renderProviderIcon: ModelEffortSelectorProps['renderProviderIcon'];
   selected?: ModelOption;
   query: string;
   onQuery: (query: string) => void;
@@ -303,7 +305,7 @@ function ModelList({
           {groups.map(([provider, { names, items }]) => (
             <fieldset key={provider} aria-label={provider} className="model-group">
               <div className="model-group-heading" aria-hidden="true">
-                <HugeiconsIcon icon={providerIcon(provider)} />
+                {renderProviderIcon?.(provider) ?? <HugeiconsIcon icon={providerIcon(provider)} />}
                 <span className="truncate" title={provider}>
                   {provider}
                 </span>
@@ -430,6 +432,14 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
   const blocked = disabled || readGate;
   const modelLabel = props.model?.name ?? props.inherit?.label ?? copy('selectModel');
   const combined = mode === 'combined' && canAdjustEffort;
+  // Center the large star at (11, 13) in both the compact button and the effort heading.
+  const effortIcon = {
+    icon: AiMagicIcon,
+    className: combined ? 'model-effort-icon' : undefined,
+    viewBox: '-2 0 26 26',
+    strokeWidth: 1.65,
+    'aria-hidden': true,
+  } as const;
   const scope = useRef(props.scopeKey);
   useLayoutEffect(() => {
     if (disabled || scope.current !== props.scopeKey) setOpen(false);
@@ -493,6 +503,7 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
         <PillSelectTrigger
           ref={trigger}
           className="model-trigger model-effort-trigger"
+          style={combined ? gemTone : undefined}
           data-model-trigger
           aria-label={
             copy('namedModel', { name: props.label || copy('modelName'), model: modelLabel }) +
@@ -529,6 +540,7 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
       >
         <ModelList
           models={props.models}
+          renderProviderIcon={props.renderProviderIcon}
           selected={selected}
           blocked={blocked}
           query={query}

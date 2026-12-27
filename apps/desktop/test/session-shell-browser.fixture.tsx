@@ -162,7 +162,7 @@ if (new URL(location.href).searchParams.has('model-options')) {
           connectionId: maxConnection,
         },
         { ...first, provider: 'OpenAI', model: 'GPT-5.4 mini' },
-        { ...first, id: 'codex', provider: 'OpenAI', model: 'GPT-5.3 Codex' },
+        { ...first, id: 'codex', provider: 'ChatGPT / Codex（本机）', model: 'GPT-5.3 Codex' },
         { ...second, id: 'deepseek', provider: 'DeepSeek', model: 'DeepSeek V4 Pro' },
         {
           ...second,

@@ -1,7 +1,7 @@
 import type { PermissionModeState } from '@kite-ai/client';
 import { displayText } from './i18n';
 
-import type { ModelOption, ThinkingEffort } from './ModelEffortSelector';
+import type { ModelEffortSelectorProps, ModelOption, ThinkingEffort } from './ModelEffortSelector';
 import type { WorkspaceSummary } from './types';
 
 export type ScheduledTaskReasoningEffort = ThinkingEffort | 'none' | 'minimal';
@@ -55,6 +55,7 @@ export interface ScheduledTasksProps {
   readonly error?: string;
   readonly modelError?: string;
   readonly models?: readonly (ModelOption & { readonly id: string })[];
+  readonly renderProviderIcon?: ModelEffortSelectorProps['renderProviderIcon'];
   readonly onCreate?: (draft: ScheduledTaskDraft, creationKey?: string) => ScheduledTaskMutation;
   readonly onUpdate?: (id: string, draft: ScheduledTaskDraft) => ScheduledTaskMutation;
   readonly onToggle?: (id: string, active: boolean) => ScheduledTaskMutation;

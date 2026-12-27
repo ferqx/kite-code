@@ -6,6 +6,7 @@ import type {
 import { currentLanguage, displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { NativeBridge, NativeDirectory } from './native-bridge';
+import { renderModelProviderIcon } from './native-provider-mark';
 import type { NativeScheduledRequest, NativeScheduledResult } from './scheduled-bridge';
 
 const readCompletionLimit = 512;
@@ -299,6 +300,7 @@ export function useNativeScheduledTasks(options: {
     workspaces,
     canStartProjectless: options.canStartProjectless,
     models,
+    renderProviderIcon: renderModelProviderIcon,
     error: failedList === identity ? displayText('content', 'readFailed') : '',
     modelError:
       failedModels === identity ? displayText('content', 'couldNotLoadModels') : undefined,

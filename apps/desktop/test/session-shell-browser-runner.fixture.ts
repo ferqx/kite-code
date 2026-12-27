@@ -583,7 +583,26 @@ try {
             );
           const current = popover.getByRole('option', { selected: true });
           assert(await search.evaluate((node) => node === document.activeElement));
-          assert.equal(await popover.getByRole('group').count(), 3);
+          assert.equal(await popover.getByRole('group').count(), 4);
+          for (const [provider, brand] of [
+            ['OpenAI', 'openai'],
+            ['ChatGPT / Codex（本机）', 'codex'],
+            ['DeepSeek', 'deepseek'],
+            ['Ollama', 'ollama'],
+          ] as const) {
+            const symbol = popover
+              .getByRole('group', { name: provider, exact: true })
+              .locator(`.provider-symbol-${brand}`);
+            assert.deepEqual(
+              await symbol.evaluate((node) => [
+                node.clientWidth,
+                node.clientHeight,
+                !!node.querySelector('svg') ||
+                  getComputedStyle(node, '::before').maskImage !== 'none',
+              ]),
+              [14, 14, true],
+            );
+          }
           assert.equal(await current.textContent(), 'GPT-5.4 mini');
           assert.deepEqual(
             await current.evaluate((node) => {
@@ -831,6 +850,8 @@ try {
           assert.equal(await search.inputValue(), 'GPT');
           assert(await search.evaluate((node) => node === document.activeElement));
           assert.equal(await slider.getAttribute('aria-valuetext'), '轻度');
+          const lowColor = await effort.evaluate(readColor);
+          assert.equal(await icon.evaluate(readColor), lowColor);
           await search.press('Escape');
           await search.press('Escape');
           await popover.waitFor({ state: 'hidden' });
@@ -850,6 +871,7 @@ try {
           await draft.click();
           await page.locator('.composer-action.stop-action').waitFor();
           assert.deepEqual(await model.boundingBox(), compact);
+          assert.equal(await icon.evaluate(readColor), lowColor);
           assert(
             await draft.evaluate((node) => node.scrollHeight <= node.clientHeight),
             'the compact composer placeholder fits on one line',
@@ -860,15 +882,30 @@ try {
           await model.click();
           await search.waitFor();
           await centered();
+          await slider.press('End');
+          assert.equal(await effort.textContent(), 'Ultar');
+          assert.equal(await icon.evaluate(readColor), purple);
+          await slider.press('ArrowLeft');
+          assert.equal(await effort.textContent(), 'Max');
+          assert.equal(await icon.evaluate(readColor), await effort.evaluate(readColor));
+          assert.notEqual(await icon.evaluate(readColor), purple);
           await popover.getByRole('option', { name: '选择模型 gpt-5.4', exact: true }).click();
           await slider.press('End');
           assert.equal(await effort.textContent(), 'Max');
           assert.equal(await effort.evaluate(readColor), purple);
+          assert.equal(await icon.evaluate(readColor), purple);
           await search.focus();
           await page.screenshot({
             animations: 'disabled',
             path: path.join(artifact, `${theme}-${width}-question-menu.png`),
           });
+          await search.press('Escape');
+          await popover.waitFor({ state: 'hidden' });
+          await model.hover();
+          assert.equal(await icon.evaluate(readColor), purple);
+          await model.click();
+          await search.waitFor();
+          await centered();
           await switchComposer(false);
           assert.equal(await current.textContent(), 'GPT-5.4');
           assert.equal(await summary.textContent(), 'Max');

@@ -23,6 +23,7 @@ import {
   configuredProviderEfforts,
   previousSessionEffort,
 } from './native-model-preference-bridge';
+import { renderModelProviderIcon } from './native-provider-mark';
 import { nativeReadDeadline } from './native-read-deadline';
 
 export type NativeModelChoice = { modelId?: string; reasoningEffort?: NativeReasoningEffort };
@@ -562,6 +563,7 @@ export function NativeModelPicker({
       <ReadGate blocked={reading || disabled}>
         <ModelEffortSelector
           scopeKey={JSON.stringify([scope.boundary, scope.displayKey])}
+          renderProviderIcon={renderModelProviderIcon}
           model={
             visible
               ? visible.model

@@ -1,17 +1,26 @@
 /* Local monochrome marks follow the theme. Brand colours never tint the card. */
+.model-group-heading .provider-symbol {
+  --provider-mark-size: var(--select-icon-size);
+}
+.model-group-heading .provider-symbol,
 .kite-client .desktop-settings .provider-symbol {
   display: inline-grid;
   flex: none;
   place-items: center;
   inline-size: var(--provider-mark-size, 23px);
   block-size: var(--provider-mark-size, 23px);
+}
+.kite-client .desktop-settings .provider-symbol {
   color: var(--foreground);
   background: var(--provider-icon, none) center / contain no-repeat;
 }
+.model-group-heading .provider-symbol > svg,
 .kite-client .desktop-settings .provider-symbol > svg {
   inline-size: 100%;
   block-size: 100%;
 }
+/* Keep the directory artwork monochrome in compact model group headings. */
+.model-group-heading .provider-symbol:empty::before,
 .provider-symbol:is(
   .provider-symbol-openai,
   .provider-symbol-ollama,
@@ -33,7 +42,7 @@
   inline-size: 100%;
   block-size: 100%;
   background: currentColor;
-  mask: var(--provider-mask) center / contain no-repeat;
+  mask: var(--provider-mask, var(--provider-icon)) center / contain no-repeat;
 }
 .provider-symbol-openai {
   --provider-mask: url("@lobehub/icons-static-svg/icons/openai.svg");

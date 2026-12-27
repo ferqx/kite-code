@@ -183,7 +183,7 @@ function fixture(failedResult = false, scheduledRun?: Run) {
           models: [
             {
               id: 'model',
-              provider: 'compatible',
+              provider: 'ChatGPT / Codex（本机）',
               enabled: true,
               configured: true,
               diagnostics: [],
@@ -438,6 +438,14 @@ test('Native reuses the scheduled page and editor with real projects, model vali
     );
     expect(editor.querySelector('[aria-label="项目"]')!.textContent).toBe('Empty Workspace');
     expect(editor.querySelector('[data-model-trigger]')!.textContent).toBe('model');
+    // Let the closing project menu restore focus before opening the next popover.
+    await act(() => nextDesktopPresentation(f.dom));
+    await act(async () => editor.querySelector<HTMLButtonElement>('[data-model-trigger]')!.click());
+    expect(f.host.querySelector('.model-group-heading .provider-symbol-codex svg')).not.toBeNull();
+    await act(async () =>
+      f.host.querySelector<HTMLButtonElement>('[aria-label="选择模型 model"]')!.click(),
+    );
+    await act(() => nextDesktopPresentation(f.dom));
     expect(editor.querySelector('select')).toBeNull();
     await act(async () =>
       editor
