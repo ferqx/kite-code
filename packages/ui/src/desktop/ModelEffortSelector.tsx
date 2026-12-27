@@ -495,9 +495,11 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
           disabled={disabled}
           leading={
             mode === 'combined' ? (
+              // The large star is centered at (11, 13). Pad its viewBox for an even pixel grid.
               <HugeiconsIcon
                 ref={compactIcon}
                 icon={AiMagicIcon}
+                viewBox="-2 0 26 26"
                 strokeWidth={1.65}
                 aria-hidden="true"
               />

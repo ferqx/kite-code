@@ -826,7 +826,7 @@ try {
           await search.fill('GPT');
           await centered();
           await switchComposer(true);
-          assert.equal((await icon.boundingBox())!.width, 15);
+          assert.equal((await icon.boundingBox())!.width, 16);
           assert.match((await model.getAttribute('aria-label'))!, /GPT-5\.4 mini.*轻度/);
           assert.equal(await search.inputValue(), 'GPT');
           assert(await search.evaluate((node) => node === document.activeElement));
@@ -839,7 +839,13 @@ try {
           const right = (await page.locator('.composer-action').boundingBox())!;
           assert.equal(compact.width, compact.height);
           assert(left.x + left.width <= compact.x && compact.x + compact.width <= right.x);
-          assert.equal(compact.y + compact.height / 2, right.y + right.height / 2);
+          const center = compact.y + compact.height / 2;
+          assert.equal(center, right.y + right.height / 2);
+          // Check the main star itself, since the small sparkle offsets the combined outline.
+          for (const item of [draft, permission.locator('svg'), icon.locator('path').first()]) {
+            const box = (await item.boundingBox())!;
+            assert.equal(box.y + box.height / 2, center);
+          }
           await draft.fill('');
           await draft.click();
           await page.locator('.composer-action.stop-action').waitFor();

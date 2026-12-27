@@ -487,7 +487,7 @@
       display: none;
     }
     .model-effort-trigger {
-      --select-icon-size: 15px;
+      --select-icon-size: 16px;
       width: var(--select-min-height);
       justify-content: center;
       padding: 0;
