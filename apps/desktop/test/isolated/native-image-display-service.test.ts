@@ -13,10 +13,12 @@ import {
   createImageDisplayService,
   type ImageDisplayAssets,
 } from '../../electron/image-display-service';
+import { renderSvgTextBoxes } from '../../electron/svg-text-boxes';
 import { buildImageDisplay } from '../../scripts/build-image-display';
 import {
   isNativeImageDisplayRequest,
   type NativeImageDisplayMediaType,
+  type NativeImageDisplayRegion,
   nativeImageDisplaySourceByteLimit,
 } from '../../src/native-image-display-bridge';
 import {
@@ -267,6 +269,151 @@ test('offline SVG renders Office text boxes without executing HTML or copying ac
     expect(await render('年度报告 &amp; 2026')).toBeGreaterThan(100);
     expect(await render('<h:script>2026</h:script>')).toBe(0);
     expect(await render('<h:img src="file:///unavailable"/>')).toBe(0);
+  } finally {
+    await codec.dispose();
+  }
+}, 15000);
+
+const svgData = (svg: string) => `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`;
+function officeSlide(...lines: (string | null)[]) {
+  const content = lines
+    .map(
+      (text) =>
+        `<div style="white-space:pre-wrap;text-align:center;font-size:18pt">${text === null ? '&#160;' : `<span style="font-size:18pt;color:#111111">${text}</span>`}</div>`,
+    )
+    .join('');
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100">
+    <foreignObject width="200" height="100">
+      <div xmlns="http://www.w3.org/1999/xhtml" style="display:flex;flex-direction:column;justify-content:center">${content}</div>
+    </foreignObject>
+  </svg>`;
+}
+
+test('Office SVG rewrites only inline slide images and escapes each line as plain text', () => {
+  const slide = officeSlide('A &amp; B', '&lt;script&gt;');
+  const labels = renderSvgTextBoxes(slide);
+  expect(labels).toContain('>A &amp; B</text>');
+  expect(labels).toContain('>&lt;script&gt;</text>');
+  const image = (uri: string) =>
+    `<svg xmlns="http://www.w3.org/2000/svg"><image href='${uri}' width="200" height="100"/></svg>`;
+  expect(renderSvgTextBoxes(image(svgData(slide)))).toBe(image(svgData(labels)));
+  for (const source of [
+    image(svgData(image(svgData(slide)))),
+    image(svgData(`<!DOCTYPE svg [<!ENTITY x "test">]>${slide}`)),
+    image(svgData(slide).replace(';base64,', ';charset=invalid;base64,')),
+    image(svgData(slide).replace(';base64,', ';base64,!')),
+    image(svgData(slide)).replace('<image ', '<use '),
+    image('file:///external.svg'),
+    image('https://example.invalid/external.svg'),
+    officeSlide('first', '<img src="file:///external.png"/>'),
+    officeSlide('a'.repeat(4096), 'b'),
+  ])
+    expect(renderSvgTextBoxes(source)).toBe(source);
+});
+
+test('Office SVG preserves blank paragraphs and explicit line breaks within styled text', () => {
+  const first = '确认范围、优先级';
+  const last = '与验收口径';
+  const separated = renderSvgTextBoxes(officeSlide(first, null, last));
+  const rows = [...separated.matchAll(/<text [^>]*\sy="([^"]+)"[^>]*>([^<]+)<\/text>/g)];
+  expect(rows.map((row) => row[2])).toEqual([first, last]);
+  expect(Number(rows[1]![1]) - Number(rows[0]![1])).toBeCloseTo(2 * 24 * 1.2);
+  for (const slide of [
+    officeSlide(first, '', last),
+    officeSlide(first, '&#160;', last),
+    officeSlide(first, null, last).replace('&#160;', ''),
+    officeSlide(`${first}\r\n\r\n${last}`),
+    officeSlide(`${first}&#10;&#10;${last}`),
+    officeSlide(`${first}\n\n${last}`).replace('flex-direction:column;', ''),
+  ])
+    expect(renderSvgTextBoxes(slide)).toBe(separated);
+  expect(renderSvgTextBoxes(officeSlide(first, '\n', last))).toBe(
+    renderSvgTextBoxes(officeSlide(first, null, null, last)),
+  );
+  const normal = officeSlide('A\nB').replace('pre-wrap', 'normal');
+  expect(renderSvgTextBoxes(normal).match(/<text /g)).toHaveLength(1);
+});
+
+test('offline SVG renders wrapped Base64, UTF-8, ordinary doctypes and dual image links', async () => {
+  const codec = service();
+  const slide = officeSlide('确认范围、优先级', '与验收口径');
+  const uri = svgData(slide);
+  const fallback = svgData(officeSlide('fallback'));
+  const render = async (attributes: string) => {
+    const bytes =
+      Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="200" height="100">
+      <rect width="200" height="100" fill="white"/>
+      <image width="200" ${attributes} height="100"/>
+    </svg>`);
+    const display = await codec.render({
+      source: { bytes },
+      mediaType: 'image/svg+xml',
+      edge: 512,
+      signal: signal(),
+    });
+    return sharp(display.bytes).greyscale().raw().toBuffer();
+  };
+  try {
+    const reference = await render(`href="${uri}"`);
+    expect(reference.filter((pixel) => pixel < 120).length).toBeGreaterThan(100);
+    const wrapped = uri.replace(/(.{64})/g, '$1\r\n  ');
+    const cases = {
+      charset: `href="${uri.replace(';base64,', ';charset=UTF-8;base64,')}"`,
+      wrapped: `xlink:href='${wrapped}'`,
+      hrefFirst: `href="${wrapped}" xlink:href="${fallback}"`,
+      hrefLast: `xlink:href="${fallback}" href="${uri}"`,
+      duplicate: `href="${uri}" xlink:href="${uri}"`,
+      doctype: `href="${svgData(`<!DOCTYPE svg>${slide}`)}"`,
+      system: `href="${svgData(`<?xml version="1.0"?><!DOCTYPE svg SYSTEM "about:blank">${slide}`)}"`,
+      lineBreak: `href="${svgData(officeSlide('确认范围、优先级\n与验收口径'))}"`,
+    };
+    for (const [name, attributes] of Object.entries(cases))
+      expect(hash(await render(attributes)), name).toBe(hash(reference));
+  } finally {
+    await codec.dispose();
+  }
+}, 15000);
+
+test('offline SVG contact sheets keep both lines of embedded Office slides at fit and zoom', async () => {
+  const codec = service();
+  const first = svgData(officeSlide('年度总结', 'Q4 &amp; 2026'));
+  const second = svgData(officeSlide('92%'));
+  const invalid = svgData(officeSlide('hidden', '<script>hidden</script>'));
+  const bytes =
+    Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="600" height="100">
+    <rect width="600" height="100" fill="white"/>
+    <image width="200" height="100" href="${first}"/>
+    <image x="200" width="200" height="100" xlink:href="${second}"/>
+    <image x="400" width="200" height="100" href="${invalid}"/>
+  </svg>`);
+  const render = (region?: NativeImageDisplayRegion) =>
+    codec.render({
+      source: { bytes },
+      mediaType: 'image/svg+xml',
+      edge: 512,
+      signal: signal(),
+      region,
+    });
+  try {
+    const overview = await render();
+    expect(overview).toMatchObject({ sourceWidth: 600, sourceHeight: 100, width: 512 });
+    const darkPixels = async (left: number) => {
+      const pixels = await sharp(overview.bytes)
+        .extract({ left, top: 0, width: 160, height: overview.height })
+        .greyscale()
+        .raw()
+        .toBuffer();
+      return pixels.filter((pixel) => pixel < 120).length;
+    };
+    expect(await darkPixels(5)).toBeGreaterThan(100);
+    expect(await darkPixels(175)).toBeGreaterThan(50);
+    expect(await darkPixels(345)).toBe(0);
+    const region = { left: 0, top: 0, width: 200, height: 100 };
+    const zoomed = await render(region);
+    const pixels = await sharp(zoomed.bytes).greyscale().raw().toBuffer();
+    const half = region.width * (region.height / 2);
+    expect(pixels.subarray(0, half).filter((pixel) => pixel < 120).length).toBeGreaterThan(100);
+    expect(pixels.subarray(half).filter((pixel) => pixel < 120).length).toBeGreaterThan(100);
   } finally {
     await codec.dispose();
   }

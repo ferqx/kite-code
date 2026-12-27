@@ -1,4 +1,4 @@
-import { previewUtf8, svgPreviewMediaType } from '@kite-ai/trajectory';
+import { svgPreviewMediaType } from '@kite-ai/trajectory';
 import sharp, { type SharpOptions } from 'sharp';
 import {
   isNativeImageDisplayMediaType,
@@ -20,7 +20,7 @@ import {
   imageDisplayWebpDimensions,
   isImageDisplayCodecEdge,
 } from './image-display-format';
-import { renderSvgTextBoxes } from './svg-text-boxes';
+import { readSvgSource, renderSvgTextBoxes } from './svg-text-boxes';
 
 // One-shot, byte-only codec. No file/URL inputs or application credentials.
 // Sequential reads and resize do not guarantee bounded libvips RSS: PNG may fully decode.
@@ -72,15 +72,10 @@ async function main() {
   if (mediaType !== (format === 'svg' ? svgPreviewMediaType : `image/${format}`))
     throw Error('native_image_display_format_unsupported');
   if (format === 'svg') {
-    const text = previewUtf8(input);
-    const svg = text?.replace(
-      /<!DOCTYPE\s+svg(?:\s+(?:PUBLIC\s+(?:"[^"]*"|'[^']*')\s+|SYSTEM\s+)(?:"[^"]*"|'[^']*'))?\s*>/u,
-      '',
-    );
-    if (!svg || /<!(?:DOCTYPE|ENTITY)\b/u.test(svg))
-      throw Error('native_image_display_format_unsupported');
+    const svg = readSvgSource(input);
+    if (!svg) throw Error('native_image_display_format_unsupported');
     // Passing bytes to librsvg provides no base file for resolving external resources.
-    input = Buffer.from(renderSvgTextBoxes(svg.replace(/^\s*<\?xml\b[^?]*\?>/u, '')));
+    input = Buffer.from(renderSvgTextBoxes(svg));
   }
   const raw =
     format === 'bmp'
