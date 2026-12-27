@@ -117,7 +117,7 @@ export async function buildImageDisplay(outdir: string) {
   const notices = terminalBundledNotices({
     repositoryRoot: repository,
     workspaceRoot: root,
-    names: ['sharp', 'libheif-js'],
+    names: ['sharp', 'libheif-js', 'saxes'],
   });
   await writeFile(
     join(target, 'THIRD_PARTY_BUNDLED.txt'),

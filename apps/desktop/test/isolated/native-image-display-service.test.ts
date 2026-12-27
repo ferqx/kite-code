@@ -248,6 +248,30 @@ test('BMP and SVG render bounded derivatives, and TIFF selects exact pages of di
   }
 }, 15000);
 
+test('offline SVG renders Office text boxes without executing HTML or copying active markup', async () => {
+  const codec = service();
+  try {
+    const render = async (body: string) => {
+      const source = Buffer.from(
+        `<svg xmlns="http://www.w3.org/2000/svg" xmlns:h="http://www.w3.org/1999/xhtml" width="240" height="80"><rect width="240" height="80" fill="#ffffff"/><foreignObject x="4" y="4" width="232" height="72"><h:div style="display:flex;justify-content:center"><h:div style="text-align:center"><h:span style="font-size:24pt;font-weight:bold;color:#111111">${body}</h:span></h:div></h:div></foreignObject></svg>`,
+      );
+      const display = await codec.render({
+        source: { bytes: source },
+        mediaType: 'image/svg+xml',
+        edge: 512,
+        signal: signal(),
+      });
+      const pixels = await sharp(display.bytes).greyscale().raw().toBuffer();
+      return pixels.filter((pixel) => pixel < 120).length;
+    };
+    expect(await render('年度报告 &amp; 2026')).toBeGreaterThan(100);
+    expect(await render('<h:script>2026</h:script>')).toBe(0);
+    expect(await render('<h:img src="file:///unavailable"/>')).toBe(0);
+  } finally {
+    await codec.dispose();
+  }
+}, 15000);
+
 test('inline SVG ignores referenced local images and rejects entity declarations', async () => {
   const codec = service();
   try {

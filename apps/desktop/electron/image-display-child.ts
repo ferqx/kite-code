@@ -20,6 +20,7 @@ import {
   imageDisplayWebpDimensions,
   isImageDisplayCodecEdge,
 } from './image-display-format';
+import { renderSvgTextBoxes } from './svg-text-boxes';
 
 // One-shot, byte-only codec. No file/URL inputs or application credentials.
 // Sequential reads and resize do not guarantee bounded libvips RSS: PNG may fully decode.
@@ -79,7 +80,7 @@ async function main() {
     if (!svg || /<!(?:DOCTYPE|ENTITY)\b/u.test(svg))
       throw Error('native_image_display_format_unsupported');
     // Passing bytes to librsvg provides no base file for resolving external resources.
-    input = Buffer.from(svg.replace(/^\s*<\?xml\b[^?]*\?>/u, ''));
+    input = Buffer.from(renderSvgTextBoxes(svg.replace(/^\s*<\?xml\b[^?]*\?>/u, '')));
   }
   const raw =
     format === 'bmp'
