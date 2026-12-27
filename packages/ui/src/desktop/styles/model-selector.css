@@ -134,7 +134,7 @@
 .model-effort-panel {
   flex: none;
   border-block-start: 1px solid var(--border);
-  padding: 10px 10px 6px;
+  padding: 6px 10px 2px;
 }
 .model-effort-heading {
   padding-inline: 0;
@@ -159,7 +159,7 @@
   --gem-depth: #071c82;
   --gem-edge: #426bb775;
   height: 32px;
-  margin-top: 7px;
+  margin-top: 4px;
 }
 .gem-slider[data-maximum="true"] {
   --gem-rim: #e1cfff;
