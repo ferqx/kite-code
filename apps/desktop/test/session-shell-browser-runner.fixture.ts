@@ -609,12 +609,16 @@ try {
                 .map((animation) => animation.effect!.getTiming().duration),
             );
           const readColor = (node: Element) => getComputedStyle(node).color;
+          const summary = model.locator('.model-effort-summary');
+          const muted = await popover.locator('.model-group-heading').first().evaluate(readColor);
           const checkEffort = async (label: string) => {
             assert.equal(await slider.getAttribute('aria-valuetext'), label);
             assert.equal(await effort.textContent(), label);
             const color = await effort.evaluate(readColor);
             assert.equal(await heading.locator('svg').evaluate(readColor), color);
-            assert.equal(await model.locator('.model-effort-summary').evaluate(readColor), color);
+            assert.notEqual(color, muted);
+            assert.equal(await summary.textContent(), label);
+            assert.equal(await summary.evaluate(readColor), muted);
             assert(await effort.evaluate((node) => node.scrollWidth <= node.clientWidth));
             const valueBox = (await effort.boundingBox())!;
             assert.equal(valueBox.x + valueBox.width, track.x + track.width);
@@ -703,7 +707,6 @@ try {
           await page.mouse.up();
           await page.mouse.move(track.x, track.y - 30);
           await checkEffort('Ultar');
-          assert.equal(await model.locator('.model-effort-summary').textContent(), 'Ultar');
           assert.deepEqual(await durations(), [1400, 4200]);
           const purple = await effort.evaluate(readColor);
           await rail.locator('.gem-release').waitFor({ state: 'detached' });
@@ -748,8 +751,16 @@ try {
           assert.equal(await rail.locator('.gem-release').count(), 0);
           await checkEffort('中');
           await page.emulateMedia({ reducedMotion: 'no-preference' });
+          await slider.press('Home');
           await page.keyboard.press('Escape');
           await popover.waitFor({ state: 'hidden' });
+          assert.equal(await summary.textContent(), '轻度');
+          assert.equal(await summary.evaluate(readColor), muted);
+          if (width === 1440) {
+            await page.locator('.composer-trailing').screenshot({
+              path: path.join(artifact, `${theme}-effort-summary.png`),
+            });
+          }
         }
         await permission.click();
         await page.getByRole('menu').waitFor();

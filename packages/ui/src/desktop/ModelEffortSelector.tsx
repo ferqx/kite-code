@@ -486,11 +486,7 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
           title={props.model ? `${props.model.provider} / ${props.model.name}` : undefined}
           disabled={disabled}
           suffix={
-            combined ? (
-              <span className="model-effort-summary" style={gemTone}>
-                {effortLabel}
-              </span>
-            ) : undefined
+            combined ? <span className="model-effort-summary">{effortLabel}</span> : undefined
           }
         >
           {modelLabel}
