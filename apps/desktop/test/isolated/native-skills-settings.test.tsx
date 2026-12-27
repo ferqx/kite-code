@@ -505,7 +505,12 @@ test('Skill details prioritize versioned Markdown, identify the builtin, and ret
       },
     } as NativeBridge;
     await render(bridge);
+    const icons = host.querySelectorAll('.kite-skill-icon > svg');
+    expect(icons).toHaveLength(2);
+    const builtinIcon = icons[0]!.innerHTML;
+    expect(icons[1]!.innerHTML).toBe(builtinIcon);
     await openDetail(host, 'browser-use');
+    expect(panelHost.querySelector('.plugin-entry-source > svg')?.innerHTML).toBe(builtinIcon);
     expect(panelHost.textContent).toContain('来源：内置技能');
     expect(panelHost.querySelector('.skill-document')?.getAttribute('aria-busy')).toBe('true');
     expect(panelHost.textContent).not.toContain('所需功能');
@@ -515,6 +520,7 @@ test('Skill details prioritize versioned Markdown, identify the builtin, and ret
     expect(panelHost.textContent).not.toContain('skill_capability_missing');
     expect(panelHost.textContent).not.toContain('browser.execute');
     await openDetail(host, 'Skill 0');
+    expect(panelHost.querySelector('.plugin-entry-source > svg')?.innerHTML).toBe(builtinIcon);
     expect(panelHost.querySelector('.provider-badge')).toBeNull();
     expect(panelHost.querySelector('.skill-document h1')?.textContent).toBe('skill-000');
     expect(panelHost.querySelector('.skill-document ol')?.textContent).toContain('保留正文🙂');
@@ -1313,8 +1319,9 @@ test('integration settings retry and reconcile only the selected built-in skill'
 });
 
 test('computer access denial stays off and returning from System Settings rechecks access', async () => {
-  await fixture(async (host, _root, render) => {
+  await fixture(async (host, _root, render, panel) => {
     let granted = false;
+    let disabled = false;
     const errors: string[] = [];
     const bridge: NativeBridge = {
       watch: () => () => undefined,
@@ -1328,10 +1335,10 @@ test('computer access denial stays off and returning from System Settings rechec
             id: 'computer-use',
             name: 'computer-use',
             source: null,
-            enabled: granted,
+            enabled: granted && !disabled,
             requiredCapabilities: ['macos.accessibility'],
             missingCapabilities: granted ? [] : ['macos.accessibility'],
-            state: granted ? 'available' : 'disabled',
+            state: granted && !disabled ? 'available' : 'disabled',
           },
         ]);
       },
@@ -1352,6 +1359,31 @@ test('computer access denial stays off and returning from System Settings rechec
       expect(toggle().getAttribute('aria-checked')).toBe(String(granted));
       expect(host.querySelector('[aria-label=电脑操控授权]')).toBeNull();
     }
+    await render(bridge);
+    const card = button(host, '查看 computer-use 详情');
+    expect(card.textContent).toContain('需辅助功能权限');
+    card.focus();
+    for (granted of [true, false]) {
+      await act(async () => {
+        window.dispatchEvent(new window.Event('focus'));
+      });
+      expect(button(host, '查看 computer-use 详情')).toBe(card);
+      expect(host.ownerDocument.activeElement).toBe(card);
+      expect(card.textContent?.includes('需辅助功能权限')).toBe(!granted);
+      expect(card.textContent).not.toContain('已禁用');
+    }
+    await openDetail(host, 'computer-use');
+    expect(panel.querySelector('.skill-document')?.textContent).toContain('系统设置');
+    expect(button(panel, '启用 computer-use').getAttribute('aria-checked')).toBe('false');
+    granted = true;
+    disabled = true;
+    await act(async () => {
+      window.dispatchEvent(new window.Event('focus'));
+    });
+    expect(card.textContent).toContain('已禁用');
+    expect(card.textContent).not.toContain('需辅助功能权限');
+    expect(panel.querySelector('.skill-document')?.textContent).not.toContain('系统设置');
+    expect(button(panel, '启用 computer-use').getAttribute('aria-checked')).toBe('false');
   });
 });
 

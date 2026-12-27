@@ -10,7 +10,6 @@ import {
   type ConfigurationEdit,
   type JsonObject,
   resolveConfiguration,
-  resourceFilter,
   resourceSelectionEdit,
 } from '@kite-ai/agent/config';
 import type { ProfileSelection } from '@kite-ai/agent/profile';
@@ -151,6 +150,18 @@ export function createDefaultSkillCatalogueSource(options: {
   const userRoot = dirname(options.userConfiguration.path);
   const explicit = options.explicit;
   const allowedCapabilities = [...(options.allowedCapabilities ?? [])];
+  function catalogueSettings(user: ReturnType<UserConfiguration['read']>, project: JsonObject) {
+    const { effective, allowedSkill, allowedTool } = resolveSettings({
+      defaults: options.defaults ?? defaultConfiguration,
+      user,
+      project,
+      explicit: explicit(),
+    });
+    const toolIds = (effective.tools ?? [])
+      .filter((tool) => tool.enabled !== false && allowedTool(tool.id))
+      .map((tool) => tool.id);
+    return { effective, skillAllowed: allowedSkill, toolIds };
+  }
   const knowledgeScope = createKnowledgeReadScope();
   const pending = new Set<Promise<unknown>>();
   const retainedPreparationFailures = new Set<
@@ -188,29 +199,21 @@ export function createDefaultSkillCatalogueSource(options: {
     } catch {
       return unavailableSkillCatalogue(context, 'workspace_configuration_unavailable');
     }
-    let effective: ReturnType<typeof resolveConfiguration>;
-    let skillAllowed: (id: string) => boolean;
+    let settings: ReturnType<typeof catalogueSettings>;
     let disabledSkills: ReadonlySet<string>;
     try {
       const user = options.userConfiguration.read();
-      const settings = resolveSettings({
-        defaults: options.defaults ?? defaultConfiguration,
-        user,
-        project: readProject(root, options.userConfiguration.path),
-        explicit: explicit(),
-      });
-      skillAllowed = settings.allowedSkill;
+      settings = catalogueSettings(user, readProject(root, options.userConfiguration.path));
       disabledSkills = await effectiveDisabledSkills(
         disabledUserSkillIds(user.value),
         options.computerAccess,
       );
-      effective = settings.effective;
+      const { effective } = settings;
       effective.skills = projectSkills(root, options.userConfiguration.path, effective.skills);
     } catch {
       return unavailableSkillCatalogue(context, 'configuration_unavailable');
     }
-    const toolIds =
-      effective.tools?.filter((tool) => tool.enabled !== false).map((tool) => tool.id) ?? [];
+    const { effective, skillAllowed, toolIds } = settings;
     const source = createConfiguredSkillSource({
       knowledgeScope,
       workspaceRoot: root,
@@ -277,22 +280,17 @@ export function createDefaultSkillCatalogueSource(options: {
     if (context.afterId && !context.revision) throw new AgentError('invalid_skill_catalogue_query');
     if ((await context.runtime.getMetadata()).storeId !== context.storeId)
       throw new AgentError('store_identity_mismatch');
-    let effective: ReturnType<typeof resolveConfiguration>;
+    let settings: ReturnType<typeof catalogueSettings>;
     let user: ReturnType<UserConfiguration['read']>;
     let disabledSkills: ReadonlySet<string>;
     try {
       user = options.userConfiguration.read();
       disabledSkills = disabledUserSkillIds(user.value);
-      effective = resolveConfiguration({
-        defaults: options.defaults ?? defaultConfiguration,
-        user: user.value,
-        explicit: explicit(),
-      });
+      settings = catalogueSettings(user, {});
     } catch {
       return { page: unavailableUserSkillCatalogue(context, 'configuration_unavailable') };
     }
-    const toolIds =
-      effective.tools?.filter((tool) => tool.enabled !== false).map((tool) => tool.id) ?? [];
+    const { effective, skillAllowed, toolIds } = settings;
     // A saved off preference and missing macOS authorization are independent.
     const access = await effectiveDisabledSkills(new Set(), options.computerAccess);
     const source = createConfiguredSkillSource({
@@ -300,7 +298,7 @@ export function createDefaultSkillCatalogueSource(options: {
       userRoot,
       profile,
       skills: effective.skills,
-      skillAllowed: resourceFilter(user.resources.skills),
+      skillAllowed,
       disabledSkills: new Set([...disabledSkills, ...access]),
       installedUserSkills: await discoverInstalledUserSkills(userRoot, options.agentsRoot),
       toolIds,

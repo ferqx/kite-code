@@ -269,11 +269,6 @@
 .plugin-content-row[aria-expanded="true"] > svg {
   rotate: 90deg;
 }
-.plugin-content-row .kite-skill-icon {
-  width: 2.125rem;
-  height: 2.125rem;
-  border-radius: 0.625rem;
-}
 .plugin-tools-empty {
   flex-wrap: wrap;
 }

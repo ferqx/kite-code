@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { verifyHistoryIsolation, verifyReplyMetadata } from './history-isolation-browser.fixture';
-import { artifact, browser, historyIsolation, server } from './prompt-browser-session.fixture';
+import {
+  artifact,
+  browser,
+  historyIsolation,
+  server,
+  verifyPrimaryButtonPress,
+} from './prompt-browser-session.fixture';
 import { promptText } from './prompt-editor-text.fixture';
 import { verifyCompression, verifyReferences } from './prompt-references.fixture';
 import type {} from './prompt-send-browser.fixture';
@@ -99,6 +105,7 @@ async function verifyMessageEdit(theme: 'light' | 'dark', width: number) {
       return { actual: canvas.fillStyle, primary };
     });
     assert.equal(sendColors.actual, sendColors.primary);
+    await verifyPrimaryButtonPress(send);
     assert.equal(
       await original.evaluate(
         (element) =>

@@ -98,7 +98,7 @@ export function CatalogueDetail({
         <div className="plugin-entry-identity">
           {source && (
             <div className="plugin-entry-source">
-              <StoreIcon name={cover === 'skill' ? 'BookOpen' : 'Box'} size={16} />
+              <StoreIcon name={cover === 'skill' ? 'Skill' : 'Box'} size={16} />
               {source}
             </div>
           )}
@@ -171,7 +171,7 @@ export function CatalogueCard({
       >
         {skill ? (
           <span className="kite-skill-icon">
-            <StoreIcon name="BookOpen" size={19} />
+            <StoreIcon name="Skill" size={24} />
           </span>
         ) : (
           <PluginIdentity id={id} name={name} />

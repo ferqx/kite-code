@@ -6,6 +6,7 @@ export default {
     'Let Kite browse and interact with web pages. You can still browse manually, search, and read pages when this is off.',
   'controlStatusUnavailable': 'Cannot read the status of the built-in skill {0}.',
   'retryControl': 'Retry',
+  'accessibilityRequired': 'Accessibility permission required',
   'controlAccessRequired':
     'In System Settings → Privacy & Security, add and allow Kite under Accessibility or System & App Protection Overrides, then try again.',
   'systemDefault': 'System default',

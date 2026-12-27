@@ -163,11 +163,7 @@
   display: grid;
   flex: none;
   place-items: center;
-  width: 2.5rem;
-  height: 2.5rem;
-  border-radius: 0.75rem;
-  color: var(--prompt-skill-foreground, var(--foreground));
-  background: color-mix(in srgb, currentColor 9%, transparent);
+  color: var(--navigation-foreground);
 }
 .kite-plugin-empty,
 .kite-plugin-storefront .provider-empty {

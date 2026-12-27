@@ -90,7 +90,24 @@ function uninstallError(code: string) {
   }
 }
 
+function requiresMacAccessibility(entry: SkillEntry) {
+  return (
+    entry.id === 'computer-use' &&
+    isNativeBuiltinSkill(entry) &&
+    entry.requiredCapabilities.includes('macos.accessibility')
+  );
+}
+
+function missingMacAccessibility(entry: SkillEntry) {
+  return (
+    entry.state === 'disabled' &&
+    requiresMacAccessibility(entry) &&
+    entry.missingCapabilities.includes('macos.accessibility')
+  );
+}
+
 function skillStatusLabel(entry: SkillEntry) {
+  if (missingMacAccessibility(entry)) return displayText('settings', 'accessibilityRequired');
   if (entry.state === 'disabled') return displayText('settings', 'skillsSettingsDisabled');
   if (entry.state === 'unavailable' && entry.reason !== 'skill_capability_missing')
     return displayText('settings', 'needsAttention');
@@ -256,7 +273,7 @@ export function NativeSkillsSettings({
   const origin = useRef<HTMLElement | null>(null);
   const skillMark = (
     <span className="kite-skill-icon">
-      <StoreIcon name="BookOpen" size={20} />
+      <StoreIcon name="Skill" size={24} />
     </span>
   );
   const detailHeading = useRef<HTMLHeadingElement>(null);
@@ -563,14 +580,18 @@ export function NativeSkillsSettings({
         : undefined,
     [scope, skillId, skillVersion, revision],
   );
+  const refreshAccessOnFocus =
+    surface === 'controls' ||
+    skillId === 'computer-use' ||
+    (!selectedPanel && userEntries?.some(requiresMacAccessibility));
   useEffect(() => {
-    if (surface !== 'controls' && skillId !== 'computer-use') return;
+    if (!refreshAccessOnFocus) return;
     const refreshAccess = () => {
       if (!enablementFlight.current) setRefresh((value) => value + 1);
     };
     window.addEventListener('focus', refreshAccess);
     return () => window.removeEventListener('focus', refreshAccess);
-  }, [surface, skillId]);
+  }, [refreshAccessOnFocus]);
   const documentKey = documentIdentity ? JSON.stringify(documentIdentity) : '';
   const [document, setDocument] = useState<{
     key: string;
@@ -1366,7 +1387,9 @@ export function NativeSkillsSettings({
                     aria-label={settingsCopy('skillContent')}
                     aria-busy={currentDocument?.busy || undefined}
                   >
-                    {currentDocument?.body !== undefined ? (
+                    {missingMacAccessibility(entry) ? (
+                      <p>{settingsCopy('controlAccessRequired')}</p>
+                    ) : currentDocument?.body !== undefined ? (
                       <MessageContent text={markdownBody(currentDocument.body)} />
                     ) : currentDocument?.error ? (
                       <div className="skill-read-failure">
@@ -1385,7 +1408,7 @@ export function NativeSkillsSettings({
                       <p>{settingsCopy('skillContentUnreadable')}</p>
                     ) : null}
                   </section>
-                  <SkillStatus entry={entry} />
+                  {!missingMacAccessibility(entry) && <SkillStatus entry={entry} />}
                   {entry.reason && entry.reason !== 'skill_capability_missing' && (
                     <p className="skill-detail-notice">{reasonLabel[entry.reason]}</p>
                   )}

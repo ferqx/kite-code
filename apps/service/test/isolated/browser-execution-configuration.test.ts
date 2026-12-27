@@ -196,7 +196,7 @@ async function scenario(kind: string) {
       return { ...binding, model: currentModel };
     },
   });
-  host.permissionManagement?.(runtime);
+  const permissions = host.permissionManagement!(runtime);
   try {
     await runtime.createWorkspace({
       expectedStoreId: storeId,
@@ -222,6 +222,28 @@ async function scenario(kind: string) {
       mode: 'full',
       trusted: true,
     });
+    const catalogue = host.skillCatalogue!;
+    const scope = { runtime, storeId, subjectId: 'owner' };
+    const browserSkill = async (project: boolean) => {
+      const page = project
+        ? await catalogue.list({
+            ...scope,
+            permissions,
+            workspaceId: 'workspace',
+            desktopPaired: true,
+          })
+        : await catalogue.listUser!(scope);
+      expect(page.availability).toBe('available');
+      return page.entries.find(({ id }) => id === 'browser-use');
+    };
+    const ready = !browserDisabled && workerAvailable;
+    for (const project of [false, true]) {
+      expect(await browserSkill(project)).toMatchObject({
+        enabled: true,
+        state: ready ? 'available' : 'unavailable',
+        missingCapabilities: ready ? [] : ['browser.execute'],
+      });
+    }
     await runtime.submitCommand({
       expectedStoreId: storeId,
       sessionId: 'session',
@@ -452,7 +474,19 @@ async function scenario(kind: string) {
     }
     expect(networkRequests).toBe(0);
     expect(existsSync(join(root, 'browser-private'))).toBe(false);
+    if (kind === 'available') {
+      const restricted = { tools: { mode: 'all', exclude: ['browser.execute'] } };
+      const project = join(workspace, '.kite-code');
+      mkdirSync(project, { recursive: true });
+      writeFileSync(join(project, 'kite-code.jsonc'), JSON.stringify({ agent: restricted }));
+      expect(await browserSkill(true)).toMatchObject({ state: 'unavailable' });
+      expect(await browserSkill(false)).toMatchObject({ state: 'available' });
+      configuration.agent = restricted;
+      save();
+      expect(await browserSkill(false)).toMatchObject({ state: 'unavailable' });
+    }
   } finally {
+    await host.skillCatalogue?.dispose?.();
     await runtime.close();
     globalThis.fetch = originalFetch;
     rmSync(root, { recursive: true, force: true });

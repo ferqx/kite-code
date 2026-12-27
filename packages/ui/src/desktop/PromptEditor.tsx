@@ -1,4 +1,4 @@
-import { AiBookIcon, AiElementsIcon, File01Icon } from '@hugeicons/core-free-icons';
+import { AiElementsIcon, File01Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
   Fragment,
@@ -28,6 +28,7 @@ import {
   promptShortcutToken,
 } from './prompt-shortcuts';
 import { useReadGate } from './ReadGate';
+import { skillIcon } from './skill-icon';
 
 export interface PromptEditorHandle {
   focus(): void;
@@ -657,7 +658,7 @@ const referenceLabels = {
   },
 };
 const referencePlaceholderRows = Array.from({ length: 12 }, (_, index) => `row-${index}`);
-const referenceIcons = { file: File01Icon, skill: AiBookIcon, plugin: AiElementsIcon };
+const referenceIcons = { file: File01Icon, skill: skillIcon, plugin: AiElementsIcon };
 
 export function PromptReferenceIcon({ kind }: { kind: keyof typeof referenceIcons }) {
   return (

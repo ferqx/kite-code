@@ -80,6 +80,7 @@ export function registerSelectionTests() {
     const skills = [
       ['code-simplification', 'code-simplification', 'workspace'],
       ['browser-use', 'browser-use', 'builtin'],
+      ['computer-use', 'computer-use', 'builtin'],
       ['document-before-commit', 'document-before-commit', 'workspace'],
       ['kite.skill-creator', 'skill-creator', 'builtin'],
       ['kite.skill-installer', 'skill-installer', 'builtin'],
@@ -242,6 +243,9 @@ export function registerSelectionTests() {
           ids,
         });
       expect(await resolve(['skill:office.xlsx'])).toMatchObject({ unavailableIds: [] });
+      expect(await resolve(['skill:browser-use', 'skill:computer-use'])).toMatchObject({
+        unavailableIds: [],
+      });
       await expect(resolve(['skill:document-before-commit'])).rejects.toThrow(
         'prompt_references_unavailable',
       );

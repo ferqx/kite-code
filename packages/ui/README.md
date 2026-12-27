@@ -186,6 +186,8 @@ Shell 工具行与当前工具的思维链摘要使用原命令或已核实的�
 
 桌面的公共按钮、原生样式按钮、确认操作、胶囊选择器和标签触发器复用[按钮标签](src/desktop/components/ui/button-label.tsx)。按钮标签和下拉触发器的值使用完整文字行盒。采用相同字号和行高的控件在同一行内共用文字基线，图标在各自控件内居中。选择器与会话标签在可用宽度内显示省略号，保留中文及英文下伸字形。
 
+桌面[主按钮](src/desktop/styles/shell.css)在指针拖出后仍可能匹配 `:active`。因此 `.primary` 将 `--control-pressed` 设为主按钮底色，避免通用的半透明按下底色与主按钮文字失去对比。键盘聚焦时按住空格键沿用悬停色。[浏览器回归](../../apps/desktop/test/prompt-browser-session.fixture.ts)在技能试用和消息编辑发送按钮上核对拖出、拖回、松开与键盘按下。
+
 标签组采用胶囊圆角时，内部标签的选中底色和焦点轮廓也使用胶囊圆角。 [共享标签样式](src/desktop/style.css)
 
 2026-11-07，Windows x64／Bun1.4.4，`5d39518e1`加本轮公共控件调整：[选择字段](test/isolated/select-field.test.tsx)、[侧栏菜单](test/isolated/desktop-sidebar.test.tsx)、[Native页面](../../apps/desktop/test/isolated/native-new-conversation-dom.test.tsx)、[会话标签](test/isolated/desktop-session-tabs.test.tsx)及[定时任务](test/isolated/scheduled-tasks.test.tsx)五份完整回归155项／2859断言通过，UI／Desktop类型、五文件Biome与生产Vite编译通过。隔离浏览器逐步核实际公共组件和Native页面的深浅主题、中英文、13／14px、210px长名称截断、下拉选择、复选／单选切换、键盘标签切换、输入、Escape及返回会话；下拉与菜单勾选由偏上约2.3px收敛至中心偏差0，主题菜单标记由24px改为14px，胶囊文字沿起始端对齐，前后图标保留完整尺寸。返回后草稿保留，用户与助手消息各一份，浏览器无错误或警告。此为实际组件与生产资产的隔离验证，未重验完整安装版Electron、真实Service或其他平台。本机原始证据已缺失。
@@ -234,7 +236,9 @@ Desktop 入口导出公共 shadcn Input、Textarea、Select 和 Switch 供 Nativ
 
 [公共 Button](src/desktop/components/ui/button.tsx)按[桌面规范](../../docs/handbook/clients/desktop/README.md)提供 `icon-xs/icon-sm/icon/icon-lg` 四档，消费[共享样式](src/desktop/style.css)的 `--icon-button-size-*`、`--icon-button-size` 与公共 `--button-radius`；各档显式取消 padding、内部 gap 和最小高度叠加，使用居中图标形成固定留白。普通SVG默认消费`--ui-icon-size:14px`，Button、菜单、Command、Spinner及Trace／Marker沿同一变量；原16px的工具／轮次箭头、输入操作及菜单局部覆盖同步调整，按钮点击区域和图标轨道容器尺寸保持，原独立的大图标按用途保留。文字按钮的 padding／min-height 规则排除所有 `icon*` 尺寸，包装 Button、设置、审批及结果区域保持同一几何规则。输入区和侧栏切换使用32px标准档，标签关闭、审批翻页和代码复制使用24px紧凑档，移除相关局部尺寸与图标覆盖。
 
-桌面端的 AI 功能使用 Hugeicons 免费包。侧栏与详情共用对应的功能图形，技能引用和插件目录使用 AI 书本，网页搜索和网页读取使用不同图形。[插件目录图标](src/desktop/StoreIcon.tsx)由 UI 包提供，宿主按分类选用。文件类型、品牌、置顶状态和运行中动画沿用各自的图标。
+桌面端的 AI 功能使用 Hugeicons 免费包和自绘图标。侧栏与详情共用对应的功能图形，网页搜索和网页读取使用不同图形。[插件目录图标](src/desktop/StoreIcon.tsx)由 UI 包提供，宿主按分类选用。文件类型、品牌、置顶状态和运行中动画沿用各自的图标。
+
+技能卡片、详情、设置、引用和工具行共用[单色三层折纸图标](src/desktop/skill-icon.ts)，不随技能来源或启用状态变化。卡片和列表使用导航前景色，图标背景透明。加载技能时，工具行里只有最上层轻微抬起再落下。应用分类「文档与知识库」保留原有图标。
 
 [SettingsNavigationIcon](src/desktop/SettingsNavigationIcon.tsx)使用 Hugeicons 免费线性图标，主侧栏设置入口使用齿轮，设置页按常规、外观、模型与推理、工具与能力、执行环境、模型提供商、网络与安全分别使用滑杆、明暗对比、AI 大脑、工具组合、AI 编程、AI 云和 AI 安全图标。导航图标统一标记`data-icon="inline-start"`与`aria-hidden`；宿主沿共享14px尺寸变量控制布局，图标不增加Tab停靠或业务行为。
 
@@ -402,7 +406,7 @@ Composer 的图片卡片保持固定预览区域，接受宿主交付的小尺�
 
 [`@` 候选菜单](src/desktop/PromptEditor.tsx)使用同一标签样式呈现技能来源和根目录文件所属项目。长项目名在窄菜单中省略，悬停可看到完整名称。子目录文件继续以辅助文字显示相对路径。
 
-输入框的 `@` 引用与桌面发现页共用[蓝色和紫色的主题色变量](src/desktop/style.css)。蓝色用于一般引用和 MCP 图标，紫色用于技能引用和技能图标。输入框与用户消息复用引用的文字、底色和圆角，引用底色两侧默认各留 2px。引用之间只有空白时，接缝两侧各留 1px。直接相邻时沿文字边缘收住。光标和换行按原文对齐。删除空格后，编辑器、草稿关联和消息渲染仍按顺序识别每个已选引用。
+输入框的 `@` 引用使用[主题色变量](src/desktop/style.css)。一般引用使用蓝色，技能引用文字使用紫色。输入框与用户消息复用引用的文字、底色和圆角，引用底色两侧默认各留 2px。引用之间只有空白时，接缝两侧各留 1px。直接相邻时沿文字边缘收住。光标和换行按原文对齐。删除空格后，编辑器、草稿关联和消息渲染仍按顺序识别每个已选引用。
 
 用户确认提示词输入不再渲染Markdown。[PromptEditor](src/desktop/PromptEditor.tsx)使用原生多行`Textarea`编辑原始字符串，不解析、序列化或预览Markdown；已移除Milkdown、Lexical和专用编辑依赖。用户消息和Agent回复复用[MessageContent](src/desktop/MessageContent.tsx)，[PromptMarkdown](src/desktop/PromptMarkdown.tsx)仅增加用户正文高度与展开控件，内部复用同一renderer，沿同一GFM／CJK／公式及扩展语义显示表格、提示块、脚注、代码和图表。长文折叠按已显示 Markdown 的几何计算，读权限核对只控制操作，展开的位置不等待历史读取。HTML不执行，Markdown图片不发起资源读取，附件仍走Composer原流程。当前取舍见[纯文本输入决定](../../.agents/notes/implemented/bug-fix/2026-11-07-plain-prompt-markdown-messages.md)。
 

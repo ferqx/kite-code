@@ -4,7 +4,12 @@ import path from 'node:path';
 import { appConnectionGuides, apps as bundledApps } from '@kite-ai/plugins';
 import type { NativeGoogleWorkspaceRequest } from '../src/google-workspace-bridge';
 import { pluginConnectionsFixture } from './plugin-connections.fixture';
-import { artifact, browser, server } from './prompt-browser-session.fixture';
+import {
+  artifact,
+  browser,
+  server,
+  verifyPrimaryButtonPress,
+} from './prompt-browser-session.fixture';
 import type {} from './prompt-send-browser.fixture';
 
 // Run with an empty directory first, then reopen the same installation with a
@@ -822,6 +827,16 @@ export async function verifyPluginConnections(
     );
     const trial = detail.getByRole('button', { name: '立即试用' });
     assert(await trial.isEnabled());
+    assert.equal(await trial.getAttribute('data-slot'), 'button');
+    assert.equal(await trial.getAttribute('data-variant'), 'default');
+    assert(
+      await trial.evaluate((button) => {
+        const style = getComputedStyle(button);
+        return style.borderRadius === style.getPropertyValue('--button-radius').trim();
+      }),
+      'the skill trial action uses the shared button radius',
+    );
+    await verifyPrimaryButtonPress(trial);
     const header = await toggle.boundingBox();
     await toggle.click();
     await detail.getByRole('switch', { checked: false }).waitFor();

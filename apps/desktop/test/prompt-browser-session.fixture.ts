@@ -1,8 +1,9 @@
+import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync } from 'node:fs';
 import path from 'node:path';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import { chromium } from 'playwright';
+import { chromium, type Locator } from 'playwright';
 import { build } from 'vite';
 import { countHistoryRenders } from './history-isolation-browser.fixture';
 import type {} from './prompt-send-browser.fixture';
@@ -76,3 +77,43 @@ if (process.argv.includes('--observe')) {
   process.exit(0);
 }
 export const cases: unknown[] = [];
+
+export async function verifyPrimaryButtonPress(button: Locator) {
+  const { mouse, keyboard } = button.page();
+  const paint = () =>
+    button.evaluate(async (node) => {
+      await Promise.all(node.getAnimations().map((animation) => animation.finished));
+      const style = getComputedStyle(node);
+      return {
+        active: node.matches(':active'),
+        hover: node.matches(':hover'),
+        background: style.backgroundColor,
+        color: style.color,
+      };
+    });
+  await mouse.move(0, 0);
+  const rest = await paint();
+  await button.hover();
+  const hover = await paint();
+  await mouse.down();
+  try {
+    await mouse.move(0, 0);
+    assert.deepEqual(await paint(), { ...rest, active: true, hover: false });
+    await button.hover();
+    assert.deepEqual(await paint(), { ...hover, active: true, hover: true });
+  } finally {
+    await mouse.move(0, 0);
+    await mouse.up();
+  }
+  assert.deepEqual(await paint(), rest);
+
+  await button.focus();
+  await keyboard.down('Space');
+  try {
+    assert.deepEqual(await paint(), { ...hover, active: true, hover: false });
+  } finally {
+    // Cancel the keyboard press without invoking the action.
+    await button.blur();
+    await keyboard.up('Space');
+  }
+}

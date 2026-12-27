@@ -346,6 +346,8 @@ Native 全局 Skills 目录经 [Main 的有限 reader](../../apps/desktop/electr
 
 用户级技能开关由配对 Desktop 私有请求绑定实际 Store、完整用户目录 revision 和技能 ID，在 Service 的同一用户配置内写入。包内技能与 MCP 的开关绑定当前受管安装记录，按原 SQLite 发布事务核对。开关改变工作区和新任务可选择的组件，权限与执行校验仍由原各 owner 决定。实现归 [用户目录](../../apps/service/README.md#同源-skill-知识目录)与 [受管来源](../../apps/service/README.md#agent-plugins-受管来源)。
 
+[技能目录](../../apps/service/src/skill-catalogue.ts)按当前宿主能力、用户工具选择和适用的项目限制判断技能依赖是否满足。桌面端的[引用搜索和发送前复核](../../apps/desktop/electron/caller/references.ts)只接受已启用且可用的技能。引用不授予网页或电脑控制权限。
+
 [本实例生命周期](../../packages/agent/src/lifecycle.README.md)以同步真实 busy 检查与封门实现 if_idle；status 采样不授权稍后的关闭。已受理准备、owner 接管、后台 operation 和未完成 cleanup 参与同一边界，重复关闭共用完成 Promise。只收束本实例真实拥有的工作，不因保存 command ID 就取消另一 Service 已接管的命令。普通 GET 不算执行 busy，但最终 Store 关闭等待原读取资源排空；Service 的窄 beforeResourceClose 回调先封最后业务资源入口再排空。未确认停止或清理失败保留原资源、profile 锁及诊断 HTTP，状态为 drain_failed，不伪造 completed。
 
 长期运行与改动规范：累计已完成的会话、执行、消息和已关闭资源不能成为正常 Loop 的准入配额；同时活跃资源、单页、单批和实际未知结果可以有明确界限。正常竞争通过可取消的背压、分页或流式读取恢复进展，不能把部分扫描当全集，不能盲目重放已提交或未知效果。新功能、重构与升级必须核获取→等待→释放顺序，不新增全局锁来掩盖拥塞；短SQL事务和内部互斥不得跨 await 等待模型、用户或子资源，不持父许可等待获取子许可，清理不能互相等待。Session/Profile的OS所有权和执行permit按原实际寿命持有，不能以避免等待为由提前归还；确需同步时用运行证据核顺序、取消、关闭、异常释放和无循环等待。确认结束的热对象、许可和原生句柄及时回收，未知仍保准确 owner/generation 和证明。验收覆盖累计千次 child/reviewer、超过连接旧配额的完整关闭/重连、产物饱和恢复、精确取消、崩溃恢复和任务完成后的零新派发；加速回归不能代数天数周 soak。当前负责实现与证据归[Agent](../../packages/agent/README.md)、[Store](../../packages/agent/src/storage/README.md)、[MCP](../../packages/agent/src/mcp/README.md)和[Artifact](../../packages/agent/src/artifacts/README.md)。

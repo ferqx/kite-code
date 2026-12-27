@@ -6,6 +6,7 @@ export default {
     'Kite가 웹 페이지를 탐색하고 조작합니다. 꺼도 직접 탐색하거나 검색하고 페이지를 읽을 수 있습니다.',
   'controlStatusUnavailable': '기본 제공 스킬 {0}의 상태를 확인할 수 없습니다.',
   'retryControl': '다시 시도',
+  'accessibilityRequired': '손쉬운 사용 권한 필요',
   'controlAccessRequired':
     '시스템 설정 → 개인정보 보호 및 보안의 손쉬운 사용 또는 시스템 및 앱 보호 재정의에서 Kite를 추가하고 허용한 후 다시 시도하세요.',
   'systemDefault': '시스템 기본값',

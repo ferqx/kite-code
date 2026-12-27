@@ -225,7 +225,7 @@ const motion: Record<ToolGlyph, [number, IconPose]> = {
     },
   ],
   findSkill: [3200, (t, s) => [pose(10.4, 10.4, 90 * t + 6 * s, 1 + 0.16 * s)]],
-  skill: [3100, (t, s) => [pose(18, 6.05, 90 * t + 7 * s, 0.84 - 0.115 * s, -0.32, -0.22 * s)]],
+  skill: [2700, (_t, _s, c) => [move(0, 0.65 * (c - 1))]],
   sources: [
     2240,
     (t) =>

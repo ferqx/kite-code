@@ -5,6 +5,7 @@ export default {
   'browserControlHint': '讓 Kite 瀏覽及操作網頁。關閉後仍可手動瀏覽、搜尋和讀取網頁。',
   'controlStatusUnavailable': '無法讀取內建技能 {0} 的目前狀態。',
   'retryControl': '重試',
+  'accessibilityRequired': '需要輔助使用權限',
   'controlAccessRequired':
     '請在「系統設定 → 隱私權與安全性」的輔助使用或系統與 App 保護覆寫列表中加入並允許 Kite，然後重試。',
   'systemDefault': '系統預設應用',

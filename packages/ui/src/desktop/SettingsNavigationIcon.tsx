@@ -1,5 +1,4 @@
 import {
-  AiBookIcon,
   AiBrain01Icon,
   AiBrowserIcon,
   AiCloud01Icon,
@@ -15,6 +14,7 @@ import {
   SlidersHorizontalIcon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
+import { skillIcon } from './skill-icon';
 
 const icons = {
   general: Settings02Icon,
@@ -30,14 +30,14 @@ const icons = {
   back: ArrowLeft02Icon,
   webSearch: AiSearch01Icon,
   mcp: PlugSocketIcon,
-  skills: AiBookIcon,
+  skills: skillIcon,
 } as const;
 
 export function SettingsNavigationIcon({ name }: { name: keyof typeof icons }) {
   return (
     <HugeiconsIcon
       icon={icons[name]}
-      strokeWidth={1.75}
+      strokeWidth={name === 'skills' ? undefined : 1.75}
       data-icon="inline-start"
       aria-hidden="true"
     />

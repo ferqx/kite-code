@@ -5,6 +5,7 @@ export default {
   'browserControlHint': '让 Kite 浏览和操作网页。关闭后仍可手动浏览、搜索和读取网页。',
   'controlStatusUnavailable': '无法读取内置技能 {0} 的当前状态。',
   'retryControl': '重试',
+  'accessibilityRequired': '需辅助功能权限',
   'controlAccessRequired':
     '请在「系统设置 → 隐私与安全」的辅助功能或「系统与 App 保护覆盖」列表中添加并允许 Kite，然后返回重试。',
   'systemDefault': '系统默认应用',

@@ -454,11 +454,14 @@ body {
     line-height: 24px;
   }
   .primary {
+    /* A button stays :active after the pointer leaves it. Keep its solid fill. */
+    --control-pressed: var(--primary);
     background: var(--primary);
     color: var(--primary-foreground);
     border-color: var(--primary);
   }
-  .primary:hover:is(:not(:disabled), [data-read-gated="true"]) {
+  .primary:hover:is(:not(:disabled), [data-read-gated="true"]),
+  .primary:focus-visible:active {
     background: var(--primary-hover);
   }
   .ghost,

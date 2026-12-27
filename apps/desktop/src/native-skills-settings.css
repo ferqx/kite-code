@@ -139,16 +139,8 @@
   align-items: center;
   gap: 0.75rem;
 }
-.skill-actions .skill-try {
-  margin-inline-start: auto;
-}
 .skill-actions:empty {
   display: none;
-}
-.kite-client .skill-actions .skill-try {
-  background: var(--foreground);
-  color: var(--page-background);
-  border-radius: 999px;
 }
 .kite-client .skill-actions .provider-delete-link {
   background: color-mix(in srgb, var(--destructive) 12%, transparent);
@@ -175,13 +167,30 @@
   color: var(--foreground);
 }
 
+.skills-settings .kite-marketplace-card-copy {
+  container: skill-card / inline-size;
+}
 .skills-settings .kite-marketplace-card-title {
   flex-wrap: nowrap;
 }
 .skills-settings .kite-marketplace-card-meta {
   flex-shrink: 0;
-  max-inline-size: 48%;
+  max-inline-size: 60%;
 }
 .skills-settings .kite-marketplace-description {
   block-size: 2lh;
+}
+
+@container skill-card (max-width: 17rem) {
+  .skills-settings .kite-marketplace-card-title {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .skills-settings .kite-marketplace-card-meta {
+    max-inline-size: 100%;
+  }
+  .skills-settings .kite-marketplace-description {
+    block-size: 1lh;
+    -webkit-line-clamp: 1;
+  }
 }

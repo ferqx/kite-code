@@ -1,6 +1,5 @@
 import {
   AiArtIcon,
-  AiBookIcon,
   AiChat01Icon,
   AiComputerIcon,
   AiEditingIcon,
@@ -29,6 +28,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './comp
 import { displayText, useTranslation } from './i18n';
 import { cn } from './lib/utils';
 import { mcpLoginToolLabel } from './mcp-login-presentation';
+import { skillIcon } from './skill-icon';
 import { statusLabel } from './status';
 import { canDisplayToolOutcome } from './tool-receipt-display';
 import type { Message } from './types';
@@ -802,7 +802,7 @@ export function toolIcon(message: Message) {
       return BookOpen01Icon;
     case 'load_skill':
     case 'read_skill_resource':
-      return AiBookIcon;
+      return skillIcon;
     case 'search_skills':
     case 'search_tools':
     case 'tool_search':

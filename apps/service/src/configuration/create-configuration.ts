@@ -285,7 +285,12 @@ export function createConfiguration(
       profile: options.profile,
       explicit: () => explicitConfiguration(explicit),
       managedPluginSkills: (workspaceId) => plugins.skills(workspaceId),
-      allowedCapabilities: options.allowedToolCapabilities,
+      allowedCapabilities: [
+        ...(options.allowedToolCapabilities ?? []),
+        ...(options.desktopBrowser && processBindings.browser.executionAvailable
+          ? ['browser.execute']
+          : []),
+      ],
       computerAccess: options.computerAccess,
     }),
     diagnosticSource: createDefaultHostStatusSource({

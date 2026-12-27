@@ -18,6 +18,7 @@ import {
   HeadsetIcon,
   Location01Icon,
   LockedIcon,
+  MessageSquarePlusIcon,
   MoreHorizontalIcon,
   Package01Icon,
   PaintBoardIcon,
@@ -26,17 +27,20 @@ import {
   WorkflowIcon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
+import { skillIcon } from './skill-icon';
 
 const icons = {
   Checklist: CheckListIcon,
   FileText: File01Icon,
   Comments: AiChat01Icon,
+  NewChat: MessageSquarePlusIcon,
   Workflow: WorkflowIcon,
   Chart: BarChartIcon,
   Calendar: Calendar03Icon,
   PullRequest: GitPullRequestIcon,
   More: MoreHorizontalIcon,
   BookOpen: AiBookIcon,
+  Skill: skillIcon,
   ChevronRight: ArrowRight01Icon,
   Plus: Add01Icon,
   Search: Search01Icon,
@@ -56,5 +60,12 @@ const icons = {
 } as const;
 
 export function StoreIcon({ name, size }: { name: keyof typeof icons; size: number }) {
-  return <HugeiconsIcon icon={icons[name]} strokeWidth={1.75} size={size} aria-hidden="true" />;
+  return (
+    <HugeiconsIcon
+      icon={icons[name]}
+      strokeWidth={name === 'Skill' ? undefined : 1.75}
+      size={size}
+      aria-hidden="true"
+    />
+  );
 }

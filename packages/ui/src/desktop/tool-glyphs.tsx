@@ -1,3 +1,5 @@
+import { skillIcon } from './skill-icon';
+
 // Optical-size artwork on a 24-unit grid. Only the marked parts move.
 export const toolGlyphs = {
   agent: (
@@ -294,18 +296,9 @@ export const toolGlyphs = {
       <circle data-part="" className="glyph-dot" cx="12.14" cy="16.85" r="1.21" />
     </>
   ),
-  skill: (
-    <>
-      <path className="glyph-face" d="M11.9 20.45Q7.4 17.8 2.2 19V5.15Q7.4 4 11.9 6.65Z" />
-      <path d="M12 6.65l1.5-.86M12 20.45q4.5-2.65 9.7-1.45v-7.9" />
-      <path
-        data-part=""
-        className="glyph-solid"
-        strokeWidth="1.1"
-        d="M18 1.4q.7 3.95 4.45 4.65Q18.7 6.8 18 10.7q-.75-3.9-4.5-4.65Q17.25 5.35 18 1.4Z"
-      />
-    </>
-  ),
+  skill: skillIcon.map(([Shape, { key, ...props }]) => (
+    <Shape key={key} {...props} data-part={key === 'top' ? '' : undefined} />
+  )),
   prompt: (
     <>
       <path

@@ -121,15 +121,16 @@ export function TrySkill({
   return (
     onTry && (
       <Button
-        className="skill-try"
         type="button"
+        variant="default"
+        className="primary ms-auto"
         disabled={disabled || !references}
         onClick={() =>
           references &&
           onTry(joinPromptReferences(`${inlineCapabilityText(reference)} `, references))
         }
       >
-        <StoreIcon name="Comments" size={16} />
+        <StoreIcon name="NewChat" size={16} />
         {settingsCopy('tryNow')}
       </Button>
     )

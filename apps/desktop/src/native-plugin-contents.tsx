@@ -394,7 +394,7 @@ export function PluginSkillRow({
             })}
           >
             <span className="kite-skill-icon">
-              <StoreIcon name="BookOpen" size={18} />
+              <StoreIcon name="Skill" size={22} />
             </span>
             <span>
               <strong dir="auto">{name}</strong>

@@ -6,6 +6,7 @@ export default {
     'Kite がウェブページを閲覧、操作します。オフでも手動での閲覧、検索、ページの読み取りは可能です。',
   'controlStatusUnavailable': '内蔵スキル {0} の状態を確認できません。',
   'retryControl': '再試行',
+  'accessibilityRequired': 'アクセシビリティ権限が必要',
   'controlAccessRequired':
     'システム設定 → プライバシーとセキュリティで、アクセシビリティまたはシステムとアプリの保護の上書きに Kite を追加して許可し、再試行してください。',
   'systemDefault': 'システム既定',
