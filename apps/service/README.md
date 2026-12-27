@@ -90,6 +90,12 @@ Windows 配套桌面的[模型流宿主](src/desktop-model-host.ts)负责取得 
 
 Windows 配套 Node Service 的普通、可搬移 SDK 模型连接由[当前 Service 的模型线程池](src/desktop-model-pool.ts)按需调度。每线程同时承载最多 6 次尝试，满载即新建线程，不增加模型请求排队。每次尝试独立持有消息端口、绑定、传输、取消控制器、背压和 SQLite 增量写入通道。请求端口关闭与对应尝试编号的清理回执都到达才正常释放。取消只发往所属端口。两秒内无法确认清理或收到失败回执时，该线程停止接单；有其他尝试时报告清理未确认，最后一路释放后终止线程。线程异常退出会影响同线程所有在途请求，池不重发已开始的请求。最多保留两个空闲线程，空闲 30 秒退出，关停等待全部退出。[并发和隔离回归](test/isolated/desktop-model-pool.test.ts)覆盖扩容、凭证、取消、超时和回收。[Windows 制品探针](test/fixtures/windows-model-worker-pool.mjs)用 Electron 的 Node 模式运行，参数为制品的 @kite-ai/service 目录。
 
+[原生引导](src/responses-steering.ts)只用于官方 OpenAI API Key、GPT-6 系列、Responses 协议和支持的普通流式请求。该绑定由 Service 持有，Windows 下也不跨尝试移交给线程池。WebSocket 使用同一网络策略，握手失败且尚未提交请求时沿原 HTTP 发送。只在推理项或待确认引导期间短暂保留连接。重新派发必须匹配原会话、模型、凭据、路由、配置、工具和已有输入。忽略位置后移但值和来源不变的宿主容量提示，只追加新应用的纯文本引导。正文、工具与上下文变化均不能继续旧推理。
+
+`response.steer.accepted` 只表示排队。核对原响应结束、逐条接收回执和后继 `response.created` 的父响应后，才向 SDK 交付新流。父响应已结束且后继尚未创建时，迟到的引导等到取得新响应 ID 后再发送。单条引导被明确拒绝且回执匹配时可用完整输入重新请求。已提交但结果不明、断线或错误父响应均禁止自动重放。连接仅在本次步骤内有效。详见[连接与连续引导测试](test/isolated/responses-steering.test.ts)和[两种协议的会话测试](test/isolated/session-model-protocol.test.ts)。
+
+Chat Completions 保留原 HTTP 取消和重建路径。官方 OpenAI `gpt-6-luna` 的 Chat 函数工具请求要求 `reasoning_effort: none`。[模型绑定](src/configuration/create-run-binding.ts)在普通任务未指定档位时显式设置 `none`，模型设置保存和任务启动均拒绝不兼容的显式选择。专用模型调用和原有恢复绑定仍走原流程。
+
 原 owner 完成授权与派发事务后，Worker 才可开始请求。内联部分正文与本地执行共用[保存条件](../../packages/agent/src/model-checkpoint.ts)，首段正文立即提交，后续按已保存长度合并，结束时提交剩余正文。检查点通过专用端口提交到唯一 SQLite writer，每次复核原 Run、会话、执行和 owner，验证正文前缀与停止状态。Worker 开始网络请求前失败时可沿原 Provider 入口执行。开始后由原尝试处理错误，终态与工具执行仍由原 owner 结算。大正文归档、本机 OAuth、注入式传输、压缩、图片观察与原生搜索继续沿原效果路径。 [模型流宿主](src/desktop-model-host.ts) · [原模型执行](../../packages/agent/src/execution/index.ts)
 
 默认压缩器复用 Core 的原请求预测，独立调用缺少预测时才自行组装计数输入。自动压缩在 Core 预测之上单独检查安全余量。可压缩性判断、固定内容、摘要替换和展开预检通过同一计数入口接收 Core 提供的冻结校准状态。发布对比保留未加余量的触发测量与同口径本地对比。Windows 配套 Run 的可选用量估算在终态之后生成。就绪回执发出后，Service 直接向估算 Worker 投递固定输入，核对统计分项和压缩计算结果。启动验证失败时注销计算回调，记录 `context_projection_worker_failed`，后续请求沿用 Core 本地计算。正常运行期间的队列饱和、取消与待重试估算仍遵守原有边界。读取同一版本的估算请求共享后台工作。Service 核对快照并组装输入后，把字符计数及分类交给有界计算 Worker。压缩计算优先取得下一执行位置，统计取消或失败保留待估算事实，供后续读取或重启恢复。已准入请求的统计快照、分块索引和文件引用沿各自的只读队列核实。 [计算调度](src/context-projection-worker.ts) · [凭据事务及重放条件](../../packages/agent/src/storage/sqlite/turn-context-estimates.ts) · [设计剩余范围](../../docs/plans/2026-12-11-desktop-conversation-critical-path.md)
@@ -256,7 +262,7 @@ Windows daemon 在本进程首次完整准入后，把原 live artifact owner �
 
 ## 运行中引导的原子转换
 
-HTTP `SteerCommandRequest` 的可选 `queuedInputCommandId` 原样进入 Core 原命令；Service 不按正文判别引导、不改写原队列申请，也不增加协议或工具版本。Store 核准确 pending follow-up、原主体／Session／前驱／selection／正文／附件并原子转换；完整前台工具批次先收尾，随后新模型输入接收独立引导。普通 Desktop 请求携带的计划修订标记只在原请求开启新 Run 时使用。若原 Run 正常结束先提交，原 follow-up 仍按队列派发。真实 HTTP 的转换、终态竞态、失败回滚、旧目标拒绝及丢回执原 ID 查询由[输入回归](../../tests/isolated/unified-agent/client-inputs.test.ts)与[Store 回归](../../packages/agent/test/isolated/storage/inputs.test.ts)覆盖。自动压缩继续使用原标准摘要器，真实模型交错范围见[模型验收](../../tests/e2e/live/model/README.md#运行中引导与自动压缩)。
+HTTP `SteerCommandRequest` 的可选 `queuedInputCommandId` 原样进入 Core 原命令；Service 不按正文判别引导、不改写原队列申请，也不增加协议或工具版本。Store 核准确 pending follow-up、原主体／Session／前驱／selection／正文／附件并原子转换；普通模型输出可被已受理的引导中断，已有前台工具批次则先收尾。下一次请求在原 Run 中按顺序接收独立引导。普通 Desktop 请求携带的计划修订标记只在原请求开启新 Run 时使用。若原 Run 正常结束先提交，原 follow-up 仍按队列派发。真实 HTTP 的转换、终态竞态、失败回滚、旧目标拒绝及丢回执原 ID 查询由[输入回归](../../tests/isolated/unified-agent/client-inputs.test.ts)与[Store 回归](../../packages/agent/test/isolated/storage/inputs.test.ts)覆盖。自动压缩继续使用原标准摘要器，真实模型交错范围见[模型验收](../../tests/e2e/live/model/README.md#运行中引导与自动压缩)。
 
 ## 受管 Browser 默认装配
 

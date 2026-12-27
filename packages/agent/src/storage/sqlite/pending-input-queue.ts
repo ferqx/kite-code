@@ -9,6 +9,13 @@ import type { SqliteOperations } from './operations';
 export const pendingInputPredicate =
   "kind IN ('input.steer','input.follow_up','result.include') AND status='accepted' AND cancelled=0 AND COALESCE(json_extract(receipt_json,'$.outcome'),'') NOT IN('human_input_pending','human_input_queued','human_input_unresolved')";
 export const pendingOrder = 'COALESCE(pending_order,seq)';
+/** Shared by the live stream observer and the final publication transaction. */
+export const steeredRunPredicate = `r.is_active=1 AND r.cancel_requested=0
+  AND EXISTS (SELECT 1 FROM session WHERE id=r.session_id AND parent_id IS NULL)
+  AND EXISTS (SELECT 1 FROM command WHERE input_target_run_id=r.id
+    AND session_id=r.session_id AND origin_store_id=r.origin_store_id
+    AND input_context_selection_id=r.context_selection_id
+    AND kind='input.steer' AND cancel_requested_at IS NULL AND ${pendingInputPredicate})`;
 function scope(
   db: SqliteOperations,
   input: { expectedStoreId: string; sessionId: string; subjectId?: string },

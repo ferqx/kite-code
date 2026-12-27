@@ -1844,6 +1844,22 @@ export function useDesktopWorkspace(
     previewScopeAvailable,
     refreshingPreview,
     choiceIdentity,
+    queueSendScope:
+      selection &&
+      scopedActiveRun &&
+      activeInputRun?.id === scopedActiveRun.id &&
+      !sessionUnavailable &&
+      historyState.phase !== 'unavailable' &&
+      nextModelReady &&
+      !planMode
+        ? JSON.stringify([
+            choiceIdentity,
+            choiceViewIntent,
+            selection.session.contextSelectionId,
+            scopedActiveRun.id,
+            selectedModelForCheckpoint,
+          ])
+        : undefined,
     choiceKey,
     nextModelReady,
     executionObservation,

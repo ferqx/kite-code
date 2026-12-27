@@ -38,6 +38,8 @@ export async function fixture(options: {
     signal: AbortSignal,
   ) => AsyncGenerator<ModelEvent>;
   child?: boolean;
+  duringEffect?: () => Promise<void>;
+  beforeModelPublication?: () => Promise<void>;
   afterApply?: () => Promise<void>;
   beforeFinish?: () => Promise<void>;
 }) {
@@ -48,6 +50,12 @@ export async function fixture(options: {
     finishHeld = false;
   const observed = new Proxy(store, {
     get(target, key) {
+      if (key === 'finishExecution' && options.beforeModelPublication)
+        return async (input: Parameters<Store['finishExecution']>[0]) => {
+          if (input.status === 'succeeded' && input.message?.role === 'assistant')
+            await options.beforeModelPublication?.();
+          return target.finishExecution(input);
+        };
       if (key === 'applyInput')
         return async (input: Parameters<Store['applyInput']>[0]) => {
           const result = await target.applyInput(input);
@@ -112,6 +120,7 @@ export async function fixture(options: {
             inputSchema: { type: 'object' },
             async execute() {
               effects.push('effect');
+              await options.duringEffect?.();
               return { outcome: 'succeeded', content: 'Actual adapter completed' };
             },
           },

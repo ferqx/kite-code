@@ -52,7 +52,10 @@ export { type ReasoningEffort, reasoningEffortLevels, reasoningEfforts } from '.
 // LanguageModel properties are opaque and must never be interpreted as safe metadata.
 type Protocol = 'chat-completions' | 'responses';
 // Isolate dispatch evidence per stream, including concurrent streams on the same binding.
-const attemptModels = new WeakMap<object, (markTransport: () => void) => LanguageModel>();
+const attemptModels = new WeakMap<
+  object,
+  (markTransport: () => void, steering?: ModelStreamOptions['steering']) => LanguageModel
+>();
 const compatibleSnapshots = new WeakMap<
   object,
   { family: string; modelId: string; protocol: Protocol }
@@ -60,6 +63,7 @@ const compatibleSnapshots = new WeakMap<
 const providerDiagnosticCredentials = new WeakMap<object, readonly string[]>();
 const nativeDiscoveryBindings = new WeakSet<object>();
 const officialSearchBindings = new WeakSet<object>();
+const officialChatBindings = new WeakSet<object>();
 const querySearchBindings = new WeakSet<object>();
 const codexSessionBindings = new WeakMap<object, string>();
 export const CODEX_BASE_URL = 'https://chatgpt.com/backend-api/codex';
@@ -68,6 +72,24 @@ const nativeDialect = 'openai-web-search';
 const nativeSerializer = 'openai-4.0.19-websearch-backport-v1';
 const deepSeekBindings = new WeakMap<object, DeepSeekHistory>();
 const responseBindings = new WeakMap<object, string>();
+
+// Chat Completions rejects combinators at the root of function parameters.
+// Keep the visible object fields and apply the same constraints under an
+// always-true conditional. Core still validates the original tool schema.
+function chatParameters(schema: Readonly<Record<string, Json>>) {
+  const restricted = ['oneOf', 'anyOf', 'allOf', 'enum', 'const', 'not'];
+  if (schema.type !== 'object' || !restricted.some((key) => Object.hasOwn(schema, key)))
+    return schema;
+  const parameters = { ...schema };
+  const constraints: Record<string, Json> = {};
+  for (const key of [...restricted, 'if', 'then', 'else']) {
+    if (!Object.hasOwn(parameters, key)) continue;
+    constraints[key] = parameters[key]!;
+    delete parameters[key];
+  }
+  // biome-ignore lint/suspicious/noThenProperty: JSON Schema conditional keyword.
+  return { ...parameters, if: {}, then: constraints };
+}
 
 async function codexSessionId(
   binding: string,
@@ -559,7 +581,7 @@ export function createSdkModelAdapter(options: {
     },
     nativeWebSearchCapability,
     describeRequest,
-    async *stream(request, { signal, session, promptCacheKey, toolChoice }) {
+    async *stream(request, { signal, session, promptCacheKey, toolChoice, steering }) {
       signal.throwIfAborted();
       const model = models.get(request.modelId);
       if (!model) throw new Error('model_not_bound');
@@ -636,7 +658,11 @@ export function createSdkModelAdapter(options: {
         }
         tools[name] = tool({
           description: definition.description,
-          inputSchema: jsonSchema(definition.inputSchema),
+          inputSchema: jsonSchema(
+            officialChatBindings.has(model as object)
+              ? chatParameters(definition.inputSchema)
+              : definition.inputSchema,
+          ),
           // Responses normalizes omitted strict into required properties. Preserve
           // optional arguments; the Agent still validates and authorizes each call.
           ...(definition.strict === true
@@ -693,9 +719,12 @@ export function createSdkModelAdapter(options: {
         let oversizedNativeHistory = false;
         const response = streamText({
           model: bindAttempt
-            ? bindAttempt(() => {
-                reachedTransport = true;
-              })
+            ? bindAttempt(
+                () => {
+                  reachedTransport = true;
+                },
+                !search && !request.responseSchema && !toolChoice ? steering : undefined,
+              )
             : model,
           ...settings,
           ...(request.responseSchema
@@ -1086,6 +1115,11 @@ export function createCompatibleModelBinding(options: {
   apiKey?: string;
   headers?: Record<string, string>;
   fetch?: OpenAICompatibleProviderSettings['fetch'];
+  /** Only the trusted official Responses binding can opt in, per ordinary request. */
+  steeringFetch?: (
+    transport: NonNullable<OpenAICompatibleProviderSettings['fetch']>,
+    steering: NonNullable<ModelStreamOptions['steering']>,
+  ) => NonNullable<OpenAICompatibleProviderSettings['fetch']>;
   /** Host-configured connection identity. Never taken from model input. */
   accountId?: string;
   /** Trusted Codex source/account/subject digest; never supplied by ModelRequest or config. */
@@ -1121,10 +1155,12 @@ export function createCompatibleModelBinding(options: {
   const omitAuthorization =
     !options.apiKey &&
     !Object.keys(options.headers ?? {}).some((key) => key.toLowerCase() === 'authorization');
-  const structuredChat =
+  const officialChat =
     options.name === 'openai' &&
     protocol === 'chat-completions' &&
-    /^https:\/\/api\.openai\.com\/v1\/?$/.test(options.baseURL) &&
+    /^https:\/\/api\.openai\.com\/v1\/?$/.test(options.baseURL);
+  const structuredChat =
+    officialChat &&
     /^(gpt-4o-mini|gpt-4o-2024-(08|11)|gpt-4\.1|gpt-5|o[34])(-|\.|$)/.test(options.modelId);
   const official =
     options.name === 'openai' &&
@@ -1268,17 +1304,21 @@ export function createCompatibleModelBinding(options: {
           },
         }).chatModel(options.modelId);
   const model = build(transportFetch);
-  attemptModels.set(model, (markTransport) =>
-    build(
+  attemptModels.set(model, (markTransport, steering) => {
+    const send =
+      official && steering && options.steeringFetch
+        ? options.steeringFetch(transportFetch, steering)
+        : transportFetch;
+    return build(
       Object.assign(
         (...args: Parameters<typeof transportFetch>) => {
           markTransport();
-          return transportFetch(...args);
+          return send(...args);
         },
         { preconnect: globalThis.fetch.preconnect },
       ),
-    ),
-  );
+    );
+  });
   if (officialDeepSeek)
     deepSeekBindings.set(
       model,
@@ -1290,6 +1330,7 @@ export function createCompatibleModelBinding(options: {
       ),
     );
   if (official) officialSearchBindings.add(model);
+  if (officialChat) officialChatBindings.add(model);
   if (official) structuredModes.set(model, 'strict-tool');
   else if (structuredChat) structuredModes.set(model, 'schema');
   else if (protocol === 'responses' || options.name === 'deepseek')

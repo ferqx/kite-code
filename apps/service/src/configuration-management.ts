@@ -50,6 +50,7 @@ import {
   providerModelNames,
   providerRenameTargets,
   providerSettingsFacts,
+  requiresChatToolsWithoutReasoning,
   safeProviderEndpoint,
 } from './model-providers';
 import { modelRoleModelIds } from './model-roles';
@@ -894,6 +895,7 @@ export function createConfigurationManagement(options: {
           models: (state.effective.models ?? []).map((model) => {
             const diagnostics = configured(model);
             const preset = diagnostics.length ? undefined : parseModelPreset(model.options);
+            const chatWithoutReasoning = requiresChatToolsWithoutReasoning(model);
             const capacity = effectiveModelInputCapacity(
               model.modelCapabilities,
               preset?.maxOutputTokens,
@@ -940,9 +942,12 @@ export function createConfigurationManagement(options: {
                       : { usableInputTokens: capacity.usableInputTokens }),
                   }
                 : {}),
-              reasoningEffort: preset?.reasoningEffort ?? null,
-              // Every configured family uses the same wire; remote support is the Provider's decision.
-              reasoningEffortChoices: diagnostics.length === 0 ? [...reasoningEffortLevels] : [],
+              reasoningEffort: preset?.reasoningEffort ?? (chatWithoutReasoning ? 'none' : null),
+              reasoningEffortChoices: diagnostics.length
+                ? []
+                : chatWithoutReasoning
+                  ? ['none' as const]
+                  : [...reasoningEffortLevels],
               reasoningEffortSupport: diagnostics.length === 0 ? 'compatible_wire' : 'unsupported',
               reasoningEffortReadonlyReason: diagnostics.length
                 ? 'model_reasoning_effort_unsupported'
@@ -1688,7 +1693,12 @@ export function createConfigurationManagement(options: {
               ];
             } else {
               let edit: ConfigurationEdit;
-              if (configured(selected).length)
+              if (
+                configured(selected).length ||
+                (requiresChatToolsWithoutReasoning(selected) &&
+                  operation.reasoningEffort !== null &&
+                  operation.reasoningEffort !== 'none')
+              )
                 throw new AgentError('model_reasoning_effort_unsupported');
               if (
                 operation.reasoningEffort !== null &&

@@ -2,6 +2,8 @@
 
 Status: implemented
 
+[模型输出中断](2026-12-27-steer-stream-interruption.md)补充工具批次开始前的引导时机。已有工具按本决定收尾。
+
 ## Problem
 
 用户要求普通运行中发送只排队，由队列条目旁的独立按钮引导；引导不能阻止已在工具队列中的动作。此前 Native 普通发送直接 steer，Core checkpoint 会退休旧的未派发 Tool 和审批，模型还可能只继续工具而没有回应独立问题。自动压缩交错时，同样需要保留完整新输入及原任务。

@@ -170,27 +170,95 @@ function executionMetadata(previous: Transcript, current: Transcript): Transcrip
   return merged.concat(pending);
 }
 
+type DisplayReading = {
+  messages: readonly Message[];
+  replies: readonly Reply[];
+  transcript: Transcript;
+};
+
+function sameReplySource(previous: Message, next: Message) {
+  if (
+    previous.runId !== next.runId ||
+    previous.sessionId !== next.sessionId ||
+    previous.originMessage ||
+    // A short inline stream can first acquire an output reference at finish.
+    // It must point back to the same model execution.
+    (next.outputBody &&
+      (next.sourceIds?.length !== 1 || next.sourceIds[0] !== next.outputBody.executionId))
+  )
+    return false;
+  if (previous.role === 'user') return previous.inputKind === 'input.steer';
+  return (
+    previous.role === 'assistant' &&
+    previous.status === 'incomplete' &&
+    previous.id === next.id &&
+    previous.seq === next.seq &&
+    previous.contextSelectionId === next.contextSelectionId &&
+    (!previous.outputBody || previous.outputBody.executionId === next.outputBody?.executionId) &&
+    sameNativeDisplayValue(previous.sourceIds, next.sourceIds) &&
+    sameNativeDisplayValue(previous.files, next.files) &&
+    sameNativeDisplayValue(previous.images, next.images)
+  );
+}
+
+// The final body and its Run can arrive in separate reads. The new body must
+// replace the stream immediately without turning verified guides into new Turns.
+function guidedReply(retained: DisplayReading, current: DisplayReading): Transcript | undefined {
+  const turnId = retained.transcript.turnActivity?.turnId;
+  const tail = current.messages.at(-1);
+  const prior = retained.messages.at(-1);
+  if (
+    !turnId ||
+    current.transcript.turnActivity ||
+    !prior ||
+    tail?.role !== 'assistant' ||
+    !tail.runId ||
+    tail.originMessage ||
+    tail.compression ||
+    tail.toolCalls?.length ||
+    tail.outputBody?.toolCallCount ||
+    !sameReplySource(prior, tail) ||
+    current.messages.length !== retained.messages.length + (prior.role === 'user' ? 1 : 0) ||
+    current.transcript.messages.some((row) => row.turnId === turnId) ||
+    !current.transcript.messages.some(
+      (row) => row.id === tail.id && row.role === 'assistant' && !row.turnId,
+    )
+  )
+    return;
+
+  const group = retained.transcript.messages.filter((row) => row.turnId === turnId);
+  const timing = group.find((row) => row.systemKind === 'turn_timing');
+  if (!timing || !group.some((row) => row.inputKind === 'input.steer')) return;
+  for (let i = 0; i < current.messages.length - 1; i++)
+    if (!sameNativeDisplayValue(current.messages[i], retained.messages[i])) return;
+  const verified = new Map(group.map((row) => [row.id, row]));
+  if (!verified.has(prior.id)) return;
+  // Use only grouping keys and the original timing anchor. All bodies,
+  // activity, terminal status and action eligibility come from the new read.
+  const messages = current.transcript.messages.map((row) => {
+    if (row.turnId || (row.id !== tail.id && !verified.has(row.id))) return row;
+    return { ...row, turnId, inputKind: verified.get(row.id)?.inputKind };
+  });
+  messages.push(timing);
+  return { ...current.transcript, messages };
+}
+
 /** Retain verified grouping only; current readers and actions keep their independent admission. */
 export class NativeTranscriptDisplay {
-  private readonly cache = new NativeDisplayCache<{
-    messages: readonly Message[];
-    replies: readonly Reply[];
-    transcript: Transcript;
-  }>();
+  private readonly cache = new NativeDisplayCache<DisplayReading>();
   private bridge: unknown;
   private boundary: string | undefined;
 
-  project(input: {
-    bridge: unknown;
-    boundary: string;
-    key?: string;
-    messages: readonly Message[];
-    replies: readonly Reply[];
-    transcript: Transcript;
-    loading: boolean;
-    unavailable: boolean;
-    complete: boolean;
-  }): Transcript {
+  project(
+    input: DisplayReading & {
+      bridge: unknown;
+      boundary: string;
+      key?: string;
+      loading: boolean;
+      unavailable: boolean;
+      complete: boolean;
+    },
+  ): Transcript {
     if (this.bridge !== input.bridge || this.boundary !== input.boundary) {
       this.cache.clear();
       this.bridge = input.bridge;
@@ -213,6 +281,7 @@ export class NativeTranscriptDisplay {
         messages: executionMetadata(retained.transcript, input.transcript),
         turnActivity: input.transcript.turnActivity,
       };
+    if (input.loading && retained) return guidedReply(retained, input) ?? input.transcript;
     if (!input.loading && input.complete)
       this.cache.set(input.key, {
         messages: input.messages,

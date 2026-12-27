@@ -129,6 +129,7 @@ export class AgentRuntime {
       resumableRun?: true;
     }
   >();
+  readonly steerableModels = new Map<string, () => void>();
   readonly activeExecutions = new Map<
     string,
     {

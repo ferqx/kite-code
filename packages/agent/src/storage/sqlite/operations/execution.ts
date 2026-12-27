@@ -28,6 +28,7 @@ import {
   registerOutputCollectionAtTerminal,
   registerToolOutputAtTerminal,
 } from '../output-collection';
+import { steeredRunPredicate } from '../pending-input-queue';
 import { finalizeSessionExecutionRoot } from '../session-execution-root';
 import {
   contextObservationRevision,
@@ -62,6 +63,15 @@ export function callExecution(this: SqliteOperations, method: string, args: unkn
           if (execution.kind === 'model' && execution.run_id === null)
             throw new AgentError('invalid_runless_execution');
           assertCurrentExecutionPurpose(this, execution);
+          if (
+            input.yieldToSteer &&
+            execution.kind === 'model' &&
+            this.row(
+              `SELECT 1 FROM run r WHERE r.id=? AND ${steeredRunPredicate}`,
+              execution.run_id!,
+            )
+          )
+            throw new AgentError('model_interrupted_by_steer');
         }
         const imageDecision = parse(execution.decision_source_json) as Record<string, Json> | null;
         const imageScope =
@@ -398,6 +408,22 @@ export function callExecution(this: SqliteOperations, method: string, args: unkn
               message as unknown as Json,
               message.role,
             );
+        }
+        // Keep the original partial for output/audit reads. The public message
+        // projection retires it atomically, including for incremental readers.
+        if (
+          execution.kind === 'model' &&
+          status === 'cancelled' &&
+          result &&
+          typeof result === 'object' &&
+          !Array.isArray(result) &&
+          result.code === 'model_interrupted_by_steer'
+        ) {
+          const id = `partial_${input.executionId}`;
+          if (
+            this.row('SELECT 1 FROM message WHERE id=? AND session_id=?', id, execution.session_id!)
+          )
+            this.event(String(execution.session_id), id, 'message.updated');
         }
         this.event(String(execution.session_id), input.executionId, 'execution.finished');
         this.run(

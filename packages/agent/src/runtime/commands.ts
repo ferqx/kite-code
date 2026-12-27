@@ -642,10 +642,12 @@ export async function pollControls(this: AgentRuntime) {
       ...this.runResumeControllers,
     ];
     const executions = [...this.activeExecutions];
-    if (!commands.length && !executions.length) return;
+    const models = new Map(this.steerableModels);
+    if (!commands.length && !executions.length && !models.size) return;
     const cancelled = await this.options.store.readCancellationRequests({
       commands: [...new Set(commands.map(([id]) => id))],
       executions: executions.map(([id]) => id),
+      ...(models.size ? { steerableRuns: [...models.keys()] } : {}),
     });
     const commandIds = new Set(cancelled.commands);
     const executionIds = new Set(cancelled.executions);
@@ -653,6 +655,10 @@ export async function pollControls(this: AgentRuntime) {
       if (commandIds.has(id)) controller.abort(new AgentError('cancel_requested'));
     for (const [id, live] of executions)
       if (executionIds.has(id)) live.controller.abort(new AgentError('execution_cancel_requested'));
+    for (const id of cancelled.steeredRuns ?? []) {
+      const interrupt = models.get(id);
+      if (interrupt && this.steerableModels.get(id) === interrupt) interrupt();
+    }
   });
   for (const [sessionId, purpose] of this.pendingSessions) {
     if (this.closing) return;

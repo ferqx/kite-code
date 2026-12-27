@@ -205,6 +205,9 @@ export interface ExecutionScope {
   workspaceId: string;
   signal: AbortSignal;
   decisionSources?: readonly ContextSource[];
+  /** Only the current business Model request may yield to an accepted steer. */
+  watchSteer?: (interrupt: () => void) => () => void;
+  steering?: { lifetime: AbortSignal; applied: ReadonlySet<string>; trailingNotice?: string };
   checkFreshness?: (toolExecutionId?: string) => Promise<void>;
   /** Applies after a child carrier is durably accepted and is waiting for dispatch. */
   checkAcceptedChildFreshness?: () => Promise<void>;

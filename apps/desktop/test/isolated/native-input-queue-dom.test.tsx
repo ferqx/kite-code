@@ -61,12 +61,14 @@ async function fixture(handler: NativeBridge['request']) {
   let current: ReturnType<typeof useNativeInputQueue>;
   const texts: string[] = [];
   const results: string[] = [];
+  let savedInputs: ReadonlySet<string> | undefined;
   function Harness({ selected, available }: { selected: NativeSelection; available: boolean }) {
     current = useNativeInputQueue({
       bridge,
       generation: 1,
       selection: selected,
       historyEpoch: 0,
+      savedInputs,
       available,
       onDeleteResult: (message) => results.push(message),
       onEditText: (text) => {
@@ -90,7 +92,8 @@ async function fixture(handler: NativeBridge['request']) {
     get state() {
       return current!;
     },
-    async render(selected = selection(), available = true) {
+    async render(selected = selection(), available = true, saved?: ReadonlySet<string>) {
+      savedInputs = saved;
       await act(async () => root.render(<Harness selected={selected} available={available} />));
     },
     async close() {
@@ -121,6 +124,54 @@ const observed = (
   revision: 'a'.repeat(64),
   entries,
   submissions,
+});
+
+test('steer history arriving before the next queue read never restores the original prompt', async () => {
+  const refresh = Promise.withResolvers<void>();
+  let reads = 0;
+  const item = { id: 'original', text: 'same', editable: true, steerable: true, afterRunId: 'run' };
+  const other = { ...item, id: 'other' };
+  const f = await fixture(async (request) => {
+    if (request.method === 'input.queue.read') {
+      if (++reads > 1) await refresh.promise;
+      return observed(request, 'root', reads > 1 ? [other] : [item, other]);
+    }
+    if (request.method === 'input.queue.steer')
+      return {
+        scope: {
+          storeId: 'store',
+          sessionId: 'root',
+          workspaceId: selection().session.workspaceId,
+        },
+        subjectId: 'owner',
+        request: {
+          kind: 'input.steer',
+          commandId: 'guide',
+          queuedInputCommandId: 'original',
+          expectedStoreId: 'store',
+        },
+        target: { kind: 'run', id: 'run', contextSelectionId: 'selection' },
+        bodyDigest: 'a'.repeat(64),
+        requestDigest: 'b'.repeat(64),
+        phase: 'accepted',
+      };
+    return null;
+  });
+  try {
+    await f.render();
+    await act(async () => {
+      await f.state.queue!.onSteer!('original');
+    });
+    expect(f.state.guidance.get('original')?.commandId).toBe('guide');
+    await f.render(selection(), true, new Set(['guide']));
+    expect(f.state.guidance.size).toBe(0);
+    expect(f.state.queue!.items.map((row) => row.id)).toEqual(['other']);
+    await act(async () => refresh.resolve());
+    expect(f.state.queue!.items.map((row) => row.id)).toEqual(['other']);
+  } finally {
+    refresh.resolve();
+    await f.close();
+  }
 });
 
 for (const [phase, message] of [

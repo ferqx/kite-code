@@ -870,13 +870,17 @@ export function useConversationProjection(
         const renderBody = (group: Message[], showReply = false, defer = false) => {
           const message = group[0]!;
           const imageTool = isImageViewTool(message);
-          // The live tail and its saved reply use the same action space.
+          // A short reply can arrive with its first saved snapshot while the
+          // guided process is still waiting for its terminal status.
           const reserveReplyActions =
             showReply &&
             lastTurnEntry &&
             !renderMessage &&
             !unsuccessful &&
-            (ongoing || completed || awaitingReplyReceipt) &&
+            (ongoing ||
+              completed ||
+              awaitingReplyReceipt ||
+              (retainProcess && messages.at(-2)?.inputKind === 'input.steer')) &&
             message.role === 'assistant' &&
             !message.finalReply &&
             !entry.intermediateReply &&

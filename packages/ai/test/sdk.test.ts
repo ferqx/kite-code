@@ -106,6 +106,64 @@ async function collect(
   }
 }
 
+for (const host of ['api.openai.com', 'gateway.invalid'])
+  test(`Chat preserves complete object constraints and never opens a Responses socket on ${host}`, async () => {
+    const bodies: unknown[] = [];
+    let sockets = 0;
+    const binding = createCompatibleModelBinding({
+      name: 'openai',
+      baseURL: `https://${host}/v1`,
+      apiKey: 'fixture-secret',
+      protocol: 'chat-completions',
+      modelId: 'gpt-6-luna',
+      steeringFetch(http) {
+        sockets++;
+        return http;
+      },
+      fetch: Object.assign(
+        async (_url: unknown, init?: RequestInit) => {
+          bodies.push(JSON.parse(String(init?.body)));
+          return sse(chunk({ content: 'final' }, 'stop') + 'data: [DONE]\n\n');
+        },
+        { preconnect: fetch.preconnect },
+      ),
+    });
+    const adapter = createSdkModelAdapter({ models: new Map([[request.modelId, binding]]) });
+    const properties = {
+      path: { type: 'string' },
+      paths: { type: 'array', items: { type: 'string' } },
+    };
+    const oneOf = [{ required: ['path'] }, { required: ['paths'] }];
+    const inputSchema = { type: 'object', properties, additionalProperties: false, oneOf };
+    const signal = new AbortController().signal;
+    const response = adapter.stream(
+      { ...request, tools: [{ ...request.tools[0]!, inputSchema }] },
+      {
+        signal,
+        steering: { lifetime: signal, signal, inputs: ['Next step'] },
+      },
+    );
+    const events = [];
+    for await (const event of response) events.push(event);
+    expect(events.at(-1)?.type).toBe('finish');
+    expect(sockets).toBe(0);
+    expect(bodies).toHaveLength(1);
+    const wire = bodies[0] as { tools: { function: { parameters: unknown } }[] };
+    expect(wire.tools[0]!.function.parameters).toEqual(
+      host === 'api.openai.com'
+        ? {
+            type: 'object',
+            properties,
+            additionalProperties: false,
+            if: {},
+            // biome-ignore lint/suspicious/noThenProperty: JSON Schema conditional keyword.
+            then: { oneOf },
+          }
+        : inputSchema,
+    );
+    expect(inputSchema.oneOf).toEqual(oneOf);
+  });
+
 test('one actual network attempt maps message history, complete tools, reasoning, text and known usage', async () => {
   const data = endpoint((incoming) => {
     expect(incoming.headers.get('authorization')).toBe('Bearer fixture-secret');

@@ -2,6 +2,7 @@ import { ClientError } from '@kite-ai/client';
 import { visualHistory, visualOwner } from '@kite-ai/client/visualize';
 import type { StartupWorktreeChanges } from '@kite-ai/service/paired';
 import type { DesktopSnapshot } from '../../src/controller';
+import { inputMetadata } from '../../src/input';
 import type { NativeRequest, NativeResult } from '../../src/native-bridge';
 import { nativePlanProgress } from '../../src/native-plan-progress-bridge';
 import { nativeReadDeadline } from '../../src/native-read-deadline';
@@ -23,6 +24,45 @@ export type RequestContext = {
   localSourceCheck?: () => Promise<void>;
   previewInputs?: PreviewRequestInputs;
 };
+
+// Consecutive answers and follow-ups can race the refresh caused by the last
+// steer. Only a fresh snapshot of the same selection can admit a new command.
+async function waitForWritableSelection(
+  caller: NativeCaller,
+  sessionId: string,
+  storeId: string,
+  generation: number,
+) {
+  const { selection, historyEpoch } = caller;
+  const subject = caller.client.serverInfo?.subjectId;
+  const current = () =>
+    !caller.closed &&
+    caller.generation === generation &&
+    caller.selection === selection &&
+    caller.historyEpoch === historyEpoch &&
+    caller.selected === sessionId &&
+    !caller.observationUnavailable &&
+    caller.client.serverInfo?.storeId === storeId &&
+    caller.client.serverInfo.subjectId === subject;
+  const until = Date.now() + 2500;
+  try {
+    if (caller.refreshing) await nativeReadDeadline(caller.drainRefresh(), 2500);
+    while (
+      current() &&
+      !caller.controller.snapshot &&
+      caller.observer &&
+      !caller.observer.signal.aborted &&
+      (caller.executionRefreshing || caller.refreshing || caller.refreshRequested)
+    ) {
+      const remaining = until - Date.now();
+      if (remaining <= 0) break;
+      await nativeReadDeadline(caller.finishQueueSelectionRefresh(current), remaining);
+    }
+  } catch {
+    return false;
+  }
+  return current() && !!caller.controller.snapshot && !caller.permissionUnavailable;
+}
 
 export async function invoke(
   this: NativeCaller,
@@ -106,6 +146,30 @@ export async function invoke(
   if (request.method === 'draft.read' || request.method === 'draft.write')
     this.assertDraftAssociationLive(request.sessionId);
   if (
+    request.method === 'submit' &&
+    request.intent.kind === 'input.follow_up' &&
+    request.intent.afterRunId &&
+    !request.officeDocument &&
+    !localSourceCheck
+  ) {
+    const { intent, sessionId, generation } = request;
+    if (!(await waitForWritableSelection(this, sessionId, intent.expectedStoreId, generation))) {
+      this.assertGeneration(generation);
+      // This invocation has not prepared or posted anything. Never downgrade
+      // an existing submission with a possibly unknown delivery.
+      if (
+        this.input.submissions.some((row) => row.intent.commandId === intent.commandId) ||
+        this.requireCaller().record(intent.commandId)
+      )
+        throw new ClientError('native_selection_changed');
+      return inputMetadata({
+        sessionId,
+        intent,
+        phase: 'failed',
+        error: 'session_view_unavailable',
+      });
+    }
+  } else if (
     !openingDraft &&
     !(localDraftRequest && this.retainedLocalDraftView(request.sessionId)) &&
     !request.method.startsWith('background.') &&

@@ -60,7 +60,11 @@ import {
 import { mcpSourceRegistrationToolId, mcpSourcesExtensionId } from '../mcp-source-configuration';
 import { pluginReferenceSource } from '../mcp-sources/discovery';
 import { modelBindingDigest, parseModelPreset } from '../model-options';
-import { isSupportedModelProvider, modelProtocol } from '../model-providers';
+import {
+  isSupportedModelProvider,
+  modelProtocol,
+  requiresChatToolsWithoutReasoning,
+} from '../model-providers';
 import { roleTargetModel, sealedRoleModel, sealedTitleRoleTarget } from '../model-roles';
 import { resolveModelTransport } from '../model-transport';
 import { readDesktopNetworkPolicy } from '../network-policy';
@@ -504,6 +508,12 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           ...selected.options,
           reasoningEffort: inheritedPreference.reasoningEffort,
         };
+      if (!selection?.modelOnly && !recovery && requiresChatToolsWithoutReasoning(selected)) {
+        const effort = parseModelPreset(selected.options).reasoningEffort;
+        if (effort !== undefined && effort !== 'none')
+          throw new AgentError('model_reasoning_effort_unsupported');
+        selected.options = { ...selected.options, reasoningEffort: 'none' };
+      }
       const actualOptions = parseModelPreset(selected.options);
       if (
         recovery?.pendingWebApprovalTools &&

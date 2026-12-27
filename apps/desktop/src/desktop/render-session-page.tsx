@@ -376,6 +376,13 @@ export function renderSessionPage(
         !(selectedDirectoryRun?.id === scopedActiveRun.id && !selectedDirectoryRun.isActive)
       : !!pendingReplyId && !!selectedDirectoryRun?.isActive);
 
+  const inputBlocked =
+    manualCompressionSubmitting ||
+    (!loadedPlanModes.current.has(planScope) && !localWorktreeExit) ||
+    worktreeExitPending ||
+    permissionChanging ||
+    (!!selection && imageDrafts.blocked(imageScope(selection.storeId, selection.session.id))) ||
+    (!nextModelReady && !localWorktreeExit);
   const sessionPage = (
     <SessionPage
       key={directory?.storeId ?? 'connecting'}
@@ -1634,18 +1641,17 @@ export function renderSessionPage(
                   cancelUnconfirmed:
                     stopUnconfirmed &&
                     !(firstVisible && pendingReplyId === firstSubmission.commandId && draft.trim()),
-                  disabled: pending || inputQueue.busy,
+                  disabled: pending || (inputQueue.busy && !inputQueue.steering),
                   readOnly: selected.current !== selection.session.id,
                   readGate: {
                     send:
-                      manualCompressionSubmitting ||
-                      (!loadedPlanModes.current.has(planScope) && !localWorktreeExit) ||
-                      worktreeExitPending ||
-                      permissionChanging ||
-                      imageDrafts.blocked(imageScope(selection.storeId, selection.session.id)) ||
-                      (!nextModelReady && !localWorktreeExit) ||
-                      (historyState.phase !== 'complete' && !draftViewReady) ||
+                      inputBlocked ||
+                      inputQueue.steering ||
+                      (historyState.phase !== 'complete' &&
+                        (!draftViewReady || !!scopedActiveRun)) ||
                       !!selection.viewLoading,
+                    queueScope:
+                      inputBlocked || localWorktreeExit ? undefined : workspaceView.queueSendScope,
                     permission: !permissionHistoryReady,
                     cancel: historyState.phase !== 'complete',
                   },

@@ -158,7 +158,7 @@ export interface ComposerProps {
   sendDisabled?: boolean;
   /** Scope handoff and read freshness are independent of business availability. */
   readOnly?: boolean;
-  readGate?: { send?: boolean; cancel?: boolean; permission?: boolean };
+  readGate?: { send?: boolean; cancel?: boolean; permission?: boolean; queueScope?: string };
   draft: string;
   /** Optional scoped host subscription for ordinary keystrokes in the active editor. */
   draftSource?: { subscribe: (listener: () => void) => () => void; read: () => string };
@@ -861,6 +861,17 @@ export function Composer(incoming: ComposerProps) {
       !!props.files?.length ||
       !!props.contextHasInput);
   const canSend = !!props.onSend && !props.sendDisabled && inputReady;
+  const queuedEnter = useRef<{ scope: string; text: string } | undefined>(undefined);
+  const queueScope =
+    canSend &&
+    !props.readOnly &&
+    !props.images?.length &&
+    !props.files?.length &&
+    !props.contextHasInput &&
+    !props.referenceComments?.length &&
+    !props.draft.trimStart().startsWith('/')
+      ? props.readGate?.queueScope
+      : undefined;
   const sendLabel =
     compact && props.draft.trim().toLowerCase() === '/compact' ? copy('compact') : props.sendLabel;
   const submitPrompt = async (text: string, send: (() => void) | undefined) => {
@@ -909,6 +920,18 @@ export function Composer(incoming: ComposerProps) {
     }
     if (inputReady && !props.readOnly && !props.readGate?.send) send?.();
   };
+  // Keep only the keystroke while the same active queue refreshes. Re-enter
+  // normal validation with fresh props, never replay an attempted submission.
+  useLayoutEffect(() => {
+    const pending = queuedEnter.current;
+    if (!pending) return;
+    if (queueScope !== pending.scope || props.draft !== pending.text) {
+      queuedEnter.current = undefined;
+    } else if (!props.readGate?.send) {
+      queuedEnter.current = undefined;
+      void submitPrompt(pending.text, props.onSend);
+    }
+  });
   const sendLoading = props.sendLoading ?? props.sending;
   const showStop =
     (!props.sending || !sendLoading) &&
@@ -1260,7 +1283,14 @@ export function Composer(incoming: ComposerProps) {
           referenceLabels={referenceLabels}
           onReferenceQuery={canLoadReferences ? queryReference : undefined}
           referenceResultsQuery={visibleReferenceEntries ? (referenceQuery?.query ?? null) : null}
-          onSend={(text) => submitPrompt(text, canSend ? props.onSend : undefined)}
+          onSend={(text) => {
+            if (queueScope && props.readGate?.send && props.draft === text) {
+              queuedEnter.current = { scope: queueScope, text };
+              return;
+            }
+            queuedEnter.current = undefined;
+            return submitPrompt(text, canSend ? props.onSend : undefined);
+          }}
           onFiles={
             filePickingEnabled
               ? (files) => {

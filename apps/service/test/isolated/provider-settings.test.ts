@@ -888,6 +888,48 @@ test('public read-only discovery returns accurate HTTP classes, cancels its sour
   }
 }, 10_000);
 
+test('only the official Luna Chat tool route advertises disabled reasoning', async () => {
+  const f = await fixture();
+  try {
+    for (const [suffix, protocol, baseURL] of [
+      ['main', 'chat-completions', 'https://api.openai.com/v1'],
+      ['other', 'chat-completions', 'https://models.example.com/v1'],
+      ['responses', 'responses', 'https://api.openai.com/v1'],
+    ] as const) {
+      const input = await f.input(
+        'luna-' + suffix,
+        {
+          ...manual('openai', baseURL),
+          protocol,
+          modelNames: ['gpt-6-luna', 'other'],
+        },
+        'fixture-secret',
+      );
+      expect((await f.client.updateProviderSettings(input)).state).toBe('applied');
+    }
+    const { models, readSet } = await f.client.getModelSettings('user', { storeId: f.storeId });
+    const only = models.filter((m) => m.reasoningEffortChoices?.includes('none'));
+    expect(only).toHaveLength(1);
+    expect(only[0]).toMatchObject({
+      model: 'gpt-6-luna',
+      protocol: 'chat-completions',
+      reasoningEffort: 'none',
+      reasoningEffortChoices: ['none'],
+    });
+    expect(models.filter((m) => m.reasoningEffortChoices?.includes('medium'))).toHaveLength(5);
+    await expect(
+      f.client.updateModelSettings('user', {
+        commandId: 'luna-unsupported-effort',
+        expectedStoreId: f.storeId,
+        expectedReadSet: readSet!,
+        operation: { kind: 'effort', modelId: only[0]!.id, reasoningEffort: 'medium' },
+      }),
+    ).rejects.toMatchObject({ code: 'model_reasoning_effort_unsupported' });
+  } finally {
+    await f.close();
+  }
+});
+
 test('explicit protocol round-trips on compatible, DeepSeek and Ollama connections', async () => {
   const f = await fixture();
   try {

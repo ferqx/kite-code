@@ -603,6 +603,40 @@ export function registerNavigationTests() {
     }
   });
 
+  test('a new submission cannot replace the prior draft clear while its conflict read is pending', async () => {
+    const f = savedPromptFixture();
+    const held = Promise.withResolvers<void>();
+    try {
+      await act(async () => f.root.render(<NativeDesktop testDiagnostics />));
+      await f.click('Original A');
+      // The first send has consumed the restored revision in Main. Its receipt
+      // has not reached the editor yet when the next draft starts saving.
+      f.saved.set('a', {
+        ...f.saved.get('a')!,
+        revision: 2,
+        content: '',
+        consumedFrom: { commandId: 'first-command', revision: 1 },
+      });
+      let reading = false;
+      f.setReadOverride(async (value) => {
+        reading = true;
+        await held.promise;
+        return value;
+      });
+      await f.edit('quick follow-up', '当前会话私有草稿');
+      await f.click('发送明确的新轮次');
+      await f.until(() => reading && f.calls.some((call) => call.method === 'submit'));
+      await act(async () => held.resolve());
+      await f.edit('unsent after follow-up', '当前会话私有草稿');
+      await act(async () => f.flushDrafts());
+      expect(f.saved.get('a')).toMatchObject({ revision: 3, content: 'unsent after follow-up' });
+      expect(f.calls.filter((call) => call.method === 'submit')).toHaveLength(1);
+    } finally {
+      held.resolve();
+      await f.close();
+    }
+  });
+
   test('an accepted original proof cannot silently rebase over newer nonempty persisted text', async () => {
     const f = savedPromptFixture({ unknown: true });
     try {

@@ -92,7 +92,7 @@ export function useNativeInputQueue({
     loading: boolean;
     error?: string;
   }>({ scope, loading: false });
-  const [operation, setOperation] = useState<{ scope: string; id: string }>();
+  const [operation, setOperation] = useState<{ scope: string; id: string; steering?: true }>();
   const [deferred, setDeferred] = useState<{ scope: string; ids: readonly string[] }>();
   const [guidance, setGuidance] = useState<{
     scope: string;
@@ -235,13 +235,22 @@ export function useNativeInputQueue({
               : item.phase,
         });
       }
+    // History identifies the steer command, but a slower queue snapshot
+    // still lists the original follow-up. Retire both identities together.
+    const savedOriginals = new Set<string>();
+    for (const [commandId, originalId] of aliases)
+      if (savedInputs?.has(commandId)) savedOriginals.add(originalId);
     return {
       deliveries,
       aliases,
       settled,
       visibleEntries:
         observedEntries?.filter(
-          (item) => !item.guidance && !deliveries.has(item.id) && !savedInputs?.has(item.id),
+          (item) =>
+            !item.guidance &&
+            !deliveries.has(item.id) &&
+            !savedInputs?.has(item.id) &&
+            !savedOriginals.has(item.id),
         ) ?? [],
     };
   }, [guidance, observedSteers, observedEntries, presentationScope, savedInputs]);
@@ -376,7 +385,7 @@ export function useNativeInputQueue({
           )
             return;
           lock.current = true;
-          setOperation({ scope, id: targetCommandId });
+          setOperation({ scope, id: targetCommandId, steering: true });
           const preview: GuidanceDelivery = {
             id: item.id,
             text: item.text,
@@ -529,6 +538,7 @@ export function useNativeInputQueue({
     guidanceAliases: aliases,
     loading: !!current?.loading,
     busy,
+    steering: busy && operation.steering === true,
     error: enabled ? current?.error : undefined,
     submissions: enabled && !readOnly ? unresolved : [],
     retry: refreshQueue,

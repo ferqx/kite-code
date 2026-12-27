@@ -18,6 +18,7 @@ import { readConversationOrigins } from '../fork-operations';
 import { interactionRecord } from '../interaction-operations';
 import { mcpLabelSql, projectMcpDisplay } from '../mcp-display';
 import { readMessageChanges } from '../message-changes';
+import { steeredRunPredicate } from '../pending-input-queue';
 import { type ReadPlan, runReadPlan } from '../read-plan';
 import { intentBytesSql } from '../request-bodies';
 import { getSessionLogs } from '../session-logs';
@@ -608,20 +609,29 @@ function* observe(this: SqliteOperations, method: string, args: unknown[]): Read
     case 'readTrajectoryBinding':
       return readTrajectoryBinding(this, args[0] as Parameters<Store['readTrajectoryBinding']>[0]);
     case 'readCancellationRequests': {
-      const { commands, executions } = args[0] as Parameters<Store['readCancellationRequests']>[0];
+      const { commands, executions, steerableRuns } = args[0] as Parameters<
+        Store['readCancellationRequests']
+      >[0];
       // A single SQLite snapshot for the owned handles. Payloads and receipts never cross the worker.
       const hits = this.rows(
         `SELECT 'command' AS kind,c.id FROM json_each(?) i CROSS JOIN command c ON c.id=i.value
          WHERE c.cancel_requested_at IS NOT NULL
          UNION ALL
          SELECT 'execution',e.id FROM json_each(?) i CROSS JOIN execution e ON e.id=i.value
-         WHERE e.cancel_requested_at IS NOT NULL`,
+         WHERE e.cancel_requested_at IS NOT NULL
+         UNION ALL
+         SELECT 'steer',r.id FROM json_each(?) i CROSS JOIN run r ON r.id=i.value
+         WHERE ${steeredRunPredicate}`,
         JSON.stringify(commands),
         JSON.stringify(executions),
+        JSON.stringify(steerableRuns ?? []),
       );
       return {
         commands: hits.filter((row) => row.kind === 'command').map((row) => String(row.id)),
         executions: hits.filter((row) => row.kind === 'execution').map((row) => String(row.id)),
+        ...(steerableRuns
+          ? { steeredRuns: hits.filter((row) => row.kind === 'steer').map((row) => String(row.id)) }
+          : {}),
       };
     }
     case 'readControlEvents':

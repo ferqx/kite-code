@@ -21,6 +21,174 @@ import type {
 import { fixture, message, run, tool } from './fixture';
 
 export function registerStreamingTests() {
+  test('a guided turn reuses only proven grouping while its own Run read is pending', () => {
+    const display = new NativeTranscriptDisplay();
+    const prefix = [
+      message('opening', 'user', '1', '开始'),
+      { ...message('guide', 'user', '2', '继续'), inputKind: 'input.steer' as const },
+    ];
+    const reply = { ...message('final', 'assistant', '3', '已完成'), sourceIds: ['exec'] };
+    const read = (messages: Message[], runs: NativeRunFact[] = []) => ({
+      messages,
+      transcript: desktopTranscript({
+        messages,
+        runs,
+        tools: [],
+        storeId: 'store',
+        sessionId: 's',
+        traceTurns: true,
+      }),
+    });
+    const owner = { ...run(), isActive: true, status: 'running' as const, finishedAt: null };
+    const input = {
+      bridge: {},
+      boundary: 'store',
+      key: 's',
+      replies: [],
+      complete: true,
+      unavailable: false,
+      loading: false,
+    };
+    display.project({ ...input, ...read(prefix, [owner]) });
+    const pending = { ...input, ...read([...prefix, reply]), complete: false, loading: true };
+    const grouped = display.project(pending);
+    expect(grouped.messages.find((r) => r.id === 'guide')?.inputKind).toBe('input.steer');
+    expect(grouped.turnActivity).toBeUndefined();
+    expect(grouped.messages.some((r) => r.finalReply || r.systemKind === 'turn_terminal')).toBe(
+      false,
+    );
+    display.project({
+      ...input,
+      ...read([...prefix, { ...reply, status: 'incomplete', content: '已' }], [owner]),
+    });
+    const outputBody = {
+      kind: 'model_output' as const,
+      executionId: 'exec',
+      complete: true,
+      contentBytes: '9',
+      reasoningBytes: '0',
+      toolCallCount: 0,
+    };
+    const saved = display.project({
+      ...pending,
+      ...read([...prefix, { ...reply, outputBody }]),
+    });
+    expect(saved.messages.find((row) => row.id === 'guide')?.inputKind).toBe('input.steer');
+    for (const different of [
+      { ...pending, key: 'different-session' },
+      { ...pending, loading: false },
+      { ...pending, ...read([...prefix, { ...reply, runId: 'other' }]) },
+      { ...pending, ...read([...prefix, { ...reply, sourceIds: ['replaced'] }]) },
+      {
+        ...pending,
+        ...read([...prefix, { ...reply, outputBody: { ...outputBody, executionId: 'other' } }]),
+      },
+      { ...pending, ...read([prefix[0]!, { ...prefix[1]!, id: 'another-guide' }, reply]) },
+      { ...pending, ...read([...prefix, reply], [run()]) },
+      { ...pending, unavailable: true },
+      pending,
+    ])
+      expect(display.project(different)).toBe(different.transcript);
+  });
+
+  for (const collapsed of [false, true])
+    test(`a guided turn keeps its disclosure across a saved reply before Run metadata (collapsed=${collapsed})`, async () => {
+      const f = fixture();
+      const display = new NativeTranscriptDisplay();
+      const bridge = {};
+      const owner = { ...run(), originCommandId: 'start' };
+      const active = { ...owner, status: 'running' as const, isActive: true, finishedAt: null };
+      const prefix: Message[] = [
+        { ...message('first', 'user', '1', '开始'), originCommandId: 'start' },
+        ...['甲', '乙', '丙'].map((text, index) => ({
+          ...message(`guide-${index}`, 'user', String(index + 2), text),
+          inputKind: 'input.steer' as const,
+          originCommandId: `command-${index}`,
+        })),
+      ];
+      const tail = { ...message('reply', 'assistant', '5', '最新完整回答'), sourceIds: ['exec'] };
+      const draw = async (phase: 'live' | 'pending' | 'done' | 'cold') => {
+        const messages: Message[] = [
+          ...prefix,
+          phase === 'live'
+            ? { ...tail, status: 'incomplete', content: '最新' }
+            : {
+                ...tail,
+                outputBody: {
+                  kind: 'model_output',
+                  executionId: 'exec',
+                  complete: true,
+                  contentBytes: '18',
+                  reasoningBytes: '0',
+                  toolCallCount: 0,
+                },
+              },
+        ];
+        const runs = phase === 'pending' ? [] : [phase === 'live' ? active : owner];
+        const value = display.project({
+          bridge,
+          boundary: 'store',
+          key: 's',
+          messages,
+          replies: [],
+          loading: phase === 'pending',
+          unavailable: false,
+          complete: phase !== 'pending',
+          transcript: desktopTranscript({
+            messages,
+            runs,
+            tools: [],
+            storeId: 'store',
+            sessionId: 's',
+            traceTurns: true,
+          }),
+        });
+        await act(async () =>
+          f.root.render(
+            <Conversation
+              key={phase === 'cold' ? 'cold' : 'hot'}
+              traceTurns
+              selected
+              connected
+              loading={false}
+              saveReading={() => {}}
+              messages={value.messages}
+              turnActivity={value.turnActivity}
+              renderMessageContent={(row) => <p>{row.text}</p>}
+            />,
+          ),
+        );
+      };
+      const toggle = () => f.host.querySelector<HTMLButtonElement>('button.agent-turn-summary');
+      const guides = () => [
+        ...f.host.querySelectorAll('.message.user[data-input-kind="input.steer"]'),
+      ];
+      try {
+        await draw('live');
+        expect(guides()).toHaveLength(3);
+        if (collapsed) await act(async () => toggle()!.click());
+        const prior = guides();
+        const reply = f.host.querySelector('[data-message-id="reply"]');
+        for (const phase of ['pending', 'done'] as const) {
+          await draw(phase);
+          expect(toggle()?.getAttribute('aria-expanded')).toBe(String(!collapsed));
+          expect(f.host.querySelectorAll('.message.user')).toHaveLength(collapsed ? 1 : 4);
+          expect(guides()).toHaveLength(prior.length);
+          for (const [i, node] of guides().entries()) expect(node === prior[i]).toBe(true);
+          expect(f.host.querySelector('[data-message-id="reply"]') === reply).toBe(true);
+          expect(f.host.textContent).toContain('最新完整回答');
+          expect(f.host.textContent).not.toContain('进行中');
+          expect(!!f.host.querySelector('.agent-turn-final')).toBe(phase === 'done');
+        }
+        await draw('cold');
+        expect(toggle()?.getAttribute('aria-expanded')).toBe('false');
+        await act(async () => toggle()!.click());
+        expect(guides()).toHaveLength(3);
+      } finally {
+        await f.close();
+      }
+    });
+
   test('readonly execution ends the turn during held admission and newer same-Run recovery remains visible', async () => {
     const f = fixture();
     let reads = 0;

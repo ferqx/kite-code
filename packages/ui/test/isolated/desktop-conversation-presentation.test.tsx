@@ -838,6 +838,46 @@ test('late outputs keep the historical reply and the settling live reply mounted
   }
 });
 
+test('a one-chunk answer after guidance reserves actions before the terminal read', async () => {
+  const inputs: Message[] = [
+    { id: 'question', role: 'user', turnId: 'r', text: 'Start', settled: true },
+    {
+      id: 'guide',
+      role: 'user',
+      turnId: 'r',
+      inputKind: 'input.steer',
+      text: 'Update',
+      settled: true,
+    },
+  ];
+  const answer: Message = {
+    id: 'answer',
+    turnId: 'r',
+    role: 'assistant',
+    text: 'Done',
+    settled: true,
+  };
+  const f = await fixture(inputs, false);
+  try {
+    await f.render({ traceTurns: true, turnActivity: { turnId: 'r', status: 'running' } });
+    const guide = f.host.querySelector('[data-message-id="guide"]');
+    expect(guide).not.toBeNull();
+    await f.render({ messages: [...inputs, answer], turnActivity: undefined });
+    const body = f.host.querySelector('[data-message-id="answer"]')!.closest('.agent-turn-body')!;
+    expect(body.hasAttribute('data-reply-actions-pending')).toBe(true);
+    expect(body.querySelector('.message-meta')).toBeNull();
+    await f.render({
+      messages: [...inputs, { ...answer, finalReply: true }],
+      turnActivity: { turnId: 'r', status: 'completed' },
+    });
+    expect(f.host.querySelector('[data-message-id="guide"]')).toBe(guide);
+    expect(f.host.querySelector('.agent-turn-final')).toBe(body);
+    expect(body.hasAttribute('data-reply-actions-pending')).toBe(false);
+  } finally {
+    await f.close();
+  }
+});
+
 for (const withTrace of [false, true]) {
   test(`a late turn status does not unmount the reply or its layout (trace=${withTrace})`, async () => {
     const question: Message = { id: 'ask', role: 'user', text: 'Question', settled: true };

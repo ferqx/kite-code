@@ -9,9 +9,75 @@ import { composeDirectOffice } from '../../src/browser-annotation-content';
 import { decodeNativeEvent, type NativeRequest, type NativeState } from '../../src/native-bridge';
 import { backgroundItem } from '../background-item.fixture';
 import { memoryPrivateData } from '../private-data.fixture';
-import { client, waitForCallerState } from './fixture';
+import { attachAndSelectSession, client, waitForCallerState } from './fixture';
 
 export function registerSubmissionTests() {
+  for (const outcome of ['ready', 'switched', 'timeout'] as const) {
+    test(`follow-up during a steer refresh checks the original selection before admission: ${outcome}`, async () => {
+      const port = client();
+      const data = memoryPrivateData();
+      const entered = Promise.withResolvers<void>();
+      const held = Promise.withResolvers<void>();
+      let hold = false,
+        posts = 0;
+      port.serverInfo!.capabilities.push('interactions');
+      port.listInteractions = async (id) => {
+        if (hold && id === 's') {
+          entered.resolve();
+          await held.promise;
+        }
+        return { interactions: [], nextAfterId: null, snapshotCursor: '0' };
+      };
+      port.getRun = async (id) => ({ id, sessionId: 's', originStoreId: 'store' }) as Run;
+      port.followUp = async () => {
+        posts++;
+        throw new ClientError('connection_lost');
+      };
+      const caller = new NativeCaller(port, () => {}, data);
+      try {
+        const { generation } = await attachAndSelectSession(caller, 's');
+        caller.scheduleSelectionRefresh(caller.observer!.signal);
+        await caller.refreshing;
+        hold = true;
+        caller.controller.invalidateSelection();
+        caller.scheduleSelectionRefresh(caller.observer!.signal);
+        expect(caller.controller.snapshot).toBeUndefined();
+        const submitted = caller.invoke({
+          method: 'submit',
+          sessionId: 's',
+          generation,
+          intent: {
+            kind: 'input.follow_up',
+            commandId: 'follow',
+            expectedStoreId: 'store',
+            afterRunId: 'run',
+            contextSelectionId: 'selection',
+            content: 'next input',
+          },
+        });
+        await Promise.race([submitted, entered.promise]);
+        expect(posts).toBe(0);
+        expect(data.callers()).toHaveLength(0);
+        if (outcome === 'switched')
+          await caller.invoke({ method: 'select', sessionId: 'other', generation });
+        if (outcome !== 'timeout') held.resolve();
+        const result = await submitted;
+        if (outcome === 'ready') {
+          expect(posts).toBe(1);
+          expect(result).toMatchObject({ phase: 'unknown' });
+          expect(data.callers()).toHaveLength(1);
+        } else {
+          expect(result).toMatchObject({ phase: 'failed', error: 'session_view_unavailable' });
+          expect(posts).toBe(0);
+          expect(data.callers()).toHaveLength(0);
+        }
+      } finally {
+        held.resolve();
+        await caller.close();
+      }
+    });
+  }
+
   test('global observation routes foreign metadata away from the selected View while retaining directory, descendant environment and read admission', async () => {
     const connection = client();
     connection.serverInfo!.capabilities.push('sessions');

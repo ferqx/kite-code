@@ -70,6 +70,7 @@ import { readDesktopNetworkPolicy } from '../network-policy';
 import { createDefaultPermissionConfiguration } from '../permission-configuration';
 import { decisionExecution } from '../permission-observation';
 import type { RegistryRuntime } from '../registry-python-runtime';
+import { responsesSteering } from '../responses-steering';
 import { resolveSessionExecutionRoot } from '../session-execution-root';
 import { createTaskConfiguration, defaultTaskRoles } from '../task-configuration';
 import { createUserConfiguration } from '../user-configuration';
@@ -738,8 +739,33 @@ export function createBindings(
       selected.provider === 'openai' && selected.protocol === 'responses'
         ? compressionSession(sessionId)
         : undefined;
+    const steeringFetch =
+      provider.name === 'openai' &&
+      provider.protocol === 'responses' &&
+      /^https:\/\/api\.openai\.com\/v1\/?$/.test(provider.baseURL) &&
+      /^gpt-6(?:[-.]|$)/.test(provider.modelId) &&
+      apiKey &&
+      !options.openAIResponsesFetch &&
+      transport.openResponsesSocket
+        ? responsesSteering(
+            createHash('sha256')
+              .update(
+                JSON.stringify([
+                  sessionId,
+                  selected.id,
+                  selected.providerName,
+                  selected.credentialRef,
+                  apiKey,
+                  transport.snapshot.digest,
+                ]),
+              )
+              .digest('hex'),
+            transport.openResponsesSocket,
+          )
+        : undefined;
     const binding = createCompatibleModelBinding({
       ...provider,
+      steeringFetch,
       fetch: modelRequestCompression(
         {
           provider: selected.provider,
@@ -765,7 +791,10 @@ export function createBindings(
         presets: new Map([[selected.id, preset]]),
       }),
     };
+    // The worker pool transfers each attempt independently. A live socket
+    // stays with its owning step in the Service across adapter replacement.
     if (
+      !steeringFetch &&
       !(
         options.openAIResponsesFetch &&
         selected.provider === 'openai' &&

@@ -8,6 +8,7 @@ import {
   ModelRequestFormatError,
   ModelRequestLimitError,
   ModelRequestPreparationError,
+  type ModelSteering,
 } from '@kite-ai/ai';
 import {
   contextBudgetBinding,
@@ -272,6 +273,9 @@ export async function performModel(
   let search: NativeSearchActivity | undefined;
   let windowFenceFailed = false;
   let cancelledByStoreAdmission = false;
+  let unwatchSteer: (() => void) | undefined;
+  let steering: ModelSteering | undefined;
+  let interruption: AgentError | undefined;
   let content = '';
   let reasoning = '';
   let firstOutput: 'content' | 'reasoning' | 'tool_calls' | undefined;
@@ -470,7 +474,33 @@ export async function performModel(
     scope.signal.throwIfAborted();
     const stopSource = new AbortController();
     const streamSignal = AbortSignal.any([scope.signal, stopSource.signal]);
-    if (!nativeSent && !windowScope && !scope.imageAvailabilityProjection && !scope.compressionId)
+    if (!nativeSent && !windowScope && !scope.imageAvailabilityProjection && !scope.compressionId) {
+      // Stop only the provider stream. The Run and its owner must stay alive to
+      // settle this attempt and consume the queued input at the next checkpoint.
+      if (!scope.overflowRecovery) {
+        const turn = scope.steering;
+        if (turn && !scope.modelRetry) {
+          steering = {
+            lifetime: turn.lifetime,
+            signal: streamSignal,
+            trailingNotice: turn.trailingNotice,
+            inputs: boundRequest.messages.flatMap((message) =>
+              message.role === 'user' &&
+              !message.images?.length &&
+              message.sourceIds?.[0] &&
+              turn.applied.has(message.sourceIds[0])
+                ? [message.content]
+                : [],
+            ),
+          };
+        }
+        unwatchSteer = scope.watchSteer?.(() => {
+          if (streamSignal.aborted || finish || calls.length) return;
+          interruption = new AgentError('model_interrupted_by_steer');
+          steering?.interrupt?.();
+          stopSource.abort(interruption);
+        });
+      }
       remote =
         (await this.options.openModelStream?.(
           model,
@@ -484,6 +514,8 @@ export async function performModel(
           },
           streamSignal,
         )) ?? null;
+    }
+    streamSignal.throwIfAborted();
     if (!observation && !scope.compressionId && !scope.imageAvailabilityProjection) {
       try {
         liveReply = this.options.openReplyPreview?.(
@@ -503,6 +535,7 @@ export async function performModel(
       remote?.events ??
       model.stream(boundRequest, {
         signal: streamSignal,
+        ...(steering ? { steering } : {}),
         ...(disabledTools ? { toolChoice: 'none' as const } : {}),
         session: { storeId: scope.run.originStoreId, sessionId: scope.run.sessionId },
       });
@@ -672,6 +705,7 @@ export async function performModel(
       owner: scope.owner,
       executionId,
       status: 'succeeded',
+      ...(unwatchSteer && !calls.length ? { yieldToSteer: true as const } : {}),
       ...(calibrationSample && boundRequest === preparedWire ? { calibrationSample } : {}),
       result: {
         content: output ? preview() : content,
@@ -712,7 +746,12 @@ export async function performModel(
       stepId: settled.stepId,
       finishReason: finish.reason,
     };
-  } catch (error) {
+  } catch (cause) {
+    // Adapters can wrap AbortSignal.reason in their own transport errors.
+    const error =
+      (!scope.signal.aborted && interruption) ||
+      (steering?.unconfirmed && !scope.signal.aborted ? new AgentError('model_failed') : cause);
+    const interrupted = error instanceof AgentError && error.code === 'model_interrupted_by_steer';
     if (!scope.signal.aborted) await output?.flush().catch(() => {});
     const desktopParentLost =
       (scope.signal.reason as AgentError | undefined)?.code === 'desktop_parent_lost';
@@ -772,7 +811,7 @@ export async function performModel(
         owner: scope.owner,
         executionId,
         status:
-          (scope.signal.aborted && !desktopParentLost) || cancelledByStoreAdmission
+          interrupted || (scope.signal.aborted && !desktopParentLost) || cancelledByStoreAdmission
             ? 'cancelled'
             : 'failed',
         result: {
@@ -816,7 +855,9 @@ export async function performModel(
           ...(output?.descriptor() ? { modelOutput: output.descriptor() as unknown as Json } : {}),
         },
       })
-      .catch(() => {});
+      .catch((failure) => {
+        if (interrupted) throw failure;
+      });
     if (settled) this.modelSettled(scope, settled);
     if (unsafeSearch) throw new AgentError('native_search_outcome_unknown');
     if (windowFenceFailed)
@@ -828,6 +869,7 @@ export async function performModel(
     if (error instanceof ModelAccessError) throw new AgentError(error.code);
     throw error;
   } finally {
+    unwatchSteer?.();
     closePreview();
     release?.();
   }

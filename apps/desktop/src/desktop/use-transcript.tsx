@@ -240,6 +240,35 @@ export function useTranscript(
             )
             .map(({ id }) => id),
     );
+    // Hide the live, tool-free tail with the optimistic bubble. If admission
+    // fails or is uncertain, the retained history is still authoritative.
+    const tail = displayMessages.at(-1);
+    const interruptedPreview =
+      tail?.role === 'assistant' &&
+      tail.status === 'incomplete' &&
+      !tail.originMessage &&
+      !tail.compression &&
+      !tail.toolCalls?.length &&
+      !tail.outputBody?.toolCallCount &&
+      tail.runId === scopedActiveRun?.id &&
+      [...inputQueue.guidance.values()].some(
+        (guide) =>
+          guide.phase !== 'unknown' && !guide.continuing && guide.targetRunId === tail.runId,
+      ) &&
+      executionRecords?.some(
+        (execution) =>
+          execution.id === tail.sourceIds?.[0] &&
+          execution.kind === 'model' &&
+          !execution.cancelRequestedAt &&
+          execution.runId === tail.runId &&
+          execution.sessionId === tail.sessionId &&
+          execution.originStoreId === selection?.storeId &&
+          (execution.status === 'running' ||
+            execution.status === 'dispatching' ||
+            execution.status === 'cancelled'),
+      )
+        ? tail.id
+        : undefined;
     const models =
       preparing &&
       (!worktreeInSession ||
@@ -249,7 +278,9 @@ export function useTranscript(
         : toolPresentation.current.project(
             replyDisplayScope,
             transcript.messages.filter(
-              (message) => message.toolName !== 'spawn_agent' || !earlyCreations.has(message.id),
+              (message) =>
+                message.id !== interruptedPreview &&
+                (message.toolName !== 'spawn_agent' || !earlyCreations.has(message.id)),
             ),
             toolMessages.entries,
             awaitingOpeningTurn
@@ -498,6 +529,7 @@ export function useTranscript(
     inputDeliveries,
     inputQueue.guidance,
     inputQueue.guidanceAliases,
+    scopedActiveRun?.id,
     rejectedInputs,
     replyDisplayScope,
     displayMessages,

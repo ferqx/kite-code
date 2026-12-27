@@ -211,6 +211,7 @@ export async function executeRunWithThread(
       onQuestionReply: () => inputVersion++,
       onMail: () => inboxVersion++,
     });
+    const appliedSteers = new Set<string>();
     const receivePendingInputs = (readJobs = false, allowModelSelection = true) => {
       if (inputTask) return inputTask;
       inputTask = (async () => {
@@ -300,6 +301,10 @@ export async function executeRunWithThread(
                 prepared = undefined;
                 await activateModelBinding(appliedInput.run, next);
               }
+              if (input.kind === 'input.steer') {
+                const source = appliedInput.message.sourceIds?.[0];
+                if (source) appliedSteers.add(source);
+              }
               inputVersion++;
               applied++;
             } catch (error) {
@@ -349,6 +354,7 @@ export async function executeRunWithThread(
       await receivePendingInputs(false, false);
     };
     const scope = {
+      appliedSteers: session.parentSessionId === null ? appliedSteers : undefined,
       sessionPrefix: undefined as SessionPrefix | undefined,
       run,
       owner,

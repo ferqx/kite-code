@@ -938,6 +938,13 @@ export function useFirstSubmission(
       if (!ownsSnapshot()) return;
       const saved = owner;
       if (!saved) throw Error('browser_draft_save_unconfirmed');
+      // A send may proceed while this save is awaiting IPC. It owns the next
+      // draft, not the revision this write is reconciling.
+      let expectedConsumption = saved.consumedCommand;
+      const finishConsumption = () => {
+        if (saved.consumedCommand === expectedConsumption) saved.consumedCommand = undefined;
+        expectedConsumption = undefined;
+      };
       // A still-running Main from before optional comments rejects these drafts
       // during decoding. Only message snapshots are self-contained. Never flatten
       // Office sources, attachments requiring validation, or annotation bindings.
@@ -978,7 +985,7 @@ export function useFirstSubmission(
       const reconcile = async (knownDraft?: Awaited<ReturnType<typeof readDraft>>) => {
         // After a cold open, Main may consume the exact saved revision before its
         // receipt reaches this renderer. The matching draft read proves that transition.
-        const commandId = saved.consumedCommand ?? knownDraft?.consumedFrom?.commandId;
+        const commandId = expectedConsumption ?? knownDraft?.consumedFrom?.commandId;
         if (!commandId) return false;
         const observed = knownDraft ?? (await readDraft());
         if (
@@ -996,11 +1003,11 @@ export function useFirstSubmission(
         // write has been superseded. A later edit may retype the consumed text.
         saved.revision = revision;
         saved.signature = draftSignature(observed);
-        saved.consumedCommand = undefined;
+        finishConsumption();
         return true;
       };
       const confirm = (revision: number, content: string, signature: string) => {
-        saved.consumedCommand = undefined;
+        finishConsumption();
         saved.revision = revision;
         saved.managed = true;
         saved.savedContent = content;

@@ -294,7 +294,9 @@ child 在实际激活时持久保存 `deadlineAt=startedAt+1_800_000`，根 Run 
 
 Core 保存原 Session 的 `authorization.check` Command 和无 Run Model，复用模型派发、取消与总预算。完整 EOF、stop、零 ToolCall 后调用原可信解释器，把原输出及通用 answer 封成[统一回执 v1](src/authorization-check-output.ts)；内联和 Artifact 使用同一绑定合同。Worker 只核原目标／attempt／inputDigest、Run 行为、封存请求、完整输出和私有 owner 来源，不装配回调或重新解析领域风险。新版冷读只读封存结果，缺回执、错绑定、输出不足、取消及迟到结果都不能批准。总预算涵盖等待、准备、排队与全部有界审批尝试，耗尽未派发结束，不产生超时继续、材料批准或会话 grant。准确父 Tool→自身 Job 的复用由 owner 提供通用 parent proof，SQL 核真实父链与两方输入摘要；独立调用、独立 checker 和人工上限保持。新版 grant、撤销与最终消费归[权限 owner](src/permissions/README.md)及[grant SQL](src/storage/sqlite/permission-grants.README.md)，完整行为／冷读证据归[非内置格式回归](test/isolated/execution/tool-behavior-review.test.ts)与[原审核回归](test/isolated/execution/authorization-check.test.ts)。
 
-[输入事务](src/storage/sqlite/inputs/README.md)区分准确活动 Run 的 `input.steer` 与独立 `input.follow_up`。Core 在安全检查点按持久顺序应用 steer，尚未派发的旧模型、工具和审批保存 `superseded_by_user_input` 与准确的工具响应配对；已派发调用保留原参数、来源和真实结果。最终派发与 Run 完成事务复查 pending 输入，完成附近到达的 steer 仍继续同一个 Run。follow-up 保留自己的命令和原 afterRun 关系，不因后来工作或原 Run 取消而换目标；单独取消未应用输入不会生成消息。公开 child 输入目前仍限制在宿主受控路径，完整业务追加消息继续按方案实施。
+[输入事务](src/storage/sqlite/inputs/README.md)区分准确活动 Run 的 `input.steer` 与独立 `input.follow_up`。Core 在安全检查点按持久顺序应用 steer，尚未派发的旧模型或符合条件的完成治理调用沿用 `superseded_by_user_input`。正在输出的普通模型请求可以在原轮内中断，已开始的工具批次保留原参数、来源和真实结果。最终派发与 Run 完成事务复查 pending 输入，完成附近到达的 steer 仍继续同一个 Run。follow-up 保留自己的命令和原 afterRun 关系，不因后来工作或原 Run 取消而换目标；单独取消未应用输入不会生成消息。公开 child 输入目前仍限制在宿主受控路径，完整业务追加消息继续按方案实施。
+
+[主循环](src/runtime/loop-context.ts)为一次模型步骤限定引导的有效期。[模型派发](src/execution/dispatch/model.ts)只把这个步骤中已应用的 `input.steer` 来源对应的用户纯文本交给可选的传输控制器。中断旧流后仍按正常流程重新核对选择、生成请求和登记新尝试。宿主可在此期间保留推理连接。未确认的原生引导按模型失败收尾，不参与连接重试。
 
 有序工具派发接收 Core 独立的真实 dispatched 事实；未派发且被新输入取代的取消正常释放顺序，不将同 Run 误终止，也不把扩展自报的取消当成资格。完成治理工具在真实未派发的上下文／能力／输入变化后重新走 Model 与条件边界，重新准备 directive，不复用旧输入。治理准备前冻结输入／能力／来源，准备后和最终派发仍核同一依据；完成评估期间到达的 steer 先进入新模型，不拿旧 unsatisfied 结束 Run。条件评估仅对 Core 实际观察到的读集版本冲突让出调度后重读；最终完成证明失效时仅核本 Run 实际观察的义务／记录／执行安全版本是否推进，不以全局事件当作进展；[无关会话回归](test/isolated/execution/completion-unrelated-progress.test.ts)防止静态失效义务反复重评。扩展抛出的同名错误、真实拒绝、已派发故障及未知效果仍如实处理。[有序派发](test/isolated/execution/tool-dispatch-admission.test.ts)与[完成检查](test/isolated/execution/completion-refresh.test.ts)分别覆盖这些边界。
 
@@ -399,7 +401,7 @@ Runtime/Session 的 [串行资源 owner](src/execution/resources.ts)只保留仍
 
 ## 人类输入、工作选择与可靠结果
 
-[Runtime](src/runtime.ts) 的 `submitCommand` 直接保存并派发原 `run.start/input.steer/input.follow_up`，不调用独立输入分类器、不生成 `human.input/decision` 或处理 Run。普通 Loop 理解当前用户要求并决定必要工具；没有额外的判定回复。`input.steer` 等原整批前台 Tool（含排队／审批等待）收尾后，在安全检查点作为独立用户消息进入准确活动 Run，`input.follow_up` 等准确前驱结束；新轮次使用用户本次明确配置，旧 Run 不复活。原文、附件、公开 Command ID 和实际 Run 直接对应。运行中引导先直接回应新输入，再继续必要工具；自动压缩保留原输入来源，过期摘要不越过新引导发布。三类真实模型验证归[引导与压缩验收](../../tests/e2e/live/model/README.md#运行中引导与自动压缩)。[输入 owner](src/storage/sqlite/inputs/README.md)维护准入、配对与取消细节。
+[Runtime](src/runtime.ts) 的 `submitCommand` 直接保存并派发原 `run.start/input.steer/input.follow_up`，不调用独立输入分类器、不生成 `human.input/decision` 或处理 Run。普通 Loop 理解当前用户要求并决定必要工具；没有额外的判定回复。`input.steer` 可在等待普通模型首字、思考和正文输出时中断该请求，在原 Run 消费新输入后重新请求。已有前台 Tool 时先等整批收尾（含排队和审批等待）。`input.follow_up` 等准确前驱结束；新轮次使用用户本次明确配置，旧 Run 不复活。原文、附件、公开 Command ID 和实际 Run 直接对应。运行中引导先直接回应新输入，再继续必要工具；自动压缩保留原输入来源，过期摘要不越过新引导发布。三类真实模型验证归[引导与压缩验收](../../tests/e2e/live/model/README.md#运行中引导与自动压缩)。[输入 owner](src/storage/sqlite/inputs/README.md)维护准入、配对与取消细节。
 
 `modelMessages` 在新 Model 输入中为当前 Store／Session 其他已中断、取消或失败轮次的人类输入追加准确生命周期说明：原输入是完整历史，本身不是待办或本轮授权；不能从终态推定副作用未发生或允许重试。说明由真实 Message／Command／Run 及主体、Session、原 Store 关系证明，不按正文判断任务。当前 Run（包括显式 `run.resume`）的输入保持普通指令；本次明确输入仍可授权新的工作。原 Message／Source、SQL 顺序、附件、tool call 配对及已封存 Model intent 不改写，不新增公开消息或分类模型。Fork 已封存历史及外 origin Store 的恢复历史不读取来源 Run 后来的可变状态重新解释；完整输入检查和回归边界见[上下文 owner](src/storage/sqlite/context/README.md)。
 
@@ -423,7 +425,7 @@ Runtime/Session 的 [串行资源 owner](src/execution/resources.ts)只保留仍
 
 父轮的原模型目录开放内置 `task.events` 时，可在 Host 显式等待原派发。正常部分成功由同一父 Run 继续观察，全部结算、发生需处理的异常结果或收到需处理的原输入时返回。状态只读快照仅在原 Model 绑定证明内置等待工具时传递其有限公开参数。 [Task owner](src/extensions/task/README.md#完成通知与观察)
 
-[引导组合边界回归](test/isolated/execution/steering-boundaries.test.ts)核真实首个内容 delta 之后的两波更正、完成事务与迟到原目标、human steer 与子最终结果两种到达顺序、引导已应用后停止／结果竞争、等待问题时的引导与准确／迟到答复，以及 Runtime 对重排、撤回后的实际消费。后继请求核完整原文和原 Command 来源，已派发效果不改写，停止与冷读不复活，邮件不能取得引导或批准权限。压缩、SIGKILL、引用资料、附件及多层委派的组合入口归 [压缩 owner](src/storage/sqlite/context/compression.README.md)。
+[引导组合边界回归](test/isolated/execution/steering-boundaries.test.ts)核真实首个内容 delta 之后连续两次打断、旧片段的增量撤下与审计保留、排队与思考中断的区别、完成事务与迟到原目标、human steer 与子最终结果两种到达顺序、引导已应用后停止／结果竞争、等待问题时的引导与准确／迟到答复，以及 Runtime 对重排、撤回后的实际消费。后继请求核完整原文和原 Command 来源，已派发效果不改写，停止与冷读不复活，邮件不能取得引导或批准权限。压缩、SIGKILL、引用资料、附件及多层委派的组合入口归 [压缩 owner](src/storage/sqlite/context/compression.README.md)。
 
 [完成边界回归](test/isolated/execution/completion-refresh.test.ts)核可信 `completion_decision` 的未派发 Tool 在 Store 原事务内随新引导退休，原 Run 重新读取输入并准备准确新参数；普通模型工具批次仍完整收尾。迟到允许只保存到已取消的旧卡；新卡、原 revision 与准确调用保持 pending，零额外 Model 和工具效果。只有新卡获得自己的准确批准，原 Run 才能完成；实际执行授权和 interaction binding 均须指向新卡，不能从旧答复借权。最终派发事务也核尚未消费的引导；若旧调用先派发，引导暂缓至原效果结算，actual unknown 仍以 `operation_unverifiable` 收束且不重放。完成治理的结果保留原低信任 user 信封，没有孤立 tool 回执；事务与直接 Store 防线归[输入 owner](src/storage/sqlite/inputs/README.md)。
 

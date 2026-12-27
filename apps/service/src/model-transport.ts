@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { AgentError } from '@kite-ai/agent/storage';
 import { WebFetchError } from '@kite-ai/agent/web-fetch';
-import { Agent, type Dispatcher, ProxyAgent } from 'undici';
+import { Agent, type Dispatcher, ProxyAgent, WebSocket } from 'undici';
 import { bypassed, type NetworkPolicy, proxyForNetworkPolicy } from './network-routing';
 import { systemWebProxy } from './web-fetch-proxy';
 
@@ -59,13 +59,23 @@ export async function resolveModelTransport(
     (https ? (env.https_proxy ?? env.HTTPS_PROXY) : (env.http_proxy ?? env.HTTP_PROXY)) ||
     env.all_proxy ||
     env.ALL_PROXY;
+  const route = (target: URL) =>
+    inputs.networkPolicy
+      ? proxyForNetworkPolicy(inputs.networkPolicy, target)
+      : bypassed(target, bypass)
+        ? undefined
+        : explicit
+          ? proxyFromEnv(target.protocol === 'https:')
+          : target.protocol === 'https:'
+            ? proxy.https
+            : proxy.http;
+  const createDispatcher = (endpoint?: string) =>
+    endpoint ? new ProxyAgent({ ...pool, uri: endpoint, proxyTunnel: false }) : new Agent(pool);
   function dispatch(endpoint: string | undefined): Dispatcher {
     const key = endpoint ?? '';
     let dispatcher = dispatchers.get(key);
     if (!dispatcher) {
-      dispatcher = endpoint
-        ? new ProxyAgent({ ...pool, uri: endpoint, proxyTunnel: false })
-        : new Agent(pool);
+      dispatcher = createDispatcher(endpoint);
       dispatchers.set(key, dispatcher);
     }
     return dispatcher;
@@ -74,6 +84,40 @@ export async function resolveModelTransport(
   let closing: Promise<void> | undefined;
   return {
     snapshot,
+    // A steer revalidates and may dispose the original Run binding. The
+    // single-step socket needs its own dispatcher on exactly the same route.
+    openResponsesSocket: inputs.fetch
+      ? undefined
+      : (headers: Record<string, string>) => {
+          if (closed) throw new AgentError('model_transport_closed');
+          const endpoint = route(new URL('https://api.openai.com/v1/responses'));
+          // Bun's undici compatibility layer ignores WebSocket dispatchers. Its
+          // native client takes the resolved proxy on the socket itself.
+          if (process.versions.bun) {
+            const Client = globalThis.WebSocket as typeof globalThis.WebSocket & {
+              new (url: string, options: Bun.WebSocketOptions): globalThis.WebSocket;
+            };
+            const socket = new Client('wss://api.openai.com/v1/responses', {
+              headers,
+              proxy: endpoint,
+            });
+            return { socket, dispose() {} };
+          }
+          const dispatcher = createDispatcher(endpoint);
+          const dispose = () => {
+            void dispatcher.destroy().catch(() => {});
+          };
+          try {
+            const socket = new WebSocket('wss://api.openai.com/v1/responses', {
+              headers,
+              dispatcher,
+            });
+            return { socket, dispose };
+          } catch (error) {
+            dispose();
+            throw error;
+          }
+        },
     workerBinding: {
       ...(inputs.networkPolicy ? { networkPolicy: inputs.networkPolicy } : {}),
       environment: Object.fromEntries(
@@ -100,20 +144,10 @@ export async function resolveModelTransport(
         if (closed) return Promise.reject(new AgentError('model_transport_closed'));
         let transportFetch: Bun.FetchSession['fetch'] | undefined = inputs.fetch;
         const target = new URL(input instanceof Request ? input.url : String(input));
-        const https = target.protocol === 'https:';
         if (!transportFetch && !process.versions.bun) {
-          const endpoint = inputs.networkPolicy
-            ? proxyForNetworkPolicy(inputs.networkPolicy, target)
-            : bypassed(target, bypass)
-              ? undefined
-              : explicit
-                ? proxyFromEnv(https)
-                : https
-                  ? proxy.https
-                  : proxy.http;
           return globalThis.fetch(input, {
             ...init,
-            dispatcher: dispatch(endpoint),
+            dispatcher: dispatch(route(target)),
           } as RequestInit);
         }
         if (!transportFetch) {

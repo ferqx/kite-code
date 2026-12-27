@@ -258,6 +258,13 @@ function publicMessagePositions(
       NULL AS parent_run_id,NULL AS conversation_turn_id,session_id,NULL AS run_status,
       NULL AS reason,NULL AS origin_command_id FROM message
       WHERE session_id=? AND seq>? AND seq<=? AND status<>'startup_withdrawn'${byId}
+        AND (status<>'incomplete' OR role<>'assistant' OR NOT EXISTS (
+          SELECT 1 FROM execution e
+          WHERE e.id=json_extract(message.source_json,'$.sourceIds[0]')
+            AND message.id='partial_'||e.id AND e.session_id=message.session_id
+            AND e.run_id=message.run_id AND e.kind='model' AND e.state='cancelled'
+            AND json_extract(e.result_json,'$.code')='model_interrupted_by_steer'
+        ))
     UNION ALL SELECT id,seq,NULL,'agent_result',result_created_at,parent_run_id,conversation_turn_id,
       NULL,NULL,NULL,NULL FROM accepted WHERE seq>? AND seq<=?${byId}
     UNION ALL SELECT id,seq,run_id,'manual_compression',NULL,NULL,NULL,

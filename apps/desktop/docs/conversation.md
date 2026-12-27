@@ -499,7 +499,9 @@ Native 的侧栏打开入口对当前父会话及同一在途选择去重，重�
 
 首次挂载未缓存历史时，Native 将历史扫描及影响分组的 Run／Tool 首次读取标为 `initialPresentationPending`，原 Conversation 在首次可读提交前保留加载状态，随后一次显示完整轮次／工具布局。已核分组展示缓存可以直接使用；文件目标、图片、大正文和用量不加入结构等待。查询成功但缺少事实正常发布原文，历史／权限／结构读取失败保留原文和原恢复，不靠猜测终态或工具类型获得布局。首次输入与待定输入沿原即时展示，不等待历史接管后的结构读取。首次提交后的同一 Conversation 不再因该标记隐藏内容，流式更新、history epoch 校准及缓存返回保留原节点、阅读位置和展开；新事实或失败恢复仍按实际状态更新。发送、停止、审批和新读取继续等待当前完整scope资格，展示缓存不恢复操作权。[首次呈现回归](../test/isolated/native-history-presentation-dom.test.tsx)核两种结构到达顺序、缺失／失败、缓存返回及epoch校准；[活动回执回归](../test/isolated/native-tool-receipt-render-dom.test.tsx)继续验证运行中延迟工具信息的折叠原文保护。
 
-[轮次分组展示缓存](../src/native-transcript-display.ts)沿原NativeDisplayCache预算，仅在同一bridge对象、generation／Store边界及准确Session／Workspace／historyEpoch内保留已验证grouping。metadata加载期间，完整消息与已核全文回复的全部字段仍相等时才复用；正文、来源或附件变化不命中，真实历史／Run／Tool／文件读取错误或非加载期权限不可用撤销对应项。非加载且完整时才更新缓存，`turnActivity`始终取当前fresh transcript；缓存不保存读取lease或操作资格，当前viewSelection的读取门禁保持。
+[轮次分组展示缓存](../src/native-transcript-display.ts)沿原NativeDisplayCache预算，仅在同一bridge对象、generation／Store边界及准确Session／Workspace／historyEpoch内保留已验证grouping。读取期间，只有完整消息与已核全文回复的全部字段仍相等时才复用整组展示。真实历史／Run／Tool／文件读取错误或非加载期权限不可用时撤销对应项。非加载且完整时才更新缓存，`turnActivity`始终取当前fresh transcript；缓存不保存读取lease或操作资格，当前viewSelection的读取门禁保持。
+
+同轮引导已经显示，回复正文先于 Run 信息保存时，桌面保留已核实的消息分组和原计时行，使展开选择和正文节点保持稳定。要求此前消息仍一致，新增回复紧跟同轮引导，或流式消息由同一来源接管。内联正文首次转为正文引用时，引用须指向对应的模型执行。正文、活动状态、完成标记与可用操作均取当前读取。新的轮次信息到达后直接使用新事实。见[流式交接回归](../test/isolated/native-transcript-dom/streaming.cases.tsx)。
 
 首条输入已在原发起页显示、历史消息还没到达时，[轮次投影](../src/native-transcript.ts)允许同一 Store、同一会话内唯一匹配原输入命令的 Run 在该消息下方显示用时。快速完成的轮次直接显示已核实的结束记录。其他尚未读到消息的历史轮次仍须等待自己的消息。
 

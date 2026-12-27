@@ -12,7 +12,7 @@
 
 旧开发主进程在解码时拒绝当前版本已验证的引用时，若全部引用为消息摘录，且无输出文件或网页注释，使用同一修订把完整用户输入和摘录保存为发送文本。此兼容路径保留原文，重开后没有结构化标签。不重试提交，不对文件来源降级。
 
-恢复会话时先建立本次连接的草稿所有者，侧栏目录随后到达时沿用同一 Store 的所有者。自动保存回执不明时，[后续自动保存](../src/desktop/use-first-submission.tsx)先读回同一草稿，只在原修订未变时重试写入，或在下一修订与原尝试的[完整内容](../src/note-draft-revision.ts)一致时复用。已受理清空仍需原有消费证明。普通消息携带点击时的完整草稿，Main 核对实际文本、图片顺序及文件来源。只有匹配已保存内容时才关联消费证明。保存冲突或延迟不影响显式发送，命令回执未确认时仍禁止重放。独立工作树启动保留原有持久交接记录。[保存失败与回执回归](../test/isolated/native-read-ownership-dom/observation.cases.tsx)和 [macOS Electron 实窗](../test/isolated/native-reference-send.test.ts)覆盖空评论引用、切换和冷启动。
+恢复会话时先建立本次连接的草稿所有者，侧栏目录随后到达时沿用同一 Store 的所有者。自动保存回执不明时，[后续自动保存](../src/desktop/use-first-submission.tsx)先读回同一草稿，只在原修订未变时重试写入，或在下一修订与原尝试的[完整内容](../src/note-draft-revision.ts)一致时复用。已受理清空仍需原有消费证明。每次保存按写入开始时的命令核对原修订的清空记录。并发提交的下一条消息保留自己的回执，退出时仍需确认最新草稿已保存。普通消息携带点击时的完整草稿，Main 核对实际文本、图片顺序及文件来源。只有匹配已保存内容时才关联消费证明。保存冲突或延迟不影响显式发送，命令回执未确认时仍禁止重放。独立工作树启动保留原有持久交接记录。[保存失败与回执回归](../test/isolated/native-read-ownership-dom/observation.cases.tsx)和 [macOS Electron 实窗](../test/isolated/native-reference-send.test.ts)覆盖空评论引用、切换和冷启动。
 
 [混合引用](../test/isolated/content-references.test.ts)、[真实运行时与受控 SDK 传输](../test/isolated/browser-annotation-input.test.ts)覆盖正文隔离、能力选择、图片顺序、拒绝和未知回执。剩余验收见[实施计划](../../../docs/plans/2026-12-22-desktop-references.md)。
 

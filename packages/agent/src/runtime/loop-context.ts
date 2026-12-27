@@ -55,6 +55,7 @@ import {
   type OwnerRef,
   type RunRecord,
 } from '../storage/types';
+import { isChildCapacityNotice } from './capabilities';
 import { readMeasuredContinuationOutputs } from './context-estimates';
 import {
   type FileBatch,
@@ -70,6 +71,23 @@ import { fileCallOrder, waitForFileCall } from './file-call-order';
 import { rememberMcpVisualReceipt } from './mcp-visual-receipt';
 import { renderedToolProgress } from './run-tool-progress';
 
+// A native continuation belongs to one model step, including a rebind for an
+// admitted guide. Never leave it alive across a tool call or a failed refresh.
+function withSteering(
+  execute: (
+    ...args: [...Parameters<LoopContext['executeModel']>, AbortSignal]
+  ) => ReturnType<LoopContext['executeModel']>,
+): LoopContext['executeModel'] {
+  return async (...args) => {
+    const step = new AbortController();
+    try {
+      return await execute(...args, AbortSignal.any([step.signal, args[2]]));
+    } finally {
+      step.abort();
+    }
+  };
+}
+
 export function createLoopContext(
   this: AgentRuntime,
   liveRun: {
@@ -84,6 +102,7 @@ export function createLoopContext(
     capturedInputVersion: number;
     toolBatchActive: boolean;
     scope: {
+      appliedSteers?: Set<string>;
       sessionPrefix?: ExecutionScope['sessionPrefix'];
       run: RunRecord;
       owner: OwnerRef;
@@ -273,8 +292,9 @@ export function createLoopContext(
         },
       };
     },
-    executeModel: async (request, stepId, signal) => {
+    executeModel: withSteering(async (request, stepId, signal, lifetime) => {
       signal.throwIfAborted();
+      scope.appliedSteers?.clear();
       const tail = request.messages.at(-1);
       const lengthSourceId =
         tail?.sourceIds?.length === 1 &&
@@ -797,12 +817,29 @@ export function createLoopContext(
                 throw new AgentError('compression_insufficient_space');
             }
           }
+          const trailing = actual.messages.at(-1);
           const response = await callModel(
             {
               ...scope,
               signal,
               decisionSources: liveRun.captured,
               checkFreshness: query ? freshImageScope : checkFreshness,
+              ...(scope.appliedSteers && {
+                steering: {
+                  lifetime,
+                  applied: scope.appliedSteers,
+                  trailingNotice: isChildCapacityNotice(trailing) ? trailing.content : undefined,
+                },
+              }),
+              watchSteer: (interrupt) => {
+                const runId = liveRun.run.id;
+                this.steerableModels.set(runId, interrupt);
+                this.controlObservation.markDirty();
+                return () => {
+                  if (this.steerableModels.get(runId) === interrupt)
+                    this.steerableModels.delete(runId);
+                };
+              },
               ...(wireWindow ? { imageWindow: wireWindow } : {}),
               ...(usableInput === undefined ? {} : { contextInputLimit: usableInput }),
               preparedContextBudget,
@@ -967,6 +1004,7 @@ export function createLoopContext(
               'capability_refresh_required',
               'input_pending',
               'superseded_by_user_input',
+              'model_interrupted_by_steer',
               'human_control_changed',
               'work_not_selected',
               'work_paused',
@@ -978,7 +1016,8 @@ export function createLoopContext(
             (await this.options.store.getExecution(actual.requestId))?.authorization?.dispatched
           )
             throw error;
-          await waitForModelRetry(attempt + 2, signal, 'refresh');
+          if (error.code === 'model_interrupted_by_steer') modelRetry = undefined;
+          else await waitForModelRetry(attempt + 2, signal, 'refresh');
           signal.throwIfAborted();
           current = {
             ...request,
@@ -989,7 +1028,7 @@ export function createLoopContext(
           attempt++;
         }
       }
-    },
+    }),
     executeTool: async (call, stepId, source, signal) => {
       const batch = fileBatches.get(call.id);
       const batchLeader = batch?.calls[0]?.id === call.id;

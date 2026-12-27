@@ -38,7 +38,11 @@
 
 ## 原运行中消息队列
 
-主 Composer 的 Enter／普通发送沿 [nativeTextIntent](../src/native-input.ts)固定为 `input.follow_up`，带本次下一轮模型选择。每条队列项旁独立“引导发送”经 `input.queue.steer` 传已观察的原 ID 和当前模型选择。Main 保完整原正文和附件，重新核原活动 Run／selection，复用原 caller journal 保存 `input.steer` 与 `queuedInputCommandId` 后才 POST。压缩期间可以点击引导。Main 复核原输入和压缩范围后确认原队列项稍后发送，保留已受理的后继输入，压缩和当前任务继续执行。Runtime 在接受带原队列 ID 的引导前拒绝同 Run 的活动压缩竞争，Main 将这一确定回执映射为稍后发送。当前任务结束后，队列自动派发原输入。其余可转换时机由 Store 原子转换保证原后继任务不再执行；附件保持原引用，新计划／Skill 选择不转换。引导在批次结算后切换后续请求的模型和档位，已派发工作按原绑定收尾。unknown／丢响应只查准确原请求，不因队列仍可见重发。普通排队只在输入框上方呈现。点击非压缩中的引导时，renderer 按原队列 ID 立即显示用户消息。有持久 steer 待消费时，Main 的队列读取提供原队列 ID 和准确 Run，重开可恢复该显示。已保存消息沿同一 ID 接管。如果原 Run 在 Main 核对或提交期间先正常结束，Main 核对原 follow-up 的受理或应用事实并让原队列继续派发。
+主 Composer 在引导发送和会话刷新期间可暂存一次普通文本的 Enter。恢复后复核连接、会话视图、上下文、活动 Run、模型选择和原草稿，再走正常发送校验。Main 登记后续输入前如遇原视图刷新，最多等 2.5 秒并复核原选择和权限。超时或切换时保留草稿，已有命令沿用回执核对。
+
+主 Composer 的 Enter／普通发送沿 [nativeTextIntent](../src/native-input.ts)固定为 `input.follow_up`，带本次下一轮模型选择。每条队列项旁独立“引导发送”经 `input.queue.steer` 传已观察的原 ID 和当前模型选择。Main 保完整原正文和附件，重新核原活动 Run／selection，复用原 caller journal 保存 `input.steer` 与 `queuedInputCommandId` 后才 POST。压缩期间可以点击引导。Main 复核原输入和压缩范围后确认原队列项稍后发送，保留已受理的后继输入，压缩和当前任务继续执行。Runtime 在接受带原队列 ID 的引导前拒绝同 Run 的活动压缩竞争，Main 将这一确定回执映射为稍后发送。当前任务结束后，队列自动派发原输入。其余可转换时机由 Store 原子转换保证原后继任务不再执行；附件保持原引用，新计划／Skill 选择不转换。已受理的引导可以打断普通模型的思考和正文输出。在同一轮次中，下一次请求使用引导选定的模型和档位。已有工具批次按原绑定收尾。unknown／丢响应只查准确原请求，不因队列仍可见重发。普通排队只在输入框上方呈现。点击非压缩中的引导时，renderer 按原队列 ID 立即显示用户消息。有持久 steer 待消费时，Main 的队列读取提供原队列 ID 和准确 Run，重开可恢复该显示。已保存消息沿同一 ID 接管。历史先于队列刷新时，用引导命令 ID 和原队列 ID 的对应关系排除过期条目。点击引导时同时隐去对应轮次中未完成、无工具调用的模型输出，提交失败或回执不明时恢复按历史显示。如果原 Run 在 Main 核对或提交期间先正常结束，Main 核对原 follow-up 的受理或应用事实并让原队列继续派发。
+
+同一轮连续引导的桌面回执和气泡顺序与模型协议无关。旧的普通模型流被替代时撤下未完成片段。是否能使用同一连接继续推理由 [Service](../../service/src/responses-steering.ts) 根据重新派发的请求判断。桌面不等待服务商的原生接收回执才显示引导，也不自行补发模型请求。
 
 [主屏 DOM](../test/isolated/native-new-conversation-dom.test.tsx)核普通发送只排队、显式引导和新草稿保持。[生产 renderer 浏览器回归](../test/isolated/conversation-interactions-browser.test.ts)逐帧核对普通发送、引导占位和持久消息接管，覆盖活动轮次和正常结束竞态。[Main 队列](../test/native-input-queue.test.ts)核完整正文／附件、闭合 IPC 与旧观察撤销；[真实 HTTP](../../../tests/isolated/unified-agent/client-inputs.test.ts)核原子转换、结束竞态、原回执丢失后冷 journal 零重投、独立消息一次及前台工具完整收尾。更完整的真实模型继续工具和自动压缩交错归[模型验收](../../../tests/e2e/live/model/README.md#运行中引导与自动压缩)。
 

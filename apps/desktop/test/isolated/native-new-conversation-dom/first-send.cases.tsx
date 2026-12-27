@@ -13,6 +13,92 @@ import { promptValue, setPromptText } from '../../native-page-dom.fixture';
 import { chatRunConfiguration, fixture, NativeDesktop } from './fixture';
 
 export function registerFirstSendTests() {
+  for (const outcome of ['ready', 'edited', 'new-run', 'switched'] as const)
+    test(`Enter during a follow-up refresh is scoped to the original draft and Run: ${outcome}`, async () => {
+      const run = {
+        id: 'active',
+        configuration: chatRunConfiguration(),
+        sessionId: 'a',
+        originStoreId: 'store',
+        originCommandId: 'work',
+        status: 'running',
+        isActive: true,
+        createdAt: 1,
+        finishedAt: null,
+        reason: null,
+      } as Run;
+      const f = fixture(true, true, 'accept_edits', { runs: [run] });
+      const bridge = f.dom.window.kiteNative! as NativeBridge;
+      const handle = bridge.request;
+      let refreshing = false;
+      const posts: Extract<NativeRequest, { method: 'submit' }>[] = [];
+      bridge.request = async (request) => {
+        if (request.method === 'submit') {
+          posts.push(request);
+          return { sessionId: request.sessionId, intent: request.intent, phase: 'accepted' };
+        }
+        const state = await handle(request);
+        if (state && 'selection' in state && state.selection?.session.id === 'a')
+          return {
+            ...state,
+            selection: {
+              ...state.selection,
+              runs: [{ ...run }],
+              viewLoading: refreshing,
+              activeCommand: {
+                id: run.originCommandId,
+                kind: 'run.start',
+                sessionId: 'a',
+                originStoreId: 'store',
+                status: 'applied',
+                receipt: { runId: run.id },
+                cancelRequestedAt: null,
+              },
+            },
+          };
+        return state;
+      };
+      try {
+        await act(async () => f.root.render(<NativeDesktop />));
+        await f.click('Original A');
+        await f.edit('下一条消息', '当前会话私有草稿');
+        const editor = f.input('当前会话私有草稿') as HTMLTextAreaElement;
+        Object.assign(editor, { attachEvent() {}, detachEvent() {} });
+        await act(async () => editor.focus());
+        const send = () => f.host.querySelector<HTMLButtonElement>('[aria-label="排队后续输入"]');
+        await f.until(() => send()?.disabled === false);
+        refreshing = true;
+        await f.refreshFacts();
+        expect(f.input('当前会话私有草稿')).toBe(editor);
+        const enter = () =>
+          editor.dispatchEvent(
+            new f.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+          );
+        await act(async () => {
+          enter();
+          enter();
+        });
+        expect(posts).toHaveLength(0);
+        if (outcome === 'edited') await f.edit('改后的草稿', '当前会话私有草稿');
+        if (outcome === 'new-run') run.id = 'replacement';
+        if (outcome === 'switched') await f.click('Other B');
+        refreshing = false;
+        await f.refreshFacts();
+        if (outcome === 'ready') {
+          await f.until(() => posts.length > 0);
+          expect(posts[0]?.intent).toMatchObject({
+            kind: 'input.follow_up',
+            afterRunId: 'active',
+            content: '下一条消息',
+          });
+        } else if (outcome === 'edited') expect(promptValue(editor)).toBe('改后的草稿');
+        await f.refreshFacts();
+        expect(posts).toHaveLength(outcome === 'ready' ? 1 : 0);
+      } finally {
+        await f.close();
+      }
+    });
+
   test('running Composer waits for ask_user, then queues exact input and sends guidance only from the queue', async () => {
     const run = {
       id: 'active-run',
@@ -36,7 +122,24 @@ export function registerFirstSendTests() {
       content: '原任务',
       sourceIds: [run.originCommandId],
     } as Message;
-    const f = fixture(true, true, 'accept_edits', { messages: [initial], runs: [run] });
+    const model: Execution = {
+      id: 'streaming-model',
+      sessionId: 'a',
+      runId: run.id,
+      originStoreId: 'store',
+      kind: 'model',
+      definitionId: 'model',
+      definitionVersion: '1',
+      status: 'running',
+      result: null,
+      resultRevision: '0',
+      cancelRequestedAt: null,
+    };
+    const f = fixture(true, true, 'accept_edits', {
+      messages: [initial],
+      runs: [run],
+      executions: [model],
+    });
     const question: Interaction = {
       id: 'waiting-question',
       originStoreId: 'store',
@@ -248,7 +351,16 @@ export function registerFirstSendTests() {
       expect(action()?.getAttribute('aria-busy')).toBe('true');
       const pendingMarker = `article[data-message-id="${queued!.intent.commandId}"]`;
       expect(!!f.host.querySelector(pendingMarker)).toBe(false);
-      await f.publishMessages([initial], [run]);
+      const partial: Message = {
+        ...initial,
+        id: 'live-before-guide',
+        seq: '2',
+        role: 'assistant',
+        status: 'incomplete',
+        sourceIds: [model.id],
+        content: '引导前正在生成的正文',
+      };
+      await f.publishMessages([initial, partial], [run]);
       await f.until(() => !!f.host.querySelector('[aria-label="引导发送排队消息"]'));
       expect(action()?.hasAttribute('aria-busy')).toBe(false);
       expect(
@@ -256,8 +368,11 @@ export function registerFirstSendTests() {
       ).toBeNull();
       await f.edit('下一条仍未发送的草稿', '当前会话私有草稿');
       expect(action()?.disabled).toBe(true);
+      const liveReply = () => f.host.querySelector('[data-message-id="live-before-guide"]');
+      expect(liveReply()?.textContent).toContain('引导前正在生成的正文');
       await f.click('引导发送排队消息');
       expect(guideCount).toBe(1);
+      expect(liveReply()).toBeNull();
       expect(f.host.querySelector(pendingMarker)?.textContent).toContain('独立问题 进度');
       expect(f.host.querySelectorAll('[data-queued-prompt]')).toHaveLength(0);
       await act(async () => releaseQueueReceipt?.());

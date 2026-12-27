@@ -9,14 +9,25 @@ function exactInput(request: ModelRequest, id: string, body: string) {
   ]);
 }
 
-test('a real streamed text prefix survives two separately consumed waves of opposite steering in the same Run', async () => {
+test('steers interrupt two streamed prefixes in the same Run and retain only their audit outputs', async () => {
   const first = gate(),
     second = gate();
+  const aborted: number[] = [];
   const f = await fixture({
-    async *response(_request, index) {
+    async *response(_request, index, signal) {
+      if (index < 3)
+        signal.addEventListener(
+          'abort',
+          () => {
+            aborted.push(index);
+            (index === 1 ? first : second).release();
+          },
+          { once: true },
+        );
       yield { type: 'text_delta', text: `Actual streamed prefix ${index}` };
       if (index === 1) await first.promise;
       if (index === 2) await second.promise;
+      if (index < 3) yield { type: 'text_delta', text: 'late fragment after abort' };
       yield finish;
     },
   });
@@ -32,14 +43,16 @@ test('a real streamed text prefix survives two separately consumed waves of oppo
       return output.output.content === 'Actual streamed prefix 1' ? output : undefined;
     }, 'first real text delta');
     expect(streamed.output.complete).toBe(false);
-    const run = (await f.store.getView('root')).runs[0]!;
+    const before = await f.store.getView('root');
+    const run = before.runs[0]!;
+    const partial = before.messages.find((m) => m.status === 'incomplete')!;
+    expect(partial.content).toBe('Actual streamed prefix 1');
     await f.steer('red', 'First wave: report Red, preserve 雪🙂.');
-    first.release();
     await until(async () => f.requests[1], 'first guidance actually read');
     exactInput(f.requests[1]!, 'red', 'First wave: report Red, preserve 雪🙂.');
     await f.steer('blue', 'Second wave: replace Red with Blue; preserve the first appendix.');
-    second.release();
     await f.runtime.waitForCommand('work', { timeoutMs: 5000 });
+    expect(aborted).toEqual([1, 2]);
     expect(f.requests).toHaveLength(3);
     exactInput(f.requests[2]!, 'red', 'First wave: report Red, preserve 雪🙂.');
     exactInput(
@@ -52,16 +65,129 @@ test('a real streamed text prefix survives two separately consumed waves of oppo
         message.sourceIds?.some((id) => ['red', 'blue'].includes(id)),
       ).map((message) => message.sourceIds),
     ).toEqual([['red'], ['blue']]);
-    expect((await f.store.getView('root')).runs.map((entry) => entry.id)).toEqual([run.id]);
+    const after = await f.store.getView('root');
+    expect(after.runs.map((entry) => entry.id)).toEqual([run.id]);
+    expect(after.messages.filter((m) => m.role === 'assistant').map((m) => m.content)).toEqual([
+      'Actual streamed prefix 3',
+    ]);
+    expect(JSON.stringify(f.requests[2]!.messages)).not.toContain('Actual streamed prefix');
+    const changes = await f.store.listMessageChanges({
+      expectedStoreId: f.scope.expectedStoreId,
+      sessionId: 'root',
+      afterCursor: before.snapshotCursor,
+      upperCursor: after.snapshotCursor,
+    });
+    expect(changes.removedIds).toContain(partial.id);
+    expect(changes.messages.some((m) => m.id === partial.id)).toBeFalse();
     const saved = await f.runtime.readModelOutput({
       ...f.scope,
       executionId: f.requests[0]!.requestId,
     });
     expect(saved.output.content).toBe('Actual streamed prefix 1');
-    expect(saved.output.complete).toBe(true);
+    expect(saved.output.complete).toBe(false);
   } finally {
     first.release();
     second.release();
+    await f.close();
+  }
+}, 10000);
+
+test('a steer committed after the last delta wins publication only for a tool-free reply', async () => {
+  const publishing = gate(),
+    release = gate(),
+    tool = gate(),
+    finishTool = gate();
+  let publications = 0;
+  const f = await fixture({
+    async *response(_request, index) {
+      if (index === 2) {
+        yield { type: 'tool_call', id: 'effect', name: 'fixture.effect', arguments: '{}' };
+        yield { ...finish, reason: 'tool_calls' };
+        return;
+      }
+      yield { type: 'text_delta', text: index === 1 ? 'obsolete prefix' : 'updated' };
+      yield finish;
+    },
+    async beforeModelPublication() {
+      publications++;
+      if (publications === 1) {
+        publishing.release();
+        await release.promise;
+      } else if (publications === 2) {
+        tool.release();
+        await finishTool.promise;
+      }
+    },
+  });
+  try {
+    await f.start();
+    await publishing.promise;
+    await f.steer('first', 'new direction');
+    release.release();
+    await tool.promise;
+    await f.steer('second', 'keep the existing tool');
+    finishTool.release();
+    await f.runtime.waitForCommand('work', { timeoutMs: 5000 });
+    expect(f.requests).toHaveLength(3);
+    expect(f.effects).toEqual(['effect']);
+    exactInput(f.requests[1]!, 'first', 'new direction');
+    exactInput(f.requests[2]!, 'second', 'keep the existing tool');
+    const view = await f.store.getView('root');
+    expect(view.runs.map((r) => r.status)).toEqual(['completed']);
+    expect(view.messages.map((m) => m.content)).not.toContain('obsolete prefix');
+    expect(view.messages.filter((m) => m.toolCallId === 'effect')).toHaveLength(1);
+    expect(view.messages.at(-1)?.content).toBe('updated');
+  } finally {
+    release.release();
+    finishTool.release();
+    await f.close();
+  }
+}, 10000);
+
+test('queued follow-up leaves reasoning alone, a steer discards it and replies to the updated task', async () => {
+  const waiting = gate();
+  let signal: AbortSignal | undefined;
+  const f = await fixture({
+    async *response(_request, index, current) {
+      if (index === 1) {
+        signal = current;
+        current.addEventListener('abort', waiting.release, { once: true });
+        yield { type: 'reasoning_delta', text: 'obsolete working notes' };
+        await waiting.promise;
+        throw new Error('transport wrapped the abort');
+      }
+      yield { type: 'text_delta', text: `fresh answer ${index}` };
+      yield finish;
+    },
+  });
+  try {
+    await f.start();
+    await until(async () => signal, 'reasoning');
+    const run = (await f.store.getView('root')).runs[0]!;
+    await f.follow('later', 'another round', run.id);
+    const controls = await f.store.readCancellationRequests({
+      commands: ['work'],
+      executions: [],
+      steerableRuns: [run.id],
+    });
+    expect(controls.steeredRuns).toEqual([]);
+    expect(signal?.aborted).toBeFalse();
+    await f.steer('now', 'reply to this correction');
+    await f.runtime.waitForCommand('later', { timeoutMs: 5000 });
+    expect(signal?.aborted).toBeTrue();
+    expect(f.requests).toHaveLength(3);
+    exactInput(f.requests[1]!, 'now', 'reply to this correction');
+    expect(JSON.stringify(f.requests[1]!.messages)).not.toContain('another round');
+    expect(JSON.stringify(f.requests[1]!.messages)).not.toContain('obsolete working notes');
+    exactInput(f.requests[2]!, 'later', 'another round');
+    const view = await f.store.getView('root');
+    expect(view.runs.map((r) => r.status)).toEqual(['completed', 'completed']);
+    expect(view.messages.filter((m) => m.role === 'assistant').map((m) => m.content)).toEqual([
+      'fresh answer 2',
+      'fresh answer 3',
+    ]);
+  } finally {
+    waiting.release();
     await f.close();
   }
 }, 10000);
@@ -123,9 +249,9 @@ for (const order of ['human-first', 'result-first'] as const)
     const parent = gate();
     const f = await fixture({
       child: true,
+      duringEffect: () => parent.promise,
       async *response(_request, index) {
         if (index === 2) {
-          await parent.promise;
           yield { type: 'tool_call', id: 'old-effect', name: 'fixture.effect', arguments: '{}' };
           yield { ...finish, reason: 'tool_calls' };
         } else yield finish;
@@ -133,7 +259,7 @@ for (const order of ['human-first', 'result-first'] as const)
     });
     try {
       await f.start();
-      await until(async () => f.requests[1], 'parent Model in flight');
+      await until(async () => f.effects[0], 'foreground Tool dispatched');
       const run = (await f.store.getView('root')).runs[0]!;
       if (order === 'human-first')
         await f.steer('guide', 'Please summarize progress after the current tools finish.');

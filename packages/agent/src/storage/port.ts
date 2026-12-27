@@ -257,6 +257,8 @@ export interface DispatchInput extends OwnedWrite {
   freshness: { checked: boolean; source: Json };
 }
 export interface FinishExecutionInput extends OwnedWrite {
+  /** Close the race between the last stream poll and a tool-free Model publication. */
+  yieldToSteer?: true;
   calibrationSample?: import('../context-calibration/estimate').CalibrationSample;
   executionId: string;
   status: Extract<ExecutionStatus, 'succeeded' | 'failed' | 'cancelled' | 'outcome_unknown'>;
@@ -479,9 +481,14 @@ export interface Store {
     metadata: StoreMetadata;
     events: { type: string }[];
   }>;
-  readCancellationRequests(input: { commands: string[]; executions: string[] }): Promise<{
+  readCancellationRequests(input: {
     commands: string[];
     executions: string[];
+    steerableRuns?: string[];
+  }): Promise<{
+    commands: string[];
+    executions: string[];
+    steeredRuns?: string[];
   }>;
   readRunRequirements(id: string): Promise<RequirementRef[] | null>;
   readExecutionAdmission(id: string): Promise<ExecutionAdmission | null>;

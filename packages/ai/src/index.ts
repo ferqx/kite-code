@@ -149,6 +149,18 @@ export type ModelEvent =
       readonly continuation?: Json;
     };
 
+/** One ordinary model step across its admitted guidance updates. Never serialized. */
+export interface ModelSteering {
+  readonly lifetime: AbortSignal;
+  readonly signal: AbortSignal;
+  readonly inputs: readonly string[];
+  readonly trailingNotice?: string;
+  /** A transport can retain the reasoning stream only for a superseding steer. */
+  interrupt?: () => void;
+  /** An ambiguous native handoff must not enter the connection retry loop. */
+  unconfirmed?: boolean;
+}
+
 export interface ModelStreamOptions {
   /** Carry the same tool schemas without permitting calls on a maintenance request. */
   readonly toolChoice?: 'none';
@@ -157,6 +169,7 @@ export interface ModelStreamOptions {
   readonly promptCacheKey?: string;
   /** The host's admitted execution scope, outside the model input. */
   readonly session?: { readonly storeId: string; readonly sessionId: string };
+  readonly steering?: ModelSteering;
 }
 
 export interface ModelAdapter {

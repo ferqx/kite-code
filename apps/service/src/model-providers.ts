@@ -38,6 +38,22 @@ export function isSupportedModelProvider(value: unknown): value is ModelProvider
   return modelProviders.some((provider) => provider.id === value);
 }
 export type ModelProtocol = 'chat-completions' | 'responses';
+/** Official Luna Chat rejects function tools with both omitted and positive effort. */
+export function requiresChatToolsWithoutReasoning(model: {
+  provider?: unknown;
+  protocol?: unknown;
+  baseURL?: unknown;
+  model?: unknown;
+}) {
+  return (
+    model.provider === 'openai' &&
+    model.model === 'gpt-6-luna' &&
+    modelProtocol(model.provider, model.protocol) === 'chat-completions' &&
+    typeof model.baseURL === 'string' &&
+    /^https:\/\/api\.openai\.com\/v1\/?$/.test(model.baseURL)
+  );
+}
+
 export function modelProtocol(provider: unknown, protocol: unknown): ModelProtocol {
   if (provider === 'codex') {
     if (protocol !== undefined && protocol !== 'responses')
