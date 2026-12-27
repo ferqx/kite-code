@@ -130,8 +130,7 @@ async function builder(script: string, out: string, ...args: string[]) {
 export async function prepareDevelopmentAssets(cache: string, service: string) {
   const agentPath = join('code', '@kite-ai', 'agent');
   const destination = join(service, agentPath);
-  // launchd starts the guardian independently, without the workspace loader.
-  // Use the same generation-relative native binding as the packaged desktop.
+  // The macOS guardian and document launcher run without the workspace loader.
   const ffi = process.platform === 'darwin' ? nodeFfiAsset() : undefined;
   const common = () =>
     fingerprint(
@@ -218,7 +217,11 @@ export async function prepareDevelopmentAssets(cache: string, service: string) {
           copyFileSync(ffi, join(directory, 'koffi.node'), constants.COPYFILE_EXCL);
         }
         await builder('src/jobs/build-assets.ts', code, ...(ffi ? ['--desktop'] : []));
-        await builder('src/tools/documents/build-assets.ts', code);
+        await builder(
+          'src/tools/documents/build-assets.ts',
+          code,
+          ...(ffi ? ['--desktop-helper'] : []),
+        );
       },
       service,
     ),

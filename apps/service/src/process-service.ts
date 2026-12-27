@@ -33,7 +33,7 @@ import {
   createDesktopStartupWorktreeWorker,
   desktopStartupWorktreeHostAvailable,
 } from '@kite-ai/agent/permissions/shell';
-import { electronFrameworks } from '@kite-ai/agent/platform-runtime';
+import { developmentWorkspaceLoader, electronFrameworks } from '@kite-ai/agent/platform-runtime';
 import { type ProfileSelection, selectProfile } from '@kite-ai/agent/profile';
 import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
 import { bundledOfficeSkillDirectory } from '@kite-ai/agent/skills';
@@ -947,6 +947,13 @@ async function packagedShellAssets(
   const officeCli = bundledOfficeCliAsset();
   const desktopAssets = desktopRuntime();
   const frameworks = electronFrameworks(process.execPath);
+  // Standalone macOS helpers load the add-on from their own Service generation.
+  // The development workspace loader would resolve a different node_modules copy.
+  const helperFfi = frameworks
+    ? developmentWorkspaceLoader
+      ? join(dirname(fileURLToPath(developmentWorkspaceLoader)), 'assets/ffi/koffi.node')
+      : nodeFfiAsset()
+    : undefined;
   if (macosGui && !windows) {
     try {
       const discovered = await desktopToolPaths(
@@ -1020,7 +1027,7 @@ async function packagedShellAssets(
       readonlyAssets: [],
       runtimeReadOnlyRoots: windows ? runtimeRoots : [],
       ...(!windows
-        ? { bundledRuntime: { assets: frameworks ? [nodeFfiAsset()] : [], roots: runtimeRoots } }
+        ? { bundledRuntime: { assets: helperFfi ? [helperFfi] : [], roots: runtimeRoots } }
         : {}),
     },
   };

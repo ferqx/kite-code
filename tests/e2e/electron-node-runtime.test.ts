@@ -568,6 +568,45 @@ console.log(JSON.stringify([registered, allocation.env.KITE_OUTPUT_DIR, help.inc
       join(root, 'services', generation.id, 'workspace-loader.js'),
     );
     expect(JSON.parse(output)).toEqual([join(root, 'out'), join(root, 'out'), true]);
+    if (process.platform === 'darwin') {
+      // The document launcher deliberately drops the Service workspace loader.
+      // Exercise the cross-directory exclusive publish that needs the native addon.
+      const tools = join(root, 'services', generation.id, 'code/@kite-ai/agent/tools/documents');
+      const helper = join(tools, 'kite-documents.js');
+      const scratch = join(root, 'scratch');
+      const workspace = join(root, 'project');
+      const name = '年终报告.pptx';
+      mkdirSync(scratch);
+      mkdirSync(workspace);
+      writeFileSync(join(scratch, name), 'verified bytes');
+      const result = Bun.spawnSync(
+        [
+          join(tools, 'node-launcher'),
+          '--no-install',
+          helper,
+          'publish',
+          '--input',
+          name,
+          '--out',
+          name,
+        ],
+        {
+          cwd: workspace,
+          env: {
+            HOME: root,
+            KITE_DOCUMENTS_NODE: executable,
+            KITE_DOCUMENTS_HELPER: helper,
+            KITE_WORKSPACE_DIR: workspace,
+            KITE_SCRATCH_DIR: scratch,
+            KITE_OUTPUT_DIR: join(root, 'out'),
+          },
+        },
+      );
+      expect(result.exitCode, result.stderr.toString()).toBe(0);
+      expect(JSON.parse(result.stdout.toString()).absolutePath).toBe(join(workspace, name));
+      for (const folder of [workspace, join(root, 'out')])
+        expect(readFileSync(join(folder, name), 'utf8')).toBe('verified bytes');
+    }
   } finally {
     removeTemporaryDirectory(root);
   }

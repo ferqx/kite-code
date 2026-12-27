@@ -56,6 +56,8 @@ Excel 编辑后，先在工作副本上复核重要汇总格。内置 XLSX 技�
 
 标准 Terminal 和 Native 构建生成 PDF.js 分页 worker、PDF helper、固定 Noto Sans SC 字体和字体许可。构建将内置 OfficeCLI 与 PDF 技能的只读资源放入同一制品库存。Service 核对 helper 和 Node 启动入口摘要后才登记包内路径，运行时读取字体时再核其 SHA-256。 [构建](build-assets.ts) · [运行时校验](document-runtime.ts)
 
+macOS 桌面开发版的发布助手由独立 Node 启动器运行，没有工作区模块加载器。[开发构建](../../../../../scripts/development/runtime-cache.ts)使助手直接加载同一版 Service 的 `assets/ffi/koffi.node`，供跨目录排他发布使用。[宿主](../../../../../apps/service/src/process-service.ts)将同一个文件交给 Shell 核验，保持临时目录和其他运行时文件的访问边界。PDF Worker 仍使用开发版模块加载器。
+
 Desktop 使用各格式的独立原件预览。PDF 页面与文字层由已核验的分页 Worker 读取，开发 Service 在自身 Electron Node Worker 中装载已构建的 PDF 资源。 [Electron Node PDF 回归](../../../../../tests/e2e/electron-node-runtime.test.ts) [Desktop 预览与验证](../../../../../apps/desktop/docs/window-and-navigation.md#办公输出文件) · [PDF 分页缓存](pdf.ts)
 
 ## 验证
