@@ -260,3 +260,39 @@ for (const decision of ['deny', 'approve', 'replace registration']) {
     20000,
   );
 }
+
+nativeTest(
+  'read-only Git list checks linked metadata without falsely reporting a live checkout as prunable',
+  async () => {
+    const { f, git, target, head } = await setup(
+      "printf '%s\\n' '--- original worktree status (preservation check) ---'; git status --short --branch; printf '%s\\n' '--- registered worktrees ---'; git worktree list --porcelain",
+    );
+    try {
+      git(f.workspace, 'worktree', 'add', '--quiet', '--detach', target, head);
+      writeFileSync(join(target, 'greeting.txt'), 'private linked contents');
+      const stale = join(dirname(target), 'missing');
+      git(f.workspace, 'worktree', 'add', '--quiet', '--detach', stale, head);
+      renameSync(stale, stale + '-moved');
+      const expected = git(f.workspace, 'worktree', 'list', '--porcelain');
+      expect(expected.match(/prunable/g)).toHaveLength(1);
+      await f.submit();
+      await f.done();
+      const job = (await f.store.listExecutions('s')).find(
+        (j) => j.definitionId === 'shell.command',
+      )!;
+      const out = await f.store.listExecutionOutput({
+        executionId: job.id,
+        afterSeq: '0',
+        limit: 32,
+      });
+      const text = out.items.map((e) => e.content).join('');
+      expect(text).toContain(expected);
+      expect(text.match(/prunable/g)).toHaveLength(1);
+      expect(text).not.toContain('private linked contents');
+      expect(f.a.reviews).toHaveLength(0);
+    } finally {
+      await f.close();
+    }
+  },
+  20000,
+);

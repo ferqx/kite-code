@@ -43,6 +43,7 @@ export interface MacosHostPaths {
   readonly cwd: string;
   readonly workspaceRoot?: string;
   readonly worktreeRoots?: readonly { path: string; dev: string; ino: string }[];
+  readonly checkoutMarkers?: readonly string[];
   readonly checkout?: {
     action: 'create' | 'write';
     target: string;
@@ -510,6 +511,9 @@ export function captureMacosHostLaunch(
               privateFiles.missingParents,
               {
                 maps: [...system, ...roots],
+                ...(readOnly && options.checkoutMarkers
+                  ? { metadata: [...options.checkoutMarkers] }
+                  : {}),
                 ...(testView && !operands && /(?:^|&&)\s*node /u.test(command)
                   ? { readFiles: nodeConfigs() }
                   : {}),

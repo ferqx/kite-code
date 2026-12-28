@@ -268,12 +268,16 @@ macTest(
     const identity = launchIdentity(path);
     const head = join(path, 'HEAD');
     const sibling = join(root, 'other-checkout-draft');
+    const marker = join(root, 'other-checkout', '.git');
+    privateDirectory(dirname(marker));
+    writeFileSync(marker, 'metadata only');
     writeFileSync(head, 'original');
     writeFileSync(sibling, 'unrelated draft');
     const job = createMacosHostShellJob({
       ...options(),
       workspaceReadOnly: true,
       worktreeRoots: [{ path, dev: identity.device, ino: identity.inode }],
+      checkoutMarkers: [marker],
       executionScope: { filesystem: 'workspace_write', network: 'none' },
     });
     const events = await run(
@@ -281,6 +285,9 @@ macTest(
       [
         `/bin/cat ${quote(head)} || exit 1`,
         `if /bin/cat ${quote(sibling)}; then exit 2; fi`,
+        `test -f ${quote(marker)} || exit 5`,
+        `if /bin/cat ${quote(marker)}; then exit 6; fi`,
+        `if printf damage > ${quote(marker)}; then exit 7; fi`,
         `if /bin/sh -c ${quote('printf changed > ' + quote(head))}; then exit 3; fi`,
         `if /bin/sh -c ${quote('printf changed > ' + quote(join(path, 'index.lock')))}; then exit 4; fi`,
         'printf isolated',
@@ -290,6 +297,8 @@ macTest(
     expect(readFileSync(head, 'utf8')).toBe('original');
     expect(existsSync(join(path, 'index.lock'))).toBe(false);
     expect(JSON.stringify(events)).not.toContain('unrelated draft');
+    expect(JSON.stringify(events)).not.toContain('metadata only');
+    expect(readFileSync(marker, 'utf8')).toBe('metadata only');
   },
   20000,
 );

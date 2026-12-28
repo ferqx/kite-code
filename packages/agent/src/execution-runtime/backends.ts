@@ -47,6 +47,7 @@ interface BackendRequest {
   omitDesktop?: boolean;
   worktreeRoots?: MacosHostPaths['worktreeRoots'];
   checkout?: MacosHostPaths['checkout'];
+  checkoutMarkers?: MacosHostPaths['checkoutMarkers'];
   slotProof?: string;
   scratchOnly?: boolean;
   publicationTarget?: string;
@@ -84,6 +85,7 @@ export function createBackendFactory(binding: BackendBinding) {
     worktreeRoots,
     slotProof,
     checkout,
+    checkoutMarkers,
     scratchOnly = false,
     publicationTarget,
     document,
@@ -165,6 +167,7 @@ export function createBackendFactory(binding: BackendBinding) {
             publicationTarget,
             worktreeRoots,
             checkout,
+            checkoutMarkers,
             managedWrites: (context) => managedWrites.get(context.executionId),
             filesystemScope: hostFilesystemScope,
             executionScope,

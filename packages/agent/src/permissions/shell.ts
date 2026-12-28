@@ -645,6 +645,9 @@ export async function createShellConfiguration(input: {
           ? { verifiedRead: verifiedRead.command }
           : {}),
         ...(verifiedRead?.linkedGitRead ? { linkedGitRead: true } : {}),
+        ...(verifiedRead?.checkoutMarkers?.length
+          ? { checkoutMarkers: verifiedRead.checkoutMarkers }
+          : {}),
         ...(verifiedRead?.officeCliDigest
           ? {
               officeCliDigest: verifiedRead.officeCliDigest,
@@ -1153,6 +1156,7 @@ export async function createShellConfiguration(input: {
                         ? { kind: 'stage', source: staged.source }
                         : undefined,
                     workspaceReadOnly: readOnly,
+                    checkoutMarkers: readOnly ? verifiedRead?.checkoutMarkers : undefined,
                     testView,
                     publicNetworkOnly: broker,
                     access: parsed.access,

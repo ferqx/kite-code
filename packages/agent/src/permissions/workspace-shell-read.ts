@@ -1,7 +1,9 @@
-import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { lstatSync, opendirSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { runtimeEnvironment } from '../platform/runtime';
 import { inspectWorktreeSource } from '../tools/git-worktree/execution-root';
+import { canonicalDirectory, readOrdinaryFile, utf8 } from '../tools/git-worktree/paths';
+import { limits } from '../tools/git-worktree/protocol';
 import { gitQuery, gitVerbOffset } from './git-read';
 import type { createShellCommandPolicy, LiteralRead } from './shell-command-policy';
 import {
@@ -21,6 +23,7 @@ interface ReadContext {
   runtime?: string;
   common?: string;
   onLinkedGitRead?: () => void;
+  onWorktreeList?: (common: string) => void;
   protectedPaths: readonly string[];
 }
 
@@ -81,6 +84,46 @@ export function simpleGitConfig(anchor: ReturnType<typeof inspectWorktreeSource>
   return true;
 }
 
+// Git checks the existence of each checkout marker while reporting pruning
+// eligibility. Bind metadata for verified backlinks only, never a sibling tree.
+function checkoutMarkers(common: string, protectedPaths: readonly string[]) {
+  const registrations = join(common, 'worktrees');
+  if (!lstatSync(registrations, { throwIfNoEntry: false })?.isDirectory()) return [];
+  const dir = opendirSync(registrations);
+  const markers: string[] = [];
+  try {
+    for (let count = 0; ; count++) {
+      const entry = dir.readSync();
+      if (!entry) break;
+      if (count >= limits.listItems) throw Error('worktree_inventory_limit');
+      if (!entry.isDirectory()) continue;
+      const admin = join(registrations, entry.name);
+      try {
+        if (canonicalDirectory(admin) !== admin) continue;
+        const raw = utf8(readOrdinaryFile(join(admin, 'gitdir'), limits.pathBytes + 1)).replace(
+          /\r?\n$/u,
+          '',
+        );
+        const file = resolve(admin, raw);
+        if (
+          basename(file) !== '.git' ||
+          /[\p{Cc}\p{Cf}]/u.test(file) ||
+          protectedPaths.some((root) => within(root, file))
+        )
+          continue;
+        const anchor = inspectWorktreeSource(dirname(file));
+        if (anchor.kind === 'linked' && anchor.gitDir === admin && anchor.commonDir === common)
+          markers.push(file);
+      } catch {
+        // Missing and invalid links must remain visible to Git as such.
+      }
+    }
+  } finally {
+    dir.closeSync();
+  }
+  return markers.sort();
+}
+
 function gitRead(ctx: ReadContext, args: string[]) {
   if (!ctx.git) return;
   const query = gitQuery(args, false);
@@ -113,6 +156,7 @@ function gitRead(ctx: ReadContext, args: string[]) {
   )
     return;
   if (anchor.kind === 'linked' && anchor.commonDir === ctx.common) ctx.onLinkedGitRead?.();
+  if (verb === 'worktree') ctx.onWorktreeList?.(anchor.commonDir);
   return [
     '/usr/bin/env',
     '-i',
@@ -557,6 +601,7 @@ type GitAsset = { path: string; digest: string };
 export type ReadLaunch = {
   /** A verified Git query in a registered linked checkout needs its common directory. */
   linkedGitRead?: true;
+  checkoutMarkers?: string[];
   /** Only the host-built, argument-only Git or rg query can use this worker. */
   queryWorker?: string;
   steps?: WindowsReadStep[];
@@ -720,9 +765,14 @@ export function createReadPlanner(
       };
     }
     let linkedGitRead = false;
+    const markers = new Map<string, string[]>();
     const command = workspaceShellRead(
       {
         ...ctx,
+        onWorktreeList(common) {
+          if (process.platform === 'darwin' && !markers.has(common))
+            markers.set(common, checkoutMarkers(common, ctx.protectedPaths));
+        },
         onLinkedGitRead: () => {
           linkedGitRead = true;
         },
@@ -735,6 +785,7 @@ export function createReadPlanner(
       ...(process.platform === 'win32' ? { usesRipgrep: readUsesRipgrep(expression) } : {}),
       ...(usesGit && git ? { git } : {}),
       ...(process.platform === 'darwin' && linkedGitRead ? { linkedGitRead: true as const } : {}),
+      ...(markers.size ? { checkoutMarkers: [...markers.values()].flat() } : {}),
     };
   };
 }
