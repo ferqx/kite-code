@@ -60,6 +60,27 @@ function local(ctx: ReadContext, arg: string, fileOnly = false, allowMissing = f
   );
 }
 
+export function simpleGitConfig(anchor: ReturnType<typeof inspectWorktreeSource>) {
+  // Git can launch configured filters even during status. Defer configurations
+  // that require includes, remote objects, or custom conversion to normal review.
+  for (const config of new Set([
+    join(anchor.commonDir, 'config'),
+    join(anchor.gitDir, 'config.worktree'),
+  ])) {
+    const stat = lstatSync(config, { throwIfNoEntry: false });
+    if (!stat) continue;
+    if (!stat.isFile() || stat.size > 262144) return;
+    const text = readFileSync(config, 'utf8');
+    if (
+      /\[\s*(?:include|filter|submodule|extensions\s*\.|diff\s+[".]|core\s*\.)|promisor|partialclone|attributesfile|worktree\s*=|\\\r?\n/i.test(
+        text,
+      )
+    )
+      return;
+  }
+  return true;
+}
+
 function gitRead(ctx: ReadContext, args: string[]) {
   if (!ctx.git) return;
   const query = gitQuery(args, false);
@@ -84,23 +105,7 @@ function gitRead(ctx: ReadContext, args: string[]) {
   // Windows already confines Git to the read token and two processes.
   if (process.platform === 'win32')
     return windowsBashRead({ argv: ['git', ...args] }, ctx.shell, ctx.git)?.command;
-  // Git can launch configured filters even during status. Defer configurations
-  // that require includes, remote objects, or custom conversion to normal review.
-  for (const config of new Set([
-    join(anchor.commonDir, 'config'),
-    join(anchor.gitDir, 'config.worktree'),
-  ])) {
-    const stat = lstatSync(config, { throwIfNoEntry: false });
-    if (!stat) continue;
-    if (!stat.isFile() || stat.size > 262144) return;
-    const text = readFileSync(config, 'utf8');
-    if (
-      /\[\s*(?:include|filter|submodule|extensions\s*\.|diff\s+[".]|core\s*\.)|promisor|partialclone|attributesfile|worktree\s*=|\\\r?\n/i.test(
-        text,
-      )
-    )
-      return;
-  }
+  if (!simpleGitConfig(anchor)) return;
   // A submodule query can start another Git process with different configuration.
   if (
     (verb === 'status' || verb === 'diff') &&

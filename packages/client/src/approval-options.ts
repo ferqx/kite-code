@@ -74,6 +74,7 @@ export function approvalPolicy(policy: unknown, followIntersections: boolean) {
       }
     | undefined;
   let ambiguous = false;
+  let worktreeTarget: string | undefined;
   let nativeWindows = false;
   let macosGui = false;
   let external = false;
@@ -119,6 +120,24 @@ export function approvalPolicy(policy: unknown, followIntersections: boolean) {
     }
     const next = { outside: filesystem === 'full_access', online: networkScope === 'internet' };
     if (scope && (scope.outside !== next.outside || scope.online !== next.online)) ambiguous = true;
+    if (entry.shellWorktreeTarget !== undefined) {
+      const target = entry.shellWorktreeTarget;
+      if (
+        typeof target !== 'string' ||
+        target.length > 4096 ||
+        !target.startsWith('/') ||
+        target
+          .slice(1)
+          .split('/')
+          .some((part) => !part || part === '.' || part === '..') ||
+        /[\p{Cc}\p{Cf}]/u.test(target) ||
+        next.outside ||
+        next.online ||
+        (worktreeTarget !== undefined && worktreeTarget !== target)
+      )
+        ambiguous = true;
+      else worktreeTarget = target;
+    }
     const declared = object(entry.shellAccess);
     if (declared) {
       const net =
@@ -166,6 +185,7 @@ export function approvalPolicy(policy: unknown, followIntersections: boolean) {
     }
     scope = next;
   }
+  if (worktreeTarget && (access || nativeWindows || macosGui)) ambiguous = true;
   return {
     scope,
     ambiguous,
@@ -174,5 +194,6 @@ export function approvalPolicy(policy: unknown, followIntersections: boolean) {
     external,
     network,
     ...(!ambiguous && !nativeWindows && access ? { access } : {}),
+    ...(!ambiguous && worktreeTarget ? { worktreeTarget } : {}),
   };
 }

@@ -150,19 +150,6 @@ export function restoredGateway(binding: string, tool: ModelTool) {
   return tool;
 }
 
-// The gateway is generated on each request. Keep registered Shell descriptions
-// unchanged so an existing session can still authenticate its original binding.
-export function worktreeSearchGateway(tool: ModelTool, available: boolean): ModelTool {
-  const base = restoredGateway(searchBinding, tool);
-  if (!available || base.id !== search.id) return base;
-  return {
-    ...base,
-    description:
-      'For isolated changes, especially when another session has a draft in the same checkout, first look up name "git_worktree" here. Call git_worktree alone with {"action":"create"} and omit path for the managed directory. Confirm entry before editing. If isolation fails, stop and report the blocker without writing to the original checkout. ' +
-      base.description,
-  };
-}
-
 export function projectMcp(
   live: Surface,
   owners: ReadonlyMap<string, string>,

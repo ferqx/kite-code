@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import {
   existsSync,
+  lstatSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -359,6 +360,58 @@ macTest(
       await scratch.dispose();
       rmSync(saved, { force: true });
     }
+  },
+  20000,
+);
+
+macTest(
+  'a human-approved Shell checkout grants only that leaf to one macOS Job',
+  async () => {
+    const parent = join(root, 'checkout-parent');
+    privateDirectory(parent);
+    const target = join(parent, 'new');
+    const file = join(target, 'keep');
+    const sibling = join(parent, 'sibling');
+    const stat = lstatSync(parent, { bigint: true });
+    const command = [
+      '/bin/mkdir ' + quote(target) + ' || exit 1',
+      'printf created > ' + quote(file) + ' || exit 2',
+      'if printf escaped > ' + quote(sibling) + '; then exit 3; fi',
+      'printf complete',
+    ].join('\n');
+    const job = createMacosHostShellJob({
+      ...options(),
+      executionScope: { filesystem: 'workspace_write', network: 'none' },
+      checkout: {
+        command,
+        target,
+        parent: {
+          dev: String(stat.dev),
+          ino: String(stat.ino),
+          birthtimeNs: String(stat.birthtimeNs),
+        },
+      },
+    });
+    await expect(start(job, command)).rejects.toThrow();
+    expect(existsSync(target)).toBe(false);
+    const handle = await job.start(
+      { command },
+      {
+        sessionId: 'owned',
+        executionId: randomUUID(),
+        signal: new AbortController().signal,
+        dispatchAuthorization: { revision: 'approved', directApproval: 'human' },
+      },
+    );
+    try {
+      const events = await collect(job, handle);
+      expect(terminal(events).result.outcome).toBe('succeeded');
+    } finally {
+      await job.dispose(handle);
+    }
+    expect(existsSync(sibling)).toBe(false);
+    terminal(await run(createMacosHostShellJob(options()), 'printf leaked > ' + quote(file)));
+    expect(readFileSync(file, 'utf8')).toBe('created');
   },
   20000,
 );

@@ -13,6 +13,7 @@ import {
   type PowerShellClassification,
 } from './powershell-command-policy';
 import { collectHazards, type ShellAction } from './shell-hazards';
+import { type ShellCheckout, shellCheckout } from './shell-worktree-command';
 
 const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 let initialization: Promise<void> | undefined;
@@ -600,6 +601,7 @@ export async function createShellCommandPolicy(input: {
     powerShell?: PowerShellClassification;
     /** Literal operands and operators alone do not confer permission. */
     readExpression?: LiteralRead;
+    checkout?: ShellCheckout;
     discardedRead?: readonly string[];
     officeCli?: { readonly argv: readonly string[]; readonly configuredAlias: boolean };
   }>;
@@ -736,6 +738,10 @@ export async function createShellCommandPolicy(input: {
               ? { argv: officeCliArgv, configuredAlias: officeCliConfiguredAlias }
               : undefined;
           const literals = plain && exact.every((words) => words !== null) ? exact : null;
+          const checkout =
+            process.platform === 'darwin' && command.includes('worktree') && command.length <= 16384
+              ? shellCheckout(tree.rootNode, directory, literal)
+              : undefined;
           const syntax = {
             plainCommands: grouped ? null : literals,
             ...(!tree.rootNode.hasError &&
@@ -750,6 +756,7 @@ export async function createShellCommandPolicy(input: {
             hardDenied,
             ...(hazards.length ? { hazards } : {}),
             ...(expression ? { readExpression: expression } : {}),
+            ...(checkout ? { checkout } : {}),
             ...(discardedRead ? { discardedRead } : {}),
             ...(officeCli ? { officeCli } : {}),
           };

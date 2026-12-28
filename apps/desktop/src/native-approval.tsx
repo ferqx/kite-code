@@ -656,23 +656,25 @@ export function NativeApproval({
                 ? uiText('allowReading')
                 : undefined);
   const access = command !== undefined ? verifiedPolicy.access : undefined;
-  const accessNote = access
-    ? [
-        access.network === 'preview'
-          ? uiText('shellPreviewOnly')
-          : access.network === 'localhost'
-            ? uiText('shellLocalConnections')
-            : access.network === 'public'
-              ? uiText('shellPublicHttps')
-              : access.network
-                ? uiText('allowInternetAccess')
-                : undefined,
-        ...(access.reads ?? []).map((path) => uiText('allowReading') + ' ' + path),
-        ...access.paths.map((path) => uiText('allowEditing') + ' ' + path),
-      ]
-        .filter(Boolean)
-        .join(' · ')
-    : undefined;
+  const accessNote = verifiedPolicy.worktreeTarget
+    ? uiText('createGitWorktree') + ' ' + verifiedPolicy.worktreeTarget
+    : access
+      ? [
+          access.network === 'preview'
+            ? uiText('shellPreviewOnly')
+            : access.network === 'localhost'
+              ? uiText('shellLocalConnections')
+              : access.network === 'public'
+                ? uiText('shellPublicHttps')
+                : access.network
+                  ? uiText('allowInternetAccess')
+                  : undefined,
+          ...(access.reads ?? []).map((path) => uiText('allowReading') + ' ' + path),
+          ...access.paths.map((path) => uiText('allowEditing') + ' ' + path),
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      : undefined;
   const elevated =
     command !== undefined &&
     !application &&

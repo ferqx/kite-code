@@ -408,7 +408,7 @@ Native 只将涉及目录投影的已知变化交给目录核对。已知 Artifa
 
 macOS 只读 Git 查询通过[已核验的关联工作树登记](../../packages/agent/src/permissions/workspace-shell-read.ts)绑定共享 Git 目录。[进程隔离](../../packages/agent/src/jobs/host-preparation.ts)复核目录身份并仅附加只读权限，不向普通文件读取开放共享目录，不增加相邻检出权限。
 
-macOS 受管创建仅在原父工具与派发 Job、封存请求、稳定目标及仓库身份一致时增加目标写入能力。显式路径、普通 Shell 和删除操作不继承。冷启动首次工作区读取保留原系统前缀，当前执行目录及其根指令随工作区更新追加。[创建授权](../../packages/agent/src/permissions/managed-worktree.ts) · [冷恢复](../../apps/service/test/isolated/worktree-read-recovery.test.ts)
+macOS 受管创建仅在原父工具与派发 Job、封存请求、稳定目标及仓库身份一致时增加目标写入能力。显式路径、普通 Shell 和删除操作不继承。普通 Shell 可按[授权边界](authorization.md)为单次创建独立申请准确目标，不改变会话执行根。冷启动首次工作区读取保留原系统前缀，当前执行目录及其根指令随工作区更新追加。[创建授权](../../packages/agent/src/permissions/managed-worktree.ts) · [冷恢复](../../apps/service/test/isolated/worktree-read-recovery.test.ts)
 
 显式 `git_worktree use/exit` 仅提交当前 Session 的可信执行根，保原 Workspace 归属及工具版本。Host 核真实 linked worktree／来源根、目标目录身份和授权摘要；Store 在原成功 Tool 终态事务内 CAS epoch 与不可变历史，同一 Model 响应只能含该 Tool。下一 step 的 Files、Shell、权限、指令源、检查点一起切换；原 Model 恢复读原封存 epoch，已派发 Job 保旧绑定及 lease。父子权限交集不变，新 child／Fork 继承准确派发根，既有子会话不迁移。创建通知、任意 workdir 与阅读导航都不授切根权；退出不删除文件。私有 host binding 不进入通用扩展写入；`session.execution_root` 控制读在最终派发和提交事务复验。实现、验证和平台限制分别归[Service owner](../../apps/service/README.md#会话执行工作树)、[Store](../../packages/agent/src/storage/README.md)与[Worktree](../../packages/agent/src/tools/git-worktree/README.md)。
 

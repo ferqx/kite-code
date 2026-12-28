@@ -94,6 +94,7 @@ import {
 } from './shell-review-worktree';
 import { createShellRiskPreparer } from './shell-risk-facts';
 import { readOnlySearchCommand } from './shell-search';
+import { externalCheckout } from './shell-worktree';
 import { windowsReadSequence } from './windows-read-pair';
 import { createReadPlanner, defaultShellScope, type ReadLaunch } from './workspace-shell-read';
 import { hashShellObject, worktreeAssets } from './worktree-shell-assets';
@@ -396,6 +397,27 @@ export async function createShellConfiguration(input: {
       owner: Parameters<typeof previewFor>[2],
     ) {
       const { classified, inferred } = await classifyScope(value, signal, directory.path);
+      const checkout =
+        classified.checkout &&
+        queryGit &&
+        checkRisk &&
+        !classified.hardDenied &&
+        !value.gui &&
+        !value.access &&
+        !value.permissions &&
+        value.cancellation !== 'detached' &&
+        defaultShellScope(value.executionScope) &&
+        value.workdir !== '$KITE_SCRATCH_DIR'
+          ? await externalCheckout(
+              classified.checkout,
+              directory.path,
+              cwd,
+              gitWrites?.[0]?.path,
+              queryGit,
+              riskOptions.protectedPaths,
+              signal,
+            )
+          : undefined;
       const read =
         host && !value.gui
           ? readPlan(value.command, classified, directory.path, value.executionScope)
@@ -495,6 +517,7 @@ export async function createShellConfiguration(input: {
         host &&
         checkRisk &&
         !classified.hardDenied &&
+        !checkout &&
         !value.gui &&
         !confinedScratch &&
         (!candidate || 'operands' in candidate || scopeChange) &&
@@ -539,7 +562,7 @@ export async function createShellConfiguration(input: {
             (a) => a.program === 'git' || (a.reason === 'data_loss' && a.program !== 'redirect'),
           )
         );
-      return { classified, read, direct, risk, projectCopy, unattended, publication };
+      return { classified, read, direct, risk, projectCopy, unattended, publication, checkout };
     }
     const previews = new DesktopPreviewJobs(input.desktopPreview);
     const runtime = new ExecutionRuntime(capabilities, (handle) => previews.stop(handle));
@@ -559,6 +582,7 @@ export async function createShellConfiguration(input: {
       classified: Awaited<ReturnType<typeof commandPolicy.classify>> | undefined,
       verifiedRead: BoundReadLaunch | undefined,
       bound?: {
+        checkout?: Awaited<ReturnType<typeof externalCheckout>>;
         delivery?: { proof: ReturnType<typeof documents.inspect> };
         direct?: ReturnType<typeof directPlan>;
         parents?: ReturnType<typeof creationParents>;
@@ -587,6 +611,7 @@ export async function createShellConfiguration(input: {
         command: value.command,
         ...(value.access ? { access: value.access, parents } : {}),
         ...documents.fingerprint(delivery.proof),
+        ...(bound?.checkout ? { checkout: bound.checkout } : {}),
         ...(direct
           ? 'operands' in direct
             ? direct
@@ -906,6 +931,7 @@ export async function createShellConfiguration(input: {
               read: verifiedRead,
               projectCopy,
               publication: eligiblePublication,
+              checkout,
               direct,
               risk,
             } = await planCommand(
@@ -918,6 +944,11 @@ export async function createShellConfiguration(input: {
               context,
             );
             if (classified.hardDenied) throw new AgentError('shell_command_hard_denied');
+            if (
+              checkout === null ||
+              (checkout && context.dispatchAuthorization?.directApproval !== 'human')
+            )
+              throw new AgentError('worktree_authorization_changed');
             if (host) verifyShellRisk(context, risk?.fingerprint);
             diagnostic?.mark('classificationDone');
             const project = automaticProject(parsed, !!windows && !!host, context);
@@ -999,7 +1030,7 @@ export async function createShellConfiguration(input: {
                 directory,
                 classified,
                 verifiedRead,
-                { delivery, direct, parents },
+                { delivery, direct, parents, checkout },
               );
               verifyShellDigest(context, digest);
             }
@@ -1075,6 +1106,7 @@ export async function createShellConfiguration(input: {
                 ? directory.gitWrites
                 : undefined;
             let selectedJob =
+              checkout ||
               parsed.access ||
               broker ||
               testView ||
@@ -1088,6 +1120,7 @@ export async function createShellConfiguration(input: {
                     directory: directory.path,
                     jobSignal: context.signal,
                     omitDesktop: omitDesktop || scratchOnly || !!publication || readOnly,
+                    checkout: checkout ?? undefined,
                     worktreeRoots:
                       readOnly && verifiedRead?.linkedGitRead ? directory.gitWrites : roots,
                     scratchOnly,
@@ -1124,6 +1157,7 @@ export async function createShellConfiguration(input: {
               !verifiedRead &&
               !publication &&
               !fixedDelivery &&
+              !checkout &&
               !broker &&
               (!testView || (testView === true && projectTest(command))) &&
               defaultShellScope(scope) &&
@@ -1145,7 +1179,8 @@ export async function createShellConfiguration(input: {
                 cwd: directory.path,
                 launch: {
                   kind: verifiedRead?.officeCliDigest ? 'office' : 'shell',
-                  command: fixedDelivery ?? launch?.command ?? search ?? command,
+                  command:
+                    checkout?.command ?? fixedDelivery ?? launch?.command ?? search ?? command,
                   backend: selectedJob,
                   projectValidation: !!verifyRecoveryInputs && testView === true,
                   scope,
@@ -1509,6 +1544,7 @@ export async function createShellConfiguration(input: {
           classified,
           read: plan,
           unattended,
+          checkout,
           projectCopy,
           publication,
           direct,
@@ -1521,6 +1557,22 @@ export async function createShellConfiguration(input: {
           !!policy?.workspaceTrust && policy.mode !== 'full',
           request,
         );
+        if (checkout === null)
+          return { hardAllowed: false, denialReason: 'worktree_target_unavailable' };
+        if (checkout) {
+          return {
+            hardAllowed: true,
+            safeRead: false,
+            requiresApproval: true,
+            effects: ['process', 'workspace_write', 'external'],
+            executionScope: value.executionScope,
+            shellWorktreeTarget: checkout.target,
+            commandDigest: digestShellCommand(request, value, directory, classified, undefined, {
+              direct,
+              checkout,
+            }),
+          };
+        }
         if (
           policy?.mode !== 'full' &&
           documents.inspect(value, directory.path) === 'invalid-source'

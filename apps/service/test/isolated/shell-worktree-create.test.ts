@@ -1,0 +1,183 @@
+import { expect } from 'bun:test';
+import { execFileSync } from 'node:child_process';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fixture, nativeTest } from './shell-configuration.fixture';
+
+const original = [
+  'target="$(dirname "$PWD")/next"',
+  'if [ -e "$target" ]; then echo "TARGET_EXISTS: $target"; exit 2; fi',
+  'git worktree add --detach "$target" HEAD && printf \'WORKTREE_PATH=%s\\n\' "$target"',
+].join('; ');
+
+async function setup(command: string, mode: 'auto' | 'accept_edits' = 'auto') {
+  const f = await fixture({
+    mode,
+    command,
+    review: 'reject',
+    persistentPermissions: true,
+    hostBoundary: true,
+    durableWorkspace: true,
+  });
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync('/usr/bin/git', args, {
+      cwd,
+      encoding: 'utf8',
+      env: {
+        PATH: '/usr/bin:/bin',
+        HOME: f.root,
+        GIT_CONFIG_GLOBAL: '/dev/null',
+        GIT_CONFIG_NOSYSTEM: '1',
+      },
+    }).trim();
+  const target = join(dirname(f.workspace), 'next');
+  git(f.workspace, 'init', '-q', '-b', 'main');
+  writeFileSync(join(f.workspace, 'greeting.txt'), 'base');
+  git(f.workspace, 'add', 'greeting.txt');
+  git(
+    f.workspace,
+    '-c',
+    'user.name=Fixture',
+    '-c',
+    'user.email=test@example.invalid',
+    'commit',
+    '-qm',
+    'seed',
+  );
+  writeFileSync(join(f.workspace, 'greeting.txt'), 'private draft');
+  const head = git(f.workspace, 'rev-parse', 'HEAD');
+  return { f, target, git, head };
+}
+
+for (const [mode, command] of [
+  ['auto', original],
+  ['accept_edits', 'git worktree add -b feature ../next HEAD'],
+] as const) {
+  nativeTest(
+    mode + ' requests exactly one external checkout before dispatching Shell',
+    async () => {
+      const { f, target, git, head } = await setup(command, mode);
+      try {
+        await f.submit();
+        const card = await f.card('shell.command');
+        expect(card.request).toMatchObject({
+          input: { command },
+          policy: {
+            shellWorktreeTarget: target,
+            executionScope: { filesystem: 'workspace_write', network: 'none' },
+          },
+          options: [{ kind: 'once' }],
+        });
+        expect(existsSync(target)).toBe(false);
+        expect(git(f.workspace, 'worktree', 'list', '--porcelain')).not.toContain(target);
+        expect(f.a.reviews).toHaveLength(0);
+        await f.approve('shell.command', 'allow');
+        await f.done();
+        const jobs = (await f.store.listExecutions('s')).filter(
+          (j) => j.definitionId === 'shell.command',
+        );
+        expect(jobs).toHaveLength(1);
+        const output = await f.store.listExecutionOutput({
+          executionId: jobs[0]!.id,
+          afterSeq: '0',
+          limit: 20,
+        });
+        const text = output.items.map((i) => i.content).join('');
+        expect(jobs[0]!.result, text).toMatchObject({
+          details: { executionCwd: f.workspace, exitCode: 0 },
+        });
+        if (mode === 'auto') expect(text).toContain('WORKTREE_PATH=' + target);
+        expect(git(target, 'rev-parse', 'HEAD')).toBe(head);
+        expect(git(target, 'branch', '--show-current')).toBe(mode === 'auto' ? '' : 'feature');
+        expect(readFileSync(join(target, 'greeting.txt'), 'utf8')).toBe('base');
+        expect(readFileSync(join(f.workspace, 'greeting.txt'), 'utf8')).toBe('private draft');
+        expect(git(f.workspace, 'status', '--porcelain')).toBe('M greeting.txt');
+        expect(git(f.workspace, 'rev-parse', 'HEAD')).toBe(head);
+        expect(f.a.reviews).toHaveLength(0);
+      } finally {
+        await f.close();
+      }
+    },
+    20000,
+  );
+}
+
+for (const testCase of ['deny', 'occupied', 'replaced parent', 'changed base', 'symlink']) {
+  nativeTest(
+    'Shell checkout refuses ' + testCase + ' without touching either checkout',
+    async () => {
+      const changeParent = testCase === 'replaced parent';
+      const {
+        f,
+        target: leaf,
+        git,
+      } = await setup(
+        'git worktree add --detach ' + (changeParent ? '../new-parent/next' : '../next') + ' HEAD',
+      );
+      const target = changeParent ? join(dirname(leaf), 'new-parent', 'next') : leaf;
+      if (changeParent) mkdirSync(dirname(target));
+      try {
+        await f.submit();
+        const card = await f.card('shell.command');
+        if (testCase === 'occupied') {
+          mkdirSync(target);
+          writeFileSync(join(target, 'keep'), 'original');
+        }
+        if (changeParent) {
+          renameSync(dirname(target), dirname(target) + '-old');
+          mkdirSync(dirname(target));
+        }
+        if (testCase === 'changed base')
+          git(
+            f.workspace,
+            '-c',
+            'user.name=Fixture',
+            '-c',
+            'user.email=test@example.invalid',
+            'commit',
+            '--allow-empty',
+            '-qm',
+            'new base',
+          );
+        if (testCase === 'symlink') {
+          const other = join(dirname(target), 'keep');
+          mkdirSync(other);
+          symlinkSync(other, target);
+        }
+        await f.runtime.answerInteraction({
+          ...f.base,
+          presentationSessionId: 's',
+          commandId: 'reply',
+          interactionId: card.id,
+          expectedRevision: card.revision,
+          answer:
+            testCase === 'deny'
+              ? { kind: 'approval', decision: 'deny' }
+              : { kind: 'approval', decision: 'approve', optionId: 'once' },
+        });
+        await f.done();
+        expect(git(f.workspace, 'worktree', 'list', '--porcelain')).not.toContain(target);
+        expect(existsSync(join(target, '.git'))).toBe(false);
+        expect(readFileSync(join(f.workspace, 'greeting.txt'), 'utf8')).toBe('private draft');
+        if (testCase === 'occupied')
+          expect(readFileSync(join(target, 'keep'), 'utf8')).toBe('original');
+        else if (testCase !== 'symlink') expect(existsSync(target)).toBe(false);
+        expect(
+          (await f.store.listExecutions('s')).some(
+            (j) => j.definitionId === 'shell.command' && j.authorization?.dispatched,
+          ),
+        ).toBe(false);
+      } finally {
+        await f.close();
+      }
+    },
+    20000,
+  );
+}

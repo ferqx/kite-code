@@ -636,3 +636,40 @@ test('Git Bash retains POSIX system paths and Windows volume roots under a drive
     expect((await policy.classify(command)).hardDenied, command).toBeNull();
   }
 });
+
+test.skipIf(process.platform !== 'darwin')(
+  'only a bounded Git creation can request a checkout destination',
+  async () => {
+    const policy = await createShellCommandPolicy({
+      cwd: '/owned/source',
+      shellExecutable: '/bin/sh',
+    });
+    const check = async (source: string) => (await policy.classify(source)).checkout;
+    expect(await check("git worktree add -d -- '../new tree' HEAD")).toEqual({
+      options: ['-d'],
+      path: '../new tree',
+      ref: 'HEAD',
+    });
+    expect(await check('dest="../项目"; git worktree add -b isolate "$dest" HEAD')).toMatchObject({
+      options: ['-b', 'isolate'],
+      path: '../项目',
+    });
+    for (const script of [
+      'git worktree add --detach ../new HEAD && touch ../other',
+      'git worktree add --detach ../new HEAD > ../log',
+      'git worktree add --detach ../new HEAD &',
+      'git worktree add --detach "$(propose)" HEAD',
+      'git worktree add -B force ../new HEAD',
+      'git worktree add --detach ../new HEAD; git worktree add --detach ../other HEAD',
+      'git worktree add -d ../new || echo done',
+      'git -c core.hooksPath=hooks worktree add -d ../new',
+      'git worktree add --force ../new',
+      'echo git worktree add ../new',
+      'dest=../new; git worktree add -d "$dest" && printf "%s" "$(pwd)"',
+      'dest=../new; if [ -e "$dest" ]; then touch file; exit 1; fi; git worktree add -d "$dest"',
+      'git worktree remove ../old',
+      'git worktree add --detach ../next HEAD | cat',
+    ])
+      expect(await check(script), script).toBeUndefined();
+  },
+);

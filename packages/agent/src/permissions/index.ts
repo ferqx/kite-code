@@ -62,6 +62,8 @@ export interface CapabilityDescription extends CapabilityIdentity {
   readonly autoReview?: 'check' | 'none';
   /** Trusted classification requires an exact human decision for this call. */
   readonly requiresApproval?: true;
+  /** Host-verified one-shot macOS Shell checkout. No reusable command or directory grant. */
+  readonly shellWorktreeTarget?: string;
   /** Trusted confined Windows Shell Tool whose attached Job owns the process approval. */
   readonly schedulesWindowsShellJob?: 'powershell' | 'git-bash';
   /** Only the registered Windows native Git Bash contract; parents schedule, Jobs execute. */
@@ -220,6 +222,21 @@ function validDescription(description: CapabilityDescription) {
         !description.worktreeAuthorization &&
         !description.approvalExempt)) &&
     (description.requiresApproval === undefined || description.requiresApproval === true) &&
+    (description.shellWorktreeTarget === undefined ||
+      (description.requiresApproval === true &&
+        !description.safeRead &&
+        description.definitionVersion === '1' &&
+        !!description.commandDigest &&
+        ((description.kind === 'tool' &&
+          ['shell.execute', 'shell.launch'].includes(description.definitionId)) ||
+          (description.kind === 'job' && description.definitionId === 'shell.command')) &&
+        typeof description.shellWorktreeTarget === 'string' &&
+        description.shellWorktreeTarget.startsWith('/') &&
+        description.executionScope?.filesystem === 'workspace_write' &&
+        description.executionScope.network === 'none' &&
+        !description.worktreeAuthorization &&
+        !description.approvalExempt &&
+        !description.shellRisk)) &&
     !('requiresTaskAuthorization' in description) &&
     (description.browserSiteConsent === undefined ||
       (description.browserSiteConsent === true &&
@@ -349,6 +366,7 @@ function revision(policy: PermissionPolicySnapshot, description: CapabilityDescr
           description.hardAllowed,
           description.safeRead,
           description.commandDigest ?? null,
+          ...(description.shellWorktreeTarget ? [description.shellWorktreeTarget] : []),
           ...(description.shellRisk
             ? ['shell-assessment', description.shellRisk.fingerprint, description.shellRisk.reasons]
             : []),
@@ -766,6 +784,16 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
         description.approvalExempt === 'builtin.image-generation'
       )
         return { ...offerProof, allowed: true, revision: boundRevision };
+      // The Tool can schedule only its typed Job. The Job owns the one-time
+      // checkout approval and can never use a parent or command-prefix grant.
+      if (description.shellWorktreeTarget && request.kind === 'tool') {
+        return policy.allowed.some(
+          ({ kind, definitionId, definitionVersion }) =>
+            kind === 'job' && definitionId === 'shell.command' && definitionVersion === '1',
+        )
+          ? { ...controlProof, allowed: true, revision: boundRevision }
+          : deny('capability_not_allowed');
+      }
       if (description.macosGuiShell && request.kind === 'tool') {
         const job = {
           kind: 'job',
@@ -884,6 +912,9 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
             reason,
             ...(nativeUserProcessJob ? { windowsNativeUserProcess: true } : {}),
             ...(shellAccess ? { shellAccess } : {}),
+            ...(description.shellWorktreeTarget
+              ? { shellWorktreeTarget: description.shellWorktreeTarget }
+              : {}),
             effects: [...description.effects],
             ...(description.executionScope ? { executionScope: description.executionScope } : {}),
           },

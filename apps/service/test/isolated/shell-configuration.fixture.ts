@@ -13,6 +13,7 @@ import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-r
 import { historicalShellTool } from '../../../../tests/fixtures/historical-shell-tool';
 import { fixtureScopeOption } from '../../../../tests/fixtures/permission-grant';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { persistentWorktreeDirectory } from '../../../../tests/fixtures/worktree-filesystem';
 import { createCodexLocalSource } from '../../src/codex-auth';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { routeId } from '../../src/user-configuration';
@@ -307,6 +308,7 @@ export async function fixture(
     background?: boolean;
     persistentPermissions?: boolean;
     hostBoundary?: boolean;
+    durableWorkspace?: boolean;
     runtimeAssets?: 'bundled' | 'custom' | 'mixed';
     macosGui?: true;
     desktopCli?: string;
@@ -320,7 +322,8 @@ export async function fixture(
   } = {},
 ) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-default-shell-')));
-  const workspace = join(root, 'workspace');
+  const project = options.durableWorkspace ? persistentWorktreeDirectory('shell-add-') : root;
+  const workspace = join(project, 'workspace');
   mkdirSync(workspace);
   const control = join(root, 'control');
   if (options.hostBoundary) privateDirectory(control);
@@ -724,6 +727,7 @@ export async function fixture(
       a.close();
       b.close();
       rmSync(root, { recursive: true, force: true });
+      if (project !== root) rmSync(project, { recursive: true, force: true });
     },
   };
 }

@@ -46,6 +46,7 @@ interface BackendRequest {
   jobSignal?: AbortSignal;
   omitDesktop?: boolean;
   worktreeRoots?: MacosHostPaths['worktreeRoots'];
+  checkout?: MacosHostPaths['checkout'];
   slotProof?: string;
   scratchOnly?: boolean;
   publicationTarget?: string;
@@ -82,6 +83,7 @@ export function createBackendFactory(binding: BackendBinding) {
     omitDesktop = false,
     worktreeRoots,
     slotProof,
+    checkout,
     scratchOnly = false,
     publicationTarget,
     document,
@@ -162,6 +164,7 @@ export function createBackendFactory(binding: BackendBinding) {
             accessParents,
             publicationTarget,
             worktreeRoots,
+            checkout,
             managedWrites: (context) => managedWrites.get(context.executionId),
             filesystemScope: hostFilesystemScope,
             executionScope,

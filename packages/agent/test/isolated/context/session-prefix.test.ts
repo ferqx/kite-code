@@ -427,7 +427,7 @@ test('a missing root during first Model selection does not freeze a degraded pre
   }
 });
 
-test('worktree discovery survives a cold upgrade without changing the registered Shell identity', () => {
+test('cold worktree discovery uses the standard gateway and preserves the registered Shell identity', () => {
   const declarations: [string, string, string][] = [
     ['mcp.tools.search', 'search_mcp', 'builtin.mcp.discovery'],
     ['shell.execute', 'exec_command', 'builtin.shell'],
@@ -444,8 +444,7 @@ test('worktree discovery survives a cold upgrade without changing the registered
   for (const { result } of [initial, cold]) {
     expect(result.tools.map((t) => t.id)).toEqual(['exec_command', 'search_tools']);
     expect(result.tools[0]!.description).toBe('same');
-    expect(result.tools[1]!.description).toContain('git_worktree');
-    expect(result.tools[1]!.description).toContain('omit path');
+    expect(result.tools[1]!.description).not.toContain('git_worktree');
     expect(result.decode({ id: 'read', name: 'exec_command', arguments: '{}' }).name).toBe(
       'shell.execute',
     );
@@ -456,7 +455,7 @@ test('worktree discovery survives a cold upgrade without changing the registered
   }
   expect(gateway.description).toBe('Older discovery guidance');
   const reduced = surface(prefix, declarations.slice(0, 2), scope);
-  expect(reduced.result.tools[1]!.description).not.toContain('git_worktree');
+  expect(reduced.result.tools[1]!.description).toBe(initial.result.tools[1]!.description);
   const drift = structuredClone(saved);
   Object.assign(drift.request.tools.find((t) => t.id === 'shell.execute')!, {
     description: 'changed',

@@ -14,10 +14,14 @@ create 可省略 path，可信 Host 从 homedir() 捕获默认根，按来源／
 
 2026-12-18 更新：为允许同一会话跨工作树执行，原先只用 git_worktree 创建的指导已取消。需要自动进入时用专用工具；保留执行根时可经普通 Shell 创建持久工作树，核实后逐次传 workdir 和绝对文件路径。调用方需持续指定目标，外部文件不进入原工作区检查点。原持久路径要求和审批边界保留，禁止绕过拒绝或重复未知操作。不新增 Shell AST 命令拒绝或宣称能拦截任意程序间接调用。当前完整规则归[Worktree owner](../../../../packages/agent/src/tools/git-worktree/README.md)、[Shell owner](../../../../packages/agent/src/tools/shell.README.md)、[Jobs owner](../../../../packages/agent/src/jobs/README.md)和[工具手册](../../../../docs/handbook/features/tools-and-approvals.md)。
 
+2026-12-28 更新，macOS 沙箱的普通 Shell 现在可为单次外部工作树创建申请准确目标。实际并发复测中，Agent 用 `git worktree add` 在原项目同级创建，命令获准之后仍被系统拒绝。用户确认把决定放在权限层。仅对能静态核实且由宿主固定重建的命令授予这一范围，审批和派发核对同一来源、提交、路径和父目录身份。创建后继续保留原执行根。此项增量不更改[可信项目的受管创建](../architecture/2026-12-17-project-shell-trust.md)和原有 Full 权限。详见[权限边界](../../../../docs/active/authorization.md)。
+
 该决定部分调整[原 Worktree 决定](2026-11-06-git-worktree-tool.md)的显式创建路径边界，并补充[业务批准与通知决定](2026-11-06-worktree-business-authorization-and-notification.md)的默认目标证明。原重叠拒绝、删除保护、业务批准复用、消息、原 owner 恢复及平台资格继续适用；工具与协议版本没有升级。
 
 ## Alternatives considered
 
+- 在工具检索说明中引导模型优先切换受管工作树可以让一轮实验完成，但合法的同级路径仍会在派发后失败，且用户要求保留 Shell 创建语义。已撤去这段附加引导。
+- 给整段脚本或父目录授予写入范围会使其他项目暴露于本次批准。改为保留命令展示，仅给一次 Job 的固定创建过程增加指定新目录。
 - 保留仅显式路径：不能提供一致持久落点，用户已要求默认目录。
 - 默认根绕到另一用户目录：能避开旧保护，却不符合用户指定位置；按已确认政策移除普通 Shell 自动遮挡。
 - 按新 Execution 或时间分配路径：同 key 重放或配置变化会生成新副本，无法保持原已接纳意图，未采用。

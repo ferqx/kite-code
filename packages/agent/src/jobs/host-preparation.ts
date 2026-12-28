@@ -43,6 +43,11 @@ export interface MacosHostPaths {
   readonly cwd: string;
   readonly workspaceRoot?: string;
   readonly worktreeRoots?: readonly { path: string; dev: string; ino: string }[];
+  readonly checkout?: {
+    target: string;
+    command: string;
+    parent: { dev: string; ino: string; birthtimeNs: string };
+  };
   readonly managedWrites?: (
     context: JobContext,
   ) => { target: string; parents: string[]; commonDir: string } | undefined;
@@ -109,6 +114,18 @@ export function captureMacosHostLaunch(
   const workspace = launchIdentity(options.workspaceRoot ?? options.cwd);
   const writable = (options.additionalWritableRoots ?? []).map((path) => launchIdentity(path));
   const linkedReads: ReturnType<typeof launchIdentity>[] = [];
+  const checkout = options.checkout;
+  const parent = checkout && launchIdentity(dirname(checkout.target));
+  if (
+    checkout &&
+    (!parent ||
+      parent.canonical !== dirname(checkout.target) ||
+      parent.inode !== checkout.parent.ino ||
+      parent.device !== checkout.parent.dev ||
+      String(lstatSync(parent.canonical, { bigint: true }).birthtimeNs) !==
+        checkout.parent.birthtimeNs)
+  )
+    throw Error('worktree_authorization_changed');
   for (const { path, dev, ino } of options.worktreeRoots ?? []) {
     const bound = launchIdentity(path);
     if (bound.canonical !== path || bound.device !== dev || bound.inode !== ino)
@@ -165,6 +182,7 @@ export function captureMacosHostLaunch(
     ...writable,
     ...linkedReads,
     control,
+    ...(parent ? [parent] : []),
     tempBase,
     ...protectedRoots,
     ...readonly,
@@ -234,6 +252,13 @@ export function captureMacosHostLaunch(
     });
   return (command: string, shell: string, context: JobContext): PreparedMacosShellLaunch => {
     verifyLaunchIdentities(bindings);
+    if (
+      checkout &&
+      (context.dispatchAuthorization?.directApproval !== 'human' ||
+        command !== checkout.command ||
+        lstatSync(checkout.target, { throwIfNoEntry: false }))
+    )
+      throw Error('worktree_authorization_changed');
     privateFiles.verify();
     const accepted = resolveHostShellExecutionScope(
       options.executionScope,
@@ -241,6 +266,16 @@ export function captureMacosHostLaunch(
       context,
     );
     const approved = consumeGrant(context);
+    if (
+      checkout &&
+      (approved ||
+        accepted.gui ||
+        accepted.network !== 'none' ||
+        accepted.filesystem !== 'workspace_write' ||
+        options.access ||
+        options.managedWrites?.(context))
+    )
+      throw Error('worktree_authorization_changed');
     const recovery = approved?.grant;
     const output = approved?.output;
     if (output) {
@@ -552,6 +587,7 @@ export function captureMacosHostLaunch(
                 writes: [
                   workspace.canonical,
                   ...writable.map((r) => r.canonical),
+                  ...(checkout ? [checkout.target] : []),
                   ...outputPaths,
                   temp,
                   ...scratchRoots,

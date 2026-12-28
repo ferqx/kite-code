@@ -191,6 +191,29 @@ test('Shell scope hint remains visible when a reusable child approval is selecte
   }
 });
 
+test('Shell checkout approval displays the host target, never an argument hint', () => {
+  const card = {
+    kind: 'approval',
+    sessionId: 's',
+    definitionId: 'shell.command',
+    definitionVersion: '1',
+    request: {
+      input: { command: 'git worktree add ../new', shellWorktreeTarget: '/spoof' },
+      policy: {
+        executionScope: { filesystem: 'workspace_write', network: 'none' },
+        shellWorktreeTarget: '/owned/new',
+      },
+    },
+  } as unknown as Interaction;
+  const ui = render(<TuiApprovalPanel card={card} choices={['approve', 'deny']} selected={0} />);
+  try {
+    expect(ui.lastFrame()).toContain('创建 Git 工作树 /owned/new');
+    expect(ui.lastFrame()).not.toContain('/spoof');
+  } finally {
+    ui.unmount();
+  }
+});
+
 test('Shell approval displays frozen access instead of model supplied paths', () => {
   const request = {
     definitionId: 'shell.command',

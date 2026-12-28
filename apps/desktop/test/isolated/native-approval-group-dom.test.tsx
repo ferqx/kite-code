@@ -510,3 +510,61 @@ test('session approval submits only the selected original child while sibling an
     Object.assign(globalThis, previous);
   }
 });
+
+test('Shell checkout approval displays only the frozen destination and the one-time action', async () => {
+  const dom = new JSDOM('<div id="root"></div>', {
+    url: 'http://localhost',
+    pretendToBeVisual: true,
+  });
+  const previous = {
+    window: globalThis.window,
+    document: globalThis.document,
+    navigator: globalThis.navigator,
+  };
+  const restore = prepareDesktopDom(dom);
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    navigator: dom.window.navigator,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  });
+  const host = dom.window.document.getElementById('root')!,
+    root = createRoot(host);
+  try {
+    const interaction = approval('checkout', 'root');
+    const definitionId = 'shell.command';
+    const command = 'git worktree add --detach ../new HEAD';
+    const request = {
+      definitionId,
+      definitionVersion: '1',
+      input: { command, shellWorktreeTarget: '/model-supplied' },
+      policy: {
+        reason: 'approval_required',
+        executionScope: { filesystem: 'workspace_write', network: 'none' },
+        shellWorktreeTarget: '/owned/new',
+      },
+      options: [{ optionId: 'once', kind: 'once', presentation: { label: '仅此次', details: [] } }],
+    };
+    await act(async () =>
+      root.render(
+        <NativeApproval
+          interaction={{ ...interaction, definitionId, definitionVersion: '1', request }}
+          disabled={false}
+          onAnswer={() => {}}
+          embedded
+        />,
+      ),
+    );
+    expect(host.querySelector('.approval-native-scope')?.textContent).toBe(
+      '创建 Git 工作树 /owned/new',
+    );
+    expect(host.textContent).not.toContain('/model-supplied');
+    expect(host.querySelector('.approval-command')?.textContent).toBe(command);
+    expect(host.querySelector('.approval-confirm')?.textContent).toContain('允许一次');
+  } finally {
+    await act(async () => root.unmount());
+    restore();
+    dom.window.close();
+    Object.assign(globalThis, previous);
+  }
+});
