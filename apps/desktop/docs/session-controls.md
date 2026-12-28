@@ -6,7 +6,7 @@
 
 [NativeApproval](../src/native-approval.tsx)复用原 [Approval](../../../packages/ui/src/desktop/Approval.tsx)按钮与范围菜单，只消费原冻结请求的 `options`。主按钮仅批准本次；对已核实的普通文件、Shell 和网页读取请求，按钮短文案表达实际动作。已识别的后续范围在分体菜单只显示一行，目标留在审批卡，完整授权信息仍可从原会话授权记录查看；未知范围沿原展示，不新增选项。每次只提交原 optionId，deny 不带选项。Shell、文件和 worktree 不各设答案格式，Main IPC 与持久 answer journal 同步拒绝旧 grant 字段及客户端自报 scope。已知 `shell.execute`、`shell.launch` 和 `shell.command` 的版本1显示准确原命令。工具标签与等宽目标分层，超宽单行省略。普通 Shell 的 Tooltip 在命令正文核实后启用，显示完整原命令。其他工具显示原身份和摘要，Tooltip 可查看核实后的原审批请求。`InteractionCard.renderApproval` 的紧凑模式自动沿原附件 reader 的身份、hash、UTF-8 和 EOF 资格核实完整正文，失败可重试；未读完、换卡、提交中或未知时禁用。回答仍走当前 Native／Main／公共 Client 原链，不建立第二个提交入口。
 
-在 macOS 上，Shell 工作树创建及后续独立编辑的审批卡保留各自原命令，单独显示宿主核实的目标绝对路径。目标取自冻结策略，模型传入的路径提示不能代替它。只提供单次批准和拒绝。[实时工具消息](../src/native-tool-facts.tsx)及[已回执的命令](../src/native-transcript.ts)按原 Job 的待审批状态展示，父工具已调度不表示命令已执行。见[审批卡回归](../test/isolated/native-approval-group-dom.test.tsx)。
+在 macOS 上，Shell 工作树创建及后续独立编辑的审批卡保留各自原命令，单独显示宿主核实的目标绝对路径。目标取自冻结策略，模型传入的路径提示不能代替它。只提供单次批准和拒绝。[实时工具消息](../src/native-tool-facts.tsx)及[已回执的命令](../src/native-transcript.ts)按原 Job 的待审批状态展示，父工具已调度不表示命令已执行。[命令回执](../src/native-shell-receipt.ts)须同时确认本人拒绝、未派发且未开始执行，才显示人工拒绝。命令自身失败、输出的拒绝文本及未知结果沿用原结果。见[审批卡回归](../test/isolated/native-approval-group-dom.test.tsx)。
 
 普通审批与 macOS 应用操作审批共用 [Approval](../../../packages/ui/src/desktop/Approval.tsx)的卡头和圆角按钮。标题、工具行和操作文字使用 13px，拒绝与批准操作靠右排列。应用审批标题右侧依次显示点击指针图标、「请求操作」、加重的应用名与操作描述。应用名来自冻结请求，描述来自与原 Job 匹配的 Shell Tool 请求。历史布尔请求使用「图形执行」标签。卡头右侧是静态信息，中间保留与普通 Shell 命令行等高的空白。只有单次选项时，主按钮显示「允许操控 Electron」等具体动作。具备已核实的应用授权选项时，审批卡展示授权范围，并显示「本会话内允许」及「仅此次」，分别提交对应的原 optionId。过长的应用名和描述随窗口宽度省略。
 

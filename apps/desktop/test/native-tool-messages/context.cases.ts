@@ -1107,6 +1107,48 @@ export function registerContextTests() {
       expect((await current.read()).fact.shellDisplay).toBeUndefined();
       expect((await current.read()).fact.shellOutputError).toBe(true);
 
+      const denied = receipt('execute', 'failed');
+      const visible = {
+        session_id: 18,
+        status: 'failed',
+        terminal: true,
+        has_more: false,
+        output: '',
+        error_code: 'approval_denied',
+        execution_id: denied.execution.id,
+      };
+      const proof = { dispatched: false, human: { state: 'answered', decision: 'deny' } };
+      Object.assign(denied.job, {
+        parentExecutionId: denied.execution.id,
+        originCommandId: denied.ref.commandId,
+        status: 'failed',
+        authorization: proof,
+        result: {
+          outcome: 'failed',
+          content: 'approval_denied',
+          details: { adapterAttempted: false },
+        },
+      });
+      Object.assign(denied.details, visible, {
+        outputPosition: { afterSeq: '0', offset: 0 },
+        outputStart: { afterSeq: '0', offset: 0 },
+      });
+      denied.execution.authorization = { dispatched: true };
+      denied.save(JSON.stringify(visible));
+      expect((await denied.read()).message).toMatchObject({
+        approval: { state: 'rejected', source: 'user' },
+        dispatchCommitted: false,
+        shell: { deniedBeforeStart: true },
+      });
+      proof.dispatched = true;
+      expect((await denied.read()).message.shell?.deniedBeforeStart).toBeUndefined();
+      proof.dispatched = false;
+      proof.human.decision = 'approve';
+      expect((await denied.read()).message.shell?.deniedBeforeStart).toBeUndefined();
+      proof.human.decision = 'deny';
+      Object.assign(denied.job.result.details, { exitCode: 1 });
+      expect((await denied.read()).message.shell?.deniedBeforeStart).toBeUndefined();
+
       const refused = receipt('execute', 'failed', {
         outputFormat: 'model-preview',
         outputLimited: false,

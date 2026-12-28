@@ -29,6 +29,36 @@ export function nativeBackgroundShellCommands(
   return commands;
 }
 
+// Call only after verifying the original numeric Job, its owner and visible receipt.
+// A command's stderr or a Tool-level error string cannot establish non-dispatch.
+export function shellJobDeniedBeforeStart(
+  job: Record<string, unknown>,
+  receipt: Record<string, unknown>,
+) {
+  const authorization = record(job.authorization);
+  const human = record(authorization?.human);
+  const result = record(job.result);
+  const details = record(result?.details);
+  return (
+    authorization?.dispatched === false &&
+    human?.state === 'answered' &&
+    human.decision === 'deny' &&
+    job.status === 'failed' &&
+    result?.content === 'approval_denied' &&
+    details?.adapterAttempted === false &&
+    details.exitCode === undefined &&
+    details.executionCwd === undefined &&
+    !details.supervisorFailure &&
+    receipt.error_code === 'approval_denied' &&
+    receipt.output === '' &&
+    receipt.has_more === false &&
+    receipt.exit_code === undefined &&
+    !receipt.stdout &&
+    !receipt.stderr &&
+    !receipt.truncated
+  );
+}
+
 /** Use the public result of the already verified original Shell Job. */
 export function desktopShellFailure(status: unknown, result: unknown): string | undefined {
   if (status !== 'failed' && status !== 'outcome_unknown') return;

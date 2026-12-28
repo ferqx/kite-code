@@ -265,6 +265,7 @@ export interface Message {
     readonly commandPreview?: string;
     readonly shellId?: string;
     readonly jobExecutionId?: string;
+    readonly deniedBeforeStart?: true;
     readonly jobStatus?:
       | 'planned'
       | 'dispatching'

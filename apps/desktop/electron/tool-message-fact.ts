@@ -11,7 +11,11 @@ import {
   nativeMcpLoginFailureCopy,
   nativeMcpToolLoginReceipt,
 } from '../src/native-mcp-auth-status';
-import { desktopShell, desktopShellFailure } from '../src/native-shell-receipt';
+import {
+  desktopShell,
+  desktopShellFailure,
+  shellJobDeniedBeforeStart,
+} from '../src/native-shell-receipt';
 import {
   mcpSnapshotLabel,
   type NativeShellInput,
@@ -767,6 +771,9 @@ function numericShellReceipt(
     },
     shellOutputReceipt: {
       jobStatus: status,
+      ...(starter && shellJobDeniedBeforeStart(job, details)
+        ? { deniedBeforeStart: true as const }
+        : {}),
       failureReason: desktopShellFailure(status, jobResult),
       ...(typeof details.exit_code === 'number' ? { exitCode: details.exit_code } : {}),
       outputComplete: terminal && !details.has_more && details.truncated !== true,

@@ -1216,6 +1216,12 @@ export function desktopToolMessage(
           dispatchCommitted: fact.authorization.dispatched,
         }
       : {}),
+    ...(shell?.deniedBeforeStart && fact.status === 'failed'
+      ? {
+          dispatchCommitted: false,
+          approval: { state: 'rejected' as const, source: 'user' as const },
+        }
+      : {}),
     status: noSourceMatch
       ? undefined
       : fact.status === 'failed' && (fact.decisionRefresh || fact.fileEditBatchRejectedMember)

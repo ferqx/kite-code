@@ -257,7 +257,7 @@ export type NativeToolMessageFact = Pick<
   /** Host-verified status for a receipt whose message body is already the model output. */
   shellOutputReceipt?: Pick<
     NonNullable<import('@kite-ai/ui/desktop').Message['shell']>,
-    'jobStatus' | 'exitCode' | 'timedOut' | 'outputComplete' | 'failureReason'
+    'jobStatus' | 'exitCode' | 'timedOut' | 'outputComplete' | 'failureReason' | 'deniedBeforeStart'
   >;
   /** Original call and frozen model budget for a legacy Shell receipt. */
   shellOutputLimit?: { requestedTokens?: number; modelTokenLimit?: number };

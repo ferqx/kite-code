@@ -623,8 +623,12 @@ export function confirmedUserRejection(message: Message): boolean {
     message.dispatchCommitted === false &&
     message.approval?.source === 'user' &&
     message.approval.state === 'rejected' &&
-    !!message.approval.interactionId &&
-    !message.shell?.jobStatus &&
+    ((!!message.approval.interactionId && !message.shell?.jobStatus) ||
+      (message.shell?.deniedBeforeStart === true &&
+        message.shell.jobStatus === 'failed' &&
+        message.shell.exitCode === undefined &&
+        !message.shell.timedOut &&
+        !message.shell.output)) &&
     !message.toolProgress &&
     message.toolResult?.exitCode === undefined &&
     message.toolResult?.terminationReason === undefined &&
@@ -986,7 +990,10 @@ function legacyPageCount(target?: string) {
 }
 
 export function toolTextFailed(message: Message): boolean {
-  return traceStatus(message) === 'error' || message.shell?.jobStatus === 'failed';
+  return (
+    !confirmedUserRejection(message) &&
+    (traceStatus(message) === 'error' || message.shell?.jobStatus === 'failed')
+  );
 }
 
 type CountedAction =
@@ -1447,9 +1454,10 @@ export function describeShellOutput(message: Message) {
     (result?.totalLines !== undefined && result.totalLines > lineCount(stdout) + lineCount(stderr));
   const stoppedBeforeExecution = stoppedDuringAutoCheck(message);
   const showFailure =
-    needsResultDetails(message) ||
-    shell?.jobStatus === 'failed' ||
-    shell?.jobStatus === 'outcome_unknown';
+    !confirmedUserRejection(message) &&
+    (needsResultDetails(message) ||
+      shell?.jobStatus === 'failed' ||
+      shell?.jobStatus === 'outcome_unknown');
   const failure = stoppedBeforeExecution
     ? displayText('activity', 'taskStoppedDuringAutomaticApprovalCommandNot')
     : showFailure

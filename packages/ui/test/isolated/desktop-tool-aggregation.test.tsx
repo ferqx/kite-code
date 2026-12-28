@@ -1069,15 +1069,29 @@ test('simple Trace summaries group by first occurrence, not command or remote co
   }
 });
 
-test('a human rejection before dispatch is one neutral note for ordinary Search and MCP', () => {
-  for (const toolName of ['web_search', 'mcp_tool']) {
+test('a human rejection before dispatch is one neutral note for Search, MCP and a verified Shell Job', () => {
+  for (const toolName of ['web_search', 'mcp_tool', 'shell_execute']) {
     const denied: Message = {
       ...tool('original-rejection', 'failed'),
       toolName,
       target: undefined,
       text: 'approval_denied',
       dispatchCommitted: false,
-      approval: { state: 'rejected', source: 'user', interactionId: 'persisted-original-card' },
+      approval: {
+        state: 'rejected',
+        source: 'user',
+        interactionId: toolName === 'shell_execute' ? undefined : 'persisted-original-card',
+      },
+      ...(toolName === 'shell_execute'
+        ? {
+            shell: {
+              operation: 'execute' as const,
+              command: 'git worktree add --detach ../new HEAD',
+              jobStatus: 'failed' as const,
+              deniedBeforeStart: true as const,
+            },
+          }
+        : {}),
     };
     for (const body of [
       <ToolRow key="row" message={denied} />,
@@ -1097,6 +1111,7 @@ test('a human rejection before dispatch is one neutral note for ordinary Search 
         expect(d.querySelector('[data-status="error"], [aria-label="工具异常详情"]')).toBeNull();
         expect(d.querySelectorAll('.tool-approval')).toHaveLength(1);
         expect(d.querySelector('.tool-approval')?.textContent).toBe('人工审批已拒绝');
+        expect(d.body.textContent).not.toContain('命令执行失败');
         expect(d.body.textContent).not.toContain('approval_denied');
       } finally {
         dom.window.close();
