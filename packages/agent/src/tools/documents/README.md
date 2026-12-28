@@ -14,6 +14,8 @@ Kite 从 OfficeCLI 上游提交 `5fbf766` 改编三个办公技能。随包的 `
 
 ## 跨轮工作副本
 
+macOS Auto 下，独立的 `history` 和 `checkout` 可以在本次任务的受管临时目录执行。宿主用与取回内容相同的解析规则核对完整命令和选择器，验证随包入口后才为该次调用提供文档助手。普通脚本仍使用隔离后的环境。[真实 Shell 回归](../../../../../apps/service/test/isolated/shell-document-delivery.test.ts)
+
 仅当用户要求取回本会话交付时，使用独立命令 `"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" history --input latest`。每页最多 20 项，下一页用返回的 next 值代替 latest。按文件 ID 选择 `checkout --input <fileId>`，回执中的 draft 是当前临时目录的工作副本。重复请求不得覆盖已编辑的副本。默认或显式 `--mode latest` 读取已核实来源的本地文件，仅原件缺失时取回归档。回执的 `source`、`modifiedSinceDelivery`、`localMissing`、`sha256` 分别说明来源、本地修改、原件缺失和实际副本摘要。显式恢复用 `--mode archived` 或 `--mode specific` 取指定 ID 的归档，直接另名发布。
 
 同一任务内，发布助手在提交前复核所有默认取回的原件，即使编辑器更改了草稿名。内容变化、删除或缺失后重现触发 `document_version_conflict`。无法安全读取时报告 `document_source_unavailable`。两者均停止发布。复核与排他创建是相邻的文件系统操作，无法锁定其他编辑器。

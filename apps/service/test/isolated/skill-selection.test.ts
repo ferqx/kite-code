@@ -301,8 +301,8 @@ async function fixture(runlessTools = false, desktopVisuals = false) {
     userRoot,
     children,
     records,
-    search(input: Json) {
-      skillCall = { id: '', search: input };
+    search(input: Json, beforeReply?: () => void) {
+      skillCall = { id: '', search: input, beforeReply };
     },
     load(id: string, beforeReply?: () => void) {
       skillCall = { id, beforeReply };
@@ -1463,6 +1463,104 @@ test('desktop reports an installed disabled project Skill without exposing or lo
     const load = await invoke('load-paused', 'skills.load');
     expect(load).toEqual({ status: 'failed', content: 'skill_disabled' });
     expect(JSON.stringify(f.records)).not.toContain('PAUSED_SKILL_BODY');
+  } finally {
+    await f.close();
+  }
+}, 20000);
+
+test('Desktop refreshes implicit project skills on demand without expanding a sealed selection', async () => {
+  const f = await fixture(false, true);
+  try {
+    let n = 0;
+    async function read(id: string, search?: Json, selectedSkills?: string[]) {
+      const commandId = 'new-project-skill-' + ++n;
+      const install = () => {
+        const folder = join(f.workspace, '.kite-code', 'skills', id);
+        mkdirSync(folder, { recursive: true });
+        writeFileSync(
+          join(folder, 'SKILL.md'),
+          `---\nname: ${id}\ndescription: Project guide\n---\nBODY_${id}`,
+        );
+      };
+      if (search) f.search(search, install);
+      else f.load(id, install);
+      await f.runtime.submitCommand({
+        ...f.base,
+        commandId,
+        request: {
+          kind: 'run.start',
+          modelId: routeId('test', 'parent'),
+          content: 'Read project guidance.',
+          ...(selectedSkills ? { selectedSkills } : {}),
+        },
+      });
+      const command = await f.runtime.waitForCommand(commandId);
+      const runId = (command.receipt as { runId: string }).runId;
+      const run = await f.store.getRun(runId);
+      expect(run?.status, run?.reason ?? '').toBe('completed');
+      expect(readSkillSelection(run!.configuration)?.resolvedIds).not.toContain(id);
+      return (await f.store.listExecutions('s', 100)).find(
+        (e) => e.runId === runId && e.kind === 'tool',
+      );
+    }
+    expect(await read('fresh-guide')).toMatchObject({
+      status: 'succeeded',
+      result: { content: expect.stringContaining('BODY_fresh-guide') },
+    });
+    for (const inspect of [false, true]) {
+      const query = inspect ? 'fresh-diagnostic' : 'fresh-search';
+      const call = await read(query, { query, ...(inspect ? { inspect: 'project' } : {}) });
+      expect(call?.status).toBe('succeeded');
+      expect(JSON.parse((call!.result as { content: string }).content).items).toMatchObject([
+        inspect
+          ? { scope: 'project', alias: query, state: 'available' }
+          : { source: 'project', skill_id: query },
+      ]);
+    }
+    expect(await read('restricted-guide', undefined, ['beta'])).toMatchObject({
+      status: 'failed',
+      result: { content: 'skill_not_discovered' },
+    });
+    const folder = join(f.workspace, '.kite-code', 'skills', 'replaced');
+    const save = (text: string) =>
+      writeFileSync(
+        join(folder, 'SKILL.md'),
+        `---\nname: replaced\ndescription: Guide\n---\n${text}`,
+      );
+    f.search({ query: 'replaced' }, () => {
+      mkdirSync(folder);
+      save('INITIAL');
+      f.load('replaced', () => save('CHANGED'));
+    });
+    await f.runtime.submitCommand({
+      ...f.base,
+      commandId: 'replace-guide',
+      request: {
+        kind: 'run.start',
+        modelId: routeId('test', 'parent'),
+        content: 'Read project guidance.',
+      },
+    });
+    const result = await f.runtime.waitForCommand('replace-guide');
+    const replaced = (await f.store.listExecutions('s', 100)).filter(
+      (e) => e.runId === (result.receipt as { runId: string }).runId && e.kind === 'tool',
+    );
+    expect(replaced.map((e) => e.status)).toEqual(['succeeded', 'failed']);
+    expect(replaced[1]?.result).toMatchObject({ content: 'skill_version_changed' });
+    writeFileSync(
+      f.configPath,
+      JSON.stringify({
+        ...f.config,
+        skillSources: [
+          ...f.config.skillSources,
+          { id: 'locked-alias', path: '.kite-code/skills/reserved', enabled: false },
+        ],
+      }),
+    );
+    expect(await read('reserved')).toMatchObject({
+      status: 'failed',
+      result: { content: 'skill_not_discovered' },
+    });
   } finally {
     await f.close();
   }

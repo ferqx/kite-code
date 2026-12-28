@@ -236,6 +236,21 @@ export async function createDocumentDelivery(
   const reviewed = new Map<string, BoundDelivery>();
   return {
     inspect,
+    async sessionReader(command: string) {
+      if (
+        !binding ||
+        options.platform !== 'darwin' ||
+        !options.outputCollection?.isSessionDocumentRead?.(command)
+      )
+        return;
+      if (!isDeepStrictEqual(await binding.bind(), binding.assets))
+        throw new AgentError('shell_asset_changed');
+      return {
+        KITE_DOCUMENTS_BUN: binding.runner,
+        KITE_DOCUMENTS_HELPER: binding.helper,
+        ...(binding.node ? { KITE_DOCUMENTS_NODE: binding.node } : {}),
+      };
+    },
     publication(value: Request & { workdir?: string }, cwd: string, sessionId: string) {
       if (
         !binding ||

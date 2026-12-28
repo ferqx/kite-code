@@ -102,7 +102,7 @@ Web 经 Cookie 网关取得当前 View 并核实归属和读取资格后，可�
 
 Service 为新派发封存同批续跑及批次状态资格。父回复结束后，Core 依准确派发关系观察直属工作。已受理的直接续作可把原工作和后继父轮关联，合格报告在相关派发结算后进入同一个空闲续轮，每份跨原父轮接纳的报告各自核对原配置及交付许可。默认 Service 的新许可在派发时封存，可复用于原报告交付。续轮工具仍核当前权限。活动父轮依原检查点接收，旧快照保持原策略。子终态和父结果接纳分别投影。公共 Run 与子结果沿接纳证明保留派发身份、实际结果来源及续轮身份。Runtime 提示子模型以最终回复交付报告，普通协作消息承载需要对端处理的工作信息。Store 用续轮启动时间投影接纳顺序，Desktop 子详情读取绑定原载体、会话和持久消息身份。跨层取舍见[迟到子结果交付](../../.agents/notes/implemented/bug-fix/2026-11-16-late-agent-result-delivery.md)，桌面读口归 [Native owner](../../apps/desktop/docs/planning-and-settings.md#内部模型调用与子-agent)。
 
-Service 命令绑定拥有[跨调用临时目录](../../packages/agent/src/jobs/README.md#跨调用临时目录)。Shell Job 只在派发期间持有使用权，文件交付仍由原单次 Job 分配和收集。跨轮编辑通过[已发布版本](../../packages/agent/src/tools/documents/README.md#跨轮工作副本)定位原交付，在 Service 核实来源后默认从工作区生成受管副本。文件缺失或用户明确指定历史版本才读取归档，不授予 Shell 对整个 Artifact 仓库的访问。macOS 的固定发布进程仅按宿主记录的本轮取回路径复核原件，草稿内容和命令参数不能扩大授权。Auto 不为读取本任务私有 HTML 预览授予新的文件访问权限。
+Service 命令绑定拥有[跨调用临时目录](../../packages/agent/src/jobs/README.md#跨调用临时目录)。Shell Job 只在派发期间持有使用权，文件交付仍由原单次 Job 分配和收集。跨轮编辑通过[已发布版本](../../packages/agent/src/tools/documents/README.md#跨轮工作副本)定位原交付，在 Service 核实来源后默认从工作区生成受管副本。文件缺失或用户明确指定历史版本才读取归档，不授予 Shell 对整个 Artifact 仓库的访问。macOS 的固定发布进程仅按宿主记录的本轮取回路径复核原件，草稿内容和命令参数不能扩大授权。受管临时目录中的独立历史查询和副本取回由 Service 核对命令与选择器，Shell 复验文档入口后仅绑定本次运行所需的路径。Auto 不为读取本任务私有 HTML 预览授予新的文件访问权限。
 
 [Store](../../packages/agent/src/storage/sqlite/output-collection.ts)在当前 Shell Job 的原始作用域内查找同轮项目副本的版本约束。Service 负责已准入文件的内容核验。成功交付可附带显示用路径摘要，[桌面宿主](../../apps/desktop/src/native-reply-files.ts)仅对原会话、原轮次的已核实文件卡排序。正文不参与交付授权、版本替代或快照解析。
 
@@ -297,6 +297,8 @@ Core 为内置 `shell.command@1` 跳过历史描述符中的 `process` 许可，
 扩展完成条件可沿原必要条件等待准确Job receipt的接纳，包括Job已终态、原显式纳入尚未被原Run消费的阶段。nested Tool登记与Runtime／Store等待均核实际有界父链、Store／Session／root work、namespace、不可变记录revision与当前selection，不猜当前active Run、不借终态抢先派发模型。自定义业务记录不进入Task默认operation_result自动消费；原change cursor／取消／期限继续负责等待。Browser实际人工继续复用此接缝，准确实现与受控边界归[Browser owner](../../packages/agent/src/tools/browser/README.md#异步人工交接候选未发布)，不新增工具或协议版本。
 
 同工具、相同 JSON 参数的失败序列仅作为原事实跨完成检查与安全接续保留，不再在五次后主动取消 Run；计数不是执行许可或资源配额。原计数读取接受非负安全整数，超过五次的当前封存值不能误判为恢复损坏。Core 确认未派发且因上下文／能力刷新退回的调用继续只等待重新决策；扩展自报的详情不能取得该豁免。热执行与恢复均使用准确 Core dispatch 事实，不重放原工具。真实 SIGKILL 回归在七次失败后接续，准确新增一次失败并由模型正常说明结束；旧 legacy checkpoint 兼容与出处核验保留。当前 owner 与历史部分替代范围见[Agent owner](../../packages/agent/README.md)及[工具结果决定](../../.agents/notes/implemented/architecture/2026-10-29-tool-results-preserve-agent-loop.md)。
+
+桌面端默认主任务的[项目技能发现](../../apps/service/src/configuration/create-run-binding.ts)允许在主动搜索、诊断和按 ID 加载时核实本轮新增的项目目录。原有配置和当前配置的 ID 与路径都受保护。这些读取不追加入选快照，不改变系统消息、工具定义或继承与恢复的范围。
 
 单次 Skill 选择属于原 `run.start/input.follow_up` Command，不属于 daemon 启动状态。HTTP/Client 只传递有限数组并核 `run_skill_selection`；该能力来自 Runtime 的显式 resolver 支持声明。Core 保持请求摘要与幂等，只由 Service 解析当前可信目录。子配置继承真实父 Run 封存的准确配置 ID，名称不重新匹配，缺失父 marker 或目录项拒绝；Runtime 沿同原 Store/Session/rootWork 的有限实际执行链提供最近父 Run，不猜当前活动 Run。Skill 选择不增加工具、可信 root 或权限，冷历史与原回执只读不重新装配。 无祖先 Run 的 Action 在原派发 scope 捕获实际静态宿主绑定；后代仍按这个集合和原权限限制，不能回退到后来每 Run 配置中的更大工具目录。
 

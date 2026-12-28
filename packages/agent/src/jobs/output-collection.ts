@@ -9,6 +9,8 @@ export type DocumentPublication =
 
 /** Host-only durable allocation. A resolved preparation transfers directory cleanup ownership. */
 export interface ShellOutputCollection {
+  /** Same exact selector and standalone command checked before materializing the Job input. */
+  isSessionDocumentRead?(command: string): boolean;
   prepare(
     context: JobContext,
     runtimeTemp: LaunchIdentity,

@@ -147,10 +147,10 @@ export function createConfiguredSkillSource(
     installedBinding(summary: Pick<SkillSummary, 'id'>) {
       return sources.get(summary.id)?.installed;
     },
-    list(view?: 'project-diagnostics') {
+    list(view?: 'project-diagnostics', additions: readonly JsonObject[] = []) {
       return admitted(async () => {
         const diagnostic = view === 'project-diagnostics';
-        const configured = diagnostic ? diagnosticSkills : modelSkills;
+        const configured = [...(diagnostic ? diagnosticSkills : modelSkills), ...additions];
         const states = new Map<string, ConfiguredSkillState>();
         const outsideWorkspace = new Set<string>();
         const summaries = new Map<string, SkillSummary>();

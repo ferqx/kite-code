@@ -23,6 +23,8 @@ export function createDocumentOutputCollection(
 ): ShellOutputCollection {
   const { workspace, subjectId, expectedStoreId, protectedPaths, documentBases } = options;
   return {
+    isSessionDocumentRead: (command) =>
+      command.trim().startsWith('"$KITE_DOCUMENTS_BUN"') && !!sessionDocumentRequest(command),
     async prepare(context, identity, script, publication) {
       const runtime = options.runtime();
       if (!runtime) throw new AgentError('execution_scope_unavailable');

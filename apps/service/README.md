@@ -1152,6 +1152,8 @@ reconciled 回执只投影原 Store／Session、Command 和公开 RecoveryReport
 
 [项目技能发现](src/project-skills.ts)在目录查询和运行绑定时检查项目 `.kite-code/skills/` 的直接子目录，以目录名为 ID。已有配置的 ID 或路径优先，跳过链接、隐藏目录和用户配置根，不写入配置。加载时复核当前来源与启用状态。[发现回归](test/isolated/project-skills.test.ts)
 
+桌面端默认主任务在主动搜索、项目诊断或加载新 ID 时重新扫描当前项目。启动时的绑定和当前配置都保留 ID 与路径优先权。仅当前仍允许的新增项目目录参与这次读取。首次核实后绑定正文摘要，搜索与加载之间替换文件会返回 `skill_version_changed`。能力与安全路径校验保持不变。显式选择、子任务和原任务恢复不扩展范围，系统目录和原选择快照保持不变。[同轮安装和卸载回归](test/isolated/skill-selection.test.ts)
+
 配置技能的空路径按无效配置处理，不读取根目录的 `SKILL.md`。显式路径 `.` 仍指向配置根目录。项目技能目录将用户安装的插件技能标记为用户来源。该来源供桌面引用菜单显示，技能可用性仍按项目目录的准入条件核验。
 
 配对桌面服务按已登记工作区读取技能摘要，无需先建立会话执行授权。目录版本绑定当前项目身份、外部读取范围和授权修订。工作树切换留下的旧根身份不影响目录读取，显式撤销和外部读取范围变化仍受检查。读取目录不修改授权记录。已禁用项目技能可在配对桌面目录保留名称和说明，但不进入可执行技能集合。
@@ -1204,7 +1206,7 @@ Native 全局设置使用同一 source 的独立 `listUser(context)` 与 `user_s
 
 [用户技能发现](src/installed-user-skills.ts)扫描用户配置文件所在目录的 `skills`，条目 ID 为 `user-skill.<slug>`，来源为 `user/.kite-code`。默认宿主显式提供 `~/.agents`，同时扫描其 `skills` 子目录，条目 ID 为 `agents-skill.<slug>`，来源为 `user/.agents`。使用自定义配置文件的宿主仅在显式提供 `agentsRoot` 时扫描该来源。两个来源独立启停，子任务和恢复按原 ID 与摘要绑定。Service 只接纳直接子目录中的普通 `SKILL.md`，跳过暂存、未发布入口和链接。显式配置优先保留原配置 ID 或原位置。对安装项的可信读取根限于该技能目录。用户目录、正文和可信 Workspace 目录共用现有 reader 与 revision 校验。
 
-默认 Run 自动发现的个人或项目技能在运行中失效时，搜索和被动上下文采集跳过该项。项目技能按发现 ID 排除配置已有的 ID，显式停用和版本约束仍生效。按 ID 加载或读取资料仍校验原绑定，显式选择、继承和恢复保持严格校验。新 Run 重新发现可用版本。个人技能更新不会重写会话已发送的消息、工具定义和内置目录前缀。
+默认 Run 自动发现的个人或项目技能在运行中失效时，搜索和被动上下文采集跳过该项。项目技能按发现 ID 排除配置已有的 ID，显式停用和版本约束仍生效。按已绑定 ID 加载或读取资料仍校验原绑定，显式选择、继承和恢复保持严格校验。新 Run 重新发现可用版本。个人技能更新不会重写会话已发送的消息、工具定义和内置目录前缀。
 
 新 Run 在原 Skill 选择前解析本机已发布条目，保存选中条目的配置 ID、路径和正文 digest。运行中读取、子任务与恢复按原绑定核对，旧记录沿原格式解析。安装和目录读取不生成业务 Command。模型读取和配套资源继续经过原任务权限与内容身份检查。桌面的网络和发布处理见 [Desktop owner](../desktop/docs/planning-and-settings.md#用户技能添加与卸载)。
 
@@ -1511,7 +1513,7 @@ owned navigate沿原35秒默认／既有配置请求预算，不再被普通私�
 
 `output_library_removal` 提供 `POST /v1/output-library/remove`。请求绑定 Store、原会话与精确文件 target。Service 验证主体、根会话及原件引用后保存该主体的目录移除记录，重复请求返回同一 target。目录在分页前过滤该记录，会话交付和原件仍可读取。 [HTTP 回归](test/isolated/output-files.test.ts)
 
-默认生产装配独立准备通用 Shell，并只读提供已核验的 PDF helper、字体和内置 Skill 资源。用户选定的 Skill 经通用权限和 Shell 路径使用自身依赖。[命令绑定](src/configuration/create-run-binding.ts)持有[任务临时目录](../../packages/agent/src/jobs/README.md#跨调用临时目录)，共享给同会话、同工作区的受管 Shell，并在绑定释放时发起回收。Service 启动后在后台复查持久的临时目录分配，关闭时等待本轮复查。[历史交付取回](src/configuration/session-documents.ts)按原主体、会话和精确文件 ID 解析交付引用，[来源核验](src/configuration/document-origin.ts)将原 Shell Job、父调用、工作区身份与交付路径关联。默认安全读取本地文件，缺失或显式取历史版本时流式校验归档。任务绑定在会话和工作区内保留原件摘要或缺失状态，随 Job 提供给发布助手。真实 Shell Job 在私有持久 staging 分配后才启动，`KITE_OUTPUT_DIR` 由宿主派生。交付归[现有 Files/Job owner](../../packages/agent/src/business/output-collection.README.md)。
+默认生产装配独立准备通用 Shell，并只读提供已核验的 PDF helper、字体和内置 Skill 资源。用户选定的 Skill 经通用权限和 Shell 路径使用自身依赖。[命令绑定](src/configuration/create-run-binding.ts)持有[任务临时目录](../../packages/agent/src/jobs/README.md#跨调用临时目录)，共享给同会话、同工作区的受管 Shell，并在绑定释放时发起回收。Service 启动后在后台复查持久的临时目录分配，关闭时等待本轮复查。[历史交付取回](src/configuration/session-documents.ts)按原主体、会话和精确文件 ID 解析交付引用。同一独立命令解析器还为 macOS 受管草稿目录识别历史查询和工作副本取回。[来源核验](src/configuration/document-origin.ts)将原 Shell Job、父调用、工作区身份与交付路径关联。默认安全读取本地文件，缺失或显式取历史版本时流式校验归档。任务绑定在会话和工作区内保留原件摘要或缺失状态，随 Job 提供给发布助手。真实 Shell Job 在私有持久 staging 分配后才启动，`KITE_OUTPUT_DIR` 由宿主派生。交付归[现有 Files/Job owner](../../packages/agent/src/business/output-collection.README.md)。
 
 默认宿主配置随 Shell 一起提供输出目录准备，正式进程与直接嵌入 Runtime 共用该配置。准备仍通过当前 Job 的原执行身份登记暂存，失败且清理已确认时在启动前结束。 [原生 Shell 和归档回归](test/isolated/shell-configuration.test.ts)
 

@@ -1239,6 +1239,30 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           skills: modelSkills,
           diagnosticSkills: localSkills,
           discoveredProjectSkills,
+          // Only a new, unrestricted root Run can discover additions through
+          // explicit reads. The sealed Run and inherited bindings stay fixed.
+          projectSkillAdditions:
+            options.desktopVisuals &&
+            !selection &&
+            !recovery &&
+            !session.parentSessionId &&
+            skillSelection === undefined
+              ? () => {
+                  if (withoutWorkspace()) return [];
+                  const latest = resolveSettings({
+                    defaults: runDefaults,
+                    user: userConfiguration.read(),
+                    project: readProject(workspaceRoot, userConfiguration.path),
+                    explicit: current,
+                  });
+                  // Neither a previously bound location nor a new configuration
+                  // alias can become an implicit installation during this Run.
+                  const reserved = [...(localSkills ?? []), ...(latest.effective.skills ?? [])];
+                  return projectSkills(workspaceRoot, userConfiguration.path, reserved)
+                    .slice(reserved.length)
+                    .filter(({ id }) => allowedSkill(id) && latest.allowedSkill(id));
+                }
+              : undefined,
           installedUserSkills,
           remoteSkills,
           selectedSkills: skillSelection,

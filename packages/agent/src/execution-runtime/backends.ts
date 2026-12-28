@@ -51,6 +51,11 @@ interface BackendRequest {
   checkoutMarkers?: MacosHostPaths['checkoutMarkers'];
   slotProof?: string;
   scratchOnly?: boolean;
+  sessionReader?: {
+    KITE_DOCUMENTS_BUN: string;
+    KITE_DOCUMENTS_HELPER: string;
+    KITE_DOCUMENTS_NODE?: string;
+  };
   publicationTarget?: string;
   document?: DocumentPublication;
   workspaceReadOnly?: boolean;
@@ -89,6 +94,7 @@ export function createBackendFactory(binding: BackendBinding) {
     inspection,
     checkoutMarkers,
     scratchOnly = false,
+    sessionReader,
     publicationTarget,
     document,
     workspaceReadOnly = false,
@@ -102,6 +108,7 @@ export function createBackendFactory(binding: BackendBinding) {
       scratchOnly || workspaceReadOnly || !!testView || publicNetworkOnly,
       publicationTarget,
     );
+    if (scratchOnly && sessionReader) Object.assign(env, sessionReader);
     const launchOptions = {
       ...jobOptions,
       ...(document && jobOptions.outputCollection

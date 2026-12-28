@@ -384,6 +384,48 @@ nativeTest(
 );
 
 nativeTest(
+  'Auto can read session history and check out a draft inside scratch without exposing the helper to arbitrary scripts',
+  async () => {
+    const helper = '"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER"';
+    const commands = [
+      'printf 649 > "$KITE_SCRATCH_DIR/quote.xlsx"',
+      `${helper} publish --input 'quote.xlsx' --out 'quote.xlsx'`,
+    ];
+    const f = await fixture({ ...options, commands });
+    try {
+      f.a.workdir('$KITE_SCRATCH_DIR');
+      await f.submit();
+      await f.done();
+      const original = await until(async () => (await f.runtime.queryOutputFiles(f.base)).items[0]);
+      commands.splice(
+        0,
+        commands.length,
+        `${helper} history --input latest`,
+        `${helper} checkout --input ${original.fileId}`,
+        `test -z "$KITE_DOCUMENTS_HELPER$KITE_DOCUMENTS_BUN$KITE_DOCUMENTS_NODE" && test "$(cat version-${original.fileId}.xlsx)" = 649`,
+      );
+      await f.submit('next');
+      await f.done('next');
+      const jobs = (await f.store.listExecutions('s')).filter(
+        (j) => j.definitionId === 'shell.command',
+      );
+      expect(jobs.map((j) => j.status)).toEqual(Array(5).fill('succeeded'));
+      const history = await f.store.listExecutionOutput({
+        executionId: jobs[2]!.id,
+        afterSeq: '0',
+        limit: 10,
+      });
+      expect(history.items.map((x) => x.content).join('')).toContain(original.fileId);
+      expect(f.a.reviews).toHaveLength(0);
+      expect((await f.runtime.queryOutputFiles(f.base)).items).toHaveLength(1);
+    } finally {
+      await f.close();
+    }
+  },
+  30000,
+);
+
+nativeTest(
   'Auto publishes from its own scratch and rechecks only checked out originals on revision',
   async () => {
     const helper = '"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER"';

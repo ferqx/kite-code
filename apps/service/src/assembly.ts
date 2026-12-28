@@ -131,6 +131,8 @@ export async function createWorkspaceAssembly(options: {
   diagnosticSkills?: readonly JsonObject[];
   /** Implicitly discovered at admission, excluding configured and explicitly selected skills. */
   discoveredProjectSkills?: ReadonlySet<string>;
+  /** Newly installed project entries, for on-demand search and load only. */
+  projectSkillAdditions?: () => readonly NamedConfiguration[];
   remoteSkills?: import('./mcp-skills').McpSkills;
   installedUserSkills?: readonly InstalledUserSkill[];
   /** Original per-Run selectors from the configured catalogue; never a path or capability. */
@@ -378,13 +380,39 @@ export async function createWorkspaceAssembly(options: {
     const allowed = [...(options.allowedCapabilities ?? [])].filter((id) =>
       selectedToolIds.includes(id),
     );
-    async function catalogue(targetId?: string) {
-      const current = await skillSource.list();
+    const reservedIds = new Set(initial.states.map(({ id }) => id));
+    const addedVersions = new Map<string, string>();
+    function additions() {
+      if (options.selectedSkills !== undefined || options.inheritedSkillIds !== undefined)
+        return [];
+      return (options.projectSkillAdditions?.() ?? [])
+        .filter(({ id }) => !reservedIds.has(id))
+        .map((skill) => {
+          const digest = addedVersions.get(skill.id);
+          return digest ? { ...skill, digest } : skill;
+        });
+    }
+    async function listSkills(extra: readonly NamedConfiguration[], view?: 'project-diagnostics') {
+      const current = await skillSource.list(view, extra);
+      // Reuse the normal digest check on subsequent reads. Never silently
+      // substitute a different document between search and load.
+      for (const row of current.states) {
+        if (!reservedIds.has(row.id) && row.state === 'available' && row.version) {
+          const previous = addedVersions.get(row.id);
+          if (previous && previous !== row.version) throw new AgentError('skill_version_changed');
+          addedVersions.set(row.id, row.version);
+        }
+      }
+      return current;
+    }
+    async function catalogue(targetId?: string, extra: readonly NamedConfiguration[] = []) {
+      const added = new Set(extra.map(({ id }) => id));
+      const current = extra.length ? await listSkills(extra) : await skillSource.list();
       const unavailable = new Set<string>();
       for (const row of current.states) {
         if (
           (targetId === undefined || row.id === targetId) &&
-          selectedIds.has(row.id) &&
+          (selectedIds.has(row.id) || (targetId !== undefined && added.has(row.id))) &&
           row.state !== 'available'
         ) {
           if (targetId === undefined && optionalCatalogueIds.has(row.id)) {
@@ -412,7 +440,11 @@ export async function createWorkspaceAssembly(options: {
         }
       }
       return current.entries
-        .filter((entry) => selected.has(entry.id) && !unavailable.has(configuredId(entry)))
+        .filter(
+          (entry) =>
+            (selected.has(entry.id) || added.has(configuredId(entry))) &&
+            !unavailable.has(configuredId(entry)),
+        )
         .map((entry) => ({
           ...entry,
           id: configuredId(entry) ?? entry.id,
@@ -421,9 +453,7 @@ export async function createWorkspaceAssembly(options: {
         }));
     }
     async function find(id: string, entries?: Awaited<ReturnType<typeof catalogue>>) {
-      const entry = selectedIds.has(id)
-        ? (entries ?? (await catalogue(id))).find((entry) => entry.id === id)
-        : undefined;
+      const entry = (entries ?? (await catalogue(id))).find((entry) => entry.id === id);
       if (!entry) {
         const unavailable = initial.states.find(
           (row) => row.id === id && row.state === 'unavailable',
@@ -528,7 +558,7 @@ export async function createWorkspaceAssembly(options: {
     const tools: ToolDefinition[] = [
       skillSearch(
         async () =>
-          (await catalogue())
+          (await catalogue(undefined, additions()))
             .filter((entry) => !entry.builtin)
             .map((entry) => {
               const source = { id: entry.sourceId, location: entry.location };
@@ -545,7 +575,7 @@ export async function createWorkspaceAssembly(options: {
             }),
         async (id) => options.skillRefusal?.(id),
         options.remoteSkills,
-        async () => (await skillSource.list('project-diagnostics')).states,
+        async () => (await listSkills(additions(), 'project-diagnostics')).states,
       ),
       {
         id: 'skills.load',
@@ -587,6 +617,7 @@ export async function createWorkspaceAssembly(options: {
             const selected = await body(
               value.id,
               typeof value.version === 'string' ? value.version : undefined,
+              selectedIds.has(value.id) ? undefined : await catalogue(value.id, additions()),
             );
             if (context.signal.aborted)
               return { outcome: 'cancelled', content: 'cancelled_after_skill_read' };
