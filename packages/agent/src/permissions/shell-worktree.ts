@@ -1,7 +1,9 @@
 import { execFile } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
-import { promisify } from 'node:util';
+import { isDeepStrictEqual, promisify } from 'node:util';
+import type { JobDefinition } from '../extensions';
+import type { Store } from '../storage/port';
 import { stableWorktreeIdentity } from '../tools/git-worktree/approval-scope';
 import {
   inspectWorktreeExecutionRoot,
@@ -11,7 +13,12 @@ import { containsPath, exists, identity, targetPath } from '../tools/git-worktre
 import type { createShellCommandPolicy, LiteralRead } from './shell-command-policy';
 import { quote } from './shell-search';
 import type { ShellCheckout } from './shell-worktree-command';
-import { sensitive, simpleGitConfig, workspaceShellRead } from './workspace-shell-read';
+import {
+  createReadPlanner,
+  sensitive,
+  simpleGitConfig,
+  workspaceShellRead,
+} from './workspace-shell-read';
 import { captureTemporaryWorktreeRoots, isTemporaryWorktreePath } from './worktree-path-policy';
 
 const inspectGit = promisify(execFile);
@@ -218,3 +225,96 @@ export function linkedCheckoutCommand(
 export type CheckoutLaunch = NonNullable<
   Awaited<ReturnType<typeof externalCheckout>> | ReturnType<typeof linkedCheckoutCommand>
 >;
+
+export type ShellCreationLookup = (
+  scope: Extract<Parameters<Store['hasWorktreeCreation']>[0], { shellInspection: unknown }>,
+) => Promise<boolean>;
+
+type Creation = Extract<CheckoutLaunch, { action: 'create' }>;
+
+function observedRevision({ target, repository, anchor }: Creation) {
+  try {
+    const current = inspectWorktreeExecutionRoot(repository.root, target);
+    const matches = (path: string, expected: typeof anchor) =>
+      isDeepStrictEqual(stableWorktreeIdentity(identity(path)), expected);
+    if (
+      current.path === target &&
+      matches(dirname(target), anchor) &&
+      matches(repository.root, repository.rootIdentity) &&
+      matches(repository.commonDir, repository.commonIdentity) &&
+      matches(repository.gitDir, repository.gitIdentity)
+    )
+      return current.repositoryRevision;
+  } catch {
+    // Missing evidence cannot change the original command result.
+  }
+  return undefined;
+}
+
+/** The host records the checkout identity only after the supervised Git process has stopped. */
+export function observeCheckoutCreation(job: JobDefinition, creation: Creation): JobDefinition {
+  return {
+    ...job,
+    async *observe(handle) {
+      for await (const event of job.observe(handle)) {
+        if (
+          event.type !== 'terminal' ||
+          event.supervision !== 'ended' ||
+          event.result.outcome !== 'succeeded'
+        ) {
+          yield event;
+          continue;
+        }
+        const { details } = event.result;
+        if (
+          details &&
+          typeof details === 'object' &&
+          !Array.isArray(details) &&
+          details.exitCode === 0
+        ) {
+          const revision = observedRevision(creation);
+          if (revision) {
+            yield {
+              ...event,
+              result: { ...event.result, details: { ...details, shellCheckoutRevision: revision } },
+            };
+            continue;
+          }
+        }
+        yield event;
+      }
+    },
+  };
+}
+
+export async function checkoutInspection(
+  lookup: ShellCreationLookup,
+  owner: { sessionId: string; rootWorkCommandId?: string },
+  repositoryRevision: string,
+  read: Parameters<typeof createReadPlanner>[0],
+  ...args: Parameters<ReturnType<typeof createReadPlanner>>
+) {
+  const [, classified, target] = args;
+  if (!owner.rootWorkCommandId || !classified.readExpression || classified.hazards?.length) return;
+  const created = await lookup({
+    sessionId: owner.sessionId,
+    path: target,
+    shellInspection: { rootWorkCommandId: owner.rootWorkCommandId, repositoryRevision },
+  });
+  if (!created) return;
+  try {
+    // Recheck after the Store read. Git registration alone does not establish task ownership.
+    const project = read.root;
+    const current = inspectWorktreeExecutionRoot(project, target);
+    if (current.path !== target || current.repositoryRevision !== repositoryRevision) return;
+    const common = current.commonDirectory;
+    const plan = createReadPlanner({ ...read, root: target, common: common.path })(...args);
+    if (!plan) return;
+    return {
+      ...plan,
+      inspection: { project, repositoryRevision, ...(plan.linkedGitRead ? { common } : {}) },
+    };
+  } catch {
+    return;
+  }
+}

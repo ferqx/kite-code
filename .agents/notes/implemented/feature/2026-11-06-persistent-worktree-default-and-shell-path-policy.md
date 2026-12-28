@@ -16,6 +16,8 @@ create 可省略 path，可信 Host 从 homedir() 捕获默认根，按来源／
 
 2026-12-28 更新，macOS 沙箱的普通 Shell 现在可为单次外部工作树创建申请准确目标。实际并发复测中，Agent 用 `git worktree add` 在原项目同级创建，命令获准之后仍被系统拒绝。用户确认把决定放在权限层。仅对能静态核实且由宿主固定重建的命令授予这一范围，审批和派发核对同一来源、提交、路径和父目录身份。创建后继续保留原执行根。此项增量不更改[可信项目的受管创建](../architecture/2026-12-17-project-shell-trust.md)和原有 Full 权限。详见[权限边界](../../../../docs/active/authorization.md)。
 
+后续实测中，同一任务已经获批并创建检出，Agent 在新目录检查文件和 Git 状态却按原目录判为越界。独立审核器只看到要求等待批准的用户输入，因而再次阻止检查。宿主现在核对已派发的准确审批和检出身份，仅在同一任务中对能完整验证的只读操作使用新目录。这样保留每次写入的独立决策，避免把批准当成通用用户授权转述给模型。缺少可核实的历史记录时仍按原权限处理。见[创建和只读检查回归](../../../../apps/service/test/isolated/shell-worktree-create.test.ts)。
+
 该决定部分调整[原 Worktree 决定](2026-11-06-git-worktree-tool.md)的显式创建路径边界，并补充[业务批准与通知决定](2026-11-06-worktree-business-authorization-and-notification.md)的默认目标证明。原重叠拒绝、删除保护、业务批准复用、消息、原 owner 恢复及平台资格继续适用；工具与协议版本没有升级。
 
 ## Alternatives considered

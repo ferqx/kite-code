@@ -1011,6 +1011,10 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           workspaceRoot,
           bundledScript: processBindings.options.systemSkills?.installerScript,
           reviewProjectRoot: shellReviewWorktree ? workspaceContext?.projectRoot : undefined,
+          async hasShellCreation(scope) {
+            if (scope.shellInspection.rootWorkCommandId !== command.rootWorkCommandId) return false;
+            return (await processBindings.policyRuntime?.hasWorktreeCreation(scope)) ?? false;
+          },
           readGitWrites: (cwd) => linkedGitWrites(workspaceContext?.projectRoot, cwd),
           toolIds,
           options:

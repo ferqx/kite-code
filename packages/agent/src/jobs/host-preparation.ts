@@ -15,6 +15,7 @@ import { type JobContext, JobStartError } from '../extensions';
 import type { FileSelection } from '../permissions/direct-process';
 import { packageTask, projectScript, projectTest } from '../permissions/shell-invocation';
 import type { ShellAccess } from '../shell-access';
+import { inspectWorktreeExecutionRoot } from '../tools/git-worktree/execution-root';
 import { isSessionOutputName } from '../tools/session-output-path';
 import type { PreparedMacosShellLaunch } from './confined-preparation';
 import {
@@ -44,6 +45,7 @@ export interface MacosHostPaths {
   readonly workspaceRoot?: string;
   readonly worktreeRoots?: readonly { path: string; dev: string; ino: string }[];
   readonly checkoutMarkers?: readonly string[];
+  readonly inspection?: { project: string; repositoryRevision: string };
   readonly checkout?: {
     action: 'create' | 'write';
     target: string;
@@ -257,6 +259,15 @@ export function captureMacosHostLaunch(
     });
   return (command: string, shell: string, context: JobContext): PreparedMacosShellLaunch => {
     verifyLaunchIdentities(bindings);
+    if (
+      options.inspection &&
+      (!options.workspaceReadOnly ||
+        checkout ||
+        workspace.canonical !== cwd.canonical ||
+        inspectWorktreeExecutionRoot(options.inspection.project, cwd.canonical)
+          .repositoryRevision !== options.inspection.repositoryRevision)
+    )
+      throw Error('worktree_authorization_changed');
     if (
       checkout &&
       (context.dispatchAuthorization?.directApproval !== 'human' ||

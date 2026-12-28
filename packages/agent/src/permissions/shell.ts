@@ -96,9 +96,12 @@ import { createShellRiskPreparer } from './shell-risk-facts';
 import { readOnlySearchCommand } from './shell-search';
 import {
   type CheckoutLaunch,
+  checkoutInspection,
   checkoutWriteCandidate,
   externalCheckout,
   linkedCheckoutCommand,
+  observeCheckoutCreation,
+  type ShellCreationLookup,
 } from './shell-worktree';
 import { windowsReadSequence } from './windows-read-pair';
 import { createReadPlanner, defaultShellScope, type ReadLaunch } from './workspace-shell-read';
@@ -129,6 +132,7 @@ export async function createShellConfiguration(input: {
   workspaceRoot: string;
   /** Host-selected repository anchor for non-authorizing review evidence only. */
   reviewProjectRoot?: string;
+  hasShellCreation?: ShellCreationLookup;
   readGitWrites?: (cwd: string) => { path: string; dev: string; ino: string }[] | undefined;
   toolIds: readonly string[];
   options?: ShellConfigurationOptions;
@@ -315,16 +319,17 @@ export async function createShellConfiguration(input: {
       host && !windows && options.platform === 'darwin'
         ? (await macosGitCandidates())[0]
         : undefined;
+    const readContext = {
+      root: cwd,
+      shell: shell.path,
+      git: queryGit,
+      runtime: bun.path,
+      rgPath: searchAsset.path,
+      common: gitWrites?.[0]?.path,
+      protectedPaths: riskOptions.protectedPaths,
+    };
     const workspaceReadPlan = createReadPlanner(
-      {
-        root: cwd,
-        shell: shell.path,
-        git: queryGit,
-        runtime: bun.path,
-        rgPath: searchAsset.path,
-        common: gitWrites?.[0]?.path,
-        protectedPaths: riskOptions.protectedPaths,
-      },
+      readContext,
       git,
       nativeWorker ? hashShellObject(powerShellLaunchIdentities(nativeWorker)) : undefined,
     );
@@ -333,7 +338,10 @@ export async function createShellConfiguration(input: {
       outputCollection,
       scratch,
     });
-    type BoundReadLaunch = ReadLaunch & Partial<OfficeCliReadLaunch>;
+    type BoundReadLaunch = ReadLaunch &
+      Partial<OfficeCliReadLaunch> & {
+        inspection?: NonNullable<Awaited<ReturnType<typeof checkoutInspection>>>['inspection'];
+      };
     const readPlan = (
       ...args: Parameters<typeof workspaceReadPlan>
     ): BoundReadLaunch | undefined => {
@@ -441,10 +449,30 @@ export async function createShellConfiguration(input: {
                 riskOptions.protectedPaths,
               )
             : undefined;
-      const read =
+      let read =
         host && !value.gui
           ? readPlan(value.command, classified, directory.path, value.executionScope)
           : undefined;
+      if (
+        !read &&
+        !checkout &&
+        canRequestCheckout &&
+        directory.reviewWorktree &&
+        value.workdir === directory.path &&
+        owner &&
+        input.hasShellCreation
+      ) {
+        read = await checkoutInspection(
+          input.hasShellCreation,
+          owner,
+          directory.reviewWorktree.repositoryRevision,
+          readContext,
+          value.command,
+          classified,
+          directory.path,
+          value.executionScope,
+        );
+      }
       const candidate = directPlan(
         value,
         directory,
@@ -647,6 +675,7 @@ export async function createShellConfiguration(input: {
           ? { verifiedRead: verifiedRead.command }
           : {}),
         ...(verifiedRead?.linkedGitRead ? { linkedGitRead: true } : {}),
+        ...(verifiedRead?.inspection ? { inspection: verifiedRead.inspection } : {}),
         ...(verifiedRead?.checkoutMarkers?.length
           ? { checkoutMarkers: verifiedRead.checkoutMarkers }
           : {}),
@@ -1120,6 +1149,11 @@ export async function createShellConfiguration(input: {
               !scratchOnly &&
               !publication &&
               parsed.workdir !== '$KITE_SCRATCH_DIR';
+            if (verifiedRead?.inspection && !readOnly)
+              throw new AgentError('readonly_scope_unavailable');
+            const linkedReads = verifiedRead?.inspection?.common
+              ? [verifiedRead.inspection.common]
+              : directory.gitWrites;
             const roots =
               checkout?.action !== 'write' &&
               !testView &&
@@ -1148,8 +1182,8 @@ export async function createShellConfiguration(input: {
                     jobSignal: context.signal,
                     omitDesktop: omitDesktop || scratchOnly || !!publication || readOnly,
                     checkout: checkout ?? undefined,
-                    worktreeRoots:
-                      readOnly && verifiedRead?.linkedGitRead ? directory.gitWrites : roots,
+                    inspection: readOnly ? verifiedRead?.inspection : undefined,
+                    worktreeRoots: readOnly && verifiedRead?.linkedGitRead ? linkedReads : roots,
                     scratchOnly,
                     publicationTarget: publication?.target,
                     document: publication
@@ -1209,7 +1243,10 @@ export async function createShellConfiguration(input: {
                   kind: verifiedRead?.officeCliDigest ? 'office' : 'shell',
                   command:
                     checkout?.command ?? fixedDelivery ?? launch?.command ?? search ?? command,
-                  backend: selectedJob,
+                  backend:
+                    checkout?.action === 'create'
+                      ? observeCheckoutCreation(selectedJob, checkout)
+                      : selectedJob,
                   projectValidation: !!verifyRecoveryInputs && testView === true,
                   scope,
                 },

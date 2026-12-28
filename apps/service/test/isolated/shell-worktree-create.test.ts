@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { fixture, nativeTest } from './shell-configuration.fixture';
+import { fixture, nativeTest, type ShellStep } from './shell-configuration.fixture';
 
 const original = [
   'target="$(dirname "$PWD")/next"',
@@ -17,10 +17,15 @@ const original = [
   'git worktree add --detach "$target" HEAD && printf \'WORKTREE_PATH=%s\\n\' "$target"',
 ].join('; ');
 
-async function setup(command: string, mode: 'auto' | 'accept_edits' = 'auto') {
+async function setup(
+  command: string,
+  mode: 'auto' | 'accept_edits' = 'auto',
+  commands?: ShellStep[],
+) {
   const f = await fixture({
     mode,
     command,
+    commands,
     review: 'reject',
     persistentPermissions: true,
     hostBoundary: true,
@@ -54,6 +59,129 @@ async function setup(command: string, mode: 'auto' | 'accept_edits' = 'auto') {
   writeFileSync(join(f.workspace, 'greeting.txt'), 'private draft');
   const head = git(f.workspace, 'rev-parse', 'HEAD');
   return { f, target, git, head };
+}
+
+const inspection = [
+  "printf '%s\\n' '--- location ---'",
+  'pwd',
+  "printf '%s\\n' '--- status ---'",
+  'git status --short --branch',
+  "printf '%s\\n' '--- relevant files ---'",
+  "rg --files -g 'AGENTS.md' -g 'greeting.txt' -g '!**/.git/**'",
+  "printf '%s\\n' '--- root listing ---'",
+  'ls -la',
+].join('; ');
+
+function inCheckout(workdir: string, cmd: string) {
+  return () => ({ name: 'exec_command', input: { cmd, workdir } });
+}
+
+nativeTest(
+  'after approved creation the same task can inspect only its new checkout without a second review',
+  async () => {
+    const commands: ShellStep[] = [original];
+    const { f, target, git } = await setup(original, 'auto', commands);
+    try {
+      commands.push(
+        inCheckout(target, inspection),
+        inCheckout(target, 'cat greeting.txt'),
+        inCheckout(target, 'cat ../workspace/greeting.txt'),
+      );
+      await f.submit();
+      await f.approve('shell.command', 'approve-create');
+      await f.done();
+      const jobs = (await f.store.listExecutions('s')).filter(
+        (j) => j.definitionId === 'shell.command',
+      );
+      expect(jobs.map((j) => j.status)).toEqual(['succeeded', 'succeeded', 'succeeded', 'failed']);
+      expect(f.a.reviews).toHaveLength(1);
+      expect(jobs[3]?.authorization?.dispatched).toBe(false);
+      expect((await f.store.listInteractions(f.base)).interactions).toHaveLength(1);
+      const output = async (n: number) =>
+        (
+          await f.store.listExecutionOutput({
+            executionId: jobs[n]!.id,
+            afterSeq: '0',
+            limit: 30,
+          })
+        ).items
+          .map((i) => i.content)
+          .join('');
+      const details = await output(1);
+      expect(details).toContain(target);
+      expect(details).toContain('## HEAD (no branch)');
+      expect(details).toContain('greeting.txt');
+      expect(await output(2)).toBe('base');
+      expect(await output(3)).toBe('');
+      expect(git(target, 'status', '--porcelain')).toBe('');
+      expect(readFileSync(join(f.workspace, 'greeting.txt'), 'utf8')).toBe('private draft');
+    } finally {
+      await f.close();
+    }
+  },
+  20000,
+);
+
+for (const scenario of ['existing checkout', 'different task', 'replaced marker', 'write']) {
+  nativeTest(
+    `Shell inspection does not extend creation approval to ${scenario}`,
+    async () => {
+      const commands: ShellStep[] = [];
+      const { f, target, git, head } = await setup(original, 'auto', commands);
+      try {
+        if (scenario === 'existing checkout') {
+          git(f.workspace, 'worktree', 'add', '--quiet', '--detach', target, head);
+        } else {
+          commands.push(original);
+        }
+        if (scenario === 'different task') {
+          await f.submit('original');
+          await f.approve('shell.command', 'approve-create');
+          await f.done('original');
+          expect(existsSync(join(target, '.git'))).toBe(true);
+          commands.length = 0;
+        }
+        const write = scenario === 'write';
+        if (write) commands.push(inCheckout(target, inspection));
+        commands.push(() => {
+          if (scenario === 'replaced marker') {
+            const marker = join(target, '.git');
+            renameSync(marker, `${marker}.old`);
+            writeFileSync(marker, readFileSync(`${marker}.old`));
+          }
+          return inCheckout(target, write ? 'printf change > greeting.txt' : inspection)();
+        });
+        await f.submit();
+        if (scenario === 'replaced marker' || write)
+          await f.approve('shell.command', 'approve-create');
+        if (write) {
+          const card = await f.card('shell.command');
+          expect(card.request).toMatchObject({
+            policy: { shellWorktreeTarget: { action: 'write', path: target } },
+          });
+          await f.runtime.answerInteraction({
+            ...f.base,
+            presentationSessionId: 's',
+            commandId: 'refuse-edit',
+            interactionId: card.id,
+            expectedRevision: card.revision,
+            answer: { kind: 'approval', decision: 'deny' },
+          });
+        }
+        await f.done();
+        const jobs = (await f.store.listExecutions('s')).filter(
+          (j) => j.definitionId === 'shell.command',
+        );
+        expect(jobs.at(-1)?.authorization?.dispatched).toBe(false);
+        expect(f.a.reviews).toHaveLength(write ? 0 : 1);
+        expect(readFileSync(join(target, 'greeting.txt'), 'utf8')).toBe('base');
+        expect(readFileSync(join(f.workspace, 'greeting.txt'), 'utf8')).toBe('private draft');
+      } finally {
+        await f.close();
+      }
+    },
+    20000,
+  );
 }
 
 for (const [mode, command] of [

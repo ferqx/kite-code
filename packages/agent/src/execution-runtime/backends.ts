@@ -47,6 +47,7 @@ interface BackendRequest {
   omitDesktop?: boolean;
   worktreeRoots?: MacosHostPaths['worktreeRoots'];
   checkout?: MacosHostPaths['checkout'];
+  inspection?: MacosHostPaths['inspection'];
   checkoutMarkers?: MacosHostPaths['checkoutMarkers'];
   slotProof?: string;
   scratchOnly?: boolean;
@@ -85,6 +86,7 @@ export function createBackendFactory(binding: BackendBinding) {
     worktreeRoots,
     slotProof,
     checkout,
+    inspection,
     checkoutMarkers,
     scratchOnly = false,
     publicationTarget,
@@ -156,7 +158,8 @@ export function createBackendFactory(binding: BackendBinding) {
             cwd: directory,
             ...host,
             ...(omitDesktop ? { desktopCli: undefined } : {}),
-            workspaceRoot: cwd,
+            workspaceRoot: inspection ? directory : cwd,
+            inspection,
             scratchOnly,
             workspaceReadOnly,
             isolatedTest: testView === true,

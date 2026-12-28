@@ -950,12 +950,12 @@ export interface Store {
   ): Promise<StartupWorktreeAttempt>;
   getStartupWorktree(input: StartupWorktreeScope): Promise<StartupWorktreeAttempt | null>;
   listStartupWorktrees(input: ListStartupWorktrees): Promise<StartupWorktreeAttempt[]>;
-  hasWorktreeCreation(input: {
-    sessionId: string;
-    path: string;
-    identity: { dev: string; ino: string; birthtimeNs?: string };
-    managedOnly: boolean;
-  }): Promise<boolean>;
+  hasWorktreeCreation(
+    input: { sessionId: string; path: string } & (
+      | { identity: { dev: string; ino: string; birthtimeNs?: string }; managedOnly: boolean }
+      | { shellInspection: { rootWorkCommandId: string; repositoryRevision: string } }
+    ),
+  ): Promise<boolean>;
   admitStartupWorktree(input: AdmitStartupWorktree): Promise<StartupWorktreeAttempt>;
   advanceStartupWorktree(input: AdvanceStartupWorktree): Promise<StartupWorktreeAttempt>;
   commitStartupWorktree(input: CommitStartupWorktree): Promise<StartupWorktreeAttempt>;
