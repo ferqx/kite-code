@@ -319,10 +319,20 @@ function* observe(this: SqliteOperations, method: string, args: unknown[]): Read
                   ? `
                 id,session_id,origin_command_id,origin_store_id,root_work_command_id,root_work_seq,
                 context_selection_id,status,is_active,cancel_requested,started_at,deadline_at,finished_at,reason,
-                CASE WHEN rowid IN (
+                CASE WHEN is_active=1 OR rowid IN (
                   SELECT min(rowid) FROM run WHERE session_id=?
                   UNION SELECT max(rowid) FROM run WHERE session_id=?
-                ) THEN config_json END AS model_config
+                ) THEN config_json END AS model_config,
+                CASE WHEN is_active=1 THEN (
+                  SELECT json_group_array(DISTINCT i.definition_id) FROM interaction i
+                  JOIN execution e ON e.id=i.execution_id
+                  WHERE i.run_id=run.id AND i.session_id=run.session_id AND i.origin_store_id=run.origin_store_id
+                    AND i.state IN ('pending','answered') AND i.state='pending' AND i.kind='approval'
+                    AND i.definition_id IN ('web_fetch','web.search') AND i.definition_version='1'
+                    AND e.run_id=i.run_id AND e.session_id=i.session_id AND e.origin_store_id=i.origin_store_id
+                    AND e.adapter_id=i.definition_id AND e.definition_version=i.definition_version
+                    AND e.attempt=i.attempt AND e.kind='tool' AND e.state='planned' AND e.dispatched=0
+                ) END AS pending_web
               `
                   : 'run.*'
               }, CASE WHEN substr(run.origin_command_id,1,7)='report-'
@@ -367,7 +377,10 @@ function* observe(this: SqliteOperations, method: string, args: unknown[]): Read
             const configuration =
               typeof row.model_config === 'string' ? parse(row.model_config) : null;
             if (configuration) displayRuns.push({ ...run, configuration });
-            return { ...run, configuration: this.runModelConfiguration(configuration) };
+            return {
+              ...run,
+              configuration: this.runModelConfiguration(configuration, parse(row.pending_web)),
+            };
           }),
           executions: (yield* this.batch(
             `SELECT ${

@@ -967,6 +967,63 @@ test('child authoritative request projects only to root; detached parent complet
   }
 });
 
+test.each([
+  'builtin.web',
+  'other.extension',
+  'duplicate',
+])('lightweight web approval identity requires a unique sealed built-in binding (%s)', async (binding) => {
+  const f = await fixture(true);
+  try {
+    await f.store.finishRun({ ...f.write, runId: f.run.id, status: 'completed', requirements: [] });
+    await f.store.acceptCommand({
+      expectedStoreId: f.expectedStoreId,
+      sessionId: 's',
+      commandId: 'web',
+      subjectId: 'user',
+      request: { kind: 'run.start', content: 'web' },
+    });
+    const web = { id: 'web_fetch', version: '1', extensionId: 'builtin.web' };
+    const run = await f.store.startRun({
+      ...f.write,
+      commandId: 'web',
+      configuration: {
+        modelId: 'fixed',
+        snapshot: { version: 1, digest: 'test', configuration: { models: [{ id: 'fixed' }] } },
+        tools: [
+          { ...web, extensionId: binding, privateOption: 'omit' },
+          ...(binding === 'duplicate' ? [web] : []),
+          { id: 'web.search', version: '1', extensionId: 'builtin.web-search' },
+        ],
+      },
+    });
+    const read = async () => {
+      const view = await f.store.getSessionState('s');
+      return (view.runs.find((x) => x.id === run.id)?.configuration as { tools?: unknown }).tools;
+    };
+    await f.store.planExecution({
+      ...f.write,
+      sessionId: 's',
+      executionId: 'get',
+      originCommandId: 'web',
+      runId: run.id,
+      stepId: 'get',
+      callId: 'get',
+      kind: 'tool',
+      definitionId: web.id,
+      definitionVersion: web.version,
+      input: f.input,
+      decisionSource: f.source,
+    });
+    expect(await read()).toBeUndefined();
+    await f.store.requestInteraction({ ...f.request('approval', 'get'), definitionId: web.id });
+    expect(await read()).toEqual(binding === 'builtin.web' ? [web] : undefined);
+    await f.store.answerInteraction(f.answer('approval'));
+    expect(await read()).toBeUndefined();
+  } finally {
+    await f.cleanup();
+  }
+});
+
 test('a cancelled undispatched Job retires only its own pending approval before a new request', async () => {
   const f = await fixture();
   try {

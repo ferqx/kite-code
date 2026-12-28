@@ -962,7 +962,7 @@ export class SqliteOperations {
       reason: row.reason === null ? null : String(row.reason),
     };
   }
-  runModelConfiguration(manifest: Json): Json {
+  runModelConfiguration(manifest: Json, pendingWeb: Json): Json {
     if (
       !manifest ||
       typeof manifest !== 'object' ||
@@ -1008,9 +1008,32 @@ export class SqliteOperations {
         },
       ];
     });
+    // Native verifies the original built-in binding before enabling a web approval
+    // without a workspace. Never return the rest of the tool manifest or its options.
+    const tools: Json[] = [];
+    if (Array.isArray(pendingWeb) && Array.isArray(manifest.tools)) {
+      for (const id of pendingWeb) {
+        if (id !== 'web_fetch' && id !== 'web.search') continue;
+        const extensionId = id === 'web_fetch' ? 'builtin.web' : 'builtin.web-search';
+        const matches = manifest.tools.filter(
+          (tool) => tool && typeof tool === 'object' && !Array.isArray(tool) && tool.id === id,
+        );
+        const tool = matches[0];
+        if (
+          matches.length === 1 &&
+          tool &&
+          typeof tool === 'object' &&
+          !Array.isArray(tool) &&
+          tool.version === '1' &&
+          tool.extensionId === extensionId
+        )
+          tools.push({ id, version: '1', extensionId });
+      }
+    }
     const projected = { version: 1, digest: original.digest, configuration: { models } };
     return {
       modelId,
+      ...(tools.length ? { tools } : {}),
       snapshot:
         snapshot.kind === 'human_input_processing'
           ? { kind: 'human_input_processing', originalConfiguration: projected }

@@ -316,6 +316,14 @@ async function resumeWebApproval(
         })
       ).interactions,
     ).toContainEqual(card);
+    const approvalTools = async () => {
+      const state = await cold.client.getSessionState(sessionId);
+      const run = state.runs.find(({ id }) => id === card.runId);
+      return (run?.configuration as { tools?: unknown } | null)?.tools;
+    };
+    expect(await approvalTools()).toEqual([
+      { id: tool, version: '1', extensionId: search ? 'builtin.web-search' : 'builtin.web' },
+    ]);
     expect(visits).toEqual([]);
     expect(modelRequests).toHaveLength(1);
     if (project) {
@@ -340,6 +348,7 @@ async function resumeWebApproval(
       (view) => view.runs.some((run) => run.id === card.runId && !run.isActive),
     );
     expect(finished.runs.find((run) => run.id === card.runId)?.status).toBe('completed');
+    expect(await approvalTools()).toBeUndefined();
     expect(
       finished.executions
         .filter((item) => item.kind === 'tool')
