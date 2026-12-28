@@ -257,7 +257,10 @@ async function exerciseRootSwitch(
           : [
               ['git_worktree', { action: 'create', new_branch: 'automatic-test-branch' }],
               ['read_file', { path: 'where.txt' }],
-              ['exec_command', { cmd: 'pwd' }],
+              [
+                'exec_command',
+                { cmd: onWindows ? 'pwd' : 'pwd && git status --short --branch && git ls-files' },
+              ],
               ['git_worktree', { action: 'exit' }],
               ['exec_command', { cmd: 'pwd' }],
             ]
@@ -1116,7 +1119,14 @@ async function exerciseRootSwitch(
       expect(tools[1]?.result).toMatchObject({
         content: expect.stringContaining('source-root-content'),
       });
-      expect(tools[2]?.result).toMatchObject({ content: expect.stringContaining(target) });
+      const checked = tools[2]?.result as { content: string };
+      expect(checked.content).toContain(target);
+      if (!onWindows) {
+        const receipt = JSON.parse(checked.content);
+        expect(receipt, checked.content).toMatchObject({ exit_code: 0 });
+        expect(receipt.output).toContain('## automatic-test-branch');
+        expect(receipt.output).toContain('where.txt');
+      }
       expect(tools[3]?.result).toMatchObject({ details: { cwdChanged: true } });
       expect(tools[4]?.result).toMatchObject({ content: expect.stringContaining(source) });
       expect(reviews).toHaveLength(0);

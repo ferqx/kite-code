@@ -261,6 +261,39 @@ macTest(
 );
 
 macTest(
+  'a linked Git read cannot change the common directory or read sibling project files',
+  async () => {
+    const path = mkdtempSync(join(root, 'common-'));
+    const identity = launchIdentity(path);
+    const head = join(path, 'HEAD');
+    const sibling = join(root, 'other-checkout-draft');
+    writeFileSync(head, 'original');
+    writeFileSync(sibling, 'unrelated draft');
+    const job = createMacosHostShellJob({
+      ...options(),
+      workspaceReadOnly: true,
+      worktreeRoots: [{ path, dev: identity.device, ino: identity.inode }],
+      executionScope: { filesystem: 'workspace_write', network: 'none' },
+    });
+    const events = await run(
+      job,
+      [
+        `/bin/cat ${quote(head)} || exit 1`,
+        `if /bin/cat ${quote(sibling)}; then exit 2; fi`,
+        `if /bin/sh -c ${quote('printf changed > ' + quote(head))}; then exit 3; fi`,
+        `if /bin/sh -c ${quote('printf changed > ' + quote(join(path, 'index.lock')))}; then exit 4; fi`,
+        'printf isolated',
+      ].join('\n'),
+    );
+    expect(terminal(events).result.outcome, JSON.stringify(events).slice(0, 700)).toBe('succeeded');
+    expect(readFileSync(head, 'utf8')).toBe('original');
+    expect(existsSync(join(path, 'index.lock'))).toBe(false);
+    expect(JSON.stringify(events)).not.toContain('unrelated draft');
+  },
+  20000,
+);
+
+macTest(
   'scratch-only launch isolates file reads, writes and descendants',
   async () => {
     const scratch = new ShellScratch();

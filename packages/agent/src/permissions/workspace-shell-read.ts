@@ -20,6 +20,7 @@ interface ReadContext {
   rgPath?: string;
   runtime?: string;
   common?: string;
+  onLinkedGitRead?: () => void;
   protectedPaths: readonly string[];
 }
 
@@ -106,6 +107,7 @@ function gitRead(ctx: ReadContext, args: string[]) {
     lstatSync(join(anchor.root, '.gitmodules'), { throwIfNoEntry: false })
   )
     return;
+  if (anchor.kind === 'linked' && anchor.commonDir === ctx.common) ctx.onLinkedGitRead?.();
   return [
     '/usr/bin/env',
     '-i',
@@ -548,6 +550,8 @@ function hasNode(node: LiteralRead): boolean {
 }
 type GitAsset = { path: string; digest: string };
 export type ReadLaunch = {
+  /** A verified Git query in a registered linked checkout needs its common directory. */
+  linkedGitRead?: true;
   /** Only the host-built, argument-only Git or rg query can use this worker. */
   queryWorker?: string;
   steps?: WindowsReadStep[];
@@ -710,12 +714,22 @@ export function createReadPlanner(
         usesRipgrep: readUsesRipgrep(expression),
       };
     }
-    const command = workspaceShellRead(ctx, expression);
+    let linkedGitRead = false;
+    const command = workspaceShellRead(
+      {
+        ...ctx,
+        onLinkedGitRead: () => {
+          linkedGitRead = true;
+        },
+      },
+      expression,
+    );
     if (!command) return;
     return {
       command,
       ...(process.platform === 'win32' ? { usesRipgrep: readUsesRipgrep(expression) } : {}),
       ...(usesGit && git ? { git } : {}),
+      ...(process.platform === 'darwin' && linkedGitRead ? { linkedGitRead: true as const } : {}),
     };
   };
 }

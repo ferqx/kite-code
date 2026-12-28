@@ -598,6 +598,7 @@ export async function createShellConfiguration(input: {
         ...(verifiedRead && (!windows || verifiedRead.steps)
           ? { verifiedRead: verifiedRead.command }
           : {}),
+        ...(verifiedRead?.linkedGitRead ? { linkedGitRead: true } : {}),
         ...(verifiedRead?.officeCliDigest
           ? {
               officeCliDigest: verifiedRead.officeCliDigest,
@@ -1087,7 +1088,8 @@ export async function createShellConfiguration(input: {
                     directory: directory.path,
                     jobSignal: context.signal,
                     omitDesktop: omitDesktop || scratchOnly || !!publication || readOnly,
-                    worktreeRoots: roots,
+                    worktreeRoots:
+                      readOnly && verifiedRead?.linkedGitRead ? directory.gitWrites : roots,
                     scratchOnly,
                     publicationTarget: publication?.target,
                     document: publication

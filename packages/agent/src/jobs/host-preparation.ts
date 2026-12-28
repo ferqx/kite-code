@@ -108,11 +108,13 @@ export function captureMacosHostLaunch(
   const cwd = launchIdentity(options.cwd);
   const workspace = launchIdentity(options.workspaceRoot ?? options.cwd);
   const writable = (options.additionalWritableRoots ?? []).map((path) => launchIdentity(path));
+  const linkedReads: ReturnType<typeof launchIdentity>[] = [];
   for (const { path, dev, ino } of options.worktreeRoots ?? []) {
     const bound = launchIdentity(path);
     if (bound.canonical !== path || bound.device !== dev || bound.inode !== ino)
       throw Error('worktree_authorization_changed');
-    writable.push(bound);
+    if (options.workspaceReadOnly) linkedReads.push(bound);
+    else writable.push(bound);
   }
   const control = launchIdentity(options.controlBase);
   const protectedRoots = [...new Set(options.protectedRoots)].map((path) => launchIdentity(path));
@@ -128,7 +130,9 @@ export function captureMacosHostLaunch(
   if (
     protectedRoots.some(
       (root) =>
-        [workspace, ...writable].some((directory) => within(root.canonical, directory.canonical)) ||
+        [workspace, ...writable, ...linkedReads].some((directory) =>
+          within(root.canonical, directory.canonical),
+        ) ||
         (within(root.canonical, cwd.canonical) && !sourceProjection),
     )
   )
@@ -159,6 +163,7 @@ export function captureMacosHostLaunch(
     cwd,
     workspace,
     ...writable,
+    ...linkedReads,
     control,
     tempBase,
     ...protectedRoots,
@@ -453,7 +458,13 @@ export function captureMacosHostLaunch(
           ? confinedProfile(
               testView || readOnly ? temp : scratch!.root.canonical,
               temp,
-              [...roots, ...system, ...(readOnly ? [workspace.canonical] : [])],
+              [
+                ...roots,
+                ...system,
+                ...(readOnly
+                  ? [workspace.canonical, ...linkedReads.map((root) => root.canonical)]
+                  : []),
+              ],
               files,
               privateRoots,
               privateFiles.deniedPaths,
