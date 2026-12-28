@@ -70,7 +70,7 @@ for (const [mode, command] of [
         expect(card.request).toMatchObject({
           input: { command },
           policy: {
-            shellWorktreeTarget: target,
+            shellWorktreeTarget: { action: 'create', path: target },
             executionScope: { filesystem: 'workspace_write', network: 'none' },
           },
           options: [{ kind: 'once' }],
@@ -174,6 +174,85 @@ for (const testCase of ['deny', 'occupied', 'replaced parent', 'changed base', '
             (j) => j.definitionId === 'shell.command' && j.authorization?.dispatched,
           ),
         ).toBe(false);
+      } finally {
+        await f.close();
+      }
+    },
+    20000,
+  );
+}
+
+for (const decision of ['deny', 'approve', 'replace registration']) {
+  const approve = decision === 'approve';
+  nativeTest(
+    'a linked checkout edit requires its own exact Job approval - ' + decision,
+    async () => {
+      const command = [
+        "python3 - <<'PY'",
+        'from pathlib import Path',
+        'p = Path("greeting.txt")',
+        'assert p.read_text()=="base"',
+        'p.write_text("isolated")',
+        'PY',
+        'test "$(cat greeting.txt)" = isolated || exit 2',
+        'if printf damaged > ../workspace/greeting.txt; then exit 3; fi',
+        'if printf damaged > ../sibling; then exit 4; fi',
+        'if printf damaged > ../workspace/.git/HEAD; then exit 5; fi',
+        'git diff -- greeting.txt',
+      ].join('\n');
+      const { f, git, target, head } = await setup(command);
+      try {
+        git(f.workspace, 'worktree', 'add', '--detach', '--quiet', target, head);
+        f.a.workdir(target);
+        await f.submit();
+        const card = await f.card('shell.command');
+        expect(card.request).toMatchObject({
+          input: { command, workdir: target },
+          policy: { shellWorktreeTarget: { action: 'write', path: target } },
+          options: [{ kind: 'once' }],
+        });
+        expect(readFileSync(join(target, 'greeting.txt'), 'utf8')).toBe('base');
+        if (decision === 'replace registration') {
+          const marker = join(target, '.git');
+          const original = readFileSync(marker);
+          renameSync(marker, marker + '.old');
+          writeFileSync(marker, original);
+        }
+        if (decision !== 'deny') await f.approve('shell.command', 'accept');
+        else
+          await f.runtime.answerInteraction({
+            ...f.base,
+            commandId: 'deny',
+            presentationSessionId: 's',
+            interactionId: card.id,
+            expectedRevision: card.revision,
+            answer: { kind: 'approval', decision: 'deny' },
+          });
+        await f.done();
+        const jobs = (await f.store.listExecutions('s')).filter(
+          (e) => e.definitionId === 'shell.command',
+        );
+        expect(jobs).toHaveLength(1);
+        const job = jobs[0]!;
+        expect(job.authorization?.dispatched).toBe(approve);
+        if (approve) {
+          const out = await f.store.listExecutionOutput({
+            executionId: job.id,
+            afterSeq: '0',
+            limit: 24,
+          });
+          const text = out.items.map((e) => e.content).join('');
+          expect(job.result, text).toMatchObject({
+            details: { executionCwd: target, exitCode: 0 },
+          });
+          expect(text).toContain('+isolated');
+        }
+        expect(readFileSync(join(target, 'greeting.txt'), 'utf8')).toBe(
+          approve ? 'isolated' : 'base',
+        );
+        expect(readFileSync(join(f.workspace, 'greeting.txt'), 'utf8')).toBe('private draft');
+        expect(existsSync(join(dirname(target), 'sibling'))).toBe(false);
+        expect(git(f.workspace, 'rev-parse', 'HEAD')).toBe(head);
       } finally {
         await f.close();
       }

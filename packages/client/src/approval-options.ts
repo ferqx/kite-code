@@ -74,7 +74,7 @@ export function approvalPolicy(policy: unknown, followIntersections: boolean) {
       }
     | undefined;
   let ambiguous = false;
-  let worktreeTarget: string | undefined;
+  let worktreeTarget: { action: 'create' | 'write'; path: string } | undefined;
   let nativeWindows = false;
   let macosGui = false;
   let external = false;
@@ -121,8 +121,9 @@ export function approvalPolicy(policy: unknown, followIntersections: boolean) {
     const next = { outside: filesystem === 'full_access', online: networkScope === 'internet' };
     if (scope && (scope.outside !== next.outside || scope.online !== next.online)) ambiguous = true;
     if (entry.shellWorktreeTarget !== undefined) {
-      const target = entry.shellWorktreeTarget;
+      const { action, path: target } = object(entry.shellWorktreeTarget) ?? {};
       if (
+        (action !== 'create' && action !== 'write') ||
         typeof target !== 'string' ||
         target.length > 4096 ||
         !target.startsWith('/') ||
@@ -133,10 +134,11 @@ export function approvalPolicy(policy: unknown, followIntersections: boolean) {
         /[\p{Cc}\p{Cf}]/u.test(target) ||
         next.outside ||
         next.online ||
-        (worktreeTarget !== undefined && worktreeTarget !== target)
+        (worktreeTarget !== undefined &&
+          (worktreeTarget.path !== target || worktreeTarget.action !== action))
       )
         ambiguous = true;
-      else worktreeTarget = target;
+      else worktreeTarget = { action, path: target };
     }
     const declared = object(entry.shellAccess);
     if (declared) {

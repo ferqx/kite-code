@@ -94,7 +94,7 @@ import {
 } from './shell-review-worktree';
 import { createShellRiskPreparer } from './shell-risk-facts';
 import { readOnlySearchCommand } from './shell-search';
-import { externalCheckout } from './shell-worktree';
+import { type CheckoutLaunch, externalCheckout, linkedCheckoutCommand } from './shell-worktree';
 import { windowsReadSequence } from './windows-read-pair';
 import { createReadPlanner, defaultShellScope, type ReadLaunch } from './workspace-shell-read';
 import { hashShellObject, worktreeAssets } from './worktree-shell-assets';
@@ -397,8 +397,7 @@ export async function createShellConfiguration(input: {
       owner: Parameters<typeof previewFor>[2],
     ) {
       const { classified, inferred } = await classifyScope(value, signal, directory.path);
-      const checkout =
-        classified.checkout &&
+      const canRequestCheckout =
         queryGit &&
         checkRisk &&
         !classified.hardDenied &&
@@ -407,7 +406,12 @@ export async function createShellConfiguration(input: {
         !value.permissions &&
         value.cancellation !== 'detached' &&
         defaultShellScope(value.executionScope) &&
-        value.workdir !== '$KITE_SCRATCH_DIR'
+        value.workdir !== '$KITE_SCRATCH_DIR' &&
+        !usesManagedScratch(value) &&
+        !managedShell(value) &&
+        !usesDesktop(value.command);
+      const checkout =
+        canRequestCheckout && classified.checkout
           ? await externalCheckout(
               classified.checkout,
               directory.path,
@@ -417,7 +421,24 @@ export async function createShellConfiguration(input: {
               riskOptions.protectedPaths,
               signal,
             )
-          : undefined;
+          : canRequestCheckout &&
+              directory.reviewWorktree &&
+              value.workdir === directory.path &&
+              !classified.hazards?.some(
+                (h) =>
+                  h.reason !== 'scope_change' && h.program !== 'redirect' && h.program !== 'append',
+              )
+            ? linkedCheckoutCommand(
+                cwd,
+                directory.path,
+                value.command,
+                classified.readExpression,
+                queryGit,
+                interpreter.path,
+                searchAsset.path,
+                riskOptions.protectedPaths,
+              )
+            : undefined;
       const read =
         host && !value.gui
           ? readPlan(value.command, classified, directory.path, value.executionScope)
@@ -582,7 +603,7 @@ export async function createShellConfiguration(input: {
       classified: Awaited<ReturnType<typeof commandPolicy.classify>> | undefined,
       verifiedRead: BoundReadLaunch | undefined,
       bound?: {
-        checkout?: Awaited<ReturnType<typeof externalCheckout>>;
+        checkout?: CheckoutLaunch;
         delivery?: { proof: ReturnType<typeof documents.inspect> };
         direct?: ReturnType<typeof directPlan>;
         parents?: ReturnType<typeof creationParents>;
@@ -1095,6 +1116,7 @@ export async function createShellConfiguration(input: {
               !publication &&
               parsed.workdir !== '$KITE_SCRATCH_DIR';
             const roots =
+              checkout?.action !== 'write' &&
               !testView &&
               !readOnly &&
               !scratchOnly &&
@@ -1566,7 +1588,7 @@ export async function createShellConfiguration(input: {
             requiresApproval: true,
             effects: ['process', 'workspace_write', 'external'],
             executionScope: value.executionScope,
-            shellWorktreeTarget: checkout.target,
+            shellWorktreeTarget: { action: checkout.action, path: checkout.target },
             commandDigest: digestShellCommand(request, value, directory, classified, undefined, {
               direct,
               checkout,

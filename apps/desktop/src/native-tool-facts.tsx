@@ -1371,7 +1371,7 @@ export function liveToolMessages(
       job.definitionVersion !== '1' ||
       job.originStoreId !== selection.storeId ||
       job.sessionId !== selection.session.id ||
-      !job.authorization?.check
+      !job.authorization
     )
       continue;
     reviewedShellJobs.set(parent, reviewedShellJobs.has(parent) ? undefined : job);
@@ -1437,11 +1437,12 @@ export function liveToolMessages(
       const approval = cards.find((card) => card.kind === 'approval');
       const job = reviewedShellJobs.get(execution.id);
       const shellCheck =
-        execution.definitionId === 'shell.execute' &&
+        (execution.definitionId === 'shell.execute' || execution.definitionId === 'shell.launch') &&
         execution.definitionVersion === '1' &&
         !execution.authorization?.check &&
         !execution.authorization?.human &&
-        job &&
+        job?.status === 'planned' &&
+        job.authorization?.dispatched === false &&
         nativeShellJobMatches(job, {
           ...execution,
           executionId: execution.id,
@@ -1449,6 +1450,24 @@ export function liveToolMessages(
         })
           ? authorizationApproval(job.authorization)
           : undefined;
+      // The parent Tool only scheduled this Job. While the Job is waiting,
+      // its own pending interaction supplies the visible approval state.
+      const pending =
+        approval ??
+        (shellCheck?.state === 'awaiting_user' && job
+          ? selection.interactions?.find(
+              (card) =>
+                card.id === shellCheck.interactionId &&
+                card.kind === 'approval' &&
+                card.executionId === job.id &&
+                card.originStoreId === job.originStoreId &&
+                card.sessionId === job.sessionId &&
+                card.presentationSessionId === selection.session.id &&
+                card.definitionId === job.definitionId &&
+                card.definitionVersion === job.definitionVersion &&
+                card.state === 'pending',
+            )
+          : undefined);
       const mcpLogin = !executionUnconfirmed
         ? nativeMcpToolLoginLive(
             execution,
@@ -1500,7 +1519,7 @@ export function liveToolMessages(
           ...(input?.shellInput
             ? { shell: nativeShellInputPresentation(input), target: input.target }
             : {}),
-          ...(shellCheck?.state === 'checking' ? { approval: shellCheck } : {}),
+          ...(shellCheck ? { approval: shellCheck, dispatchCommitted: false } : {}),
           presentationKey: nativeToolPresentationKey(
             selection.storeId,
             selection.session.id,
@@ -1524,16 +1543,16 @@ export function liveToolMessages(
                 ]),
               }
             : {}),
-          ...(approval
+          ...(pending
             ? {
                 approval: {
-                  state: submittedInteractions.has(approval.id)
+                  state: submittedInteractions.has(pending.id)
                     ? ('submitted' as const)
-                    : unconfirmedApprovals.has(approval.id)
+                    : unconfirmedApprovals.has(pending.id)
                       ? ('submission_unconfirmed' as const)
                       : ('awaiting_user' as const),
                   source: 'user' as const,
-                  interactionId: approval.id,
+                  interactionId: pending.id,
                   reason: execution.authorization?.check?.reason ?? undefined,
                 },
               }

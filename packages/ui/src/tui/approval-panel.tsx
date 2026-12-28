@@ -55,7 +55,8 @@ export function TuiApprovalPanel({
     : scope?.ambiguous
       ? '请核对执行权限范围'
       : scope?.worktreeTarget
-        ? '创建 Git 工作树 ' + terminalText(scope.worktreeTarget)
+        ? (scope.worktreeTarget.action === 'create' ? '创建 Git 工作树 ' : '允许编辑 ') +
+          terminalText(scope.worktreeTarget.path)
         : scope?.access
           ? [
               scope.access.network === 'preview'

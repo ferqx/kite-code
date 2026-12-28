@@ -63,7 +63,7 @@ export interface CapabilityDescription extends CapabilityIdentity {
   /** Trusted classification requires an exact human decision for this call. */
   readonly requiresApproval?: true;
   /** Host-verified one-shot macOS Shell checkout. No reusable command or directory grant. */
-  readonly shellWorktreeTarget?: string;
+  readonly shellWorktreeTarget?: { action: 'create' | 'write'; path: string };
   /** Trusted confined Windows Shell Tool whose attached Job owns the process approval. */
   readonly schedulesWindowsShellJob?: 'powershell' | 'git-bash';
   /** Only the registered Windows native Git Bash contract; parents schedule, Jobs execute. */
@@ -230,8 +230,9 @@ function validDescription(description: CapabilityDescription) {
         ((description.kind === 'tool' &&
           ['shell.execute', 'shell.launch'].includes(description.definitionId)) ||
           (description.kind === 'job' && description.definitionId === 'shell.command')) &&
-        typeof description.shellWorktreeTarget === 'string' &&
-        description.shellWorktreeTarget.startsWith('/') &&
+        ['create', 'write'].includes(description.shellWorktreeTarget?.action) &&
+        typeof description.shellWorktreeTarget.path === 'string' &&
+        description.shellWorktreeTarget.path.startsWith('/') &&
         description.executionScope?.filesystem === 'workspace_write' &&
         description.executionScope.network === 'none' &&
         !description.worktreeAuthorization &&

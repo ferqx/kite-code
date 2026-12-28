@@ -201,7 +201,7 @@ test('Shell checkout approval displays the host target, never an argument hint',
       input: { command: 'git worktree add ../new', shellWorktreeTarget: '/spoof' },
       policy: {
         executionScope: { filesystem: 'workspace_write', network: 'none' },
-        shellWorktreeTarget: '/owned/new',
+        shellWorktreeTarget: { action: 'create', path: '/owned/new' },
       },
     },
   } as unknown as Interaction;

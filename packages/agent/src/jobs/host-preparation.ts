@@ -44,9 +44,10 @@ export interface MacosHostPaths {
   readonly workspaceRoot?: string;
   readonly worktreeRoots?: readonly { path: string; dev: string; ino: string }[];
   readonly checkout?: {
+    action: 'create' | 'write';
     target: string;
     command: string;
-    parent: { dev: string; ino: string; birthtimeNs: string };
+    anchor: { dev: string; ino: string; birthtimeNs: string };
   };
   readonly managedWrites?: (
     context: JobContext,
@@ -115,15 +116,18 @@ export function captureMacosHostLaunch(
   const writable = (options.additionalWritableRoots ?? []).map((path) => launchIdentity(path));
   const linkedReads: ReturnType<typeof launchIdentity>[] = [];
   const checkout = options.checkout;
-  const parent = checkout && launchIdentity(dirname(checkout.target));
+  const editing = checkout?.action === 'write';
+  const boundary = checkout && (editing ? checkout.target : dirname(checkout.target));
+  const anchor = boundary && launchIdentity(boundary);
   if (
     checkout &&
-    (!parent ||
-      parent.canonical !== dirname(checkout.target) ||
-      parent.inode !== checkout.parent.ino ||
-      parent.device !== checkout.parent.dev ||
-      String(lstatSync(parent.canonical, { bigint: true }).birthtimeNs) !==
-        checkout.parent.birthtimeNs)
+    (!anchor ||
+      anchor.canonical !== boundary ||
+      (editing && cwd.canonical !== checkout.target) ||
+      anchor.inode !== checkout.anchor.ino ||
+      anchor.device !== checkout.anchor.dev ||
+      String(lstatSync(anchor.canonical, { bigint: true }).birthtimeNs) !==
+        checkout.anchor.birthtimeNs)
   )
     throw Error('worktree_authorization_changed');
   for (const { path, dev, ino } of options.worktreeRoots ?? []) {
@@ -182,7 +186,7 @@ export function captureMacosHostLaunch(
     ...writable,
     ...linkedReads,
     control,
-    ...(parent ? [parent] : []),
+    ...(anchor ? [anchor] : []),
     tempBase,
     ...protectedRoots,
     ...readonly,
@@ -256,7 +260,7 @@ export function captureMacosHostLaunch(
       checkout &&
       (context.dispatchAuthorization?.directApproval !== 'human' ||
         command !== checkout.command ||
-        lstatSync(checkout.target, { throwIfNoEntry: false }))
+        (!editing && lstatSync(checkout.target, { throwIfNoEntry: false })))
     )
       throw Error('worktree_authorization_changed');
     privateFiles.verify();
@@ -585,8 +589,7 @@ export function captureMacosHostLaunch(
                 maps: [workspace.canonical, ...system, ...roots, ...dirs],
                 executables: files,
                 writes: [
-                  workspace.canonical,
-                  ...writable.map((r) => r.canonical),
+                  ...(editing ? [] : [workspace.canonical, ...writable.map((r) => r.canonical)]),
                   ...(checkout ? [checkout.target] : []),
                   ...outputPaths,
                   temp,

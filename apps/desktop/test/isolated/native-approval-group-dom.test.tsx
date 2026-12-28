@@ -541,7 +541,7 @@ test('Shell checkout approval displays only the frozen destination and the one-t
       policy: {
         reason: 'approval_required',
         executionScope: { filesystem: 'workspace_write', network: 'none' },
-        shellWorktreeTarget: '/owned/new',
+        shellWorktreeTarget: { action: 'create', path: '/owned/new' },
       },
       options: [{ optionId: 'once', kind: 'once', presentation: { label: '仅此次', details: [] } }],
     };
@@ -560,6 +560,22 @@ test('Shell checkout approval displays only the frozen destination and the one-t
     );
     expect(host.textContent).not.toContain('/model-supplied');
     expect(host.querySelector('.approval-command')?.textContent).toBe(command);
+    const edit = {
+      ...request,
+      input: { command: 'python3 update.py', workdir: '/owned/new' },
+      policy: { ...request.policy, shellWorktreeTarget: { action: 'write', path: '/owned/new' } },
+    };
+    await act(async () =>
+      root.render(
+        <NativeApproval
+          interaction={{ ...interaction, definitionId, definitionVersion: '1', request: edit }}
+          disabled={false}
+          onAnswer={() => {}}
+          embedded
+        />,
+      ),
+    );
+    expect(host.querySelector('.approval-native-scope')?.textContent).toBe('允许编辑 /owned/new');
     expect(host.querySelector('.approval-confirm')?.textContent).toContain('允许一次');
   } finally {
     await act(async () => root.unmount());

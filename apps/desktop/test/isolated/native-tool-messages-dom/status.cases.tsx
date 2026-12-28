@@ -34,6 +34,46 @@ import {
 } from './fixture';
 
 export function registerStatusTests() {
+  test('a scheduled Shell Tool waits for its own manual Job approval before showing execution', () => {
+    const tool = {
+      ...statusExecution('shell.execute', 'dispatching'),
+      authorization: { dispatched: true },
+    };
+    const job: Execution = {
+      ...statusExecution('shell.command', 'planned'),
+      kind: 'job',
+      runId: null,
+      parentExecutionId: tool.id,
+      authorization: {
+        dispatched: false,
+        human: {
+          interactionId: 'allow-checkout',
+          state: 'pending',
+          revision: '1',
+          acceptedDecisionRevision: null,
+          accepted: false,
+          decision: null,
+        },
+      },
+    };
+    const row = (observed: Execution[]) =>
+      liveToolMessages(statusSelection([tool, ...observed]), [])[0]!.message;
+    expect(row([job])).toMatchObject({
+      approval: { state: 'awaiting_user', interactionId: 'allow-checkout' },
+      dispatchCommitted: false,
+    });
+    for (const other of [
+      { ...job, sessionId: 'other' },
+      { ...job, parentExecutionId: 'wrong' },
+      { ...job, runId: 'other' },
+      { ...job, status: 'running' as const, authorization: { dispatched: true } },
+    ]) {
+      expect(row([other]).approval).toBeUndefined();
+      expect(row([other]).dispatchCommitted).toBe(true);
+    }
+    expect(row([job, { ...job, id: 'other' }]).approval).toBeUndefined();
+  });
+
   test('automatic Shell check stays visible across the initial receipt and clears on dispatch', async () => {
     const f = fixture();
     const tool = statusExecution('shell.execute', 'succeeded');
@@ -101,6 +141,26 @@ export function registerStatusTests() {
     };
     try {
       expect((await render(job)).approval?.state).toBe('checking');
+      const manual = await render({
+        ...job,
+        authorization: {
+          dispatched: false,
+          human: {
+            interactionId: 'allow',
+            state: 'pending',
+            revision: '1',
+            acceptedDecisionRevision: null,
+            accepted: false,
+            decision: null,
+          },
+        },
+      });
+      expect(manual).toMatchObject({
+        approval: { state: 'awaiting_user' },
+        dispatchCommitted: false,
+        settled: false,
+      });
+      await render(job);
       expect(f.host.querySelector('.tool-approval-icon[aria-label="正在自动审批"]')).not.toBeNull();
       expect(f.host.textContent).not.toContain('等待执行');
       expect((await render({ ...job, parentExecutionId: 'other' })).approval).toBeUndefined();

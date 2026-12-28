@@ -3,11 +3,15 @@ import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { stableWorktreeIdentity } from '../tools/git-worktree/approval-scope';
-import { inspectWorktreeSource } from '../tools/git-worktree/execution-root';
+import {
+  inspectWorktreeExecutionRoot,
+  inspectWorktreeSource,
+} from '../tools/git-worktree/execution-root';
 import { containsPath, exists, identity, targetPath } from '../tools/git-worktree/paths';
+import type { LiteralRead } from './shell-command-policy';
 import { quote } from './shell-search';
 import type { ShellCheckout } from './shell-worktree-command';
-import { sensitive, simpleGitConfig } from './workspace-shell-read';
+import { sensitive, simpleGitConfig, workspaceShellRead } from './workspace-shell-read';
 import { captureTemporaryWorktreeRoots, isTemporaryWorktreePath } from './worktree-path-policy';
 
 const inspectGit = promisify(execFile);
@@ -111,8 +115,9 @@ export async function externalCheckout(
       ...(checkout.report ? ['printf ' + checkout.report.map(quote).join(' ')] : []),
     ].join(' && ');
     return {
+      action: 'create' as const,
       target,
-      parent,
+      anchor: parent,
       command,
       oid,
       repository: {
@@ -129,3 +134,59 @@ export async function externalCheckout(
     return null;
   }
 }
+
+/** A later Job has no rights from creation. Revalidate both ends of the
+ * registration, and ask separately before replacing its workspace write root. */
+export function linkedCheckoutCommand(
+  project: string,
+  target: string,
+  command: string,
+  expression: LiteralRead | undefined,
+  git: string,
+  shell: string,
+  rgPath: string,
+  protectedPaths: readonly string[],
+) {
+  if (
+    containsPath(project, target) ||
+    containsPath(target, project) ||
+    /[\p{Cc}\p{Cf}]/u.test(target) ||
+    sensitive.test(target) ||
+    target.split('/').includes('.git') ||
+    protectedPaths.some((root) => containsPath(root, target) || containsPath(target, root))
+  )
+    return;
+  try {
+    const current = inspectWorktreeExecutionRoot(project, target);
+    if (current.path !== target) return;
+    // A command which can already be verified as a local read does not
+    // request writes. It keeps the ordinary external-read policy.
+    if (
+      workspaceShellRead(
+        {
+          cwd: target,
+          root: target,
+          common: current.commonDirectory.path,
+          git,
+          shell,
+          rgPath,
+          protectedPaths,
+        },
+        expression,
+      )
+    )
+      return;
+    return {
+      action: 'write' as const,
+      target,
+      command,
+      anchor: { ...current.identity, birthtimeNs: current.checkoutBirthtime },
+      registration: current.repositoryRevision,
+    };
+  } catch {
+    return;
+  }
+}
+export type CheckoutLaunch = NonNullable<
+  Awaited<ReturnType<typeof externalCheckout>> | ReturnType<typeof linkedCheckoutCommand>
+>;

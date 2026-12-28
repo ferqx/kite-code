@@ -1220,12 +1220,12 @@ export function desktopTranscript({
             !job.authorization?.dispatched,
         );
         const review = authorizationApproval(current?.authorization);
-        if (review?.state === 'checking') jobReview = review;
+        if (review) jobReview = review;
       }
     }
     const result: DesktopMessage = {
       ...(factMessage ?? model),
-      ...(jobReview ? { approval: jobReview, settled: false } : {}),
+      ...(jobReview ? { approval: jobReview, dispatchCommitted: false, settled: false } : {}),
       ...(factMessage?.toolName === 'browser_execute' &&
       fact?.browserWaitExpired &&
       fact.authorization?.dispatched !== false &&

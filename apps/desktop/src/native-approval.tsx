@@ -657,7 +657,11 @@ export function NativeApproval({
                 : undefined);
   const access = command !== undefined ? verifiedPolicy.access : undefined;
   const accessNote = verifiedPolicy.worktreeTarget
-    ? uiText('createGitWorktree') + ' ' + verifiedPolicy.worktreeTarget
+    ? uiText(
+        verifiedPolicy.worktreeTarget.action === 'create' ? 'createGitWorktree' : 'allowEditing',
+      ) +
+      ' ' +
+      verifiedPolicy.worktreeTarget.path
     : access
       ? [
           access.network === 'preview'

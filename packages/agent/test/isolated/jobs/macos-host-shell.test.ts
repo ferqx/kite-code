@@ -383,9 +383,10 @@ macTest(
       ...options(),
       executionScope: { filesystem: 'workspace_write', network: 'none' },
       checkout: {
+        action: 'create',
         command,
         target,
-        parent: {
+        anchor: {
           dev: String(stat.dev),
           ino: String(stat.ino),
           birthtimeNs: String(stat.birthtimeNs),
