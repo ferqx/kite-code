@@ -14,6 +14,35 @@ const fixture = (name: string) =>
 const buffer = (bytes: Uint8Array) => Uint8Array.from(bytes).buffer;
 
 test.each([
+  '',
+  'meta:',
+])('OfficeCLI core properties accept the package namespace with prefix %s', async (prefix) => {
+  const zip = await JSZip.loadAsync(await fixture('created'));
+  const declaration = prefix ? 'xmlns:meta' : 'xmlns';
+  const ns = 'http://schemas.openxmlformats.org/package/2006/metadata/core-properties';
+  const xml = `<${prefix}coreProperties ${declaration}="${ns}" xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:creator>OfficeCLI</dc:creator><${prefix}lastModifiedBy>Editor</${prefix}lastModifiedBy>
+    <dc:title>报价单</dc:title></${prefix}coreProperties>`;
+  zip.file('docProps/core.xml', xml);
+  const book = new browser.Workbook();
+  await book.xlsx.load(await zip.generateAsync({ type: 'arraybuffer' }));
+  expect(book.lastModifiedBy).toBe('Editor');
+  expect(book.creator).toBe('OfficeCLI');
+  expect(book.title).toBe('报价单');
+  expect(book.worksheets[0]!.getCell('B4').result).toBe(87000);
+  zip.file(
+    'docProps/core.xml',
+    xml.replace(
+      `<${prefix}lastModifiedBy>`,
+      `<${prefix}lastModifiedBy ${declaration}="urn:foreign">`,
+    ),
+  );
+  await expect(
+    new browser.Workbook().xlsx.load(await zip.generateAsync({ type: 'arraybuffer' })),
+  ).rejects.toThrow();
+});
+
+test.each([
   'created',
   'edited',
 ])('OfficeCLI 1.0.161 %s output opens in the browser reader', async (name) => {
