@@ -762,18 +762,11 @@ async function exerciseRootSwitch(
       expect(environments(6)).toHaveLength(3);
       const shell = requests[0]?.tools?.find((t) => t.function.name === 'exec_command');
       expect(shell?.function.description).toContain('git worktree add');
-      expect(shell?.function.description).toContain('git_worktree');
-      expect(shell?.function.description).toContain('search_tools');
-      expect(shell?.function.description).toContain('omit path');
-      expect(
-        requests[0]!.messages
-          .filter((m) => m.role === 'system')
-          .some(
-            (m) =>
-              String(m.content).includes('git worktree add') ||
-              String(m.content).includes('omit path for the managed directory'),
-          ),
-      ).toBe(false);
+      // The registered description is part of the sealed tool identity of existing sessions.
+      expect(shell?.function.description).toContain(
+        'To create a Git worktree without switching the session, use git worktree add at a durable path.',
+      );
+      expect(shell?.function.description).not.toContain('search_tools');
       expect(shell?.function.description).toContain('Set workdir');
       expect(tools.map((row) => row.status)).toEqual(calls.map(() => 'succeeded'));
       for (const [step, text] of [

@@ -11,7 +11,13 @@ import { modelExecutionId } from '../model-identifier';
 import type { createModelToolSurface } from '../model-tools';
 import { AgentError, type Json } from '../storage/types';
 import type { ModelInputSnapshot } from './contracts';
-import { decodeMcp, projectMcp, restoredGateway, searchBinding } from './session-mcp';
+import {
+  decodeMcp,
+  projectMcp,
+  restoredGateway,
+  searchBinding,
+  worktreeSearchGateway,
+} from './session-mcp';
 import { type DiscoveryCatalogue, evictedTools } from './tool-discovery';
 import {
   type OptimizationTool,
@@ -251,6 +257,17 @@ export class SessionPrefix {
         tools.push(tool);
         ids.push(id);
       }
+    }
+    const gateway = ids.indexOf(searchBinding);
+    if (gateway >= 0) {
+      const worktree = live.tools[live.bindingIds.indexOf('git.worktree')];
+      tools[gateway] = worktreeSearchGateway(
+        tools[gateway]!,
+        !unavailable(snapshot) &&
+          current.get('git.worktree') === 'builtin.shell' &&
+          worktree?.id === 'git_worktree' &&
+          catalogue.local.some(({ tool, deferred }) => deferred && tool === worktree),
+      );
     }
     // Budget and dispatch must serialize schemas in the same key order.
     return {

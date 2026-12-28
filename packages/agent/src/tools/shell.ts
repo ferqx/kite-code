@@ -395,14 +395,8 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
     ...(options.job.resources ? { resources: structuredClone(options.job.resources) } : {}),
   });
   if (job.id !== 'shell.command') throw new AgentError('invalid_shell_job');
-  const worktreeGuidance = [
-    ...(options.gitWorktree
-      ? [
-          'For isolated changes, especially when another session has a draft in the same checkout, prefer git_worktree to create and enter a separate checkout before writing. If it is not listed, use search_tools with name "git_worktree" when available. Call git_worktree alone with {"action":"create"} and omit path for the managed directory. Confirm entry before editing. If isolation fails, stop and report the blocker without writing to the original checkout.',
-        ]
-      : []),
-    'If the session must stay in its current checkout, use git worktree add only at an authorized durable path. Confirm success and the checkout root before editing. Set workdir to that absolute root on each command and use absolute file paths there. This does not grant access. Never bypass a denial or repeat an uncertain creation.',
-  ].join(' ');
+  const worktreeGuidance =
+    'To create a Git worktree without switching the session, use git worktree add at a durable path. Confirm success and the checkout root before editing. Set workdir to that absolute root on each command and use absolute file paths there. This does not grant access. Never bypass a denial or repeat an uncertain creation.';
   const scopeGuidance = options.windowsNativeGitBash
     ? ' Eligible Auto calls use restricted workspace execution. Calls that require the installed Git Bash with ordinary Windows user file and network access follow the authorization policy for that scope.'
     : options.permissionsSchema

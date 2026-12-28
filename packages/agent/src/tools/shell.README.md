@@ -102,7 +102,7 @@ Service 显式装配 macOS host Shell，当前 Desktop 由同一 Electron 的 No
 
 可信worker在首层输出解码时拒绝非法或截断UTF-8，不能让替换字符掩盖输出损坏；普通Shell原二进制/替换字符行为不变。[真实原生回归](../../test/isolated/tools/git-worktree/launch-security.test.ts)同时核合法U+FFFD和原监督停止证明。macOS只读发现并封存系统native Git，不使用会向沙箱外写xcrun缓存的Apple调度桩，也不通过额外写范围放行它。
 
-已装配 `git_worktree` 时，Shell 的公开工具说明建议优先用它隔离实验改动。若模型当前看不到该工具，可通过 `search_tools` 按名查找。省略路径由宿主分配，确认进入前不在来源检出写入实验结果。工具描述不改变系统消息、授权或已封存的会话工具表。
+允许发现且本轮选中的 `git_worktree` 身份可核实时，动态的 `search_tools` 入口会说明如何按名取得工具，省略路径由宿主分配。隔离实验改动时先确认进入，不能在原检出写入替代结果。已封存的 Shell 工具说明、会话系统消息和权限校验保持不变。
 
 保留会话执行根时，模型可用普通 Shell 创建持久工作树，核实成功后逐次指定绝对 `workdir`，文件工具使用绝对路径。默认 cwd 和写入范围不变。需要自动进入时使用 `git_worktree create`。普通 Shell 不增加工作树 AST 硬拦截，无法据此承诺拦截任意程序间接创建；临时目标的实际拒绝由 Worktree Tool／worker 执行。非常危险系统级命令的现有兜底保留。
 

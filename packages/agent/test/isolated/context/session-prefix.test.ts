@@ -427,6 +427,49 @@ test('a missing root during first Model selection does not freeze a degraded pre
   }
 });
 
+test('worktree discovery survives a cold upgrade without changing the registered Shell identity', () => {
+  const declarations: [string, string, string][] = [
+    ['mcp.tools.search', 'search_mcp', 'builtin.mcp.discovery'],
+    ['shell.execute', 'exec_command', 'builtin.shell'],
+    ['git.worktree', 'git_worktree', 'builtin.shell'],
+  ];
+  const scope = { selected: [], cached: [] };
+  const initial = surface(new SessionPrefix(), declarations, scope);
+  const saved = structuredClone(initial.snapshot);
+  const gateway = saved.metadata.context!.toolSurface!.find((t) => t.id === 'search_tools')!;
+  Object.assign(gateway, { description: 'Older discovery guidance' });
+  const prefix = new SessionPrefix();
+  prefix.restore(saved);
+  const cold = surface(prefix, declarations, scope);
+  for (const { result } of [initial, cold]) {
+    expect(result.tools.map((t) => t.id)).toEqual(['exec_command', 'search_tools']);
+    expect(result.tools[0]!.description).toBe('same');
+    expect(result.tools[1]!.description).toContain('git_worktree');
+    expect(result.tools[1]!.description).toContain('omit path');
+    expect(result.decode({ id: 'read', name: 'exec_command', arguments: '{}' }).name).toBe(
+      'shell.execute',
+    );
+    expect(
+      result.decode({ id: 'discover', name: 'search_tools', arguments: '{"name":"git_worktree"}' })
+        .name,
+    ).toBe('mcp.tools.search');
+  }
+  expect(gateway.description).toBe('Older discovery guidance');
+  const reduced = surface(prefix, declarations.slice(0, 2), scope);
+  expect(reduced.result.tools[1]!.description).not.toContain('git_worktree');
+  const drift = structuredClone(saved);
+  Object.assign(drift.request.tools.find((t) => t.id === 'shell.execute')!, {
+    description: 'changed',
+  });
+  const old = new SessionPrefix();
+  old.restore(drift);
+  const mismatched = surface(old, declarations, scope);
+  expect(
+    mismatched.result.decode({ id: 'rejected', name: 'exec_command', arguments: '{}' }).model
+      ?.error,
+  ).toBe('tool_not_available');
+});
+
 test('browser_execute is direct while search_tools loads plugins and preserves bindings on restore', async () => {
   const prefix = new SessionPrefix();
   const declarations: [string, string, string][] = [
