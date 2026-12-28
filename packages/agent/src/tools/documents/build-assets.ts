@@ -33,8 +33,12 @@ const helper = await Bun.build({
   packages: 'bundle',
   // Development ships the native addon but still resolves the PDF worker's
   // pdfjs-dist through the workspace loader, without packaged desktop aliases.
-  define:
-    desktop || process.argv[3] === '--desktop-helper' ? { __KITE_DESKTOP_ASSETS__: 'true' } : {},
+  define: {
+    __KITE_DOCUMENT_HELPER__: 'true',
+    ...(desktop || process.argv[3] === '--desktop-helper'
+      ? { __KITE_DESKTOP_ASSETS__: 'true' }
+      : {}),
+  },
   naming: 'kite-documents.js',
 });
 if (!helper.success) throw new Error('documents_helper_build_failed');

@@ -102,7 +102,7 @@ Web 经 Cookie 网关取得当前 View 并核实归属和读取资格后，可�
 
 Service 为新派发封存同批续跑及批次状态资格。父回复结束后，Core 依准确派发关系观察直属工作。已受理的直接续作可把原工作和后继父轮关联，合格报告在相关派发结算后进入同一个空闲续轮，每份跨原父轮接纳的报告各自核对原配置及交付许可。默认 Service 的新许可在派发时封存，可复用于原报告交付。续轮工具仍核当前权限。活动父轮依原检查点接收，旧快照保持原策略。子终态和父结果接纳分别投影。公共 Run 与子结果沿接纳证明保留派发身份、实际结果来源及续轮身份。Runtime 提示子模型以最终回复交付报告，普通协作消息承载需要对端处理的工作信息。Store 用续轮启动时间投影接纳顺序，Desktop 子详情读取绑定原载体、会话和持久消息身份。跨层取舍见[迟到子结果交付](../../.agents/notes/implemented/bug-fix/2026-11-16-late-agent-result-delivery.md)，桌面读口归 [Native owner](../../apps/desktop/docs/planning-and-settings.md#内部模型调用与子-agent)。
 
-Service 命令绑定拥有[跨调用临时目录](../../packages/agent/src/jobs/README.md#跨调用临时目录)。Shell Job 只在派发期间持有使用权，文件交付仍由原单次 Job 分配和收集。跨轮编辑通过[已发布版本](../../packages/agent/src/tools/documents/README.md#跨轮工作副本)定位原交付，在 Service 核实来源后默认从工作区生成受管副本。文件缺失或用户明确指定历史版本才读取归档，不授予 Shell 对整个 Artifact 仓库的访问。
+Service 命令绑定拥有[跨调用临时目录](../../packages/agent/src/jobs/README.md#跨调用临时目录)。Shell Job 只在派发期间持有使用权，文件交付仍由原单次 Job 分配和收集。跨轮编辑通过[已发布版本](../../packages/agent/src/tools/documents/README.md#跨轮工作副本)定位原交付，在 Service 核实来源后默认从工作区生成受管副本。文件缺失或用户明确指定历史版本才读取归档，不授予 Shell 对整个 Artifact 仓库的访问。macOS 的固定发布进程仅按宿主记录的本轮取回路径复核原件，草稿内容和命令参数不能扩大授权。Auto 不为读取本任务私有 HTML 预览授予新的文件访问权限。
 
 [Store](../../packages/agent/src/storage/sqlite/output-collection.ts)在当前 Shell Job 的原始作用域内查找同轮项目副本的版本约束。Service 负责已准入文件的内容核验。成功交付可附带显示用路径摘要，[桌面宿主](../../apps/desktop/src/native-reply-files.ts)仅对原会话、原轮次的已核实文件卡排序。正文不参与交付授权、版本替代或快照解析。
 

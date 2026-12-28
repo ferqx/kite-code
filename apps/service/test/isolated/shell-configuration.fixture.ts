@@ -54,6 +54,13 @@ export type RequestedScope = {
   filesystem: 'workspace_write' | 'full_access';
   network: 'none' | 'internet';
 };
+export type ShellStep =
+  | string
+  | { cmd: string }
+  | ((results: { role: string; content: string }[]) => {
+      name: string;
+      input: { path: string } | { cmd: string; workdir: string };
+    });
 function endpoint(
   command: string,
   stop: boolean | 'after-ready' = false,
@@ -68,7 +75,7 @@ function endpoint(
   reviewDelayMs = 0,
   childCount = 1,
   computer = false,
-  sequence?: (string | { cmd: string })[],
+  sequence?: ShellStep[],
 ) {
   let actualCommand = command;
   const childTask = childPreset
@@ -180,16 +187,18 @@ function endpoint(
               input: { cmd: await checkService() },
             }
           : sequence && !reviewPayload
-            ? step
-              ? {
-                  name: 'exec_command',
-                  input: {
-                    ...(typeof step === 'string'
-                      ? { cmd: step, ...(workdir && { workdir }) }
-                      : step),
-                  },
-                }
-              : undefined
+            ? typeof step === 'function'
+              ? step(results)
+              : step
+                ? {
+                    name: 'exec_command',
+                    input: {
+                      ...(typeof step === 'string'
+                        ? { cmd: step, ...(workdir && { workdir }) }
+                        : step),
+                    },
+                  }
+                : undefined
             : reviewPayload ||
                 (background && results.length > 0) ||
                 (!(child && !isChild) && results.length > 0 && sessionId === undefined)
@@ -290,7 +299,7 @@ export async function fixture(
     badAsset?: boolean;
     stop?: boolean | 'after-ready';
     command?: string;
-    commands?: (string | { cmd: string })[];
+    commands?: ShellStep[];
     packagePath?: string;
     packageEnv?: Record<string, string>;
     office?: { helper: string; bin: string };
@@ -364,6 +373,7 @@ export async function fixture(
     id: 'model',
     tools: [
       ...(options.computer ? ['computer.execute'] : []),
+      ...(options.commands?.some((step) => typeof step === 'function') ? ['files.read'] : []),
       ...(options.child ? ['task.spawn'] : []),
       'shell.execute',
       'shell.read',

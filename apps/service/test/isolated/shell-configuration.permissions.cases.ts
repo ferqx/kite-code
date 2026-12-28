@@ -22,6 +22,61 @@ import {
 
 export function registerPermissionsTests() {
   nativeTest(
+    'Auto project build with chained checks includes indirect inputs and preserves parse errors',
+    async () => {
+      const node = Bun.which('node');
+      if (!node) throw Error('node_required');
+      const command =
+        "node --version && node build.mjs && printf '\\n--- preview ---\\n' && test -f preview.html && cat preview.html && ls -l preview.html";
+      for (const valid of [true, false]) {
+        const f = await fixture({
+          mode: 'auto',
+          hostBoundary: true,
+          persistentPermissions: true,
+          review: 'reject',
+          packagePath: dirname(node) + ':/usr/bin:/bin',
+          command,
+        });
+        try {
+          const input = valid ? '{"title":"白榆篇"}' : '{"title":"白榆篇",}';
+          writeFileSync(join(f.workspace, 'release.json'), input);
+          writeFileSync(
+            join(f.workspace, 'build.mjs'),
+            [
+              "import fs from 'node:fs';",
+              "const data=fs.readFileSync(new URL('./release.json',import.meta.url),'utf8');",
+              'let parsed; try { parsed=JSON.parse(data); } catch { process.exit(4); }',
+              "fs.writeFileSync('preview.html','<title>'+parsed.title+'</title>',{flag:'wx'});",
+            ].join('\n'),
+          );
+          await f.submit();
+          await f.done();
+          const jobs = (await f.store.listExecutions('s')).filter(
+            (j) => j.definitionId === 'shell.command',
+          );
+          expect(jobs).toHaveLength(1);
+          const output = await f.store.listExecutionOutput({
+            executionId: jobs[0]!.id,
+            afterSeq: '0',
+            limit: 20,
+          });
+          expect(jobs[0]?.result, output.items.map((item) => item.content).join('')).toMatchObject({
+            details: { exitCode: valid ? 0 : 4, processTreeStopped: true },
+          });
+          expect(f.a.reviews).toHaveLength(0);
+          const target = join(f.workspace, 'preview.html');
+          if (valid) expect(readFileSync(target, 'utf8')).toBe('<title>白榆篇</title>');
+          else expect(existsSync(target)).toBe(false);
+          expect(readFileSync(join(f.workspace, 'release.json'), 'utf8')).toBe(input);
+        } finally {
+          await f.close();
+        }
+      }
+    },
+    30000,
+  );
+
+  nativeTest(
     'one authorized native Shell builds and runs an unknown CLI with late-bound input',
     async () => {
       const name = 'tool' + crypto.randomUUID().replaceAll('-', '');

@@ -124,7 +124,19 @@ test.skipIf(process.platform !== 'win32' && process.platform !== 'darwin').each(
         pattern: 'solid',
         fgColor: { argb: 'FFFFFFAA' },
       };
-      writeFileSync(join(root, 'fixture.xlsx'), Buffer.from(await workbook.xlsx.writeBuffer()));
+      // Opening any sheet must also resolve package-absolute table parts on other sheets.
+      workbook.worksheets[1]!.addTable({
+        name: 'IndexTable',
+        ref: 'A1',
+        columns: [{ name: '来源' }],
+        rows: [['M-01']],
+      });
+      const book = await JSZip.loadAsync(await workbook.xlsx.writeBuffer());
+      const rels = 'xl/worksheets/_rels/sheet2.xml.rels';
+      const xml = await book.file(rels)!.async('string');
+      expect(xml).toContain('../tables/table1.xml');
+      book.file(rels, xml.replace('../tables/table1.xml', '/xl/tables/table1.xml'));
+      writeFileSync(join(root, 'fixture.xlsx'), await book.generateAsync({ type: 'nodebuffer' }));
       writeFileSync(join(root, 'fixture.docx'), await wordWithFootnote(mode === 'associations'));
       await buildOfficePreviews(root);
       // Require one real Chromium frame before the renderer can report readiness.

@@ -23,7 +23,7 @@ import {
   type GitWorktreeToolOptions,
   gitWorktreeRecordDefinition,
 } from './git-worktree';
-import { completeForegroundShell } from './shell-foreground';
+import { completeForegroundShell, reconcileShellCancellation } from './shell-foreground';
 import { retainShellOutput } from './shell-output';
 
 export interface ShellToolsOptions {
@@ -175,7 +175,7 @@ async function sessionOutput(
     sessionId: number;
     args: Record<string, Json>;
   } & (
-    | { starter: PublicExecution }
+    | { starter: PublicExecution; reconciled?: true }
     | { waitMs: number | undefined; listening?: ShellToolsOptions['listening'] }
   ),
 ): Promise<ToolResult> {
@@ -270,7 +270,7 @@ async function sessionOutput(
       offset = 0;
     }
     if (!remaining || before === afterSeq || BigInt(afterSeq) >= BigInt(page.highWaterSeq)) break;
-    context.signal.throwIfAborted();
+    if (!('reconciled' in input && input.reconciled)) context.signal.throwIfAborted();
     ({ items } = await context.operations.readOutput(ref, {
       ...pageOptions,
       afterSeq,
@@ -280,7 +280,9 @@ async function sessionOutput(
   const terminal = isTerminal(execution);
   const hasMore = offset > 0 || BigInt(afterSeq) < BigInt(page.highWaterSeq);
   const original = execution.result as { content?: string; details?: Record<string, Json> } | null;
-  const exitCode = original?.details?.exitCode;
+  const reconciled = 'reconciled' in input && input.reconciled;
+  const exitCode =
+    reconciled && execution.status === 'cancelled' ? undefined : original?.details?.exitCode;
   const failure =
     original?.details?.supervisorFailure ?? original?.details?.code ?? original?.content;
   const visible = {
@@ -312,6 +314,63 @@ async function sessionOutput(
     },
   };
 }
+async function reconcileNumericSession(
+  context: ToolContext,
+  ref: OperationRef,
+  sessionId: number,
+  parameters: Record<string, Json>,
+  detached: boolean,
+): Promise<ToolResult> {
+  const execution = await reconcileShellCancellation(ref, context, detached);
+  if (execution) {
+    try {
+      return await sessionOutput({
+        context,
+        ref,
+        sessionId,
+        args: parameters,
+        starter: execution,
+        reconciled: true,
+      });
+    } catch {
+      // A missing or inconsistent output page cannot undo an exact terminal receipt.
+    }
+  }
+  const original = execution?.result as { details?: Record<string, Json> } | null;
+  const terminal = !!execution && isTerminal(execution);
+  const exitCode =
+    terminal && execution.status !== 'cancelled' ? original?.details?.exitCode : undefined;
+  const visible = {
+    session_id: sessionId,
+    execution_id: context.executionId,
+    status: execution?.status ?? 'outcome_unknown',
+    terminal,
+    has_more: true,
+    output: '',
+    ...(typeof exitCode === 'number' ? { exit_code: exitCode } : {}),
+    ...(!execution ? { error_code: 'shell_cancellation_unconfirmed' } : {}),
+  };
+  return {
+    outcome: terminal
+      ? (execution.status as ToolResult['outcome'])
+      : execution
+        ? 'succeeded'
+        : 'outcome_unknown',
+    content: canonicalJson(visible),
+    details: {
+      ...visible,
+      ref: ref as unknown as Json,
+      ...(execution
+        ? {
+            execution: execution as unknown as Json,
+            outputPosition: { afterSeq: '0', offset: 0 },
+            truncated: true,
+          }
+        : { code: 'shell_cancellation_unconfirmed' }),
+    },
+  };
+}
+
 /** Pure registrations. Only the ordinary Job.start path may start a process. */
 export function createShellExtension(options: ShellToolsOptions): Extension {
   const { preserveJobOutput } = options;
@@ -576,21 +635,35 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
           ) {
             const ref = launched.ref as unknown as OperationRef;
             const sessionId = await registerSession(context, ref);
-            return sessionOutput({
-              context,
-              ref,
-              sessionId,
-              starter:
-                typeof yieldMs === 'number'
-                  ? await waitSession(context, ref, yieldMs)
-                  : await observeShell(
-                      context.operations.waitAny,
-                      ref,
-                      context.signal,
-                      parsed.background ? backgroundWaitMs : foregroundWaitMs,
-                    ),
-              args: args(input),
-            });
+            const parameters = args(input);
+            try {
+              const completed = await sessionOutput({
+                context,
+                ref,
+                sessionId,
+                starter:
+                  typeof yieldMs === 'number'
+                    ? await waitSession(context, ref, yieldMs)
+                    : await observeShell(
+                        context.operations.waitAny,
+                        ref,
+                        context.signal,
+                        parsed.background ? backgroundWaitMs : foregroundWaitMs,
+                      ),
+                args: parameters,
+              });
+              context.signal.throwIfAborted();
+              return completed;
+            } catch (error) {
+              if (!context.signal.aborted) throw error;
+              return reconcileNumericSession(
+                context,
+                ref,
+                sessionId,
+                parameters,
+                parsed.cancellation === 'detached',
+              );
+            }
           }
           if (parsed.background) return result(launched);
           const ref = launched.ref as unknown as OperationRef;

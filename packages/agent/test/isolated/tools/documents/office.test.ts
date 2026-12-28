@@ -46,13 +46,21 @@ test.each(officeSkills)('packaged %s skill loads its pinned document', async (ke
     expect(loaded.body).toContain('stage --input');
     expect(loaded.body).toContain('absolutePath');
     expect(loaded.body).toContain('KITE_SCRATCH_DIR');
+    expect(loaded.body).toContain('HTML is optional');
+    expect(loaded.body).not.toMatch(/read the returned HTML path/i);
     expect(loaded.body).toContain('officecli batch "$FILE" --json <<');
     expect(loaded.body).toContain('| officecli batch $FILE --json');
     expect(loaded.body).not.toMatch(/-ops\.json|workspace copy|in the workspace for changes/u);
     expect(loaded.body).not.toMatch(/d\.officecli\.ai\/install|officecli\s+--version/u);
   }
+  if (key === 'pptx') {
+    expect(loaded.body).toContain('native chart with its editable data');
+    expect(loaded.body).toContain('verify the series and categories');
+  }
   if (key === 'xlsx') {
     expect(loaded.body).toContain('verify-sum.ts');
+    expect(loaded.body).toContain('use the labels in the source headings');
+    expect(loaded.body).toContain('Do not substitute line numbers');
     const helper = await source.readResource({
       skillId: id,
       version: loaded.version,
@@ -536,7 +544,9 @@ test('publish and stage recheck checked-out content just before committing a ren
     if (process.platform !== 'win32') {
       await rm(source);
       await symlink(draft, source);
-      expect(run('new.xlsx').exitCode).toBe(1);
+      const inaccessible = run('new.xlsx');
+      expect(inaccessible.exitCode).toBe(1);
+      expect(inaccessible.stderr.toString()).toContain('document_source_unavailable');
     }
     expect(await readdir(out)).toEqual([]);
     expect(await readdir(workspace)).toEqual(['base.xlsx']);
@@ -550,3 +560,57 @@ test('publish and stage recheck checked-out content just before committing a ren
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('PDF parsing and cleanup retain independent outcomes without leaking input', async () => {
+  const { withPdfWorkerCleanup } = await import('../../../../src/tools/documents/pdf');
+  const { AgentError } = await import('../../../../src/storage/types');
+  for (const parsing of [true, false])
+    for (const cleanup of [true, false]) {
+      const close = Error('worker_exit_unconfirmed');
+      let calls = 0;
+      const pending = withPdfWorkerCleanup(
+        async () => {
+          if (!parsing) throw new AgentError('pdf_invalid');
+          return 'private page';
+        },
+        async () => {
+          calls++;
+          if (!cleanup) throw close;
+        },
+      );
+      if (!cleanup) {
+        await expect(pending).rejects.toBe(close);
+        expect(close).toMatchObject({ pdfParser: parsing ? 'succeeded' : 'pdf_invalid' });
+        expect(JSON.stringify(close)).not.toContain('private page');
+      } else if (!parsing) await expect(pending).rejects.toThrow('pdf_invalid');
+      else expect(await pending).toBe('private page');
+      expect(calls).toBe(1);
+    }
+});
+
+test.skipIf(process.platform !== 'darwin')(
+  'built document helper reads a PDF using the packaged thread observer',
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'kite-pdf-observer-'));
+    try {
+      const pdf = await PDFDocument.create();
+      pdf.addPage().drawText('first');
+      pdf.addPage().drawText('second-page');
+      const input = join(dir, 'pages.pdf');
+      await writeFile(input, await pdf.save());
+      const helper = join(import.meta.dir, '../../../../dist/tools/documents/kite-documents.js');
+      const result = Bun.spawnSync({
+        cmd: ['node', helper, 'pdf-text', '--input', input, '--pages', '2'],
+        cwd: dir,
+        timeout: 10000,
+      });
+      expect(result.exitCode, result.stderr.toString()).toBe(0);
+      const out = JSON.parse(result.stdout.toString());
+      expect(out.pages).toHaveLength(1);
+      expect(out.pages[0].text).toContain('second-page');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+  15000,
+);

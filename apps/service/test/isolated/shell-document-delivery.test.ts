@@ -1,11 +1,11 @@
 import { expect } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { AgentClient } from '@kite-ai/client';
 import { startService } from '../../src';
 import { localDocument } from '../../src/configuration/document-origin';
-import { fixture, nativeTest, until } from './shell-configuration.fixture';
+import { fixture, nativeTest, type ShellStep, until } from './shell-configuration.fixture';
 
 const dist = join(import.meta.dir, '../../../../packages/agent/dist');
 const office = {
@@ -342,3 +342,159 @@ for (const action of ["write_bytes(b'new')", 'unlink()']) {
     30000,
   );
 }
+
+nativeTest(
+  'Auto declines private HTML without blocking delivery from the verified absolute scratch directory',
+  async () => {
+    const root = (results: { content: string }[]) => {
+      const output = JSON.parse(results[0]!.content).output.trim();
+      expect(output).toContain('kite-scratch-');
+      return output as string;
+    };
+    const f = await fixture({
+      ...options,
+      commands: [
+        'printf synthetic > report.xlsx && printf private > preview.html && pwd',
+        (results) => ({ name: 'read_file', input: { path: join(root(results), 'preview.html') } }),
+        (results) => ({
+          name: 'exec_command',
+          input: {
+            cmd: `"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" publish --input 'report.xlsx' --out 'report.xlsx'`,
+            workdir: root(results),
+          },
+        }),
+      ],
+    });
+    try {
+      f.a.workdir('$KITE_SCRATCH_DIR');
+      await f.submit();
+      await f.done();
+      expect((await f.runtime.listInteractions(f.base)).interactions).toHaveLength(0);
+      const read = (await f.store.listExecutions('s')).find((e) => e.definitionId === 'files.read');
+      expect(read?.authorization?.dispatched).toBe(false);
+      expect(JSON.stringify(read?.result)).toContain('private_html_preview');
+      expect(f.a.reviews).toHaveLength(0);
+      const target = await until(async () => (await f.runtime.queryOutputFiles(f.base)).items[0]);
+      expect(target.name).toBe('report.xlsx');
+    } finally {
+      await f.close();
+    }
+  },
+  20000,
+);
+
+nativeTest(
+  'Auto publishes from its own scratch and rechecks only checked out originals on revision',
+  async () => {
+    const helper = '"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER"';
+    const commands: (string | { cmd: string })[] = [
+      'printf 649 > "$KITE_SCRATCH_DIR/报价单.xlsx"',
+      `${helper} publish --input '报价单.xlsx' --out '报价单.xlsx'`,
+    ];
+    const f = await fixture({ ...options, commands });
+    try {
+      f.a.workdir('$KITE_SCRATCH_DIR');
+      await f.submit();
+      await f.done();
+      const original = await until(async () => (await f.runtime.queryOutputFiles(f.base)).items[0]);
+      expect(original.name).toBe('报价单.xlsx');
+      const jobs = async () =>
+        (await f.store.listExecutions('s')).filter((j) => j.definitionId === 'shell.command');
+      const { details: scratch } = (await jobs())[0]!.result as {
+        details: { executionCwd: string };
+      };
+      expect(scratch.executionCwd).toContain('kite-scratch-');
+      f.a.workdir(undefined);
+      commands.splice(
+        0,
+        commands.length,
+        `${helper} checkout --input '${original.fileId}'`,
+        { cmd: `printf 638 > "$KITE_SCRATCH_DIR/version-${original.fileId}.xlsx"` },
+        `${helper} publish --input 'version-${original.fileId}.xlsx' --out '新版.xlsx'`,
+      );
+      await f.submit('next');
+      await f.done('next');
+      const completed = await jobs();
+      expect(
+        completed.map((j) => j.status),
+        JSON.stringify(
+          completed.filter((j) => j.status !== 'succeeded').map((j) => j.result),
+        ).slice(0, 800),
+      ).toEqual(Array(5).fill('succeeded'));
+      const files = await until(async () => {
+        const page = await f.runtime.queryOutputFiles(f.base);
+        return page.items.length === 2 ? page.items : undefined;
+      });
+      for (const [name, text] of [
+        ['报价单.xlsx', '649'],
+        ['新版.xlsx', '638'],
+      ] as const) {
+        const target = files.find((row) => row.name === name)!;
+        const file = await f.runtime.resolveOutputFile({ ...f.base, target });
+        const archived = await f.runtime.readArtifact({
+          ...f.base,
+          refId: file.reference.id,
+          scope: file.reference.scope,
+        });
+        expect(new TextDecoder().decode(archived.content)).toBe(text);
+        expect(readFileSync(join(f.workspace, name), 'utf8')).toBe(text);
+      }
+      expect(f.a.reviews).toHaveLength(0);
+      expect((await f.runtime.listInteractions(f.base)).interactions).toHaveLength(0);
+    } finally {
+      await f.close();
+    }
+  },
+  45000,
+);
+
+nativeTest(
+  'Auto rejects a changed original after checkout and preserves the archived delivery',
+  async () => {
+    const helper = '"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER"';
+    const commands: ShellStep[] = [stage('original.pptx')];
+    const f = await fixture({ ...options, commands });
+    try {
+      const source = join(f.workspace, 'original.pptx');
+      writeFileSync(source, 'delivered');
+      await f.submit();
+      await f.done();
+      const target = await until(async () => (await f.runtime.queryOutputFiles(f.base)).items[0]);
+      commands.splice(0, commands.length, `${helper} checkout --input '${target.fileId}'`, () => {
+        writeFileSync(source, 'edited in another application');
+        return {
+          name: 'exec_command',
+          input: {
+            cmd: `${helper} publish --input 'version-${target.fileId}.pptx' --out 'revision.pptx'`,
+            workdir: '$KITE_SCRATCH_DIR',
+          },
+        };
+      });
+      await f.submit('next');
+      await f.done('next');
+      const jobs = (await f.store.listExecutions('s')).filter(
+        (j) => j.definitionId === 'shell.command',
+      );
+      expect(jobs.map((job) => job.status)).toEqual(['succeeded', 'succeeded', 'failed']);
+      const output = await f.store.listExecutionOutput({
+        executionId: jobs[2]!.id,
+        afterSeq: '0',
+        limit: 20,
+      });
+      expect(output.items.map((row) => row.content).join('')).toContain(
+        'document_version_conflict',
+      );
+      expect(readFileSync(source, 'utf8')).toBe('edited in another application');
+      expect(existsSync(join(f.workspace, 'revision.pptx'))).toBe(false);
+      expect((await f.runtime.queryOutputFiles(f.base)).items.map((item) => item.fileId)).toEqual([
+        target.fileId,
+      ]);
+      const saved = await f.runtime.resolveOutputFile({ ...f.base, target });
+      expect(saved.reference.hash).toBe(createHash('sha256').update('delivered').digest('hex'));
+      expect(f.a.reviews).toHaveLength(0);
+    } finally {
+      await f.close();
+    }
+  },
+  30000,
+);

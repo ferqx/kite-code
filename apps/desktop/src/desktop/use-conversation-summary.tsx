@@ -148,6 +148,10 @@ export function useConversationSummary(
           // Both reasons own the same original selection read and recovery slot.
           add(`selection-read:${selection.session.id}`, () =>
             readSelection(selection.session.id, current, nonce, epoch, {
+              restored:
+                failedSelection?.sessionId === selection.session.id
+                  ? failedSelection.restored
+                  : undefined,
               freshPresentation:
                 failedSelection?.sessionId === selection.session.id
                   ? failedSelection.freshPresentation

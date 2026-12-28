@@ -418,7 +418,8 @@ export async function createShellConfiguration(input: {
             }
           : undefined,
       );
-      const confinedScratch = !!scratch && !windows && usesManagedScratch(value);
+      const publication = owner && documents.publication(value, directory.path, owner.sessionId);
+      const confinedScratch = !!scratch && !windows && (usesManagedScratch(value) || !!publication);
       const automatic =
         typeof mode === 'boolean'
           ? mode
@@ -448,7 +449,10 @@ export async function createShellConfiguration(input: {
           scopeChange = 'requiresApproval' in managedEffects(value, true, false, sameTask);
         } else if (proxy) scopeChange = true;
         else if (!candidate && !read) {
-          const parsed = classified.plainCommands ?? classified.powerShell?.operandCommands;
+          const parsed =
+            classified.plainCommands ??
+            classified.groupedCommands ??
+            classified.powerShell?.operandCommands;
           // The confined Windows launcher may receive a workspace script
           // instead of a literal program. Bind its file to the scope check.
           const scripts =
@@ -475,7 +479,7 @@ export async function createShellConfiguration(input: {
                     /^cmd(?:\.exe)?$/iu.test(program ?? '') &&
                     /^\/\/[cks]$/iu.test(arg)
                   ) &&
-                  (isAbsolute(arg) || arg.startsWith('../') || arg.startsWith('..\\')) &&
+                  (isAbsolute(arg) || arg.split(/[\\/]/u).includes('..')) &&
                   outside(resolve(directory.path, arg)),
               ),
           );
@@ -535,7 +539,7 @@ export async function createShellConfiguration(input: {
             (a) => a.program === 'git' || (a.reason === 'data_loss' && a.program !== 'redirect'),
           )
         );
-      return { classified, read, direct, risk, projectCopy, unattended };
+      return { classified, read, direct, risk, projectCopy, unattended, publication };
     }
     const previews = new DesktopPreviewJobs(input.desktopPreview);
     const runtime = new ExecutionRuntime(capabilities, (handle) => previews.stop(handle));
@@ -900,6 +904,7 @@ export async function createShellConfiguration(input: {
               classified,
               read: verifiedRead,
               projectCopy,
+              publication: eligiblePublication,
               direct,
               risk,
             } = await planCommand(
@@ -1043,8 +1048,8 @@ export async function createShellConfiguration(input: {
                 (scope.filesystem === 'workspace_write' || !!parsed.access) &&
                 acceptedScopeLeaves(context, 'shell.command').some((leaf) => leaf.mode === 'auto'));
             const testView = direct && 'operands' in direct ? direct.operands : projectCopy;
-            const scratchOnly = !!auto && usesManagedScratch(parsed);
-            const publication = auto ? documents.publication(parsed) : undefined;
+            const publication = auto ? eligiblePublication : undefined;
+            const scratchOnly = !!auto && !publication && usesManagedScratch(parsed);
             const staged =
               delivery.proof && delivery.proof !== 'invalid-source' ? delivery.proof : undefined;
             const readOnly =
@@ -1503,6 +1508,7 @@ export async function createShellConfiguration(input: {
           read: plan,
           unattended,
           projectCopy,
+          publication,
           direct,
           risk,
         } = await planCommand(
@@ -1606,7 +1612,7 @@ export async function createShellConfiguration(input: {
                   (host &&
                     !windows &&
                     scratch &&
-                    (usesManagedScratch(value) || documents.publication(value) || projectCopy)))
+                    (usesManagedScratch(value) || publication || projectCopy)))
               ? { autoReview: 'none' as const }
               : {}),
           ...(verifiedRead ? { safeRead: true, effects: ['read'] as const } : {}),

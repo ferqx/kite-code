@@ -19,8 +19,13 @@ export function isWorkerCleanupFailure(error: unknown): boolean {
   );
 }
 
+declare const __KITE_DOCUMENT_HELPER__: boolean;
+
 /** The reviewed preload is separate from the original Worker entrypoint. Pure metadata. */
 export function ownedWorkerPreloadAsset(): URL {
+  // The standalone document helper is bundled two directories below the agent entry.
+  if (typeof __KITE_DOCUMENT_HELPER__ !== 'undefined' && __KITE_DOCUMENT_HELPER__)
+    return new URL('../../storage/worker/observer-preload.js', import.meta.url);
   return new URL(
     import.meta.url.endsWith('.ts')
       ? '../../storage/worker/observer-preload.ts'

@@ -221,9 +221,9 @@ export function fixture(
           .dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       });
     },
-    async render(testDiagnostics = false, expectStartupFailure = false) {
+    async render(testDiagnostics = false, skipSidebarWait = false) {
       await act(async () => root.render(<NativeDesktop testDiagnostics={testDiagnostics} />));
-      if (!expectStartupFailure)
+      if (!skipSidebarWait)
         await until(
           () =>
             calls.some((request) => request.method === 'directory') &&

@@ -183,7 +183,7 @@ Renderer按generation、Store和history epoch清空有界显示缓存，按会�
 
 ## Native 项目会话目录
 
-冷启动恢复上次会话时，Git 分支读取可能与审批或权限变化并发。若原快照已撤销且替代读取在等待合并计时器，[选择流程](../electron/caller/settings.ts)在同一连接和选择下提前执行已排队的 GET，仍按原截止时间等待。不会二次激活会话或从旧快照恢复操作权限。[冷启动回归](../test/native-caller.test.ts)复现了原先的 `native_selection_changed`。macOS 普通窗口从文件恢复分支连续两次重开均进入原会话。
+冷启动恢复上次会话时，Git 分支读取可能与审批或权限变化并发。若原快照已撤销且替代读取在等待合并计时器，[选择流程](../electron/caller/settings.ts)在同一连接和选择下提前执行已排队的 GET，仍按原截止时间等待。不会二次激活会话或从旧快照恢复操作权限。若首帧前快照再次失效，[Main](../electron/caller/request.ts)只在连接、主体、Store 和原选择仍一致时刷新。首次草稿读取失效时，[渲染进程](../src/desktop/use-session-selection.tsx)按原连接、Store、工作区、会话和选择序号核对状态，不重发激活、审批或输入。持续无法核实的权限仍不可用。[审批与草稿回归](../test/isolated/native-read-ownership-dom.test.tsx)覆盖恢复到审批处理后的草稿显示。[冷启动回归](../test/native-caller.test.ts)复现了原先的 `native_selection_changed`。macOS 普通窗口从文件恢复分支连续两次重开均进入原会话。
 
 
 长会话目录沿原侧栏滚动区虚拟化。单组超过 24 条已呈现记录时，只挂载视口附近的会话行，保留全部滚动高度；项目多时，短会话组距离视口较远则保留其位置，不挂载组内行。标题、原分组与顺序、展开状态和「显示更多」不变。所选、聚焦、有菜单或正在移动的会话仍有准确操作目标；方向键和 Home／End 按组内的原顺序跨过未挂载行，不改变会话状态。[列表入口](../../../packages/ui/src/desktop/sidebar-session-window.tsx) · [隔离回归](../../../packages/ui/test/isolated/desktop-sidebar-render.test.tsx)

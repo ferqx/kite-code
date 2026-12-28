@@ -451,6 +451,28 @@ describe('trusted worktree worker: real Git', () => {
     }
   });
 
+  test('a concurrent edit in a separate checkout preserves the original draft, index and branch', async () => {
+    const f = fixture();
+    const head = f.run(['rev-parse', 'HEAD']);
+    const index = readFileSync(join(f.source, '.git/index'));
+    const primary = join(f.source, 'tracked.txt');
+    const experiment = join(f.target, 'tracked.txt');
+    writeFileSync(primary, 'draft A');
+    success(await f.create());
+    expect(readFileSync(experiment, 'utf8')).toBe('original\n');
+    await Promise.all([
+      filesystem.promises.writeFile(primary, 'draft A continued'),
+      filesystem.promises.writeFile(experiment, 'experiment B'),
+    ]);
+    expect(readFileSync(primary, 'utf8')).toBe('draft A continued');
+    expect(readFileSync(experiment, 'utf8')).toBe('experiment B');
+    expect(readFileSync(join(f.source, '.git/index'))).toEqual(index);
+    expect(f.run(['rev-parse', 'HEAD'])).toBe(head);
+    expect((await f.prepareRemove()).businessOutcome).not.toBe('prepared');
+    writeFileSync(experiment, 'original\n');
+    success(await f.remove());
+    expect(readFileSync(primary, 'utf8')).toBe('draft A continued');
+  });
   test('lists exact paths, creates detached from frozen HEAD, preserves source files, removes normally', async () => {
     const f = fixture();
     const originalHead = f.run(['rev-parse', 'HEAD']);

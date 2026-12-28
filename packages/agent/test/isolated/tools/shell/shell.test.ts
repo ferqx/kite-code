@@ -591,3 +591,157 @@ test('the unified execute wrapper preserves an unconfirmed cancellation reason a
   });
   expect(started).toBe(0);
 });
+
+for (const state of [
+  'cancelled',
+  'succeeded',
+  'failed',
+  'unconfirmed',
+  'foreign',
+  'detached',
+] as const)
+  test(`model Shell settles ${state} on the original Job after the waiting tool is interrupted`, async () => {
+    const execute = createShellExtension({ job: definition() }).tools!.find(
+      (tool) => tool.id === 'shell.execute',
+    )!;
+    const ref: OperationRef = {
+      originStoreId: 'store',
+      sessionId: 's',
+      extensionId: 'builtin.shell',
+      key: 'owned-shell',
+      commandId: 'owning-operation',
+      executionId: 'original-job',
+    };
+    const executionId = 'e6c8e6bf-ccdd-4a0c-b247-d310e837ad78';
+    const controller = new AbortController();
+    const records = new Map<string, unknown>();
+    let admitted = 0;
+    let reads = 0;
+    let stops = 0;
+    const context = {
+      executionId,
+      signal: controller.signal,
+      async readDecisionToolResults() {
+        return [];
+      },
+      records: {
+        get: (key: string) => records.get(key) ?? null,
+        write: (entry: { key: string }) => records.set(entry.key, entry),
+      },
+      operations: {
+        async ensure() {
+          admitted++;
+          return ref;
+        },
+        async waitAny(originals: OperationRef[]) {
+          expect(originals).toEqual([ref]);
+          controller.abort(new AgentError('cancel_requested'));
+          throw controller.signal.reason;
+        },
+        async get(original: OperationRef) {
+          expect(original).toEqual(ref);
+          reads++;
+          if (state === 'unconfirmed') throw new AgentError('operation_not_found');
+          const status = reads === 1 ? 'running' : state;
+          return {
+            id: state === 'foreign' ? 'another-job' : ref.executionId,
+            sessionId: ref.sessionId,
+            originStoreId: ref.originStoreId,
+            definitionId: 'shell.command',
+            kind: 'job',
+            status,
+            result:
+              status === 'running'
+                ? null
+                : {
+                    outcome: status,
+                    content: 'original Shell receipt',
+                    details: {
+                      exitCode: status === 'succeeded' ? 0 : status === 'failed' ? 7 : 130,
+                    },
+                  },
+          };
+        },
+        async readOutput(original: OperationRef) {
+          expect(original).toEqual(ref);
+          return {
+            highWaterSeq: '2',
+            items: [
+              {
+                executionId: ref.executionId,
+                seq: '1',
+                throughSeq: '1',
+                droppedBytes: '0',
+                stream: 'stdout',
+                content: 'before-stop\n',
+              },
+              {
+                executionId: ref.executionId,
+                seq: '2',
+                throughSeq: '2',
+                droppedBytes: '0',
+                stream: 'stderr',
+                content: 'diagnostic\n',
+              },
+            ],
+          };
+        },
+        async cancel() {
+          stops++;
+          throw Error('must_not_issue_a_second_stop');
+        },
+      },
+    } as unknown as ToolContext;
+    const result = await execute.execute(
+      {
+        key: ref.key,
+        command: 'original command',
+        ...(state === 'detached' ? { cancellation: 'detached' as const } : {}),
+      },
+      context,
+    );
+    expect(admitted).toBe(1);
+    expect(reads).toBeGreaterThan(0);
+    expect(stops).toBe(0);
+    if (state === 'detached') {
+      expect(reads).toBe(1);
+      expect(result).toMatchObject({
+        outcome: 'succeeded',
+        details: {
+          ref,
+          status: 'running',
+          terminal: false,
+          session_id: 1,
+          execution_id: executionId,
+        },
+      });
+    } else if (state === 'unconfirmed' || state === 'foreign') {
+      expect(result).toMatchObject({
+        outcome: 'outcome_unknown',
+        details: {
+          ref,
+          code: 'shell_cancellation_unconfirmed',
+          session_id: 1,
+          execution_id: executionId,
+        },
+      });
+    } else {
+      expect(result).toMatchObject({
+        outcome: state,
+        details: {
+          ref,
+          execution_id: executionId,
+          session_id: 1,
+          terminal: true,
+          status: state,
+          stdout: 'before-stop\n',
+          stderr: 'diagnostic\n',
+          ...(state === 'succeeded'
+            ? { exit_code: 0 }
+            : state === 'failed'
+              ? { exit_code: 7 }
+              : {}),
+        },
+      });
+    }
+  });

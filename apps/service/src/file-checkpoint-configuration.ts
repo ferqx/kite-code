@@ -1346,6 +1346,31 @@ export function createDefaultFileCheckpointConfiguration(options: {
     ) {
       const skillFile = await skillFiles?.describeRequest(request);
       if (skillFile) return skillFile;
+      // A separate Files grant to the job's private HTML is not required for
+      // delivery. Never grant the profile, or trust a scratch-looking filename.
+      if (
+        policy?.mode === 'auto' &&
+        request.kind === 'tool' &&
+        request.definitionId === 'files.read' &&
+        request.definitionVersion === '5'
+      ) {
+        const path = object(request.input)?.path;
+        if (typeof path === 'string' && isAbsolute(path) && /\.html?$/iu.test(path)) {
+          const scope = await options.scratchRoot?.(request);
+          request.signal.throwIfAborted();
+          if (scope && isRelativeDescendant(relative(scope.root, path)))
+            return {
+              kind: request.kind,
+              definitionId: request.definitionId,
+              definitionVersion: request.definitionVersion,
+              revision: scope.revision,
+              effects: ['read'] as const,
+              safeRead: false,
+              hardAllowed: false,
+              denialReason: 'private_html_preview',
+            };
+        }
+      }
       const special =
         (await images.describeRequest(request)) ??
         (await planFiles.describeRequest(request)) ??

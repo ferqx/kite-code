@@ -103,14 +103,9 @@ import {
   shellSnapshotForHistory,
 } from '../worktree-host';
 import type { createBindings } from './create-bindings';
-import {
-  type DocumentScope,
-  documentOrigin,
-  verifyProjectRevision,
-  writeDocumentBases,
-} from './document-origin';
+import type { DocumentScope } from './document-origin';
 import { resolveSettings } from './resolve-settings';
-import { prepareSessionDocument } from './session-documents';
+import { createDocumentOutputCollection } from './session-documents';
 import {
   assertSelectedToolVersions,
   commandSkills,
@@ -1045,61 +1040,19 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
                     ),
                   },
                   scratch,
-                  outputCollection: {
-                    async prepare(context, identity, script, publication) {
-                      if (!processBindings.policyRuntime)
-                        throw new AgentError('execution_scope_unavailable');
-                      let origin: Awaited<ReturnType<typeof documentOrigin>>;
-                      if (publication?.kind === 'stage')
-                        await verifyProjectRevision(
-                          processBindings.policyRuntime,
-                          context.executionId,
-                          workspaceRoot,
-                          publication.source,
-                          context.signal,
-                        );
-                      if (script) {
-                        const key = JSON.stringify([context.sessionId, workspaceRoot]);
-                        let bases = documentBases.get(key);
-                        if (!bases) {
-                          bases = new Map();
-                          documentBases.set(key, bases);
-                        }
-                        const scope: DocumentScope = {
-                          expectedStoreId: command.originStoreId,
-                          subjectId: command.subjectId,
-                          workspace: workspaceRoot,
-                          protectedPaths: [
-                            ...(runShellOptions.host?.protectedRoots ?? []),
-                            ...(runShellOptions.host?.protectedFiles ?? []),
-                            options.profile.profilePath,
-                            options.profile.coordinationPath,
-                          ],
-                          bases,
-                        };
-                        await prepareSessionDocument(
-                          processBindings.policyRuntime,
-                          context,
-                          scope,
-                          identity.canonical,
-                          script,
-                        );
-                        await writeDocumentBases(scope, identity.canonical);
-                      }
-                      if (script || publication) {
-                        origin = await documentOrigin(script ?? '', workspaceRoot, publication, {
-                          storeId: command.originStoreId,
-                          sessionId: context.sessionId,
-                        });
-                      }
-                      const allocation =
-                        await processBindings.policyRuntime.prepareOutputCollection(
-                          context,
-                          identity,
-                        );
-                      return origin ? { ...allocation, documentOrigin: origin } : allocation;
-                    },
-                  },
+                  outputCollection: createDocumentOutputCollection({
+                    runtime: () => processBindings.policyRuntime,
+                    documentBases,
+                    workspace: workspaceRoot,
+                    expectedStoreId: command.originStoreId,
+                    subjectId: command.subjectId,
+                    protectedPaths: [
+                      ...(runShellOptions.host?.protectedRoots ?? []),
+                      ...(runShellOptions.host?.protectedFiles ?? []),
+                      options.profile.profilePath,
+                      options.profile.coordinationPath,
+                    ],
+                  }),
                 }
               : undefined,
           signal,
@@ -1191,6 +1144,10 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           ? effective.skills
           : projectSkills(root, userConfiguration.path, effective.skills);
       const configured = new Map(localSkills?.map((skill) => [skill.id, skill]));
+      const configuredIds = new Set(effective.skills?.map(({ id }) => id));
+      const discoveredProjectSkills = new Set(
+        localSkills?.filter(({ id }) => !configuredIds.has(id)).map(({ id }) => id),
+      );
       const modelSkills = options.desktopVisuals
         ? projectCatalogueSkills(localSkills, root, settings.workspace, current)
         : localSkills;
@@ -1277,6 +1234,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           skillAllowed: allowedSkill,
           skills: modelSkills,
           diagnosticSkills: localSkills,
+          discoveredProjectSkills,
           installedUserSkills,
           remoteSkills,
           selectedSkills: skillSelection,

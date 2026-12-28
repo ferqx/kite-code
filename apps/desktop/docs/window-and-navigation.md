@@ -204,7 +204,7 @@ Word、Excel 和 PDF 的[交付文件预览](../src/native-file-preview.tsx)从�
 
 内置 `docx`、`xlsx` 和 `pptx` 使用 OfficeCLI 技能，同一目录提供 OfficeCLI 通用项和专项项。编辑时 `officecli` 由当前受管 Shell 解析。`pdf` 沿用原内置来源。下方记录保留切换前针对原技能的 Windows 实测。 [当前 Skill 资产](../../../packages/agent/src/tools/documents/README.md#内置-office-skills)
 
-XLSX 预览使用固定 ExcelJS 浏览器包，将 SpreadsheetML 和扩展属性的合法命名空间前缀解析到原有元素读取器。OfficeCLI 创建的文件、修改过的现有文件和无前缀工作簿使用相同的原件、归档准入和选区逻辑；不重写或重新打包用户文件。[真实 OfficeCLI 产物回归](../test/isolated/officecli-xlsx-preview.test.ts)
+XLSX 预览使用固定 ExcelJS 浏览器包，将 SpreadsheetML 和扩展属性的合法命名空间前缀解析到原有元素读取器。表格关系支持相对路径和从包根开始的 `/xl/tables/` 路径，外部目标不作为包内表格解析。OfficeCLI 创建的文件、修改过的现有文件和无前缀工作簿使用相同的原件、归档准入和选区逻辑；不重写或重新打包用户文件。[真实 OfficeCLI 产物回归](../test/isolated/officecli-xlsx-preview.test.ts)
 
 Excel 网格按设备像素对齐共享边界，绘制和虚拟测量使用相同的尺寸。网格预留纵向滚动条空间，并在 iframe 尺寸变化后于下一次绘制前更新缩放。自动适应的下限见[产品手册](../../../docs/handbook/clients/desktop/README.md#办公文件基础操作)。在 Windows x64 的隔离 Electron 44.3.0 窗口以 150% 显示缩放运行[窄宽往返回归](../test/isolated/office-readonly-host.test.ts)，从 640 px 连续分步收至 320 px 后展开，逐帧核对文字尺寸、格线、滚动范围和工作表标签位置，并横向滚动至最右列。
 

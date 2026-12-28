@@ -210,6 +210,23 @@ export function captureMacosHostLaunch(
     .filter(existsSync)
     .map((path) => realpathSync.native(path));
   system.push(...toolchains.map((root) => root.canonical));
+  // Homebrew Node opens its compiled-in OpenSSL configuration before running
+  // any project script. Admit only that regular file, never its etc directory.
+  const nodeConfigs = () =>
+    ['/opt/homebrew', '/usr/local'].flatMap((prefix) => {
+      const path = join(prefix, 'etc/openssl@3/openssl.cnf');
+      try {
+        const file = lstatSync(path);
+        return file.isFile() &&
+          file.nlink === 1 &&
+          realpathSync.native(path) === path &&
+          !within(workspace.canonical, path)
+          ? [path]
+          : [];
+      } catch {
+        return [];
+      }
+    });
   return (command: string, shell: string, context: JobContext): PreparedMacosShellLaunch => {
     verifyLaunchIdentities(bindings);
     privateFiles.verify();
@@ -431,7 +448,7 @@ export function captureMacosHostLaunch(
           throw Error('installation_scope_changed');
       }
       const publish = publication ? join(workspace.canonical, publication) : undefined;
-      const compile = (port = 0) =>
+      const compile = (port = 0, bases: string[] = []) =>
         isolated
           ? confinedProfile(
               testView || readOnly ? temp : scratch!.root.canonical,
@@ -443,6 +460,9 @@ export function captureMacosHostLaunch(
               privateFiles.missingParents,
               {
                 maps: [...system, ...roots],
+                ...(testView && !operands && /(?:^|&&)\s*node /u.test(command)
+                  ? { readFiles: nodeConfigs() }
+                  : {}),
                 ...(extra ? { readFiles: [extra.canonical] } : {}),
                 loopback: local?.network === 'local_ip',
                 localConnect: local?.network === 'localhost',
@@ -450,8 +470,14 @@ export function captureMacosHostLaunch(
                 ...(publish
                   ? {
                       publish,
-                      readFiles: [workspace.canonical],
-                      metadata: [...ancestors(workspace.canonical), publish],
+                      readFiles: [workspace.canonical, ...bases],
+                      metadata: [
+                        ...new Set([
+                          ...ancestors(workspace.canonical),
+                          publish,
+                          ...bases.flatMap(ancestors),
+                        ]),
+                      ],
                     }
                   : {}),
               },
@@ -577,6 +603,19 @@ export function captureMacosHostLaunch(
             : {}),
         cleanup,
       };
+      if (publish)
+        launch.bindDocumentBases = (paths) => {
+          // Only the host's checkout snapshot supplies these relative names. Never
+          // derive grants from the helper's mutable job files or its arguments.
+          const bases = paths.map((path) => {
+            if (!path.split(sep).every(isSessionOutputName)) throw Error('document_base_invalid');
+            return join(workspace.canonical, path);
+          });
+          const selected = compile(0, bases);
+          if (Buffer.byteLength(selected) > 128 * 1024) throw Error('host_shell_profile_too_large');
+          launch.argv[1] = selected;
+          launch.profileDigest = createHash('sha256').update(selected).digest('hex');
+        };
       if (testView)
         launch.prepareView = async (signal) => {
           const excluded = [

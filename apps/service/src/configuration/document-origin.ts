@@ -232,9 +232,11 @@ export async function localDocument(
 }
 
 export async function writeDocumentBases(scope: DocumentScope, temp: string) {
-  if (scope.bases.size)
-    await writeFile(join(temp, 'document-bases.json'), JSON.stringify([...scope.bases.values()]), {
+  const bases = [...scope.bases.values()];
+  if (bases.length)
+    await writeFile(join(temp, 'document-bases.json'), JSON.stringify(bases), {
       flag: 'wx',
       mode: 0o600,
     });
+  return bases.map(({ path }) => path);
 }

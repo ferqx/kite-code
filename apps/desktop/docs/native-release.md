@@ -127,6 +127,8 @@ macOS arm64 和 x64 均为本地候选。以下签名证据限 arm64。桌面专
 
 macOS 普通 Native 启动直接读取外层和 Service 清单，核对所用入口和 SQLite 配置。Main 和配套 Service 都跳过客户端内容的递归校验。归档与发行核验继续由各自命令执行。[macOS 启动契约回归](../../service/test/isolated/native-runtime-startup.test.ts)
 
+从源码构建 macOS 和 Windows 的 Electron 制品时，目标 Electron 的 Node 模式通过 Service 使用的 `#kite-runtime/undici` 映射导入 `Agent`、`ProxyAgent` 和 `WebSocket`。映射失效、缺少导出或类型不符都会中止构建。macOS 封装已有 `--native` 候选时静态核对包内映射、适配模块原文和 CommonJS 文件，拒绝旧适配模块，不执行输入候选的代码。这些检查不启动 Service、不连接网络、不读取用户 Profile。[构建检查](../../../scripts/release/terminal-bundle.ts) · [Node 正负对照](../../../tests/isolated/unified-agent/windows-desktop-runtime.test.ts)
+
 ### Windows x64 离线安装
 
 Windows x64 离线 `.exe` 接受 `--desktop-only true` 生成的 Native 归档。构建包含桌面 Main、renderer 和本地 Service。原生绑定、辅助程序、PDF 字体和 WASM 分别计入完整清单。安装包只接受携带一份外层 Electron 的桌面专用 Node 制品，并拒绝 `node_modules` 和旧 Bun 运行文件。桌面窗口、候选验证器和配套 Service 使用同一份分发内的 Electron。旧桌面包仍按原清单核验，以便替换和移除。

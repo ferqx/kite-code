@@ -4,7 +4,7 @@
 
 macOS 的[原 Worker leaf](process/worker-thread.darwin.ts)在可信 preload 中自捕原 Mach send-right，以 pthread／Mach thread ID 独立核身份；父[唯一 owner](process/owned-worker.ts)保原权到 DEAD_NAME，再分别核 thread/task 权准确释放。SEND、thread_info 错误或运行时 close 事件不授死亡，释放未知保原权和原失败，五秒收尾期限不放宽业务执行预算。库只在显式调用时从固定 libSystem lazy-load，import无原生 I/O；不添加全局资源登记或停止其他线程的权。取舍及固定上游依据见[原 Worker Note](../../../../.agents/notes/implemented/bug-fix/2026-10-13-owned-worker-termination.md)。这项本机收尾不解除 Win/Linux、全 Runtime census、VM/RSS 或阶段门禁。
 
-Electron Node 的 Worker 身份获取、关闭信号和原 Mach 线程确认共同计入五秒收尾期限。超过期限返回 `worker_exit_unconfirmed` 并保留已取得的原线程证据。 [固定阻塞 Worker 回归](../../../../tests/e2e/electron-node-runtime.test.ts)
+Electron Node 的 Worker 身份获取、关闭信号和原 Mach 线程确认共同计入五秒收尾期限。独立的 [PDF 助手构建](../tools/documents/build-assets.ts)按自身入口定位包内 `storage/worker/observer-preload.js`，共享模块与源码的定位规则保持独立。超过期限返回 `worker_exit_unconfirmed` 并保留已取得的原线程证据。 [固定阻塞 Worker 回归](../../../../tests/e2e/electron-node-runtime.test.ts)
 
 [纯身份入口](../profile.ts) `@kite-ai/agent/profile` 只使用 Node 模块解析 canonical dataRoot、逻辑 profile、稳定 `profileAccessKey` 和路径，import/select 不创建文件或授予锁。显式宿主入口 [profile-access](../profile-access.ts) 由当前宿主调用原生平台端口。公开普通 `acquireProfileAccess(options)` 固定 shared，内部维护-exclusive 入口独立。模块导入不取得锁。
 

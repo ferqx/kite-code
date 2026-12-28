@@ -126,6 +126,8 @@ export const additionalFailureExplanations: Readonly<Record<string, string>> = {
 
 // Only verified pre-dispatch reasons qualify. A tool can return identical text as ordinary data.
 export const denialExplanations: Readonly<Record<string, string>> = {
+  private_html_preview:
+    'The private HTML preview was not read. Do not request wider access. Use the original document checks and report any unverified layout. A valid attachment can still be published unless visual verification was required before delivery.',
   shell_workdir_unavailable:
     'The requested workdir is unavailable. Check that it exists, is a directory, and is accessible. Omit workdir only if the session default directory is the intended location.',
   shell_network_permission_required:

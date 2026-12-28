@@ -129,6 +129,8 @@ export async function createWorkspaceAssembly(options: {
   skills?: readonly JsonObject[];
   /** Effective configuration, before any model catalogue metadata projection. */
   diagnosticSkills?: readonly JsonObject[];
+  /** Implicitly discovered at admission, excluding configured and explicitly selected skills. */
+  discoveredProjectSkills?: ReadonlySet<string>;
   remoteSkills?: import('./mcp-skills').McpSkills;
   installedUserSkills?: readonly InstalledUserSkill[];
   /** Original per-Run selectors from the configured catalogue; never a path or capability. */
@@ -365,7 +367,7 @@ export async function createWorkspaceAssembly(options: {
     const optionalCatalogueIds = new Set(
       selectedBindings.flatMap((entry) =>
         entry.installed?.plugin ||
-        (entry.installed &&
+        ((entry.installed || options.discoveredProjectSkills?.has(entry.id)) &&
           options.selectedSkills === undefined &&
           options.inheritedSkillIds === undefined) ||
         initial.states.some((state) => state.id === entry.id && state.source?.origin === 'profile')

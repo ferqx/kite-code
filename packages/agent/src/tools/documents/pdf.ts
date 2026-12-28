@@ -219,6 +219,33 @@ async function acquire(signal: AbortSignal) {
     });
   }
 }
+export async function withPdfWorkerCleanup<T>(
+  parse: () => Promise<T>,
+  terminate: () => Promise<void>,
+): Promise<T> {
+  let parsed: { value: T } | { error: unknown };
+  try {
+    parsed = { value: await parse() };
+  } catch (error) {
+    parsed = { error };
+  }
+  try {
+    await terminate();
+  } catch (error) {
+    // Keep the original cleanup evidence. Never expose page content or worker diagnostics.
+    const pdfParser =
+      'value' in parsed
+        ? 'succeeded'
+        : parsed.error instanceof AgentError && /^pdf_[a-z_]+$/.test(parsed.error.code)
+          ? parsed.error.code
+          : 'failed';
+    if (error instanceof Error) Object.assign(error, { pdfParser });
+    throw error;
+  }
+  if ('error' in parsed) throw parsed.error;
+  return parsed.value;
+}
+
 /** Finite per-request worker lifetime; no PDF parser runs on the Service event loop. */
 export async function readPdf(
   bytes: Uint8Array,
@@ -260,33 +287,39 @@ export async function readPdf(
     owned = createOwnedWorker(asset.worker);
     const worker = owned.worker;
     const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(60000)]);
-    return await new Promise<PdfResult>((resolve, reject) => {
-      const finish = (error?: unknown, result?: PdfResult) => {
-        requestSignal.removeEventListener('abort', abort);
-        error ? reject(error) : resolve(result!);
-      };
-      const abort = () => finish(requestSignal.reason);
-      requestSignal.addEventListener('abort', abort, { once: true });
-      worker.onerror = (event) =>
-        finish(Object.assign(new AgentError('pdf_worker_failed'), { cause: event.message }));
-      worker.onmessage = (event: MessageEvent<PdfResult & { error?: string }>) =>
-        event.data.error ? finish(new AgentError(event.data.error)) : finish(undefined, event.data);
-      if (requestSignal.aborted) abort();
-      else
-        worker.postMessage({
-          bytes: Uint8Array.from(bytes),
-          start,
-          count: end - start + 1,
-          mode,
-          textLayer: input.textLayer,
-        });
-    });
+    const original = owned;
+    return await withPdfWorkerCleanup(
+      () =>
+        new Promise<PdfResult>((resolve, reject) => {
+          const finish = (error?: unknown, result?: PdfResult) => {
+            requestSignal.removeEventListener('abort', abort);
+            error ? reject(error) : resolve(result!);
+          };
+          const abort = () => finish(requestSignal.reason);
+          requestSignal.addEventListener('abort', abort, { once: true });
+          worker.onerror = (event) =>
+            finish(Object.assign(new AgentError('pdf_worker_failed'), { cause: event.message }));
+          worker.onmessage = (event: MessageEvent<PdfResult & { error?: string }>) =>
+            event.data.error
+              ? finish(new AgentError(event.data.error))
+              : finish(undefined, event.data);
+          if (requestSignal.aborted) abort();
+          else
+            worker.postMessage({
+              bytes: Uint8Array.from(bytes),
+              start,
+              count: end - start + 1,
+              mode,
+              textLayer: input.textLayer,
+            });
+        }),
+      async () => {
+        await original.terminate();
+        closed = true;
+      },
+    );
   } finally {
     // Never release a parser slot while its original worker may still be live.
-    if (owned) {
-      await owned.terminate();
-      closed = true;
-    }
     if (!owned || closed) {
       active--;
       for (const wake of waiters) wake();

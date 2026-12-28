@@ -178,6 +178,31 @@ function replaceUpstream(
   return source.replaceAll(pattern, () => replacement);
 }
 
+const desktopUndiciShim = `import undici from './undici.cjs';
+export const { Agent, ProxyAgent, WebSocket } = undici;
+`;
+
+export function writeDesktopUndiciShim(vendor: string): void {
+  writeFileSync(join(vendor, 'undici.mjs'), desktopUndiciShim);
+}
+
+/** Prebuilt DMGs must not execute code supplied via --native. */
+export function verifyDesktopUndici(root: string): void {
+  const code = join(root, 'code');
+  const { imports } = JSON.parse(readFileSync(join(code, 'package.json'), 'utf8'));
+  if (
+    imports?.[desktopModuleSpecifier('undici')] !== './vendor/undici.mjs' ||
+    readFileSync(join(code, 'vendor/undici.mjs'), 'utf8') !== desktopUndiciShim ||
+    !existsSync(join(code, 'vendor/undici.cjs'))
+  )
+    throw Error('desktop_undici_module_invalid');
+}
+
+/** Link from the code package so the Service's actual import map is exercised. */
+export const desktopUndiciLinkProbe = `import {Agent, ProxyAgent, WebSocket} from '#kite-runtime/undici';
+if (![Agent, ProxyAgent, WebSocket].every(value => typeof value === 'function'))
+  throw new TypeError('desktop_undici_export_not_constructor');`;
+
 /** Bundle the remaining JS against the lockfile and copy only the host runtime assets. */
 export async function buildDesktopRuntime(
   repository: string,
@@ -390,10 +415,7 @@ export async function buildDesktopRuntime(
       join(vendor, 'undici.cjs'),
       'cjs',
     );
-    writeFileSync(
-      join(vendor, 'undici.mjs'),
-      `import undici from './undici.cjs';\nexport const { Agent, ProxyAgent } = undici;\n`,
-    );
+    writeDesktopUndiciShim(vendor);
     await bundle(
       join(dirname(privateService.resolve('ws/package.json')), 'wrapper.mjs'),
       join(vendor, 'ws.mjs'),

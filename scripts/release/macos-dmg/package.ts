@@ -16,6 +16,7 @@ import { acquireArtifactAccess } from '@kite-ai/agent/artifact-access';
 import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-assets';
 import { macosDesktopRuntimeEntries } from '@kite-ai/service/runtime-assets';
 import { verifyPackagedGoogleOAuth } from '../../../apps/desktop/scripts/google-oauth-package';
+import { verifyDesktopUndici } from '../desktop-runtime';
 import { runNativeRelease } from '../native';
 import { rejectBundleOutput } from '../terminal-paths';
 import {
@@ -182,6 +183,7 @@ export async function buildMacosDmgCandidate(
       }
     })();
 
+    verifyDesktopUndici(join(stagedNative, 'terminal'));
     verifyMacosRendererPages(stagedNative, bundle.manifest.files);
     await verifyPackagedGoogleOAuth(join(stagedNative, 'app'), process.env);
     const version = bundle.terminal.manifest.productVersion;

@@ -857,6 +857,7 @@ export function useDesktopState(
       sessionId: string;
       freshPresentation?: boolean;
       preserveHistory?: boolean;
+      restored?: { storeId: string; viewSelection: number; workspaceId: string };
     };
   }>({});
   const sessionRecovery = useRef(new NativeSessionRecovery());

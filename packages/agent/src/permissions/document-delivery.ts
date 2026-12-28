@@ -236,16 +236,24 @@ export async function createDocumentDelivery(
   const reviewed = new Map<string, BoundDelivery>();
   return {
     inspect,
-    publication(value: Request & { workdir?: string }) {
+    publication(value: Request & { workdir?: string }, cwd: string, sessionId: string) {
       if (
         !binding ||
         options.platform !== 'darwin' ||
-        value.workdir !== undefined ||
+        !options.scratch ||
         value.gui ||
         !defaultShellScope(value.executionScope)
       )
         return;
-      return officePublication(value.command);
+      const publication = officePublication(value.command);
+      if (!publication || value.workdir === undefined) return publication;
+      const scratch = options.scratch.existingDirectory(sessionId, input.workspaceRoot);
+      if (
+        scratch?.canonical === cwd &&
+        (value.workdir === '$KITE_SCRATCH_DIR' || value.workdir === cwd)
+      )
+        return publication;
+      return undefined;
     },
     async publish(names: NonNullable<ReturnType<typeof officePublication>>) {
       if (!binding || !isDeepStrictEqual(await binding.bind(), binding.assets))

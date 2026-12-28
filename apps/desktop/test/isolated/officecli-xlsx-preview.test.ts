@@ -76,3 +76,42 @@ test('a rebound namespace stays foreign and the original prefix resumes in later
   expect(sheet.rowCount).toBe(4);
   expect(sheet.getCell('B4').result).toBe(87000);
 });
+
+test.each([
+  '../tables/table1.xml',
+  '/xl/tables/table1.xml',
+])('worksheet table relationship %s resolves to the archived table', async (target) => {
+  const source = new browser.Workbook();
+  const sheet = source.addWorksheet('问题索引');
+  sheet.addTable({
+    name: 'IssueIndex',
+    ref: 'A4',
+    columns: [{ name: '段落号' }, { name: '说明' }],
+    rows: [
+      ['M-01', '第一行\n第二行'],
+      ['E-01', '引用，🎯'],
+    ],
+  });
+  const zip = await JSZip.loadAsync(await source.xlsx.writeBuffer());
+  const path = 'xl/worksheets/_rels/sheet1.xml.rels';
+  const relationships = await zip.file(path)!.async('string');
+  expect(relationships).toContain('../tables/table1.xml');
+  zip.file(path, relationships.replace('../tables/table1.xml', target));
+  const bytes = await zip.generateAsync({ type: 'arraybuffer' });
+  await assertOfficeArchive(bytes);
+  const loaded = new browser.Workbook();
+  await loaded.xlsx.load(bytes);
+  const table = loaded.worksheets[0]!;
+  expect(table.getTable('IssueIndex').name).toBe('IssueIndex');
+  expect(table.getCell('A5').text).toBe('M-01');
+  expect(table.getCell('B5').text).toBe('第一行\n第二行');
+  expect(table.getCell('B6').text).toBe('引用，🎯');
+  zip.file(
+    path,
+    relationships.replace('../tables/table1.xml"', target + '" TargetMode="External"'),
+  );
+  const external = new browser.Workbook();
+  await expect(
+    external.xlsx.load(await zip.generateAsync({ type: 'arraybuffer' })),
+  ).rejects.toThrow('invalid table relationship');
+});

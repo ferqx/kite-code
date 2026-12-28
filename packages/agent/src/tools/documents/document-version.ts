@@ -78,8 +78,13 @@ export async function verifyDocumentBases(destination: string, signal?: AbortSig
         (await currentHash(workspace, base.path, signal)) === base.hash
       )
         continue;
-    } catch {
+    } catch (cause) {
       signal?.throwIfAborted();
+      if (!(cause instanceof Error && cause.message === 'document_base_changed'))
+        throw Error(
+          'document_source_unavailable: Cannot verify the original after checkout. Nothing published. Stop and ask before retrying.',
+          { cause },
+        );
     }
     throw Error(
       `document_version_conflict: ${base.path} changed or became unavailable after checkout. Nothing published. Latest local contents unknown. Omit stale draft values and ask before retrying from the latest saved file.`,

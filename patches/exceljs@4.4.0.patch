@@ -62,3 +62,16 @@ diff --git a/dist/exceljs.js b/dist/exceljs.js
                if (this.t === 'str') {
                  model.result = utils.xmlDecode(model.value);
                } else if (this.t === 'b') {
+@@ -12453,7 +12474,11 @@
+     model.tables = (model.tables || []).map(tablePart => {
+       const rel = rels[tablePart.rId];
+-      return options.tables[rel.Target];
++      // OfficeCLI writes package-absolute table relationships. The reader indexes
++      // these parts relative to xl/worksheets. Never resolve external targets.
++      if (!rel || rel.TargetMode === 'External') throw new Error('invalid table relationship');
++      const target = rel.Target.replace(/^\/xl\/tables\/([^/]+\.xml)$/, '../tables/$1');
++      return options.tables[target];
+     });
+     delete model.relationships;
+     delete model.hyperlinks;
+     delete model.comments;

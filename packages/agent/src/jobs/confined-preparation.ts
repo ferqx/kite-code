@@ -24,6 +24,7 @@ export interface PreparedMacosShellLaunch {
   identities: import('./launch-identity').LaunchIdentity[];
   runtimeTemp: import('./launch-identity').LaunchIdentity;
   profileDigest?: string;
+  bindDocumentBases?: (paths: readonly string[]) => void;
   bindEgress?: (port: number) => void;
   settleView?: (
     mode: 'inspect' | 'commit',

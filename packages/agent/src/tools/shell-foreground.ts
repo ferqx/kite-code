@@ -141,55 +141,56 @@ export async function completeForegroundShell(
     return await readForegroundShell(ref, context, timeoutMs, presentation);
   } catch (error) {
     if (!context.signal.aborted) throw error;
-    const deadline = performance.now() + 30000;
-    for (;;) {
-      let execution: PublicExecution | null;
-      try {
-        // The existing Runtime owns the attached stop. This is a pure same-ref
-        // read, not a second cancellation or a signal-independent Job restart.
-        execution = await context.operations.get(ref);
-      } catch {
-        return cancellationUnknown(ref, presentation);
-      }
-      if (execution) {
-        if (
-          execution.id !== ref.executionId ||
-          execution.sessionId !== ref.sessionId ||
-          execution.originStoreId !== ref.originStoreId ||
-          execution.kind !== 'job' ||
-          execution.definitionId !== 'shell.command'
-        )
-          return cancellationUnknown(ref, presentation);
-        if (['succeeded', 'failed', 'cancelled', 'outcome_unknown'].includes(execution.status)) {
-          const result = execution.result;
-          if (
-            !result ||
-            typeof result !== 'object' ||
-            Array.isArray(result) ||
-            result.outcome !== execution.status ||
-            typeof result.content !== 'string'
-          )
-            return cancellationUnknown(ref, presentation);
-          // Terminal Job status is published by the supervised Core path. Keep
-          // an actual failed/succeeded/unknown outcome, even if abort raced it.
-          const details = {
-            ref: ref as unknown as Json,
-            presentation,
-            execution: execution as unknown as Json,
-            cancellationObserved: true,
-          };
-          return {
-            outcome: execution.status as ToolResult['outcome'],
-            content: canonicalJson(details),
-            details,
-          };
-        }
-      }
-      if (performance.now() >= deadline) return cancellationUnknown(ref, presentation);
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
+    const execution = await reconcileShellCancellation(ref, context);
+    if (!execution) return cancellationUnknown(ref, presentation);
+    const details = {
+      ref: ref as unknown as Json,
+      presentation,
+      execution: execution as unknown as Json,
+      cancellationObserved: true,
+    };
+    return {
+      outcome: execution.status as ToolResult['outcome'],
+      content: canonicalJson(details),
+      details,
+    };
   }
 }
+
+/** Reconcile only the accepted Job; Runtime owns attached cancellation. */
+export async function reconcileShellCancellation(
+  ref: OperationRef,
+  context: ToolContext,
+  detached = false,
+): Promise<PublicExecution | null> {
+  const deadline = performance.now() + 30000;
+  for (;;) {
+    try {
+      // Exact-reference storage reads remain available after abort; never cancel or dispatch here.
+      const execution = await context.operations.get(ref);
+      if (execution) {
+        assertOriginalShell(ref, execution);
+        if (terminal.includes(execution.status)) {
+          const result = execution.result;
+          // Preserve a natural terminal outcome if it won the cancellation race.
+          return result &&
+            typeof result === 'object' &&
+            !Array.isArray(result) &&
+            result.outcome === execution.status &&
+            typeof result.content === 'string'
+            ? execution
+            : null;
+        }
+        if (detached) return execution;
+      }
+    } catch {
+      return null;
+    }
+    if (detached || performance.now() >= deadline) return null;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
 function cancellationUnknown(
   ref: OperationRef,
   presentation: 'exploration' | 'standalone',

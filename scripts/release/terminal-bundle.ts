@@ -72,7 +72,12 @@ import {
   copyWindowsSystemExecutable,
 } from './build-windows-terminal-launcher';
 import { assertCLIRegistrationRuntime, lockTerminalSelection } from './cli-registration';
-import { buildDesktopRuntime, buildDesktopWorkspace, desktopModuleMap } from './desktop-runtime';
+import {
+  buildDesktopRuntime,
+  buildDesktopWorkspace,
+  desktopModuleMap,
+  desktopUndiciLinkProbe,
+} from './desktop-runtime';
 import { type MacosTerminalSigning, signMacosTerminalCode } from './macos-dmg/terminal-signing';
 import { installRegistryRuntimeAssets, registryRuntimeCache } from './registry-runtime';
 import { buildTerminalSqliteEngine } from './sqlite-engine';
@@ -706,6 +711,13 @@ if(import.meta.main){const lease=acquireArtifactAccess({root:resolve(import.meta
         desktopModules,
         !!electronRuntime,
       );
+      if (electronExecutable)
+        await run(
+          electronExecutable,
+          ['--input-type=module', '-e', desktopUndiciLinkProbe],
+          join(root, 'code'),
+          true,
+        );
     } else {
       copyTerminalDependencies({
         repositoryRoot: repository,

@@ -1468,6 +1468,49 @@ test('desktop reports an installed disabled project Skill without exposing or lo
   }
 }, 20000);
 
+test('Desktop discovers project skills next turn and tolerates removal during unrelated work', async () => {
+  const f = await fixture(false, true);
+  try {
+    const dir = join(f.workspace, '.kite-code', 'skills', 'guide');
+    const file = join(dir, 'SKILL.md');
+    const install = () => {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(file, '---\nname: guide\ndescription: Project guide\n---\nPROJECT_BODY');
+    };
+    let n = 0;
+    async function load(id: string, change?: () => void) {
+      const commandId = 'guide-' + ++n;
+      f.load(id, change);
+      await f.runtime.submitCommand({
+        ...f.base,
+        commandId,
+        request: {
+          kind: 'run.start',
+          modelId: routeId('test', 'parent'),
+          content: 'Read guidance.',
+        },
+      });
+      const command = await f.runtime.waitForCommand(commandId);
+      const runId = (command.receipt as { runId: string }).runId;
+      const run = await f.store.getRun(runId);
+      expect(run?.status, run?.reason ?? '').toBe('completed');
+      const tool = (await f.store.listExecutions('s', 100)).find(
+        (e) => e.runId === runId && e.definitionId === 'skills.load',
+      );
+      return tool;
+    }
+    expect(await load('beta', install)).toMatchObject({ status: 'succeeded' });
+    expect(await load('guide')).toMatchObject({
+      status: 'succeeded',
+      result: { content: expect.stringContaining('PROJECT_BODY') },
+    });
+    expect(await load('beta', () => rmSync(file))).toMatchObject({ status: 'succeeded' });
+    expect((await load('guide'))?.status).toBe('failed');
+  } finally {
+    await f.close();
+  }
+}, 20000);
+
 test('shared Skill changes during a model turn preserve prior messages, tool results and definitions', async () => {
   const f = await fixture();
   try {

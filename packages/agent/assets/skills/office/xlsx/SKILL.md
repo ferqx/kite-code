@@ -19,6 +19,7 @@ Kite provides the bundled `officecli` on the Shell PATH. Start with the document
 - **Use standalone commands by default.** Set `$env:OFFICECLI_NO_AUTO_RESIDENT = '1'` in PowerShell or `export OFFICECLI_NO_AUTO_RESIDENT=1` in Git Shell and other POSIX shells in each call that edits the file. Group related edits with `officecli batch "$FILE" --json` using UTF-8 JSON on stdin. For large or replayable batches use `--input` with a unique file in scratch. This avoids native argument quoting issues with multiline text, non-ASCII text and formulas. If a task explicitly requires a resident session, open, edit, save and close it in the same Shell call. Check the exit status and batch result before proceeding.
 - **Publish once.** After validation, run a separate Shell call without workdir. Use the actual top-level scratch filename and final workspace filename (bare names, no directories). POSIX: `"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" publish --input 'sales.xlsx' --out 'sales.xlsx'`. PowerShell: `& $env:KITE_DOCUMENTS_BUN --no-install $env:KITE_DOCUMENTS_HELPER publish --input 'sales.xlsx' --out 'sales.xlsx'`. This saves and delivers the same verified bytes. Do not copy first or stage again. Existing targets are preserved. On failure check the final path before retrying. For an already saved file or an explicitly authorized different destination, use `stage --input` on the durable file only. Report the returned `absolutePath` using `[filename](<markdownTarget>)` verbatim.
 - **Check what is available.** Use `officecli help` for uncertain flags and check exit status or JSON instead of matching localized messages. Match the requested document language and formats. Use the available preview or viewer when visual verification is needed. Report the checks you actually ran.
+- **Verify the saved file before publishing.** Reopen the saved document, check the requested data, structure and edits, and resolve validation errors. HTML is optional. Inspect any preview output inside the same authorized scratch Shell call. Never request separate file access for a private preview. If a viewer is unavailable, publish the valid attachment and identify any unverified visual requirements. Honor explicit requirements to withhold delivery until visual verification. Never claim a failed check passed.
 - **Verify recovery before retrying.** If a call times out or encounters a file lock, inspect the original Shell result. Resume from the last confirmed scratch file once the process has stopped and the file is available.
 
 ## ⚠️ Help-First Rule
@@ -51,6 +52,8 @@ Before reaching for a command, know what a good xlsx looks like. These are the d
 
 ### All Excel files
 
+Preserve source identifiers exactly. For reports indexed by paragraph or section, use the labels in the source headings. Do not substitute line numbers. Check duplicate titles against their distinct source IDs, and verify strict threshold equality and missing values separately from zero.
+
 **Zero formula errors.** Every delivered workbook MUST have ZERO `#REF!`, `#DIV/0!`, `#VALUE!`, `#NAME?`, `#N/A`. No exceptions — guard denominators with `IFERROR` or `IF(x=0,...)`.
 
 **Formulas, not hardcoded values.** If a number can be computed from other cells, it is a formula. Hardcoding `5000` where `=SUM(B2:B9)` belongs breaks the contract that the workbook stays live when inputs change. This is the single most important rule in this skill.
@@ -63,7 +66,7 @@ Before reaching for a command, know what a good xlsx looks like. These are the d
 
 ### Visual delivery floor (applies to EVERY workbook)
 
-Before you declare done, run `officecli view "$FILE" html` and Read the returned HTML path to confirm all of these:
+Check saved values and styles, using an available viewer or optional inline HTML output for layout checks. Report any layout you could not verify.
 
 - **No `###` in any cell.** `###` means a column is too narrow for its widest value. Every column the user reads needs an explicit `width`. `###` in a delivered file is unfinished work, never "a small visual nit".
 - **No truncated titles.** Sheet titles, section headers, long labels must fit. Widen the column or apply `wrapText=true` on the cell.
@@ -213,7 +216,7 @@ For custom type coercion, pipe UTF-8 operations to batch stdin. Keep any generat
 
 Start wide, then narrow. `outline` first tells you what sheets exist and where the data is; jump into `view` / `get` / `query` only once you know where to look.
 
-Use a workbook viewer or preview to inspect changed sheets. If no viewer is available, use `officecli view "$FILE" html` for a structural check of columns, charts, placeholders and clipping. Deliver the saved workbook so the user can open it directly in Kite.
+Use a workbook viewer or preview to inspect changed sheets. If no viewer is available, you may use inline `officecli view "$FILE" html` output for a structural check of columns, charts, placeholders and clipping. Deliver the saved workbook so the user can open it directly in Kite.
 
 **Orient.** Sheets, dimensions, formula counts.
 
@@ -321,7 +324,7 @@ Chart types live under `officecli help xlsx chart` — the enum is long (20+). P
 
 **Move / resize a chart after create:** `set chart[N] --prop anchor="F5:N25"` (also `--prop x= --prop y= --prop width= --prop height=`). **Series are still immutable** — to add/change a series, `officecli remove` the chart and `officecli add` with the full series list. Note `remove chart[1]` shifts `chart[2] → chart[1]` and re-add **appends at the end** — to preserve chart order, remove all and rebuild in order.
 
-**Anchor sizing.** No auto-fit. A column chart with 5-6 categories + 2 series needs roughly `A5:L22` (12 cols × 18 rows) to show all labels uncut. Narrower and X-axis labels clip; wider and the chart can split across pages on print/export. If in doubt, start narrow, preview via `view html` (Read the returned HTML path), widen in increments. Page layout (below) is the other half of the fix.
+**Anchor sizing.** No auto-fit. A column chart with 5-6 categories + 2 series needs roughly `A5:L22` (12 cols × 18 rows) to show all labels uncut. Narrower and X-axis labels clip; wider and the chart can split across pages on print/export. If in doubt, start narrow, inspect available preview output, widen in increments. Page layout (below) is the other half of the fix.
 
 **Chart `dataRange` — always prefix with the sheet.** Even when the chart lives on the same sheet, write `dataRange="Summary!A17:C22"`, not `A17:C22`. The sheet-less form works inconsistently; the prefixed form is 100% reliable.
 
@@ -426,7 +429,7 @@ Your first workbook is almost never correct. Treat QA as a bug hunt, not a confi
    Outcome: charts/wide tables print without mid-chart splits; tall tables stay readable across natural page breaks. Apply to every sheet that holds a chart or a > 8-column table.
 7. If anything failed, fix, then **rerun the full cycle**. One fix commonly creates another problem.
 
-`officecli view issues` + `view html` are the structural QA pair: `issues` catches broken formulas and empty sheets; `view html` (Read the returned HTML path) catches `###`, truncation, and token leakage. Chart fill colors / theme tints can vary across viewers — spot-check in the user's target viewer when color fidelity matters.
+`officecli view issues` checks for broken formulas and empty sheets. Optional inline HTML output helps detect `###`, truncation, and token leakage. Chart fill colors / theme tints can vary across viewers — spot-check in the user's target viewer when color fidelity matters.
 
 ### Formula verification checklist
 
@@ -484,7 +487,7 @@ CLI constraints and gaps to work around — not defects in the output file.
 
 ### Renderer caveats (cross-viewer color fidelity)
 
-`officecli view html` is the right tool for structural QA (overflow, truncation, placeholder leakage, layout) — Read the returned HTML path. Some chart rendering details vary across the viewer the end user opens the file in. Observed divergences:
+`officecli view html` is the right tool for structural QA (overflow, truncation, placeholder leakage, layout) when its output is available in scratch. Some chart rendering details vary across the viewer the end user opens the file in. Observed divergences:
 
 - **Pie / doughnut fill colors may collapse to a single theme tint** in some viewers (slices look "all white" or "all one color"). The file may be fine in the user's target viewer.
 - **Line chart / column chart series colors may drift** from the workbook theme in some viewers.

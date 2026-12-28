@@ -163,14 +163,40 @@ function literalWrite(command: string) {
     return false;
   return block ? completeBlock(command, block) : line?.[0] === command;
 }
-export function projectScript(command: string) {
-  if (literalWrite(command) || ['build', 'format'].includes(packageTask(command) ?? ''))
-    return true;
+function namedProjectScript(command: string) {
   const script =
     /^(?:python3 (?:\.\/)?(?:[\w-]+\/)*[\w][\w-]*\.py|node (?:\.\/)?(?:[\w-]+\/)*[\w][\w-]*\.[cm]?js|bun run (?:\.\/)?(?:[\w-]+\/)*[\w][\w-]*\.[jt]s|(?:sh|bash) (?:\.\/)?(?:[\w-]+\/)*[\w][\w-]*\.sh)(?: [\w.-]+)*$/u.exec(
       command,
     );
-  if (script?.[0] === command) return true;
+  return script?.[0] === command;
+}
+
+// Reading a build result in the same invocation must not narrow the script's
+// inputs to just the filenames in argv. Keep the full command in the offline
+// project sandbox. Only one script and literal local checks qualify.
+function checkedProjectScript(command: string) {
+  if (!command.includes('&&') || /[\r\n]/u.test(command)) return false;
+  const parts = command.split('&&');
+  if (parts.length > 16) return false;
+  let scripts = 0;
+  for (const part of parts) {
+    const step = part.trim();
+    if (namedProjectScript(step)) {
+      if (++scripts > 1 || step.split(' ').includes('..')) return false;
+    } else if (
+      !/^(?:node|bun|python3) --version$/u.test(step) &&
+      !/^printf '[^'&]*'$/u.test(step) &&
+      !/^(?:cat|test -[efs]|ls(?: -l)?) (?:[\w-]+\/)*\w[\w.-]*$/u.test(step)
+    )
+      return false;
+  }
+  return scripts === 1;
+}
+
+export function projectScript(command: string) {
+  if (literalWrite(command) || ['build', 'format'].includes(packageTask(command) ?? ''))
+    return true;
+  if (namedProjectScript(command) || checkedProjectScript(command)) return true;
   // The entire interpreter program is opaque. The outer shell must pass a
   // single literal argument. No unquoted redirects, extra steps or expansions.
   const inline =

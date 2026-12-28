@@ -410,8 +410,10 @@ export function createBindings(
         execution.originStoreId !== owner.storeId ||
         execution.rootWorkCommandId !== owner.task ||
         execution.kind !== 'tool' ||
-        execution.definitionId !== 'files.view_images' ||
-        execution.definitionVersion !== '1'
+        !(
+          (execution.definitionId === 'files.view_images' && execution.definitionVersion === '1') ||
+          (execution.definitionId === 'files.read' && execution.definitionVersion === '5')
+        )
       )
         return null;
       const workspace = await resolveSessionExecutionRoot(policyRuntime, request);

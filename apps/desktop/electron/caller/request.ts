@@ -134,7 +134,9 @@ export async function invoke(
           ? selectionHint.sessionId
           : undefined;
       if (!restoreSelection) this.detachedSelection = undefined;
-      if (restoreSelection) {
+      if (restoreSelection && selectionHint) {
+        const restoring = this.selection + 1;
+        const subject = this.client.serverInfo?.subjectId;
         try {
           return await this.invoke({
             method: 'select',
@@ -143,6 +145,33 @@ export async function invoke(
           });
         } catch (error) {
           this.assertGeneration(generation);
+          // A same-session invalidation can retire the snapshot between activation and
+          // presenting the first frame. Recover with a GET only, never a second activation.
+          if (
+            error instanceof ClientError &&
+            error.code === 'native_selection_changed' &&
+            !this.wasSelectionDeleted(restoreSelection)
+          ) {
+            const current = () =>
+              this.selection === restoring &&
+              this.selected === restoreSelection &&
+              this.client.serverInfo?.storeId === selectionHint.storeId &&
+              this.client.serverInfo?.subjectId === subject;
+            if (current() && this.observer && !this.observationUnavailable) {
+              if (!this.controller.snapshot) {
+                this.scheduleSelectionRefresh(this.observer.signal);
+                await waitForWritableSelection(
+                  this,
+                  restoreSelection,
+                  selectionHint.storeId,
+                  generation,
+                );
+              }
+              this.assertGeneration(generation);
+              if (!current()) throw error;
+              return this.state();
+            }
+          }
           if (
             !this.wasSelectionDeleted(restoreSelection) &&
             (!(error instanceof ClientError) ||

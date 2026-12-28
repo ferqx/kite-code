@@ -2,7 +2,7 @@
 
 macOS 的 Auto 允许在受管 `$KITE_SCRATCH_DIR` 工作目录中离线生成。隔离启动限制工作区访问，保留运行时资源和必要临时目录。草稿不会自动成为交付物。
 
-发布时省略 workdir，单独运行 `"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" publish --input 'draft.pptx' --out '年度报告.pptx'`。仅[固定格式](../../permissions/document-delivery.ts)可使用此授权。源和目标都必须是单个可移植文件名，扩展名相同且属于 docx、xlsx、pptx、pdf。重新核对绑定后，宿主重新构造调用，只允许在工作区根创建指定目标。目标已存在时失败，仍需检查实际发布结果。
+发布时可省略 workdir，也可指定已核实的本任务临时目录，单独运行 `"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" publish --input 'draft.pptx' --out '年度报告.pptx'`。仅[固定格式](../../permissions/document-delivery.ts)可使用此授权。源和目标都必须是单个可移植文件名，扩展名相同且属于 docx、xlsx、pptx、pdf。重新核对绑定后，宿主重新构造调用，只允许在工作区根创建指定目标。目标已存在时失败，仍需检查实际发布结果。
 
 ## 内置 Office Skills
 
@@ -10,13 +10,13 @@ Kite 从 OfficeCLI 上游提交 `5fbf766` 改编三个办公技能。随包的 `
 
 构建核对清单里的字节数与摘要，将资源复制到 `skills/office`。知识源按 `builtin:office.<配置后缀>` 提供校验后的正文和声明的文本资源。四个技能目录直接位于只读的 `KITE_OFFICE_SKILLS_DIR` 下。技能直接调用随包工具目录中的 `officecli`，编辑、保存和收集产物沿当前 Shell 的授权、进程监督和 `KITE_OUTPUT_DIR`。 [资源清单](../../../assets/skills/office-manifest.json) · [构建](build-assets.ts) · [知识源](../../skills/office-source.ts) · [随包运行时取舍](../../../../../.agents/notes/implemented/architecture/2026-11-18-bundled-officecli-runtime.md)
 
-改编后的技能按 Shell 工具报告的环境执行，提供 PowerShell 和 Git Shell 示例。常规编辑通过标准输入把 UTF-8 JSON 传给单进程 `officecli batch`。编辑副本、必要的操作文件、校验结果和预览放在[任务临时目录](../../jobs/README.md#跨调用临时目录)。验证后只复制最终成品到持久位置。可用的预览或查看器用于版面复核，结构校验读取退出状态和 JSON 结果。 [Shell 约定](../shell.README.md) · [交付约定](../../business/output-collection.README.md)
+改编后的技能按 Shell 工具报告的环境执行，提供 PowerShell 和 Git Shell 示例。常规编辑通过标准输入把 UTF-8 JSON 传给单进程 `officecli batch`。编辑副本、必要的操作文件、校验结果和预览放在[任务临时目录](../../jobs/README.md#跨调用临时目录)。验证后只复制最终成品到持久位置。版面复核使用可用的预览或查看器。Auto 不允许 `read_file` 读取本任务临时目录的 HTML 预览。无可用预览时仍检查结构和成品内容，说明未核实的版面。引用保留来源编号，要求数据可编辑的图表需检查图表及其数据源。 [Shell 约定](../shell.README.md) · [交付约定](../../business/output-collection.README.md)
 
 ## 跨轮工作副本
 
 仅当用户要求取回本会话交付时，使用独立命令 `"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" history --input latest`。每页最多 20 项，下一页用返回的 next 值代替 latest。按文件 ID 选择 `checkout --input <fileId>`，回执中的 draft 是当前临时目录的工作副本。重复请求不得覆盖已编辑的副本。默认或显式 `--mode latest` 读取已核实来源的本地文件，仅原件缺失时取回归档。回执的 `source`、`modifiedSinceDelivery`、`localMissing`、`sha256` 分别说明来源、本地修改、原件缺失和实际副本摘要。显式恢复用 `--mode archived` 或 `--mode specific` 取指定 ID 的归档，直接另名发布。
 
-同一任务内，发布助手在提交前复核所有默认取回的原件，即使编辑器更改了草稿名。内容变化、删除、缺失后重现或无法安全读取都会触发 `document_version_conflict`，停止并告知用户。复核与排他创建是相邻的文件系统操作，无法锁定其他编辑器。
+同一任务内，发布助手在提交前复核所有默认取回的原件，即使编辑器更改了草稿名。内容变化、删除或缺失后重现触发 `document_version_conflict`。无法安全读取时报告 `document_source_unavailable`。两者均停止发布。复核与排他创建是相邻的文件系统操作，无法锁定其他编辑器。
 
 [Service](../../../../../apps/service/src/configuration/session-documents.ts)只为精确匹配的已授权命令读取当前主体、Store 和会话的交付记录，按原交付命令及工作区身份定位本地文件。读取归档时经 Artifact 逐块核对字节数与摘要。Job 只收到所选版本及发布校验所需的基线，工作副本随任务回收。跨轮保留复用原有交付引用，无单独的永久草稿，也无需另一份过期缓存。工作区本地后续未交付的更改不在历史快照内。
 
@@ -43,6 +43,8 @@ Excel 编辑后，先在工作副本上复核重要汇总格。内置 XLSX 技�
 ~~~
 
 `pdf-text` 从物理第 1 页起算，默认一页，单次最多 20 页。结果保留页标签、总页数、`nextPage` 和 `no_extractable_text` 状态。stdout 的 JSON 上限为 48 KiB，大结果可用 `--out` 排他保存到新的工作区 JSON 文件。`pdf-render` 单次最多四页，在 `--out` 指定的现有目录下创建专用子目录，stdout 返回所选 PNG 的绝对路径。模型通过后续显式调用 `view_images` 接收所需图像。 [PDF Skill](../../../assets/skills/office/pdf/SKILL.md#read-selected-pages)
+
+PDF 解析和 Worker 收尾分别判断。若收尾无法确认，助手保留原清理失败和解析阶段状态，只报告有限错误码，不返回页内容或文档路径，也不把解析完成当成交付成功。
 
 成功结束的 Shell 将当前输出目录交给现有收集器。非零退出按原 Shell 结果处理，结果未知时先核原执行。需要重新导出时，从已核实的可用源文件出发，使用当前 Shell 的输出目录。 [交付 owner](../../business/output-collection.README.md)
 

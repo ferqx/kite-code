@@ -1953,3 +1953,47 @@ test('default polling coalesces live rows and returns the terminal tail once', a
     await work.catch(() => undefined);
   }
 }, 12000);
+
+test('Run stop settles the model Shell tool against the original Job and does not wake the model', async () => {
+  const f = await fixture([calls(['exec_command', { cmd: 'printf original' }])], true);
+  const work = f.run();
+  void work.catch(() => {});
+  try {
+    const job = await until(
+      async () =>
+        (await f.store.listExecutions('s')).find((e) => e.definitionId === 'shell.command'),
+      (e) => e?.status === 'running',
+    );
+    const tool = (await f.store.listExecutions('s')).find(
+      (e) => e.definitionId === 'shell.execute',
+    )!;
+    await f.runtime.cancelRun({
+      expectedStoreId: f.expectedStoreId,
+      subjectId: 'owner',
+      commandId: 'stop-running',
+      sessionId: 's',
+      runId: tool.runId!,
+    });
+    await work;
+    expect(await f.store.getExecution(tool.id)).toMatchObject({
+      status: 'cancelled',
+      result: {
+        outcome: 'cancelled',
+        details: {
+          status: 'cancelled',
+          terminal: true,
+          execution_id: tool.id,
+          session_id: 1,
+          ref: { executionId: job!.id },
+          output: 'original durable output\n',
+        },
+      },
+    });
+    expect(await f.store.getExecution(job!.id)).toMatchObject({ status: 'cancelled' });
+    expect(f.started).toEqual([job!.id]);
+    expect(f.cancelled).toEqual([job!.id]);
+    expect(f.model.requests).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+});

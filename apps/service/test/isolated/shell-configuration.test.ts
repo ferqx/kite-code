@@ -618,7 +618,7 @@ test -e absent || echo missing`,
 nativeTest(
   'Auto runs ordinary compound commands and reviews outside reads and extra network scope',
   async () => {
-    for (const scenario of ['mixed', 'external', 'network'] as const) {
+    for (const scenario of ['mixed', 'external', 'parent', 'network'] as const) {
       const f = await fixture({
         historicalScope: true,
         mode: 'auto',
@@ -632,9 +632,11 @@ nativeTest(
         const cmd =
           scenario === 'mixed'
             ? 'cat input.txt && printf changed > effect'
-            : scenario === 'external'
-              ? 'cat ../outside.txt'
-              : 'cat input.txt';
+            : scenario === 'parent'
+              ? 'ls -la; find .. -name AGENTS.md -print; cat input.txt; find . -maxdepth 3 -type f -print'
+              : scenario === 'external'
+                ? 'cat ../outside.txt'
+                : 'cat input.txt';
         if (scenario === 'external') {
           writeFileSync(join(f.workspace, '../outside.txt'), 'outside');
           f.writeRetiredReviewer();

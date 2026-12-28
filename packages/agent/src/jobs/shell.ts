@@ -468,6 +468,11 @@ function shellJob(
       let releaseScratch: (() => void) | undefined;
       let proc: ChildProcess;
       try {
+        if (collection?.documentBasesForPublish) {
+          if (!confined?.bindDocumentBases)
+            throw new JobStartError(undefined, 'document_source_unavailable');
+          confined.bindDocumentBases(collection.documentBasesForPublish);
+        }
         releaseScratch = startPhase('scratch', () =>
           confined?.scratch?.acquire(context.executionId),
         );

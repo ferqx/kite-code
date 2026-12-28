@@ -119,10 +119,16 @@ test('project profile accepts complete literal jobs and excludes ambiguous targe
     'echo done >> docs/摘要.md',
     "cat <<'END' > file.md\ntext\nEND",
     'python3 scripts/build.py',
+    'node --version && node build.mjs && test -f preview.html && cat preview.html',
+    'python3 build.py && ls -l out/index.html',
     "node -e 'console.log(1)'",
   ])
     expect(projectScript(cmd)).toBe(true);
   for (const cmd of [
+    'node build.mjs && cat ../private.txt',
+    'node build.mjs && node second.mjs',
+    'node build.mjs && cat $HOME/secret',
+    'node build.mjs && rm -rf output',
     'echo hi > ../file.txt',
     'echo hi > .hidden/x.txt',
     'echo hi > package.json',

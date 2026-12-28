@@ -1,10 +1,69 @@
 import { createHash } from 'node:crypto';
 import { open, writeFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
-import type { AgentRuntime } from '@kite-ai/agent';
+import { AgentError, type AgentRuntime } from '@kite-ai/agent';
 import type { JobContext } from '@kite-ai/agent/extensions';
+import type { ShellOutputCollection } from '@kite-ai/agent/jobs/shell';
 
-import { type DocumentScope, localDocument, prefixes } from './document-origin';
+import {
+  type DocumentScope,
+  documentOrigin,
+  localDocument,
+  prefixes,
+  verifyProjectRevision,
+  writeDocumentBases,
+} from './document-origin';
+
+/** Bind the exact checkout snapshot to one approved producer before allocating its output. */
+export function createDocumentOutputCollection(
+  options: Omit<DocumentScope, 'bases'> & {
+    runtime: () => AgentRuntime | undefined | null;
+    documentBases: Map<string, DocumentScope['bases']>;
+  },
+): ShellOutputCollection {
+  const { workspace, subjectId, expectedStoreId, protectedPaths, documentBases } = options;
+  return {
+    async prepare(context, identity, script, publication) {
+      const runtime = options.runtime();
+      if (!runtime) throw new AgentError('execution_scope_unavailable');
+      if (publication?.kind === 'stage')
+        await verifyProjectRevision(
+          runtime,
+          context.executionId,
+          workspace,
+          publication.source,
+          context.signal,
+        );
+      let documentBasesForPublish: string[] | undefined;
+      if (script) {
+        const key = JSON.stringify([context.sessionId, workspace]);
+        let bases = documentBases.get(key);
+        if (!bases) {
+          bases = new Map();
+          documentBases.set(key, bases);
+        }
+        const scope = { workspace, subjectId, expectedStoreId, protectedPaths, bases };
+        await prepareSessionDocument(runtime, context, scope, identity.canonical, script);
+        const paths = await writeDocumentBases(scope, identity.canonical);
+        if (publication?.kind === 'publish' && paths.length) documentBasesForPublish = paths;
+      }
+      const origin =
+        script || publication
+          ? await documentOrigin(script ?? '', workspace, publication, {
+              storeId: expectedStoreId,
+              sessionId: context.sessionId,
+            })
+          : undefined;
+      const allocation = await runtime.prepareOutputCollection(context, identity);
+      return {
+        ...allocation,
+        ...(origin && { documentOrigin: origin }),
+        ...(documentBasesForPublish && { documentBasesForPublish }),
+      };
+    },
+  };
+}
+
 export function sessionDocumentRequest(command: string) {
   const prefix = prefixes.find((value) => command.trim().startsWith(value));
   if (!prefix) return;

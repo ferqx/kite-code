@@ -189,6 +189,9 @@ try {
   console.error(
     JSON.stringify({
       success: false,
+      ...(error instanceof Error && 'pdfParser' in error
+        ? { parser: error.pdfParser, cleanup: 'unconfirmed' }
+        : {}),
       error: error instanceof Error ? error.message.slice(0, 3000) : 'documents_failed',
     }),
   );

@@ -663,10 +663,14 @@ export function useSessionSelection(
     try {
       await readSelection(sessionId, current, nonce, epoch, { freshPresentation, admitted });
     } catch (error) {
-      // The existing read recovery can confirm this same activation. Keep the
-      // schedule page visible while the selected conversation is being verified.
+      // A restored or scheduled conversation can recover this read in place.
+      // Keep the current page visible while verifying the original selection.
       const code = error instanceof ClientError ? error.code : (error as Error)?.message;
-      if (keepPage !== 'scheduled' || code !== 'native_selection_changed') throw error;
+      if (
+        (admitted?.selection?.viewSelection === undefined && keepPage !== 'scheduled') ||
+        code !== 'native_selection_changed'
+      )
+        throw error;
     }
   }
   async function exitWorktree() {
@@ -726,10 +730,12 @@ export function useSessionSelection(
       freshPresentation = false,
       preserveHistory = false,
       admitted,
+      restored,
     }: {
       freshPresentation?: boolean;
       preserveHistory?: boolean;
       admitted?: NativeState;
+      restored?: { storeId: string; viewSelection: number; workspaceId: string };
     } = {},
   ) {
     if (!isCurrentRead(current, epoch, nonce)) return;
@@ -755,6 +761,24 @@ export function useSessionSelection(
     try {
       // Attach already activates a restored selection in this new generation.
       // Rebuild its readers without creating a second selection/reconciliation.
+      if (restored) {
+        const snapshot = await nativeReadDeadline(
+          bridge.request({ method: 'state', generation: current }),
+        );
+        if (!isCurrentRead(current, epoch, nonce)) return;
+        if (
+          !snapshot ||
+          !('generation' in snapshot) ||
+          snapshot.generation !== current ||
+          snapshot.selection?.storeId !== restored.storeId ||
+          snapshot.selection.viewSelection !== restored.viewSelection ||
+          snapshot.selection.session.workspaceId !== restored.workspaceId ||
+          snapshot.selection.session.id !== sessionId ||
+          snapshot.selection.session.deletedAt !== null
+        )
+          throw Error('native_selection_changed');
+        admitted = snapshot;
+      }
       let value: NativeResult =
         admitted ??
         (await nativeReadDeadline(
@@ -1056,6 +1080,15 @@ export function useSessionSelection(
           sessionId,
           freshPresentation,
           preserveHistory,
+          restored:
+            restored ??
+            (admitted?.selection?.viewSelection !== undefined
+              ? {
+                  storeId: admitted.selection.storeId,
+                  viewSelection: admitted.selection.viewSelection,
+                  workspaceId: admitted.selection.session.workspaceId,
+                }
+              : undefined),
         },
       }));
       throw cause;

@@ -81,6 +81,51 @@ test('cold attach waits for the queued same-session refresh after approval inval
   }
 });
 
+for (const persistent of [false, true]) {
+  test(`cold attach reads a retired snapshot without replaying activation (persistent failure: ${persistent})`, async () => {
+    const connection = client();
+    connection.serverInfo!.capabilities.push('session_state', 'session_reconciliation');
+    let activations = 0,
+      reads = 0;
+    connection.reconcileSessionState = (id) => {
+      activations++;
+      return connection.getView(id);
+    };
+    connection.getSessionState = async (id) => {
+      if (++reads === 1 || persistent) throw Error('refresh_failed');
+      return connection.getView(id);
+    };
+    const caller = new NativeCaller(connection, () => {});
+    try {
+      caller.prepareWorkspaceBranch = async () => {
+        // Branch preparation is independent of the selection GET.
+        await Bun.sleep(0);
+        caller.controller.invalidateSelection();
+        caller.permissionUnavailable = true;
+        caller.scheduleSelectionRefresh(caller.observer!.signal);
+        await caller.drainRefresh();
+      };
+      const state = (await caller.invoke({
+        method: 'attach',
+        sidebarPaging: true,
+        restoreSidebarSelection: { storeId: 'store', sessionId: 's' },
+      })) as NativeState;
+      expect(activations).toBe(1);
+      expect(reads).toBe(2);
+      expect(connection.writes).toBe(0);
+      if (persistent) {
+        expect(state.selection?.permissions).toBeUndefined();
+        expect(caller.controller.snapshot).toBeUndefined();
+      } else {
+        expect(state.selection?.session.id).toBe('s');
+        expect(state.selection?.permissionUnavailable).toBe(false);
+      }
+    } finally {
+      await caller.close();
+    }
+  });
+}
+
 test('dedicated preview geometry channel rejects foreign frames and cannot acknowledge a missing view or start caller', async () => {
   const auth = authority();
   const handlers = new Map<string, (event: IpcMainInvokeEvent, value: unknown) => unknown>();

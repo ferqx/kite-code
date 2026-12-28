@@ -8,10 +8,7 @@ import { registerObservationTests } from './native-read-ownership-dom/observatio
 
 registerObservationTests();
 
-test('a cached unavailable selection rereads the same activation and retires an accepted approval without replaying writes', async () => {
-  let unavailable = false,
-    recovered = false;
-  let originalState!: () => NativeState;
+function restoredApproval(): Interaction {
   const card: Interaction = {
     id: 'original-approval',
     originStoreId: 'store',
@@ -38,6 +35,67 @@ test('a cached unavailable selection rereads the same activation and retires an 
     acceptedDecisionRevision: null,
     state: 'pending',
   };
+  return card;
+}
+
+test('cold attach recovers a stale draft read with one pending approval and no second activation', async () => {
+  const card = restoredApproval();
+  let attempts = 0,
+    pending = true;
+  let snapshot!: () => NativeState;
+  const f = fixture((request) => {
+    if (request.method === 'attach' || request.method === 'state') {
+      const value = snapshot();
+      return { ...value, selection: { ...value.selection!, interactions: pending ? [card] : [] } };
+    }
+    if (request.method === 'draft.read' && request.sessionId === 'a' && ++attempts === 1)
+      throw Error('native_selection_changed');
+    return undefined;
+  });
+  snapshot = f.snapshot;
+  const doc = f.dom.window.document;
+  const failures: string[] = [];
+  const observer = new f.dom.window.MutationObserver(() => {
+    if (
+      doc.body.textContent?.includes('启动未完成') ||
+      doc.querySelectorAll('[aria-label="approval original-approval"]').length > 1
+    )
+      failures.push('invalid startup presentation');
+  });
+  observer.observe(doc.body, { childList: true, subtree: true, characterData: true });
+  try {
+    await f.render(false, true);
+    await until(
+      () => attempts >= 2 && !!doc.querySelector('[aria-label="approval original-approval"]'),
+    );
+    expect(doc.querySelector('.shell')).not.toBeNull();
+    expect(doc.querySelectorAll('[aria-label="approval original-approval"]')).toHaveLength(1);
+    expect(doc.body.textContent).toContain('待用户输入');
+    pending = false;
+    await f.notify();
+    await until(
+      () =>
+        promptValue(doc.querySelector('[role="textbox"][aria-label="当前会话私有草稿"]')) ===
+        'original text',
+    );
+    expect(failures).toEqual([]);
+    expect(f.calls.filter((r) => r.method === 'attach')).toHaveLength(1);
+    expect(
+      f.calls.filter((r) =>
+        ['select', 'interaction.answer', 'conversation.send', 'draft.write'].includes(r.method),
+      ),
+    ).toHaveLength(0);
+  } finally {
+    observer.disconnect();
+    await f.close();
+  }
+}, 12000);
+
+test('a cached unavailable selection rereads the same activation and retires an accepted approval without replaying writes', async () => {
+  let unavailable = false,
+    recovered = false;
+  let originalState!: () => NativeState;
+  const card = restoredApproval();
   const stale = (): NativeState => {
     const value = originalState();
     return {
