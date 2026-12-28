@@ -1185,13 +1185,16 @@ export async function createShellConfiguration(input: {
                     inspection: readOnly ? verifiedRead?.inspection : undefined,
                     worktreeRoots: readOnly && verifiedRead?.linkedGitRead ? linkedReads : roots,
                     scratchOnly,
-                    sessionReader: scratchOnly ? await documents.sessionReader(command) : undefined,
                     publicationTarget: publication?.target,
-                    document: publication
-                      ? { kind: 'publish', name: publication.target }
-                      : staged
-                        ? { kind: 'stage', source: staged.source }
-                        : undefined,
+                    outputCollection: documents.collection(
+                      command,
+                      publication
+                        ? { kind: 'publish', name: publication.target }
+                        : staged
+                          ? { kind: 'stage', source: staged.source }
+                          : undefined,
+                      scratchOnly ? classified.inputInvocation : undefined,
+                    ),
                     workspaceReadOnly: readOnly,
                     checkoutMarkers: readOnly ? verifiedRead?.checkoutMarkers : undefined,
                     testView,

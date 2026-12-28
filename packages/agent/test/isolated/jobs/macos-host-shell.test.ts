@@ -21,6 +21,7 @@ import {
 } from '../../../../../tests/fixtures/test-filesystem';
 import { ExecutionRuntime } from '../../../src/execution-runtime';
 import { detectCapabilities } from '../../../src/execution-runtime/capabilities';
+import { offerShellRecovery, takeShellRecovery } from '../../../src/execution-runtime/diagnosis';
 import type { JobDefinition, JobEvent, JobHandle } from '../../../src/extensions';
 import { launchIdentity } from '../../../src/jobs/launch-identity';
 import {
@@ -299,6 +300,50 @@ macTest(
     expect(JSON.stringify(events)).not.toContain('unrelated draft');
     expect(JSON.stringify(events)).not.toContain('metadata only');
     expect(readFileSync(marker, 'utf8')).toBe('metadata only');
+  },
+  20000,
+);
+
+macTest(
+  'a replacement process must not inherit a private Job input allocation',
+  async () => {
+    for (const privateInputs of [true, false]) {
+      let stage = '';
+      const job = createMacosHostShellJob({
+        ...options(),
+        outputCollection: {
+          async prepare(_context, temp) {
+            stage = temp.canonical;
+            const out = join(stage, 'out');
+            privateDirectory(out);
+            return {
+              env: { KITE_OUTPUT_DIR: out },
+              cleanupTransferred: true,
+              outputIdentity: launchIdentity(out),
+              ...(privateInputs ? { privateInputs: true as const } : {}),
+            };
+          },
+        },
+      });
+      const handle = await start(job, 'printf ok');
+      try {
+        const host = {
+          cwd: workspace,
+          projectCopy: false,
+          nativeAvailable: true,
+          verify() {},
+          async prepare() {
+            throw Error('unexpected launch');
+          },
+        };
+        offerShellRecovery(handle, host);
+        expect(takeShellRecovery(handle)).toBe(privateInputs ? undefined : host);
+        expect(terminal(await collect(job, handle)).result.outcome).toBe('succeeded');
+      } finally {
+        await job.dispose(handle);
+        if (stage) rmSync(stage, { recursive: true, force: true });
+      }
+    }
   },
   20000,
 );

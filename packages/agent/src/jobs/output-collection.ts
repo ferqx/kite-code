@@ -3,19 +3,22 @@ import type { PreparedShellOutputDirectory } from '../output-files';
 import { type LaunchIdentity, verifyLaunchIdentities } from './launch-identity';
 
 /** Selected by the host after dispatch authorization, before rewriting the helper argv. */
-export type DocumentPublication =
+export type DocumentOperation =
+  | {
+      kind: 'read';
+      invocation: string;
+      environment: () => Promise<Readonly<Record<string, string>>>;
+    }
   | { kind: 'stage'; source: string }
   | { kind: 'publish'; name: string };
 
 /** Host-only durable allocation. A resolved preparation transfers directory cleanup ownership. */
 export interface ShellOutputCollection {
-  /** Same exact selector and standalone command checked before materializing the Job input. */
-  isSessionDocumentRead?(command: string): boolean;
   prepare(
     context: JobContext,
     runtimeTemp: LaunchIdentity,
     command?: string,
-    publication?: DocumentPublication,
+    operation?: DocumentOperation,
   ): Promise<PreparedShellOutputDirectory>;
 }
 
@@ -57,6 +60,7 @@ export async function prepareShellOutputCollection(
       undefined,
       error instanceof Error &&
         [
+          'shell_asset_changed',
           'shell_scratch_capacity_exceeded',
           'session_document_not_found',
           'session_document_mismatch',

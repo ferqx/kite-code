@@ -505,6 +505,67 @@ function scanDanger(
   }
 }
 
+// Only one external invocation may receive private Job inputs. Accept shell setup,
+// sequencing and capturing its stdout, but no second program, redirect or evaluation.
+// The resource owner still has to validate the complete invocation and its operands.
+function singleInputInvocation(root: Node) {
+  let input: string | undefined;
+  let captured: string | undefined;
+  function visit(node: Node, depth: number): boolean {
+    if (depth > 12 || node.childCount > 32) return false;
+    if (node.type === 'program' || node.type === 'list')
+      return node.children.every(
+        (child) =>
+          !!child && (child.type === '&&' || child.type === ';' || visit(child, depth + 1)),
+      );
+    if (
+      node.type === 'variable_assignment' &&
+      !input &&
+      node.childCount === 3 &&
+      node.child(1)?.text === '='
+    ) {
+      const name = node.childForFieldName('name')?.text;
+      const value = node.childForFieldName('value');
+      if (
+        !name ||
+        !/^[a-z_][a-z_0-9]*$/u.test(name) ||
+        value?.type !== 'command_substitution' ||
+        value.firstChild?.type !== '$(' ||
+        value.childCount !== 3 ||
+        value.firstNamedChild?.type !== 'command'
+      )
+        return false;
+      captured = name;
+      return visit(value.firstNamedChild, depth + 1);
+    }
+    if (node.type !== 'command') return false;
+    const argv = node.children.map((part) => part?.text);
+    if (
+      !input &&
+      argv[0] === 'set' &&
+      argv.length === 2 &&
+      ['-e', '-u', '-eu', '-ue'].includes(argv[1]!)
+    )
+      return true;
+    if (!input && node.text === 'pwd') return true;
+    if (
+      captured &&
+      argv.length === 3 &&
+      argv[0] === 'printf' &&
+      literal(node.child(1)!)?.startsWith('%s') &&
+      argv[2] === `"$${captured}"`
+    )
+      return true;
+    if (input) return false;
+    // Keep original token spellings (including quotes). Only the gaps between
+    // complete tokens may be whitespace or backslash-newline continuations.
+    if (node.firstChild?.type !== 'command_name' || !argv[0]?.startsWith('"$')) return false;
+    input = argv.join(' ');
+    return true;
+  }
+  return visit(root, 0) ? input : undefined;
+}
+
 async function loadShellGrammar(signal?: AbortSignal) {
   let assets: readonly { path: string; digest: string }[];
   let language: Language;
@@ -590,6 +651,8 @@ export async function createShellCommandPolicy(input: {
     signal?: AbortSignal,
     cwd?: string,
   ): Promise<{
+    /** Single invocation in a closed shell expression. Never a permission grant. */
+    inputInvocation?: string;
     /** File selection only. Never use grouped commands for read or prefix grants. */
     groupedCommands?: readonly (readonly string[])[];
     /** Parsed commands with redirections. Never used for read proofs or prefix grants. */
@@ -755,8 +818,13 @@ export async function createShellCommandPolicy(input: {
               }
               return true;
             });
+          const inputInvocation =
+            command.includes('"$') && !tree.rootNode.hasError
+              ? singleInputInvocation(tree.rootNode)
+              : undefined;
           const syntax = {
             plainCommands: grouped ? null : literals,
+            ...(inputInvocation ? { inputInvocation } : {}),
             ...(!tree.rootNode.hasError &&
             (grouped || !literals) &&
             exact.every((words) => words !== null)

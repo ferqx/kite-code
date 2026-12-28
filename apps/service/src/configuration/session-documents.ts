@@ -23,9 +23,8 @@ export function createDocumentOutputCollection(
 ): ShellOutputCollection {
   const { workspace, subjectId, expectedStoreId, protectedPaths, documentBases } = options;
   return {
-    isSessionDocumentRead: (command) =>
-      command.trim().startsWith('"$KITE_DOCUMENTS_BUN"') && !!sessionDocumentRequest(command),
-    async prepare(context, identity, script, publication) {
+    async prepare(context, identity, script, operation) {
+      const publication = operation?.kind === 'read' ? undefined : operation;
       const runtime = options.runtime();
       if (!runtime) throw new AgentError('execution_scope_unavailable');
       if (publication?.kind === 'stage')
@@ -37,6 +36,9 @@ export function createDocumentOutputCollection(
           context.signal,
         );
       let documentBasesForPublish: string[] | undefined;
+      const read = operation?.kind === 'read' ? operation : undefined;
+      const request = script ? sessionDocumentRequest(read?.invocation ?? script) : undefined;
+      const env = read && request ? await read.environment() : undefined;
       if (script) {
         const key = JSON.stringify([context.sessionId, workspace]);
         let bases = documentBases.get(key);
@@ -45,7 +47,8 @@ export function createDocumentOutputCollection(
           documentBases.set(key, bases);
         }
         const scope = { workspace, subjectId, expectedStoreId, protectedPaths, bases };
-        await prepareSessionDocument(runtime, context, scope, identity.canonical, script);
+        if (request)
+          await prepareSessionDocument(runtime, context, scope, identity.canonical, request);
         const paths = await writeDocumentBases(scope, identity.canonical);
         if (publication?.kind === 'publish' && paths.length) documentBasesForPublish = paths;
       }
@@ -59,6 +62,8 @@ export function createDocumentOutputCollection(
       const allocation = await runtime.prepareOutputCollection(context, identity);
       return {
         ...allocation,
+        ...(env && { env: { ...allocation.env, ...env } }),
+        ...(request && { privateInputs: true }),
         ...(origin && { documentOrigin: origin }),
         ...(documentBasesForPublish && { documentBasesForPublish }),
       };
@@ -87,12 +92,11 @@ export async function prepareSessionDocument(
   context: JobContext,
   scope: DocumentScope,
   temp: string,
-  command: string,
+  request: NonNullable<ReturnType<typeof sessionDocumentRequest>>,
 ) {
-  const request = sessionDocumentRequest(command);
-  if (!request) return;
   const { signal, sessionId } = context;
   const source = { expectedStoreId: scope.expectedStoreId, subjectId: scope.subjectId, sessionId };
+  let selector = request.id;
   let beforeKey: string | undefined;
   const metadata = join(temp, 'session-document.json');
   do {
@@ -109,7 +113,7 @@ export async function prepareSessionDocument(
         item.storeId === source.expectedStoreId &&
         item.locator.kind === 'delivery',
     );
-    if (request.kind === 'history' && request.id === 'latest') {
+    if (request.kind === 'history' && selector === 'latest') {
       await writeFile(
         metadata,
         JSON.stringify({
@@ -126,9 +130,9 @@ export async function prepareSessionDocument(
       );
       return;
     }
-    const item = entries.find((entry) => entry.fileId === request.id);
+    const item = entries.find((entry) => entry.fileId === selector);
     if (item && request.kind === 'history') {
-      request.id = 'latest';
+      selector = 'latest';
       if (!page.nextCursor) break;
     } else if (item) {
       const record = await runtime.resolveOutputFile({ ...source, target: item });

@@ -585,6 +585,7 @@ function shellJob(
         !confined.recoveryGrant &&
         (!collection ||
           (collection.outputIdentity &&
+            !collection.privateInputs &&
             !collection.documentOrigin &&
             collection.outputIdentity.canonical === resolve(confined.temp, 'out')))
       )

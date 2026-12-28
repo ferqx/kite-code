@@ -401,7 +401,10 @@ nativeTest(
         0,
         commands.length,
         `${helper} history --input latest`,
-        `${helper} checkout --input ${original.fileId}`,
+        `set -e\n${helper} history --input latest`,
+        `pwd && ${helper} history --input latest`,
+        `result=$( ${helper} history --input latest ) && printf '%s' "$result"`,
+        `set -eu\n${helper} checkout --input '${original.fileId}'`,
         `test -z "$KITE_DOCUMENTS_HELPER$KITE_DOCUMENTS_BUN$KITE_DOCUMENTS_NODE" && test "$(cat version-${original.fileId}.xlsx)" = 649`,
       );
       await f.submit('next');
@@ -409,13 +412,15 @@ nativeTest(
       const jobs = (await f.store.listExecutions('s')).filter(
         (j) => j.definitionId === 'shell.command',
       );
-      expect(jobs.map((j) => j.status)).toEqual(Array(5).fill('succeeded'));
-      const history = await f.store.listExecutionOutput({
-        executionId: jobs[2]!.id,
-        afterSeq: '0',
-        limit: 10,
-      });
-      expect(history.items.map((x) => x.content).join('')).toContain(original.fileId);
+      expect(jobs.map((j) => j.status)).toEqual(Array(8).fill('succeeded'));
+      for (const job of jobs.slice(2, 6)) {
+        const history = await f.store.listExecutionOutput({
+          executionId: job.id,
+          afterSeq: '0',
+          limit: 10,
+        });
+        expect(history.items.map((x) => x.content).join('')).toContain(original.fileId);
+      }
       expect(f.a.reviews).toHaveLength(0);
       expect((await f.runtime.queryOutputFiles(f.base)).items).toHaveLength(1);
     } finally {

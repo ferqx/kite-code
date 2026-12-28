@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { lstatSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import type { DocumentOperation, ShellOutputCollection } from '../jobs/output-collection';
 import type { Json } from '../storage/types';
 import { AgentError } from '../storage/types';
 import {
@@ -236,19 +237,41 @@ export async function createDocumentDelivery(
   const reviewed = new Map<string, BoundDelivery>();
   return {
     inspect,
-    async sessionReader(command: string) {
+    collection(
+      command: string,
+      publication?: Exclude<DocumentOperation, { kind: 'read' }>,
+      invocation?: string,
+    ): ShellOutputCollection | undefined {
+      const collection = options.outputCollection;
+      if (!collection) return;
+      let operation: DocumentOperation | undefined = publication;
       if (
-        !binding ||
-        options.platform !== 'darwin' ||
-        !options.outputCollection?.isSessionDocumentRead?.(command)
-      )
-        return;
-      if (!isDeepStrictEqual(await binding.bind(), binding.assets))
-        throw new AgentError('shell_asset_changed');
+        !operation &&
+        binding &&
+        invocation?.startsWith('"$KITE_DOCUMENTS_BUN"') &&
+        options.platform === 'darwin'
+      ) {
+        operation = {
+          kind: 'read',
+          invocation,
+          async environment() {
+            if (!isDeepStrictEqual(await binding.bind(), binding.assets))
+              throw new AgentError('shell_asset_changed');
+            return {
+              KITE_DOCUMENTS_BUN: binding.runner,
+              KITE_DOCUMENTS_HELPER: binding.helper,
+              ...(binding.node ? { KITE_DOCUMENTS_NODE: binding.node } : {}),
+            };
+          },
+        };
+      }
+      if (!operation) return collection;
       return {
-        KITE_DOCUMENTS_BUN: binding.runner,
-        KITE_DOCUMENTS_HELPER: binding.helper,
-        ...(binding.node ? { KITE_DOCUMENTS_NODE: binding.node } : {}),
+        prepare(context, identity, script) {
+          if (operation.kind === 'read' && script !== command)
+            throw new AgentError('shell_asset_changed');
+          return collection.prepare(context, identity, script, operation);
+        },
       };
     },
     publication(value: Request & { workdir?: string }, cwd: string, sessionId: string) {

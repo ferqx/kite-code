@@ -76,15 +76,33 @@ test('delivery versions are bound to the session and original hash before exposu
   } as unknown as Parameters<typeof prepareSessionDocument>[0];
   try {
     await expect(
-      prepareSessionDocument(runtime, context, scope, root, checkout + ' --mode archived'),
+      prepareSessionDocument(
+        runtime,
+        context,
+        scope,
+        root,
+        sessionDocumentRequest(checkout + ' --mode archived')!,
+      ),
     ).rejects.toThrow('session_document_not_found');
     expect(reads).toBe(0);
     sessionId = 'current';
     await expect(
-      prepareSessionDocument(runtime, context, scope, root, checkout + ' --mode archived'),
+      prepareSessionDocument(
+        runtime,
+        context,
+        scope,
+        root,
+        sessionDocumentRequest(checkout + ' --mode archived')!,
+      ),
     ).rejects.toThrow('session_document_mismatch');
     expect(await readdir(root)).not.toContain('session-document.json');
-    await prepareSessionDocument(runtime, context, scope, root, `${prefix}history --input latest`);
+    await prepareSessionDocument(
+      runtime,
+      context,
+      scope,
+      root,
+      sessionDocumentRequest(`${prefix}history --input latest`)!,
+    );
     expect(
       JSON.parse(await readFile(join(root, 'session-document.json'), 'utf8')).items[0].fileId,
     ).toBe(id);
@@ -153,7 +171,13 @@ test('latest binds the original job and parent run, reads saved edits and only f
   } as unknown as Parameters<typeof prepareSessionDocument>[0];
   async function take(mode = '') {
     const temp = await mkdtemp(join(root, 'job-'));
-    await prepareSessionDocument(runtime, context, scope, temp, checkout + mode);
+    await prepareSessionDocument(
+      runtime,
+      context,
+      scope,
+      temp,
+      sessionDocumentRequest(checkout + mode)!,
+    );
     return {
       info: JSON.parse(await readFile(join(temp, 'session-document.json'), 'utf8')),
       bytes: await readFile(join(temp, 'session-document.bin'), 'utf8'),

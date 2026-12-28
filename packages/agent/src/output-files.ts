@@ -12,6 +12,8 @@ export interface OutputDirectoryIdentity {
 export interface PreparedShellOutputDirectory {
   env: Readonly<Record<string, string>>;
   cleanupTransferred: true;
+  /** The process needs private input files that cannot be reused by a replacement launch. */
+  privateInputs?: true;
   /** Ephemeral host input for the fixed publisher only. Never persist as a Job reference. */
   documentBasesForPublish?: readonly string[];
   /** Existing allocation for another process of this same live Shell Job. */
