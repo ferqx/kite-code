@@ -296,3 +296,36 @@ nativeTest(
   },
   20000,
 );
+
+nativeTest(
+  'inspecting a linked checkout never requests an extra write grant for a compound read',
+  async () => {
+    const command = [
+      'pwd',
+      'git status --short',
+      "printf '%s\\n' 'Tracked greeting files:'",
+      "git ls-files -- '*greeting.txt' 'greeting.txt'",
+      'find .. -name AGENTS.md -print',
+      "if [ -f greeting.txt ]; then sed -n '1,80p' greeting.txt; else echo missing; fi",
+    ].join('; ');
+    const { f, git, target, head } = await setup(command);
+    try {
+      git(f.workspace, 'worktree', 'add', '--quiet', '--detach', target, head);
+      f.a.workdir(target);
+      await f.submit();
+      await f.done();
+      const job = (await f.store.listExecutions('s')).find(
+        (job) => job.definitionId === 'shell.command',
+      );
+      // The fixture's ordinary reviewer rejects the parent traversal. It must not be
+      // replaced by an unrelated human prompt for write access to the checkout.
+      expect(f.a.reviews).toHaveLength(1);
+      expect(job?.authorization?.dispatched).toBe(false);
+      expect((await f.store.listInteractions(f.base)).interactions).toHaveLength(0);
+      expect(readFileSync(join(target, 'greeting.txt'), 'utf8')).toBe('base');
+    } finally {
+      await f.close();
+    }
+  },
+  20000,
+);

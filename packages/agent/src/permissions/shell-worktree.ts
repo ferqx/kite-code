@@ -8,7 +8,7 @@ import {
   inspectWorktreeSource,
 } from '../tools/git-worktree/execution-root';
 import { containsPath, exists, identity, targetPath } from '../tools/git-worktree/paths';
-import type { LiteralRead } from './shell-command-policy';
+import type { createShellCommandPolicy, LiteralRead } from './shell-command-policy';
 import { quote } from './shell-search';
 import type { ShellCheckout } from './shell-worktree-command';
 import { sensitive, simpleGitConfig, workspaceShellRead } from './workspace-shell-read';
@@ -133,6 +133,34 @@ export async function externalCheckout(
     signal.throwIfAborted();
     return null;
   }
+}
+
+type ShellSyntax = Awaited<
+  ReturnType<Awaited<ReturnType<typeof createShellCommandPolicy>>['classify']>
+>;
+
+/** Eligibility for a one-off prompt, never a grant. An unrecognized read,
+ * control flow or external operand alone is not a reason to ask for writes. */
+export function checkoutWriteCandidate(syntax: ShellSyntax) {
+  const actions = syntax.hazards ?? [];
+  if (
+    actions.some(
+      (h) => h.reason !== 'scope_change' && h.program !== 'redirect' && h.program !== 'append',
+    )
+  )
+    return false;
+  if (actions.some((h) => h.program === 'redirect' || h.program === 'append')) return true;
+  const commands = syntax.plainCommands ?? syntax.groupedCommands ?? syntax.networkOperands;
+  return (
+    commands?.some(([program, ...args]) => {
+      const name = program?.split('/').at(-1) ?? '';
+      if (name === 'sed') return args.some((arg) => arg.startsWith('-i'));
+      if (name === 'git') return args[0] === 'apply' && !args.includes('--check');
+      return /^(?:python(?:3(?:\.\d+)?)?|node|bun|ruby|perl|bash|sh|zsh|patch|apply_patch|cp|mv|mkdir|touch|tee)$/u.test(
+        name,
+      );
+    }) ?? false
+  );
 }
 
 /** A later Job has no rights from creation. Revalidate both ends of the

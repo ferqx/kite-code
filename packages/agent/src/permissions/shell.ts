@@ -94,7 +94,12 @@ import {
 } from './shell-review-worktree';
 import { createShellRiskPreparer } from './shell-risk-facts';
 import { readOnlySearchCommand } from './shell-search';
-import { type CheckoutLaunch, externalCheckout, linkedCheckoutCommand } from './shell-worktree';
+import {
+  type CheckoutLaunch,
+  checkoutWriteCandidate,
+  externalCheckout,
+  linkedCheckoutCommand,
+} from './shell-worktree';
 import { windowsReadSequence } from './windows-read-pair';
 import { createReadPlanner, defaultShellScope, type ReadLaunch } from './workspace-shell-read';
 import { hashShellObject, worktreeAssets } from './worktree-shell-assets';
@@ -424,10 +429,7 @@ export async function createShellConfiguration(input: {
           : canRequestCheckout &&
               directory.reviewWorktree &&
               value.workdir === directory.path &&
-              !classified.hazards?.some(
-                (h) =>
-                  h.reason !== 'scope_change' && h.program !== 'redirect' && h.program !== 'append',
-              )
+              checkoutWriteCandidate(classified)
             ? linkedCheckoutCommand(
                 cwd,
                 directory.path,
