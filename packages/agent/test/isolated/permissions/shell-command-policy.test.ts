@@ -655,6 +655,13 @@ test.skipIf(process.platform !== 'darwin')(
       path: '../项目',
     });
     const add = 'git worktree add --detach /owned/experiment HEAD';
+    const guarded = 'dest=../new; git worktree add --detach "$dest" HEAD';
+    expect(
+      await check(guarded + ' && printf "\\n-- inspect --\\n" && git -C "$dest" status --short'),
+    ).toMatchObject({
+      path: '../new',
+      queries: [{ kind: 'printf' }, { kind: 'git', inTarget: true }],
+    });
     expect(await check(add + ' && git rev-parse --show-toplevel')).toMatchObject({
       path: '/owned/experiment',
       queries: [{ inTarget: false }],
@@ -667,6 +674,11 @@ test.skipIf(process.platform !== 'darwin')(
       queries: [{ inTarget: true }, { inTarget: false }],
     });
     for (const script of [
+      guarded + ' && git -C "$other" status --short',
+      guarded + ' && printf "%b" "$dest"',
+      guarded + ' && printf "%s" "$(id)"',
+      guarded + ' && git -C "$dest" status --short && touch ../unrelated',
+      guarded + ' && git -C "$dest" status -- ../other',
       add + ' && git -C /outside rev-parse HEAD',
       add + ' && git rev-parse HEAD && git reset --hard',
       add + ' && git rev-parse --show-toplevel > ../out',

@@ -1,34 +1,57 @@
 import { dirname, join } from 'node:path';
 import type { Node } from 'web-tree-sitter';
 import { gitQuery, gitVerbOffset } from './git-read';
+import { literalOutput } from './workspace-shell-read';
 
 /** A closed Shell subset. The launcher re-emits only validated argv, never this source. */
 export interface ShellCheckout {
   path: string;
   options: string[];
   ref?: string;
-  report?: string[];
-  queries?: { inTarget: boolean; argv: string[] }[];
+  queries?: CheckoutCheck[];
 }
 
-/** A successful add leaves cwd unchanged. Only an explicit -C may select the new tree. */
-function metadataQuery(node: Node, path: string, literal: (node: Node) => string | null) {
+type CheckoutCheck =
+  | { kind: 'git'; inTarget: boolean; argv: string[] }
+  | { kind: 'printf' | 'echo'; argv: string[] };
+
+function metadataQuery(
+  node: Node,
+  path: string,
+  literal: (node: Node) => string | null,
+  variable: (node: Node) => boolean,
+): CheckoutCheck | undefined {
   const [program, ...words] = node.namedChildren;
-  if (program?.type !== 'command_name' || program.text !== 'git') return;
+  if (program?.type !== 'command_name') return;
+  const name = program.text;
+  if (name !== 'git' && name !== 'printf' && name !== 'echo') return;
   const args: string[] = [];
   for (const word of words) {
-    const arg = word && literal(word);
-    if (!arg) return;
+    if (!word) return;
+    // Resolve only the checked assignment, never a shell expansion or a printf format.
+    const useTarget =
+      name === 'git' ? args.length === 1 && args[0] === '-C' : name === 'echo' || args.length > 0;
+    const arg = useTarget && variable(word) ? path : literal(word);
+    if (arg === null) return;
     args.push(arg);
   }
+  if (name !== 'git') {
+    if (literalOutput(name, args) === undefined) return;
+    return { kind: name, argv: args };
+  }
+  // Leave cwd unchanged unless -C explicitly selects this exact destination.
   const inTarget = args[0] === '-C' && args[1] === path;
   if (inTarget) args.splice(0, 2);
-  const offset = gitVerbOffset(args);
-  const verb = args[offset];
-  if (verb !== 'rev-parse' && verb !== 'branch' && verb !== 'worktree') return;
+  const verb = args[gitVerbOffset(args)];
+  if (
+    !verb ||
+    !['rev-parse', 'branch', 'worktree', 'status', 'ls-files'].includes(verb) ||
+    args.includes('--')
+  )
+    return;
   const argv = gitQuery(args, false);
   if (!argv) return;
-  return { inTarget, argv };
+  return { kind: 'git', inTarget, argv };
 }
 
 function directoryValue(node: Node, cwd: string, literal: (node: Node) => string | null) {
@@ -92,23 +115,12 @@ export function shellCheckout(
   if (parts.length !== 1 || !add) return;
   const variable = (word: Node) =>
     name !== '' && (word.text === '"$' + name + '"' || word.text === '"' + '$' + '{' + name + '}"');
-  let report: string[] | undefined;
   const checks: Node[] = [];
   while (add?.type === 'list' && add.childCount === 3 && add.child(1)?.type === '&&') {
     const next = add.child(2);
-    if (next?.type !== 'command' || checks.length >= 4) return;
+    if (next?.type !== 'command' || checks.length >= 64) return;
     checks.unshift(next);
     add = add.firstChild;
-  }
-  const print = checks.at(-1);
-  if (print?.firstNamedChild?.text === 'printf') {
-    if (!assigned) return;
-    const [cmd, format, path, ...more] = print.namedChildren;
-    if (cmd?.text !== 'printf' || !format || !path || more.length || !variable(path)) return;
-    const label = literal(format);
-    if (!label || !/^[\w .:=/-]*%s(?:\\n)?$/u.test(label)) return;
-    report = [label, assigned];
-    checks.pop();
   }
   if (add?.type !== 'command') return;
   const [git, verb, op, ...words] = add.namedChildren;
@@ -144,9 +156,9 @@ export function shellCheckout(
   if (!path || path.startsWith('-') || /[\p{Cc}\p{Cf}]/u.test(path)) return;
   const ref = base ? literal(base) : undefined;
   if (base && (!ref || !/^[\p{L}\p{N}_][\p{L}\p{N}_./~^-]*$/u.test(ref))) return;
-  const queries: NonNullable<ShellCheckout['queries']> = [];
+  const queries: CheckoutCheck[] = [];
   for (const node of checks) {
-    const query = metadataQuery(node, path, literal);
+    const query = metadataQuery(node, path, literal, variable);
     if (!query) return;
     queries.push(query);
   }
@@ -154,7 +166,6 @@ export function shellCheckout(
     path,
     options,
     ...(ref ? { ref } : {}),
-    ...(report ? { report } : {}),
     ...(queries.length ? { queries } : {}),
   };
 }

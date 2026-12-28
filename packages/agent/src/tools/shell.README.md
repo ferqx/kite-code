@@ -102,7 +102,7 @@ Service 显式装配 macOS host Shell，当前 Desktop 由同一 Electron 的 No
 
 可信worker在首层输出解码时拒绝非法或截断UTF-8，不能让替换字符掩盖输出损坏；普通Shell原二进制/替换字符行为不变。[真实原生回归](../../test/isolated/tools/git-worktree/launch-security.test.ts)同时核合法U+FFFD和原监督停止证明。macOS只读发现并封存系统native Git，不使用会向沙箱外写xcrun缓存的Apple调度桩，也不通过额外写范围放行它。
 
-保留会话执行根时，模型可用普通 Shell 创建持久工作树，核实成功后逐次指定绝对 `workdir`，文件工具使用绝对路径。默认 cwd 和写入范围不变。需要自动进入时使用 `git_worktree create`。macOS 沙箱的[外部目标审批](../permissions/shell-worktree.ts)支持独立的 `git worktree add`，可用字面路径、`--detach`、`-b` 和可静态还原的当前目录变量。封闭的存在性检查和路径输出可随调用核实。创建成功后以 `&&` 串接的 `rev-parse`、只读 `branch` 和 `worktree list` 由宿主逐段核验，保留原目录和显式 `-C` 指向已批准目标的区别。宿主按原命令冻结审批，只重建核实过的创建及输出参数。其他脚本、复合写入、重定向、强制重置分支和不明确的目标不取得这项权限。原硬拒绝、Full 及 Windows 的执行范围保持。后续显式指定外部关联工作树根的普通 Shell 编辑另行审批，工作树登记变化使原批准失效。[真实 Job 回归](../../../../apps/service/test/isolated/shell-worktree-create.test.ts)覆盖原失败的同级路径和拒绝、占用、替换、起点漂移。
+保留会话执行根时，模型可用普通 Shell 创建持久工作树，核实成功后逐次指定绝对 `workdir`，文件工具使用绝对路径。默认 cwd 和写入范围不变。需要自动进入时使用 `git_worktree create`。macOS 沙箱的[外部目标审批](../permissions/shell-worktree.ts)支持独立的 `git worktree add`，可用字面路径、`--detach`、`-b` 和可静态还原的当前目录变量。封闭的存在性检查和路径输出可随调用核实。创建成功后以 `&&` 串接的 `rev-parse`、只读 `branch`、`status`、`ls-files`、`worktree list` 和字面量输出 由宿主逐段核验，保留原目录和显式 `-C` 指向已批准目标的区别。宿主按原命令冻结审批，只重建核实过的创建及输出参数。其他脚本、复合写入、重定向、强制重置分支和不明确的目标不取得这项权限。原硬拒绝、Full 及 Windows 的执行范围保持。后续显式指定外部关联工作树根的普通 Shell 编辑另行审批，工作树登记变化使原批准失效。[真实 Job 回归](../../../../apps/service/test/isolated/shell-worktree-create.test.ts)覆盖原失败的同级路径和拒绝、占用、替换、起点漂移。
 
 kite run task.cjs  使用离线 Node，kite dev dist --node 使用 server.cjs 处理 JSON 接口。node server.js 搭配 background:true通过宿主监听和管道处理 GET 与 HEAD，入口变化后按需重启常驻进程。输入和输出边界与受管 JavaScript 一致，不继承工作区的模块目录。
 

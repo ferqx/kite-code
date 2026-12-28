@@ -76,17 +76,29 @@ function inCheckout(workdir: string, cmd: string) {
   return () => ({ name: 'exec_command', input: { cmd, workdir } });
 }
 
-for (const inTarget of [false, true])
+const guardedInspection = [
+  'target="$(dirname "$PWD")/next"',
+  'if [ -e "$target" ]; then echo "EXISTS: $target"; exit 2; fi',
+  'git worktree add --detach "$target" HEAD' +
+    " && printf '\\n-- verified worktree --\\n'" +
+    ' && git -C "$target" rev-parse --show-toplevel && git -C "$target" status --short',
+].join('; ');
+
+for (const variant of ['original', 'explicit', 'guarded'])
   nativeTest(
-    `checkout followed by Git inspection keeps one approval and queries the ${inTarget ? 'new' : 'original'} root`,
+    `checkout followed by Git inspection keeps one approval and queries the ${variant} root`,
     async () => {
       const commands: ShellStep[] = [];
       const { f, target } = await setup(original, 'auto', commands);
       try {
+        const inTarget = variant !== 'original';
         const query = inTarget
           ? `git -C ${target} rev-parse --show-toplevel`
           : 'git rev-parse --show-toplevel';
-        const create = `git worktree add --detach ${target} HEAD && ${query}`;
+        const create =
+          variant === 'guarded'
+            ? guardedInspection
+            : `git worktree add --detach ${target} HEAD && ${query}`;
         commands.push(create, inCheckout(target, inspection));
         await f.submit();
         const card = await f.card('shell.command');
@@ -113,6 +125,8 @@ for (const inTarget of [false, true])
             .join('')
             .split('\n'),
         ).toContain(inTarget ? target : f.workspace);
+        if (variant === 'guarded')
+          expect(output.items.map((i) => i.content).join('')).toContain('-- verified worktree --');
         expect(jobs[1]!.result).toMatchObject({ details: { executionCwd: target, exitCode: 0 } });
         expect(f.a.reviews).toHaveLength(0);
         expect((await f.store.listInteractions(f.base)).interactions).toHaveLength(1);

@@ -452,7 +452,7 @@ function jsonQuery(ctx: ReadContext, args: string[]) {
 
 // No option parsing or evaluation. Keep the same small literal grammar for
 // admission and execution, including exact placeholder arity.
-function literalOutput(name: string, args: readonly string[]) {
+export function literalOutput(name: string, args: readonly string[]) {
   if (name === 'echo') {
     if (args[0]?.startsWith('-') || args.some((a) => a.includes('\\'))) return;
     return args.join(' ') + '\n';

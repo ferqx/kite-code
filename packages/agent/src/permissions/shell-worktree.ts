@@ -122,10 +122,12 @@ export async function externalCheckout(
     const command = [
       '/bin/mkdir -m 700 ' + quote(target),
       argv.map(quote).join(' '),
-      ...(checkout.queries ?? []).map(({ inTarget, argv }) =>
-        [...gitPrefix, ...(inTarget ? ['-C', target] : []), ...argv].map(quote).join(' '),
-      ),
-      ...(checkout.report ? ['printf ' + checkout.report.map(quote).join(' ')] : []),
+      ...(checkout.queries ?? []).map((check) => {
+        if (check.kind !== 'git') return check.kind + ' ' + check.argv.map(quote).join(' ');
+        return [...gitPrefix, ...(check.inTarget ? ['-C', target] : []), ...check.argv]
+          .map(quote)
+          .join(' ');
+      }),
     ].join(' && ');
     return {
       action: 'create' as const,
