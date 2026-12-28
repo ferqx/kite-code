@@ -3,6 +3,17 @@ import type { Node } from 'web-tree-sitter';
 import { gitQuery, gitVerbOffset } from './git-read';
 import { checkoutFileRead, literalOutput } from './workspace-shell-read';
 
+// This is only a reason to ask for a single human approval. A dynamic argument
+// in another command must not erase a known edit or supply a verified argv.
+export function checkoutWriter([program, ...args]: readonly string[]) {
+  const name = program?.split('/').at(-1) ?? '';
+  if (name === 'sed') return args.some((arg) => arg.startsWith('-i'));
+  if (name === 'git') return args[0] === 'apply' && !args.includes('--check');
+  return /^(?:python(?:3(?:\.\d+)?)?|node|bun|ruby|perl|bash|sh|zsh|patch|apply_patch|cp|mv|mkdir|touch|tee)$/u.test(
+    name,
+  );
+}
+
 /** A closed Shell subset. The launcher re-emits only validated argv, never this source. */
 export interface ShellCheckout {
   path: string;

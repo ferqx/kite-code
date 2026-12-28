@@ -638,6 +638,31 @@ test('Git Bash retains POSIX system paths and Windows volume roots under a drive
 });
 
 test.skipIf(process.platform !== 'darwin')(
+  'a literal edit survives a dynamic check without making the script a verified read or grant',
+  async () => {
+    const policy = await createShellCommandPolicy({
+      cwd: '/owned/source',
+      shellExecutable: '/bin/sh',
+    });
+    const check = 'git -C "$(dirname "$PWD")/source" status --short --branch';
+    const candidate = await policy.classify("python3 -c 'print(1)'; " + check);
+    expect(candidate.checkoutWriter).toBe(true);
+    expect(candidate.plainCommands).toBeNull();
+    expect(candidate.readExpression).toBeUndefined();
+    expect(candidate.networkOperands).toBeUndefined();
+    for (const script of [
+      check,
+      'echo "$(python3 -c echo)"',
+      'echo python3; ' + check,
+      'printf "%s" "$cmd"',
+      'python3 -c "unterminated',
+    ]) {
+      expect((await policy.classify(script)).checkoutWriter, script).toBeUndefined();
+    }
+  },
+);
+
+test.skipIf(process.platform !== 'darwin')(
   'only a bounded Git creation can request a checkout destination',
   async () => {
     const policy = await createShellCommandPolicy({

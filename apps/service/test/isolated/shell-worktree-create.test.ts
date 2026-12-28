@@ -441,6 +441,71 @@ for (const testCase of ['deny', 'occupied', 'replaced parent', 'changed base', '
   );
 }
 
+for (const allow of [true, false]) {
+  nativeTest(
+    'a dynamic verification path does not hide a checkout edit, allow=' + allow,
+    async () => {
+      const commands: ShellStep[] = [guardedCreation];
+      const { f, target, git } = await setup(guardedCreation, 'auto', commands);
+      try {
+        const edit = [
+          "python3 - <<'PY'",
+          'from pathlib import Path',
+          'p = Path("greeting.txt")',
+          'assert p.read_text() == "base"',
+          'p.write_text("edited")',
+          'PY',
+          'git diff --check && git diff -- greeting.txt && git status --short --branch',
+          'git -C "$(dirname "$PWD")/workspace" status --short --branch',
+        ].join('\n');
+        commands.push(inCheckout(target, inspection), inCheckout(target, edit));
+        await f.submit();
+        await f.approve('shell.command', 'create-target');
+        const card = await f.card('shell.command');
+        expect(card.request).toMatchObject({
+          input: { command: edit, workdir: target },
+          policy: { shellWorktreeTarget: { action: 'write', path: target } },
+          options: [{ kind: 'once' }],
+        });
+        expect(readFileSync(join(target, 'greeting.txt'), 'utf8')).toBe('base');
+        await f.runtime.answerInteraction({
+          ...f.base,
+          presentationSessionId: 's',
+          commandId: 'edit-target',
+          interactionId: card.id,
+          expectedRevision: card.revision,
+          answer: allow
+            ? { kind: 'approval', decision: 'approve', optionId: 'once' }
+            : { kind: 'approval', decision: 'deny' },
+        });
+        await f.done();
+        const jobs = (await f.store.listExecutions('s')).filter(
+          (j) => j.definitionId === 'shell.command',
+        );
+        expect(jobs).toHaveLength(3);
+        expect(jobs[2]?.authorization?.dispatched).toBe(allow);
+        expect(f.a.reviews).toHaveLength(0);
+        if (allow) {
+          const lines = await f.store.listExecutionOutput({
+            executionId: jobs[2]!.id,
+            afterSeq: '0',
+            limit: 40,
+          });
+          const output = lines.items.map((i) => i.content).join('');
+          expect(output).toContain('+edited');
+          expect(output).not.toContain('Operation not permitted');
+        }
+        expect(readFileSync(join(target, 'greeting.txt'), 'utf8')).toBe(allow ? 'edited' : 'base');
+        expect(readFileSync(join(f.workspace, 'greeting.txt'), 'utf8')).toBe('private draft');
+        expect(git(f.workspace, 'status', '--porcelain')).toBe('M greeting.txt');
+      } finally {
+        await f.close();
+      }
+    },
+    20000,
+  );
+}
+
 for (const decision of ['deny', 'approve', 'replace registration']) {
   const approve = decision === 'approve';
   nativeTest(

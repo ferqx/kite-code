@@ -13,7 +13,7 @@ import {
   type PowerShellClassification,
 } from './powershell-command-policy';
 import { collectHazards, type ShellAction } from './shell-hazards';
-import { type ShellCheckout, shellCheckout } from './shell-worktree-command';
+import { checkoutWriter, type ShellCheckout, shellCheckout } from './shell-worktree-command';
 
 const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 let initialization: Promise<void> | undefined;
@@ -602,6 +602,7 @@ export async function createShellCommandPolicy(input: {
     /** Literal operands and operators alone do not confer permission. */
     readExpression?: LiteralRead;
     checkout?: ShellCheckout;
+    checkoutWriter?: true;
     discardedRead?: readonly string[];
     officeCli?: { readonly argv: readonly string[]; readonly configuredAlias: boolean };
   }>;
@@ -742,6 +743,18 @@ export async function createShellCommandPolicy(input: {
             process.platform === 'darwin' && command.includes('worktree') && command.length <= 16384
               ? shellCheckout(tree.rootNode, directory, literal)
               : undefined;
+          const writer =
+            process.platform === 'darwin' &&
+            !tree.rootNode.hasError &&
+            exact.some((argv, index) => {
+              if (!argv || !checkoutWriter(argv)) return false;
+              // A substitution is data for another command, not an independent edit request.
+              for (let p = commands[index]?.parent; p; p = p.parent) {
+                if (p.type === 'command_substitution' || p.type === 'process_substitution')
+                  return false;
+              }
+              return true;
+            });
           const syntax = {
             plainCommands: grouped ? null : literals,
             ...(!tree.rootNode.hasError &&
@@ -757,6 +770,7 @@ export async function createShellCommandPolicy(input: {
             ...(hazards.length ? { hazards } : {}),
             ...(expression ? { readExpression: expression } : {}),
             ...(checkout ? { checkout } : {}),
+            ...(writer ? { checkoutWriter: true as const } : {}),
             ...(discardedRead ? { discardedRead } : {}),
             ...(officeCli ? { officeCli } : {}),
           };

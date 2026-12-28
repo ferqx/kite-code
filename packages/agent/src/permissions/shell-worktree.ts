@@ -208,17 +208,7 @@ export function checkoutWriteCandidate(syntax: ShellSyntax) {
   )
     return false;
   if (actions.some((h) => h.program === 'redirect' || h.program === 'append')) return true;
-  const commands = syntax.plainCommands ?? syntax.groupedCommands ?? syntax.networkOperands;
-  return (
-    commands?.some(([program, ...args]) => {
-      const name = program?.split('/').at(-1) ?? '';
-      if (name === 'sed') return args.some((arg) => arg.startsWith('-i'));
-      if (name === 'git') return args[0] === 'apply' && !args.includes('--check');
-      return /^(?:python(?:3(?:\.\d+)?)?|node|bun|ruby|perl|bash|sh|zsh|patch|apply_patch|cp|mv|mkdir|touch|tee)$/u.test(
-        name,
-      );
-    }) ?? false
-  );
+  return syntax.checkoutWriter === true;
 }
 
 /** A later Job has no rights from creation. Revalidate both ends of the
