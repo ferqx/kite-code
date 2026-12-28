@@ -1,7 +1,169 @@
 import { expect, test } from 'bun:test';
-import type { AgentClient } from '@kite-ai/client';
+import { type AgentClient, createClient, type ServerInfo } from '@kite-ai/client';
 import { NativeCaller } from '../electron/native-caller';
+import {
+  code,
+  emptyWorkspacePage,
+  client as fixtureClient,
+  waitForCallerState,
+} from './native-caller/fixture';
 import { sessionChange } from './native-change.fixture';
+
+test('cold sidebar observation scans from the Store snapshot, applies changes across startup and reconnects from the ACK', async () => {
+  const identity: ServerInfo = {
+    profile: { dataRoot: '/chosen/data', name: 'native', accessKey: 'native-profile' },
+    instanceId: 'native-instance',
+    buildId: 'native-build',
+    apiMajor: 1,
+    capabilities: ['events', 'sessions'],
+    dataAvailability: 'available',
+    storeId: 'store',
+  };
+  const starts: (string | null)[] = [];
+  let baselines = 0;
+  let events!: ReadableStreamDefaultController<Uint8Array>;
+  const server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch(request) {
+      const { pathname, searchParams } = new URL(request.url);
+      if (pathname === '/v1/server') return Response.json(identity);
+      if (
+        pathname === '/v1/workspace-directory' &&
+        searchParams.get('storeId') === 'store' &&
+        searchParams.get('limit') === '1'
+      ) {
+        baselines++;
+        return Response.json(emptyWorkspacePage('11981'));
+      }
+      if (pathname !== '/v1/events') return new Response(null, { status: 404 });
+      starts.push(searchParams.get('after'));
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            events = controller;
+            controller.enqueue(
+              new TextEncoder().encode(
+                'event: ready\ndata: {"storeId":"store","replayFloor":"0","highWaterCursor":"11982"}\n\n',
+              ),
+            );
+          },
+        }),
+        { headers: { 'content-type': 'text/event-stream' } },
+      );
+    },
+  });
+  const client = createClient({
+    endpoint: server.url.href,
+    token: 'native-token',
+    bootstrap: identity,
+    expected: {
+      profile: identity.profile,
+      instanceId: identity.instanceId,
+      buildId: identity.buildId,
+      apiMajor: 1,
+      requiredCapabilities: ['events', 'sessions'],
+    },
+  });
+  await client.connect();
+  const caller = new NativeCaller(client, () => {}, undefined, [], { client, consume: () => true });
+  try {
+    const before = caller.environmentRevision;
+    await caller.invoke({ method: 'attach', sidebarPaging: true });
+    await waitForCallerState(caller, () => caller.environmentRevision > before);
+    expect(starts).toEqual(['11981']);
+    expect(client.lastAppliedCursor).toBeUndefined();
+    const change = sessionChange('s', '11982');
+    events.enqueue(
+      new TextEncoder().encode(
+        `id: ${change.cursor}\nevent: change\ndata: ${JSON.stringify(change)}\n\n`,
+      ),
+    );
+    await waitForCallerState(caller, () => client.lastAppliedCursor?.sequence === change.cursor);
+    expect(caller.state().backgroundUnavailable).toBe(false);
+    await caller.disposeNetwork();
+    await caller.invoke({ method: 'attach', sidebarPaging: true });
+    await waitForCallerState(caller, () => starts.length > 1);
+    expect(starts).toEqual(['11981', '11982']);
+    expect(baselines).toBe(1);
+  } finally {
+    await caller.close();
+    await server.stop(true);
+  }
+});
+
+test('overlapping cold attaches share the scan boundary before restoring the selected session', async () => {
+  const client = fixtureClient();
+  const baseline = Promise.withResolvers<void>();
+  const entered = Promise.withResolvers<void>();
+  const order: string[] = [];
+  const read = client.getView.bind(client);
+  client.getView = async (id) => {
+    order.push('view');
+    return read(id);
+  };
+  client.listWorkspaceDirectory = async () => {
+    order.push('baseline');
+    entered.resolve();
+    await baseline.promise;
+    return emptyWorkspacePage('10');
+  };
+  const caller = new NativeCaller(client, () => {});
+  const attach = () =>
+    caller.invoke({
+      method: 'attach',
+      sidebarPaging: true,
+      restoreSidebarSelection: { storeId: 'store', sessionId: 's' },
+    });
+  try {
+    const first = code(attach());
+    await Promise.race([entered.promise, first]);
+    const second = attach();
+    await Bun.sleep(0);
+    const pending = [...order];
+    baseline.resolve();
+    expect(await first).toBe('native_generation_changed');
+    await second;
+    expect(pending).toEqual(['baseline']);
+    expect(order).toEqual(['baseline', 'view']);
+    expect(caller.state().selection?.session.id).toBe('s');
+    expect(client.writes).toBe(0);
+  } finally {
+    baseline.resolve();
+    await caller.close();
+  }
+});
+
+test('a failed first sidebar baseline immediately invalidates the observation and a verified reread recovers it', async () => {
+  const client = fixtureClient();
+  let attempts = 0;
+  client.listWorkspaceDirectory = async ({ limit }) => {
+    if (limit === 1 && ++attempts === 1) throw Error('directory_unavailable');
+    return emptyWorkspacePage('10');
+  };
+  const starts: (string | undefined)[] = [];
+  client.observe = async (options) => {
+    starts.push(options.startAfter?.sequence);
+    await options.onReady?.({ storeId: 'store', replayFloor: '0', highWaterCursor: '10' });
+    await new Promise<void>((resolve) =>
+      options.signal!.addEventListener('abort', () => resolve(), { once: true }),
+    );
+  };
+  const caller = new NativeCaller(client, () => {});
+  try {
+    await caller.invoke({ method: 'attach', sidebarPaging: true });
+    expect(caller.state().backgroundUnavailable).toBe(true);
+    expect(starts).toEqual([]);
+    await caller.invoke({ method: 'directory', generation: 1 });
+    expect(caller.state().directory?.unavailable).toBe(true);
+    await waitForCallerState(caller, (state) => state.directory?.unavailable === false);
+    expect(starts).toEqual(['10']);
+    expect(caller.state().backgroundUnavailable).toBe(false);
+    expect(client.writes).toBe(0);
+  } finally {
+    await caller.close();
+  }
+});
 
 test('Native reset verifies identity and reloads original facts after ready without acknowledging the snapshot', async () => {
   let reset!: () => void, endFirst!: () => void;

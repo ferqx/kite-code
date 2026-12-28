@@ -12,6 +12,17 @@ import type { NativeBrowserRestoreScope } from '../../src/native-browser-bridge'
 import { memoryPrivateData } from '../private-data.fixture';
 import { getSelectionPermissions } from '../selection-permissions.fixture';
 
+export function emptyWorkspacePage(snapshotCursor: string) {
+  return {
+    storeId: 'store',
+    snapshotCursor,
+    highWaterSeq: '0',
+    upperSeq: '0',
+    nextAfterSeq: null,
+    items: [],
+  };
+}
+
 export function client() {
   let writes = 0;
   return {
@@ -48,6 +59,7 @@ export function client() {
       };
     },
     listWorkspaces: async () => [],
+    listWorkspaceDirectory: async () => emptyWorkspacePage('0'),
     listAllWorkspaces: async () => [],
     listAllSessions: async () => [],
     listSessions: async () => [],

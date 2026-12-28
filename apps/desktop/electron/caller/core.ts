@@ -98,6 +98,7 @@ export class NativeCaller {
   closed = false;
   permissionUnavailable = false;
   observer: AbortController | undefined;
+  private startingObservation?: Promise<void>;
   stream: Promise<void> | undefined;
   refreshing: Promise<unknown> | undefined;
   refreshRequested = false;
@@ -1296,7 +1297,11 @@ export class NativeCaller {
   }
 
   startObservation() {
-    return observationOps.startObservation.call(this);
+    // Overlapping attaches must not restore a View ahead of the first scan boundary.
+    this.startingObservation ??= observationOps.startObservation.call(this).finally(() => {
+      this.startingObservation = undefined;
+    });
+    return this.startingObservation;
   }
 
   callerState() {

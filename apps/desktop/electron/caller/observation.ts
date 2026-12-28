@@ -85,6 +85,17 @@ export async function startObservation(this: NativeCaller) {
     this.sessions.release();
     this.changed();
   };
+  const readBaseline = async (): Promise<AppliedCursor> => {
+    const page = await this.client.listWorkspaceDirectory(
+      { storeId: originalStore, limit: 1 },
+      { signal: signal.signal },
+    );
+    signal.signal.throwIfAborted();
+    return { storeId: originalStore, sequence: page.snapshotCursor };
+  };
+  // A cold sidebar rebuilds the directory and selected View. Scan from just
+  // before those reads instead of replaying the entire Store into a bounded stream.
+  const initial = sidebarPages(this) && !this.client.lastAppliedCursor ? readBaseline() : undefined;
   this.stream = (async () => {
     let reset = false,
       readySeen = false,
@@ -107,14 +118,7 @@ export async function startObservation(this: NativeCaller) {
           if (info.dataAvailability !== 'available') throw new ClientError('data_unavailable');
           if (this.client.serverInfo!.storeId !== originalStore)
             throw new ClientError('store_identity_mismatch');
-          const baseline = await this.client.listWorkspaceDirectory(
-            { storeId: originalStore, limit: 1 },
-            { signal: signal.signal },
-          );
-          startAfter = {
-            storeId: originalStore,
-            sequence: baseline.snapshotCursor,
-          };
+          startAfter = await readBaseline();
           // Rebuild membership against the replacement baseline. Its ready frame
           // must not discard the pages we just published to the sidebar.
           sidebarPages(this)?.resetMembership();
@@ -123,6 +127,8 @@ export async function startObservation(this: NativeCaller) {
           // it after ready; awaiting it here would prevent the stream opening.
           resynchronize = true;
           reset = false;
+        } else if (!readySeen && initial) {
+          startAfter = await initial;
         }
         const acknowledged = this.client.lastAppliedCursor;
         if (
@@ -664,6 +670,9 @@ export async function startObservation(this: NativeCaller) {
       this.stream = undefined;
     }
   });
+  // The observation loop owns invalidation and verified recovery on failure.
+  // Attach only needs the scan boundary, never a ready frame or a new change.
+  if (initial) await initial.catch(() => signal.signal.throwIfAborted());
 }
 
 export function callerState(this: NativeCaller) {
