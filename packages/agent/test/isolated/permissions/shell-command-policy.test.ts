@@ -656,6 +656,18 @@ test.skipIf(process.platform !== 'darwin')(
     });
     const add = 'git worktree add --detach /owned/experiment HEAD';
     const guarded = 'dest=../new; git worktree add --detach "$dest" HEAD';
+    const checkGuard = (line: string) =>
+      check(
+        'dest=../new; if [ -e "$dest" ]; then ' +
+          line +
+          '; exit 2; fi; git worktree add -d "$dest" HEAD',
+      );
+    expect(await checkGuard('printf \'Target already exists: %s\\n\' "$dest"')).toMatchObject({
+      path: '../new',
+    });
+    expect(await checkGuard('printf "%s" "$(pwd)"')).toBeUndefined();
+    expect(await checkGuard('printf "%s" "$elsewhere"')).toBeUndefined();
+    expect(await checkGuard('printf "%s" "$dest" > out')).toBeUndefined();
     expect(
       await check(guarded + ' && printf "\\n-- inspect --\\n" && git -C "$dest" status --short'),
     ).toMatchObject({

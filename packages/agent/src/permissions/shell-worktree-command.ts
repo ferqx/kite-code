@@ -15,7 +15,7 @@ type CheckoutCheck =
   | { kind: 'git'; inTarget: boolean; argv: string[] }
   | { kind: 'printf' | 'echo'; argv: string[] };
 
-function metadataQuery(
+function checkoutCheck(
   node: Node,
   path: string,
   literal: (node: Node) => string | null,
@@ -63,7 +63,13 @@ function directoryValue(node: Node, cwd: string, literal: (node: Node) => string
   return join(match[1]!.startsWith('$(') ? dirname(cwd) : cwd, match[2]!);
 }
 
-function guard(node: Node, name: string) {
+function guard(
+  node: Node,
+  name: string,
+  path: string,
+  literal: (node: Node) => string | null,
+  variable: (node: Node) => boolean,
+) {
   if (node.type !== 'if_statement' || !name) return false;
   const parts = node.namedChildren;
   const check = parts[0];
@@ -79,11 +85,21 @@ function guard(node: Node, name: string) {
   // Only a diagnostic and an early exit are meaningful on an occupied path.
   if (parts.length === 2) return true;
   const message = parts[1];
+  if (parts.length !== 3 || message?.type !== 'command') return false;
+  const output = checkoutCheck(message, path, literal, variable);
+  if (output) return output.kind === 'printf' || output.kind === 'echo';
+  // An occupied target fails closed before launch. Only the known path may be
+  // interpolated in an inline diagnostic, never another variable or a command.
+  const [echo, text, ...rest] = message.namedChildren;
   return (
-    parts.length === 3 &&
-    message?.type === 'command' &&
-    /^echo[ \t]+"[^"\\\x60]*"$/u.test(message.text) &&
-    !message.text.includes('$(')
+    echo?.text === 'echo' &&
+    text?.type === 'string' &&
+    !rest.length &&
+    text.namedChildren.every(
+      (child) =>
+        child?.type === 'string_content' ||
+        (child?.type === 'simple_expansion' && child.text === '$' + name),
+    )
   );
 }
 
@@ -101,6 +117,8 @@ export function shellCheckout(
   const parts = [...root.namedChildren];
   let name = '',
     assigned: string | undefined;
+  const variable = (word: Node) =>
+    name !== '' && (word.text === '"$' + name + '"' || word.text === '"' + '$' + '{' + name + '}"');
   const first = parts[0];
   if (first?.type === 'variable_assignment') {
     name = first.childForFieldName('name')?.text ?? '';
@@ -109,12 +127,10 @@ export function shellCheckout(
     assigned = directoryValue(value, cwd, literal);
     if (!assigned) return;
     parts.shift();
-    if (parts[0] && guard(parts[0], name)) parts.shift();
+    if (parts[0] && guard(parts[0], name, assigned, literal, variable)) parts.shift();
   }
   let add = parts[0];
   if (parts.length !== 1 || !add) return;
-  const variable = (word: Node) =>
-    name !== '' && (word.text === '"$' + name + '"' || word.text === '"' + '$' + '{' + name + '}"');
   const checks: Node[] = [];
   while (add?.type === 'list' && add.childCount === 3 && add.child(1)?.type === '&&') {
     const next = add.child(2);
@@ -158,7 +174,7 @@ export function shellCheckout(
   if (base && (!ref || !/^[\p{L}\p{N}_][\p{L}\p{N}_./~^-]*$/u.test(ref))) return;
   const queries: CheckoutCheck[] = [];
   for (const node of checks) {
-    const query = metadataQuery(node, path, literal, variable);
+    const query = checkoutCheck(node, path, literal, variable);
     if (!query) return;
     queries.push(query);
   }

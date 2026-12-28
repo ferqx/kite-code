@@ -84,6 +84,12 @@ const guardedInspection = [
     ' && git -C "$target" rev-parse --show-toplevel && git -C "$target" status --short',
 ].join('; ');
 
+const guardedCreation = [
+  'target="$(dirname "$PWD")/next"',
+  'if [ -e "$target" ]; then printf \'Target already exists: %s\\n\' "$target"; exit 2; fi',
+  'git worktree add --detach "$target" HEAD',
+].join('; ');
+
 for (const variant of ['original', 'explicit', 'guarded'])
   nativeTest(
     `checkout followed by Git inspection keeps one approval and queries the ${variant} root`,
@@ -141,8 +147,8 @@ for (const variant of ['original', 'explicit', 'guarded'])
 nativeTest(
   'after approved creation the same task can inspect only its new checkout without a second review',
   async () => {
-    const commands: ShellStep[] = [original];
-    const { f, target, git } = await setup(original, 'auto', commands);
+    const commands: ShellStep[] = [guardedCreation];
+    const { f, target, git } = await setup(guardedCreation, 'auto', commands);
     try {
       commands.push(
         inCheckout(target, inspection),
