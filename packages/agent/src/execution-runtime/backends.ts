@@ -14,6 +14,7 @@ import { hostFilesystemScope, type workerExecutionScopes } from './authority';
 import { bindShellEnvironment } from './toolchain';
 
 interface BackendBinding {
+  readonly scratchPrograms?: Readonly<Record<string, string>>;
   options: ShellConfigurationOptions;
   jobOptions: Omit<Parameters<typeof createShellJob>[0], 'trustedWorkerLaunch'> & {
     supervisorPath: string;
@@ -104,7 +105,7 @@ export function createBackendFactory(binding: BackendBinding) {
     const launchOptions = {
       ...jobOptions,
       outputCollection,
-      env,
+      env: scratchOnly ? { ...env, ...binding.scratchPrograms } : env,
       trustedWorkerLaunch: (command: string) => {
         const worker = jobOptions.trustedWorkerLaunch?.(command);
         return worker && slotProof

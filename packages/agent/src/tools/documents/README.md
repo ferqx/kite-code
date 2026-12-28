@@ -14,7 +14,7 @@ Kite 从 OfficeCLI 上游提交 `5fbf766` 改编三个办公技能。随包的 `
 
 ## 跨轮工作副本
 
-macOS Auto 在受管临时目录中识别一次明确的 `history` 或 `checkout` 调用。可在前面设置 `set -e`、`set -u` 或查看 `pwd`，也可用小写变量接收该调用的标准输出并通过 `printf` 输出。动态选择器、重定向、管道、其他程序或多个取回操作不能借此获得私有输入。宿主验证随包入口和附件归属后，在同一 Job 中提供助手环境与私有数据。[真实 Shell 回归](../../../../../apps/service/test/isolated/shell-document-delivery.test.ts)
+macOS Auto 在受管临时目录中识别一次明确的 `history` 或 `checkout` 调用。可在前面设置 `set -e`、`set -u` 或查看 `pwd`，也可用小写变量接收该调用的标准输出并通过 `printf` 输出。动态选择器、重定向、管道、其他程序或多个取回操作不能借此获得私有输入。同一受管临时环境可以先探测随包程序路径，再用另一条命令调用。只有原入口与附件归属都通过核验的 Job 才能取得对应的会话数据。[真实 Shell 回归](../../../../../apps/service/test/isolated/shell-document-delivery.test.ts)
 
 仅当用户要求取回本会话交付时，使用独立命令 `"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" history --input latest`。每页最多 20 项，下一页用返回的 next 值代替 latest。按文件 ID 选择 `checkout --input <fileId>`，回执中的 draft 是当前临时目录的工作副本。重复请求不得覆盖已编辑的副本。默认或显式 `--mode latest` 读取已核实来源的本地文件，仅原件缺失时取回归档。回执的 `source`、`modifiedSinceDelivery`、`localMissing`、`sha256` 分别说明来源、本地修改、原件缺失和实际副本摘要。显式恢复用 `--mode archived` 或 `--mode specific` 取指定 ID 的归档，直接另名发布。
 

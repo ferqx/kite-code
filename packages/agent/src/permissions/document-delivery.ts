@@ -237,38 +237,37 @@ export async function createDocumentDelivery(
   const reviewed = new Map<string, BoundDelivery>();
   return {
     inspect,
+    // Program locations are installation facts. They carry no attachment or workspace access.
+    scratchPrograms:
+      binding && options.platform === 'darwin'
+        ? {
+            KITE_DOCUMENTS_BUN: binding.runner,
+            KITE_DOCUMENTS_HELPER: binding.helper,
+            ...(binding.node ? { KITE_DOCUMENTS_NODE: binding.node } : {}),
+          }
+        : undefined,
     collection(
       command: string,
-      publication?: Exclude<DocumentOperation, { kind: 'read' }>,
-      invocation?: string,
+      publication?: Exclude<DocumentOperation, { kind: 'scratch' }>,
+      scratch?: { invocation?: string },
     ): ShellOutputCollection | undefined {
       const collection = options.outputCollection;
       if (!collection) return;
       let operation: DocumentOperation | undefined = publication;
-      if (
-        !operation &&
-        binding &&
-        invocation?.startsWith('"$KITE_DOCUMENTS_BUN"') &&
-        options.platform === 'darwin'
-      ) {
+      if (!operation && scratch && options.platform === 'darwin') {
         operation = {
-          kind: 'read',
-          invocation,
-          async environment() {
-            if (!isDeepStrictEqual(await binding.bind(), binding.assets))
+          kind: 'scratch',
+          invocation: scratch.invocation,
+          async verify() {
+            if (!binding || !isDeepStrictEqual(await binding.bind(), binding.assets))
               throw new AgentError('shell_asset_changed');
-            return {
-              KITE_DOCUMENTS_BUN: binding.runner,
-              KITE_DOCUMENTS_HELPER: binding.helper,
-              ...(binding.node ? { KITE_DOCUMENTS_NODE: binding.node } : {}),
-            };
           },
         };
       }
       if (!operation) return collection;
       return {
         prepare(context, identity, script) {
-          if (operation.kind === 'read' && script !== command)
+          if (operation.kind === 'scratch' && operation.invocation && script !== command)
             throw new AgentError('shell_asset_changed');
           return collection.prepare(context, identity, script, operation);
         },

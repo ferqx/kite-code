@@ -785,6 +785,7 @@ export async function createShellConfiguration(input: {
     const { desktopCli, usesDesktop, legacyDesktop, desktopDisabled, usesManagedScratch } =
       desktopChecks(options, !!scratch, jobOptions.trustedWorkerLaunch, input.desktopEnabled);
     const makeJob = createBackendFactory({
+      scratchPrograms: documents.scratchPrograms,
       options,
       jobOptions,
       supervisor,
@@ -1193,7 +1194,7 @@ export async function createShellConfiguration(input: {
                         : staged
                           ? { kind: 'stage', source: staged.source }
                           : undefined,
-                      scratchOnly ? classified.inputInvocation : undefined,
+                      scratchOnly ? { invocation: classified.inputInvocation } : undefined,
                     ),
                     workspaceReadOnly: readOnly,
                     checkoutMarkers: readOnly ? verifiedRead?.checkoutMarkers : undefined,

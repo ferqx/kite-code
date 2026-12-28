@@ -24,7 +24,7 @@ export function createDocumentOutputCollection(
   const { workspace, subjectId, expectedStoreId, protectedPaths, documentBases } = options;
   return {
     async prepare(context, identity, script, operation) {
-      const publication = operation?.kind === 'read' ? undefined : operation;
+      const publication = operation?.kind === 'scratch' ? undefined : operation;
       const runtime = options.runtime();
       if (!runtime) throw new AgentError('execution_scope_unavailable');
       if (publication?.kind === 'stage')
@@ -36,9 +36,10 @@ export function createDocumentOutputCollection(
           context.signal,
         );
       let documentBasesForPublish: string[] | undefined;
-      const read = operation?.kind === 'read' ? operation : undefined;
-      const request = script ? sessionDocumentRequest(read?.invocation ?? script) : undefined;
-      const env = read && request ? await read.environment() : undefined;
+      const scratch = operation?.kind === 'scratch' ? operation : undefined;
+      const invocation = scratch ? scratch.invocation : script;
+      const request = invocation ? sessionDocumentRequest(invocation) : undefined;
+      if (scratch && request) await scratch.verify();
       if (script) {
         const key = JSON.stringify([context.sessionId, workspace]);
         let bases = documentBases.get(key);
@@ -49,8 +50,10 @@ export function createDocumentOutputCollection(
         const scope = { workspace, subjectId, expectedStoreId, protectedPaths, bases };
         if (request)
           await prepareSessionDocument(runtime, context, scope, identity.canonical, request);
-        const paths = await writeDocumentBases(scope, identity.canonical);
-        if (publication?.kind === 'publish' && paths.length) documentBasesForPublish = paths;
+        if (!scratch) {
+          const paths = await writeDocumentBases(scope, identity.canonical);
+          if (publication?.kind === 'publish' && paths.length) documentBasesForPublish = paths;
+        }
       }
       const origin =
         script || publication
@@ -62,7 +65,6 @@ export function createDocumentOutputCollection(
       const allocation = await runtime.prepareOutputCollection(context, identity);
       return {
         ...allocation,
-        ...(env && { env: { ...allocation.env, ...env } }),
         ...(request && { privateInputs: true }),
         ...(origin && { documentOrigin: origin }),
         ...(documentBasesForPublish && { documentBasesForPublish }),

@@ -5,9 +5,9 @@ import { type LaunchIdentity, verifyLaunchIdentities } from './launch-identity';
 /** Selected by the host after dispatch authorization, before rewriting the helper argv. */
 export type DocumentOperation =
   | {
-      kind: 'read';
-      invocation: string;
-      environment: () => Promise<Readonly<Record<string, string>>>;
+      kind: 'scratch';
+      invocation?: string;
+      verify: () => Promise<void>;
     }
   | { kind: 'stage'; source: string }
   | { kind: 'publish'; name: string };

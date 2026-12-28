@@ -384,7 +384,7 @@ nativeTest(
 );
 
 nativeTest(
-  'Auto can read session history and check out a draft inside scratch without exposing the helper to arbitrary scripts',
+  'Auto exposes verified scratch programs consistently and binds private files only to a single authorized read',
   async () => {
     const helper = '"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER"';
     const commands = [
@@ -401,19 +401,34 @@ nativeTest(
         0,
         commands.length,
         `${helper} history --input latest`,
+        `test -x "$KITE_DOCUMENTS_BUN" && test -r "$KITE_DOCUMENTS_HELPER" && /usr/bin/env`,
         `set -e\n${helper} history --input latest`,
         `pwd && ${helper} history --input latest`,
         `result=$( ${helper} history --input latest ) && printf '%s' "$result"`,
         `set -eu\n${helper} checkout --input '${original.fileId}'`,
-        `test -z "$KITE_DOCUMENTS_HELPER$KITE_DOCUMENTS_BUN$KITE_DOCUMENTS_NODE" && test "$(cat version-${original.fileId}.xlsx)" = 649`,
+        `test "$(cat version-${original.fileId}.xlsx)" = 649 && test -x "$KITE_DOCUMENTS_BUN" && test -r "$KITE_DOCUMENTS_HELPER"`,
+        `test ! -e "$KITE_OUTPUT_DIR/../session-document.json" && test ! -e "$KITE_OUTPUT_DIR/../session-document.bin" && test ! -e "$KITE_OUTPUT_DIR/../document-bases.json"`,
+        `if ${helper} history --input latest; then exit 1; fi; test ! -e "$KITE_OUTPUT_DIR/../session-document.json"`,
       );
       await f.submit('next');
       await f.done('next');
       const jobs = (await f.store.listExecutions('s')).filter(
         (j) => j.definitionId === 'shell.command',
       );
-      expect(jobs.map((j) => j.status)).toEqual(Array(8).fill('succeeded'));
-      for (const job of jobs.slice(2, 6)) {
+      expect(jobs.map((j) => j.status)).toEqual(Array(11).fill('succeeded'));
+      const probe = await f.store.listExecutionOutput({
+        executionId: jobs[3]!.id,
+        afterSeq: '0',
+        limit: 30,
+      });
+      const keys = probe.items
+        .map((x) => x.content)
+        .join('')
+        .split('\n')
+        .map((line) => line.split('=')[0]);
+      expect(keys).toContain('KITE_DOCUMENTS_HELPER');
+      expect(keys).not.toContain('KITE_WORKSPACE_DIR');
+      for (const job of [jobs[2]!, ...jobs.slice(4, 7)]) {
         const history = await f.store.listExecutionOutput({
           executionId: job.id,
           afterSeq: '0',
