@@ -655,6 +655,12 @@ test.skipIf(process.platform !== 'darwin')(
       path: '../项目',
     });
     const add = 'git worktree add --detach /owned/experiment HEAD';
+    expect(await check(add + ' && cat /owned/experiment/message.txt')).toMatchObject({
+      queries: [{ kind: 'file', relative: 'message.txt' }],
+    });
+    expect(
+      await check('x=../new; git worktree add -d "$x" HEAD && head -n 4 "$x/dir/note"'),
+    ).toMatchObject({ queries: [{ kind: 'file', relative: 'dir/note' }] });
     const guarded = 'dest=../new; git worktree add --detach "$dest" HEAD';
     const checkGuard = (line: string) =>
       check(
@@ -686,6 +692,14 @@ test.skipIf(process.platform !== 'darwin')(
       queries: [{ inTarget: true }, { inTarget: false }],
     });
     for (const script of [
+      add + ' && cat /owned/experiment/../private',
+      add + ' && cat /owned/experimental/file',
+      add + ' && cat /owned/experiment/.git/config',
+      add + ' && cat /owned/experiment/.env',
+      add + ' && cat /owned/experiment/msg /other',
+      add + ' && cat /owned/experiment/file > ../outside',
+      add + ' && sed -i s/a/b/g /owned/experiment/file',
+      add + ' && cat /owned/experiment/$(pwd)',
       guarded + ' && git -C "$other" status --short',
       guarded + ' && printf "%b" "$dest"',
       guarded + ' && printf "%s" "$(id)"',

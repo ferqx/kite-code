@@ -144,6 +144,69 @@ for (const variant of ['original', 'explicit', 'guarded'])
     20000,
   );
 
+for (const linked of [false, true])
+  nativeTest(
+    'checkout file inspection verifies the pinned entry before granting creation, link=' + linked,
+    async () => {
+      const command =
+        'git worktree add --detach ../next HEAD && git -C ../next status --short --branch && cat ../next/greeting.txt';
+      const { f, git, target } = await setup(command);
+      try {
+        if (linked) {
+          renameSync(join(f.workspace, 'greeting.txt'), join(f.workspace, 'draft'));
+          symlinkSync('../workspace/draft', join(f.workspace, 'greeting.txt'));
+          git(f.workspace, 'add', 'greeting.txt');
+          git(
+            f.workspace,
+            '-c',
+            'user.name=Fixture',
+            '-c',
+            'user.email=test@example.invalid',
+            'commit',
+            '-qm',
+            'link',
+          );
+        }
+        await f.submit();
+        if (!linked) {
+          const card = await f.card('shell.command');
+          expect(card.request).toMatchObject({
+            input: { command },
+            policy: { shellWorktreeTarget: { action: 'create', path: target } },
+          });
+          expect(existsSync(target)).toBe(false);
+          await f.approve('shell.command', 'allow-create');
+        }
+        await f.done();
+        const jobs = (await f.store.listExecutions('s')).filter(
+          (j) => j.definitionId === 'shell.command',
+        );
+        if (linked) {
+          expect(existsSync(target)).toBe(false);
+          expect(jobs.some((job) => job.authorization?.dispatched)).toBe(false);
+          expect((await f.store.listInteractions(f.base)).interactions).toHaveLength(0);
+          return;
+        }
+        expect(jobs.map((j) => j.status)).toEqual(['succeeded']);
+        const output = await f.store.listExecutionOutput({
+          executionId: jobs[0]!.id,
+          afterSeq: '0',
+          limit: 20,
+        });
+        expect(
+          output.items
+            .map((i) => i.content)
+            .join('')
+            .trim(),
+        ).toEndWith('base');
+        expect(readFileSync(join(f.workspace, 'greeting.txt'), 'utf8')).toBe('private draft');
+      } finally {
+        await f.close();
+      }
+    },
+    20000,
+  );
+
 nativeTest(
   'after approved creation the same task can inspect only its new checkout without a second review',
   async () => {

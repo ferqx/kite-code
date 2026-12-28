@@ -521,6 +521,25 @@ function leaf(ctx: ReadContext, argv: readonly string[]) {
   return systemCommand(name, args);
 }
 
+/** Before checkout there is no filesystem entry to resolve. The caller must
+ * additionally prove its mode in the pinned tree and check the live path. */
+export function checkoutFileRead(name: string, args: string[], target: string) {
+  if (!['cat', 'head', 'tail', 'wc', 'sed'].includes(name)) return;
+  const paths = operands(name, args);
+  const file = paths?.[0];
+  if (paths?.length !== 1 || !file || file !== args.at(-1) || !file.startsWith(target + '/'))
+    return;
+  const relative = file.slice(target.length + 1);
+  if (
+    sensitive.test(relative) ||
+    /[\p{Cc}\p{Cf}\\]/u.test(relative) ||
+    relative.split('/').some((part) => !part || ['.', '..', '.git'].includes(part.toLowerCase()))
+  )
+    return;
+  const command = systemCommand(name, args);
+  return command ? { kind: 'file' as const, relative, command } : undefined;
+}
+
 function systemCommand(name: string, args: string[]) {
   const exe = realpathSync.native(
     (lstatSync('/usr/bin/' + name, { throwIfNoEntry: false }) ? '/usr/bin/' : '/bin/') + name,

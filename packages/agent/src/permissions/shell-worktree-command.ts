@@ -1,7 +1,7 @@
 import { dirname, join } from 'node:path';
 import type { Node } from 'web-tree-sitter';
 import { gitQuery, gitVerbOffset } from './git-read';
-import { literalOutput } from './workspace-shell-read';
+import { checkoutFileRead, literalOutput } from './workspace-shell-read';
 
 /** A closed Shell subset. The launcher re-emits only validated argv, never this source. */
 export interface ShellCheckout {
@@ -12,6 +12,7 @@ export interface ShellCheckout {
 }
 
 type CheckoutCheck =
+  | NonNullable<ReturnType<typeof checkoutFileRead>>
   | { kind: 'git'; inTarget: boolean; argv: string[] }
   | { kind: 'printf' | 'echo'; argv: string[] };
 
@@ -19,26 +20,29 @@ function checkoutCheck(
   node: Node,
   path: string,
   literal: (node: Node) => string | null,
-  variable: (node: Node) => boolean,
+  nameOfTarget: string,
 ): CheckoutCheck | undefined {
   const [program, ...words] = node.namedChildren;
   if (program?.type !== 'command_name') return;
   const name = program.text;
-  if (name !== 'git' && name !== 'printf' && name !== 'echo') return;
   const args: string[] = [];
   for (const word of words) {
     if (!word) return;
     // Resolve only the checked assignment, never a shell expansion or a printf format.
     const useTarget =
-      name === 'git' ? args.length === 1 && args[0] === '-C' : name === 'echo' || args.length > 0;
-    const arg = useTarget && variable(word) ? path : literal(word);
+      name === 'git' ? args.length === 1 && args[0] === '-C' : name !== 'printf' || args.length > 0;
+    const arg =
+      useTarget && nameOfTarget
+        ? (targetArgument(word, nameOfTarget, path) ?? literal(word))
+        : literal(word);
     if (arg === null) return;
     args.push(arg);
   }
-  if (name !== 'git') {
+  if (name === 'printf' || name === 'echo') {
     if (literalOutput(name, args) === undefined) return;
     return { kind: name, argv: args };
   }
+  if (name !== 'git') return checkoutFileRead(name, args, path);
   // Leave cwd unchanged unless -C explicitly selects this exact destination.
   const inTarget = args[0] === '-C' && args[1] === path;
   if (inTarget) args.splice(0, 2);
@@ -54,6 +58,17 @@ function checkoutCheck(
   return { kind: 'git', inTarget, argv };
 }
 
+function targetArgument(word: Node, name: string, path: string) {
+  if (word.type !== 'string') return;
+  const value = word.text.slice(1, -1);
+  for (const prefix of ['$' + name, '$' + '{' + name + '}']) {
+    if (value === prefix) return path;
+    const suffix = value.slice(prefix.length);
+    if (value.startsWith(prefix) && /^\/[^"$'\\\x60\r\n]+$/u.test(suffix)) return path + suffix;
+  }
+  return;
+}
+
 function directoryValue(node: Node, cwd: string, literal: (node: Node) => string | null) {
   const text = literal(node);
   if (text !== null) return text;
@@ -63,13 +78,7 @@ function directoryValue(node: Node, cwd: string, literal: (node: Node) => string
   return join(match[1]!.startsWith('$(') ? dirname(cwd) : cwd, match[2]!);
 }
 
-function guard(
-  node: Node,
-  name: string,
-  path: string,
-  literal: (node: Node) => string | null,
-  variable: (node: Node) => boolean,
-) {
+function guard(node: Node, name: string, path: string, literal: (node: Node) => string | null) {
   if (node.type !== 'if_statement' || !name) return false;
   const parts = node.namedChildren;
   const check = parts[0];
@@ -86,7 +95,7 @@ function guard(
   if (parts.length === 2) return true;
   const message = parts[1];
   if (parts.length !== 3 || message?.type !== 'command') return false;
-  const output = checkoutCheck(message, path, literal, variable);
+  const output = checkoutCheck(message, path, literal, name);
   if (output) return output.kind === 'printf' || output.kind === 'echo';
   // An occupied target fails closed before launch. Only the known path may be
   // interpolated in an inline diagnostic, never another variable or a command.
@@ -127,7 +136,7 @@ export function shellCheckout(
     assigned = directoryValue(value, cwd, literal);
     if (!assigned) return;
     parts.shift();
-    if (parts[0] && guard(parts[0], name, assigned, literal, variable)) parts.shift();
+    if (parts[0] && guard(parts[0], name, assigned, literal)) parts.shift();
   }
   let add = parts[0];
   if (parts.length !== 1 || !add) return;
@@ -174,7 +183,7 @@ export function shellCheckout(
   if (base && (!ref || !/^[\p{L}\p{N}_][\p{L}\p{N}_./~^-]*$/u.test(ref))) return;
   const queries: CheckoutCheck[] = [];
   for (const node of checks) {
-    const query = checkoutCheck(node, path, literal, variable);
+    const query = checkoutCheck(node, path, literal, name);
     if (!query) return;
     queries.push(query);
   }

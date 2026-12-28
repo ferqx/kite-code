@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { dirname, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import type { JobDefinition } from '../extensions';
 import type { Store } from '../storage/port';
@@ -22,6 +22,39 @@ import {
 import { captureTemporaryWorktreeRoots, isTemporaryWorktreePath } from './worktree-path-policy';
 
 const inspectGit = promisify(execFile);
+
+/** Prove all post-checkout file operands together, without checking anything out.
+ * A literal tree path never follows a symlink or descends into a submodule. */
+async function verifyCheckoutFiles(
+  git: string,
+  fixed: string[],
+  oid: string,
+  paths: string[],
+  options: { cwd: string; env: Record<string, string>; signal: AbortSignal },
+) {
+  const { stdout } = await inspectGit(
+    git,
+    [...fixed, '--literal-pathspecs', 'ls-tree', '-z', oid, '--', ...paths],
+    { ...options, timeout: 2500, maxBuffer: 65536 },
+  );
+  const ordinary = new Set<string>();
+  for (const entry of stdout.split('\0')) {
+    const match = /^100(?:644|755) blob [a-f0-9]+\t(.+)$/u.exec(entry);
+    if (match) ordinary.add(match[1]!);
+  }
+  return paths.every((path) => ordinary.has(path));
+}
+
+function checkedFile(target: string, relative: string, command: string) {
+  let file = target;
+  const checks = ['/bin/test ! -L ' + quote(file)];
+  for (const part of relative.split('/')) {
+    file = join(file, part);
+    checks.push('/bin/test ! -L ' + quote(file));
+  }
+  checks.push('/bin/test -f ' + quote(file), command);
+  return checks.join(' && ');
+}
 
 /** This is a single Shell Job. Never switch execution roots or mint a managed checkout receipt. */
 export async function externalCheckout(
@@ -101,6 +134,15 @@ export async function externalCheckout(
     // Detached and new branches can use the precise commit. Preserve Git's
     // ordinary branch selection semantics when the user asks for an existing branch.
     const pinned = checkout.options.some((opt) => ['-d', '--detach', '-b'].includes(opt));
+    const paths = (checkout.queries ?? []).flatMap((check) =>
+      check.kind === 'file' ? [check.relative] : [],
+    );
+    if (
+      paths.length &&
+      (!pinned ||
+        !(await verifyCheckoutFiles(git, fixed, oid, paths, { cwd: source.root, env, signal })))
+    )
+      return null;
     const gitPrefix = [
       '/usr/bin/env',
       '-i',
@@ -123,6 +165,7 @@ export async function externalCheckout(
       '/bin/mkdir -m 700 ' + quote(target),
       argv.map(quote).join(' '),
       ...(checkout.queries ?? []).map((check) => {
+        if (check.kind === 'file') return checkedFile(target, check.relative, check.command);
         if (check.kind !== 'git') return check.kind + ' ' + check.argv.map(quote).join(' ');
         return [...gitPrefix, ...(check.inTarget ? ['-C', target] : []), ...check.argv]
           .map(quote)
