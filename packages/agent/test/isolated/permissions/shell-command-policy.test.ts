@@ -654,7 +654,29 @@ test.skipIf(process.platform !== 'darwin')(
       options: ['-b', 'isolate'],
       path: '../项目',
     });
+    const add = 'git worktree add --detach /owned/experiment HEAD';
+    expect(await check(add + ' && git rev-parse --show-toplevel')).toMatchObject({
+      path: '/owned/experiment',
+      queries: [{ inTarget: false }],
+    });
+    expect(
+      await check(
+        add + ' && git -C /owned/experiment rev-parse HEAD && git worktree list --porcelain',
+      ),
+    ).toMatchObject({
+      queries: [{ inTarget: true }, { inTarget: false }],
+    });
     for (const script of [
+      add + ' && git -C /outside rev-parse HEAD',
+      add + ' && git rev-parse HEAD && git reset --hard',
+      add + ' && git rev-parse --show-toplevel > ../out',
+      add + ' && git rev-parse --show-toplevel || git branch bad',
+      add + ' && git rev-parse "$(touch injected)"',
+      add + ' && git -c alias.x=status rev-parse HEAD',
+      add + ' && git rev-parse --parseopt',
+      add + ' && git branch new-branch',
+      add + ' && git worktree remove ../other',
+      add + ' && git rev-parse --show-toplevel; touch file',
       'git worktree add --detach ../new HEAD && touch ../other',
       'git worktree add --detach ../new HEAD > ../log',
       'git worktree add --detach ../new HEAD &',

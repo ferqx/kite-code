@@ -1,5 +1,6 @@
 import { dirname, join } from 'node:path';
 import type { Node } from 'web-tree-sitter';
+import { gitQuery, gitVerbOffset } from './git-read';
 
 /** A closed Shell subset. The launcher re-emits only validated argv, never this source. */
 export interface ShellCheckout {
@@ -7,6 +8,27 @@ export interface ShellCheckout {
   options: string[];
   ref?: string;
   report?: string[];
+  queries?: { inTarget: boolean; argv: string[] }[];
+}
+
+/** A successful add leaves cwd unchanged. Only an explicit -C may select the new tree. */
+function metadataQuery(node: Node, path: string, literal: (node: Node) => string | null) {
+  const [program, ...words] = node.namedChildren;
+  if (program?.type !== 'command_name' || program.text !== 'git') return;
+  const args: string[] = [];
+  for (const word of words) {
+    const arg = word && literal(word);
+    if (!arg) return;
+    args.push(arg);
+  }
+  const inTarget = args[0] === '-C' && args[1] === path;
+  if (inTarget) args.splice(0, 2);
+  const offset = gitVerbOffset(args);
+  const verb = args[offset];
+  if (verb !== 'rev-parse' && verb !== 'branch' && verb !== 'worktree') return;
+  const argv = gitQuery(args, false);
+  if (!argv) return;
+  return { inTarget, argv };
 }
 
 function directoryValue(node: Node, cwd: string, literal: (node: Node) => string | null) {
@@ -71,15 +93,22 @@ export function shellCheckout(
   const variable = (word: Node) =>
     name !== '' && (word.text === '"$' + name + '"' || word.text === '"' + '$' + '{' + name + '}"');
   let report: string[] | undefined;
-  if (add.type === 'list' && add.childCount === 3 && add.child(1)?.type === '&&') {
-    const print = add.child(2);
-    if (print?.type !== 'command' || !assigned) return;
+  const checks: Node[] = [];
+  while (add?.type === 'list' && add.childCount === 3 && add.child(1)?.type === '&&') {
+    const next = add.child(2);
+    if (next?.type !== 'command' || checks.length >= 4) return;
+    checks.unshift(next);
+    add = add.firstChild;
+  }
+  const print = checks.at(-1);
+  if (print?.firstNamedChild?.text === 'printf') {
+    if (!assigned) return;
     const [cmd, format, path, ...more] = print.namedChildren;
     if (cmd?.text !== 'printf' || !format || !path || more.length || !variable(path)) return;
     const label = literal(format);
     if (!label || !/^[\w .:=/-]*%s(?:\\n)?$/u.test(label)) return;
     report = [label, assigned];
-    add = add.firstChild;
+    checks.pop();
   }
   if (add?.type !== 'command') return;
   const [git, verb, op, ...words] = add.namedChildren;
@@ -115,5 +144,17 @@ export function shellCheckout(
   if (!path || path.startsWith('-') || /[\p{Cc}\p{Cf}]/u.test(path)) return;
   const ref = base ? literal(base) : undefined;
   if (base && (!ref || !/^[\p{L}\p{N}_][\p{L}\p{N}_./~^-]*$/u.test(ref))) return;
-  return { path, options, ...(ref ? { ref } : {}), ...(report ? { report } : {}) };
+  const queries: NonNullable<ShellCheckout['queries']> = [];
+  for (const node of checks) {
+    const query = metadataQuery(node, path, literal);
+    if (!query) return;
+    queries.push(query);
+  }
+  return {
+    path,
+    options,
+    ...(ref ? { ref } : {}),
+    ...(report ? { report } : {}),
+    ...(queries.length ? { queries } : {}),
+  };
 }

@@ -76,6 +76,54 @@ function inCheckout(workdir: string, cmd: string) {
   return () => ({ name: 'exec_command', input: { cmd, workdir } });
 }
 
+for (const inTarget of [false, true])
+  nativeTest(
+    `checkout followed by Git inspection keeps one approval and queries the ${inTarget ? 'new' : 'original'} root`,
+    async () => {
+      const commands: ShellStep[] = [];
+      const { f, target } = await setup(original, 'auto', commands);
+      try {
+        const query = inTarget
+          ? `git -C ${target} rev-parse --show-toplevel`
+          : 'git rev-parse --show-toplevel';
+        const create = `git worktree add --detach ${target} HEAD && ${query}`;
+        commands.push(create, inCheckout(target, inspection));
+        await f.submit();
+        const card = await f.card('shell.command');
+        expect(card.request).toMatchObject({
+          input: { command: create },
+          policy: { shellWorktreeTarget: { action: 'create', path: target } },
+          options: [{ kind: 'once' }],
+        });
+        expect(existsSync(target)).toBe(false);
+        await f.approve('shell.command', 'allow');
+        await f.done();
+        const jobs = (await f.store.listExecutions('s')).filter(
+          (j) => j.definitionId === 'shell.command',
+        );
+        expect(jobs.map((j) => j.status)).toEqual(['succeeded', 'succeeded']);
+        const output = await f.store.listExecutionOutput({
+          executionId: jobs[0]!.id,
+          afterSeq: '0',
+          limit: 20,
+        });
+        expect(
+          output.items
+            .map((i) => i.content)
+            .join('')
+            .split('\n'),
+        ).toContain(inTarget ? target : f.workspace);
+        expect(jobs[1]!.result).toMatchObject({ details: { executionCwd: target, exitCode: 0 } });
+        expect(f.a.reviews).toHaveLength(0);
+        expect((await f.store.listInteractions(f.base)).interactions).toHaveLength(1);
+        expect(readFileSync(join(f.workspace, 'greeting.txt'), 'utf8')).toBe('private draft');
+      } finally {
+        await f.close();
+      }
+    },
+    20000,
+  );
+
 nativeTest(
   'after approved creation the same task can inspect only its new checkout without a second review',
   async () => {

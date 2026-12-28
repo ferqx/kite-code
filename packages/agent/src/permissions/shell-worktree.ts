@@ -101,12 +101,15 @@ export async function externalCheckout(
     // Detached and new branches can use the precise commit. Preserve Git's
     // ordinary branch selection semantics when the user asks for an existing branch.
     const pinned = checkout.options.some((opt) => ['-d', '--detach', '-b'].includes(opt));
-    const argv = [
+    const gitPrefix = [
       '/usr/bin/env',
       '-i',
       ...Object.entries(env).map(([k, v]) => k + '=' + v),
       git,
       ...fixed,
+    ];
+    const argv = [
+      ...gitPrefix,
       'worktree',
       'add',
       ...checkout.options,
@@ -119,6 +122,9 @@ export async function externalCheckout(
     const command = [
       '/bin/mkdir -m 700 ' + quote(target),
       argv.map(quote).join(' '),
+      ...(checkout.queries ?? []).map(({ inTarget, argv }) =>
+        [...gitPrefix, ...(inTarget ? ['-C', target] : []), ...argv].map(quote).join(' '),
+      ),
       ...(checkout.report ? ['printf ' + checkout.report.map(quote).join(' ')] : []),
     ].join(' && ');
     return {
