@@ -42,6 +42,7 @@ import {
   assertInputBoundary,
   validateInputAdmission,
 } from '../input-operations';
+import { retireCancelledJobApprovals } from '../interaction-operations';
 import { childReportCarrier } from '../job-report-operations';
 import { outputCollectionWorkSequence } from '../output-collection';
 import { OutputFileIndex } from '../output-file-index';
@@ -171,7 +172,7 @@ export class SqliteOperations {
     );
     this.recoveryAudit = new RecoveryAudit(this);
     this.outputFileIndex = new OutputFileIndex(this);
-    if (!readOnly && this.recoveryAudit.available) this.tx(() => {});
+    if (!readOnly && this.recoveryAudit.available) this.tx(() => retireCancelledJobApprovals(this));
     this.outputFileIndex.initialize();
   }
   sqlDurationMs = 0;

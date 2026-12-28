@@ -967,6 +967,114 @@ test('child authoritative request projects only to root; detached parent complet
   }
 });
 
+test('a cancelled undispatched Job retires only its own pending approval before a new request', async () => {
+  const f = await fixture();
+  try {
+    await f.plan('carrier');
+    await f.dispatch('carrier');
+    const request = async (key: string) => {
+      const { executionId } = await f.store.ensureOperation({
+        ...f.write,
+        sessionId: 's',
+        extensionId: 'fixture',
+        originCommandId: 'work',
+        parentExecutionId: 'carrier',
+        operationKey: key,
+        cancellation: 'attached',
+        request: {
+          kind: 'job',
+          definitionId: 'shell.command',
+          definitionVersion: '1',
+          input: f.input,
+        },
+      });
+      const job = (await f.store.getExecution(executionId!))!;
+      await f.store.requestInteraction({
+        ...f.request(key, job.id),
+        definitionId: job.definitionId,
+        source: job.decisionSource,
+      });
+      return job.id;
+    };
+    const first = await request('interrupted');
+    await f.plan('parallel');
+    await f.store.requestInteraction(f.request('unrelated', 'parallel'));
+    const pending = () =>
+      f.store.listInteractions({
+        expectedStoreId: f.expectedStoreId,
+        sessionId: 's',
+        state: 'pending',
+      });
+    const cursor = (await pending()).snapshotCursor;
+    const stop = {
+      ...f.write,
+      executionId: first,
+      status: 'cancelled',
+      result: {
+        outcome: 'cancelled',
+        content: 'desktop_parent_lost',
+        details: { adapterAttempted: false },
+      },
+    } as const;
+    await f.store.finishExecution(stop);
+    await f.store.finishExecution(stop);
+    expect((await pending()).interactions.map((x) => x.id)).toEqual(['unrelated']);
+    await request('replacement');
+    expect((await pending()).interactions.map((x) => x.id)).toEqual(['replacement', 'unrelated']);
+    await rejected(
+      f.store.answerInteraction(f.answer('interrupted')),
+      'interaction_revision_conflict',
+    );
+    expect(
+      await f.store.getInteraction({
+        expectedStoreId: f.expectedStoreId,
+        sessionId: 's',
+        interactionId: 'interrupted',
+      }),
+    ).toMatchObject({
+      state: 'cancelled',
+      executionId: first,
+      revision: '2',
+      answer: null,
+      acceptedDecisionRevision: null,
+    });
+    const { events } = await f.store.getChanges({ after: cursor, limit: 100 });
+    expect(events.filter((e) => e.type === 'interaction.cancelled').map((e) => e.objectId)).toEqual(
+      ['interrupted'],
+    );
+    expect((await f.store.getRun(f.run.id))?.status).toBe('waiting_interaction');
+    // Earlier stores could commit cancellation without retiring the bound card.
+    await f.store.close();
+    f.db.run("UPDATE interaction SET state='pending',revision=1 WHERE id='interrupted'");
+    const reader = await openSqliteStore({ ...f.profile, mode: 'readonly' });
+    try {
+      expect(
+        await reader.getInteraction({
+          expectedStoreId: f.expectedStoreId,
+          sessionId: 's',
+          interactionId: 'interrupted',
+        }),
+      ).toMatchObject({ state: 'pending', revision: '1' });
+    } finally {
+      await reader.close();
+    }
+    const reopened = await openSqliteStore(f.profile);
+    try {
+      const current = await reopened.listInteractions({
+        expectedStoreId: f.expectedStoreId,
+        sessionId: 's',
+        state: 'pending',
+      });
+      expect(current.interactions.map((x) => x.id)).toEqual(['replacement', 'unrelated']);
+      expect((await reopened.getExecution(first))?.status).toBe('cancelled');
+    } finally {
+      await reopened.close();
+    }
+  } finally {
+    await f.cleanup();
+  }
+});
+
 test.each([
   'permission_control_changed',
   'workspace_unavailable',

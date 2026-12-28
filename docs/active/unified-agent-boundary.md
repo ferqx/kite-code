@@ -20,6 +20,8 @@
 
 Native 的只读执行观察沿原 bounded View／snapshotCursor 独立发布，完整权限／交互／活动目标准入仍由原完整 Snapshot 提供。两者不能混合成新的操作证明；Run／Execution 或相关控制变化必须撤销旧准确目标。投影按连接 generation、Store、Session、Workspace、viewSelection 和 historyEpoch 隔离，更高 cursor 可表达同 Run 的明确恢复；终态不等待辅助读取，活动动画仍需准确热 owner 资格。实现候选及当前有限验证归 [Desktop owner](../../apps/desktop/docs/trajectory.md#执行观察与操作准入)，不新增公开协议版本或业务 writer。
 
+执行在派发前取消时，[交互存储](../../packages/agent/src/storage/sqlite/interactions/README.md)在同一事务关闭对应的未答审批。桌面主进程中断后，父轮可能继续，已取消的 Shell Job 不能再接收批准。恢复后的新调用仍需取得自己的派发依据。
+
 本机目录不可用时，桌面项目行的灰显来自本机目录观察。已有根会话沿原身份提交普通输入、手动压缩和权限模式修改。已保存附件通过原会话绑定及摘要核验读取。网页审批沿原工具请求、审批和当前权限派发。冷恢复从同一已验证的原执行前沿读取未消费审批，只为原待派发的内置网页读取和独立搜索重建绑定。同一批次未派发的其他调用按原身份记录目录不可用，已派发的未结调用仍走原恢复校验。实际项目文件、Shell 和依赖工作区的 MCP 效果仍需验证原目录与权限。[Service owner](../../apps/service/README.md#配置准备清理交接)
 
 已持久受理的子派发激活时验证原决策来源、配置读集及当前权限，父轮接收引导产生的输入版本变化只约束受理前的旧决策。针对排队派发的续作在原子 Run 激活时接纳，普通 Agent 邮件沿准确收件范围并保留入队与实际接纳的区别。已知取消可按持久续轮回执进入同批汇总，未知效果继续保留恢复边界。Desktop 显示本次派发任务并在现有子会话内定位准确报告。产品入口及真实样本归[执行手册](../handbook/features/execution.md)与[桌面实测](../../tests/e2e/live/model/collaboration-codex-native-cases.md)。

@@ -211,29 +211,57 @@ function binding(
     throw new AgentError('interaction_binding_changed');
 }
 
-/** Close the exact unconsumed card when its Tool loses required authority before dispatch. */
-export function closeUndispatchedApprovalAfterFailure(
+/** Repair old runless Job approvals only during writable initialization.
+ * Keep the frontier predicate so SQLite uses the partial index on run_id. */
+export function retireCancelledJobApprovals(db: SqliteOperations): void {
+  const ids = db.rows(`
+    SELECT e.id FROM interaction i JOIN execution e ON e.id=i.execution_id
+    WHERE i.run_id IS NULL AND i.state IN ('pending','answered') AND i.state='pending'
+      AND i.kind='approval' AND i.accepted_decision_revision IS NULL AND i.answer_json IS NULL
+      AND i.origin_store_id=(SELECT store_id FROM storage_meta WHERE singleton=1)
+      AND e.run_id IS NULL AND e.kind='job' AND e.dispatched=0 AND e.state='cancelled'
+      AND e.interaction_binding_json IS NOT NULL AND e.attempt=i.attempt
+      AND e.session_id=i.session_id AND e.origin_store_id=i.origin_store_id`);
+  for (const { id } of ids) {
+    const job = db.row('SELECT * FROM execution WHERE id=?', id!)!;
+    cancelBoundApproval(db, job, 'execution_cancelled');
+  }
+}
+
+/** Runless Jobs can be cancelled while their parent Run remains recoverable. */
+export function closeUndispatchedApproval(
   db: SqliteOperations,
   execution: Row,
+  status: 'failed' | 'cancelled',
   result: Json,
 ): void {
   if (
-    execution.kind !== 'tool' ||
+    (execution.kind !== 'tool' && execution.kind !== 'job') ||
     execution.state !== 'planned' ||
     execution.dispatched !== 0n ||
     !execution.interaction_binding_json
   )
     return;
-  const details = result && typeof result === 'object' && !Array.isArray(result) && result.details;
-  if (
-    !details ||
-    typeof details !== 'object' ||
-    Array.isArray(details) ||
-    (details.code !== 'permission_control_changed' && details.code !== 'workspace_unavailable') ||
-    details.dispatchCommitted !== false ||
-    details.adapterAttempted !== false
-  )
-    return;
+  let code = 'execution_cancelled';
+  if (status === 'failed') {
+    const details =
+      result && typeof result === 'object' && !Array.isArray(result) && result.details;
+    if (
+      execution.kind !== 'tool' ||
+      !details ||
+      typeof details !== 'object' ||
+      Array.isArray(details) ||
+      (details.code !== 'permission_control_changed' && details.code !== 'workspace_unavailable') ||
+      details.dispatchCommitted !== false ||
+      details.adapterAttempted !== false
+    )
+      return;
+    code = details.code;
+  }
+  cancelBoundApproval(db, execution, code);
+}
+
+function cancelBoundApproval(db: SqliteOperations, execution: Row, code: string) {
   const ref = decode<{ interactionId: string; decisionRevision: string | null }>(
     execution.interaction_binding_json,
   );
@@ -249,7 +277,7 @@ export function closeUndispatchedApprovalAfterFailure(
     execution.origin_store_id!,
     execution.session_id!,
     execution.run_id!,
-    details.code,
+    code,
   );
   if (!row) return;
   binding(execution, record(row));
@@ -270,7 +298,7 @@ export function closeUndispatchedApprovalAfterFailure(
       "UPDATE run SET status='running' WHERE id=? AND is_active=1 AND status='waiting_interaction'",
       row.run_id!,
     );
-  const reason = { reason: details.code };
+  const reason = { reason: code };
   db.event(String(row.session_id), ref.interactionId, 'interaction.cancelled', reason);
   if (row.session_id !== row.presentation_session_id)
     db.event(

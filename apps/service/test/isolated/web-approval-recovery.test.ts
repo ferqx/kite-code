@@ -10,6 +10,7 @@ import {
   removeTemporaryDirectory,
   temporaryDirectory,
 } from '../../../../tests/fixtures/test-filesystem';
+import { routeId } from '../../src/user-configuration';
 
 async function until<T>(read: () => Promise<T>, ready: (value: T) => boolean) {
   const deadline = Date.now() + 10_000;
@@ -215,6 +216,7 @@ async function resumeWebApproval(
     if (initiallyMissing) removeWorkspace();
     await warm.client.startRun(sessionId, {
       kind: 'run.start',
+      modelId: routeId('local', 'fixture'),
       expectedStoreId,
       commandId: 'work',
       content: 'Use the original web fixture.',

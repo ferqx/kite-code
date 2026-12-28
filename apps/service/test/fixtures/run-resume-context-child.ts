@@ -176,6 +176,7 @@ try {
       commandId: 'work',
       request: {
         kind: 'run.start',
+        modelId: routeId('local', 'fixture'),
         content: 'Continue the original task.',
         selectedSkills: ['guide'],
       },

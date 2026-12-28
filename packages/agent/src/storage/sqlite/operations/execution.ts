@@ -16,7 +16,7 @@ import { assertCurrentExecutionPurpose } from '../child-operations';
 import { learnAtSettlement, readCalibration } from '../context-calibration';
 import { readHistoricallyConfirmedImageMembers } from '../historical-image-members';
 import { verifyHostControlReads } from '../host-control-dispatch';
-import { closeUndispatchedApprovalAfterFailure } from '../interaction-operations';
+import { closeUndispatchedApproval } from '../interaction-operations';
 import { finishJobDelivery } from '../job-operations';
 import { registerJobReport } from '../job-report-operations';
 import { mcpLabelSql, projectMcpDisplay } from '../mcp-display';
@@ -327,7 +327,8 @@ export function callExecution(this: SqliteOperations, method: string, args: unkn
           canonicalJson(result),
           input.executionId,
         );
-        if (status === 'failed') closeUndispatchedApprovalAfterFailure(this, execution, result);
+        if (status === 'failed' || status === 'cancelled')
+          closeUndispatchedApproval(this, execution, status, result);
         if (
           status !== 'succeeded' &&
           execution.adapter_id === 'ask_user' &&
