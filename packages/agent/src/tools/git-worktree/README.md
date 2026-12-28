@@ -10,7 +10,7 @@ operation_ref 只无损编码原 Tool ID，当前 UUID 为26字符。观察从�
 
 create 可省略 path，可信默认根为 `~/.kite-code/worktrees/`，最终目标按来源 cwd／Session／宿主意图稳定派生。显式 path 优先。创建默认 detached、`base_ref:HEAD`，`new_branch` 只允许尚不存在的字面本地短名；不展开 Shell、环境变量或 checkout 简写。公开 Schema 提前表达原生绝对路径、分支前缀和 action 字段限制；worker 继续严格验证。期限首次接纳后固定，list 为15秒，创建默认120秒，删除默认60秒。filesystem 默认 workspace_write，full_access 仍经过原权限链；网络固定 none。固定 worker 的实际范围取接纳证明与原申请的交集，Full 也不扩大申请。参数错误为 invalid_tool_arguments，零 Git Job、零意图记录；不要求扩权或换意图重投。
 
-[临时路径策略](../../permissions/worktree-path-policy.ts)从可信平台临时根、环境和最近真实祖先识别临时目录及别名。Tool 首次接纳前、worker prepare 和 mutation 均拒绝新的临时创建目标，原历史回执优先读取，remove 不因目标曾在临时目录而拒绝原安全检查。回执区分默认目录与显式路径命中临时目录的情况，要求停止创建并说明阻碍，不能猜测其他路径或自动扩权。模型指导要求创建只走本工具，不以 Shell／脚本兜底；没有新增普通 Shell AST 拦截。
+[临时路径策略](../../permissions/worktree-path-policy.ts)从可信平台临时根、环境和最近真实祖先识别临时目录及别名。Tool 首次接纳前、worker prepare 和 mutation 均拒绝新的临时创建目标，原历史回执优先读取，remove 不因目标曾在临时目录而拒绝原安全检查。回执区分默认目录与显式路径命中临时目录的情况，要求停止创建并说明阻碍，不能猜测其他路径或自动扩权。需要隔离当前会话的写入时，优先使用本工具创建并确认进入。保留执行根的场景可按[普通 Shell 约定](../shell.README.md)在授权目录单独创建。不得用普通 Shell 绕过已有拒绝或重放结果未知的创建。
 
 省略 path 的原记录保留原输入，并在首次 executable CAS 冻结 resolvedTarget；prepare 请求使用同一值，不能回填改写原授权意图。Store 从原封存 Run 的可信 Shell 配置（含 child configuration 包装）验证根和稳定派生路径。同一内部意图先查原记录／ref，默认设置变化不能重选路径或重发；公开 observe 只定位该原意图。
 

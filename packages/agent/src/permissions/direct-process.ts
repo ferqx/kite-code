@@ -27,6 +27,9 @@ export function planOperands(cwd: string, commands: Commands, protectedRoots: re
   if (!commands?.length || commands.length > 16) return;
   const leaves = new Set<string>();
   for (const [program, ...args] of commands) {
+    // The flat operand copy has no Git index, refs or worktree registration.
+    // Keep the entire compound command on the ordinary authorized Git path.
+    if (program?.toLowerCase() === 'git') return;
     if (!program || !/^[a-zA-Z0-9_+-]+$/.test(program)) return;
     for (const word of args) {
       if (/[/\0]/u.test(word) || word.startsWith('.') || privateName.test(word)) return;

@@ -1,5 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { expect } from 'bun:test';
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -21,6 +22,75 @@ import {
 } from './shell-configuration.fixture';
 
 export function registerPermissionsTests() {
+  nativeTest(
+    'Auto checks a patch against the active Git index without disturbing an uncommitted draft',
+    async () => {
+      const f = await fixture({
+        mode: 'auto',
+        persistentPermissions: true,
+        hostBoundary: true,
+        review: 'reject',
+        command:
+          'git apply --check --cached change.patch && echo CHECKED; git status --short; git worktree list --porcelain',
+      });
+      try {
+        const git = (...args: string[]) =>
+          execFileSync('/usr/bin/git', args, {
+            cwd: f.workspace,
+            env: {
+              PATH: '/usr/bin:/bin',
+              HOME: f.root,
+              GIT_CONFIG_NOSYSTEM: '1',
+              GIT_CONFIG_GLOBAL: '/dev/null',
+            },
+            encoding: 'utf8',
+          });
+        git('init', '-q', '-b', 'main');
+        const path = join(f.workspace, 'greeting.txt');
+        writeFileSync(path, 'default=hello\ndraft=base\n');
+        git('add', '--', 'greeting.txt');
+        git(
+          '-c',
+          'user.name=Fixture',
+          '-c',
+          'user.email=test@example.invalid',
+          'commit',
+          '-qm',
+          'Seed checkout',
+        );
+        const draft = 'default=hello\ndraft=in progress\n';
+        writeFileSync(path, draft);
+        writeFileSync(
+          join(f.workspace, 'change.patch'),
+          '--- a/greeting.txt\n+++ b/greeting.txt\n@@ -1,2 +1,2 @@\n-default=hello\n+default=morning\n draft=base\n',
+        );
+        await f.submit();
+        await f.done();
+        const jobs = (await f.store.listExecutions('s')).filter(
+          (j) => j.definitionId === 'shell.command',
+        );
+        expect(jobs).toHaveLength(1);
+        const output = await f.store.listExecutionOutput({
+          executionId: jobs[0]!.id,
+          afterSeq: '0',
+          limit: 20,
+        });
+        const text = output.items.map((item) => item.content).join('');
+        expect(jobs[0]!.result, text).toMatchObject({
+          details: { executionCwd: f.workspace, exitCode: 0 },
+        });
+        expect(text).toContain('CHECKED');
+        expect(text).toContain(' M greeting.txt');
+        expect(text).toContain('worktree ' + f.workspace);
+        expect(git('show', ':greeting.txt')).toBe('default=hello\ndraft=base\n');
+        expect(readFileSync(path, 'utf8')).toBe(draft);
+      } finally {
+        await f.close();
+      }
+    },
+    20000,
+  );
+
   nativeTest(
     'Auto project build with chained checks includes indirect inputs and preserves parse errors',
     async () => {
