@@ -1647,9 +1647,11 @@ void app
       await keyStroke('PageDown', 34);
       await ready();
       await keyStroke('F5', 116);
-      await waitFor(
-        "document.querySelector('.deck-present-controls').textContent.includes('1 / 2') && !!document.querySelector('.deck-show')",
-      );
+      const presentationPage = (page: 1 | 2) =>
+        waitFor(
+          `document.querySelector('.deck-present-controls').textContent.includes('${page} / 2') && !!document.querySelector('.deck-show')`,
+        );
+      await presentationPage(1);
       assert.equal(
         await editFrame.executeJavaScript(
           "getComputedStyle(document.querySelector('.deck-show .deck-picture')).overflow",
@@ -1657,6 +1659,14 @@ void app
         'hidden',
       );
       assert.equal((await preview.readInteraction('after-delete', 1, false)).presentation, true);
+      const returnToEditor = async (show: BrowserWindow) => {
+        for (let i = 0; i < 30 && !show.isDestroyed(); i++) await pause();
+        assert.ok(show.isDestroyed());
+        // After macOS full-screen playback an occluded editor can suspend new preview frames.
+        if (process.platform === 'darwin') window.show();
+        window.focus();
+        primary.webContents.focus();
+      };
       const audience = () =>
         BrowserWindow.getAllWindows().find(
           (w) => w.getTitle() === 'Kite · PowerPoint' && w.isVisible(),
@@ -1673,19 +1683,12 @@ void app
       );
       for (const type of ['mouseDown', 'mouseUp'] as const)
         show.webContents.sendInputEvent({ type, x: 80, y: 80, button: 'left', clickCount: 1 });
-      await waitFor(
-        "document.querySelector('.deck-present-controls').textContent.includes('2 / 2')",
-      );
+      await presentationPage(2);
       show.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Home' });
-      await waitFor(
-        "document.querySelector('.deck-present-controls').textContent.includes('1 / 2')",
-      );
+      await presentationPage(1);
       show.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
       await waitFor("!document.querySelector('.deck-show')");
-      for (let i = 0; i < 30 && !show.isDestroyed(); i++) await pause();
-      assert.ok(show.isDestroyed());
-      window.focus();
-      primary.webContents.focus();
+      await returnToEditor(show);
       await click('.deck-picture [data-object]');
       await keyStroke('Enter', 13, 11);
       await ready();
@@ -1702,10 +1705,9 @@ void app
       const currentShow = audience();
       assert.ok(currentShow);
       currentShow.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Right' });
-      await waitFor(
-        "document.querySelector('.deck-present-controls').textContent.includes('2 / 2')",
-      );
+      await presentationPage(2);
       await preview.control('after-delete', 1, { kind: 'presentation', value: false });
+      await returnToEditor(currentShow);
       await preview.control('after-delete', 1, { kind: 'slide', value: 1 });
       await ready();
       await preview.control('after-delete', 1, { kind: 'zoom', value: 1.5 });
