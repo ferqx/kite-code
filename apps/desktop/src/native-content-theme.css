@@ -187,11 +187,11 @@
 }
 
 [data-theme="dark"] .kite-client .client-main-panel .typeset-chat .hljs-string {
-  color: #d5a18a;
+  color: #ffad74;
 }
 
 [data-theme="dark"] .kite-client .client-main-panel .typeset-chat .hljs-title {
-  color: #cdbf90;
+  color: #ffd36a;
 }
 
 [data-theme="dark"]
@@ -199,7 +199,7 @@
   .client-main-panel
   .typeset-chat
   :is(.hljs-type, .hljs-built_in, .hljs-title.class_) {
-  color: #83c2b2;
+  color: #46ddbc;
 }
 
 [data-theme="dark"]
@@ -207,9 +207,9 @@
   .client-main-panel
   .typeset-chat
   :is(.hljs-attr, .hljs-variable, .hljs-property) {
-  color: #a3c4d7;
+  color: #92c5ff;
 }
 
 [data-theme="dark"] .kite-client .client-main-panel .typeset-chat .hljs-number {
-  color: #abbea0;
+  color: #a5db76;
 }

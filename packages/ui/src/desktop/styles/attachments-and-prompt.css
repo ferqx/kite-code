@@ -133,27 +133,27 @@
   color: var(--muted-foreground);
 }
 .output-file-icon[data-file-kind="document"] {
-  color: light-dark(#185abd, #85b5ff);
+  color: light-dark(#185abd, var(--info-foreground));
 }
 .output-file-icon[data-file-kind="spreadsheet"] {
-  color: light-dark(#147348, #63d59a);
+  color: light-dark(#147348, var(--success));
 }
 .output-file-icon[data-file-kind="presentation"] {
-  color: light-dark(#b43f26, #ff9b75);
+  color: light-dark(#b43f26, #ffa458);
 }
 .output-file-icon[data-file-kind="image"] {
-  color: light-dark(#146b72, #78cdd3);
+  color: light-dark(#146b72, var(--identity-secondary));
 }
 .output-file-icon[data-file-kind="markdown"],
 .output-file-icon[data-file-kind="code"] {
-  color: light-dark(#5947a4, #b9adfa);
+  color: light-dark(#5947a4, var(--important-foreground));
 }
 .output-file-icon[data-file-kind="archive"] {
-  color: light-dark(#8a570e, #e8b667);
+  color: light-dark(#8a570e, #ffc457);
 }
 .output-file-icon[data-file-kind="audio"],
 .output-file-icon[data-file-kind="video"] {
-  color: light-dark(#913b69, #ed9ccb);
+  color: light-dark(#913b69, #ff9ad4);
 }
 .output-file-description {
   display: flex;

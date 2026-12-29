@@ -537,16 +537,16 @@
   padding: 0 3px;
   border: 0;
   background: transparent;
-  color: light-dark(#755520, #d6ae73);
+  color: light-dark(#755520, var(--attention-foreground));
   font: 600 11px / 13px var(--font-mono, monospace);
 }
 
 .workspace-change-tree-status :is([data-git-status="A"], [data-git-status="untracked"]) {
-  color: light-dark(#286b42, #7bc69a);
+  color: light-dark(#286b42, var(--diff-added-foreground));
 }
 
 .workspace-change-tree-status :is([data-git-status="D"], [data-git-status="U"]) {
-  color: light-dark(#a44a45, #e59891);
+  color: light-dark(#a44a45, var(--diff-removed-foreground));
 }
 
 .workspace-change-tree-row:hover {

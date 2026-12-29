@@ -169,11 +169,11 @@
   margin: 0 0 6px;
 }
 .kite-client .session-summary-overview {
-  --summary-mcp-color: #4697ef;
-  --summary-tools-color: #df8348;
-  --summary-prompt-color: #3ca69e;
-  --summary-skills-color: #c1963c;
-  --summary-messages-color: #ce6596;
+  --summary-mcp-color: light-dark(#4697ef, var(--info-foreground));
+  --summary-tools-color: light-dark(#df8348, #ff9554);
+  --summary-prompt-color: light-dark(#3ca69e, var(--identity-secondary));
+  --summary-skills-color: light-dark(#c1963c, #ffd36a);
+  --summary-messages-color: light-dark(#ce6596, #ff8dbe);
 
   .summary-overview-section {
     padding-block: 12px;
@@ -1250,20 +1250,20 @@
 }
 .kite-client .native-shell-output-text {
   --shell-ansi-0: light-dark(#25292e, #a4abb4);
-  --shell-ansi-1: light-dark(#ad2c35, #ff7b86);
-  --shell-ansi-2: light-dark(#176642, #76d99e);
-  --shell-ansi-3: light-dark(#7a5400, #e8bc70);
-  --shell-ansi-4: light-dark(#255c9e, #8fbbff);
-  --shell-ansi-5: light-dark(#8a3d88, #dc9ce7);
-  --shell-ansi-6: light-dark(#13676c, #70d4db);
+  --shell-ansi-1: light-dark(#ad2c35, #ff818e);
+  --shell-ansi-2: light-dark(#176642, #4de99b);
+  --shell-ansi-3: light-dark(#7a5400, #ffc457);
+  --shell-ansi-4: light-dark(#255c9e, #85beff);
+  --shell-ansi-5: light-dark(#8a3d88, #f396ff);
+  --shell-ansi-6: light-dark(#13676c, #42e2e5);
   --shell-ansi-7: light-dark(#555d65, #d8dfe7);
   --shell-ansi-8: light-dark(#656b72, #919aa6);
-  --shell-ansi-9: light-dark(#b52641, #ff9ba7);
-  --shell-ansi-10: light-dark(#147043, #a1e7b6);
-  --shell-ansi-11: light-dark(#855900, #f4d591);
-  --shell-ansi-12: light-dark(#255bb5, #b0cdff);
-  --shell-ansi-13: light-dark(#8d419d, #edb5f2);
-  --shell-ansi-14: light-dark(#0d6978, #a2e1e6);
+  --shell-ansi-9: light-dark(#b52641, #ffa2aa);
+  --shell-ansi-10: light-dark(#147043, #87f5b9);
+  --shell-ansi-11: light-dark(#855900, #ffdf77);
+  --shell-ansi-12: light-dark(#255bb5, #a7d1ff);
+  --shell-ansi-13: light-dark(#8d419d, #ffb2ff);
+  --shell-ansi-14: light-dark(#0d6978, #78f1f6);
   --shell-ansi-15: light-dark(#48545f, #f2f5f8);
 }
 .kite-client .native-shell-output-scroll {
