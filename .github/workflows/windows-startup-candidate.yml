@@ -31,17 +31,17 @@ jobs:
       - run: node apps/desktop/node_modules/electron/install.js
       - run: bun run build
       - name: Verify native lock handling and permission recovery with Electron
-        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/windows-node-access.test.ts
+        run: bun test --preload ./scripts/ci/windows-startup-owner.ts --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/windows-node-access.test.ts
       - name: Verify startup, recheck, retry and translations
         run: >-
-          bun test --parallel=1 --max-concurrency=1
+          bun test --preload ./scripts/ci/windows-startup-owner.ts --parallel=1 --max-concurrency=1
           apps/desktop/test/profile-permissions.test.ts
           apps/desktop/test/native-window-ipc.test.ts
           apps/desktop/test/isolated/native-main-scheduling-lifecycle.test.ts
           apps/desktop/test/isolated/native-read-ownership-dom.test.tsx
           packages/i18n/test/language.test.ts
       - name: Build unsigned Windows x64 installer
-        run: bun run release:windows-setup --directory dist/windows-startup
+        run: bun --preload ./scripts/ci/windows-startup-owner.ts scripts/release/unified.ts windows-setup --directory dist/windows-startup
       - name: Verify source and installer
         shell: bash
         run: |
