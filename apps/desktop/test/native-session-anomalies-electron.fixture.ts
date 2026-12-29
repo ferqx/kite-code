@@ -1183,10 +1183,30 @@ async function verifyAnomalies() {
       ),
     );
   if (!live || realCodex) {
-    const fragment = page
-      .locator('.message.assistant')
-      .filter({ has: page.getByText('已中断的回复片段', { exact: true }) });
-    await fragment.getByText('已中断的回复片段', { exact: true }).waitFor();
+    const fragment = page.locator(
+      `.message.assistant[data-message-id="partial_${initialModel.id}"]`,
+    );
+    if (!live) {
+      const finalReply = page.getByText('DONE ANOMALY_CRASH', { exact: true });
+      const turn = page.locator('.conversation-trace-turn').filter({ has: finalReply });
+      const activity = turn.locator('button.agent-turn-summary');
+      if ((await activity.getAttribute('aria-expanded')) === 'false') await activity.click();
+      await turn
+        .locator('.agent-turn-content')
+        .locator(`.message.assistant[data-message-id="partial_${initialModel.id}"]`)
+        .getByText('BEFORE CRASH TEXT', { exact: true })
+        .waitFor();
+      assert.equal(await fragment.count(), 1);
+      assert.equal(
+        await turn
+          .locator('.agent-turn-final')
+          .getByText('DONE ANOMALY_CRASH', { exact: true })
+          .count(),
+        1,
+      );
+    }
+    await fragment.waitFor();
+    assert.equal(await page.getByText('已中断的回复片段', { exact: true }).count(), 0);
     assert.equal(await fragment.getByText('DONE ANOMALY_CRASH', { exact: true }).count(), 0);
   }
   await capture(page, '09-reopened-resumed');

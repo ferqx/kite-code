@@ -205,7 +205,6 @@ export default {
     '分支建立結果待確認，可從原訊息或專案欄查詢。',
   'cannotBranchFromThisMessageRightNow': '這條訊息目前不能作為分支切點。',
   'branchCreationStillUnconfirmedCheckAgainLater': '分支建立結果仍未確認，可以稍後查詢。',
-  'interruptedReplyFragment': '已中斷的回復片段',
   'answerNotSavedYouCanStopThe': '回答未儲存，可以停止目前任務。',
   'directoryAndSavedDrafts': '目錄與已儲存草稿',
   'workspacesAndChats': '工作區與對話',

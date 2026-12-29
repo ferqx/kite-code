@@ -8,6 +8,7 @@ import { compressionFailureReason } from './native-compression-status';
 import { historyBudget } from './native-history-budget';
 import { onlyReplyTextChanged } from './native-history-display';
 import { nativeImageFailure } from './native-image-failure';
+import { supersededInterruptedReplies } from './native-interrupted-replies';
 import { modelReconnectInProgress, nativeModelConnections } from './native-model-connections';
 import {
   desktopMessages,
@@ -890,6 +891,15 @@ export function desktopTranscript({
         desktopToolPresentation(execution).title ?? execution.definitionId,
       );
   }
+  const supersededReplies = traceTurns
+    ? supersededInterruptedReplies({
+        messages,
+        runs: observed,
+        executions: executionsById,
+        storeId,
+        sessionId,
+      })
+    : undefined;
   const callsById = new Map<
     string,
     {
@@ -1338,6 +1348,9 @@ export function desktopTranscript({
             finalReply: true,
             copyText: replies.get(message.id)?.text ?? null,
           }
+        : {}),
+      ...(supersededReplies?.has(message.id) && model.role === 'assistant' && !model.hasAttachments
+        ? { interruptedReplyInActivity: true as const }
         : {}),
       ...(message.deferredText ? { copyText: null } : {}),
     };

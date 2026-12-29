@@ -44,6 +44,14 @@ export function fixture(
     planningStop?: 'skip' | 'manual';
     skillStop?: boolean;
     openingWindow?: 'active' | 'completed';
+    interruptedReply?:
+      | 'alone'
+      | 'empty'
+      | 'resumed'
+      | 'retried'
+      | 'unrelated'
+      | 'ordinary'
+      | 'live';
   } = {},
 ) {
   const dom = new JSDOM('<div id="root"></div>', {
@@ -67,7 +75,7 @@ export function fixture(
 
   const restoreWorker = withImage ? installImagePreviewWorker() : () => {};
   const base = backgroundItem();
-  const nextSeq = options.recentTail ? '410' : '6';
+  const nextSeq = options.recentTail ? '410' : options.interruptedReply ? '8' : '6';
   const session = { ...base.rootSession, nextSeq };
   const stoppedRun = {
     ...base.run!,
@@ -239,7 +247,43 @@ export function fixture(
             : options.skillStop && selected === 'root'
               ? [stoppedRun]
               : [],
-      executions: [],
+      executions:
+        options.interruptedReply && selected === 'root'
+          ? [
+              {
+                ...base.execution,
+                id: 'interrupted-model',
+                result:
+                  options.interruptedReply === 'resumed' ||
+                  options.interruptedReply === 'live' ||
+                  options.interruptedReply === 'empty' ||
+                  options.interruptedReply === 'ordinary'
+                    ? { code: 'model_attempt_interrupted' }
+                    : null,
+                runId: 'old-run',
+                kind: 'model',
+                status: 'failed',
+              },
+              ...(options.interruptedReply === 'retried'
+                ? [
+                    {
+                      ...base.execution,
+                      id: 'replacement-model',
+                      result: null,
+                      runId: 'old-run',
+                      kind: 'model' as const,
+                      status: 'succeeded' as const,
+                      modelRetry: {
+                        previousExecutionId: 'interrupted-model',
+                        attempt: 2,
+                        maxAttempts: 3,
+                        reason: 'stream_incomplete' as const,
+                      },
+                    },
+                  ]
+                : []),
+            ]
+          : [],
       interactions: [],
       interactionsAfterId: null,
     },
@@ -332,6 +376,31 @@ export function fixture(
         sourceIds: ['execution-2'],
       },
     );
+  }
+  if (options.interruptedReply) {
+    messages[messages.length - 1] = {
+      ...messages.at(-1)!,
+      id: 'partial_interrupted-model',
+      status: 'incomplete',
+      sourceIds: ['interrupted-model'],
+    };
+    if (options.interruptedReply !== 'alone') {
+      if (options.interruptedReply === 'ordinary')
+        messages.push({ ...message('new-user', 'user', '6', '普通下一轮'), runId: 'new-run' });
+      messages.push({
+        ...message(
+          'replacement',
+          'assistant',
+          '7',
+          options.interruptedReply === 'empty' ? '' : '确认后的新回复。',
+        ),
+        sourceIds: ['replacement-model'],
+        ...(options.interruptedReply === 'live'
+          ? { id: 'partial_replacement-model', status: 'incomplete' as const }
+          : {}),
+        ...(options.interruptedReply === 'ordinary' ? { runId: 'new-run' } : {}),
+      });
+    }
   }
   if (options.openingWindow === 'active')
     messages[messages.length - 1] = { ...messages.at(-1)!, status: 'incomplete' };
@@ -648,12 +717,13 @@ export function fixture(
                               sessionId: captured,
                               status: options.planningStop
                                 ? 'cancelled'
-                                : withImage
+                                : withImage || options.interruptedReply === 'live'
                                   ? 'running'
                                   : 'completed',
-                              isActive: withImage,
+                              isActive: withImage || options.interruptedReply === 'live',
                               createdAt: 1000,
-                              finishedAt: withImage ? null : 3000,
+                              finishedAt:
+                                withImage || options.interruptedReply === 'live' ? null : 3000,
                               reason: options.planningStop ? 'cancel_requested' : null,
                             },
                           ],

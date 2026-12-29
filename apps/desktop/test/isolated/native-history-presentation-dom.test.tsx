@@ -14,6 +14,83 @@ import {
   summary,
 } from './native-history-presentation-dom.fixture';
 
+test('an interrupted assistant reply stays readable without a redundant display label', async () => {
+  const f = fixture(false, false, false, { interruptedReply: 'alone' });
+  try {
+    await f.render();
+    await f.release('runs');
+    await f.release('tools');
+    await f.until(() => !!f.host.textContent?.includes(final));
+    const reply = f.host.querySelector(
+      '.message.assistant[data-message-id="partial_interrupted-model"]',
+    );
+    expect(reply?.textContent).toContain(final);
+    expect(reply?.getAttribute('aria-label')).toBeTruthy();
+    expect(f.host.textContent).not.toContain('已中断的回复片段');
+  } finally {
+    await f.close();
+  }
+});
+
+for (const scenario of ['empty', 'ordinary', 'unrelated', 'resumed', 'retried'] as const)
+  test(`interrupted text and later attempt remain scoped in the Desktop activity: ${scenario}`, async () => {
+    const f = fixture(false, false, false, { interruptedReply: scenario });
+    const prefix = '.message.assistant[data-message-id="partial_interrupted-model"]';
+    const folds = scenario === 'resumed' || scenario === 'retried';
+    const verify = async () => {
+      await f.release('runs');
+      await f.release('tools');
+      await f.until(() => !!f.host.querySelector('.agent-turn-summary'));
+      const selector = `${prefix}`;
+      if (folds) {
+        expect(f.host.querySelector(selector)).toBeNull();
+        const disclosure = f.host.querySelector<HTMLButtonElement>('button.agent-turn-summary');
+        expect(disclosure?.getAttribute('aria-expanded')).toBe('false');
+        await act(async () => disclosure!.click());
+        await f.until(() => !!f.host.querySelector(selector));
+        expect(f.host.querySelector(selector)?.closest('.agent-turn-content')).toBeTruthy();
+        expect(f.host.querySelectorAll(selector)).toHaveLength(1);
+        expect(f.host.querySelector('.agent-turn-final')?.textContent).toContain(
+          '确认后的新回复。',
+        );
+        expect(f.host.querySelector('.agent-turn-final')?.textContent).not.toContain(final);
+        await act(async () => disclosure!.click());
+      } else {
+        await f.until(() => !!f.host.querySelector(selector));
+        expect(f.host.querySelector(selector)?.closest('.agent-turn-content')).toBeNull();
+      }
+    };
+    try {
+      await f.render();
+      await verify();
+      if (folds) {
+        await f.select('Other session');
+        await f.until(() => !!f.host.textContent?.includes('Other ready'));
+        await f.select('Original');
+        await verify();
+      }
+    } finally {
+      await f.close();
+    }
+  });
+
+test('the same Run keeps new streaming prose outside the old interrupted activity', async () => {
+  const f = fixture(false, false, false, { interruptedReply: 'live' });
+  try {
+    await f.render();
+    await f.release('runs');
+    await f.release('tools');
+    const old = () => f.host.querySelector('[data-message-id="partial_interrupted-model"]');
+    const current = () => f.host.querySelector('[data-message-id="partial_replacement-model"]');
+    await f.until(() => !!old()?.closest('.agent-turn-content') && !!current());
+    expect(old()?.textContent).toContain(final);
+    expect(current()?.textContent).toContain('确认后的新回复。');
+    expect(current()?.closest('.agent-turn-content')).toBeNull();
+  } finally {
+    await f.close();
+  }
+});
+
 test('message file failures use the current conversation Toast and retire old file feedback after revisiting', async () => {
   const finish: ((error: Error) => void)[] = [];
   const f = fixture(false, false, false, {

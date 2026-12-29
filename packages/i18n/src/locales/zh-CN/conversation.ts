@@ -204,7 +204,6 @@ export default {
     '分支创建结果待确认，可从原消息或项目栏查询。',
   'cannotBranchFromThisMessageRightNow': '这条消息当前不能作为分支切点。',
   'branchCreationStillUnconfirmedCheckAgainLater': '分支创建结果仍未确认，可以稍后查询。',
-  'interruptedReplyFragment': '已中断的回复片段',
   'answerNotSavedYouCanStopThe': '回答未保存，可以停止当前任务。',
   'directoryAndSavedDrafts': '目录与已保存草稿',
   'workspacesAndChats': '工作区与会话',
