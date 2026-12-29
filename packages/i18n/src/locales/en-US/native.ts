@@ -173,6 +173,11 @@ export default {
   'imagePreview': 'Image preview',
   'areaUnavailableSelectAgain': 'Area unavailable. Select again.',
   'selectionTooLongSelectASmallerRange': 'Selection too long. Select a smaller range.',
+  'startupFileBusy': 'A startup file is in use. Close the program using it and try again.',
+  'startupAccessDenied':
+    'Access denied. Check your account permissions for the installation and data folders, then try again.',
+  'startupSecurityCheckFailed':
+    'Could not verify file or folder security. Check ownership, permissions and links, then try again.',
   'kiteCannotAccessDataSafely': 'Kite cannot access data safely',
   'couldNotVerifyDataFolderPermissions': 'Could not verify data folder permissions',
   'dataFolder': 'Data folder: ',

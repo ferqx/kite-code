@@ -1,4 +1,4 @@
-import { accessSync, constants, realpathSync, statSync } from 'node:fs';
+import { accessSync, constants, openSync, realpathSync, statSync } from 'node:fs';
 import { delimiter, dirname, extname, isAbsolute, join, resolve, win32 } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -8,6 +8,17 @@ export const developmentWorkspaceLoader =
   typeof __KITE_DEVELOPMENT_WORKSPACE_LOADER__ === 'undefined'
     ? undefined
     : __KITE_DEVELOPMENT_WORKSPACE_LOADER__;
+
+/** Shared flock needs no write access. Only namespace owners may initialize a missing lock. */
+export function openMacosSharedLock(path: string, policy: 'existing' | 'create'): number {
+  const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+  try {
+    return openSync(path, flags);
+  } catch (error) {
+    if (policy === 'existing' || (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    return openSync(path, flags | constants.O_CREAT, 0o600);
+  }
+}
 
 /** Launch the original Electron binary as Node only for Kite's fixed helper programs. */
 export function runtimeEnvironment(

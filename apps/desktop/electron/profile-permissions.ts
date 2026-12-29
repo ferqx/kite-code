@@ -32,6 +32,22 @@ export async function ensureDesktopProfilePermissions(input: {
       continue;
     }
     if (!issue) return true;
+    if (issue.accessFailure) {
+      const result = await input.show({
+        type: 'error',
+        title: nativeText('kiteCannotAccessDataSafely'),
+        message: nativeText(
+          issue.accessFailure === 'busy' ? 'startupFileBusy' : 'startupAccessDenied',
+        ),
+        detail: `${nativeText('affectedPath')}${issue.path}`,
+        buttons: [nativeText('quit'), nativeText('checkAgain')],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      });
+      if (input.active?.() === false || result.response !== 1) return false;
+      continue;
+    }
     const result = await input.show({
       type: 'warning',
       title: nativeText('kiteDataPermissionIssue'),

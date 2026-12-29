@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
-import { closeSync, constants, fstatSync, lstatSync, openSync } from 'node:fs';
+import { closeSync, fstatSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
-import { runtimeEnvironment } from '@kite-ai/agent/platform-runtime';
+import { openMacosSharedLock, runtimeEnvironment } from '@kite-ai/agent/platform-runtime';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { verifyNativeAsset } from './native-assets';
 import {
@@ -87,7 +87,7 @@ export async function acquireDesktopProfileAccess(input: {
     return lease;
   }
   // The Service or explicit host initialization owns this namespace. Never create a replacement lock.
-  const fd = openSync(path, constants.O_RDWR | constants.O_NOFOLLOW);
+  const fd = openMacosSharedLock(path, 'existing');
   const close = () => closeSync(fd);
   try {
     const original = fstatSync(fd),

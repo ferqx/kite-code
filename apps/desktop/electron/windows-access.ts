@@ -20,6 +20,7 @@ export interface WindowsProfilePermissionIssue {
   readonly path: string;
   readonly backupPath: string;
   readonly repairable: boolean;
+  readonly accessFailure?: '' | 'denied' | 'busy';
   repair(): void;
 }
 type Backend = {

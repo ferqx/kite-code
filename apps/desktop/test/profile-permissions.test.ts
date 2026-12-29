@@ -3,12 +3,15 @@ import type { MessageBoxOptions } from 'electron';
 import { ensureDesktopProfilePermissions } from '../electron/profile-permissions';
 import type { WindowsProfilePermissionIssue } from '../electron/windows-access';
 
-function fixture(options: { repairable?: boolean; failure?: string } = {}) {
+function fixture(
+  options: { repairable?: boolean; failure?: string; accessFailure?: 'busy' | 'denied' } = {},
+) {
   const trace: string[] = [];
   let current: WindowsProfilePermissionIssue | undefined = {
     path: 'C:\\owned\\data',
     backupPath: 'C:\\owned\\data\\permissions-backup-fixed.txt',
     repairable: options.repairable ?? true,
+    accessFailure: options.accessFailure,
     repair() {
       trace.push('repair');
       if (options.failure) throw Error(options.failure);
@@ -131,3 +134,28 @@ test('shutdown while the confirmation is open prevents a late permission write',
   ).toBe(false);
   expect(f.trace).toEqual(['inspect']);
 });
+
+for (const accessFailure of ['busy', 'denied'] as const) {
+  test(`unreadable metadata (${accessFailure}) identifies the path and only rechecks on request`, async () => {
+    const f = fixture({ accessFailure, repairable: false });
+    const show = f.input.show;
+    f.responses.push(1);
+    expect(
+      await ensureDesktopProfilePermissions({
+        ...f.input,
+        async show(options) {
+          f.clear();
+          return show(options);
+        },
+      }),
+    ).toBe(true);
+    expect(f.dialogs[0]?.message).toContain(accessFailure === 'busy' ? '正在使用' : '访问被拒绝');
+    expect(f.dialogs[0]?.detail).toContain(f.input.dataRoot);
+    expect(f.dialogs[0]).toMatchObject({
+      buttons: ['退出', '重新检查'],
+      defaultId: 0,
+      cancelId: 0,
+    });
+    expect(f.trace).toEqual(['inspect', 'dialog', 'inspect']);
+  });
+}

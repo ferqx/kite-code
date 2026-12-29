@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
-import { closeSync, constants, fstatSync, lstatSync, openSync, realpathSync } from 'node:fs';
+import { closeSync, fstatSync, lstatSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join } from 'node:path';
-import { runtimeEnvironment } from '@kite-ai/agent/platform-runtime';
+import { openMacosSharedLock, runtimeEnvironment } from '@kite-ai/agent/platform-runtime';
 import { verifyNativeAsset } from './native-assets';
 import { loadWindowsAccess } from './windows-access';
 /** Main retains its own access lease until the paired Service has closed. */
@@ -39,7 +39,7 @@ export async function acquireNodeArtifactAccess(input: {
       throw Error('artifact_access_unavailable');
   }
   const path = join(dirname(input.root), `.use-${basename(input.root)}.lock`),
-    fd = openSync(path, constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW, 0o600);
+    fd = openMacosSharedLock(path, 'create');
   function check() {
     const opened = fstatSync(fd),
       current = lstatSync(path);

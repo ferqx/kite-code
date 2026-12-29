@@ -1,5 +1,6 @@
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync } from 'node:fs';
 import { dlopen, ptr, toArrayBuffer } from './native-ffi';
+import { openMacosSharedLock } from './runtime';
 import { windowsLocalFilePath } from './windows-local-file-path';
 import { defaultWindowsPathSecurity } from './windows-path-security';
 
@@ -66,11 +67,10 @@ export function acquireFileLock(
   if (process.platform === 'win32')
     return acquireWindowsLock(path, mode, security ?? defaultWindowsPathSecurity());
   if (process.platform !== 'darwin') throw new Error('Unsupported lock platform.');
-  const fd = openSync(
-    path,
-    constants.O_CREAT | constants.O_RDWR | (constants.O_NOFOLLOW ?? 0),
-    0o600,
-  );
+  const fd =
+    mode === 'shared'
+      ? openMacosSharedLock(path, 'create')
+      : openSync(path, constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW, 0o600);
   return acquirePosixFd(path, fd, mode);
 }
 /** Internal POSIX mutation guard. Inherited child copies keep the lock after the worker exits. */
@@ -101,7 +101,7 @@ export function acquireExistingSharedFileLock(
   if (process.platform === 'win32')
     return acquireWindowsLock(path, 'shared', security ?? defaultWindowsPathSecurity(), false);
   if (process.platform !== 'darwin') throw new Error('Unsupported lock platform.');
-  const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  const fd = openMacosSharedLock(path, 'existing');
   return acquirePosixFd(path, fd, 'shared', true);
 }
 function acquirePosixFd(

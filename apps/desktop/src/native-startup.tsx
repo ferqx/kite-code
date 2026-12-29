@@ -4,6 +4,13 @@ import { NativeStartupFrame } from './native-startup-frame';
 
 function startupMessage(error: string | undefined): string | undefined {
   switch (error) {
+    case 'owner_busy':
+    case 'startup_file_busy':
+      return displayText('native', 'startupFileBusy');
+    case 'startup_access_denied':
+      return displayText('native', 'startupAccessDenied');
+    case 'windows_path_security_denied':
+      return displayText('native', 'startupSecurityCheckFailed');
     case 'windows_access_unavailable':
       return displayText('activity', 'cannotAccessStartupFilesCloseProgramsThat');
     case 'startup_timeout':

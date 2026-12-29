@@ -12,6 +12,8 @@ Main 核实原 broker 映像后，在独立的完整文件扫描之前读取两�
 
 [固定 Node-API source](access.cc)为 Windows x64 Main 提供 `artifactShared(root)`、`profileShared(dataRoot,profile)` 和 `candidateShared(root,prefix,id,files,handoff)`。它们自己派生固定 sibling/coordination lock，固定 byte 0/length 1 的真实 LockFileEx SH；不接收 arbitrary HANDLE、lockPath、mode、SID 或 ACL。正式 candidate 用 prefix 外 outer ID／inner SHA 两个独立 use 键；Main 与配套 Service 分别取得自己的 SH，继承/DuplicateHandle 不作为 Windows 锁所有权。
 
+[启动预检](profile-permissions.h)覆盖 Profile 使用锁及数据库迁移锁。打开目标或读取属性被拒绝、占用时只报告受影响路径和原因，不授予修复能力。所有者完整授权之外的只读授权也可能来自同一 SID，仍须按[显式权限恢复](../../docs/input-and-startup.md#windows-数据权限预检与恢复)先备份再定点移除。
+
 Profile factory在 Main 启动 child 前核 canonical dataRoot、原 current SID 私有目录/锁与 restore journal，固定 SHA256(dataRoot + NUL + profile) 协调键。新 namespace只使用 private CREATE_NEW descriptor，普通准入仍对既有不安全对象拒绝且不修 ACL；没有打开 core/UI 数据库。Artifact factory采用公共可读候选政策，root/parent核 current SID owner及DACL，current SID、SYSTEM、Administrators之外只允许读/执行；保留整个原祖先 HANDLE，拒绝 reparse、link/identity漂移和delete sharing。原 sibling锁仍要求严格private普通单链接对象。
 
 独立的 Main-only `profilePermissions(dataRoot,profile)` 只检查固定所选 Profile 元数据；异常返回封存原对象的 observation，不启动 Service 或打开 SQLite。明确用户选择后 observation 的单次 `repair()` 才可调用[有限维护实现](profile-permissions.h)：只移除原私有对象额外的只读授权，先 Flush 私有 CREATE_NEW 权限备份，保原 root/target FileID 与 ACL 快照和数据根排他 pin，按原 HANDLE 改 DACL 后重核。正常 factory 不调用它；可写暴露、foreign owner、链接、deny／未知授权、未保护目录、busy、漂移或备份失败继续拒绝。该维护不递归传播到子项，不接 arbitrary path/SID/ACL/HANDLE；原 Lease 与维护 observation 使用独立 N-API type tag，互借 receiver 拒绝。完整职责、UI 流程与验证归 [Desktop owner](../../docs/input-and-startup.md#windows-数据权限预检与恢复)。

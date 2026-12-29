@@ -331,11 +331,13 @@ Windows 开发启动还会先运行 [Electron 权限预检](../../../scripts/dev
 
 ## Windows 数据权限预检与恢复
 
-[Main](../electron/main.ts) 在正式候选原交接／制品准入之后、BrowserWindow／paired Service／Core 与 UI SQLite 之前，通过 [启动控制器](../electron/profile-permissions.ts)调用固定 Node-API `profilePermissions(dataRoot,profile)`。它只读取所选数据根、`.coordination`、准确 Profile 协调键、Profile 与 `desktop-private` 目录、原 `profile-use.lock`、Core/UI 主数据库及 WAL/SHM/journal 的元数据；缺失对象不创建，不枚举或改写其他 Profile。元数据不可核实不能当作安全空目录。该流程适用于正常正式制品和显式开发制品，不是测试诊断入口，不接 renderer、Model 或 HTTP 修复请求。
+[Main](../electron/main.ts) 在正式候选原交接／制品准入之后、BrowserWindow／paired Service／Core 与 UI SQLite 之前，通过 [启动控制器](../electron/profile-permissions.ts)调用固定 Node-API `profilePermissions(dataRoot,profile)`。它只读取所选数据根、`.coordination`、准确 Profile 协调键、Profile 与 `desktop-private` 目录、原 `profile-use.lock`、`migration.lock`、`profile.json`、Core/UI 主数据库及 WAL/SHM/journal 的元数据；缺失对象不创建，不枚举或改写其他 Profile。读取属性或打开目标明确返回访问拒绝或占用时，保留该路径并提示对应操作，只提供退出与重查。元数据不可核实不能当作安全空目录。该流程适用于正常正式制品和显式开发制品，不是测试诊断入口，不接 renderer、Model 或 HTTP 修复请求。
 
-原普通 `profileShared`、Profile 私有路径验证和 Service 独立准入继续核对 reparse／单链接／SID／DACL／使用锁。初始问题只提供默认退出和重新检查；只有原生检查证明 current SID owner、原 owner-FA 和适用的 protected DACL 完整，所有额外 ACE 均仅授读取／执行时，才提供用户明确选择的修复。foreign write、deny／未知 ACE、foreign owner、未受保护目录、链接或访问不可核实时保留阻断，不通过重置 ACL 把可能遭改写的数据变成“安全”。
+原普通 `profileShared`、Profile 私有路径验证和 Service 独立准入继续核对 reparse／单链接／SID／DACL／使用锁。初始问题只提供默认退出和重新检查；只有原生检查证明 current SID owner、原 owner-FA 和适用的 protected DACL 完整，所有额外 ACE 均仅授读取／执行时，才提供用户明确选择的修复。额外只读授权可以属于当前 SID，例如文件同时继承完整权限并显式获得读取权限。仍要求恰好一个有效的所有者完整授权。foreign write、deny／未知 ACE、foreign owner、未受保护目录、链接或访问不可核实时保留阻断，不通过重置 ACL 把可能遭改写的数据变成“安全”。
 
 [原生维护实现](../native/windows-access/profile-permissions.h)封存原 root/target FileID、owner/group/DACL，不持有跨确认窗口的 OS 资源。用户选择后重新 pin 全部祖先，以原数据根 `MAXIMUM_ALLOWED` HANDLE 排除已有消费者并阻止新消费者；重核原 root/target 身份与权限快照。备份通过 current SID 私有 CREATE_NEW、完整写入和 Flush 先持久化于数据根的随机 `permissions-backup-*.txt`，包含原路径、Volume/FileID 和原 owner/group/DACL。备份失败或碰撞不修改目标、不覆盖已有备份。之后只对原 target HANDLE 写 DACL，owner/group/SACL 不改；使用 [SetSecurityInfo 的 MAXIMUM_ALLOWED 语义](https://learn.microsoft.com/en-us/windows/win32/api/aclapi/nf-aclapi-setsecurityinfo)阻止 ACE 向子项传播。原生私有政策和 FileID 重新通过、所有 HANDLE 严格关闭后再重新执行全套启动预检。修改后核验失败保留 unknown，不自动回滚或重提；关闭未知保原资源，不放行替代启动。关闭／取消期间的迟到确认不发起修复。
+
+窗口接管后，[Main IPC](../electron/native-ipc.ts) 仅对已解码的 attach 将 EACCES、EPERM 和 EBUSY 转为固定代码，不传递系统报错正文和路径。[启动页](../src/native-startup.tsx) 区分访问被拒绝、使用锁冲突和 Windows 路径安全核验失败。用户主动重试后重新连接，普通业务请求的错误协议保持不变。
 
 [流程回归](../test/profile-permissions.test.ts)核默认退出、取消、明确修复、只重查、占用、失败／unknown 与晚到确认；[原 Main 生命周期回归](../test/isolated/native-main-scheduling-lifecycle.test.ts)核确认窗口期间 renderer／Service／SQLite 均未创建，取消仍零启动，修复后先重查再进入原启动流程。[完整 Windows 后端回归](../test/isolated/windows-node-access.test.ts)通过实际 Electron 加载原 Node-API，核只读元数据、私有备份、子项 ACL 与数据原字节、可写／deny／未保护拒绝、身份与 ACL 漂移、备份碰撞、busy、伪造 native receiver，以及修复后原 SQLite／Store／草稿冷读取。有限后端与 Main 端口验证不授完整 installed Native 或其他平台资格。长期取舍见[显式权限恢复决定](../../../.agents/notes/implemented/bug-fix/2026-10-31-desktop-private-permission-recovery.md)。
 

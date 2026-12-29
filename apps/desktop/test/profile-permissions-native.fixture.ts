@@ -54,6 +54,28 @@ const safe = make('safe');
 assert.equal(api.profilePermissions(safe, 'default'), undefined);
 assert.deepEqual(readdirSync(safe), []);
 
+// A migrated coordination file can have an explicit read grant alongside inherited owner FA.
+const migrated = make('migrated');
+api.profileShared(migrated, 'default').release();
+const coordination = join(migrated, '.coordination');
+const migration = join(coordination, readdirSync(coordination)[0]!, 'migration.lock');
+assert.equal(api.profilePermissions(migrated, 'default'), undefined);
+assert.equal(existsSync(migration), false);
+writeFileSync(migration, '');
+icacls(migration, '/grant:r', `*${sid}:(R)`);
+const migrationIssue = inspect(migrated);
+assert.equal(migrationIssue.path, migration);
+assert.equal(migrationIssue.repairable, true);
+migrationIssue.repair();
+assert.equal(existsSync(migrationIssue.backupPath), true);
+assert.equal(api.profilePermissions(migrated, 'default'), undefined);
+assert.equal(readFileSync(migration).length, 0);
+extra(migration, '(M)');
+const exposed = inspect(migrated);
+assert.equal(exposed.repairable, false);
+assert.throws(() => exposed.repair(), /repair_failed/);
+assert.equal(backups(migrated).length, 1);
+
 const repaired = make('repaired');
 privateDirectory(join(repaired, 'default'));
 writeFileSync(join(repaired, 'default/core.db'), original);

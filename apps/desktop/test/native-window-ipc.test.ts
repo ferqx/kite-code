@@ -20,6 +20,7 @@ type Handler = (event: IpcMainInvokeEvent, payload: unknown) => WindowReply | Pr
 function fixture(
   rendererUrl = pathToFileURL(join(tmpdir(), 'kite-native-ipc/index.html')).href,
   backgroundMaterial: NativeWindowAppearance['backgroundMaterial'] = 'mica',
+  failure = Error('native_connection_unavailable'),
 ) {
   const frame = { url: rendererUrl },
     contents = { mainFrame: frame },
@@ -58,7 +59,7 @@ function fixture(
     rendererUrl: frame.url,
     caller: async () => {
       callerOpens++;
-      throw Error('native_connection_unavailable');
+      throw failure;
     },
   });
   const close = registerNativeWindowIpc({
@@ -266,4 +267,31 @@ test('foreign documents, subframes and closed windows cannot act; OS failures re
   expect(f.copied).toEqual([]);
   expect(f.zooms).toEqual([]);
   expect(f.callerOpens).toBe(0);
+});
+
+test('startup translates only known access errors without exposing paths or changing ordinary IPC', async () => {
+  for (const [code, expected] of [
+    ['EACCES', 'startup_access_denied'],
+    ['EPERM', 'startup_access_denied'],
+    ['EBUSY', 'startup_file_busy'],
+    ['EUNKNOWN', 'native_request_failed'],
+  ] as const) {
+    const f = fixture(
+      undefined,
+      undefined,
+      Object.assign(Error('private path /private/original'), { code }),
+    );
+    try {
+      expect(await f.send(nativeChannel, { method: 'attach' })).toEqual({
+        ok: false,
+        code: expected,
+      });
+      expect(await f.send(nativeChannel, { method: 'state', generation: 1 })).toEqual({
+        ok: false,
+        code: 'native_request_failed',
+      });
+    } finally {
+      f.close();
+    }
+  }
 });

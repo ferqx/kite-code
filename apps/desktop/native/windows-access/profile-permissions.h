@@ -4,6 +4,7 @@ struct ProfilePermissionIssue {
   std::wstring root, path, snapshot, backup;
   BY_HANDLE_FILE_INFORMATION identity{};
   BY_HANDLE_FILE_INFORMATION rootIdentity{};
+  std::wstring accessFailure;
   bool directory = true, repairable = false, attempted = false;
 };
 static std::wstring permissionSnapshot(HANDLE handle) {
@@ -34,10 +35,11 @@ static bool removableReadGrants(Policy& policy, HANDLE handle, bool directory) {
     void* raw; need(GetAce(dacl, i, &raw));
     auto ace = static_cast<ACCESS_ALLOWED_ACE*>(raw);
     if (ace->Header.AceType != ACCESS_ALLOWED_ACE_TYPE || (ace->Header.AceFlags & ~0x13)) return false;
-    if (EqualSid(&ace->SidStart, policy.sid)) {
-      if (ace->Mask != FILE_ALL_ACCESS || (directory && (ace->Header.AceFlags & 3) != 3)) return false;
+    if (EqualSid(&ace->SidStart, policy.sid) && ace->Mask == FILE_ALL_ACCESS) {
+      if (directory && (ace->Header.AceFlags & 3) != 3) return false;
       ++ownerGrants;
     } else {
+      // An explicit read grant can coexist with the owner's inherited full access.
       if (ace->Mask & ~0xa01200a9u) return false;
       ++extras;
     }
@@ -59,25 +61,34 @@ static std::unique_ptr<ProfilePermissionIssue> profilePermissionIssue(const std:
   std::vector<std::pair<std::wstring, bool>> paths = {
     {root, true}, {root + L"\\.coordination", true}, {coordination, true},
     {selected, true}, {selected + L"\\desktop-private", true},
-    {coordination + L"\\profile-use.lock", false}, {selected + L"\\profile.json", false}
+    {coordination + L"\\profile-use.lock", false}, {coordination + L"\\migration.lock", false},
+    {selected + L"\\profile.json", false}
   };
   for (const auto base : {selected + L"\\core.db", selected + L"\\desktop-private\\data.sqlite"})
     for (const auto suffix : {L"", L"-wal", L"-shm", L"-journal"}) paths.push_back({base + suffix, false});
   for (const auto& [path, directory] : paths) {
-    const auto attributes = GetFileAttributesW(nativePath(path).c_str());
-    if (attributes == INVALID_FILE_ATTRIBUTES) {
-      need(GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND);
-      continue;
-    }
     auto issue = std::make_unique<ProfilePermissionIssue>();
     issue->root = root; issue->path = path; issue->directory = directory;
+    const auto inaccessible = [&](DWORD code) {
+      if (code == ERROR_ACCESS_DENIED) issue->accessFailure = L"denied";
+      if (code == ERROR_SHARING_VIOLATION || code == ERROR_LOCK_VIOLATION) issue->accessFailure = L"busy";
+    };
+    const auto physical = nativePath(path);
+    if (GetFileAttributesW(physical.c_str()) == INVALID_FILE_ATTRIBUTES) {
+      const auto code = GetLastError();
+      if (code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND) continue;
+      inaccessible(code);
+      return issue;
+    }
     auto held = std::make_unique<Lease>();
     bool safe = false;
     try {
       held->ancestors(parent(path), false);
-      auto& probe = held->probe(CreateFileW(nativePath(path).c_str(), READ_CONTROL | FILE_READ_ATTRIBUTES,
+      const auto raw = CreateFileW(physical.c_str(), READ_CONTROL | FILE_READ_ATTRIBUTES,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
-        FILE_FLAG_OPEN_REPARSE_POINT | (directory ? FILE_FLAG_BACKUP_SEMANTICS : 0), nullptr));
+        FILE_FLAG_OPEN_REPARSE_POINT | (directory ? FILE_FLAG_BACKUP_SEMANTICS : 0), nullptr);
+      if (raw == INVALID_HANDLE_VALUE) inaccessible(GetLastError());
+      auto& probe = held->probe(raw);
       canonicalHandle(probe.handle.value, path);
       issue->identity = info(probe.handle.value, directory);
       if (path == root) rootIdentity = issue->identity;
@@ -193,7 +204,7 @@ static napi_value inspectProfilePermissions(napi_env env, napi_callback_info cal
     napi_value result;
     if (!issue) { check(p_napi_get_undefined(env, &result)); return result; }
     check(p_napi_create_object(env, &result));
-    for (const auto& item : {std::pair<const char*, std::wstring>("path", issue->path), {"backupPath", issue->backup}}) {
+    for (const auto& item : {std::pair<const char*, std::wstring>("path", issue->path), {"backupPath", issue->backup}, {"accessFailure", issue->accessFailure}}) {
       napi_value value; check(p_napi_create_string_utf16(env, reinterpret_cast<const char16_t*>(item.second.data()), item.second.size(), &value));
       check(p_napi_set_named_property(env, result, item.first, value));
     }

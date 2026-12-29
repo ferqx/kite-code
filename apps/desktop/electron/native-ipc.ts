@@ -439,9 +439,11 @@ export function registerNativeIpc(options: {
 
   options.ipcMain.handle(nativeChannel, async (event, payload: unknown): Promise<NativeReply> => {
     let opening: PreviewOpen | undefined;
+    let attaching = false;
     try {
       assertNativeSender(event, options.window(), options.rendererUrl);
       const request = decodeNativeRequest(payload);
+      attaching = request.method === 'attach';
       options.assertRequestAllowed?.(request);
       if (request.method === 'outputs.preview.close') {
         if (openingPreviews.get(request.generation)?.previewId === request.previewId)
@@ -1158,6 +1160,9 @@ export function registerNativeIpc(options: {
           : error instanceof Error
             ? error.message
             : '';
+      if (attaching && (code === 'EACCES' || code === 'EPERM'))
+        return { ok: false, code: 'startup_access_denied' };
+      if (attaching && code === 'EBUSY') return { ok: false, code: 'startup_file_busy' };
       return {
         ok: false,
         code: /^[a-z][a-z0-9_]{0,80}$/.test(code) ? code : 'native_request_failed',

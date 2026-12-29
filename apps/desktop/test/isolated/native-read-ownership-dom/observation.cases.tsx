@@ -427,6 +427,34 @@ export function registerObservationTests() {
     }
   });
 
+  for (const [code, detail] of [
+    ['startup_access_denied', '访问被拒绝'],
+    ['owner_busy', '正在使用'],
+    ['startup_file_busy', '正在使用'],
+    ['windows_path_security_denied', '所有者'],
+  ] as const) {
+    test(`startup shows actionable ${code} and only reconnects on explicit retry`, async () => {
+      let attempts = 0;
+      const f = fixture((request) => {
+        if (request.method === 'attach' && ++attempts === 1) throw Error(code);
+        return undefined;
+      });
+      const doc = f.dom.window.document;
+      try {
+        await f.render(false, true);
+        expect(doc.querySelector('[role="alert"]')?.textContent).toContain(detail);
+        expect(doc.querySelector('.shell')).toBeNull();
+        expect(f.calls.map((request) => request.method)).toEqual(['attach']);
+        await f.click('重新尝试');
+        await until(() => !!doc.querySelector('.shell'));
+        expect(attempts).toBe(2);
+        expect(doc.body.textContent).not.toContain('启动未完成');
+      } finally {
+        await f.close();
+      }
+    });
+  }
+
   test('a real initial attach failure retains startup failure and retry instead of entering the product', async () => {
     const f = fixture((request) => {
       if (request.method === 'attach') throw Error('required_capability_missing');

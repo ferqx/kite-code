@@ -173,6 +173,12 @@ export default {
   'imagePreview': '이미지 미리 보기',
   'areaUnavailableSelectAgain': '이 영역을 사용할 수 없습니다. 다시 선택하세요',
   'selectionTooLongSelectASmallerRange': '선택한 내용이 너무 깁니다. 범위를 줄이세요',
+  'startupFileBusy':
+    '시작에 필요한 파일이 사용 중입니다. 사용 중인 프로그램을 닫고 다시 시도하세요.',
+  'startupAccessDenied':
+    '접근이 거부되었습니다. 설치 폴더와 데이터 폴더에 대한 계정 권한을 확인한 후 다시 시도하세요.',
+  'startupSecurityCheckFailed':
+    '파일 또는 폴더의 보안을 확인할 수 없습니다. 소유자, 권한 및 링크를 확인한 후 다시 시도하세요.',
   'kiteCannotAccessDataSafely': 'Kite에서 데이터에 안전하게 접근할 수 없습니다',
   'couldNotVerifyDataFolderPermissions': '데이터 폴더 권한을 확인할 수 없습니다',
   'dataFolder': '데이터 폴더: ',

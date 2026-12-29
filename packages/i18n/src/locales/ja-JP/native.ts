@@ -177,6 +177,11 @@ export default {
   'imagePreview': '画像プレビュー',
   'areaUnavailableSelectAgain': 'この範囲は利用できません。選択し直してください',
   'selectionTooLongSelectASmallerRange': '選択内容が長すぎます。範囲を狭めてください',
+  'startupFileBusy': '起動に必要なファイルが使用中です。使用中のアプリを閉じて再試行してください。',
+  'startupAccessDenied':
+    'アクセスが拒否されました。インストール先とデータフォルダーのアクセス権を確認して再試行してください。',
+  'startupSecurityCheckFailed':
+    'ファイルまたはフォルダーの安全性を確認できません。所有者、アクセス権、リンクを確認して再試行してください。',
   'kiteCannotAccessDataSafely': 'Kite はデータに安全にアクセスできません',
   'couldNotVerifyDataFolderPermissions': 'データフォルダーの権限を確認できません',
   'dataFolder': 'データフォルダー：',
