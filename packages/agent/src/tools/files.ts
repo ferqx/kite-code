@@ -137,7 +137,14 @@ export interface WorkspaceFiles {
   /** Model Tool boundary: resolve against the fixed Workspace, never process cwd. */
   relativePath(path: string): string;
   /** Trusted host metadata only: strict parent/file identity from the actual native IO. */
-  inspectIdentity(path: string): Promise<{ parent: FileIdentity; file: FileIdentity | null }>;
+  inspectIdentity(
+    path: string,
+    includeVersion?: boolean,
+  ): Promise<{
+    parent: FileIdentity;
+    file: FileIdentity | null;
+    version?: { size: number; mtime: string; ctime: string };
+  }>;
   /** Stable identity of the actual held workspace directory, without reading a file. */
   inspectRootIdentity?(directory?: string): Promise<FileIdentity>;
   /** Trusted host byte primitives; not additional Model tools or authority. */
@@ -1276,7 +1283,7 @@ export function createProjectFiles(
       const stat = io.stat(rootFd);
       return { device: String(stat.dev), inode: String(stat.ino) };
     },
-    async inspectIdentity(path) {
+    async inspectIdentity(path, includeVersion) {
       return withParent(
         path,
         (parent, name) => {
@@ -1287,6 +1294,7 @@ export function createProjectFiles(
             if (!missing(error)) throw error;
           }
           let file: FileIdentity | null = null;
+          let version: { size: number; mtime: string; ctime: string } | undefined;
           if (fd !== undefined) {
             try {
               const stat = io.stat(fd);
@@ -1294,13 +1302,23 @@ export function createProjectFiles(
               io.verifyOwner(fd);
               if (stat.nlink !== 1n) fail('file_owner_invalid');
               file = { device: String(stat.dev), inode: String(stat.ino) };
+              if (includeVersion)
+                version = {
+                  size: Number(stat.size),
+                  mtime: String(stat.mtimeNs),
+                  ctime: String(stat.ctimeNs),
+                };
             } finally {
               io.closeHandle(fd);
             }
           }
           check();
           const stat = io.stat(parent);
-          return { parent: { device: String(stat.dev), inode: String(stat.ino) }, file };
+          return {
+            parent: { device: String(stat.dev), inode: String(stat.ino) },
+            file,
+            ...(version ? { version } : {}),
+          };
         },
         true,
       );

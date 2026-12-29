@@ -16,7 +16,7 @@ const object = (value: unknown): Record<string, Json> | undefined =>
     : undefined;
 const parse = (value: unknown): Json => JSON.parse(String(value));
 /** Only the exact ordinary Model's selected sources may contribute conversation history. */
-function selectedSources(db: SqliteOperations, target: Row) {
+export function selectedSources(db: SqliteOperations, target: Row) {
   const modelId = object(parse(target.decision_source_json))?.modelExecutionId;
   if (typeof modelId !== 'string' || target.run_id === null) return;
   const model = db.row(

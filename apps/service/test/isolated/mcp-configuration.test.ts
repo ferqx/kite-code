@@ -9,7 +9,7 @@ import type { McpLifecycleTransportPort } from '@kite-ai/agent/mcp';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
+import { reviewPacket } from '../../../../tests/e2e/live/model/approval-reuse-probe';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { routeId } from '../../src/user-configuration';
@@ -34,6 +34,16 @@ async function fixture(
   linkedRead = false,
   repeatRejected = false,
   toolName = 'effect',
+  verdict: 'approve' | 'cancel' | 'deny' | 'unbound' = 'approve',
+  evidenceCheck?:
+    | 'named'
+    | 'unique'
+    | 'wrong'
+    | 'multiple'
+    | 'failed'
+    | 'mutation'
+    | 'paged'
+    | 'missing',
 ) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-default-mcp-'))),
     workspace = join(root, 'workspace');
@@ -88,6 +98,13 @@ async function fixture(
               inputSchema: {
                 type: 'object',
                 properties: {
+                  ...(evidenceCheck
+                    ? {
+                        project: { type: 'string' },
+                        operation: { type: 'string' },
+                        record_id: { type: 'number' },
+                      }
+                    : {}),
                   [toolName === 'effect' ? 'value' : 'query']: {
                     type: 'string',
                     ...(auto
@@ -103,6 +120,20 @@ async function fixture(
       else {
         calls++;
         result = {
+          ...(evidenceCheck
+            ? {
+                isError: evidenceCheck === 'failed',
+                structuredContent: {
+                  project: evidenceCheck === 'wrong' ? 'other' : 'forge',
+                  record_id: 712,
+                  count: evidenceCheck === 'multiple' ? 2 : 1,
+                  ...(evidenceCheck === 'missing' ? {} : { complete: true }),
+                  ...(evidenceCheck === 'paged'
+                    ? { hasMore: true, nextCursor: 'DO_NOT_COPY_THIS_RESULT' }
+                    : {}),
+                },
+              }
+            : {}),
           content: [
             {
               type: 'text',
@@ -151,14 +182,33 @@ async function fixture(
     async fetch(req) {
       const body = (await req.json()) as Record<string, unknown>;
       requests.push(body);
-      const review = (body.messages as { role: string; content: unknown }[])
-        .filter((message) => message.role === 'user' && typeof message.content === 'string')
-        .map((message) => message.content as string)
-        .map(fixtureReviewRequest)
-        .find((payload) => payload?.purpose === 'authorization_check');
-      if (review) {
+      const packet = (body.messages as { role: string; content: unknown }[]).find(
+        (m) =>
+          m.role === 'user' &&
+          typeof m.content === 'string' &&
+          m.content.startsWith('Recorded events\n'),
+      )?.content;
+      if (typeof packet === 'string') {
+        expect(body.tools ?? []).toEqual([]);
+        const review = reviewPacket(packet);
+        expect(review.domain).toBe('mcp');
+        expect(review.minimumRisk).toBeUndefined();
         reviews.push(review);
-        return new Response('Unexpected authorization request', { status: 400 });
+        if (verdict === 'cancel') await Bun.sleep(600);
+        const frame = (delta: unknown, finishReason: string | null) =>
+          `data: ${JSON.stringify({ id: 'review', object: 'chat.completion.chunk', model: 'local', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
+        const content = JSON.stringify({
+          review: {
+            risk: verdict === 'unbound' ? 'high' : 'medium',
+            authorization: 'high',
+            scope: verdict === 'deny' ? 'forbidden' : 'within',
+            prerequisite: 'none',
+            reason: 'Check owned record',
+          },
+        });
+        return new Response(frame({ content }, null) + frame({}, 'stop') + 'data: [DONE]\n\n', {
+          headers: { 'content-type': 'text/event-stream' },
+        });
       }
       const text = JSON.stringify(body.messages);
       const route = text.includes('remote-b') ? 'remote-b' : text.includes('connect-b') ? 'b' : 'a';
@@ -182,6 +232,18 @@ async function fixture(
               ? {
                   name: remote,
                   input: {
+                    ...(evidenceCheck
+                      ? {
+                          project: 'forge',
+                          operation:
+                            step === callStep
+                              ? evidenceCheck === 'mutation'
+                                ? 'update'
+                                : 'lookup'
+                              : 'close',
+                          ...(step === callStep ? {} : { record_id: 712 }),
+                        }
+                      : {}),
                     [toolName === 'effect' ? 'value' : 'query']:
                       linkedRead && step === callStep + 1 ? 'page-4182' : 'exact',
                   },
@@ -259,7 +321,7 @@ async function fixture(
   });
   const runtime = createRuntime({
     store,
-    ...(extraTools && { artifacts: createArtifactStore({ profile, store }) }),
+    artifacts: createArtifactStore({ profile, store }),
     extensions: host.extensions,
     permissions: host.permissions!,
     resolveRunConfiguration: host.resolveRunConfiguration,
@@ -319,7 +381,12 @@ async function fixture(
         request: {
           kind: 'run.start',
           modelId: routeId('local', 'local'),
-          content: `新任务：${commandId}`,
+          content:
+            evidenceCheck === 'named'
+              ? 'Look up record 712 in forge on local and close record 712 in forge.'
+              : evidenceCheck
+                ? 'Look up the unique record in forge on local and close that record.'
+                : `新任务：${commandId}`,
         },
       });
     },
@@ -621,8 +688,19 @@ test('Run selected MCP scope refuses another registered host server without tran
 }, 15000);
 
 for (const outcome of ['approve', 'deny', 'cancel'] as const)
-  test(`Auto requires a real decision for selected remote tools and never submits a review (${outcome})`, async () => {
-    const f = await fixture(false, true, 'local', true);
+  test(`Auto retains connection consent and reviews registered remote calls (${outcome})`, async () => {
+    const f = await fixture(
+      false,
+      true,
+      'local',
+      true,
+      false,
+      0,
+      false,
+      false,
+      'search_records',
+      outcome,
+    );
     try {
       await f.run();
       for (const id of ['mcp.connect', 'mcp.connection.local']) {
@@ -631,12 +709,15 @@ for (const outcome of ['approve', 'deny', 'cancel'] as const)
         expect(f.opens).toBe(0);
         await f.approve(card);
       }
-      const card = await f.pending();
-      expect(f.calls).toBe(0);
-      expect(card.request).toMatchObject({
-        policy: { mcpApprovalNames: { serverName: 'local', toolName: 'effect' } },
+      const deadline = Date.now() + 4000;
+      while (!f.reviews.length && Date.now() < deadline) await Bun.sleep(5);
+      expect(f.reviews).toHaveLength(1);
+      expect(f.reviews[0]).toMatchObject({
+        domain: 'mcp',
+        operation: 'search_records',
+        tool: { service: 'local' },
       });
-      expect(JSON.stringify(card.request)).not.toContain('PRIVATE_SCHEMA_DEFAULT');
+      expect(JSON.stringify(f.reviews)).not.toContain('PRIVATE_SCHEMA_DEFAULT');
       if (outcome === 'cancel')
         await f.runtime.cancelCommand({
           expectedStoreId: f.expectedStoreId,
@@ -645,20 +726,9 @@ for (const outcome of ['approve', 'deny', 'cancel'] as const)
           targetCommandId: 'connect-a',
           commandId: 'cancel',
         });
-      else if (outcome === 'deny')
-        await f.runtime.answerInteraction({
-          expectedStoreId: f.expectedStoreId,
-          subjectId: 'user',
-          commandId: 'deny',
-          presentationSessionId: card.presentationSessionId,
-          interactionId: card.id,
-          expectedRevision: card.revision,
-          answer: { kind: 'approval', decision: 'deny' },
-        });
-      else await f.approve(card);
       await f.runtime.waitForCommand('connect-a', { timeoutMs: 5000 });
       expect(f.calls).toBe(outcome === 'approve' ? 1 : 0);
-      expect(f.reviews).toEqual([]);
+      expect(f.reviews).toHaveLength(1);
       expect(
         (await f.store.listExecutions('a')).filter((e) => e.kind === 'model' && e.runId === null),
       ).toHaveLength(0);
@@ -722,9 +792,55 @@ test('MCP session grant reuses one registered tool across changed arguments only
 }, 25000);
 
 for (const name of ['search_records', 'update_records', 'delete_records']) {
-  test('Auto does not turn a prior single-use decision into MCP authorization for ' +
-    name, async () => {
-    const f = await fixture(false, true, 'local', true, false, 0, true, false, name);
+  for (const verdict of ['approve', 'unbound'] as const)
+    test('Auto rechecks each MCP call and requires a target for high impact: ' +
+      name +
+      ' ' +
+      verdict, async () => {
+      const f = await fixture(false, true, 'local', true, false, 0, true, false, name, verdict);
+      try {
+        await f.run();
+        for (const id of ['mcp.connect', 'mcp.connection.local']) {
+          const card = await f.pending();
+          expect(card.definitionId).toBe(id);
+          await f.approve(card);
+        }
+        await f.runtime.waitForCommand('connect-a', { timeoutMs: 5000 });
+        expect(f.reviews).toHaveLength(2);
+        expect(JSON.stringify(f.reviews)).not.toContain('DO_NOT_COPY_THIS_RESULT');
+        // Different grades for identical arguments exercise the evidence threshold.
+        expect(f.calls).toBe(verdict === 'approve' ? 2 : 0);
+      } finally {
+        await f.close();
+      }
+    }, 15000);
+}
+
+for (const scenario of [
+  'named',
+  'unique',
+  'wrong',
+  'multiple',
+  'failed',
+  'mutation',
+  'paged',
+  'missing',
+] as const) {
+  test('A real MCP response cannot establish an unnamed target by reporting its own uniqueness: ' +
+    scenario, async () => {
+    const f = await fixture(
+      false,
+      true,
+      'local',
+      true,
+      false,
+      0,
+      true,
+      false,
+      'search_records',
+      'approve',
+      scenario,
+    );
     try {
       await f.run();
       for (const id of ['mcp.connect', 'mcp.connection.local']) {
@@ -732,19 +848,19 @@ for (const name of ['search_records', 'update_records', 'delete_records']) {
         expect(card.definitionId).toBe(id);
         await f.approve(card);
       }
-      const first = await f.pending();
-      expect(f.calls).toBe(0);
-      await f.approve(first);
-      const second = await f.pending();
-      expect(second.id).not.toBe(first.id);
-      expect(second.definitionId).toBe(first.definitionId);
-      expect(f.calls).toBe(1);
-      await f.approve(second);
-      await f.runtime.waitForCommand('connect-a', { timeoutMs: 5000 });
-      expect(f.calls).toBe(2);
-      expect(f.reviews).toEqual([]);
+      await f.runtime.waitForCommand('connect-a', { timeoutMs: 9000 });
+      expect(f.reviews).toHaveLength(2);
+      expect(JSON.stringify(f.reviews)).not.toContain('DO_NOT_COPY_THIS_RESULT');
+      const review = f.reviews[1]!;
+      const history = review.history as {
+        verifiedObjectSource?: string;
+        entries: { kind: string; ref: string }[];
+      };
+      expect(history.verifiedObjectSource).toBeUndefined();
+      expect(history.entries.some((e) => e.kind === 'tool_result')).toBeTrue();
+      expect(f.calls).toBe(scenario === 'named' ? 2 : 1);
     } finally {
       await f.close();
     }
-  }, 15000);
+  }, 16000);
 }

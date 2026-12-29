@@ -116,6 +116,7 @@ test('readonly old schema stays byte-identical; writer upgrades once at the exac
       '0024-shell-review-stop',
       '0025-shell-assessment',
       '0026-shell-recovery',
+      '0027-tool-review',
     ]);
     expect(
       db
@@ -208,6 +209,7 @@ test('new Store starts with zero history boundary and exact checked-in migration
       '0024-shell-review-stop.sql',
       '0025-shell-assessment.sql',
       '0026-shell-recovery.sql',
+      '0027-tool-review.sql',
     ]);
   } finally {
     rmSync(directory, { recursive: true, force: true });
@@ -237,6 +239,7 @@ test.each([
   '0024-shell-review-stop',
   '0025-shell-assessment',
   '0026-shell-recovery',
+  '0027-tool-review',
 ])('%s carries forward only the previous valid recovery cookie', (id) => {
   const db = new Database(':memory:');
   try {
@@ -667,6 +670,41 @@ test('an already open legacy connection cannot create, dispatch or complete chec
       expect(() => attempt(changed)).toThrow('shell_review_unavailable');
     expect(old.query("SELECT state FROM execution WHERE id='shell'").get()).toEqual({
       state: 'planned',
+    });
+    // A writer already connected before 0027 only knows 'authority: host'.
+    // It must neither bypass action review nor change a pending Shell verdict.
+    const upgrade = supportedSchemas()
+      .at(-1)!
+      .migrations.find((m) => m.id === '0027-tool-review')!;
+    writer.exec(upgrade.sql);
+    writer.run("UPDATE execution SET attempt=1, adapter_id='files.write' WHERE id='tool'");
+    expect(() => dispatch.run('{"authority":"host"}', 'tool')).toThrow('tool_policy_changed');
+    const tool = {
+      authority: 'host',
+      toolPolicy: 'classified',
+      revision: 'original',
+      actionReviewBinding: 'once',
+    };
+    const sendTool = (changes = {}) =>
+      dispatch.run(JSON.stringify({ ...tool, ...changes }), 'tool');
+    writer.run(
+      "INSERT INTO shell_review(execution_id,attempt,policy,binding,context_digest,state,started_at,action_domain,action_fingerprint) VALUES ('tool',1,'original','once','input','pending',1,'files','stamp')",
+    );
+    expect(() => sendTool()).toThrow('action_review_unavailable');
+    writer.run(
+      "UPDATE shell_review SET state='approve_once',assessment_json='{}' WHERE execution_id='tool'",
+    );
+    for (const changes of [
+      { interactionId: 'manual' },
+      { revision: 'changed' },
+      { actionReviewBinding: 'another' },
+      { actionReviewBinding: null },
+    ]) {
+      expect(() => sendTool(changes)).toThrow('action_review_unavailable');
+    }
+    sendTool();
+    expect(old.query("SELECT state FROM execution WHERE id='tool'").get()).toEqual({
+      state: 'dispatching',
     });
     attempt();
     expect(old.query("SELECT state FROM execution WHERE id='shell'").get()).toEqual({

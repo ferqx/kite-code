@@ -1,6 +1,7 @@
 import { resolve } from 'node:path';
 import type { PermissionDecision } from '../../extensions';
 import { canonicalJson } from '../../json';
+import { dispatchScopeLeaves } from '../../permissions/dispatch-scope';
 import {
   validWorktreeDecision,
   worktreeConfigurationIdentity,
@@ -436,6 +437,19 @@ export function worktreeAuthorizationBoundary(
     );
     if (!same(frame.plan, value.plan) || frame.planDigest !== value.planDigest)
       throw new AgentError('worktree_authorization_changed');
+    // Preparation resolves the ref again. A new HEAD or parent must not
+    // replace the one seen by the single-use reviewer, even after dispatch.
+    if (accepted.actionReviewBinding) {
+      let matched = false;
+      for (const { data } of dispatchScopeLeaves(original.snapshot, 'worktree_scope_changed')) {
+        const capability = obj(data.capability);
+        if (capability.actionDomain !== 'worktree') continue;
+        if (!matchesWorktreeApprovalScope(capability.worktreeReviewScope!, value.plan))
+          throw new AgentError('worktree_scope_changed');
+        matched = true;
+      }
+      if (!matched) throw new AgentError('worktree_scope_changed');
+    }
     if (accepted.grant) {
       const grant = obj(accepted.grant),
         offer = obj(grant.offer);

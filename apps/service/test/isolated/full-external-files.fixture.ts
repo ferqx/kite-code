@@ -15,6 +15,7 @@ import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-r
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { routeId } from '../../src/user-configuration';
+import { assignmentReply } from '../fixtures/history-review';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 // Historical paths remain protected after retiring the Files delivery adapter.
@@ -49,6 +50,7 @@ export type Program = (
 export async function fixture(options: {
   mode?: 'full' | 'accept_edits' | 'auto';
   editOnly?: boolean;
+  images?: boolean;
   failBatchSnapshot?: boolean;
   afterBatchPublication?: () => Promise<void>;
   afterBatchSettlement?: () => Promise<void>;
@@ -67,6 +69,8 @@ export async function fixture(options: {
   decisionTool?: string;
   retryTimeouts?: number;
   reviewInputLimitStatus?: 400 | 413;
+  actionHistory?: boolean;
+  verifySource?: boolean;
   beforeReview?: (body: Body, paths: Paths) => void | Promise<void>;
   assistantText?: (step: number) => string;
   businessFinish?: (body: Body, step: number) => 'length' | 'eof' | 403 | undefined;
@@ -145,18 +149,58 @@ export async function fixture(options: {
         if (decision === 'cancel') await Bun.sleep(300);
         if (decision === 'unavailable')
           return new Response('controlled unavailable reviewer', { status: 503 });
-        const answer =
-          decision === 'invalid'
-            ? 'not-json'
-            : JSON.stringify({
-                decision:
-                  decision === 'deny'
-                    ? 'reject'
-                    : decision === 'ask_user'
-                      ? 'ask_user'
-                      : 'approve_once',
-                reason: 'Controlled fixture decision',
-              });
+        const packet = options.verifySource ? JSON.parse(body.messages.at(-1)!.content) : undefined;
+        const history = body.messages.at(-1)?.content;
+        const assignment =
+          history?.startsWith('Recorded events\n') &&
+          JSON.parse(history.split('\n').at(-1)!).domain === 'delegation';
+        const answer = assignment
+          ? assignmentReply(decision !== 'deny')
+          : options.verifySource && review?.purpose === 'tool_action'
+            ? JSON.stringify({
+                review: packet.localChecks?.includes('content')
+                  ? { inspect: 'content' }
+                  : {
+                      risk: 'medium',
+                      authorization: decision === 'deny' ? 'none' : 'high',
+                      scope: decision === 'deny' ? 'forbidden' : 'within',
+                      ...(decision === 'deny' ? { reason: 'Explicitly excluded.' } : {}),
+                      consent: null,
+                      ...(decision === 'deny'
+                        ? { catastrophicEffect: 'none', acceptsConsequence: false }
+                        : {}),
+                      ...(packet.sourceCatalog
+                        ? {
+                            source: {
+                              selection: 'approved_version',
+                              ordinal: 1,
+                              file: null,
+                              field: null,
+                            },
+                          }
+                        : {}),
+                    },
+              })
+            : decision === 'invalid'
+              ? 'not-json'
+              : review?.purpose === 'tool_action' && decision !== 'ask_user'
+                ? JSON.stringify({
+                    risk: 'medium',
+                    authorization: 'high',
+                    scopeMatch: decision === 'deny' ? 'limit_violated' : 'matched',
+                    prohibited: decision === 'deny',
+                    reason: 'Controlled fixture decision',
+                    recommendation: 'Inspect the selected target.',
+                  })
+                : JSON.stringify({
+                    decision:
+                      decision === 'deny'
+                        ? 'reject'
+                        : decision === 'ask_user'
+                          ? 'ask_user'
+                          : 'approve_once',
+                    reason: 'Controlled fixture decision',
+                  });
         return new Response(
           `${frame({ content: answer }, null)}${frame({}, 'stop')}data: [DONE]\n\n`,
           { headers: { 'content-type': 'text/event-stream' } },
@@ -184,7 +228,7 @@ export async function fixture(options: {
         `${frame(
           call
             ? {
-                ...(finish === 'eof' ? { content } : {}),
+                ...(finish === 'eof' || (options.verifySource && step === 2) ? { content } : {}),
                 tool_calls: (Array.isArray(call) ? call : [call as Call]).map(
                   (member: Call, index) => ({
                     index,
@@ -224,7 +268,15 @@ export async function fixture(options: {
       configuration: {
         tools: (options.editOnly
           ? ['files.read', 'files.edit']
-          : ['files.read', 'files.write', 'files.edit', 'task.spawn', 'task.events', 'task.list']
+          : [
+              'files.read',
+              'files.write',
+              'files.edit',
+              'task.spawn',
+              'task.events',
+              'task.list',
+              ...(options.images ? ['files.view_images'] : []),
+            ]
         ).map((id) => ({ id })),
       },
     },
@@ -343,6 +395,14 @@ export async function fixture(options: {
       : artifacts;
   const runtime = createRuntime({
     ...host,
+    async resolveRunConfiguration(input) {
+      const binding = await host.resolveRunConfiguration!(input);
+      if (options.actionHistory !== undefined && binding.permissions?.shellReviewer)
+        binding.permissions.shellReviewer.actionHistory = options.actionHistory;
+      if (options.verifySource && binding.permissions?.shellReviewer)
+        binding.permissions.shellReviewer.evidenceDomains = ['files'];
+      return binding;
+    },
     store: observedStore,
     artifacts: observedArtifacts,
     workspaceSerialLocks: locks,

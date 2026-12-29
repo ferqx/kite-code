@@ -20,7 +20,7 @@
 
 持久理由见[严格本地图片读取决定](../../../../../.agents/notes/implemented/architecture/2026-11-04-strict-local-image-reading.md)。
 
-`builtin.files/files.view_images@1` 的模型入口为 `view_images({paths:[...]})`，一次1至10张，兼容单图 `view_images({path})`；两种参数互斥，重复路径、空列表和11张在任何源文件读取前拒绝。工具模型名、内部标识和公开工厂统一为`view_images`、`files.view_images@1`和`createViewImagesTool`；按用户要求不保留旧名称别名或数据迁移，版本保持1。默认 CLI/TUI/Native 装配，复用普通只读授权和实际工作区身份；Web 仍只读。工作区相对／内部绝对路径沿原生 no-follow Files 引擎；普通外部绝对路径同时核词法和实际受保护根，允许普通硬链接，不发现外部项目指令。私有上传原件必须来自当前选择的输入或准确 Fork 来源，核 Store/Session/subject、完整 hash/size 和派发 revision；知道 Blob 路径不授予读取权。工具不返回编辑 baseline，不形成文件恢复点。
+`builtin.files/files.view_images@1` 的模型入口为 `view_images({paths:[...]})`，一次1至10张，兼容单图 `view_images({path})`；两种参数互斥，重复路径、空列表和11张在任何源文件读取前拒绝。工具模型名、内部标识和公开工厂统一为`view_images`、`files.view_images@1`和`createViewImagesTool`；按用户要求不保留旧名称别名或数据迁移，版本保持1。默认 CLI/TUI/Native 装配核实际工作区身份。默认 Auto 下含普通外部图片的批次须整批审核，仅提供目标路径和数量。派发时重新核验路径、文件身份及版本，受管临时目录和附件沿用原读取权限；Web 仍只读。工作区相对／内部绝对路径沿原生 no-follow Files 引擎；普通外部绝对路径同时核词法和实际受保护根，允许普通硬链接，不发现外部项目指令。私有上传原件必须来自当前选择的输入或准确 Fork 来源，核 Store/Session/subject、完整 hash/size 和派发 revision；知道 Blob 路径不授予读取权。工具不返回编辑 baseline，不形成文件恢复点。
 
 [图片入口](../images/reader.ts)只对 `$KITE_SCRATCH_DIR/` 加相对路径查找当前任务的受管目录。使用原生 Files 严格读取，拒绝越界、链接和替换对象。完整有序派发摘要绑定目录、父目录与文件身份，读取后核原目标，元数据保留传入路径。缺少受管目录时直接失败。其他变量不展开。见[图片读取](../../../test/isolated/files/images.test.ts)与[真实 Shell 交接](../../../../../apps/service/test/isolated/image-reading.test.ts)。
 

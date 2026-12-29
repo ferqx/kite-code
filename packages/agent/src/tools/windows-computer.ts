@@ -5,6 +5,7 @@ import type { Json, ToolDefinition, ToolResult } from '../extensions';
 import type { DesktopPreview } from '../jobs/desktop-preview';
 import { launchIdentity, verifyLaunchIdentities } from '../jobs/launch-identity';
 import type { BrowserCodeExecutor } from './browser/execute';
+import { reviewComputerAction } from './computer-review';
 import type { DesktopVisual } from './computer-vision';
 import { windowsBrowser } from './windows-browser';
 import { calculatorDisplay, verifiedCalculatorKey, windowsCalculator } from './windows-calculator';
@@ -160,6 +161,7 @@ export function createWindowsComputerTool(
   controls: {
     desktopPreview?: DesktopPreview;
     desktopVisual?: DesktopVisual;
+    reviewComputer?: boolean;
     desktopEnabled?: () => boolean;
     desktopAccess?: () => Promise<boolean>;
   },
@@ -383,6 +385,10 @@ export function createWindowsComputerTool(
         ) {
           check(visual && vision && count === 1, 'computer_visual_required');
           await allowed();
+          if (controls.reviewComputer && method !== 'scroll' && method !== 'press') {
+            await reviewComputerAction(context, { app, method, visual: true, identity: args });
+            await allowed();
+          }
           const response = await vision.act(context, app, method, args, () => {
             uncertain = true;
           });
@@ -407,6 +413,13 @@ export function createWindowsComputerTool(
             const destination = windowsBrowser(app, args.url);
             if (browser && destination && browser.processName !== destination.processName)
               throw Error('computer_browser_changed');
+            if (controls.reviewComputer && destination && typeof args.url === 'string')
+              await reviewComputerAction(context, {
+                app,
+                method,
+                target: new URL(args.url).origin,
+                identity: args,
+              });
             browser = destination;
           }
           const data = await run(
@@ -534,6 +547,18 @@ export function createWindowsComputerTool(
           return structuredClone(view);
         }
         const target = windowsTarget(previous, method, args);
+        if (controls.reviewComputer && !calculator) {
+          await reviewComputerAction(context, {
+            app,
+            method,
+            target: target.name,
+            window: previous?.window,
+            state: previous?.state,
+            value: typeof args.text === 'string' ? args.text : undefined,
+            identity: args,
+          });
+          await allowed();
+        }
         if (method === 'click' && target.expanded === false && disclosure) {
           check(
             previous &&

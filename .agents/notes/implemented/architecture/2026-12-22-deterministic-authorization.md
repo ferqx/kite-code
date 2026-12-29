@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-[危险 Shell 按需审批](./2026-12-24-rust-sandbox-shell-review.md)仅调整 Auto 危险 Shell Job 的模型调用选择。其他工具、旧审核禁令及执行范围仍沿用本文约束。
+[危险 Shell 按需审批](./2026-12-24-rust-sandbox-shell-review.md)仅调整 Auto 危险 Shell Job 的模型调用选择。[其他风险操作](../../proposed/architecture/2026-12-27-tool-risk-review.md)在默认 Auto 新运行中也已局部采用按需审核。旧审核禁令、独立人批及执行范围仍沿用本文约束。
 
 按[确认的设计](../../../../docs/plans/2026-12-22-deterministic-authorization.md)把新执行的权限交给宿主检查。保留硬限制、人工确认、授权交集、撤销与派发复核。分离生成、写回与外发。此前[二元模型决定](./2026-12-18-auto-review-binary-decisions.md)及[Shell 模型审核](./2026-12-07-shell-auto-model-only.md)的执行选择已退出，历史拒绝和未派发语义继续保留。
 
