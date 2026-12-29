@@ -25,17 +25,20 @@ const parser = unified()
   .use(remarkCjkFriendly)
   .use(remarkMath)
   .freeze();
+
+type Destination = { url: string; title?: string | null };
+
 export function fileLinks(content: string) {
   const links = new Set<string>();
   const tree = parser.parse(content);
-  const definitions = new Map<string, string>();
-  const targets: ({ url: string } | { identifier: string })[] = [];
+  const definitions = new Map<string, Destination>();
+  const targets: (Destination | { identifier: string })[] = [];
   const stack = [...tree.children].reverse();
   while (stack.length) {
     const node = stack.pop()!;
     if (node.type === 'blockquote' || node.type === 'delete') continue;
     if (node.type === 'definition' && !definitions.has(node.identifier))
-      definitions.set(node.identifier, node.url);
+      definitions.set(node.identifier, node);
     if (
       node.type === 'link' ||
       node.type === 'image' ||
@@ -47,7 +50,10 @@ export function fileLinks(content: string) {
       for (let i = node.children.length - 1; i >= 0; i--) stack.push(node.children[i]!);
   }
   for (const target of targets) {
-    const path = 'url' in target ? target.url : definitions.get(target.identifier);
+    const destination = 'url' in target ? target : definitions.get(target.identifier);
+    // Ordinary citations must never reach the file reader or consume a delivery slot.
+    if (destination?.title !== 'kite:deliver') continue;
+    const path = destination.url;
     if (
       !path ||
       path.length > 4096 ||
@@ -98,7 +104,7 @@ export async function finalFiles(
       content = full.content;
     }
   }
-  if (!content.includes('[') && !content.includes('<')) return;
+  if (!content.includes('[')) return;
   const records: FinalFileBatch['records'] = [];
   const seen = new Set<string>();
   const destinations = new Map<string, string[]>();

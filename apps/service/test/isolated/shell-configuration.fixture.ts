@@ -21,6 +21,7 @@ import { initializeLivePermissionFixture } from '../fixtures/live-permission-fix
 import { localModelConfiguration } from '../fixtures/user-configuration-fixture';
 
 export const nativeTest = process.platform === 'darwin' ? test : test.skip;
+export const nativeFileTest = ['darwin', 'win32'].includes(process.platform) ? test : test.skip;
 export async function until<T>(read: () => Promise<T | undefined>) {
   const end = Date.now() + 8000;
   for (;;) {
@@ -396,6 +397,8 @@ export async function fixture(
       definitionVersion: '1',
     })),
   };
+  // File delivery can be exercised without a platform-specific Shell host.
+  const filesOnly = options.fileReads && options.commands?.length === 0;
   const document = localModelConfiguration(a.baseURL, {
     id: 'model',
     tools: [
@@ -404,9 +407,7 @@ export async function fixture(
         ? ['files.read']
         : []),
       ...(options.child ? ['task.spawn'] : []),
-      'shell.execute',
-      'shell.read',
-      'shell.stop',
+      ...(filesOnly ? [] : ['shell.execute', 'shell.read', 'shell.stop']),
     ],
   });
   writeFileSync(configPath, JSON.stringify(document));
@@ -435,7 +436,7 @@ export async function fixture(
     userConfigurationPath: profile.profilePath + '/config.jsonc',
     profile,
     ...(options.codexHome ? { localCodex: createCodexLocalSource({ codexHome: sourceHome }) } : {}),
-    ...(!options.missing
+    ...(!options.missing && !filesOnly
       ? {
           shell: {
             platform: windows ? ('win32' as const) : ('darwin' as const),

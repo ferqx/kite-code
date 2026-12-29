@@ -1,14 +1,14 @@
 # 内置办公资源和 PDF
 
-默认 Service 使用普通文件和[最终回复链接](../../runtime/final-files.ts)交付。默认构建不打包文档助手、启动器或专用校验脚本。空目录构建与模型可发现的资源范围由[构建回归](../../../test/isolated/tools/documents/office.test.ts)核对。
+默认 Service 使用普通文件和[最终回复中的交付链接](../../runtime/final-files.ts)交付。默认构建不打包文档助手、启动器或专用校验脚本。空目录构建与模型可发现的资源范围由[构建回归](../../../test/isolated/tools/documents/office.test.ts)核对。
 
 ## 内置 Office Skills
 
 Kite 从 OfficeCLI 上游提交 `5fbf766` 改编三个办公技能。随包的 `docx`、`xlsx` 和 `pptx` 与 `pdf` 位于同一级，分别对应配置 ID `office.docx`、`office.xlsx`、`office.pptx` 和 `office.pdf`。OfficeCLI 技能标注修改，办公资源根目录收录上游 `LICENSE`、`NOTICE` 和 `THIRD-PARTY-NOTICES.txt`。 [OfficeCLI 上游技能](https://github.com/iOfficeAI/OfficeCLI/tree/5fbf766408a9d55f02dc94874e48634999c854c2/skills) · [PDF 上游](https://github.com/anthropics/skills/tree/1780c5e5a552fd4d1c9d6a7b0cab26b0c2bef064/skills/pdf)
 
-构建核对清单里的字节数与摘要，将资源复制到 `skills/office`。知识源按 `builtin:office.<配置后缀>` 提供校验后的正文和声明的文本资源。四个技能目录直接位于只读的 `KITE_OFFICE_SKILLS_DIR` 下。技能直接调用随包工具目录中的 `officecli`，保存位置由 Agent 在当前 Shell 授权范围内选择。只有主会话最终回复中可核实的文件链接进入普通交付。 [资源清单](../../../assets/skills/office-manifest.json) · [构建](build-assets.ts) · [知识源](../../skills/office-source.ts) · [随包运行时取舍](../../../../../.agents/notes/implemented/architecture/2026-11-18-bundled-officecli-runtime.md)
+构建核对清单里的字节数与摘要，将资源复制到 `skills/office`。知识源按 `builtin:office.<配置后缀>` 提供校验后的正文和声明的文本资源。四个技能目录直接位于只读的 `KITE_OFFICE_SKILLS_DIR` 下。技能直接调用随包工具目录中的 `officecli`，保存位置由 Agent 在当前 Shell 授权范围内选择。只有主会话最终回复中明确标记并通过核验的文件链接进入普通交付。 [资源清单](../../../assets/skills/office-manifest.json) · [构建](build-assets.ts) · [知识源](../../skills/office-source.ts) · [随包运行时取舍](../../../../../.agents/notes/implemented/architecture/2026-11-18-bundled-officecli-runtime.md)
 
-改编后的技能按 Shell 工具报告的环境执行，提供 PowerShell 和 Git Shell 示例。常规编辑通过标准输入把 UTF-8 JSON 传给单进程 `officecli batch`。编辑副本、操作文件、校验结果和预览使用普通授权路径。未引用的文件不会自动归档。版面复核使用可用的预览或查看器。无可用预览时仍检查结构和成品内容，说明未核实的版面。引用保留来源编号，要求数据可编辑的图表需检查图表及其数据源。 [Shell 约定](../shell.README.md) · [交付约定](../../business/output-collection.README.md)
+改编后的技能按 Shell 工具报告的环境执行，提供 PowerShell 和 Git Shell 示例。常规编辑通过标准输入把 UTF-8 JSON 传给单进程 `officecli batch`。编辑副本、操作文件、校验结果和预览使用普通授权路径。普通引用不会自动归档。版面复核使用可用的预览或查看器。无可用预览时仍检查结构和成品内容，说明未核实的版面。引用保留来源编号，要求数据可编辑的图表需检查图表及其数据源。 [Shell 约定](../shell.README.md) · [交付约定](../../business/output-collection.README.md)
 
 ## 跨轮工作副本
 
@@ -16,7 +16,7 @@ Kite 从 OfficeCLI 上游提交 `5fbf766` 改编三个办公技能。随包的 `
 
 ## 成品路径与交付
 
-保存位置由 Agent 在实际权限内选择。最终回复中的本地文件链接由宿主重新检查，在成功结束时关联不可变快照。文件别名按文件身份去重。隔离副本写回失败时，仍与原对象和基线内容一致的文件不能冒充新版本。见[交付约定](../../business/output-collection.README.md)。
+保存位置由 Agent 在实际权限内选择。最终回复中带交付标记的本地文件链接由宿主重新检查，在成功结束时关联不可变快照。文件别名按文件身份去重。隔离副本写回失败时，仍与原对象和基线内容一致的文件不能冒充新版本。见[交付约定](../../business/output-collection.README.md)。
 
 ## PDF 读取、渲染与交付
 

@@ -17,7 +17,7 @@
 
 ## 执行环境
 
-[最终回复文件链接](src/runtime/final-files.ts)按会话执行根解析并保存不可变快照。历史交付索引、原生生图与旧收集器恢复见[输出管理](src/business/output-collection.README.md)。
+[最终回复中的交付链接](src/runtime/final-files.ts)按会话执行根解析并保存不可变快照。普通链接只作引用。历史交付索引、原生生图与旧收集器恢复见[输出管理](src/business/output-collection.README.md)。
 
 Desktop 配套 Service 在当前 Electron 的 Node 模式中运行 Core。开发构建与测试继续使用 Bun。运行时适配位于 SQLite Worker、系统进程与 I/O 端口，Agent 的执行、授权和恢复语义仍由原入口负责。当前格式的 Store 不在正常启动扫描历史外键；[存储边界](src/storage/README.md#trajectory-事实格式与一次性边界)区分普通打开、迁移、备份和恢复。 [Service](../../apps/service/README.md) · [SQLite 引擎](src/sqlite-engine.README.md) · [桌面启动恢复候选](src/storage/README.md#桌面启动恢复候选) · [原生平台端口](src/platform/README.md)
 

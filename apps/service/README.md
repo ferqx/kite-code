@@ -1507,7 +1507,7 @@ owned navigate沿原35秒默认／既有配置请求预算，不再被普通私�
 
 ## 办公文件交付与输入引用
 
-当前 Service 通过[执行身份](src/configuration/shell-inputs.ts)解析可读输入，普通文件交付由主会话最终消息中的链接决定。没有运行时文档请求目录或专用发布进程。
+当前 Service 通过[执行身份](src/configuration/shell-inputs.ts)解析可读输入，普通文件交付由主会话最终消息中[带交付标记的链接](../../packages/agent/src/business/output-collection.README.md#shell-文件交付)决定。没有运行时文档请求目录或专用发布进程。
 
 `output_library` 提供 `GET /v1/output-library`。Service 使用认证主体和请求 Store 调用[存储查询](../../packages/agent/src/storage/sqlite/output-collection.ts)，按登记的产物和来源会话名称筛选，每页最多 50 件。翻页键包含发布时间、原 Session 和记录键。会话被请求移除后不再出现在目录中。目录只交付展示元数据，文件解析和原件流继续使用原会话端点。 [跨包读取约束](../../docs/active/private-artifact-storage.md#当前办公交付与编辑边界)
 
@@ -1519,7 +1519,9 @@ owned navigate沿原35秒默认／既有配置请求预算，不再被普通私�
 
 [Shell 恢复回归](test/isolated/shell-recovery.test.ts)核对部分写入、原进程停止及单次补权。[父子任务回归](test/isolated/shell-configuration.permissions.cases.ts)核对并发同名输出、取消、重开和主会话引用归属。
 
-[最终回复归档回归](test/isolated/final-file-links.test.ts)覆盖无引用、代码块、工具伪链接、外部路径、隔离、同名文件和跨轮版本。[边界回归](test/isolated/final-file-boundaries.test.ts)覆盖权限变化、敏感名称、路径解码、配额、提交回滚、跨身份读取及冷启动重放。
+[最终回复归档回归](test/isolated/final-file-links.test.ts)覆盖普通项目引用、混合回复中明确交付的已有文件、代码块、工具伪链接、外部路径、隔离、同名文件和跨轮版本。[边界回归](test/isolated/final-file-boundaries.test.ts)覆盖权限变化、敏感名称、路径解码、配额、提交回滚、跨身份读取及冷启动重放。
+
+Windows x64 上，使用[隔离桌面夹具](../desktop/test/session-files-browser-runner.fixture.ts)的固定回复、真实 Service 和 SQLite，依次发送 `REFERENCES` 和 `DELIVER`。第一轮四条引用只在正文显示，第二轮两条链接中只有标记的已有文件出现在原轮次和「输出」栏。用 `--resume` 重开后仍为一份。浏览器夹具不提供 Electron 的原生打开操作，链接与文件卡的目标选择由[主进程回归](../desktop/test/native-file-changes.test.ts)另行验证。
 
 以下收集器及发布助手说明适用于历史记录、恢复和显式装配旧收集器的宿主。默认 Service 的新命令不启动该流程。
 
@@ -1529,7 +1531,7 @@ owned navigate沿原35秒默认／既有配置请求预算，不再被普通私�
 
 具备流式 Artifact port 的 Service 宣告 `output_files`。支持流式产出的 Service 同时宣告 `output_file_path_keys`。列表显式请求 `includePathKey=true` 时，已核实交付路径的记录附带会话范围内的 `pathKey`，默认列表省略该字段。声明 `output_file_content_hashes` 时，列表可独立请求 `includeContentHash=true` 读取已授权产出的原 Artifact SHA-256。支持 `generated_image_outputs` 的服务默认在分页前排除生图工具交付，`generatedImagesOnly=true` 只列出该类原图，继续按原会话身份解析。文件库保留全部交付。同源 schema 定义 `/output-files` 列表、`/resolve`、`/retry` 与 `/pdf-page`；全部按认证主体及准确 Store/Session/locator 解析。PDF 页图由现有 PDF.js worker按需生成，返回指定页 PNG 及可选的有界真实文本层；原始文件可独立下载。文本层使用与 PNG 相同的 viewport，保留文本顺序、方向和变换，字体仅允许通用白名单；缺文本与不可用明确区分，不执行 OCR、不接受任意 HTML，也不扩大原文件权限。Artifact GET 为有背压的二进制流，完整EOF验证原字节，关闭和取消等待原迭代器释放。Main必须在临时落盘完成SHA/size核实后才发布保存文件，HTTP头不单独证明完整文件。
 
-`input-files/from-output` 按原版本导入目标会话。`input-files/prepare-working` 和直接提交上传引用共用 [Artifact Store 的文件准备](../../packages/agent/src/runtime/artifacts.ts)。附件直接关联已有不可变 Blob。原文件名由引用保留，原件按内容摘要寻址。macOS 通过同一分片内的只读相对链接保留安全扩展名，OfficeCLI 可直接读取。链接必须指向同目录下已核验的摘要文件。无扩展名时使用原件路径。只有最终回复里的有效文件链接会关联普通文件交付。相同内容复用字节，授权按 Store、会话、命令和导入身份独立判断。宿主逐块校验大小和摘要，拒绝链接替换、绑定冲突及内容变化。原工作区只用于验证提交来源，不再承载附件。
+`input-files/from-output` 按原版本导入目标会话。`input-files/prepare-working` 和直接提交上传引用共用 [Artifact Store 的文件准备](../../packages/agent/src/runtime/artifacts.ts)。附件直接关联已有不可变 Blob。原文件名由引用保留，原件按内容摘要寻址。macOS 通过同一分片内的只读相对链接保留安全扩展名，OfficeCLI 可直接读取。链接必须指向同目录下已核验的摘要文件。无扩展名时使用原件路径。只有最终回复里标记为交付物且通过核验的文件链接会关联普通文件交付。相同内容复用字节，授权按 Store、会话、命令和导入身份独立判断。宿主逐块校验大小和摘要，拒绝链接替换、绑定冲突及内容变化。原工作区只用于验证提交来源，不再承载附件。
 
 2026-11-11 Linux x64/Bun1.4.4基于`0d17ab9`的办公分支，[真实 Bash→HTTP→输入→工作副本回归](test/isolated/output-files.test.ts)1项17断言、[native路径与失败安全回归](../../packages/agent/test/isolated/tools/input-working-files.test.ts)5项20断言通过。模型由固定fixture提供，Bash、SQLite、Artifact、native文件I/O及HTTP为真实链路；不是外部模型或Electron视觉验收。
 

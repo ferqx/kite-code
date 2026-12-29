@@ -18,7 +18,7 @@ nativeTest(
   async () => {
     const name = '城市通勤.pptx';
     const f = await fixture({ ...options, commands: ['test "$(cat 城市通勤.pptx)" = decoy'] });
-    f.a.reply('[root](城市通勤.pptx)');
+    f.a.reply('[root](城市通勤.pptx "kite:deliver")');
     try {
       const dir = join(f.workspace, 'reports');
       mkdirSync(dir);
@@ -53,7 +53,7 @@ for (const subdir of ['', 'reports']) {
         writeFileSync(join(f.workspace, name), 'other');
         writeFileSync(join(dir, name), 'saved');
         f.a.workdir(dir);
-        f.a.reply(`[file](<${join(subdir, name).replace('#', '%23')}>)`);
+        f.a.reply(`[file](<${join(subdir, name).replace('#', '%23')}> "kite:deliver")`);
         await f.submit();
         await f.done();
         const target = await until(async () => (await f.runtime.queryOutputFiles(f.base)).items[0]);
@@ -99,7 +99,7 @@ nativeTest(
     const commands = ['python3 fix.py'];
     const f = await fixture({ ...options, commands });
     try {
-      f.a.reply('[x](统计表.xlsx) [other](other.xlsx)');
+      f.a.reply('[x](统计表.xlsx "kite:deliver") [other](other.xlsx "kite:deliver")');
       writeFileSync(join(f.workspace, name), 'old');
       writeFileSync(join(f.workspace, 'other.xlsx'), 'other');
       writeFileSync(
@@ -121,7 +121,7 @@ nativeTest(
 
       expect(files.map((i) => i.name)).toEqual(['other.xlsx']);
       commands.splice(0, commands.length, 'cat 统计表.xlsx');
-      f.a.reply('[x](统计表.xlsx)');
+      f.a.reply('[x](统计表.xlsx "kite:deliver")');
       await f.submit('next');
       await f.done('next');
       const next = await until(async () =>
@@ -145,7 +145,7 @@ nativeTest(
       fileReads: true,
       commands: [`printf version1 > '${name}'`],
     });
-    f.a.reply(`[report](<${name}>)`);
+    f.a.reply(`[report](<${name}> "kite:deliver")`);
     let staged = false;
     const gate = Promise.withResolvers<void>();
     const stageFile = f.artifacts.stageFinalFile.bind(f.artifacts);
@@ -234,7 +234,7 @@ nativeTest(
       b = 'b/report.xlsx';
     const f = await fixture({ ...options, commands: ['pwd'] });
     try {
-      f.a.reply(`[a](${a}) [b](${b}) [again](${a})`);
+      f.a.reply(`[a](${a} "kite:deliver") [b](${b} "kite:deliver") [again](${a} "kite:deliver")`);
       for (const dir of ['a', 'b']) {
         mkdirSync(join(f.workspace, dir));
         writeFileSync(join(f.workspace, dir, 'report.xlsx'), 'same bytes');
@@ -250,7 +250,7 @@ nativeTest(
       );
       expect(new Set(records.map((r) => r.sourceExecutionId)).size).toBe(1);
       writeFileSync(join(f.workspace, b), 'changed');
-      f.a.reply(`[b](${b})`);
+      f.a.reply(`[b](${b} "kite:deliver")`);
       await f.submit('next');
       await f.done('next');
       const edited = await f.runtime.queryOutputFiles({ ...f.base, includePathKey: true });
@@ -272,7 +272,7 @@ nativeTest(
       commands: ['python3 broken.py', 'python3 correct.py'],
     });
     try {
-      f.a.reply('[correct](report.md)');
+      f.a.reply('[correct](report.md "kite:deliver")');
       writeFileSync(join(f.workspace, name), 'original');
       for (const [script, text, exit] of [
         ['broken', 'incomplete', 1],
@@ -308,7 +308,7 @@ for (const action of ["write_bytes(b'new')", 'unlink()']) {
         commands: ['python3 change.py'],
       });
       try {
-        f.a.reply('[x](report.xlsx)');
+        f.a.reply('[x](report.xlsx "kite:deliver")');
         writeFileSync(join(f.workspace, 'report.xlsx'), 'original');
         writeFileSync(
           join(f.workspace, 'change.py'),
@@ -339,7 +339,7 @@ nativeTest(
       commands: ['printf synthetic > report.xlsx && printf private > preview.html'],
     });
     try {
-      f.a.reply(`[report](<${join(f.workspace, 'report.xlsx')}>)`);
+      f.a.reply(`[report](<${join(f.workspace, 'report.xlsx')}> "kite:deliver")`);
       await f.submit();
       await f.done();
       expect(readFileSync(join(f.workspace, 'preview.html'), 'utf8')).toBe('private');
@@ -366,7 +366,7 @@ for (const scenario of [
       const commands = ['printf first > local.txt && printf archived > missing.txt'];
       const f = await fixture({ ...options, commands });
       try {
-        f.a.reply('[old](local.txt) [second](missing.txt)');
+        f.a.reply('[old](local.txt "kite:deliver") [second](missing.txt "kite:deliver")');
         await f.submit();
         await f.done();
         const first = (await f.runtime.queryOutputFiles(f.base)).items;
@@ -396,7 +396,7 @@ for (const scenario of [
             : scenario === 'pipelines'
               ? 'copy.txt'
               : 'result.txt';
-        f.a.reply(`[new](${name})`);
+        f.a.reply(`[new](${name} "kite:deliver")`);
         await f.submit('next');
         await f.done('next');
         expect(

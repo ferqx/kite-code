@@ -56,7 +56,7 @@ JSON`,
       ],
     });
     try {
-      f.a.reply('[ppt](年度报告.pptx) [again](./年度报告.pptx)');
+      f.a.reply('[ppt](年度报告.pptx "kite:deliver") [again](./年度报告.pptx "kite:deliver")');
       await f.submit();
       // This one command runs two real Jobs, including cold OfficeCLI
       // startup. Leave cleanup time inside the 30s test deadline.
@@ -288,7 +288,7 @@ nativeTest(
     try {
       mkdirSync(join(f.workspace, 'drafts'));
       f.a.workdir('drafts');
-      f.a.reply('[result](final.txt)');
+      f.a.reply('[result](final.txt "kite:deliver")');
       const before = readdirSync(f.workspace);
       await f.submit();
       const receipt = await f.done();
@@ -394,7 +394,7 @@ nativeTest(
       const cwd = join(f.workspace, 'nested');
       mkdirSync(cwd);
       f.a.workdir('nested');
-      f.a.reply('[file](nested/nested.txt)');
+      f.a.reply('[file](nested/nested.txt "kite:deliver")');
       await f.submit();
       expect((await f.done()).status).toBe('applied');
       const jobs = (await f.store.listExecutions('s')).filter(

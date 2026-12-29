@@ -89,7 +89,7 @@ nativeTest(
       test "$(cat raw)" = alpha
       tr a-z A-Z < raw > "result.dat"
       printf intermediate > draft`);
-      f.a.reply('[result](result.dat)');
+      f.a.reply('[result](result.dat "kite:deliver")');
       await submit(f, 'original', [upload]);
       const initial = await jobs(f);
       expect(
@@ -120,7 +120,7 @@ nativeTest(
       cp '${next}' "sub/answer.bin"`,
       );
       const beforeSelected = f.a.requests.length;
-      f.a.reply('[answer](sub/answer.bin)');
+      f.a.reply('[answer](sub/answer.bin "kite:deliver")');
       await submit(f, 'second', [selected]);
       expect(JSON.stringify(f.a.requests[beforeSelected])).not.toContain('current_task');
       expect((await jobs(f)).map((j) => j.status)).toEqual(['succeeded', 'succeeded']);
@@ -222,7 +222,7 @@ with open('both.bin','xb') as result:
         with open(arg,'rb') as source:
             result.write(source.read())
 PY`);
-      f.a.reply('[binary](both.bin)');
+      f.a.reply('[binary](both.bin "kite:deliver")');
       await submit(f, 'combine', uploads);
       const executed = await jobs(f);
       const out =

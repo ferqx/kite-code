@@ -398,7 +398,7 @@ int main(void) {
           command:
             'printf done >> runs.txt; printf full-delivery > full.txt; printf private > other.txt',
         });
-        const link = '[file](full.txt)';
+        const link = '[file](full.txt "kite:deliver")';
         try {
           f.a.reply(child ? 'Working' : link, link, scenario === 'child' ? 'Done' : link);
           const stage = f.artifacts.stageFinalFile.bind(f.artifacts);
@@ -555,7 +555,7 @@ int main(void) {
           command: 'printf partial >> report.txt; sleep 30; printf late >> report.txt',
         });
         try {
-          f.a.reply('Working', '[child](report.txt)', 'Stopped');
+          f.a.reply('Working', '[child](report.txt "kite:deliver")', 'Stopped');
           await f.submit();
           await f.done();
           const id = await carrier(f);
@@ -593,7 +593,7 @@ int main(void) {
             'mkdir "$$"; printf "%s" "$$" > "$$/report.txt"; printf "%s" "$$"; while test ! -e release; do sleep 0.1; done',
         });
         try {
-          f.a.reply('Done', '[report](report.txt)');
+          f.a.reply('Done', '[report](report.txt "kite:deliver")');
           await f.submit();
           await f.done();
           const ids = await until(async () => {

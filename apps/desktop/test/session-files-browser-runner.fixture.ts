@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -18,7 +18,9 @@ import { build } from 'vite';
 import { fixtureReviewRequest } from '../../../tests/fixtures/authorization-review-request';
 import { simplePdf } from '../../../tests/fixtures/pdf';
 import { privateDirectory } from '../../../tests/fixtures/test-filesystem';
+import { routeId } from '../../service/src/user-configuration';
 import { initializeLivePermissionFixture } from '../../service/test/fixtures/live-permission-fixture';
+import { localModelConfiguration } from '../../service/test/fixtures/user-configuration-fixture';
 import { NativeCaller } from '../electron/native-caller';
 import { decodeNativeRequest } from '../electron/native-ipc';
 import { memoryPrivateData } from './private-data.fixture';
@@ -34,6 +36,13 @@ if (
 privateDirectory(root);
 const workspace = join(root, 'workspace');
 if (!resume) mkdirSync(workspace);
+const references = ['README.md', 'docs/README.md', 'docs/topology.md', 'tests/README.md'];
+if (!resume)
+  for (const path of references) {
+    const file = join(workspace, path);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, `# ${path}\n项目引用原文`);
+  }
 const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'test' });
 privateDirectory(profile.profilePath);
 const source = join(root, 'sources');
@@ -55,15 +64,7 @@ if (!resume) {
 }
 const store = await openSqliteStore(profile),
   storeId = (await store.getMetadata()).storeId;
-const hash = (value: string) => createHash('sha256').update(value).digest('hex');
-const outputPath = join(
-  profile.profilePath,
-  'files',
-  hash(storeId),
-  hash('s'),
-  'outputs',
-  'report.md',
-);
+const outputPath = join(workspace, 'report.md');
 const steps = new Map<string, number>();
 let runtime: ReturnType<typeof createRuntime>;
 const provider = Bun.serve({
@@ -96,7 +97,10 @@ const provider = Bun.serve({
       });
     else {
       const user =
-        [...texts].reverse().find((text) => /^(UPLOAD|EDIT|PLAN|REOPEN|MISSING)/.test(text)) ??
+        [...texts]
+          .reverse()
+          .map((text) => text.replace(/^New task: /, ''))
+          .find((text) => /^(UPLOAD|EDIT|PLAN|REOPEN|MISSING|REFERENCES|DELIVER)/.test(text)) ??
         'UPLOAD';
       const phase = user.split(/[\s\n]/)[0]!;
       const step = steps.get(phase) ?? 0;
@@ -106,7 +110,12 @@ const provider = Bun.serve({
       try {
         previous = JSON.parse(String(tool?.content));
       } catch {}
-      if (phase === 'MISSING') {
+      if (phase === 'REFERENCES') {
+        answer = `项目说明见 ${references.map((path) => `[${path}](${path})`).join('、')}。`;
+      } else if (phase === 'DELIVER') {
+        answer =
+          '参考 [开发说明](docs/README.md)，交付 [测试指南](tests/README.md "kite:deliver")。';
+      } else if (phase === 'MISSING') {
         const path = join(workspace, 'ordinary-missing.txt');
         if (step === 0) call = { name: 'read_file', input: { path } };
         else {
@@ -145,7 +154,7 @@ const provider = Bun.serve({
               content: '# 首次报告\n保存的原件可继续读取。\n',
             },
           };
-        answer = `已读取文本与 PDF，并保存 [报告](${outputPath})。`;
+        answer = '已读取文本与 PDF，并保存 [报告](report.md "kite:deliver")。';
       } else if (phase === 'EDIT' || phase === 'REOPEN') {
         if (step === 0) call = { name: 'read_file', input: { path: outputPath } };
         if (step === 1 && phase === 'EDIT')
@@ -241,27 +250,19 @@ const provider = Bun.serve({
 const config = join(profile.profilePath, 'config.jsonc');
 writeFileSync(
   config,
-  JSON.stringify({
-    modelId: 'fixture',
-    models: [
-      {
-        id: 'fixture',
-        provider: 'compatible',
-        model: 'fixture',
-        baseURL: `${provider.url.origin}/v1`,
-        protocol: 'chat-completions',
-        enabled: true,
-      },
-    ],
-    tools: [
-      'files.read',
-      'files.write',
-      'files.edit',
-      'planning.write',
-      'planning.review',
-      'planning.update',
-    ].map((id) => ({ id })),
-  }),
+  JSON.stringify(
+    localModelConfiguration(`${provider.url.origin}/v1`, {
+      id: 'fixture',
+      tools: [
+        'files.read',
+        'files.write',
+        'files.edit',
+        'planning.write',
+        'planning.review',
+        'planning.update',
+      ],
+    }),
+  ),
 );
 const host = createDefaultProcessConfiguration({
   profile,
@@ -366,12 +367,13 @@ const client = createClient({
 });
 await client.connect();
 const models = await client.getModelSettings('user', { storeId });
-if (!models.models.some((model) => model.id === 'fixture' && model.configured && model.enabled))
+const modelId = routeId('fixture', 'fixture');
+if (!models.models.some((model) => model.id === modelId && model.configured && model.enabled))
   throw Error('fixture_model_unavailable');
 console.log(JSON.stringify({ phase: 'fixture-model-ready', models: models.models }));
 const privateData = memoryPrivateData();
 // This isolated artifact always uses its own loopback model, never a user choice.
-privateData.rememberModelRoute(storeId, 's', 'fixture');
+privateData.rememberModelRoute(storeId, 's', modelId);
 const listeners = new Set<ReadableStreamDefaultController<Uint8Array>>();
 const caller = new NativeCaller(
   client,
@@ -390,6 +392,7 @@ const output = join(root, 'dist');
 await build({
   root: resolve(import.meta.dir, '..'),
   configFile: false,
+  worker: { format: 'es' },
   envFile: false,
   plugins: [react(), tailwindcss()],
   base: './',
@@ -414,6 +417,7 @@ const web = Bun.serve({
   idleTimeout: 0,
   async fetch(request) {
     const url = new URL(request.url);
+    if (url.pathname === '/favicon.ico') return new Response(null, { status: 204 });
     if (url.pathname === '/events') {
       let owner: ReadableStreamDefaultController<Uint8Array>;
       return new Response(
