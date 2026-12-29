@@ -229,6 +229,7 @@ fn facts(handle: HANDLE) -> Result<FileStat> {
         dev: id.VolumeSerialNumber.to_string(),
         ino: u128::from_le_bytes(id.FileId.Identifier).to_string(),
         size: standard.EndOfFile.to_string(),
+        birthtime_ns: (basic.CreationTime > 0).then(|| (basic.CreationTime as i128 * 100).to_string()),
         mtime_ns: (basic.LastWriteTime as i128 * 100).to_string(),
         ctime_ns: (basic.ChangeTime as i128 * 100).to_string(),
         nlink: standard.NumberOfLinks.to_string(),

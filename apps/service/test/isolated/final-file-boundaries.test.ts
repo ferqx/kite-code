@@ -268,7 +268,7 @@ test('unreferenced definitions, nested formatting, quoted and crossed out exampl
   expect([
     ...fileLinks(
       '[unused]: bogus.txt "kite:deliver"\n\n> [ref]: wrong.csv "kite:deliver"\n\n[**A**][ref]\n\n[ref]: correct.csv "kite:deliver"\n\n~~![x](gone.png "kite:deliver")~~',
-    ),
+    ).marked,
   ]).toEqual(['correct.csv']);
 });
 
@@ -577,9 +577,10 @@ test('candidate ceiling counts distinct local links independently of delivery qu
       ...links,
     ].join(' '),
   );
-  expect(parsed.size).toBe(1000);
-  expect(parsed.has('999.txt')).toBe(true);
-  expect(parsed.has('1000.txt')).toBe(false);
+  expect(parsed.marked.size).toBe(1000);
+  expect(parsed.linked).toEqual([]);
+  expect(parsed.marked.has('999.txt')).toBe(true);
+  expect(parsed.marked.has('1000.txt')).toBe(false);
 });
 nativeTest(
   'a child reply cannot publish a shared file without a final root reference',

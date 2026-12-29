@@ -47,6 +47,11 @@ fn facts(value: Metadata) -> FileStat {
         dev: value.dev().to_string(),
         ino: value.ino().to_string(),
         size: value.len().to_string(),
+        birthtime_ns: value
+            .created()
+            .ok()
+            .and_then(|time| time.into_std().duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|duration| duration.as_nanos().to_string()),
         mtime_ns: (value.mtime() as i128 * 1_000_000_000 + value.mtime_nsec() as i128).to_string(),
         ctime_ns: (value.ctime() as i128 * 1_000_000_000 + value.ctime_nsec() as i128).to_string(),
         nlink: value.nlink().to_string(),

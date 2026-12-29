@@ -26,6 +26,7 @@ import {
   createScopedFileCheckpointing,
   createWorkspaceFiles,
   type EditablePlanFile,
+  type FileChangeWindow,
   type FileCheckpoint,
   type FileCheckpointCaptureProof,
   fileEditBatchTarget,
@@ -1236,6 +1237,7 @@ export function createDefaultFileCheckpointConfiguration(options: {
       full: boolean,
       seen: ReadonlySet<string>,
       aliasesOnly: boolean,
+      changedDuring: FileChangeWindow | undefined,
     ) {
       const { root, binding } = bound;
       const current = await resolveSessionExecutionRoot(options.runtime(), {
@@ -1267,6 +1269,7 @@ export function createDefaultFileCheckpointConfiguration(options: {
           parent ? { ...binding, identity: parent.identity } : binding,
         )),
         strictReads: true,
+        changedDuring,
       });
       try {
         const { file } = await files.inspectIdentity(path);

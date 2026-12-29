@@ -1,12 +1,45 @@
 import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
-import { linkSync, mkdirSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import {
+  linkSync,
+  mkdirSync,
+  readFileSync,
+  symlinkSync,
+  unlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { fileLinks } from '../../../../packages/agent/src/runtime/final-files';
+import { changedInWindow } from '../../../../packages/agent/src/tools/files-io';
 import { fixture, nativeFileTest, nativeTest } from './shell-configuration.fixture';
 
-test('only the exact Markdown title selects a delivery, independently of the label or extension', () => {
+test('native file times include both edge milliseconds and exclude newer versions', () => {
+  const window = { fromMs: 1700000000000, throughMs: 1700000000100 };
+  const epoch = process.platform === 'win32' ? 11_644_473_600_000_000_000n : 0n;
+  const start = epoch + BigInt(window.fromMs) * 1_000_000n;
+  const next = epoch + BigInt(window.throughMs + 1) * 1_000_000n;
+  expect(changedInWindow({ mtimeNs: start - 1n }, window)).toBe(false);
+  expect(changedInWindow({ mtimeNs: start }, window)).toBe(true);
+  expect(changedInWindow({ mtimeNs: next - 1n }, window)).toBe(true);
+  expect(changedInWindow({ mtimeNs: next }, window)).toBe(false);
+  expect(changedInWindow({ birthtimeNs: start, mtimeNs: start - 1n }, window)).toBe(true);
+  expect(changedInWindow({ birthtimeNs: start, mtimeNs: next }, window)).toBe(false);
+});
+
+test('repeated links and long reference lists preserve explicit deliveries', () => {
+  const refs = Array.from({ length: 1001 }, (_, i) => `[r](${i}.md)`).join(' ');
+  const { marked, linked } = fileLinks(
+    refs + ' [first](0.md "kite:deliver") [last](last.md "kite:deliver") [again](0.md)',
+  );
+  expect([...marked]).toEqual(['0.md', 'last.md']);
+  expect(linked).toHaveLength(998);
+  expect(linked[0]).toBe('1.md');
+  expect(linked.at(-1)).toBe('998.md');
+});
+
+test('only the exact Markdown title bypasses the file time check', () => {
   const text = [
     '交付物：[下载报告](report.pdf) [kite:deliver](report.md) ![预览](preview.png)',
     '[代码](source.ts "示例") [说明](readme.md "kite:deliver later")',
@@ -17,7 +50,16 @@ test('only the exact Markdown title selects a delivery, independently of the lab
     '[report]: <already here.md> "kite:deliver"',
     '[chart]: image.png "kite:deliver"',
   ].join('\n');
-  expect([...fileLinks(text)]).toEqual(['already here.md', 'image.png', 'file.ts']);
+  const { marked, linked } = fileLinks(text);
+  expect([...marked]).toEqual(['already here.md', 'image.png', 'file.ts']);
+  expect(linked).toEqual([
+    'report.pdf',
+    'report.md',
+    'preview.png',
+    'source.ts',
+    'readme.md',
+    'citation.csv',
+  ]);
 });
 
 test('Markdown links exclude code, plain filenames and comments', () => {
@@ -35,7 +77,7 @@ test('Markdown links exclude code, plain filenames and comments', () => {
         '',
         '[id]: foo.csv "kite:deliver"',
       ].join('\n'),
-    ),
+    ).marked,
   ]).toEqual(['foo.csv', 'my chart.png']);
 });
 const settings = {
@@ -93,8 +135,70 @@ nativeFileTest(
   20000,
 );
 
+nativeFileTest(
+  'ordinary links select only files created or updated during this turn',
+  async () => {
+    const f = await fixture({ ...settings, commands: [] });
+    try {
+      const file = (path: string) => join(f.workspace, path);
+      for (const name of ['source.pdf', 'edited.md', 'metadata.md', 'later.csv', 'old.md'])
+        writeFileSync(file(name), 'before');
+      const old = new Date('2020-01-01T00:00:00Z');
+      await Bun.sleep(25);
+      const body = [
+        '[source](source.pdf)',
+        '[edited](' + pathToFileURL(file('edited.md')).href + ') [again](./edited.md)',
+        '[created][doc] ![chart](chart.png)',
+        '[metadata](metadata.md) [later](later.csv) [missing](missing.md)',
+        '[existing](old.md "kite:deliver")',
+        '',
+        '[doc]: <new report.xlsx>',
+      ].join('\n');
+      f.a.reply(() => {
+        readFileSync(file('source.pdf'));
+        writeFileSync(file('edited.md'), 'revised');
+        writeFileSync(file('new report.xlsx'), 'copy');
+        utimesSync(file('new report.xlsx'), old, old);
+        utimesSync(file('metadata.md'), new Date(), old);
+        utimesSync(file('later.csv'), new Date(), new Date(Date.now() + 60_000));
+        writeFileSync(file('chart.png'), 'chart');
+        writeFileSync(file('not-linked.txt'), 'ignore');
+        return body;
+      });
+      await f.submit();
+      await f.done();
+      const page = () => f.runtime.queryOutputFiles(f.base);
+      const first = await page();
+      expect(first.items.map((item) => item.name).sort()).toEqual([
+        'chart.png',
+        'edited.md',
+        'new report.xlsx',
+        'old.md',
+      ]);
+      const edited = first.items.find((item) => item.name === 'edited.md')!;
+      const record = await f.runtime.resolveOutputFile({ ...f.base, target: edited });
+      const snapshot = await f.runtime.readArtifact({
+        ...f.base,
+        scope: record.reference.scope,
+        refId: record.reference.id,
+      });
+      expect(Buffer.from(snapshot.content).toString()).toBe('revised');
+      f.a.reply('[read only](edited.md) [again](<new report.xlsx>) ![chart](chart.png)');
+      await f.submit('next');
+      await f.done('next');
+      expect((await page()).items.map((item) => item.fileId)).toEqual(
+        first.items.map((item) => item.fileId),
+      );
+      expect(f.a.requests).toHaveLength(2);
+    } finally {
+      await f.close();
+    }
+  },
+  30000,
+);
+
 nativeTest(
-  'only marked final links select immutable snapshots across turns',
+  'ordinary and explicitly marked final links select immutable snapshots across turns',
   async () => {
     const commands = [
       'mkdir sub && printf 1 > "sub/原 件.csv" && printf x > other.csv && test -z "$KITE_SCRATCH_DIR$KITE_OUTPUT_DIR$KITE_DOCUMENTS_HELPER$KITE_DOCUMENTS_BUN"',
@@ -154,7 +258,7 @@ nativeTest(
       f.a.reply('ignored.txt [ordinary reference](ignored.txt)');
       await f.submit('plain', '新任务：grant-plain');
       await f.done('plain');
-      expect((await page()).items.length).toBe(2);
+      expect((await page()).items.map((item) => item.name)).toContain('ignored.txt');
     } finally {
       await f.close();
     }
@@ -236,7 +340,7 @@ test('discarded links do not consume the delivery count', () => {
   expect([
     ...fileLinks(
       `${ignored}\n\n~~[old](old.csv "kite:deliver")~~\n\n> [x](quote.csv "kite:deliver")\n\n[report](report.csv "kite:deliver")`,
-    ),
+    ).marked,
   ]).toEqual(['report.csv']);
 });
 for (const action of ['cancel', 'steer', 'fail']) {

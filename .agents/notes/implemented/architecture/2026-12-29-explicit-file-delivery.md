@@ -8,6 +8,8 @@ Status: implemented
 
 ## Decision
 
+同日，[按本轮文件时间筛选](2026-12-29-linked-file-times.md)补充普通链接自动交付。本文对未标记文件一概不收集的限制不再适用，显式交付未改动文件和其余归档边界继续保留。
+
 主会话最终回复中的本地 Markdown 链接和图片以目标标题 `kite:deliver` 声明交付。解析器在调用宿主读取文件前筛选，普通引用沿用正文打开路径。此决定仅替代[最终消息文件关联](2026-12-28-session-document-requests.md)中的候选选择规则，保留授权复核、身份去重、快照事务、历史查询和输入附件的原有边界。
 
 ## Alternatives considered

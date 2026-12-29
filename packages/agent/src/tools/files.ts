@@ -4,11 +4,12 @@ import { isAbsolute, relative, resolve } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import ignore, { type Ignore } from 'ignore';
 import { Minimatch } from 'minimatch';
+import type { FileChangeWindow } from '../output-files';
 import { AgentError, type SessionExecutionRoot } from '../storage/types';
 import type { ProjectSnapshot } from './files/project-snapshot';
 import { hasPdfHeader, unsupportedFileRead } from './files/read-scope';
 import { exactFileLineCounts, fileChangePreview } from './files-diff';
-import { createWorkspaceFileIo } from './files-io';
+import { changedInWindow, createWorkspaceFileIo } from './files-io';
 
 export interface FileBaseline {
   hash: string;
@@ -251,6 +252,8 @@ export function createWorkspaceFiles(options: {
   maxFileBytes?: number;
   /** Trusted absolute user-file assembly: reject foreign-owner and hardlink read aliases. */
   strictReads?: boolean;
+  /** Host-only time filter for final-reply identity checks and byte snapshots. */
+  changedDuring?: FileChangeWindow | undefined;
   /** Trusted relative roots denied to byte recovery operations (including descendants). */
   protectedPaths?: readonly string[];
   /** Trusted host may apply the same deny scope to ordinary Tools as well as byte recovery. */
@@ -789,6 +792,9 @@ export function createProjectFiles(
         if (before.nlink !== 1n) fail('file_owner_invalid');
       }
       if (before.size > BigInt(limit)) fail('file_too_large');
+      // Recheck on the handle that supplies the bytes, not only on the earlier probe.
+      if (options.changedDuring && !changedInWindow(before, options.changedDuring))
+        fail('file_changed');
       // A project file is already bounded by its strict pre-read stat.
       // Read directly into its final storage, including large SWC images.
       const dependency = strict && path.startsWith('node_modules/') ? snapshot : undefined;
@@ -821,6 +827,7 @@ export function createProjectFiles(
         before.size !== after.size ||
         before.mtimeNs !== after.mtimeNs ||
         before.ctimeNs !== after.ctimeNs ||
+        before.birthtimeNs !== after.birthtimeNs ||
         before.owner !== after.owner ||
         (strict && after.nlink !== 1n) ||
         BigInt(count) !== after.size
@@ -1293,7 +1300,8 @@ export function createProjectFiles(
               if (!stat.isFile()) fail('file_not_regular');
               io.verifyOwner(fd);
               if (stat.nlink !== 1n) fail('file_owner_invalid');
-              file = { device: String(stat.dev), inode: String(stat.ino) };
+              if (!options.changedDuring || changedInWindow(stat, options.changedDuring))
+                file = { device: String(stat.dev), inode: String(stat.ino) };
             } finally {
               io.closeHandle(fd);
             }

@@ -29,7 +29,8 @@ const parser = unified()
 type Destination = { url: string; title?: string | null };
 
 export function fileLinks(content: string) {
-  const links = new Set<string>();
+  const marked = new Set<string>();
+  const linked = new Set<string>();
   const tree = parser.parse(content);
   const definitions = new Map<string, Destination>();
   const targets: (Destination | { identifier: string })[] = [];
@@ -51,9 +52,7 @@ export function fileLinks(content: string) {
   }
   for (const target of targets) {
     const destination = 'url' in target ? target : definitions.get(target.identifier);
-    // Ordinary citations must never reach the file reader or consume a delivery slot.
-    if (destination?.title !== 'kite:deliver') continue;
-    const path = destination.url;
+    const path = destination?.url;
     if (
       !path ||
       path.length > 4096 ||
@@ -62,10 +61,14 @@ export function fileLinks(content: string) {
       (/^[a-z][a-z0-9+.-]*:/i.test(path) && !/^(?:file:\/\/|[a-z]:[\\/])/i.test(path))
     )
       continue;
-    links.add(path);
-    if (links.size >= limits.entries) break;
+    if (destination.title === 'kite:deliver') {
+      marked.add(path);
+      linked.delete(path);
+      if (marked.size >= limits.entries) break;
+    } else if (!marked.has(path) && linked.size < limits.entries) linked.add(path);
   }
-  return links;
+  // A long list of references must not crowd out an explicit delivery further down.
+  return { marked, linked: [...linked].slice(0, limits.entries - marked.size) };
 }
 
 export async function finalFiles(
@@ -77,6 +80,9 @@ export async function finalFiles(
 ) {
   const { store, artifacts } = runtime.options;
   if (!read || !artifacts?.stageFinalFile) return;
+  // The first streamed token can predate the last file write. Freeze one cutoff
+  // when the complete run enters settlement, before any candidate is inspected.
+  const throughMs = Date.now();
   const { sessionId, originStoreId: storeId } = run;
   const [message] = await store.listMessages(sessionId, { limit: 1, newestFirst: true });
   const executionId = message?.sourceIds?.[0];
@@ -105,13 +111,28 @@ export async function finalFiles(
     }
   }
   if (!content.includes('[')) return;
+  const { marked, linked } = fileLinks(content);
+  if (!marked.size && !linked.length) return;
+  const turn =
+    linked.length && run.conversationTurnId && run.conversationTurnId !== run.id
+      ? await store.getRun(run.conversationTurnId)
+      : run;
+  const window =
+    turn &&
+    turn.originStoreId === storeId &&
+    turn.sessionId === sessionId &&
+    Number.isSafeInteger(turn.createdAt) &&
+    turn.createdAt > 0 &&
+    turn.createdAt <= throughMs
+      ? { fromMs: turn.createdAt, throughMs }
+      : undefined;
   const records: FinalFileBatch['records'] = [];
   const seen = new Set<string>();
   const destinations = new Map<string, string[]>();
   let guard: FinalFileBatch['guard'] | undefined;
   let total = 0;
   let aliasesOnly = false;
-  for (const href of fileLinks(content)) {
+  for (const href of [...marked, ...(window ? linked : [])]) {
     signal.throwIfAborted();
     // The file budget limits new snapshots, not later links to an existing one.
     const snapshot = await read(
@@ -119,6 +140,7 @@ export async function finalFiles(
       signal,
       seen,
       aliasesOnly || records.length >= limits.files,
+      marked.has(href) ? undefined : window,
     ).catch(() => {
       signal.throwIfAborted();
       return undefined;

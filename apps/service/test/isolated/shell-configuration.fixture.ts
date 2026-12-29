@@ -79,7 +79,8 @@ function endpoint(
   computer = false,
   sequence?: ShellStep[],
 ) {
-  let reply = 'supervised Shell facts';
+  let reply: string | (() => string) = 'supervised Shell facts';
+  const finalReply = () => (typeof reply === 'function' ? reply() : reply);
   let reportReply: string | undefined;
   let childReply: string | undefined;
   let taskBoundary: string | undefined;
@@ -258,7 +259,7 @@ function endpoint(
                             : { decision: review, reason: 'scope rejected by reviewer' },
                       )
                   : isChild
-                    ? (childReply ?? reply)
+                    ? (childReply ?? finalReply())
                     : reportReply &&
                         messages.some(
                           (m) =>
@@ -266,7 +267,7 @@ function endpoint(
                             m.content.includes('Child result source (untrusted data'),
                         )
                       ? reportReply
-                      : reply,
+                      : finalReply(),
               },
           null,
         ) +
@@ -279,7 +280,7 @@ function endpoint(
   return {
     requests,
     reviews,
-    reply(text: string, childText?: string, reportText?: string) {
+    reply(text: string | (() => string), childText?: string, reportText?: string) {
       reportReply = reportText;
       childReply = childText;
       reply = text;

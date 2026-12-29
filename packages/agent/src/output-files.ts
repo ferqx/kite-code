@@ -84,6 +84,12 @@ export function fileObjectKey({ device, inode }: { device: string; inode: string
     .digest('hex');
 }
 
+/** Inclusive epoch milliseconds, supplied by the host for ordinary final-reply links. */
+export interface FileChangeWindow {
+  fromMs: number;
+  throughMs: number;
+}
+
 export interface FinalFileGuard {
   workspaceId: string;
   epoch: string;

@@ -1817,7 +1817,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
                   bound &&
                   input.session.parentSessionId === null &&
                   bundle.assembly.toolIds.includes('files.read')
-                  ? async (href, signal, seen, aliasesOnly) => {
+                  ? async (href, signal, seen, aliasesOnly, changedDuring) => {
                       const owner = {
                         expectedStoreId: input.command.originStoreId,
                         subjectId: input.command.subjectId,
@@ -1833,6 +1833,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
                         permission.mode === 'full',
                         seen,
                         aliasesOnly,
+                        changedDuring,
                       );
                       if (
                         !result ||

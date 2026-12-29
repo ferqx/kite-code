@@ -76,6 +76,7 @@ pub struct FileStat {
     pub dev: String,
     pub ino: String,
     pub size: String,
+    pub birthtime_ns: Option<String>,
     pub mtime_ns: String,
     pub ctime_ns: String,
     pub nlink: String,

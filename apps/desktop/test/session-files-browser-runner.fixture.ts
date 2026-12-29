@@ -100,8 +100,9 @@ const provider = Bun.serve({
         [...texts]
           .reverse()
           .map((text) => text.replace(/^New task: /, ''))
-          .find((text) => /^(UPLOAD|EDIT|PLAN|REOPEN|MISSING|REFERENCES|DELIVER)/.test(text)) ??
-        'UPLOAD';
+          .find((text) =>
+            /^(UPLOAD|EDIT|PLAN|REOPEN|MISSING|REFERENCES|DELIVER|REPORT|REVISIT)/.test(text),
+          ) ?? 'UPLOAD';
       const phase = user.split(/[\s\n]/)[0]!;
       const step = steps.get(phase) ?? 0;
       steps.set(phase, step + 1);
@@ -112,6 +113,10 @@ const provider = Bun.serve({
       } catch {}
       if (phase === 'REFERENCES') {
         answer = `项目说明见 ${references.map((path) => `[${path}](${path})`).join('、')}。`;
+      } else if (phase === 'REPORT' || phase === 'REVISIT') {
+        // Simulate an arbitrary producer during the active run, without a delivery tool.
+        if (phase === 'REPORT') writeFileSync(outputPath, `# 报告第 ${step + 1} 版\n`);
+        answer = '项目说明见 [开发说明](docs/README.md)，报告见 [报告](report.md)。';
       } else if (phase === 'DELIVER') {
         answer =
           '参考 [开发说明](docs/README.md)，交付 [测试指南](tests/README.md "kite:deliver")。';
