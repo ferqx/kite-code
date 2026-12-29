@@ -199,6 +199,7 @@ export type NativeToolMessageFact = Pick<
   agentAssignment?: string;
   /** Exact original carrier from a verified successful builtin creation receipt. */
   agentSpawnDispatchId?: string;
+  agentSpawnIcon?: { identity: string; slot: number };
   /** Lifecycle state at the time of the verified creation receipt. */
   agentSpawnState?: 'queued' | 'running';
   /** Original child title from the verified creation request. */

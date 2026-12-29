@@ -32,10 +32,10 @@ export function childAgentAppearance(identity: string, slot?: number) {
   return { icon: (hash >>> 0) % childAgentGlyphs.length, color: (hash >>> 8) % childColorCount };
 }
 
-export function useChildAgentAppearance(identity?: string) {
+export function useChildAgentAppearance(identity?: string, savedSlot?: number) {
   const slots = useContext(ChildAgentIconSlotsContext);
   if (!identity) return undefined;
-  const slot = slots?.get(identity);
+  const slot = savedSlot ?? slots?.get(identity);
   if (slots && slot === undefined) return undefined;
   return childAgentAppearance(identity, slot);
 }
@@ -43,16 +43,18 @@ export function useChildAgentAppearance(identity?: string) {
 /** Shared stable child identity decoration; presentation only. */
 export function ChildAgentIcon({
   identity,
+  iconSlot,
   neutral = false,
   moving = false,
   fallback,
 }: {
   identity?: string;
+  iconSlot?: number;
   neutral?: boolean;
   moving?: boolean;
   fallback?: ReactNode;
 }) {
-  const appearance = useChildAgentAppearance(identity);
+  const appearance = useChildAgentAppearance(identity, iconSlot);
   const glyph = appearance
     ? childAgentGlyphs[appearance.icon]
     : identity || fallback

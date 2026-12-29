@@ -1386,7 +1386,8 @@ export function desktopTranscript({
         .at(-1);
     const projected = modeled.flatMap((model, index): DesktopMessage[] => {
       if (foldedShellActivity.has(index)) return [];
-      const message = messages[index];
+      // Hidden compression and summary records can shift the original history indices.
+      const message = displayMessagesById.get(model.id);
       if (!message || model.systemKind || message.role !== 'assistant' || !model.turnId)
         return [model];
       const source = message.sourceIds?.length === 1 ? message.sourceIds[0] : undefined;

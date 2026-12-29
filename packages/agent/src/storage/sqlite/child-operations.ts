@@ -8,6 +8,7 @@ import {
   type OperationRef,
   type RequirementRef,
 } from '../types';
+import { childIconSlot } from './child-display';
 import {
   type FirstActivationProof,
   prepareFirstActivation,
@@ -397,7 +398,12 @@ export function ensureAgent(
         bodyHash ? { ...request, childConfiguration: null, afterTurn: subscription } : request,
         bodyHash,
       ),
-      canonicalJson({ commandId, executionId, childSessionId }),
+      canonicalJson({
+        commandId,
+        executionId,
+        childSessionId,
+        ...(!reusedChild ? { iconSlot: childIconSlot(db, input.sessionId) } : {}),
+      }),
       originStoreId,
       origin.root_work_command_id,
       origin.root_work_seq,

@@ -35,6 +35,8 @@ type Creation = {
   key: string;
   dispatchId?: string;
   identity?: string;
+  iconSlot?: number;
+  identityPending?: boolean;
   name: string;
   status?: ChildAgentActivity['workStatus'];
   executionUnconfirmed?: boolean;
@@ -137,11 +139,11 @@ export function ChildAgentStatusButton({
         }
       >
         <TraceIcon>
-          <ChildAgentIcon
-            identity={child.identity}
-            moving={moving}
-            fallback={<ToolGlyphIcon kind="agent" moving={moving} />}
-          />
+          {child.identity ? (
+            <ChildAgentIcon identity={child.identity} iconSlot={child.iconSlot} moving={moving} />
+          ) : child.identityPending ? null : (
+            <ToolGlyphIcon kind="agent" moving={moving} />
+          )}
         </TraceIcon>
         <TraceTitle className="tool-agent-name">{child.name}</TraceTitle>
         <span aria-hidden="true">·</span>
@@ -178,7 +180,7 @@ export function ChildAgentCreationLine({
 
   const language = useLanguage();
   const single = !group && creations.length === 1 ? creations[0] : undefined;
-  const singleAppearance = useChildAgentAppearance(single?.identity);
+  const singleAppearance = useChildAgentAppearance(single?.identity, single?.iconSlot);
   if (!group && creations.length === 0) return null;
   // The spawn receipt can be settled while its child is still working.
   const working = ({ status, executionUnconfirmed }: Creation) =>
@@ -258,6 +260,13 @@ export function ChildAgentCreationLine({
       ariaLabel={created ? uiText('createdSubagents') : uiText('createSubagent')}
       pending={group?.pending}
       identities={identities}
+      iconSlots={
+        new Map(
+          creations.flatMap(({ identity, iconSlot }) =>
+            identity && iconSlot !== undefined ? [[identity, iconSlot] as const] : [],
+          ),
+        )
+      }
       movingIdentities={new Set(active.flatMap(({ identity }) => (identity ? [identity] : [])))}
       fallbackMoving={
         active.length > 0 ||
@@ -283,6 +292,7 @@ export function ChildAgentCreationLine({
 
 export function ChildAgentOperationGroup({
   members,
+  iconSlots,
   movingIdentities,
   fallbackMoving = false,
   label,
@@ -303,6 +313,7 @@ export function ChildAgentOperationGroup({
   restoredExpanded?: boolean;
   renderDetails?: () => ReactNode;
   identities?: readonly string[];
+  iconSlots?: ReadonlyMap<string, number>;
   members?: readonly Message[];
   movingIdentities?: ReadonlySet<string>;
   fallbackMoving?: boolean;
@@ -339,6 +350,7 @@ export function ChildAgentOperationGroup({
                   <ChildAgentIcon
                     key={identity}
                     identity={identity}
+                    iconSlot={iconSlots?.get(identity)}
                     moving={movingIdentities?.has(identity)}
                   />
                 ))}

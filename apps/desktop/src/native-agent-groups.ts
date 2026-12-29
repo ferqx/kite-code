@@ -69,7 +69,11 @@ const invisibleBoundary = (row: DesktopMessage) =>
   row.systemKind === 'turn_timing' ||
   row.systemKind === 'turn_terminal' ||
   (row.role !== 'tool' && row.presentation === 'hidden') ||
-  (row.role === 'assistant' && row.settled && !row.text && !row.hasAttachments);
+  (row.role === 'assistant' &&
+    row.settled &&
+    !row.text &&
+    !row.hasOutputBody &&
+    !row.hasAttachments);
 const isPending = (status?: Child['activity']['childAgent']['workStatus']) =>
   status === 'planned' || status === 'dispatching' || status === 'running';
 

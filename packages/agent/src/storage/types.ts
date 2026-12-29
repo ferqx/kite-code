@@ -402,6 +402,8 @@ export interface ExecutionAuthorizationObservation {
   };
 }
 export interface ExecutionRecord {
+  /** Display only. The original spawn's first dispatch fixes its position among siblings. */
+  agentSpawnDisplay?: { dispatchId: string; childSessionId: string; iconSlot: number };
   /** Read-only projection of the original Run. Never used for dispatch. */
   mcpDisplay?: { server: string; tool: string; appId?: string };
   /** Private Store fact for Model execution. Tool authorization has its own observation. */

@@ -422,7 +422,16 @@ export function registerAgentsTests() {
       const details = { accepted: true, state, agent_id: 'child', work_ref: 'aw_sam9iLTI' };
       message.content = JSON.stringify(details);
       execution.result = { outcome: 'succeeded', content: message.content, details };
-      expect((await read())?.agentSpawnDispatchId).toBe('job-2');
+      execution.agentSpawnDisplay = { dispatchId: 'job-2', childSessionId: 'child', iconSlot: 0 };
+      expect(await read()).toMatchObject({
+        agentSpawnDispatchId: 'job-2',
+        agentSpawnIcon: { identity: JSON.stringify(['store', 'child']), slot: 0 },
+      });
+      execution.agentSpawnDisplay.childSessionId = 'other';
+      expect((await read())?.agentSpawnIcon).toBeUndefined();
+      execution.agentSpawnDisplay.childSessionId = 'child';
+      execution.agentSpawnDisplay.dispatchId = 'job-3';
+      expect((await read())?.agentSpawnIcon).toBeUndefined();
       execution.result = {
         outcome: 'succeeded',
         content: message.content,

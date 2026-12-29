@@ -153,6 +153,8 @@ Native 编辑重发在 Main 固定原 Store、Session、上下文选择、历史
 
 实际创建父续 Run 的 child 结果才投影为独立公共 Message，须沿原 Source／carrier／revision、consume 和 idle report 回执核对真实目标 Run 的创建来源；原 active 接纳后来结束也不补气泡，不能用 Run 当前活动状态猜历史时机。投影不另写普通消息造成模型双重接收，展示名称和正文不取得人类输入或执行授权；大型结果预览必须明确完整性。具体证明与分页由 [Store owner](../../packages/agent/src/storage/README.md#人类工作与完成报告事务)维护。
 
+内置子 Agent 创建工具的[单条执行读取](../../packages/agent/src/storage/README.md#跨会话原-job-目录)可携带 `agentSpawnDisplay`。Desktop 核对原派发和子会话后直接渲染历史头像。目录继续负责动态状态和详情导航，头像序号不作为操作依据。
+
 后台 Job 目录的来源观察沿 [Store](../../packages/agent/src/storage/README.md#跨会话原-job-目录) → [Service](../../apps/service/README.md#后台目录的来源投影) → [Client](../../packages/client/README.md) → [Native](../../apps/desktop/docs/background.md#native-当前会话环境信息与子详情) 交接。`includeSourceTool:true` 只公开同原 Session／Store／root work 的直接父 Tool ID／定义／版本及有限的 Shell 启动事实。持久回执证明父 Tool 交回数字会话且原 Job 尚活动时，目录可投影继续执行的事实。 内置创建子 Agent 的原 carrier 可提供创建命令生成的稳定目标，供 Desktop 在续派回执前显示已核实的接收者名称。Desktop 的后台 Shell 列表依据准确父 Tool 的显式后台请求和已实际运行的 Job，普通数字会话续读继续服务原工具行。默认响应保持原闭合结构，来源缺失和取消边均不授予后台身份。工具正文和授权材料不进入来源投影。该观察不扩大读取或停止 authority，不改原 Job、取消和冷恢复边界。
 
 [权限 owner](../../packages/agent/src/permissions/README.md)和宿主按当前模式、工具行为及作用域判断实际操作。可批准的缺口交给用户。Loop 不选择审核算法。工具包导出实际执行定义和可信行为，宿主静态登记并封存准确 kind／id／version、contractRef／configurationDigest。Tool.execute/resume 与 Job 生命周期不变。旧 `authorization.check` 和 `authorizationCheck` 只保留历史读取和拒绝旧写入所需的兼容语义，不再签发执行权限。

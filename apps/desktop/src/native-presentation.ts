@@ -513,6 +513,13 @@ export function desktopMessages(messages: readonly Message[]): DesktopMessage[] 
       role: message.compression ? 'system' : thinking ? 'thinking' : message.role,
       ...(askReply ? { askReply } : {}),
       ...(toolDeclaration ? { presentation: 'hidden' as const } : {}),
+      ...(message.role === 'assistant' &&
+      message.outputBody &&
+      message.outputBody.contentBytes !== '0' &&
+      message.outputBody.readAvailability !== 'unsupported' &&
+      message.contentFormat !== 'unsupported'
+        ? { hasOutputBody: true }
+        : {}),
       ...(message.compression
         ? {
             systemKind: 'compaction' as const,

@@ -27,7 +27,7 @@ function interruptsBrowserWork(message: Message): boolean {
   if (message.delivery || message.tracePending || message.role === 'thinking') return false;
   if (message.role === 'tool') return isVisibleTool(message);
   if (message.presentation === 'hidden') return false;
-  if (message.role === 'assistant') return !!message.text.trim();
+  if (message.role === 'assistant') return !!message.text.trim() || !!message.hasOutputBody;
   if (message.role === 'subagent') return !message.parentToolCallId;
   if (message.role === 'system')
     return (

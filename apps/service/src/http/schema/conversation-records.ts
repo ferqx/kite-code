@@ -210,6 +210,9 @@ export const schemas = {
     toolCallId: z.string().min(1).max(512).optional(),
     toolInput: json.optional(),
     executionRootEpoch: sequence.optional(),
+    agentSpawnDisplay: z
+      .object({ dispatchId: id, childSessionId: id, iconSlot: z.number().int().nonnegative() })
+      .optional(),
     mcpDisplay: z
       .object({
         server: z.string().max(128),

@@ -97,6 +97,26 @@ test('a single child creation reports creation until its actual work status is k
   }
 });
 
+test('saved child icons keep their original slots in a partial history before the directory loads', () => {
+  const dom = new JSDOM(
+    renderToStaticMarkup(
+      <ChildAgentIconSlotsContext.Provider value={new Map()}>
+        <ChildAgentCreationLine
+          creations={[
+            { key: 'b', identity: 'b', name: '检查', iconSlot: 1 },
+            { key: 'later', identity: 'later', name: '复核', iconSlot: 16 },
+          ]}
+          group={{ count: 2, created: 2, pending: false, creationsSettled: true }}
+        />
+      </ChildAgentIconSlotsContext.Provider>,
+    ),
+  );
+  const icons = dom.window.document.querySelectorAll('[data-child-icon]');
+  expect(Array.from(icons, (icon) => icon.getAttribute('data-child-icon'))).toEqual(['1', '16']);
+  expect(icons[1]?.textContent).toBe('17');
+  dom.window.close();
+});
+
 test('a working child group keeps its icon order and identifies the result of each child', () => {
   const creations = [
     { key: 'client', identity: 'client', name: '客户端测试', status: 'running' },

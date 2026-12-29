@@ -485,6 +485,8 @@ runless Tool 操作沿用父执行的完整决策来源；只有实际 Run 中�
 
 ## 跨会话原 Job 目录
 
+[子会话创建](sqlite/child-operations.ts)在新建会话的事务中将从零开始的 `iconSlot` 写入 `operation.agent` 的内部命令回执。同一父会话按不同子会话的首次派发顺序计数，已删除子会话仍占位，续派不占新位置。命令序号还包含其他操作，不能直接用作头像序号。[单条执行读取](sqlite/child-display.ts)对成功的内置创建工具关联原派发，旧回执缺少序号时按原派发之前的记录还原。该投影不修改历史记录、模型工具结果或派发权限。
+
 `listBackgroundExecutions` 的可选 `includeSourceTool:true` 在原目录事务中投影直接父 Tool 的 `sourceTool:{id,definitionId,definitionVersion,background?,continued?,agentTarget?}`，连接同 Session、原 origin Store 和 root work 的 Tool。准确的父 shell.execute@1 原输入可证明 `background:true`。其持久回执返回数字会话、准确指向原 Job 且当时仍活动时投影 `continued:true`。内置创建子 Agent 的原 carrier 由同一 scope 的创建命令序号投影 `agentTarget`，与协作工具使用的稳定目标一致。目录不输出输入、结果、引用或授权正文。默认或显式 false 时不增加该字段，既有闭合目录响应保持。父级不是 Tool、缺少可核实来源或旧响应无此字段时，不补造来源。来源是只读事实，不授予操作权；Desktop 可由准确的后台启动或会话交回事实展示原命令。缺失来源时保留原目录语义，`cancelWithParent` 只表示取消边。SQL 格式和原 Job 生命周期保持。
 
 带有 `rootSessionId` 的目录读取可选 `projection=children` 或 `projection=environment`。前者读取子任务载体，后者另外读取由原 Shell 来源证明的后台命令，包括已打开的 Shell 页签仍需核对的终态。SQL 在分页前应用投影条件。固定游标、主体和父子证据仍由同一读事务校验。默认完整列表和精确执行读取沿原合同。

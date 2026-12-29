@@ -12,6 +12,7 @@ import {
 import { settleAgentMessages } from '../agent-mail-operations';
 import { closeOutstandingAsyncQuestions } from '../async-questions';
 import { cancelWorkBody, undispatchedToolSettlement, userStopCommand } from '../cancel-operations';
+import { spawnDisplay } from '../child-display';
 import { assertCurrentExecutionPurpose } from '../child-operations';
 import { learnAtSettlement, readCalibration } from '../context-calibration';
 import { readHistoricallyConfirmedImageMembers } from '../historical-image-members';
@@ -527,6 +528,15 @@ export function callExecution(this: SqliteOperations, method: string, args: unkn
       );
       if (!row) return null;
       const execution = this.execution(row);
+      if (
+        execution.kind === 'tool' &&
+        execution.definitionId === 'task.spawn' &&
+        execution.definitionVersion === '1' &&
+        execution.status === 'succeeded'
+      ) {
+        const display = spawnDisplay(this, execution);
+        if (display) execution.agentSpawnDisplay = display;
+      }
       if (execution.runId && typeof row.display_config === 'string') {
         projectMcpDisplay(
           [execution],

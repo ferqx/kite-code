@@ -955,10 +955,13 @@
   color: inherit;
   text-decoration: none;
 }
-.kite-client .tool-activity .file-link:hover,
-.kite-client .tool-activity .file-link:focus-visible {
-  text-decoration: underline;
+.kite-client .tool-activity .file-link:enabled:is(:hover, :focus-visible) {
+  color: var(--foreground);
   background: transparent;
+
+  > .button-label {
+    text-decoration: underline;
+  }
 }
 .kite-client .tool-activity-children:empty {
   display: none;

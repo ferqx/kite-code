@@ -471,6 +471,8 @@ Composer 的图片卡片保持固定预览区域，接受宿主交付的小尺�
 
 [会话索引](src/desktop/conversation/use-conversation-index.ts)独立维护工具归属、子任务和轮次状态，相关行与顺序不变时复用。超长轮次沿同一视口[按接近程度挂载](src/desktop/conversation/HistorySection.tsx)未访问的短中间正文和成功文件读取组。已挂载内容随原折叠面板保留，定向跳转和全文选择直接准备全部所需内容。单独的长纯文本段经[固定 Markdown 解析器](src/desktop/markdown-parser.ts)核实段落边界后还原原文及位置，含上下文语法的内容回退完整解析。
 
+宿主通过 `hasOutputBody` 标记另行存储的非空回复正文。即使行内预览为空，[会话行](src/desktop/conversation/use-conversation-rows.ts)也在消息保存后保留正文阅读器和前面的思考行。该标记不提供复制内容或读取权限。
+
 会话工具、思考和轮次详情共用按展开状态挂载的内容。首开和恢复只为实际展开的内容建立 DOM，避免挂载时同步查询折叠动画样式。触发器关联同一内容 ID。打开短会话中的工具时保存当时的阅读位置，后续正文首次撑满视口也保持原位置，用户回到底部可恢复跟随。 [折叠内容](src/desktop/DeferredProcessContent.tsx) · [桌面回归](test/isolated/desktop-deferred-process.test.tsx)
 
 [阅读位置](src/desktop/conversation-window.ts)优先跟随视口顶部正在阅读的内容。顶部落在处理过程时，思考详情随后补齐也保持该过程的位置。顶部落在正文时，按原消息身份恢复。[滚动处理](src/desktop/conversation/use-conversation-state.tsx)让尚未投递的手动滚动先确定新位置，避免尺寸观察或流式更新抢先写回旧位置。首屏测量结束后，[输出文件卡](src/desktop/OutputFiles.tsx)只在自身数量发生变化时请求校正。[锚点回归](test/isolated/desktop-conversation-window.test.ts) · [滚动回归](test/isolated/desktop-conversation-scroll.test.tsx)
@@ -702,7 +704,7 @@ SessionPage 的可选 `covered` 保留主panel树、尺寸和阅读实例，以o
 
 [ToolActivity](src/desktop/ToolActivity.tsx) 的可选 `childAgent` 只消费宿主交付的准确身份和名称，不接收子任务生命周期或新鲜度。Trace 复用彩色图标、14px 单行名称和来自原 Message 的静态工具标题；子任务完成、失败、中断或后续工作不改写历史操作，Trace 状态与运行动画只按该次工具调用的原事实显示，不从子任务派生。图标与 [ApprovalHeader](src/desktop/ApprovalHeader.tsx) 共用 `ChildAgentIcon` 的稳定身份分配，采用 [16 个自绘小动物头像](src/desktop/child-agent-glyphs.tsx)，超出图形库范围按首次创建序号显示；已识别的子 Agent 行使用原生共享 Button，整行调用准确 `childDetail.onOpen`，没有折叠入口、独立详情按钮或回执内容，旧 `expanded=true` 也不挂载原正文 reader。缺少详情回调时禁用整行，普通工具和真实工具失败、取消、结果未知仍沿原披露路径，不建立执行或导航 authority。[消息 DOM 回归](test/isolated/desktop-agent-activity.test.tsx)核创建／继续操作在旧生命周期输入变化后文字、ARIA、DOM 和原工具状态不变，保文本选择、直接导航、旧展开隔离与真实工具失败边界；宿主关联和窗口证据归 [Desktop owner](../../apps/desktop/docs/background.md#native-当前会话环境信息与子详情)。
 
-宿主确认同一批次的相邻创建后，以固定阅读身份从首条创建起显示工具组。组头可先显示创建数量和进度，再填入已核实的身份图标、名称和状态。已结束和仍在工作的成员分别使用「已完成」「工作中」标注，沿用同一个默认折叠的 Trace 控件。[创建行](src/desktop/ChildAgentCreationLine.tsx)使用已核实身份的专属图标，身份缺失时用通用机器人。原工具回执到达后，动画继续跟随该次派发的工作状态。批量组头只对工作中的成员播放动画。[共享动画时钟](src/desktop/icon-motion.ts)按头像序号错开起点，展开行与组头保持同步。创建、操作和[结果组](src/desktop/conversation/messages.tsx)共用创建行模块的 `ChildAgentIconStrip`。组头按行宽的 35% 容纳完整图标与「+N」，保留名称、成员顺序和展开内容。状态待核实、审批、报告与详情标签保持静态。各子 Agent 的状态行可独立打开详情，宿主核实归属的等待在组内复用原 Tool 行。会话折叠与阅读缓存同时保留组头和组内工具的身份。[Conversation](src/desktop/Conversation.tsx)、[ChildAgentCreationLine](src/desktop/ChildAgentCreationLine.tsx)
+宿主确认同一批次的相邻创建后，以固定阅读身份从首条创建起显示工具组。组头可先显示创建数量和进度，再填入已核实的身份图标、名称和状态。已结束和仍在工作的成员分别使用「已完成」「工作中」标注，沿用同一个默认折叠的 Trace 控件。[创建行](src/desktop/ChildAgentCreationLine.tsx)使用已核实身份的专属图标。单条和批量创建行优先使用原派发保存的头像序号，目录更新工作状态时保留原头像。没有保存序号时沿用宿主目录，身份仍在读取时保留空槽，读取结束仍缺失身份时用通用机器人。原工具回执到达后，动画继续跟随该次派发的工作状态。批量组头只对工作中的成员播放动画。[共享动画时钟](src/desktop/icon-motion.ts)按头像序号错开起点，展开行与组头保持同步。创建、操作和[结果组](src/desktop/conversation/messages.tsx)共用创建行模块的 `ChildAgentIconStrip`。组头按行宽的 35% 容纳完整图标与「+N」，保留名称、成员顺序和展开内容。状态待核实、审批、报告与详情标签保持静态。各子 Agent 的状态行可独立打开详情，宿主核实归属的等待在组内复用原 Tool 行。会话折叠与阅读缓存同时保留组头和组内工具的身份。[Conversation](src/desktop/Conversation.tsx)、[ChildAgentCreationLine](src/desktop/ChildAgentCreationLine.tsx)
 
 [ConversationTrace](src/desktop/ConversationTrace.tsx) 里的发信保留原工具行的独立折叠。单条发信使用原工具标题作为入口，沿用工具行阅读状态。混合工具段保留外层过程入口，发信正文由组内原行控制。
 

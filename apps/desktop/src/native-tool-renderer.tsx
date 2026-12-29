@@ -32,6 +32,7 @@ type Options = {
   targets?: readonly NativeFileChange[];
   liveTools: ReturnType<typeof liveToolMessages>;
   agentGroups?: ReturnType<typeof projectNativeAgentGroups>['creationGroups'];
+  childDirectoryPending?: boolean;
   agentOperations?: ReturnType<typeof projectNativeAgentGroups>['operationGroups'];
   activeTurn?: string;
   executionUnconfirmed: boolean;
@@ -333,11 +334,15 @@ export function renderNativeToolGroup(
     const fact = factFor(model);
     const props = options.agentProps?.(model, fact);
     const agent = props?.childAgent;
+    const icon = fact?.agentSpawnIcon;
+    const identity = agent?.identity ?? icon?.identity;
+    const iconSlot = identity === icon?.identity ? icon?.slot : undefined;
     if (agent && agent.workStatus !== 'planned' && (!fact || fact.status === 'succeeded'))
       return {
         key: keyOf(model),
         dispatchId: props?.childDispatchId ?? fact?.agentSpawnDispatchId,
-        identity: agent.identity,
+        identity,
+        iconSlot,
         name: agent.name,
         knownName: true,
         executionUnconfirmed: model.executionUnconfirmed,
@@ -354,7 +359,9 @@ export function renderNativeToolGroup(
     return {
       key: keyOf(model),
       dispatchId: props?.childDispatchId ?? fact.agentSpawnDispatchId,
-      identity: agent?.identity,
+      identity,
+      iconSlot,
+      identityPending: options.childDirectoryPending,
       name: name ?? displayText('activity', 'subagent'),
       knownName: name !== undefined,
       executionUnconfirmed: model.executionUnconfirmed,

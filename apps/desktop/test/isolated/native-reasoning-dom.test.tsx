@@ -203,6 +203,103 @@ for (const mode of ['inline', 'artifact', 'legacy-artifact'] as const)
     }
   });
 
+test('a hidden compression row cannot displace the following thought and prose', () => {
+  const transcript = desktopTranscript({
+    traceTurns: true,
+    messages: [
+      user,
+      {
+        ...thought,
+        id: 'compressing',
+        sourceIds: ['compression'],
+        compression: { id: 'compression', trigger: 'automatic', status: 'running' },
+      },
+      { ...thought, seq: '3', content: 'Stage text' },
+    ],
+    runs: [run],
+    tools: [],
+    storeId: 'store',
+    sessionId: 's',
+  });
+  expect(
+    transcript.messages.filter((row) => row.reasoningSource).map((row) => row.reasoningSource),
+  ).toEqual([thought.id]);
+  expect(transcript.messages.find((row) => row.id === thought.id)?.text).toBe('Stage text');
+});
+
+test('settling an artifact with an empty preview keeps its thought and body mounted', async () => {
+  const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true });
+  const restore = prepareDesktopDom(dom);
+  const previous = { window: globalThis.window, document: globalThis.document };
+  const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  });
+  const host = dom.window.document.getElementById('root')!;
+  const root = createRoot(host);
+  const draw = async (complete: boolean, text: string) => {
+    const transcript = desktopTranscript({
+      traceTurns: true,
+      messages: [
+        user,
+        {
+          ...thought,
+          status: complete ? 'complete' : 'incomplete',
+          outputBody: {
+            kind: 'model_output',
+            executionId: 'model',
+            complete,
+            contentBytes: String(text.length),
+            reasoningBytes: '70000',
+            toolCallCount: 0,
+          },
+        },
+      ],
+      runs: [run],
+      tools: [],
+      storeId: 'store',
+      sessionId: 's',
+    });
+    await act(async () =>
+      root.render(
+        <Conversation
+          selected
+          connected
+          loading={false}
+          traceTurns
+          saveReading={() => {}}
+          messages={transcript.messages}
+          turnActivity={transcript.turnActivity}
+          renderMessageContent={(row) => (row.id === thought.id ? text : row.text)}
+        />,
+      ),
+    );
+  };
+  try {
+    await draw(false, '');
+    const heading = host.querySelector('.conversation-reasoning');
+    expect(heading).not.toBeNull();
+    expect(host.querySelector('.message.assistant')).toBeNull();
+    await draw(false, 'Stage');
+    const body = host.querySelector('.message.assistant');
+    expect(body).not.toBeNull();
+    await draw(false, 'Stage text');
+    await draw(true, 'Stage text');
+    expect(host.querySelector('.message.assistant')).toBe(body);
+    expect(body?.textContent).toContain('Stage text');
+    expect(host.querySelector('.conversation-reasoning')).toBe(heading);
+  } finally {
+    await act(async () => root.unmount());
+    Object.assign(globalThis, previous);
+    if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
+    else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    restore();
+    dom.window.close();
+  }
+});
+
 test('Native phase presentation retains real content, complete history and compression identity', () => {
   const pendingBody = {
     ...thought,

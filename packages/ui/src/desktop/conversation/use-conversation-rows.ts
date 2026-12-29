@@ -72,6 +72,7 @@ export function useConversationRows(
         return (
           !message.settled ||
           !!message.text ||
+          (message.role === 'assistant' && !!message.hasOutputBody) ||
           (message.role === 'user' && !!message.hasAttachments)
         );
       }),
@@ -222,7 +223,10 @@ export function useConversationRows(
         !message.tracePending &&
         !isTurnFailure(message) &&
         message.systemKind !== 'model_connection' &&
-        (message.role !== 'assistant' || message.text.trim() || message.hasAttachments)
+        (message.role !== 'assistant' ||
+          message.text.trim() ||
+          message.hasOutputBody ||
+          message.hasAttachments)
       )
         turnsWithOutput.add(message.turnId);
       if (

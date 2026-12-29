@@ -1192,6 +1192,7 @@ export function useMessagePresentation(
       targets: fileTargets.displayEntries,
       liveTools,
       agentGroups: agentGroups.creationGroups,
+      childDirectoryPending: environment.childDirectoryPending,
       agentOperations: agentGroups.operationGroups,
       activeTurn: executionUnconfirmed ? undefined : transcript.turnActivity?.turnId,
       executionUnconfirmed,

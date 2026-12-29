@@ -1433,6 +1433,16 @@ export function nativeToolMessageFact({
   const agentSpawnName = agentSpawnDispatchId
     ? nativeAgentDisplayName(originalTaskInput?.taskName)
     : undefined;
+  const display = execution.agentSpawnDisplay;
+  const agentSpawnIcon =
+    display &&
+    display.dispatchId === agentSpawnDispatchId &&
+    display.childSessionId === details?.agent_id
+      ? {
+          identity: JSON.stringify([execution.originStoreId, display.childSessionId]),
+          slot: display.iconSlot,
+        }
+      : undefined;
   const registeredAgentWait = registeredAgentTool && execution.definitionId === 'task.events';
   const originalAgentWait = registeredAgentWait && originalAgentTool && !!execution.toolCallId;
   let agentWaitDispatchIds = originalAgentWait
@@ -1816,6 +1826,7 @@ export function nativeToolMessageFact({
     ...(agentSpawnDispatchId
       ? {
           agentSpawnDispatchId,
+          ...(agentSpawnIcon ? { agentSpawnIcon } : {}),
           agentSpawnState: details?.state === 'running' ? 'running' : 'queued',
           ...(agentSpawnName ? { agentSpawnName } : {}),
         }

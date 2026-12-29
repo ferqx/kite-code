@@ -667,7 +667,7 @@ export function groupNativeToolMessages(messages: readonly DesktopMessage[]): De
       message.systemKind !== 'turn_timing' &&
       message.systemKind !== 'turn_terminal' &&
       message.presentation !== 'hidden' &&
-      !(message.role === 'assistant' && message.settled && !message.text)
+      !(message.role === 'assistant' && message.settled && !message.text && !message.hasOutputBody)
     ) {
       boundary = message.id;
       group = undefined;

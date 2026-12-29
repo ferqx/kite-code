@@ -36,6 +36,8 @@ export interface WorktreePreparation {
 export interface Message {
   /** Host-confirmed attachments keep an otherwise empty user message visible. */
   readonly hasAttachments?: boolean;
+  /** A host reader supplies assistant prose even when its inline preview is empty. */
+  readonly hasOutputBody?: boolean;
   readonly id: string;
   /** Host-only render identity for a transient row handed over to its persisted Message. */
   readonly presentationKey?: string;

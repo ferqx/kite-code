@@ -781,6 +781,12 @@ for (const explicitChild of [false, true])
       });
       const childSessionId = carriers[0]!.childSessionId;
       expect(childSessionId).toBeDefined();
+      const creation = await f.client.getExecution(carriers[0]!.parentExecutionId!);
+      expect(creation.agentSpawnDisplay).toEqual({
+        dispatchId: carriers[0]!.id,
+        childSessionId: childSessionId!,
+        iconSlot: 0,
+      });
       while (
         (await f.client.getView(childSessionId!)).runs.some((run) => run.isActive) &&
         Date.now() < deadline

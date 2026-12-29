@@ -746,7 +746,10 @@ export function registerCollaborationTests() {
       turnId: 'archived-turn',
       sealedTurn: true as const,
     };
-    const draw = (tools: readonly NativeToolMessageFact[]) =>
+    const draw = (
+      tools: readonly NativeToolMessageFact[],
+      directory: 'pending' | 'ready' | 'missing' = 'missing',
+    ) =>
       act(async () =>
         f.root.render(
           <Conversation
@@ -758,6 +761,17 @@ export function registerCollaborationTests() {
             renderToolActivity={(group, controls) =>
               renderNativeToolGroup(group, controls, {
                 tools,
+                childDirectoryPending: directory === 'pending',
+                agentProps: () =>
+                  directory === 'ready'
+                    ? {
+                        childAgent: {
+                          identity: 'build',
+                          name: '排查构建',
+                          workStatus: 'succeeded',
+                        },
+                      }
+                    : {},
                 retainedFact: (model) => presentation.retainedFact(model),
                 liveTools: [],
                 executionUnconfirmed: false,
@@ -770,6 +784,27 @@ export function registerCollaborationTests() {
         ),
       );
     try {
+      const saved = {
+        ...fact,
+        agentSpawnName: '排查构建',
+        agentSpawnIcon: { identity: 'build', slot: 0 },
+      };
+      await draw([saved], 'pending');
+      const first = f.host.querySelector<HTMLElement>('.child-agent-creation-line')!;
+      const slot = first.querySelector('[data-slot="trace-icon"]')!;
+      const cat = slot.querySelector<SVGSVGElement>(
+        '[data-child-icon="0"] [data-agent-glyph="cat"]',
+      );
+      expect(cat).not.toBeNull();
+      expect(first.closest('button')?.disabled).toBe(true);
+      await draw([saved], 'missing');
+      expect(slot.querySelector('svg')).toBe(cat);
+      await draw([saved], 'ready');
+      expect(f.host.querySelector('.child-agent-creation-line')).toBe(first);
+      expect(slot.querySelector('svg')).toBe(cat);
+      expect(first.textContent).toBe('排查构建·已完成');
+      await draw([fact], 'pending');
+      expect(slot.querySelector('svg')).toBeNull();
       await draw([fact]);
       const original = f.host.querySelector<HTMLElement>('.child-agent-creation-line')!;
       expect(original.textContent).toBe('子 Agent·已创建');

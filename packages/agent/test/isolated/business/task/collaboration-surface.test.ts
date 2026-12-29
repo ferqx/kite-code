@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -515,6 +516,30 @@ test('wrapped spawn arguments produce a targeted model error and only valid call
     expect(calls).toHaveLength(6);
     const carriers = executions.filter(({ childSessionId }) => childSessionId);
     expect(carriers).toHaveLength(4);
+    const savedSlots = [];
+    for (const carrier of carriers) {
+      const spawn = await store.getExecution(carrier.parentExecutionId!);
+      expect(spawn?.agentSpawnDisplay).toMatchObject({
+        dispatchId: carrier.id,
+        childSessionId: carrier.childSessionId,
+      });
+      savedSlots.push(spawn?.agentSpawnDisplay?.iconSlot);
+    }
+    expect([...savedSlots].sort()).toEqual([0, 1, 2, 3]);
+    const db = new Database(join(root, 'data', 'fixture', 'core.db'));
+    try {
+      // Simulate an older store without the saved slot, retaining the original carrier order.
+      expect(
+        db.run(`UPDATE command SET receipt_json=json_remove(receipt_json,'$.iconSlot')
+        WHERE kind='operation.agent' AND json_type(receipt_json,'$.iconSlot')='integer'`).changes,
+      ).toBe(4);
+    } finally {
+      db.close();
+    }
+    for (const [index, carrier] of carriers.entries()) {
+      const spawn = await store.getExecution(carrier.parentExecutionId!);
+      expect(spawn?.agentSpawnDisplay?.iconSlot).toBe(savedSlots[index]);
+    }
     const schemaError =
       'The required message field belongs at the top level. Move it out of parameters and omit the parameters object.';
     for (const [index, id] of ['wrapped-rollback', 'wrapped-support'].entries()) {

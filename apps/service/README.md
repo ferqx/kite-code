@@ -220,6 +220,8 @@ Fork HTTP 接口接受消息边界的可选 `before: true`，将排除该消息�
 
 ## 后台目录的来源投影
 
+单条执行读取 `GET /v1/executions/:id` 可随成功的创建工具返回 `agentSpawnDisplay`，包含原派发 ID、子会话 ID 和零基头像序号。该信息只供历史消息显示，工作状态和详情访问仍需核对当前目录。
+
 公开后台目录查询可显式带 `includeSourceTool:true`；HTTP 仅将严格的 true／false 字符串转为布尔值，其他值及重复参数仍拒绝。默认／false 保留原响应结构；true 可返回可选 `sourceTool:{id,definitionId,definitionVersion,background?,continued?,agentTarget?}`，字段来源和作用域归[Store owner](../../packages/agent/src/storage/README.md#跨会话原-job-目录)。同一[生成 schema](src/http/schema/index.ts)同步 OpenAPI、Client 类型与闭合 validator；可选 `agentTarget` 传递原创建命令的稳定协作者目标。来源不含工具正文，不增加路由、执行权限或恢复资格。Cookie Browser Gateway 接受同一 `includeSourceTool` 参数并沿用严格布尔解析、重复参数与自报 Store／主体拒绝；[实际 Gateway 回归](test/isolated/development-web.test.ts)核省略／false 的原响应、true 的真实父 Tool 投影及只读零执行。
 
 ## 会话交互设计稿

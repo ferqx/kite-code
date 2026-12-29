@@ -1806,6 +1806,7 @@ export function useNativeEnvironment({
         ? lastDisplayedAgents.current?.agents
         : undefined) ??
       [],
+    childDirectoryPending: !display && !stale && !!(scope || previewKey),
     childAgentIconSlots: display?.childAgentIconSlots ?? emptyChildAgentIconSlots,
     approvalOwners:
       !busy && !stale
