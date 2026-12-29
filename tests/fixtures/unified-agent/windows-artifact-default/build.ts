@@ -8,6 +8,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { initializeDesktopBuildEnvironment } from '../../../../scripts/development/windows-desktop-environment';
 
 type Manifest = {
   name: string;
@@ -18,6 +19,16 @@ type Manifest = {
 };
 const repository = resolve(import.meta.dir, '../../../..');
 async function build(manifest: Manifest, source: string, destination: string) {
+  const env = { PATH: process.env.PATH ?? '' };
+  if (process.platform === 'win32') {
+    // The Service builds its disclosure helper with MSVC even in a relocated test bundle.
+    const toolchain = initializeDesktopBuildEnvironment({ env: { ...process.env } });
+    Object.assign(env, toolchain, {
+      SystemRoot: process.env.SystemRoot,
+      TEMP: process.env.TEMP,
+      TMP: process.env.TMP,
+    });
+  }
   for (const segment of manifest.scripts.build.split(/\s*&&\s*/)) {
     const words = segment.trim().split(/\s+/);
     if (words.shift() !== 'bun') throw Error('owned_manifest_build_invalid');
@@ -30,7 +41,7 @@ async function build(manifest: Manifest, source: string, destination: string) {
     if (flag >= 0) args[flag + 1] = destination;
     const child = Bun.spawn([process.execPath, ...args], {
       cwd: source,
-      env: { PATH: process.env.PATH ?? '' },
+      env,
       stdout: 'pipe',
       stderr: 'pipe',
     });

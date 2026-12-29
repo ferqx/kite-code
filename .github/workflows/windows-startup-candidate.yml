@@ -20,6 +20,11 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version: 1.4.4
+      - name: Use the canonical runner temp directory for native file identity checks
+        shell: pwsh
+        run: |
+          "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+          "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
       - name: Prepare Windows x64 compiler
         run: bun run scripts/release/prepare-windows-native-ci.ts
       - run: bun install --frozen-lockfile
