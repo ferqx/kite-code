@@ -41,7 +41,7 @@ jobs:
           apps/desktop/test/isolated/native-read-ownership-dom.test.tsx
           packages/i18n/test/language.test.ts
       - name: Build unsigned Windows x64 installer
-        run: bun --preload ./scripts/ci/windows-startup-owner.ts scripts/release/unified.ts windows-setup --directory dist/windows-startup
+        run: bun scripts/ci/windows-startup-package.ts
       - name: Verify source and installer
         shell: bash
         run: |

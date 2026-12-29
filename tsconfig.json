@@ -30,6 +30,8 @@
     "scripts/check-unified-agent-boundary.ts",
     "scripts/check-unified-workspaces.ts",
     "scripts/ci/logged-shell.ts",
+    "scripts/ci/windows-startup-owner.ts",
+    "scripts/ci/windows-startup-package.ts",
     "scripts/generate-unified-api.ts",
     "scripts/run-default-tests.ts",
     "scripts/run-unified-tests.ts",
