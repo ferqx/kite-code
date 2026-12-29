@@ -4,6 +4,8 @@
 
 ## 正在实施
 
+[将按需自动审核扩展到 Shell 以外的工具](2026-12-27-tool-risk-review.md)按实际操作复用危险 Shell 的审核逻辑，已接入受控审核和单次派发，平台与真实模型验收范围见计划。
+
 [PPT 画布编辑](2026-12-22-kite-office.md)覆盖 PPTX 编辑与保存。
 
 [Rust 沙箱与危险 Shell 按需自动审批](2026-12-24-rust-sandbox-shell-review.md)已接入危险命令单次审核。Windows 的原路径动态目录和桌面实测限制见[实施结果](2026-12-24-rust-sandbox-shell-review.md#六实施结果与验证范围)。
@@ -35,6 +37,8 @@
 [后台 Agent 与 Shell 的会话协调方案](background-agent-shell-conversation-coordination.md)：阶段 A–C 与 D0–D3 的已交付路径及受控验收见方案和 owner 文档；真实 Provider、进程恢复及客户端的剩余资格按方案中的准确范围继续核对。[独立 Session Agent Note](../../.agents/notes/implemented/feature/2026-09-26-independent-agent-sessions-and-result-bridge.md)记录取舍，[旧单 Session Agent Note](../../.agents/notes/implemented/feature/2026-09-26-agent-mailbox-and-followup-authority.md)的适用范围已收窄。
 
 ## 已实施方案的剩余资格
+
+[自动审批机制与收敛记录](2026-12-28-approval-context.md)汇总从危险 Shell 按需审核到 MCP 与委派审核的设计、实验和验收。已按产品决定启用 C 组，移除旧 MCP 和委派策略。保留真实评测未达标的结论。
 
 [会话存储兼容性与连续性 V1](session-store-compatibility-and-continuity.md)：本次约定的唯一正式入口、已验证格式转换、历史来源归并与原会话保留已实施；Linux 产品入口与 Windows 原生迁移资格仍待单独核对，不能据 macOS 和容器测试推定通过。历史用户库恢复与未来版本兼容分别判断。
 

@@ -54,7 +54,13 @@ async function identity(path: string) {
   try {
     const value = await lstat(path, { bigint: true });
     if (value.isSymbolicLink()) throw new AgentError('file_symlink');
-    return { device: String(value.dev), inode: String(value.ino) };
+    return {
+      device: String(value.dev),
+      inode: String(value.ino),
+      ...(value.isFile()
+        ? { bytes: Number(value.size), mtime: String(value.mtimeNs), ctime: String(value.ctimeNs) }
+        : {}),
+    };
   } catch (error) {
     if (codeOf(error) === 'ENOENT') return null;
     throw error;
@@ -145,15 +151,33 @@ export function withFullAccessFiles(options: {
         anchor,
         relativePath,
         binding,
+        // Position-based manual grants retain their original revision. Only
+        // an action review binds the current content version as well.
+        stamp: createHash('sha256')
+          .update(canonicalJson(binding.file as Json))
+          .digest('hex'),
         revision: `full-file:1:${createHash('sha256')
-          .update(canonicalJson({ input, ...binding } as Json))
+          .update(
+            canonicalJson({
+              input,
+              ...binding,
+              file: binding.file
+                ? { device: binding.file.device, inode: binding.file.inode }
+                : null,
+            } as Json),
+          )
           .digest('hex')}`,
       };
     } finally {
       await native.close();
     }
   }
-  function authorized(context: ToolContext, tool: ToolDefinition, revision?: string) {
+  function authorized(
+    context: ToolContext,
+    tool: ToolDefinition,
+    revision?: string,
+    stamp?: string,
+  ) {
     if (!context.dispatchAuthorization?.revision) return false;
     for (const leaf of dispatchScopeLeaves(
       context.dispatchAuthorization.snapshot,
@@ -171,7 +195,10 @@ export function withFullAccessFiles(options: {
           ? !versions['files.read']!.includes(String(capability.definitionVersion))
           : capability.definitionVersion !== tool.version) ||
         capability.hardAllowed !== true ||
-        (revision !== undefined && capability.revision !== revision)
+        (revision !== undefined && capability.revision !== revision) ||
+        (stamp !== undefined &&
+          capability.actionTargetStamp !== undefined &&
+          capability.actionTargetStamp !== stamp)
       )
         return false;
     }
@@ -484,7 +511,17 @@ export function withFullAccessFiles(options: {
       };
       try {
         const selected = await prepare(request, request.input);
-        return selected ? { ...base, revision: selected.revision, hardAllowed: true } : null;
+        return selected
+          ? {
+              ...base,
+              revision: selected.revision,
+              hardAllowed: true,
+              mutationEvidence: {
+                bytes: selected.binding.file?.bytes ?? null,
+                stamp: selected.stamp,
+              },
+            }
+          : null;
       } catch (error) {
         request.signal.throwIfAborted();
         return {
@@ -538,7 +575,7 @@ export function withFullAccessFiles(options: {
                   context.signal.throwIfAborted();
                   const selected = await prepare(context, input);
                   if (!selected) return await tool.execute(input, context);
-                  if (!read && !authorized(context, tool, selected.revision))
+                  if (!read && !authorized(context, tool, selected.revision, selected.stamp))
                     throw new AgentError('file_dispatch_scope_changed');
                   files = createWorkspaceFiles({ root: selected.anchor, strictReads: true });
                   const native = files;

@@ -1045,7 +1045,7 @@ export class SqliteOperations {
     };
   }
   executionState(row: Row, projectedResult?: Json): SessionStateExecution {
-    const graphicalShellReview = row.graphical_shell_review
+    const pendingReview = row.pending_review
       ? executionAuthorizationObservation(this, row)?.check
       : undefined;
     return {
@@ -1067,8 +1067,8 @@ export class SqliteOperations {
       resultRevision: String(row.result_revision),
       delivery: row.delivery as ExecutionRecord['delivery'],
       deliveryReason: row.delivery_reason === null ? null : String(row.delivery_reason),
-      ...(graphicalShellReview
-        ? { authorization: { dispatched: false, check: graphicalShellReview } }
+      ...(pendingReview
+        ? { authorization: { dispatched: false, check: pendingReview } }
         : row.kind === 'tool' ||
             (row.kind === 'model' && row.retry != null) ||
             (row.kind === 'job' &&

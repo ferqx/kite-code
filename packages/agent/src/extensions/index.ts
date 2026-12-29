@@ -71,6 +71,8 @@ export interface ToolContext extends ActionContext {
   readonly resourceCapacity: ResourceCapacity;
   /** Final Store-accepted dispatch evidence; this metadata never grants permission itself. */
   readonly dispatchAuthorization?: NonNullable<JobContext['dispatchAuthorization']> & {
+    /** Only the current Tool's single-use action review was verified in dispatch. */
+    readonly actionReviewed?: true;
     /** Scope of the reusable grant validated in the final Store dispatch transaction; null means no grant used. */
     readonly acceptedGrant?: { readonly contractId: string; readonly scope: Json } | null;
   };
@@ -598,6 +600,7 @@ export interface AuthorizationRequest {
   signal: AbortSignal;
 }
 export interface PermissionDecision {
+  actionRisk?: import('../permissions/action-risk').ActionRisk;
   shellRisk?: import('../permissions/shell-risk-types').ShellRisk;
   /** Worktree-only integrity of trusted policy composition; never itself an authorization. */
   worktreeDecisionSeal?: import('../permissions/worktree-authorization').WorktreeDecisionSeal;
@@ -636,6 +639,14 @@ export interface PermissionDecision {
 }
 export interface Permissions {
   readonly shellReviewer?: {
+    /** Include public session history only for the selected non-Shell review. */
+    actionHistory?: boolean;
+    /** Additional non-Shell evidence domains. MCP and delegation always use evidence. */
+    evidenceDomains?: readonly import('../permissions/action-risk').ActionRisk['domain'][];
+    /** Sealed local effect observations. Unavailable except on explicitly bound non-Shell hosts. */
+    actionObservations?: ReadonlyMap<string, import('../execution/action-proof').ReviewImpact>;
+    /** Trusted host registration by the full action fingerprint. Never read from a model or a tool description. */
+    actionImpacts?: ReadonlyMap<string, import('../execution/action-proof').ReviewImpact>;
     model: import('@kite-ai/ai').ModelAdapter;
     modelId: string;
     binding: string;

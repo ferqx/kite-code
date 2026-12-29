@@ -214,6 +214,7 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
     };
     const projectedTools = new WeakMap<object, ReturnType<typeof createUntrustedMcpTool>>();
     const registeredNames = new Map<string, { serverName: string; toolName: string }>();
+    const reviewScopes = new Map<string, string>();
     let registryOwner:
       | { sessionId: string; runId: string; serverIds: ReadonlySet<string> }
       | undefined;
@@ -263,6 +264,7 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
       const registrations = new Map<string, string>();
       const toolMetadata = new Map<string, ReturnType<typeof createUntrustedMcpTool>>();
       registeredNames.clear();
+      reviewScopes.clear();
       registryOwner = {
         sessionId: input.session.id,
         runId: input.run.id,
@@ -315,6 +317,34 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
                 )
                 .digest('hex'),
             );
+          // The inherited source is the common ceiling. The actual connection
+          // remains specific to each session and must still bind its own policy.
+          const source = selectedSources.get(serverId);
+          if (
+            source &&
+            typeof fact.connectionExecutionId === 'string' &&
+            fact.connectionExecutionId &&
+            !fact.profileConnectionId &&
+            registrations.has(exact)
+          ) {
+            reviewScopes.set(
+              exact,
+              createHash('sha256')
+                .update(
+                  JSON.stringify([
+                    input.command.originStoreId,
+                    serverId,
+                    source.rawEntryDigest,
+                    source.configDigest,
+                    extension.version,
+                    tool.id,
+                    tool.version,
+                    metadata,
+                  ]),
+                )
+                .digest('hex'),
+            );
+          }
           toolMetadata.set(exact, metadata);
           registeredNames.set(exact, { serverName, toolName });
           return true;
@@ -426,6 +456,9 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
               }
             : undefined;
         return { serverId, serverName: name, ...(staticFacts ? { sourceFacts: staticFacts } : {}) };
+      },
+      reviewScope(request: AuthorizationRequest) {
+        return reviewScopes.get(key(request.kind, request.definitionId, request.definitionVersion));
       },
       approvalNames(
         request: AuthorizationRequest,

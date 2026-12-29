@@ -13,6 +13,7 @@ import { assertNoExecutionGroupFence } from './execution-group-safety';
 import { verifyInteractionDispatch } from './interaction-operations';
 import type { SqliteOperations } from './operations';
 import { verifyPermissionGrantDispatch } from './permission-grants';
+import { verifyActionReview } from './shell-review';
 import { worktreeAuthorizationBoundary } from './worktree-authorization';
 
 type Row = Record<string, string | number | bigint | null>;
@@ -966,6 +967,7 @@ function verifyWorktreeSource(
       !accepted.checkExecutionId &&
       !accepted.policyEvidenceId &&
       !accepted.grant &&
+      !accepted.actionReviewBinding &&
       !isAutoWorktreeDecision({
         ...original,
         worktreeDecisionSeal:
@@ -978,6 +980,11 @@ function verifyWorktreeSource(
     executionId: String(parent.id),
     authorization: accepted,
   } as unknown as DispatchInput;
+  if (accepted.actionReviewBinding) {
+    if (original.actionRisk?.domain !== 'worktree')
+      throw new AgentError('authorization_policy_changed');
+    verifyActionReview(db, parent, input);
+  }
   verifyInteractionDispatch(db, parent, input);
   verifyPermissionGrantDispatch(db, input);
   verifyAuthorizationCheckDispatch(db, input);

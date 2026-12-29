@@ -15,6 +15,7 @@ import {
   temporaryDirectory,
 } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
+import { historyReview } from '../fixtures/history-review';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 const finish: ModelEvent = {
@@ -130,13 +131,14 @@ async function scenario(input: {
         return decision;
       },
     });
+    const assignments = historyReview(true);
     runtime = createRuntime({
       ...host,
       store,
       permissions: host.permissions!,
       artifacts: createArtifactStore({ profile, store }),
       async resolveRunConfiguration(request) {
-        const binding = await host.resolveRunConfiguration!(request);
+        const binding = assignments.delegation(await host.resolveRunConfiguration!(request));
         return {
           ...binding,
           model: {
@@ -223,6 +225,9 @@ async function scenario(input: {
     expect(child.requests).toHaveLength(1);
     expect(carrier.status).toBe('succeeded');
     const childExecutions = await store.listExecutions(carrier.childSessionId!);
+    expect(assignments.inputs.map((r) => r.operation)).toEqual(
+      input.mode === 'auto' ? ['task.spawn'] : [],
+    );
     const acceptance = carrier.resultAcceptance;
     if (!acceptance) throw Error('shell_model_identity_result_missing');
     expect(carrier.delivery).toBe('consumed');

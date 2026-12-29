@@ -67,13 +67,13 @@ async function fixture(
     async fetch(request): Promise<Response> {
       const body = (await request.json()) as Record<string, unknown>;
       const messages = body.messages as { role: string; content: unknown }[];
-      let review = false;
+      let review: string | undefined;
       try {
         const content = messages
           .slice()
           .reverse()
           .find((message) => message.role === 'user')?.content;
-        review = fixtureReviewRequest(content)?.purpose === 'authorization_check';
+        review = fixtureReviewRequest(content)?.purpose;
       } catch {}
       const call: Call = review ? null : await script(step++, f);
       const calls = Array.isArray(call) ? call : call ? [call] : [];
@@ -98,7 +98,18 @@ async function fixture(
                 }
               : {
                   content: review
-                    ? JSON.stringify({ decision: 'approve_once', reason: 'exact fixture call' })
+                    ? JSON.stringify(
+                        review === 'tool_action'
+                          ? {
+                              risk: 'medium',
+                              authorization: 'high',
+                              scopeMatch: 'matched',
+                              prohibited: false,
+                              reason: 'Requested output.',
+                              recommendation: 'Only this file.',
+                            }
+                          : { decision: 'approve_once', reason: 'exact fixture call' },
+                      )
                     : 'finished',
                 },
             finish_reason: null,
@@ -842,7 +853,7 @@ test('interactive Plan settles conversation and keeps a draft incomplete without
   }
 }, 20000);
 
-test('Auto keeps plan decisions separate from external file consent across drafts and rewind', async () => {
+test('Auto keeps plan decisions separate from external file review across drafts and rewind', async () => {
   const f = await fixture(async (step, f): Promise<Call> => {
     const selected = f.workId;
     if (selected === 'after-draft' || selected === 'after-rewind')
@@ -888,19 +899,17 @@ test('Auto keeps plan decisions separate from external file consent across draft
   });
   try {
     await f.policy('auto');
+    let writes = 0;
     const confirmWrite = async (id: string) => {
-      const card = await f.card('approval');
-      expect(card.definitionId).toBe('files.write');
-      expect(existsSync(join(f.root, id + '.txt'))).toBeFalse();
-      await f.client.answerInteraction('s', card.id, {
-        expectedStoreId: f.expectedStoreId,
-        commandId: 'confirm-' + id,
-        expectedRevision: card.revision,
-        answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
-      });
       expect((await f.done()).status).toBe('completed');
       expect(existsSync(join(f.root, id + '.txt'))).toBeTrue();
-      expect(f.reviews).toHaveLength(0);
+      expect(f.reviews).toHaveLength(++writes);
+      expect(JSON.stringify(f.reviews.at(-1))).toContain(id + '.txt');
+      expect(
+        (await f.client.listInteractions('s', { storeId: f.expectedStoreId })).interactions.filter(
+          (item) => item.kind === 'approval',
+        ),
+      ).toEqual([]);
     };
     for (const id of ['first-plan', 'second-plan']) {
       await f.submit(id);
@@ -911,7 +920,7 @@ test('Auto keeps plan decisions separate from external file consent across draft
     await f.done();
     const draft = (await f.record('plan.current'))!.value as { key: string };
     expect((await f.record(draft.key))?.value).toMatchObject({ title: 'Review unapproved-draft' });
-    expect(f.reviews).toHaveLength(0);
+    expect(f.reviews).toHaveLength(2);
     await f.submit('after-draft', false);
     await confirmWrite('after-draft');
     const firstRun = (await f.store.getView('s')).runs.find(

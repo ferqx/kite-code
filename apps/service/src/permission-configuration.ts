@@ -23,6 +23,7 @@ import {
   intersectPermissionPolicies,
   type PermissionPolicyOptions,
   type PermissionPolicySnapshot,
+  toolReviewContract,
 } from '@kite-ai/agent/permissions';
 import {
   type createShellConfiguration,
@@ -47,6 +48,7 @@ import { decisionSession, withDecisionRoot } from './permission-observation';
 import { readBoundPlanningSuccessor, readPlanningPermissionState } from './planning-configuration';
 import { resolveDecisionRoot, resolveSessionExecutionRoot } from './session-execution-root';
 import type { createTaskConfiguration } from './task-configuration';
+import { classifyToolAction } from './tool-action-risk';
 import type { createWebFetchConfiguration } from './web-fetch-configuration';
 import { webSearchTestActionId, webSearchTestExtensionId } from './web-search-test';
 
@@ -150,11 +152,15 @@ export async function readNativeSearchPermission(
 }
 
 export function defaultAutoReviewContract(
-  value: Json | undefined,
-  digest: Json | undefined,
+  snapshot: Record<string, Json>,
 ): 'shell_risk' | 'deterministic' | 'dangerous_shell' | undefined {
-  if ((value === 'dangerous_shell' || value === 'deterministic') && digest === undefined)
+  const { defaultAutoReview: value, defaultAutoReviewDigest: digest } = snapshot;
+  if (value === 'dangerous_shell' && digest === undefined) {
+    if (snapshot.toolReview !== toolReviewContract)
+      throw new AgentError('recovery_configuration_changed');
     return value;
+  }
+  if (value === 'deterministic' && digest === undefined) return value;
   if (value === null && digest === undefined) return undefined;
 
   if (value !== 'shell_risk' || typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest))
@@ -177,9 +183,7 @@ export function parentAutoReviewContract(
     if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot))
       throw new AgentError('child_configuration_unavailable');
   }
-  return (
-    defaultAutoReviewContract(snapshot.defaultAutoReview, snapshot.defaultAutoReviewDigest) ?? null
-  );
+  return defaultAutoReviewContract(snapshot) ?? null;
 }
 /** Service composition of existing Agent policies; Runtime and current controls keep their original owners. */
 export function createDefaultPermissionConfiguration(options: {
@@ -587,6 +591,7 @@ export function createDefaultPermissionConfiguration(options: {
     mcpHumanConnectionReviewHandoff?: boolean;
     shellReviewEquivalence?: boolean;
     shellReviewer?: Permissions['shellReviewer'];
+    reviewDestinations?: Readonly<Record<string, { adapter: string; binding: string }>>;
     /** Frozen policy marker. Old shell_risk snapshots never reactivate a reviewer. */
     defaultAutoReview?: 'shell_risk' | 'deterministic' | 'dangerous_shell';
     defaultAutoReviewDigest?: string;
@@ -612,6 +617,7 @@ export function createDefaultPermissionConfiguration(options: {
       defaultAutoReview,
       trustedExtensions,
     } = input;
+    const toolReview = defaultAutoReview === 'dangerous_shell';
     const ownsWebTool = (request: AuthorizationRequest) =>
       request.kind === 'tool' &&
       request.definitionVersion === '1' &&
@@ -910,6 +916,21 @@ export function createDefaultPermissionConfiguration(options: {
         : toolBehaviorRegistry.get(request);
       // A native read-only handoff only schedules the Job. That Job owns
       // the executable grant, so the Tool has no prefix candidate to resolve.
+      // Reuse the registered worktree adapter's checks for the real parent,
+      // repository and base commit. No reusable grant is offered during review.
+      const worktreeEvidence =
+        toolReview &&
+        request.definitionId === 'git.worktree' &&
+        request.input &&
+        typeof request.input === 'object' &&
+        !Array.isArray(request.input) &&
+        request.input.action === 'create' &&
+        typeof request.input.path === 'string';
+      if (worktreeEvidence && policy?.mode === 'auto' && description.hardAllowed) {
+        if (!policy.workspaceTrust) return description;
+        const gate = await planningGate(request);
+        if (!gate.allowed) return { ...description, hardAllowed: false, denialReason: gate.reason };
+      }
       const grantOffers =
         policy !== undefined &&
         behavior?.grantOffers &&
@@ -917,7 +938,7 @@ export function createDefaultPermissionConfiguration(options: {
         !description.requiresApproval &&
         !description.safeRead &&
         !description.readOnlyShellHandoff &&
-        !(behavior.autoReview === 'none' && policy?.mode === 'auto')
+        !(behavior.autoReview === 'none' && policy?.mode === 'auto' && !worktreeEvidence)
           ? await behavior.grantOffers(
               request,
               policy.mode,
@@ -1033,7 +1054,11 @@ export function createDefaultPermissionConfiguration(options: {
                   ? { ...attachment, safeRead: false }
                   : attachment;
               }
-              const scoped = await files.describeRequest(request, policy);
+              const scoped = await files.describeRequest(
+                request,
+                policy,
+                toolReview && policy?.mode === 'auto',
+              );
               if (scoped) return scoped;
               if (trusted && defaultAutoReview && policy?.mode === 'auto' && policy.workspaceTrust)
                 return files.workspaceMutationPolicy(request);
@@ -1159,7 +1184,40 @@ export function createDefaultPermissionConfiguration(options: {
             unavailable || webTool ? 'independent-tools' : undefined,
           );
         },
-        describeCapability: (request, policy) => describeRegistered(request, 'ordinary', policy),
+        async describeCapability(request, policy) {
+          const description = await describeRegistered(request, 'ordinary', policy);
+          if (
+            !toolReview ||
+            policy?.mode !== 'auto' ||
+            !policy.workspaceTrust ||
+            !description?.hardAllowed ||
+            (request.kind !== 'tool' &&
+              !(
+                request.kind === 'job' &&
+                description.actionRisk?.domain === 'computer' &&
+                input.shellReviewer?.evidenceDomains?.includes('computer')
+              )) ||
+            description.requiresApproval ||
+            description.browserSiteConsent ||
+            description.guiSession ||
+            !policy.allowed.some(
+              (c) =>
+                c.kind === request.kind &&
+                c.definitionId === request.definitionId &&
+                c.definitionVersion === request.definitionVersion,
+            )
+          )
+            return description;
+          return classifyToolAction(request, description, {
+            evidenceDomains: input.shellReviewer?.evidenceDomains,
+            browserTarget: browser.reviewTarget,
+            destination: input.reviewDestinations?.[request.definitionId],
+            names: selectedMcp.approvalNames(request, planningRun),
+            inheritedSource: selectedMcp.reviewScope(request),
+            command: command.request,
+            readOnly: input.readOnlyTask,
+          });
+        },
       }),
     );
     let planningRun: { runId: string; sessionId: string } | undefined = recoveryRunIdentity;
@@ -1173,45 +1231,46 @@ export function createDefaultPermissionConfiguration(options: {
         revisionOnly: input.revisionOnly,
       });
     const planningOriginStoreId = command.originStoreId;
-    const planningPermissions = createBusinessPermissionPolicy({
-      current: classifiedPermissions,
-      async gate(request) {
-        const runtime = options.readRuntime();
-        const identity = planningRun;
-        if (!runtime || !identity) throw new AgentError('planning_run_scope_unavailable');
-        const state = await readPlanningPermissionState(
-          runtime,
-          planning,
-          request,
-          planningOriginStoreId,
-          identity,
-          input.revisionOnly,
-        );
-        if (requirePlan && state.status === 'disabled')
-          throw new AgentError('planning_run_obligation_unavailable');
-        // These branches of permissionGate depend only on the planning state.
-        // The ordinary policy has already classified the exact command.
-        if (state.status === 'disabled' || state.status === 'approved' || request.kind === 'model')
-          return planning.permissionGate({
-            request,
-            state,
-            identity,
-            planFileEdit: false,
-            capability: null,
-          });
-        const description = await describeRegistered(request, 'planning');
+    async function planningGate(request: AuthorizationRequest) {
+      const runtime = options.readRuntime();
+      const identity = planningRun;
+      if (!runtime || !identity) throw new AgentError('planning_run_scope_unavailable');
+      const state = await readPlanningPermissionState(
+        runtime,
+        planning,
+        request,
+        planningOriginStoreId,
+        identity,
+        input.revisionOnly,
+      );
+      if (requirePlan && state.status === 'disabled')
+        throw new AgentError('planning_run_obligation_unavailable');
+      // These branches of permissionGate depend only on the planning state.
+      // The ordinary policy has already classified the exact command.
+      if (state.status === 'disabled' || state.status === 'approved' || request.kind === 'model')
         return planning.permissionGate({
           request,
           state,
           identity,
-          planFileEdit: await files.isPlanFileEdit(request),
-          interactiveVisual:
-            input.interactivePlan === true &&
-            description?.internalRecordOnly === true &&
-            description.revision === 'builtin.visualize:1:1',
-          capability: description,
+          planFileEdit: false,
+          capability: null,
         });
-      },
+      const description = await describeRegistered(request, 'planning');
+      return planning.permissionGate({
+        request,
+        state,
+        identity,
+        planFileEdit: await files.isPlanFileEdit(request),
+        interactiveVisual:
+          input.interactivePlan === true &&
+          description?.internalRecordOnly === true &&
+          description.revision === 'builtin.visualize:1:1',
+        capability: description,
+      });
+    }
+    const planningPermissions = createBusinessPermissionPolicy({
+      current: classifiedPermissions,
+      gate: planningGate,
     });
     const permissions: RuntimeOptions['permissions'] = {
       ...(!authority.permissions &&
@@ -1222,9 +1281,7 @@ export function createDefaultPermissionConfiguration(options: {
       !input.revisionOnly
         ? { immediateShellReads: true as const }
         : {}),
-      ...(input.shellReviewer && defaultAutoReview === 'dangerous_shell'
-        ? { shellReviewer: input.shellReviewer }
-        : {}),
+      ...(input.shellReviewer && toolReview ? { shellReviewer: input.shellReviewer } : {}),
       toolDispatchOrder: planningPermissions.toolDispatchOrder,
       consumesExecutionConfirmation:
         planningPermissions.consumesExecutionConfirmation?.bind(planningPermissions),

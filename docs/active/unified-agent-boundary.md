@@ -145,7 +145,7 @@ Native 编辑重发在 Main 固定原 Store、Session、上下文选择、历史
 
 状态：active
 
-[危险 Shell 单次审核](authorization.md)在默认宿主与原 Job 权限交集中完成。macOS 运行时的第二次启动必须由原宿主确认首次进程停止并独立核权，不能从轮询、持久记录或新宿主取得启动能力。Loop 不接入文件、网络或模型审批 I/O，实际执行和恢复沿原 Store 与 Job。
+[按需审核](authorization.md)由默认宿主在实际 Tool 或 Job 的权限交集中完成。危险 Shell 与其他工具共用执行准入、模型连接和派发复核，各自限定注册身份、事实与审核指令。macOS 运行时的第二次启动必须由原宿主确认首次进程停止并独立核权，不能从轮询、持久记录或新宿主取得启动能力。Loop 不接入文件、网络或模型审批 I/O，实际执行和恢复沿原 Store 与 Job。
 
 [Execution Runtime](../../packages/agent/src/execution-runtime/README.md)是宿主内部模块。Loop 只使用既有 Job 接口。派发层通过有限回调连接[协调器](../../packages/agent/src/execution-runtime/coordinator.ts)，权限与进程后端保留原主子会话范围。浏览器、MCP 和 Git 共享进程监督原语，各自核实进程树与资源释放。
 

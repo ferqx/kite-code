@@ -20,6 +20,7 @@ import {
 } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { routeId } from '../../src/user-configuration';
+import { historyReview } from '../fixtures/history-review';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 const finish = (reason: 'tool_calls' | 'stop'): ModelEvent => ({
@@ -149,6 +150,7 @@ test(
       },
     };
     const diagnostics: string[] = [];
+    const approvals = historyReview(true);
     let legacyProbed = false;
     const runtime = createRuntime({
       ...host,
@@ -157,7 +159,10 @@ test(
       artifacts: createArtifactStore({ profile, store }),
       async resolveRunConfiguration(input) {
         try {
-          return { ...(await host.resolveRunConfiguration!(input)), model: parent };
+          return {
+            ...approvals.delegation(await host.resolveRunConfiguration!(input)),
+            model: parent,
+          };
         } catch (error) {
           diagnostics.push(error instanceof Error ? error.stack! : String(error));
           throw error;
@@ -200,7 +205,10 @@ test(
               await legacy.dispose?.();
             }
           }
-          return { ...(await host.resolveChildRunConfiguration!(input)), model: child };
+          return {
+            ...approvals.delegation(await host.resolveChildRunConfiguration!(input)),
+            model: child,
+          };
         } catch (error) {
           if (error instanceof AgentError) diagnostics.push(error.message);
           throw error;

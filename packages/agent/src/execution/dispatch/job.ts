@@ -472,7 +472,8 @@ export async function performJob(
             ? {
                 code: error.code,
                 reason: error.reason,
-                ...(error instanceof AuthorizationCheckRejectedError
+                ...(error instanceof AuthorizationCheckRejectedError &&
+                definition.id === 'shell.command'
                   ? { automaticShellDenial: true }
                   : {}),
               }

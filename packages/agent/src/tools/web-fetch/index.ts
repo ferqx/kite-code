@@ -190,7 +190,7 @@ function createWebFetchDefinition(
     input: { url: string; max_chars?: number; timeout_ms?: number },
     context: ToolContext,
     batch?: { index: number; count: number; signal: AbortSignal },
-    approvedOrigin?: string,
+    grantOrigin?: string,
   ): Promise<ToolResult> {
     let initial: URL;
     try {
@@ -217,6 +217,11 @@ function createWebFetchDefinition(
         content: 'web_execution_unavailable',
         ...(batch ? { details: { code: 'web_execution_unavailable' } } : {}),
       };
+    // Approval of a sensitive batch is per initial target. Neither robots
+    // nor the page may redirect its request to another origin.
+    const approvedOrigin = context.dispatchAuthorization?.actionReviewed
+      ? initial.origin
+      : grantOrigin;
     const scopedNetwork = network.openRequest?.();
     const requestNetwork = scopedNetwork ?? network;
     let stage: WebFetchStage = 'prepare';

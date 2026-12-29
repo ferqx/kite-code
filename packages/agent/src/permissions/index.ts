@@ -16,13 +16,18 @@ import {
 import { parseAccess } from '../shell-access';
 import type { Json } from '../storage';
 import type { ToolBehaviorBinding } from '../tool-behavior';
+import { supportsAction } from './action-risk';
 import { isBuiltinBrowserApprovalExempt } from './capabilities';
 import { mcpQueryOffer, mcpSessionOffer } from './mcp-session';
 import { type UntrustedMcpTool, validUntrustedMcpTool } from './mcp-tool-context';
 import { sealWorktreeDecision } from './worktree-authorization';
 
+export { toolReviewContract } from '../execution/action-assessment';
 export { shellRiskReviewContractDigest } from '../shell-risk-review';
+export { type ActionRisk, actionRisk } from './action-risk';
+export { filePathHazards } from './file-path-hazards';
 export { createUntrustedMcpTool, type UntrustedMcpTool } from './mcp-tool-context';
+export { credential, privateClasses, sensitive } from './review-material';
 
 export type PermissionMode = 'accept_edits' | 'auto' | 'full';
 export type CapabilityEffect =
@@ -52,6 +57,8 @@ export interface PermissionPolicySnapshot {
 }
 /** Supplied by actual trusted host registration, never by a Tool description or remote text. */
 export interface CapabilityDescription extends CapabilityIdentity {
+  readonly mutationEvidence?: { bytes: number | null; stamp: string };
+  readonly actionRisk?: import('./action-risk').ActionRisk;
   readonly shellRisk?: import('./shell-risk-types').ShellRisk;
   /** Selected remote semantics only; untrusted text cannot change host authority. */
   readonly mcpRegistration?: string;
@@ -105,7 +112,7 @@ export interface CapabilityDescription extends CapabilityIdentity {
   readonly readOnlyShellHandoff?: true;
   /** Trusted builtin record-only operation; never applies to arbitrary/custom Task effects. */
   readonly internalRecordOnly?: true;
-  /** Host-registered builtin browser operations need no review or approval in any mode. */
+  /** Default exemption for trusted builtins, applied after site and action constraints. */
   readonly approvalExempt?: 'builtin.browser' | 'builtin.image-generation';
 }
 export interface AuthorizationCheckContext {
@@ -368,6 +375,7 @@ function revision(policy: PermissionPolicySnapshot, description: CapabilityDescr
           description.safeRead,
           description.commandDigest ?? null,
           ...(description.shellWorktreeTarget ? [description.shellWorktreeTarget] : []),
+          ...(description.actionRisk ? ['action-risk', description.actionRisk.fingerprint] : []),
           ...(description.shellRisk
             ? ['shell-assessment', description.shellRisk.fingerprint, description.shellRisk.reasons]
             : []),
@@ -664,6 +672,24 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
                     ? { desktopApplication: description.desktopApplication }
                     : {}),
                   safeRead: description.safeRead,
+                  ...(description.actionRisk
+                    ? {
+                        actionRiskFingerprint: description.actionRisk.fingerprint,
+                        actionDomain: description.actionRisk.domain,
+                        ...(description.actionRisk.domain === 'worktree'
+                          ? {
+                              worktreeReviewScope:
+                                description.grantOffers?.find(
+                                  (candidate) =>
+                                    candidate.contractId === 'builtin.worktree.action-scope',
+                                )?.scope ?? null,
+                            }
+                          : {}),
+                        ...(description.mutationEvidence
+                          ? { actionTargetStamp: description.mutationEvidence.stamp }
+                          : {}),
+                      }
+                    : {}),
                   ...(description.shellRisk
                     ? { shellRiskFingerprint: description.shellRisk.fingerprint }
                     : {}),
@@ -777,6 +803,30 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
               effects: [...description.effects],
             },
             options: approvalOptions(grantOffers),
+          },
+        };
+      }
+      if (policy.mode === 'auto' && description.actionRisk && !description.requiresApproval) {
+        if (
+          !supportsAction(
+            description.actionRisk.domain,
+            request.kind,
+            request.definitionId,
+            request.definitionVersion,
+          ) ||
+          description.shellRisk
+        )
+          return deny('action_review_invalid');
+        return {
+          ...deny('approval_required'),
+          actionRisk: description.actionRisk,
+          approval: {
+            request: {
+              mode: policy.mode,
+              reason: 'approval_required',
+              effects: [...description.effects],
+            },
+            options: approvalOptions(),
           },
         };
       }

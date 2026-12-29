@@ -1412,6 +1412,14 @@ export function createBrowserController(options: {
         return { ...image, seq };
       });
     },
+    reviewElement(sessionId, target, seq, ref) {
+      const state = get(sessionId, target);
+      if (!state || state.view.state !== 'agent' || state.view.seq !== seq) return;
+      const element =
+        state.semanticRefs.get(ref.replace(/^@/, '')) ??
+        state.view.annotations.find((item) => item.ref === ref);
+      return element ? { ref: element.ref, role: element.role, name: element.name } : undefined;
+    },
     view(sessionId) {
       const view = sessions.get(sessionId)?.view ?? closedViews.get(sessionId)?.view;
       return view ? structuredClone(view) : null;

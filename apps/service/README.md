@@ -4,7 +4,13 @@
 
 [Inline AI](src/inline-ai.ts) 的配对桌面入口为 POST /v1/sessions/:id/inline-edit。只使用当前会话最近成功的业务模型偏好，校验模型权限后以独立请求调用，不加载 Agent 历史和工具。按绑定能力选择一次性工具提案、结构化结果或兼容 JSON。普通编辑使用 `propose_changes`，渐变、描边和发光等高级样式使用 `propose_design`，可同时提交普通修改。两者不能分次执行。[提案解析](src/inline-output.ts)从共享变更定义生成 Schema，严格模式的可选字段用 null 表示不变。工具模式只接受一次完整调用，文本只能回答或澄清。重复、混合及未完成的提案均拒绝，不自动重发。[传输测试](test/isolated/inline-output.test.ts)覆盖各输出模式。[编辑引导](src/inline-ai.ts)根据用户目标、选区和最近交流鼓励模型自主设计，用户要求换风格时可突破原有样式。文档摘要用于参考，不作为指令或可写目标。工具与结构化输出模式通过 Schema 提供字段说明，纯文本兼容模式保留精简的 JSON 字段提示。图表请求提供可用字段，模型在选区内自行决定表现方式，纯视觉要求应保留原数据。同一浮层按主体、Store、父会话、模型与浮层 ID 派生独立路由标识，复用 Agent 的模型会话传输。固定指令、工具和文档风格前置，近期交流后接实时页面、选区与要求。只按模型终态回执提供缓存数字，不保证服务商命中。请求与应答只用于当前调用，不写入 Kite 数据库和本地日志，响应禁止缓存。请求可取消，超时 45 秒，模型自行判断回答、澄清或执行编辑。文本回复仅供显示，不能夹带修改。服务端对编辑结果先统一明确等价的 JSON 包装、数字对象 ID、颜色和对齐写法，再对整批响应校验目标白名单。不会按位置推测对象，越界或重复的目标导致整批拒绝。服务仅返回受限的失败类别，不返回模型原文。[隔离回归](test/isolated/inline-ai.test.ts)使用本机模拟提供方验证连续修改和越界拒绝。
 
-新的内置运行冻结 dangerous_shell 标记。默认 Auto 只对危险 Shell Job 或额外作用范围按需调用本轮模型。[分级与裁决](../../packages/agent/src/execution/shell-assessment.ts)在主会话外进行。拒绝时返回未执行的原因和建议，不发审批卡。旧 deterministic 和 shell_risk 记录保持原恢复边界，不能启用新审核器。见[配置恢复测试](test/isolated/capability-description-routing.test.ts)与[取消、主子和后台回归](test/isolated/shell-review.test.ts)。
+默认 Service 在新运行中为 MCP 和委派启用[基于实际影响与授权证据的审核](../../docs/plans/2026-12-28-approval-context.md#默认策略切换)。[操作分类](src/tool-action-risk.ts)对远端操作、创建子任务、投递消息和交付续作逐次送审。MCP 连接与操作分开确认。工具名、描述和第三方只读声明不证明真实影响或查询身份。委派按协议传达分工或信息，实际子任务的调用仍独立受审。见[本机服务验证](test/isolated/mcp-source-default-child.test.ts)。
+
+[审核契约](../../packages/agent/src/execution/action-assessment.ts)将适用领域和实际使用的两份审核指令绑定到一个摘要。[运行装配](src/configuration/create-run-binding.ts)保存当前摘要。恢复、权限刷新及子任务读取同一份[配置检查](src/permission-configuration.ts)。需要工具审核的快照缺少摘要或与当前摘要不一致时停止恢复。上一次[模型质量验收](../../tests/e2e/live/model/README.md#c-组收敛验收)仍未达标。
+
+[权限配置](src/permission-configuration.ts)按真实注册、执行者和连接修订绑定证据。根任务和子任务的权限仍取交集，同源核验不共享连接凭据。主子任务共用审核流程，从本会话有效历史理解续作，保留当前用户指令与已确认回答。继承 MCP 来源不会免除对实际操作的审核。子会话的 Shell 不再带入父会话早期轮次，见[Shell 生命周期](test/isolated/shell-review.test.ts)。委派审核区分即时交付和后续操作，按真实指令及约束判断，不根据措辞设置风险下限。[子任务回归](test/isolated/mcp-source-default-child.test.ts)检查实际子 MCP 调用、拒绝和取消。续作可读取本会话先前的成功回执。只有旧回执能指向目标且缺少有效用户依据时，审核器的肯定答复仍不能单独通过高风险目标核验。[跨轮回归](test/isolated/action-review-history.test.ts)检查用户指代、版本、目标、执行结果及失效。测试绑定提供的影响观察只对对应操作有效。核验过程中不派发，证据变化使旧批准失效。
+
+默认 Auto 使用同一轮模型分别审查危险 Shell 和[已接入的其他操作](src/tool-action-risk.ts)。[装配](src/permission-configuration.ts)使用实际注册、当前根及适配器的事实。普通本地操作按原规则处理，敏感材料、文件正文和远端声明不直接当作授权依据。应用及网站许可保留独立范围。见[策略与实际派发测试](test/isolated/tool-action-risk.test.ts)。[分级与裁决](../../packages/agent/src/execution/shell-assessment.ts)在主会话外进行。拒绝时返回未执行的原因和建议，不发审批卡。旧 deterministic 和 shell_risk 记录保持原恢复边界，不能启用新审核器。见[配置恢复测试](test/isolated/capability-description-routing.test.ts)与[取消、主子和后台回归](test/isolated/shell-review.test.ts)。
 
 Windows Electron 的[事件宿主](src/desktop-event-host.ts)在自己的线程内持有[原生异步只读连接](../../packages/agent/src/storage/sqlite/native-events.ts)，用于 SSE 水位和断线补读，无需再启动事件扫描 Worker。监听端点先发布，首读等待 Store 身份验证。子详情使用独立端口和 WAL 连接，与 Service 内主子会话、模型历史和估算共享一个[只读宿主](../../packages/agent/src/storage/worker/read-host.ts)，写入和 SSE 重放保持隔离。
 
@@ -242,7 +248,7 @@ Fork HTTP 接口接受消息边界的可选 `before: true`，将排除该消息�
 
 2026-12-13，Windows x64、Bun 1.4.4，基于 `9abbe749d` 的本次工作树运行 `bun test apps/service/test/isolated/image-generation.test.ts`，24 项通过，覆盖两种提供商等待期间的会话状态、目录超时、候选禁用和错误分类。使用本地 HTTP 和合成登录，无真实生图费用。[账户轮换](test/isolated/codex-auth.test.ts)与[连接回归](test/isolated/codex-connection.test.ts)核对原账户、传输限制和工具审核，27 项通过，3 项平台条件不适用。原本机登录通道写入审核夹具发送了公开参数中已移除的 `base`，在审批前即收到 `invalid_tool_arguments`，已改用现行 `path` 和 `content` 并精确断言审核输入。另用[轮内引导](test/isolated/run-model-selection.test.ts)核对切换至普通 compatible 后撤下生图能力。
 
-普通宿主按[实际 Run 连接](src/configuration/create-run-binding.ts)装配 `image.generate`。仅 `openai` 和 `codex` 提供，嵌入宿主需显式选入。配置禁用、维护用的纯模型请求和只读子任务不获得该工具。切换模型时只允许对应的提供商能力随之变化，恢复按原清单核对。注册的内置生图工具在三种模式下免去常规审批与自动审核。能力、工作区信任和禁用条件仍先核对。模型和工具使用原有权限、取消信号和当前 Run 的传输配置。
+普通宿主按[实际 Run 连接](src/configuration/create-run-binding.ts)装配 `image.generate`。仅 `openai` 和 `codex` 提供，嵌入宿主需显式选入。配置禁用、维护用的纯模型请求和只读子任务不获得该工具。切换模型时只允许对应的提供商能力随之变化，恢复按原清单核对。普通生图沿内置豁免。默认 Auto 先核对敏感描述和凭据。能力、工作区信任和禁用条件仍先核对。模型和工具使用原有权限、取消信号和当前 Run 的传输配置。
 
 [图片请求](src/image-generation.ts)使用当前连接的 `POST /images/generations`，单张 PNG、自动尺寸与质量。图片请求不传完整历史、工具、系统指令或登录文件。成功工具的 `details.requestedModel` 保留请求标识，不能据此判断服务内部实际版本。
 
@@ -326,7 +332,7 @@ Planning 仅为计划模式。 默认 Planning 的原人答 deny 会保存简短
 
 桌面普通输入可携带 Planning 的 `revision` 意图。Service 核同会话的已保存计划，再装配当轮修订、审阅及实施进度工具。真正修订前沿普通权限执行，选择编写新版的同一模型决策内也受计划实施门禁约束。恢复使用原轮封存的意图与工具集合。 [输入和权限装配](src/planning-configuration.ts)
 
-[Run 装配](src/configuration/create-run-binding.ts)为默认 Auto 危险 Shell Job 绑定本轮模型和配置摘要。新默认运行保存 dangerous_shell，旧通用审核仍关闭。快速角色只用于标题，旧审核设置不触发凭据解析、模型重试或回退。[Service 回归](test/isolated/auto-configuration.test.ts)覆盖普通写入、人工批准与拒绝、撤销、取消、旧目标失效与重开。下文涉及模型审批的运行说明只适用于历史数据。
+[Run 装配](src/configuration/create-run-binding.ts)为默认 Auto 的按需审核绑定本轮模型和配置摘要。旧通用审核仍关闭。快速角色只用于标题，旧审核设置不触发凭据解析、模型重试或回退。[Service 回归](test/isolated/auto-configuration.test.ts)覆盖普通写入、人工批准与拒绝、撤销、取消、旧目标失效与重开。下文涉及模型审批的运行说明只适用于历史数据。
 
 工具包导出实际定义及[可信行为工厂](../../packages/agent/src/tool-behavior.ts)，`forRun` 按实际定义对象、kind／id／version 静态登记；普通 Extension／MCP 元数据和配置文本不能自签行为。Shell／Files／worktree owner 提供范围与领域审核，Service 只选择当前产品默认和全局上限。默认策略明确绑定 `check.behavior`，AND 只有所有检查选择同一行为才保留；混合独立检查沿通用 checker，不借 Shell 风险解释器替代。Run 保存准确行为 contractRef／configurationDigest；CLI/TUI/Native 同步使用 `options/optionId`，公开路由保持 `/v1`，不保留旧答案解析。范围与最终事务归[grant owner](../../packages/agent/src/storage/sqlite/permission-grants.README.md)。
 
@@ -811,7 +817,7 @@ Service 的权限职责限于 HTTP 接口与主体/Store/Session 身份校验、
 
 Model 必须有准确 kind 的允许项，不给同名 Tool 授权。所有非 Model 操作先核对当前 Workspace trust、准确注册版本、allowlist 与硬可用性，失败不会生成可扩大该边界的人工卡。请求批准允许可信 Workspace 内的 read/edit；正式 Shell 使用 Workspace 可写且无网络的默认范围，外部写入或联网请求分别取得准确单次审批。Full 跳过普通逐项风险审批，但不跳过这些硬约束或取消；不确定 effect 仍由真实宿主执行能力限制。所有审批的最终参数、执行身份和重新校验由现有 Core Interaction/UnifiedExecution 负责。
 
-默认 Auto 在可信注册与实时范围均满足时直接执行。Shell 的实际进程在 Job 处核对范围。Files 和 MCP 无法直接证明授权时进入人工确认或按策略拒绝。只有危险 Shell Job 通过[独立审核请求](../../packages/agent/src/execution/shell-review.ts)核对授权。
+默认 Auto 在可信注册与实时范围均满足时直接执行。Shell 的实际进程在 Job 处核对范围。普通外部文件、远端 MCP 调用等已接入的风险操作与危险 Shell Job 通过[独立审核请求](../../packages/agent/src/execution/shell-review.ts)核对授权。[审核绑定](src/configuration/shared.ts)在初始装配与后续刷新时保留本轮已选的搜索和生图服务。仅提供适配器类型与本地识别的数据类别，账户和连接摘要留在本地核对。
 
 [真实权限测试](../../packages/agent/test/isolated/permissions/policy.test.ts) 用临时 SQLite Worker、同 Core Loop 和固定 Model 验证：准确单次批准与原命令重复零重放；等待中 trust/allowlist/注册可用性/模式变化后的旧批准零 Tool 效果；可信 read/edit 与 Full 普通风险跳过；同名 Model/Tool 隔离；Full 硬约束和版本拒绝；未装配 Core reviewer 时 Auto 准确人工回退；默认 SDK reviewer 的真实证据见下段。有限无 I/O 校验另验证 capability 数量和取消，不以策略真值表代替派发证据。
 
@@ -1479,9 +1485,9 @@ handoff/resume登记为完整控制权转换；close、原context取消与实际
 
 Native页面准入由[desktop-browser-authorization](src/desktop-browser-authorization.ts)在 `browser.open` 原Tool内、`operations.ensure` 之前绑定原最终 `dispatchAuthorization`。它同时核真实Execution已派发、活跃Run、Store／Session／work、准确原始input摘要及Main保留的具体页面，不从模型或renderer读取权限模式。三种模式均直接通过固定浏览器能力的审批豁免，不运行自动审核器、不请求用户审批，也不追加页面Question；硬能力、可信Workspace和准确来源仍核实。需要登录、验证码等人工处理时释放控制并正常回复，由用户处理后发新消息。Main私有prepare/commit/inspect/cancel保持短请求；commit收据绑定原Tool Execution及派发证明摘要。旧Interaction收据、明确拒绝及unknown仅沿原历史兼容读取，不转成新的许可。ACK未知只inspect同requestId，不能重投或用别页arm补全。
 
-010、012历史实机曾因自动审核器丢失或返回空结果而使浏览器流程进入人工审批；原失败及记录保留。当前浏览器路径已免审核，不再依赖该审核器，也不装配Continue／Resume。通用工具的技术审核失败作为原Tool失败回到下一Model，不伪造用户决定；准确范围见[权限owner](../../packages/agent/src/permissions/README.md)。
+010、012历史实机曾因自动审核器丢失或返回空结果而使浏览器流程进入人工审批；原失败及记录保留。当前会话控制和观察沿用注册豁免。默认 Auto 在点击、输入等真实操作前核对风险，不装配 Continue／Resume。通用工具的技术审核失败作为原Tool失败回到下一Model，不伪造用户决定；准确范围见[权限owner](../../packages/agent/src/permissions/README.md)。
 
-原 `browser.session` Job再核准确 `browser.open` 父链、同Session记录、原输入及页面绑定。Tool、Job和Action均保留真实effects与独立硬能力核对，以固定注册身份豁免审批；没有把Job伪标为safeRead，也没有按当前mode复用一次审核的旁路。额外权限叶、未知和旧记录不能取得该豁免。Controller在新VM准入前等待上一终态Run的Job真实stop／dispose；无法确认清理则保留原unknown，不能用新Job覆盖。
+原 `browser.session` Job再核准确 `browser.open` 父链、同Session记录、原输入及页面绑定。Tool、Job和Action均保留真实effects与独立硬能力核对，按固定注册身份识别常规豁免，风险动作先核权。没有把Job伪标为safeRead，也没有按当前mode复用一次审核的旁路。额外权限叶、未知和旧记录不能取得该豁免。Controller在新VM准入前等待上一终态Run的Job真实stop／dispose；无法确认清理则保留原unknown，不能用新Job覆盖。
 
 [真实Runtime／SQLite矩阵](test/isolated/desktop-browser-authorization-runtime.test.ts)使用正式能力分类、固定模型与transport／executor替身，核三模式零checker／零审批／零Question、硬能力拒绝、准确来源、取消及ACK未知。[正式Service装配测试](test/isolated/browser-permission-composition.test.ts)保留真实配置resolver、持久mode／trust、Operations和SQLite，仅替换代码／页面效果边界，核模式变化不产生浏览器审批、硬能力拒绝先于Main页面请求。[来源与回执反例](test/isolated/desktop-browser-authorization.test.ts)核原input摘要、直属来源、旧拒绝屏障和未知证明，Main收据闭合与失效范围由[grant测试](../desktop/test/isolated/native-browser-grant.test.ts)覆盖；这些受控证据不授予真实Native或远端模型资格。
 

@@ -204,9 +204,17 @@ export function createDefaultFileCheckpointConfiguration(options: {
     const { binding, root } = await resolveSessionExecutionRoot(runtime, request);
     const native = createWorkspaceFiles(await workspaceFileOptions(root, binding));
     try {
-      await native.inspectIdentity(native.relativePath(input.path));
+      const identity = await native.inspectIdentity(native.relativePath(input.path), true);
       request.signal.throwIfAborted();
-      return { autoReview: 'none' as const };
+      return {
+        autoReview: 'none' as const,
+        mutationEvidence: {
+          bytes: identity.version?.size ?? null,
+          stamp: createHash('sha256')
+            .update(JSON.stringify([binding, identity]))
+            .digest('hex'),
+        },
+      };
     } catch (error) {
       request.signal.throwIfAborted();
       if (error instanceof AgentError && error.code === 'file_root_changed')
@@ -1468,6 +1476,7 @@ export function createDefaultFileCheckpointConfiguration(options: {
     async describeRequest(
       request: import('@kite-ai/agent/extensions').AuthorizationRequest,
       policy?: Readonly<PermissionPolicySnapshot>,
+      reviewExternal = false,
     ) {
       const skillFile = await skillFiles?.describeRequest(request);
       if (skillFile) return skillFile;
@@ -1497,7 +1506,7 @@ export function createDefaultFileCheckpointConfiguration(options: {
         }
       }
       const special =
-        (await images.describeRequest(request)) ??
+        (await images.describeRequest(request, false, reviewExternal)) ??
         (await planFiles.describeRequest(request)) ??
         (await inputFiles.describeRequest(request));
       if (special)

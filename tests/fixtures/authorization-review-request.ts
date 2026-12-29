@@ -4,7 +4,9 @@ export function fixtureReviewRequest(content: unknown) {
   if (!content.startsWith('# Tool Approval Request\n')) {
     try {
       const value = JSON.parse(content);
-      return ['authorization_check', 'shell_risk', 'dangerous_shell'].includes(value?.purpose)
+      return ['authorization_check', 'shell_risk', 'dangerous_shell', 'tool_action'].includes(
+        value?.purpose,
+      )
         ? value
         : undefined;
     } catch {

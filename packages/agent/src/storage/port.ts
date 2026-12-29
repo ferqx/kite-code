@@ -203,6 +203,11 @@ export interface PermissionControlRead {
   readonly revision: string;
 }
 export interface ShellReviewInput extends OwnedWrite {
+  actionHistory?: boolean;
+  decisionContext?: boolean;
+  restoreEvidence?: boolean;
+  queryObservation?: boolean;
+  action?: import('../permissions/action-risk').ActionBinding;
   /** The original Job remains running while its first, stopped launch is reviewed. */
   recovery?: {
     proposal: import('../execution-runtime/diagnosis').RecoveryProposal;
@@ -223,7 +228,18 @@ export interface ShellReviewInput extends OwnedWrite {
     usage?: Json;
   };
 }
+export type ActionEffectCounts = {
+  dispatched: number;
+  succeeded: number;
+  failed: number;
+  unresolved: number;
+  otherSessions: number;
+};
 export type ShellReviewRecord = {
+  issuing?: import('../execution/review-decision').IssuingRequest;
+  taskEffects?: ActionEffectCounts;
+  precedingEffects?: ActionEffectCounts;
+  history?: import('../execution/review-history').ReviewHistoryItem[];
   state: 'reserved' | 'pending' | 'approve_once' | 'reject' | 'ask_user' | 'failed';
   description?: string;
   recommendation?: string;
@@ -243,6 +259,7 @@ export interface DispatchInput extends OwnedWrite {
     snapshot?: { namespace: string; version: string; data: Json };
     controlReads?: readonly PermissionControlRead[];
     checkExecutionId?: string;
+    actionReviewBinding?: string;
     shellReviewBinding?: string;
     policyEvidenceId?: string;
     materialReviewed?: true;

@@ -1,6 +1,6 @@
 # 普通 Web Fetch 工具
 
-模型工具名保持 `web_fetch`，可信 model 元信息启用声明属性的 snake_case 投影。`max_chars` 省略时返回完整提取正文，`timeout_ms` 省略时为60000毫秒；内部工具身份、网络审批与逐跳准入保持不变。
+模型工具名保持 `web_fetch`，可信 model 元信息启用声明属性的 snake_case 投影。`max_chars` 省略时返回完整提取正文，`timeout_ms` 省略时为60000毫秒；内部工具身份与逐跳网络准入保持不变。默认 Auto 识别到敏感材料时在整批发出前独立审核。获准后按各页初始来源约束页面与 robots 重定向，来源变化时在再次联网前停止。见[实际网络测试](../../../../../apps/service/test/isolated/web-permissions.test.ts)。
 
 成功结果的 `details.executionId` 取实际 ToolContext；纯模型呈现将其作为独立宿主回执的 `execution_id`，与明确标为不可信数据的页面正文分开。网页文本、URL 或页面 token 不能声明执行身份。原 `content`、完整 Artifact 正文、截断与网络元数据保持；该呈现不产生新授权或额外读取、模型请求。[Core 回归](../../../test/isolated/web-fetch/core.test.ts)核页面含伪造 ID 时下一模型仍取得准确宿主回执，原正文保持。
 

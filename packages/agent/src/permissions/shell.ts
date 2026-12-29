@@ -42,6 +42,7 @@ import { compatibleAccessSchema } from '../shell-access';
 import { computerJobAppSchema, parseShellCommandInput, permissionsSchema } from '../shell-input';
 import { AgentError } from '../storage/types';
 import { createComputerTool } from '../tools/computer';
+import { computerActionCapability, computerActionJob } from '../tools/computer-review';
 import type { GitWorktreeHost } from '../tools/git-worktree';
 import { parseWorktreeRootRequest } from '../tools/git-worktree/execution-root';
 import { removalScope } from '../tools/git-worktree/paths';
@@ -121,6 +122,7 @@ export {
 
 export async function createShellConfiguration(input: {
   automaticShellReview?: boolean;
+  reviewComputer?: boolean;
   bundledScript?: Parameters<typeof createShellRiskPreparer>[0]['bundledScript'];
   desktopPreview?: DesktopPreview;
   scriptEngine?: ScriptEngine;
@@ -1384,7 +1386,11 @@ export async function createShellConfiguration(input: {
       };
     }
     return {
-      extensions: [extension],
+      extensions: [
+        input.reviewComputer && extension.tools?.some((tool) => tool.id === 'computer.execute')
+          ? { ...extension, jobs: [...(extension.jobs ?? []), computerActionJob] }
+          : extension,
+      ],
       workingEnvironment,
       snapshot: {
         available: true,
@@ -1484,6 +1490,17 @@ export async function createShellConfiguration(input: {
         request: AuthorizationRequest,
         policy?: Readonly<PermissionPolicySnapshot>,
       ): Promise<Partial<CapabilityDescription> | undefined> {
+        if (
+          input.reviewComputer &&
+          request.kind === 'job' &&
+          request.definitionId === computerActionJob.id
+        ) {
+          if (desktopDisabled())
+            return { hardAllowed: false, denialReason: 'computer_control_disabled' };
+          return policy?.mode === 'auto'
+            ? computerActionCapability(request.input)
+            : { effects: ['read'], safeRead: true };
+        }
         if (request.kind === 'tool' && request.definitionId === 'computer.execute')
           return desktopDisabled()
             ? { hardAllowed: false, denialReason: 'computer_control_disabled' }

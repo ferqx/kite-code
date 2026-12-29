@@ -7,14 +7,65 @@ import {
   type JsonObject,
   type NamedConfiguration,
 } from '@kite-ai/agent/config';
-import type { Json } from '@kite-ai/agent/extensions';
+import type { Json, Permissions } from '@kite-ai/agent/extensions';
 import type { McpLifecycleOptions } from '@kite-ai/agent/mcp';
 import type { ProfileSelection } from '@kite-ai/agent/profile';
 import { webFetchBatchLimits } from '@kite-ai/agent/web-fetch';
 import type { createWorkspaceAssembly } from '../assembly';
 import { defaultAutoReviewContract } from '../permission-configuration';
 import { planningSnapshotDigest } from '../planning-configuration';
-import { savedSearchRoute } from '../web-search-route';
+import { type SearchRoute, savedSearchRoute } from '../web-search-route';
+
+// Only the public adapter goes to the reviewer. Bind the actual account
+// and endpoint locally to the original Run, including on permission refresh.
+export function reviewBindings(
+  shellReviewer: NonNullable<Permissions['shellReviewer']>,
+  search: SearchRoute,
+  imageProvider?: string,
+) {
+  const reviewDestinations: Record<string, { adapter: string; binding: string }> = {};
+  if (search.kind === 'provider')
+    reviewDestinations['web.search'] = { adapter: search.adapter, binding: search.bindingDigest };
+  if (imageProvider)
+    reviewDestinations['image.generate'] = {
+      adapter: imageProvider,
+      binding: shellReviewer.binding,
+    };
+  return {
+    shellReviewer,
+    reviewDestinations,
+  };
+}
+
+export function reviewCapabilities(
+  original: boolean,
+  snapshot: Record<string, Json> | null,
+  recovery:
+    | {
+        mcpConnectionReviewHandoff: boolean;
+        mcpHumanConnectionReviewHandoff: boolean;
+        shellReviewEquivalence: boolean;
+        shellReviewWorktree: boolean;
+      }
+    | undefined,
+) {
+  return {
+    mcpConnectionReviewHandoff: recovery
+      ? recovery.mcpConnectionReviewHandoff
+      : !original || snapshot?.mcpConnectionReviewHandoff === true,
+    mcpHumanConnectionReviewHandoff: selectMcpHumanConnectionHandoff(
+      original,
+      snapshot?.mcpHumanConnectionReviewHandoff,
+      recovery?.mcpHumanConnectionReviewHandoff,
+    ),
+    shellReviewEquivalence: recovery
+      ? recovery.shellReviewEquivalence
+      : !original || snapshot?.shellReviewEquivalence === 1,
+    shellReviewWorktree: recovery
+      ? recovery.shellReviewWorktree
+      : !original || snapshot?.shellReviewWorktree === 1,
+  };
+}
 
 export function savedBatchFetch(web: Json | undefined) {
   if (!web || typeof web !== 'object' || Array.isArray(web) || !Object.hasOwn(web, 'batch'))
@@ -51,10 +102,7 @@ export function readServiceRecoverySnapshot(snapshot: Json | undefined) {
     Array.isArray(snapshot.authorizationCheckPreset)
   )
     throw new AgentError('recovery_configuration_unavailable');
-  const defaultAutoReview = defaultAutoReviewContract(
-    snapshot.defaultAutoReview,
-    snapshot.defaultAutoReviewDigest,
-  );
+  const defaultAutoReview = defaultAutoReviewContract(snapshot);
   if (
     (defaultAutoReview === 'deterministic' || defaultAutoReview === 'dangerous_shell') &&
     (snapshot.authorizationCheckPreset.kind !== 'disabled' ||
