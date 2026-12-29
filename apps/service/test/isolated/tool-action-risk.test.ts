@@ -10,13 +10,18 @@ import {
 } from '@kite-ai/agent/permissions';
 import {
   adjudicateAction,
+  evidenceReviewContract,
   privateActionMaterial,
 } from '../../../../packages/agent/src/execution/action-assessment';
 import { readAssessment } from '../../../../packages/agent/src/execution/shell-assessment';
 import { supportsAction } from '../../../../packages/agent/src/permissions/action-risk';
 import { intersectPermissionPolicies } from '../../../../packages/agent/src/permissions/inheritance';
 import { computerActionCapability } from '../../../../packages/agent/src/tools/computer-review';
-import { reviewCapabilities, savedToolReview } from '../../src/configuration/shared';
+import {
+  reviewCapabilities,
+  savedToolReview,
+  scopedReviewContract,
+} from '../../src/configuration/shared';
 import { classifyToolAction } from '../../src/tool-action-risk';
 import { type Call, fixture } from './full-external-files.fixture';
 
@@ -97,6 +102,16 @@ const assessment = (args: Record<string, Json> = {}) =>
   );
 test('new review capabilities do not revive old approvals or grant children a wider contract', () => {
   expect(savedToolReview(undefined)).toBe(false);
+  expect(reviewCapabilities(true, false, null, undefined).toolReview).toBe(true);
+  expect(savedToolReview(scopedReviewContract)).toBe('scoped');
+  expect(
+    reviewCapabilities(true, true, { toolReview: scopedReviewContract }, undefined).toolReview,
+  ).toBe('scoped');
+  expect(reviewCapabilities(true, false, null, undefined, 'scoped').toolReview).toBe('scoped');
+  expect(reviewCapabilities(true, false, null, undefined, true).toolReview).toBe(true);
+  expect(reviewCapabilities(false, false, null, undefined, 'scoped').toolReview).toBe(false);
+  expect(savedToolReview(actionReviewContract)).toBe(true);
+  expect(() => savedToolReview(evidenceReviewContract)).toThrow('recovery_configuration_changed');
   expect(() => savedToolReview('stale')).toThrow('recovery_configuration_changed');
   expect(
     reviewCapabilities(true, true, { defaultAutoReview: 'dangerous_shell' }, undefined).toolReview,
@@ -586,3 +601,41 @@ for (const scenario of [
     }
   }, 20000);
 }
+
+test('scoped MCP review compares exact common effects and binds each session connection separately', () => {
+  const source = '1'.repeat(64);
+  const decide = (connection: string, scope?: string, id = 'a', name = 'update_record') =>
+    classify(
+      'mcp.service.' + 'f'.repeat(32),
+      { record_id: id },
+      {
+        mcpRegistration: connection,
+        untrustedMcpTool: createUntrustedMcpTool({
+          name,
+          inputSchema: { type: 'object' },
+          description: 'untrusted',
+        }),
+      },
+      { names: { serverName: 'registry', toolName: name }, inheritedSource: scope },
+    );
+  const first = 'a'.repeat(64),
+    second = 'b'.repeat(64);
+  const a = decide(first, source),
+    b = decide(second, source);
+  expect(a.actionRisk).toBeDefined();
+  expect(a.actionRisk).toEqual(b.actionRisk);
+  expect(a.revision).not.toEqual(b.revision);
+  expect(a.revision).toContain(first);
+  expect(b.revision).toContain(second);
+  expect(JSON.stringify(a.actionRisk?.facts)).not.toContain(first);
+  for (const changed of [
+    decide(second, '2'.repeat(64)),
+    decide(second, source, 'b'),
+    decide(second, source, 'a', 'delete_record'),
+    decide(second),
+    decide(second, 'malformed'),
+  ])
+    expect(changed.actionRisk?.fingerprint).not.toEqual(a.actionRisk?.fingerprint);
+  expect(decide(first).actionRisk?.fingerprint).not.toEqual(decide(second).actionRisk?.fingerprint);
+  expect(decide('', source).hardAllowed).toBeFalse();
+});

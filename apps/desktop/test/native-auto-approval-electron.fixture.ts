@@ -4,6 +4,12 @@ import { join } from 'node:path';
 import type { Execution } from '@kite-ai/client';
 import { _electron } from 'playwright';
 import type { NativeState } from '../src/native-bridge';
+import {
+  cases,
+  expectedRequests,
+  external,
+  stopped as isStopped,
+} from './native-auto-approval-cases.fixture';
 import { selectNativeFixtureModel } from './native-model-selection.fixture';
 import { nativeRootPage } from './native-root-page.fixture';
 
@@ -13,7 +19,7 @@ const [candidate, home, control, storeId] = process.argv.slice(2) as [
   string,
   string,
 ];
-const cases = ['approved', 'rejected', 'external', 'manual', 'unavailable', 'stopped'] as const;
+
 const clarified = 'clarified';
 const direct = 'workspace';
 const records: {
@@ -24,7 +30,7 @@ const records: {
   authorization: Execution['authorization'];
 }[] = [];
 let app: Awaited<ReturnType<typeof _electron.launch>> | undefined;
-let stopCommandId = '';
+const stopCommandIds: string[] = [];
 let answerPosts = 0,
   coldReads = 0;
 try {
@@ -83,6 +89,12 @@ try {
         !!value.selection.permissions,
       `original Session ready: ${id}`,
     );
+    const hideSummary = page.getByRole('button', { name: '隐藏会话摘要', exact: true });
+    if (await hideSummary.isVisible()) {
+      await hideSummary.click();
+      await page.getByRole('button', { name: '显示会话摘要', exact: true }).waitFor();
+    }
+    await page.mouse.move(20, 20);
     selectedId = id;
   }
   async function mode(index: number) {
@@ -149,7 +161,7 @@ try {
   for (const id of cases) {
     await select(id);
     await selectNativeFixtureModel(page, 'fixed');
-    const file = id === 'manual' || id === 'external';
+    const file = id === 'manual' || external(id);
     if (id === 'manual') {
       await mode(0);
       await modeRead('accept_edits');
@@ -206,7 +218,7 @@ try {
     assert.ok(pending.selection!.runs.some((run) => run.id === runId && run.isActive));
     if (id !== 'manual') {
       assert.equal(pending.selection!.interactions.length, 0);
-      if (id === 'external') {
+      if (external(id)) {
         await until(
           state,
           (value) =>
@@ -279,8 +291,11 @@ try {
       }
       assert.deepEqual(previous, initial);
     }
-    if (id === 'stopped') {
+    if (isStopped(id)) {
       await app!.evaluate(`(() => {
+        globalThis.__stopCommandId = undefined;
+        if (globalThis.__trackingStop) return;
+        globalThis.__trackingStop = true;
         const original = globalThis.fetch;
         globalThis.fetch = async (input, init) => {
           const request = new Request(input, init);
@@ -302,11 +317,15 @@ try {
       );
       const stopped = await state();
       const original = stopped.callerSubmissions?.find(
-        (row) => row.request.kind === 'command.cancel',
+        (row) =>
+          row.scope.storeId === storeId &&
+          row.scope.sessionId === id &&
+          row.request.kind === 'command.cancel',
       );
-      stopCommandId =
+      stopCommandIds.push(
         original?.request.commandId ??
-        ((await app!.evaluate('globalThis.__stopCommandId')) as string);
+          ((await app!.evaluate('globalThis.__stopCommandId')) as string),
+      );
       assert.equal((await fetch(`${control}/release?case=${id}`, { method: 'POST' })).status, 200);
     } else {
       if (id !== 'manual')
@@ -376,16 +395,18 @@ try {
       (execution) => execution.id === target.id,
     )!;
     assert.equal(original.runId, target.runId);
-    if (id !== 'stopped') await page.getByText(`Original ${id} final`, { exact: true }).waitFor();
-    const effects = id === 'approved' || file;
+    if (!isStopped(id)) await page.getByText(`Original ${id} final`, { exact: true }).waitFor();
+    const effects = id === 'approved' || id === 'external' || id === 'manual';
     // Session state exposes the final job status. The complete dispatch receipt is checked in the cold Store.
-    assert.equal(
-      original.status,
-      effects ? 'succeeded' : id === 'stopped' ? 'cancelled' : 'failed',
-    );
-    assert.equal(existsSync(externalPath), file || !effects);
-    if (id === 'external') {
-      assert.equal(await page.getByText('Original external final', { exact: true }).count(), 1);
+    assert.equal(original.status, effects ? 'succeeded' : isStopped(id) ? 'cancelled' : 'failed');
+    assert.equal(existsSync(externalPath), file ? effects : !effects);
+    if (external(id)) {
+      assert.equal(
+        await page.getByText(`Original ${id} final`, { exact: true }).count(),
+        isStopped(id) ? 0 : 1,
+      );
+      assert.equal(finished.selection!.interactions.length, 0);
+      assert.equal(await page.getByRole('region', { name: '需要人工审批' }).count(), 0);
       assert.equal(
         await page
           .locator('.tool-activity')
@@ -394,10 +415,11 @@ try {
         0,
       );
     }
-    if (file) assert.equal(readFileSync(externalPath, 'utf8'), `Actual ${id} effect\r\n雪🙂`);
+    if (file && effects)
+      assert.equal(readFileSync(externalPath, 'utf8'), `Actual ${id} effect\r\n雪🙂`);
     else {
       assert.equal(finished.selection!.interactions.length, 0);
-      if (!effects) assert.equal(readFileSync(externalPath, 'utf8'), 'original fixture');
+      if (!file && !effects) assert.equal(readFileSync(externalPath, 'utf8'), 'original fixture');
     }
     await page.screenshot({ path: join(home, `auto-${id}-finished.png`) });
     records.push({
@@ -564,7 +586,7 @@ try {
   );
   assert.equal(answerPosts, 2);
   const beforeCold = await (await fetch(`${control}/count`)).text();
-  assert.equal(beforeCold, '25');
+  assert.equal(beforeCold, String(expectedRequests));
   await app!.evaluate(({ app }) => app.quit());
   await app!.close();
   app = undefined;
@@ -582,8 +604,30 @@ try {
       await directFinal().waitFor();
       assert.equal(await reviewStatus().count(), 0);
       assert.equal(await directFinal().count(), 1);
-    } else if (record.id !== 'stopped') {
+    } else if (!isStopped(record.id)) {
       await page.getByText(`Original ${record.id} final`, { exact: true }).waitFor();
+    }
+    if (external(record.id)) {
+      if (isStopped(record.id)) await page.getByText('你已停止', { exact: true }).waitFor();
+      const labels = await reviewStatus().evaluateAll((nodes) =>
+        nodes.map((node) => node.getAttribute('aria-label')),
+      );
+      console.log(JSON.stringify({ stage: 'restored_check', id: record.id, labels }));
+      if (isStopped(record.id)) assert.deepEqual(labels, ['自动审批已停止']);
+      assert.equal(
+        await page
+          .locator('.tool-activity')
+          .getByRole('img', { name: '正在自动审批', exact: true })
+          .count(),
+        0,
+      );
+      assert.equal(
+        await page.getByText(`Original ${record.id} final`, { exact: true }).count(),
+        isStopped(record.id) ? 0 : 1,
+      );
+      assert.equal(await page.getByRole('region', { name: '需要人工审批' }).count(), 0);
+      assert.equal(existsSync(join(home, `auto-${record.id}.txt`)), record.id === 'external');
+      await page.screenshot({ path: join(home, `auto-${record.id}-cold.png`) });
     }
     coldReads++;
   }
@@ -603,7 +647,7 @@ try {
   app = undefined;
   writeFileSync(
     join(home, 'auto-report.json'),
-    JSON.stringify({ records, stopCommandId, clarification, answerPosts, coldReads }),
+    JSON.stringify({ records, stopCommandIds, clarification, answerPosts, coldReads }),
   );
   console.log(
     JSON.stringify({

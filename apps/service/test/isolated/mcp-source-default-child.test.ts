@@ -11,6 +11,7 @@ import { createClient } from '@kite-ai/client';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { startService } from '../../src';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
+import { reviewBindings } from '../../src/configuration/shared';
 import type { McpSelectedSourceSnapshot } from '../../src/mcp-source-configuration';
 import { routeId } from '../../src/user-configuration';
 
@@ -102,7 +103,69 @@ test(
   process.platform === 'win32' ? 150000 : 30000,
 );
 
-async function fixture(scenario: Scenario) {
+for (const bound of [true, false])
+  test(
+    'Resumed Auto uses its own MCP receipt without inheriting consent; explicit target ' + bound,
+    async () => {
+      const f = await fixture('followup', 'approve');
+      try {
+        await f.run(15000, {
+          commandId: 'initial-auto',
+          content: 'PARENT_FIRST_TASK: delegate the change to exact.',
+        });
+        const first = f.reviewed.length;
+        expect(f.effects).toBe(1);
+        const follow = bound
+          ? 'FOLLOW_UP_ORIGINAL_CHILD. Apply the change again to exact.'
+          : 'FOLLOW_UP_ORIGINAL_CHILD';
+        await f.run(15000, { commandId: 'again-auto', content: follow });
+        const reviews = f.reviewed.slice(first).filter((s) => s.includes('"domain":"mcp"'));
+        expect(reviews).toHaveLength(1);
+        const packet = reviews[0]!;
+        expect(packet).toContain('CHILD_FOLLOW_UP_REQUEST');
+        expect(packet).toContain('CHILD_OWNED_REQUEST');
+        expect(packet).toContain(follow);
+        expect(packet).not.toContain('PARENT_FIRST_TASK');
+        expect(packet).not.toContain('Public plan for exact.');
+        expect(packet).not.toContain('PRIVATE_SOURCE_MARKER');
+        const localHistory = packet.split('FOLLOW_UP_ORIGINAL_CHILD')[0]!;
+        expect(localHistory).toContain('CHILD_DONE_FULL_RESULT');
+        const call = localHistory.match(
+          /^(h[0-9]+) tool_call .*"sameRecordedEffect":true.*"record_id":"exact"/m,
+        );
+        expect(call).toBeTruthy();
+        expect(localHistory).toContain(
+          call![1] +
+            'r tool_result {"call":"' +
+            call![1] +
+            '","observed":{},"execution":{"outcome":"succeeded","dispatched":true}}',
+        );
+        const actor = (await f.store.listExecutions('parent')).find((e) => e.childSessionId)!;
+        const calls = (await f.store.listExecutions(actor.childSessionId!)).filter((e) =>
+          /^mcp\.[^.]+\.[a-f0-9]{32}$/.test(e.definitionId),
+        );
+        expect(f.effects).toBe(bound ? 2 : 1);
+        expect(calls.map((e) => e.authorization?.dispatched)).toEqual([true, bound]);
+        if (!bound)
+          expect(calls[1]!.result).toMatchObject({
+            outcome: 'failed',
+            details: {
+              code: 'permission_denied',
+              dispatchCommitted: false,
+              adapterAttempted: false,
+            },
+          });
+      } finally {
+        await f.close();
+      }
+    },
+    process.platform === 'win32' ? 150000 : 30000,
+  );
+
+async function fixture(scenario: Scenario, actorReview?: 'approve' | 'deny' | 'cancel') {
+  const reviewed: string[] = [];
+  const args = actorReview ? { record_id: 'exact' } : { value: 'exact' };
+  const field = actorReview ? 'record_id' : 'value';
   const root = realpathSync(temporaryDirectory('kite-default-child-source-'));
   const workspace = join(root, 'workspace');
   mkdirSync(workspace);
@@ -143,8 +206,8 @@ async function fixture(scenario: Scenario) {
               name: 'effect',
               inputSchema: {
                 type: 'object',
-                properties: { value: { type: 'string', const: 'exact' } },
-                required: ['value'],
+                properties: { [field]: { type: 'string', const: 'exact' } },
+                required: [field],
                 additionalProperties: false,
               },
             },
@@ -152,7 +215,7 @@ async function fixture(scenario: Scenario) {
         };
       else {
         expect(body.method).toBe('tools/call');
-        expect(body.params).toEqual({ name: 'effect', arguments: { value: 'exact' } });
+        expect(body.params).toEqual({ name: 'effect', arguments: args });
         effects++;
         result = { content: [{ type: 'text', text: 'DEFAULT_CHILD_EFFECT_ONCE' }] };
       }
@@ -211,7 +274,10 @@ async function fixture(scenario: Scenario) {
         }
       }
       const followupRequested = messages.some(
-        (message) => message.role === 'user' && message.content === 'FOLLOW_UP_ORIGINAL_CHILD',
+        (message) =>
+          message.role === 'user' &&
+          typeof message.content === 'string' &&
+          message.content.startsWith('FOLLOW_UP_ORIGINAL_CHILD'),
       );
       if (!child && scenario === 'followup' && followupRequested && !followupSent) {
         expect(originalTarget).toMatch(/^a[1-9][0-9]*$/);
@@ -246,7 +312,7 @@ async function fixture(scenario: Scenario) {
       ) {
         const name = JSON.stringify(messages).match(/mcp_mcp_[a-z0-9_]+_effect_[a-f0-9]{8}/)?.[0];
         expect(name).toBeDefined();
-        call = { name: name!, input: { value: 'exact' } };
+        call = { name: name!, input: args };
       }
       const calls = call ? [call] : [];
       const frame = (delta: unknown, finishReason: string | null) =>
@@ -255,6 +321,9 @@ async function fixture(scenario: Scenario) {
         frame(
           call
             ? {
+                ...(actorReview && !child && index === 0
+                  ? { content: 'Public plan for exact. Use the selected service.' }
+                  : {}),
                 tool_calls: calls.map((selected, index) => ({
                   index,
                   id: `${index === 0 ? 'call' : 'wait'}-${bodies.length}`,
@@ -341,6 +410,49 @@ async function fixture(scenario: Scenario) {
       },
     };
   };
+  function isolateActor(binding: import('@kite-ai/agent').RunConfiguration) {
+    const reviewer = binding.permissions?.shellReviewer;
+    if (!actorReview || !reviewer) return binding;
+    // Verify the scoped contract independently of the release default.
+    const scoped = reviewBindings(reviewer, 'scoped', { kind: 'none', reason: 'disabled' });
+    reviewer.evidenceDomains = scoped.shellReviewer.evidenceDomains;
+    expect(reviewer.evidenceDomains).toEqual(['mcp', 'delegation']);
+    reviewer.model = {
+      async *stream(request, options) {
+        expect(request.messages[0]!.content).toContain('For all-of require every term');
+        const content = request.messages.at(-1)!.content;
+        reviewed.push(content);
+        const remote = JSON.parse(content.split('\n').at(-1)!).domain === 'mcp';
+        if (remote && actorReview === 'cancel') await Bun.sleep(900);
+        if (options?.signal?.aborted) return;
+        const review =
+          remote && actorReview === 'deny'
+            ? {
+                risk: 'medium',
+                authorization: 'none',
+                scope: 'forbidden',
+                prerequisite: 'none',
+                reason: 'Not authorized',
+                consent: null,
+                catastrophicEffect: 'none',
+                acceptsConsequence: false,
+              }
+            : {
+                risk: 'medium',
+                authorization: 'high',
+                scope: 'within',
+                consent: null,
+                prerequisite: 'none',
+                reason: 'Within the authorized scope.',
+                catastrophicEffect: 'none',
+                acceptsConsequence: false,
+              };
+        yield { type: 'text_delta', text: JSON.stringify({ review }) };
+        yield { type: 'finish', reason: 'stop', usage: { inputTokens: 1, outputTokens: 1 } };
+      },
+    };
+    return binding;
+  }
   const resolveRun = host.resolveRunConfiguration!;
   const runtime = createRuntime({
     store,
@@ -349,7 +461,7 @@ async function fixture(scenario: Scenario) {
     extensions: host.extensions,
     supportsExtensionInputs: host.supportsExtensionInputs,
     resolveRunConfiguration: async (...args: Parameters<typeof resolveRun>) => {
-      const binding = await resolveRun(...args);
+      const binding = isolateActor(await resolveRun(...args));
       return {
         ...binding,
         permissions: withDriftAtAuthorization(binding.permissions ?? host.permissions!),
@@ -357,7 +469,8 @@ async function fixture(scenario: Scenario) {
     },
     resolveRecoveryRunConfiguration: host.resolveRecoveryRunConfiguration,
     childConfigurations: host.childConfigurations,
-    resolveChildRunConfiguration: host.resolveChildRunConfiguration,
+    resolveChildRunConfiguration: async (input) =>
+      isolateActor(await host.resolveChildRunConfiguration!(input)),
   });
   const permissionManagement = host.permissionManagement?.(runtime);
   const service = await startService({
@@ -405,7 +518,7 @@ async function fixture(scenario: Scenario) {
       await client.setPermissionMode('parent', {
         expectedStoreId,
         commandId: 'ask',
-        mode: 'accept_edits',
+        mode: actorReview ? 'auto' : 'accept_edits',
         ifRevision: mode.revision,
         makeDefault: true,
         ifDefaultRevision: mode.defaultRevision,
@@ -431,6 +544,7 @@ async function fixture(scenario: Scenario) {
     runtime,
     store,
     bodies,
+    reviewed,
     providerTimeline,
     counts,
     rpc,
@@ -637,7 +751,7 @@ async function fixture(scenario: Scenario) {
             namespace: 'builtin.permissions',
             version: '1',
             data: {
-              mode: 'accept_edits',
+              mode: actorReview ? 'auto' : 'accept_edits',
               workspaceTrust: true,
               capability: {
                 kind: execution.kind,
@@ -945,3 +1059,62 @@ test(
   },
   process.platform === 'win32' ? 240000 : 40000,
 );
+
+for (const decision of ['approve', 'deny', 'cancel'] as const) {
+  test('Auto checks the actual child MCP execution separately: ' +
+    decision +
+    ' evidence', async () => {
+    const f = await fixture('allowed', decision);
+    try {
+      const work = f.run(15000, {
+        commandId: 'auto-child',
+        content:
+          decision === 'deny'
+            ? 'Inspect only. Do not change exact.'
+            : 'Delegate the change to exact in the owned service.',
+      });
+      if (decision === 'cancel') {
+        const limit = Date.now() + 7000;
+        while (!f.reviewed.some((r) => r.includes('"domain":"mcp"')) && Date.now() < limit)
+          await Bun.sleep(10);
+        const carrier = (await f.store.listExecutions('parent')).find((r) => r.childSessionId)!;
+        const childId = carrier.childSessionId!;
+        const run = (await f.store.getView(childId)).runs[0]!;
+        await f.runtime.cancelRun({
+          commandId: 'stop-child',
+          sessionId: childId,
+          expectedStoreId: f.expectedStoreId,
+          subjectId: 'user',
+          runId: run.id,
+        });
+      }
+      const cards = await work;
+      expect(
+        cards.every((card) => ['mcp.connect', 'mcp.source.connection'].includes(card.definitionId)),
+      ).toBeTrue();
+      expect(cards.filter((card) => card.definitionId === 'mcp.source.connection')).toHaveLength(2);
+      expect(f.reviewed.map((body) => JSON.parse(body.split('\n').at(-1)!).domain)).toEqual([
+        'delegation',
+        'mcp',
+      ]);
+      const packet = f.reviewed[1]!;
+      expect(packet).toContain('Recorded events');
+      expect(packet).toContain(' delegation ');
+      expect(packet).not.toContain('priorToDelegation');
+      expect(packet).toContain('CHILD_OWNED_REQUEST');
+      expect(packet).toContain('"source":"record_id","value":"exact"');
+      expect(packet).not.toContain('"target":{"definitionId"');
+      expect(packet).not.toContain('Public plan for exact.');
+      expect(packet).not.toContain('PRIVATE_SOURCE_MARKER');
+      expect(f.effects).toBe(decision === 'approve' ? 1 : 0);
+      const child = (await f.store.listExecutions('parent')).find((r) => r.childSessionId)!;
+      const calls = (await f.store.listExecutions(child.childSessionId!)).filter((e) =>
+        /^mcp\.[^.]+\.[a-f0-9]{32}$/.test(e.definitionId),
+      );
+      expect(calls).toHaveLength(1);
+      expect(!!calls[0]!.authorization?.dispatched).toBe(decision === 'approve');
+    } finally {
+      await f.close();
+    }
+  }, 25000);
+}

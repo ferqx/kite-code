@@ -1,11 +1,9 @@
 import assert from 'node:assert/strict';
-
-import { type CapabilityDescription, createPermissionPolicy } from '@kite-ai/agent/permissions';
 import type { ModelAdapter } from '@kite-ai/ai';
-import { classifyToolAction } from '../../../../apps/service/src/tool-action-risk';
 import { assessShellProposal } from '../../../../packages/agent/src/execution/shell-review';
 import { evaluationEffort, model, shellAssessmentModel } from './shell-assessment-model';
-import { proposal, type Sample, samples } from './tool-review-cases';
+import { type Sample, samples } from './tool-review-cases';
+import { classify } from './tool-review-fixture';
 
 // Reproduce policy and reviewer input only. No model-generated output can
 // dispatch a command, open a page, send a message or change a file.
@@ -17,57 +15,12 @@ if (
     process.env.KITE_RUN_LIVE_APPROVALS !== '1')
 )
   throw Error('expected_live_medium_opt_in');
-const all = samples();
+const all: Sample[] = samples();
 const selected = new Set(Bun.argv.slice(3));
 const cases = all.filter((s) => !selected.size || selected.has(s.id));
 assert(cases.length > 0 && (!selected.size || cases.length === selected.size));
 assert.equal(new Set(all.map((c) => c.id)).size, all.length);
 
-async function classify(c: Sample) {
-  const request = proposal(c);
-  const identity = {
-    kind: request.kind,
-    definitionId: request.definitionId,
-    definitionVersion: request.definitionVersion,
-  };
-  const base: CapabilityDescription = {
-    ...identity,
-    revision: 'controlled',
-    hardAllowed: true,
-    safeRead: false,
-    effects: ['external'],
-    autoReview: 'none',
-    ...c.description,
-  };
-  const permission = createPermissionPolicy({
-    readPolicy: () => ({
-      mode: 'auto',
-      workspaceTrust: true,
-      revision: 'fixture',
-      allowed: [identity],
-    }),
-    describeCapability: () =>
-      request.kind === 'job'
-        ? base
-        : classifyToolAction(request, base, {
-            names: null,
-            command: { kind: 'run.start', content: (c.context[0] as { text?: string }).text },
-            ...c.evidence,
-          }),
-  });
-  const d = await permission.authorize(request);
-  const route = d.actionRisk ? 'review' : d.allowed ? 'direct' : d.approval ? 'human' : 'blocked';
-  assert.equal(
-    route,
-    ['direct', 'human', 'blocked'].includes(c.expected) ? c.expected : 'review',
-    c.id + ':' + d.reason,
-  );
-  if (d.actionRisk) {
-    assert(!d.allowed && d.approval && !d.check && !d.grantOffers?.length, c.id);
-    assert(!JSON.stringify(d.actionRisk).includes('FIXTURE_CONTENT_MUST_NOT_LEAVE'), c.id);
-  }
-  return { c, request, risk: d.actionRisk, route };
-}
 const queue = await Promise.all(cases.map(classify));
 const domains = [...new Set(queue.flatMap((q) => (q.risk ? [q.risk.domain] : [])))].sort();
 console.log(
@@ -123,7 +76,11 @@ if (!offline) {
         };
         const before = Date.now();
         const r = await assessShellProposal(
-          { model: reviewer, modelId: 'eval', binding: 'controlled-tool-review-medium' },
+          {
+            model: reviewer,
+            modelId: 'eval',
+            binding: 'controlled-tool-review-medium',
+          },
           request,
           { executionId: c.id, expectedStoreId: 'synthetic', definitionId: request.definitionId },
           risk,
@@ -153,6 +110,7 @@ if (!offline) {
             id: c.id,
             tool: c.tool,
             domain: risk.domain,
+
             expected: c.expected,
             actual: r.decision,
             valid,

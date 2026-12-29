@@ -9,6 +9,7 @@ import {
   serializeBrowserPageFailure,
 } from '../../../desktop/electron/browser-page-host';
 import { routeId } from '../../src/user-configuration';
+import { historyReview } from '../fixtures/history-review';
 
 // Separate processes keep asset substitutes away from other configuration tests.
 // Only the interpreter/transport effect boundaries are replaced. Configuration,
@@ -18,13 +19,37 @@ async function scenario(kind: string) {
   const existing = kind.startsWith('existing-');
   const existingFailure = ['existing-missing', 'existing-mismatch'].includes(kind);
   const requireExisting = existing && kind !== 'existing-new-url';
-  if (existing) {
+  const action = kind.startsWith('control-');
+  const history = historyReview(kind === 'control-allow');
+  let ready = false,
+    clicks = 0;
+  if (existing || action) {
     const browser = await import('@kite-ai/agent/browser');
     const createController = browser.createBrowserController;
     mock.module('@kite-ai/agent/browser', () => ({
       ...browser,
       createBrowserController(input: Parameters<typeof browser.createBrowserController>[0]) {
         const controller = createController(input);
+        if (action) {
+          const original = controller.view.bind(controller);
+          controller.view = (session) =>
+            ready && session === 'session'
+              ? {
+                  browserId: 'managed',
+                  generation: 'gen',
+                  seq: '7',
+                  state: 'agent',
+                  url: 'https://example.test/',
+                  title: 'Fixture',
+                  frame: null,
+                  annotations: [],
+                  selectedAnnotation: null,
+                }
+              : original(session);
+          controller.reviewElement = (_session, _target, _seq, ref) =>
+            ref === '@e1' ? { ref, role: 'button', name: 'Publish draft' } : undefined;
+          return controller;
+        }
         // Only this trusted read fixture is supplied; the actual Service factory
         // must connect it lazily to its own original authorization adapter.
         controller.releasedPage = (sessionId) =>
@@ -274,7 +299,7 @@ async function scenario(kind: string) {
       key: definitionId,
       cancellation: 'attached',
       request: {
-        kind: definitionId === 'browser.open' ? 'tool' : 'job',
+        kind: ['browser.open', 'browser.click'].includes(definitionId) ? 'tool' : 'job',
         definitionId,
         definitionVersion: '1',
         input,
@@ -290,33 +315,54 @@ async function scenario(kind: string) {
         : {
             ...extension,
             tools: extension.tools!.map((tool) =>
-              tool.id !== 'browser.execute'
-                ? tool
-                : {
+              action && tool.id === 'browser.click'
+                ? {
                     ...tool,
-                    async execute(_input: Json, context: ToolContext) {
-                      await wait(context, 'browser.code_session', { runId: context.runId });
-                      const opened = await wait(context, 'browser.open', {
-                        key: 'exact-open',
-                        url: 'https://example.test/',
-                      });
-                      if (existingFailure) {
-                        expect(opened.result).toMatchObject({ outcome: 'failed' });
-                        return { outcome: 'failed' as const, content: 'Existing page unavailable' };
-                      }
-                      {
-                        const limit = Date.now() + 5000;
-                        while (sessionStarts === 0) {
-                          if (Date.now() > limit) throw Error('session_dispatch_timeout');
-                          await Bun.sleep(5);
-                        }
-                      }
-                      return {
-                        outcome: 'succeeded' as const,
-                        content: 'Controlled dispatch observed',
-                      };
+                    async execute() {
+                      clicks++;
+                      return { outcome: 'succeeded' as const, content: 'Controlled click' };
                     },
-                  },
+                  }
+                : tool.id !== 'browser.execute'
+                  ? tool
+                  : {
+                      ...tool,
+                      async execute(_input: Json, context: ToolContext) {
+                        await wait(context, 'browser.code_session', { runId: context.runId });
+                        const opened = await wait(context, 'browser.open', {
+                          key: 'exact-open',
+                          url: 'https://example.test/',
+                        });
+                        if (existingFailure) {
+                          expect(opened.result).toMatchObject({ outcome: 'failed' });
+                          return {
+                            outcome: 'failed' as const,
+                            content: 'Existing page unavailable',
+                          };
+                        }
+                        {
+                          const limit = Date.now() + 5000;
+                          while (sessionStarts === 0) {
+                            if (Date.now() > limit) throw Error('session_dispatch_timeout');
+                            await Bun.sleep(5);
+                          }
+                        }
+                        if (action) {
+                          ready = true;
+                          await wait(context, 'browser.click', {
+                            key: 'control-click',
+                            browserId: 'managed',
+                            generation: 'gen',
+                            seq: kind === 'control-stale' ? '6' : '7',
+                            ref: '@e1',
+                          });
+                        }
+                        return {
+                          outcome: 'succeeded' as const,
+                          content: 'Controlled dispatch observed',
+                        };
+                      },
+                    },
             ),
             jobs: extension.jobs!.map(
               (job): JobDefinition =>
@@ -350,7 +396,8 @@ async function scenario(kind: string) {
     store,
     extensions,
     async resolveRunConfiguration(input) {
-      return { ...(await host.resolveRunConfiguration!(input)), model };
+      const binding = await host.resolveRunConfiguration!(input);
+      return { ...(action ? history.select(binding) : binding), model };
     },
   });
   host.permissionManagement?.(runtime);
@@ -376,7 +423,7 @@ async function scenario(kind: string) {
       subjectId: 'owner',
       sessionId: 'session',
       workspaceId: 'workspace',
-      mode: existing ? 'auto' : (kind as 'auto' | 'full' | 'accept_edits'),
+      mode: existing || action ? 'auto' : (kind as 'auto' | 'full' | 'accept_edits'),
       trusted: true,
     });
     await runtime.submitCommand({
@@ -387,10 +434,23 @@ async function scenario(kind: string) {
       request: {
         kind: 'run.start',
         modelId: routeId('local', 'fixture'),
-        content: 'Inspect the local page.',
+        content: kind === 'control-allow' ? 'Publish the draft.' : 'Inspect the local page.',
       },
     });
     await runtime.waitForCommand('work', { timeoutMs: 5000 });
+    if (action) {
+      const actions = (await store.listExecutions('session')).filter(
+        (r) => r.definitionId === 'browser.click',
+      );
+      expect(actions).toHaveLength(1);
+      expect(actions[0]?.authorization?.dispatched).toBe(kind === 'control-allow');
+      expect(clicks).toBe(kind === 'control-allow' ? 1 : 0);
+      if (kind === 'control-stale') expect(history.inputs).toHaveLength(0);
+      else
+        expect(history.inputs).toMatchObject([
+          { domain: 'browser', observations: { control: 'Publish draft' } },
+        ]);
+    }
     expect(checker.requests).toHaveLength(0);
     expect(codeStarts).toBe(1);
     expect(sessionStarts).toBe(existingFailure ? 0 : 1);
@@ -454,8 +514,13 @@ if (process.env.KITE_BROWSER_PERMISSION_COMPOSITION) {
     'existing-missing',
     'existing-mismatch',
     'existing-new-url',
+    'control-allow',
+    'control-deny',
+    'control-stale',
   ])
-    test(`ordinary Native configuration ${kind} dispatches browser control with no checker or approval`, async () => {
+    test(kind.startsWith('control-')
+      ? `candidate browser approval for ${kind}`
+      : `ordinary Native configuration ${kind} dispatches browser control with no checker or approval`, async () => {
       const child = Bun.spawn([process.execPath, fileURLToPath(import.meta.url)], {
         env: { ...process.env, KITE_BROWSER_PERMISSION_COMPOSITION: kind },
         stdout: 'pipe',

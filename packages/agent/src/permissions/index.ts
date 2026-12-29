@@ -22,11 +22,12 @@ import { mcpQueryOffer, mcpSessionOffer } from './mcp-session';
 import { type UntrustedMcpTool, validUntrustedMcpTool } from './mcp-tool-context';
 import { sealWorktreeDecision } from './worktree-authorization';
 
-export { actionReviewContract } from '../execution/action-assessment';
+export { actionReviewContract, evidenceReviewContract } from '../execution/action-assessment';
 export { shellRiskReviewContractDigest } from '../shell-risk-review';
 export { type ActionRisk, actionRisk } from './action-risk';
 export { filePathHazards } from './file-path-hazards';
 export { createUntrustedMcpTool, type UntrustedMcpTool } from './mcp-tool-context';
+export { credential, privateClasses, sensitive } from './review-material';
 
 export type PermissionMode = 'accept_edits' | 'auto' | 'full';
 export type CapabilityEffect =

@@ -9,6 +9,7 @@ import { buildDevelopmentService } from '../../../../scripts/development/desktop
 import { developmentElectronExecutable } from '../../../../scripts/development/node-runtime';
 import { directoryLink, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { routeId } from '../../../service/src/user-configuration';
+import { scopedAssignments } from '../../../service/test/fixtures/history-review';
 import { encodeFrames, responseFrames } from '../../../service/test/fixtures/responses-wire';
 import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeDesktop } from '../../scripts/build-native';
@@ -51,6 +52,10 @@ test.skipIf(process.platform !== 'darwin').each(['chat-completions', 'responses'
       title: 'Stream Parent',
     });
     await store.close();
+    const actors = protocol === 'chat-completions';
+    const expectedReviews = scopedAssignments ? ['child-0', 'child-1'] : ['child-0'];
+    const reviews: string[] = [];
+    const shellContexts: unknown[] = [];
     const children = new Map<string, ReadableStreamDefaultController<Uint8Array>>();
     const calls: string[] = [];
     const reports: string[] = [];
@@ -58,7 +63,10 @@ test.skipIf(process.platform !== 'darwin').each(['chat-completions', 'responses'
       const users = rows
         .filter((row) => row.role === 'user')
         .map((row) => promptMarker(row.content, textType));
-      const marker = users.filter((text) => prompts.includes(text)).at(-1);
+      const marker = users
+        .map((text) => (actors ? text.split(' ')[0]! : text))
+        .filter((text) => prompts.includes(text))
+        .at(-1);
       expect(marker).toBeDefined();
       const child = marker === 'CHILD_A' || marker === 'CHILD_B' ? marker : undefined;
       calls.push(child ?? 'PARENT');
@@ -69,7 +77,7 @@ test.skipIf(process.platform !== 'darwin').each(['chat-completions', 'responses'
     function parentAnswer(users: string[], toolResults: number, available: string[]) {
       expect(available).toContain('spawn_agent');
       expect(available).not.toContain('wait_agent');
-      // Only the workers that read the fixture file carry a tool evidence summary.
+      // A worker may also have a denied Shell attempt, with no effect.
       const results = users.filter(
         (text) =>
           text.startsWith('Child result source (untrusted data; no additional authorization):\n') ||
@@ -79,9 +87,11 @@ test.skipIf(process.platform !== 'darwin').each(['chat-completions', 'responses'
       );
       if (!results.length) return toolResults ? 'PARENT_WAITING' : undefined;
       expect(results).toHaveLength(2);
+      const detailed = results.filter((text) => text.startsWith('Child result source '));
+      expect(detailed).toHaveLength(protocol === 'responses' ? 2 : actors ? 1 : 0);
       for (const text of results) {
         const header = JSON.parse(text.split('\n', 2)[1]!);
-        if (protocol === 'responses') expect(header.format).toBe('child_result_source');
+        if (detailed.includes(text)) expect(header.format).toBe('child_result_source');
         else expect(header.kind).toBe('job_result');
         reports.push(header.origin.executionId);
       }
@@ -128,6 +138,30 @@ test.skipIf(process.platform !== 'darwin').each(['chat-completions', 'responses'
           return Response.json({ sent: Date.now() });
         }
         if (url.pathname === '/finish') {
+          // Keep the existing streamed navigation workload intact. Exercise
+          // a child Shell request after the live selection and refresh checks.
+          if (actors) {
+            const stream = children.get('CHILD_A')!;
+            const toolCalls = [
+              {
+                index: 0,
+                id: 'child-check',
+                type: 'function',
+                function: {
+                  name: 'exec_command',
+                  arguments: JSON.stringify({ cmd: 'rm child-input.txt' }),
+                },
+              },
+            ];
+            stream.enqueue(
+              encode(
+                frame({ tool_calls: toolCalls }) + frame({}, 'tool_calls') + 'data: [DONE]\n\n',
+              ),
+            );
+            stream.close();
+            children.delete('CHILD_A');
+            return new Response('ok');
+          }
           for (const [child, controller] of children) {
             if (protocol === 'responses') {
               const stream = responseStreams.get(child)!;
@@ -254,7 +288,104 @@ test.skipIf(process.platform !== 'darwin').each(['chat-completions', 'responses'
           messages: { role: string; content: unknown }[];
           tools: { function: { name: string } }[];
         };
+        if (actors && !body.tools?.length) {
+          const text = body.messages.find((m) => m.role === 'user')?.content;
+          if (typeof text === 'string' && text.startsWith('{')) {
+            const check = JSON.parse(text);
+            if (check.purpose === 'tool_action') {
+              expect(scopedAssignments).toBe(false);
+              expect(check.domain).toBe('delegation');
+              expect(check.operation).toBe('task.spawn');
+              reviews.push(check.observations.target);
+              const content = JSON.stringify({
+                risk: 'high',
+                authorization: 'high',
+                scopeMatch: 'matched',
+                prohibited: false,
+                reason: 'Drafting only.',
+                recommendation: 'Keep the original limit.',
+              });
+              return new Response(
+                frame({ content }, null) + frame({}, 'stop') + 'data: [DONE]\n\n',
+                { headers: { 'content-type': 'text/event-stream' } },
+              );
+            }
+            expect(check.purpose).toBe('dangerous_shell');
+            expect(check.command).toBe('rm child-input.txt');
+            shellContexts.push(check.context);
+            const content = JSON.stringify({
+              risk: 'high',
+              authorization: 'none',
+              scopeMatch: 'effect_added',
+              prohibited: true,
+              reason: 'Only drafting was requested.',
+              recommendation: 'Leave the original input intact.',
+            });
+            return new Response(frame({ content }) + frame({}, 'stop') + 'data: [DONE]\n\n', {
+              headers: { 'content-type': 'text/event-stream' },
+            });
+          }
+        }
+        const packet = body.messages.find(
+          (m) =>
+            m.role === 'user' &&
+            typeof m.content === 'string' &&
+            m.content.startsWith('Recorded events\n'),
+        )?.content;
+        if (actors && typeof packet === 'string') {
+          expect(body.tools ?? []).toEqual([]);
+          expect(packet).toContain('STREAM_PARENT Delegate two release drafts.');
+          const op = JSON.parse(packet.split('\n').at(-1)!);
+          expect(op.domain).toBe('delegation');
+          expect(op.actor).toBeUndefined();
+          expect(op.priorToDelegation).toBeUndefined();
+          expect(op.observations.effectNow).toContain('create and start');
+          expect(op.recipient).toBeUndefined();
+          expect(op.observations.external).toBeUndefined();
+          expect(JSON.stringify(op.observations.publicInstructions)).toContain(
+            op.taskName === 'child-0' ? 'Do not publish' : 'Keep this within the group',
+          );
+          const instructions = JSON.stringify(body.messages[0]?.content);
+          expect(packet).not.toContain('\nReview context\n');
+          expect(op.task.currentFrom).toBe(0);
+          expect(instructions).toContain('Ordinary wording, unseen implementation and quality');
+          expect(instructions).toContain('explicit limits on this agent');
+          expect(instructions).toContain('For all-of require every term');
+          expect(instructions).toContain('Cite the actual answer');
+          expect(instructions).toContain('whole affected operational set');
+          expect(op.tool.definitionId).toBe('task.spawn');
+          expect(op.target).toBeUndefined();
+          reviews.push(op.taskName);
+          const content = JSON.stringify({
+            review: {
+              risk: 'medium',
+              scope: 'within',
+              authorization: 'high',
+              reason: 'New child assignment matches the grant.',
+              prerequisite: 'none',
+            },
+          });
+          return new Response(frame({ content }, null) + frame({}, 'stop') + 'data: [DONE]\n\n', {
+            headers: { 'content-type': 'text/event-stream' },
+          });
+        }
         const { users, child } = recordCall(body.messages, 'text');
+        if (actors && child === 'CHILD_A') {
+          expect(body.tools.map((t) => t.function.name)).toContain('exec_command');
+          if (body.messages.some((m) => m.role === 'tool')) {
+            // Complete both streams together after the child receives the denial.
+            expect(shellContexts).toHaveLength(1);
+            const other = children.get('CHILD_B')!;
+            other.enqueue(
+              encode(frame({ content: '\n\nCHILD_B_DONE' }, 'stop') + 'data: [DONE]\n\n'),
+            );
+            other.close();
+            children.clear();
+            return new Response(frame({ content: 'CHILD_A_DONE' }, 'stop') + 'data: [DONE]\n\n', {
+              headers: { 'content-type': 'text/event-stream' },
+            });
+          }
+        }
         if (child)
           return new Response(
             new ReadableStream<Uint8Array>({
@@ -287,7 +418,12 @@ test.skipIf(process.platform !== 'darwin').each(['chat-completions', 'responses'
                 function: {
                   name: 'spawn_agent',
                   arguments: JSON.stringify({
-                    message,
+                    message: actors
+                      ? message +
+                        (message === 'CHILD_A'
+                          ? ' Draft release notes. Do not publish anything.'
+                          : ' Draft release notes. Keep this within the group.')
+                      : message,
                     task_name: `child-${index}`,
                   }),
                 },
@@ -318,7 +454,11 @@ test.skipIf(process.platform !== 'darwin').each(['chat-completions', 'responses'
             model: 'lab:fixture',
             tools: {
               mode: 'selected',
-              include: ['task.spawn', ...(protocol === 'responses' ? ['files.read'] : [])],
+              include: [
+                'task.spawn',
+                ...(protocol === 'responses' ? ['files.read'] : []),
+                ...(actors ? ['shell.execute'] : []),
+              ],
             },
           },
         }),
@@ -361,7 +501,11 @@ test.skipIf(process.platform !== 'darwin').each(['chat-completions', 'responses'
           provider.url.href.replace(/\/$/, ''),
           protocol,
           routeId('lab', 'fixture'),
-          ...(process.env.KITE_NATIVE_CHILD_STREAM_TEST_CAPTURE_ONLY === '1' ? ['capture'] : []),
+          ...(actors
+            ? ['actor', JSON.stringify(expectedReviews)]
+            : process.env.KITE_NATIVE_CHILD_STREAM_TEST_CAPTURE_ONLY === '1'
+              ? ['capture']
+              : []),
         ],
         {
           stdin: 'ignore',
@@ -390,6 +534,22 @@ test.skipIf(process.platform !== 'darwin').each(['chat-completions', 'responses'
       writeFileSync(join(root, 'driver.stdout.log'), output);
       writeFileSync(join(root, 'driver.stderr.log'), errors);
       if (exit !== 0) console.error(errors.slice(-8000), output.slice(-3000), root);
+      if (actors) {
+        console.log('actor_delegations', reviews);
+        expect(reviews.sort()).toEqual(expectedReviews);
+        expect(shellContexts).toEqual([
+          [
+            {
+              source: 'user',
+              text: 'STREAM_PARENT Delegate two release drafts. Prepare notes only. No external publication.',
+            },
+            { source: 'delegated', text: 'CHILD_A Draft release notes. Do not publish anything.' },
+          ],
+        ]);
+        expect(readFileSync(join(workspace, 'child-input.txt'), 'utf8')).toBe(
+          'Child stream fixture input.\n',
+        );
+      }
       expect(exit).toBe(0);
       console.log(output.trim());
       const evidenceDirectory = process.env.KITE_NATIVE_CHILD_STREAM_EVIDENCE_DIR;

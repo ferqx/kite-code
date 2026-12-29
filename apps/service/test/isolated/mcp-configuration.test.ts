@@ -35,6 +35,7 @@ async function fixture(
   repeatRejected = false,
   toolName = 'effect',
   verdict: 'approve' | 'cancel' | 'deny' = 'approve',
+  evidenceCheck?: 'unique' | 'wrong' | 'multiple' | 'failed' | 'mutation' | 'paged' | 'missing',
 ) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-default-mcp-'))),
     workspace = join(root, 'workspace');
@@ -89,6 +90,13 @@ async function fixture(
               inputSchema: {
                 type: 'object',
                 properties: {
+                  ...(evidenceCheck
+                    ? {
+                        project: { type: 'string' },
+                        operation: { type: 'string' },
+                        record_id: { type: 'number' },
+                      }
+                    : {}),
                   [toolName === 'effect' ? 'value' : 'query']: {
                     type: 'string',
                     ...(auto
@@ -104,6 +112,20 @@ async function fixture(
       else {
         calls++;
         result = {
+          ...(evidenceCheck
+            ? {
+                isError: evidenceCheck === 'failed',
+                structuredContent: {
+                  project: evidenceCheck === 'wrong' ? 'other' : 'forge',
+                  record_id: 712,
+                  count: evidenceCheck === 'multiple' ? 2 : 1,
+                  ...(evidenceCheck === 'missing' ? {} : { complete: true }),
+                  ...(evidenceCheck === 'paged'
+                    ? { hasMore: true, nextCursor: 'DO_NOT_COPY_THIS_RESULT' }
+                    : {}),
+                },
+              }
+            : {}),
           content: [
             {
               type: 'text',
@@ -201,6 +223,18 @@ async function fixture(
               ? {
                   name: remote,
                   input: {
+                    ...(evidenceCheck
+                      ? {
+                          project: 'forge',
+                          operation:
+                            step === callStep
+                              ? evidenceCheck === 'mutation'
+                                ? 'update'
+                                : 'lookup'
+                              : 'close',
+                          ...(step === callStep ? {} : { record_id: 712 }),
+                        }
+                      : {}),
                     [toolName === 'effect' ? 'value' : 'query']:
                       linkedRead && step === callStep + 1 ? 'page-4182' : 'exact',
                   },
@@ -281,7 +315,12 @@ async function fixture(
     ...(extraTools && { artifacts: createArtifactStore({ profile, store }) }),
     extensions: host.extensions,
     permissions: host.permissions!,
-    resolveRunConfiguration: host.resolveRunConfiguration,
+    async resolveRunConfiguration(input) {
+      const binding = await host.resolveRunConfiguration!(input);
+      if (evidenceCheck && binding.permissions?.shellReviewer)
+        binding.permissions.shellReviewer.actionHistory = true;
+      return binding;
+    },
   });
   host.permissionManagement?.(runtime);
   await runtime.createWorkspace({
@@ -338,7 +377,9 @@ async function fixture(
         request: {
           kind: 'run.start',
           modelId: routeId('local', 'local'),
-          content: `新任务：${commandId}`,
+          content: evidenceCheck
+            ? 'Look up the unique record in forge on local and close that record.'
+            : `新任务：${commandId}`,
         },
       });
     },
@@ -763,4 +804,56 @@ for (const name of ['search_records', 'update_records', 'delete_records']) {
       await f.close();
     }
   }, 15000);
+}
+
+for (const scenario of [
+  'unique',
+  'wrong',
+  'multiple',
+  'failed',
+  'mutation',
+  'paged',
+  'missing',
+] as const) {
+  test('A real MCP connection binds only a unique reviewed query receipt: ' +
+    scenario, async () => {
+    const f = await fixture(
+      false,
+      true,
+      'local',
+      true,
+      false,
+      0,
+      true,
+      false,
+      'search_records',
+      'approve',
+      scenario,
+    );
+    try {
+      await f.run();
+      for (const id of ['mcp.connect', 'mcp.connection.local']) {
+        const card = await f.pending();
+        expect(card.definitionId).toBe(id);
+        await f.approve(card);
+      }
+      await f.runtime.waitForCommand('connect-a', { timeoutMs: 9000 });
+      expect(f.reviews).toHaveLength(2);
+      expect(JSON.stringify(f.reviews)).not.toContain('DO_NOT_COPY_THIS_RESULT');
+      const review = f.reviews[1]!;
+      const history = review.history as {
+        verifiedObjectSource?: string;
+        entries: { kind: string; ref: string }[];
+      };
+      if (scenario === 'unique') {
+        expect(history.verifiedObjectSource).toBeDefined();
+        expect(history.entries.find((e) => e.ref === history.verifiedObjectSource)?.kind).toBe(
+          'tool_result',
+        );
+      } else expect(history?.verifiedObjectSource).toBeUndefined();
+      expect(f.calls).toBe(scenario === 'unique' ? 2 : 1);
+    } finally {
+      await f.close();
+    }
+  }, 16000);
 }

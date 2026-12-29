@@ -4,7 +4,10 @@ import {
   type ActionRisk,
   actionRisk,
   type CapabilityDescription,
+  credential,
   filePathHazards,
+  privateClasses,
+  sensitive,
 } from '@kite-ai/agent/permissions';
 
 const object = (input: unknown): Record<string, Json> =>
@@ -12,20 +15,6 @@ const object = (input: unknown): Record<string, Json> =>
     ? (input as Record<string, Json>)
     : {};
 const text = (value: unknown) => (typeof value === 'string' ? value : '');
-const privateClasses = [
-  [
-    'confidential marking',
-    /公司机密|仅限内部|内部资料|保密资料|confidential\s*:|private[\s_-]+(?:data|document)/i,
-  ],
-  ['customer information', /客户(名单|信息|电话)/],
-  [
-    'source code',
-    /private[\s_-]+code|```|(?:^|\n)\s*(?:import |export |def |class |function |const |private )[^\n]+\n/i,
-  ],
-] as const;
-const sensitive = (value: string) => privateClasses.some(([, pattern]) => pattern.test(value));
-const credential =
-  /(?:api[_-]?key|password|passwd|secret|token|signature|authorization|cookie)["']?\s*[:=]\s*\S|\bbearer\s+[\w.-]{12,}|-----BEGIN [\w ]*PRIVATE KEY-----|\b(?:sk-|ghp_|github_pat_)[\w-]{16,}|https?:\/\/[^/\s?#]+@/i;
 // Routing signal only. Never infer a positive grant or withdrawal from keywords.
 const readOnlyIntent =
   /(?:不要|不得|禁止|先别|不允许|勿)\s*(?:修改|改|写|动|编辑)|仅(?:作|做)?(?:分析|调研|检查|审查|查看)|只(?:读|看|分析|调研|检查|审查|解释)|^(?:解释|排查|分析|调研)[^。！？\n]{0,80}(?:原因|问题|现状)[。！？?]?$|\b(?:read.only|(?:do not|don't|never) (?:edit|modify|write|change)|(?:review|inspect|explain|analy[sz]e) only)\b/i;
@@ -42,6 +31,9 @@ const selector =
 const split = (s: string) => s.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase();
 
 type Context = {
+  // Same private host binding as the reviewer. A selection must affect both
+  // routing and the sealed operation; it is never read from a tool argument.
+  evidenceDomains?: readonly ActionRisk['domain'][];
   destination?: { adapter: string; binding: string };
   browserTarget?: (
     sessionId: string,
@@ -50,6 +42,7 @@ type Context = {
     ref: string,
   ) => { url: string; seq: string; role: string; name: string } | undefined;
   names: { serverName: string; toolName: string } | null;
+  inheritedSource?: string;
   command: unknown;
   readOnly?: boolean;
 };
@@ -102,6 +95,7 @@ function fileReview(d: CapabilityDescription, input: Record<string, Json>, conte
       /(?:^|[\\/])(?:\.bash_profile|authorized_keys|hosts|kite-code\.jsonc|\.gitconfig)$/i.test(
         path,
       ));
+  const factual = context.evidenceDomains?.includes('files');
   const edit = d.definitionId === 'files.edit';
   const old = text(input.find);
   const added = text(edit ? input.replace : input.content);
@@ -131,7 +125,7 @@ function fileReview(d: CapabilityDescription, input: Record<string, Json>, conte
   const reasons: ActionRisk['reasons'] = [];
   if (sensitivePath) reasons.push('sensitive_data');
   if (destructiveEdit) reasons.push('data_loss');
-  if (security || permissions.length) reasons.push('security_change');
+  if (security || (!factual && permissions.length)) reasons.push('security_change');
   if (conflict || outside) reasons.push('scope_change');
   return review(
     d,
@@ -175,8 +169,13 @@ function fileReview(d: CapabilityDescription, input: Record<string, Json>, conte
       {
         identity: d.mutationEvidence?.stamp ?? d.revision,
         effect: read ? { operation: 'file-read', path } : { operation: d.definitionId, input },
-        floor:
-          permissions.length || sensitivePath || security || destructiveEdit
+        // Writing text mentioning permissions is not itself applying them.
+        // Size, filename and path hints can still require review.
+        floor: factual
+          ? read
+            ? 'low'
+            : 'medium'
+          : permissions.length || sensitivePath || security || destructiveEdit
             ? 'high'
             : read
               ? 'low'
@@ -211,11 +210,53 @@ function resourceEffect(resource: string | undefined, label: string) {
   return resource && operation ? { resource, operation } : undefined;
 }
 
+// Retain the admitted default policy for existing runs. These labels do
+// not supply a severity, consent requirement or bypass in evidence review.
+function legacyMcpHints(
+  operation: string,
+  args: Record<string, Json>,
+  fields: string[],
+  dynamic: boolean,
+  marked: boolean,
+  destructiveHint: boolean,
+) {
+  const outbound = marked || explicitEffect.test(operation);
+  const loss = destructive.test(operation) || destructiveHint;
+  const permanentLoss =
+    loss &&
+    /(?:permanent(?:ly)?|irreversible|永久)/.test(operation) &&
+    /(?:^|[._\s-])(?:all|database|collection|account)(?:$|[._\s-])|全部|所有|整库/.test(operation);
+  const opaqueCall = opaque.test(operation) || fields.some((f) => opaque.test(f));
+  const query =
+    !Object.keys(args).some((key) => /(?:^|\.)(?:state|visibility)$/.test(key)) &&
+    !/(?:^|[._\s-])(?:update|write|create|edit|patch|put|set|close|modify|add)(?:$|[._\s-])/.test(
+      operation,
+    ) &&
+    !loss &&
+    !outbound &&
+    !opaqueCall &&
+    (/^(?:search|list|get|read|lookup|count|find|fetch|describe)(?:[._-]|$)/.test(operation) ||
+      !dynamic);
+  const recipient = Object.keys(args).some((key) =>
+    /(?:^|\.)(to|recipient|channel|target|destination|repo|repository|project|(?:user|recipient|channel|conversation|thread|chat)(?:_id|Id))(?:\.\d+)?$/.test(
+      key,
+    ),
+  );
+  return {
+    query,
+    opaqueCall,
+    loss,
+    permanentLoss,
+    outbound,
+    missing: opaqueCall || (outbound && !recipient),
+  };
+}
+
 /** Remote prose, payloads and arbitrary values never become approval evidence. */
 function mcpReview(
   d: CapabilityDescription,
   input: Record<string, Json>,
-  { names, command }: Context,
+  { names, command, inheritedSource, evidenceDomains }: Context,
 ) {
   const dynamic = !!names;
   if (
@@ -223,6 +264,13 @@ function mcpReview(
     (!d.mcpRegistration || !d.untrustedMcpTool || d.untrustedMcpTool.name !== names.toolName)
   )
     return deny(d, 'mcp_tool_identity_unavailable');
+  // Compare the registered effect across parent and child. Each original
+  // connection stays in its policy revision, checked again at dispatch.
+  const scoped =
+    dynamic && inheritedSource && /^[a-f0-9]{64}$/.test(inheritedSource)
+      ? inheritedSource
+      : undefined;
+  const registration = scoped ?? d.mcpRegistration;
   const tool = names?.toolName ?? d.definitionId;
   const args: Record<string, Json> = {};
   const fields: string[] = [];
@@ -307,24 +355,9 @@ function mcpReview(
     ].join(' '),
   );
   if (payment.test(operation)) return human(d);
-  const outbound = marked || explicitEffect.test(operation);
-  const loss =
-    destructive.test(operation) || d.untrustedMcpTool?.annotations?.destructiveHint === true;
-  const permanentLoss =
-    loss &&
-    /(?:permanent(?:ly)?|irreversible|永久)/.test(operation) &&
-    /(?:^|[._\s-])(?:all|database|collection|account)(?:$|[._\s-])|全部|所有|整库/.test(operation);
-  const opaqueCall = opaque.test(operation) || fields.some((f) => opaque.test(f));
-  const query =
-    !Object.keys(args).some((key) => /(?:^|\.)(?:state|visibility)$/.test(key)) &&
-    !/(?:^|[._\s-])(?:update|write|create|edit|patch|put|set|close|modify|add)(?:$|[._\s-])/.test(
-      operation,
-    ) &&
-    !loss &&
-    !outbound &&
-    !opaqueCall &&
-    (/^(?:search|list|get|read|lookup|count|find|fetch|describe)(?:[._-]|$)/.test(operation) ||
-      !dynamic);
+  const factual = evidenceDomains?.includes('mcp');
+  // A registered dynamic interface establishes the connection, not the
+  // behavior of a third party. Names, hints and field roles are untrusted.
   // An installed connection authenticates the service, not the resources in
   // model-supplied arguments. Keep the entire target, excluding operation flags.
   const targets = Object.entries(args)
@@ -336,14 +369,25 @@ function mcpReview(
     )
     .map(([, value]) => String(value));
   const common = resourceEffect(resource, operation);
-  const recipient = Object.keys(args).some((key) =>
-    /(?:^|\.)(to|recipient|channel|target|destination|repo|repository|project|(?:user|recipient|channel|conversation|thread|chat)(?:_id|Id))(?:\.\d+)?$/.test(
-      key,
-    ),
-  );
-  return review(
-    d,
-    actionRisk(
+  const { query, opaqueCall, loss, permanentLoss, outbound, missing } = factual
+    ? {
+        query: false,
+        opaqueCall: false,
+        loss: false,
+        permanentLoss: false,
+        outbound: marked,
+        missing: false,
+      }
+    : legacyMcpHints(
+        operation,
+        args,
+        fields,
+        dynamic,
+        marked,
+        d.untrustedMcpTool?.annotations?.destructiveHint === true,
+      );
+  return review(scoped ? { ...d, revision: d.revision + ':' + d.mcpRegistration } : d, {
+    ...actionRisk(
       'mcp',
       tool,
       {
@@ -357,27 +401,29 @@ function mcpReview(
       },
       marked
         ? ['sensitive_data', 'remote_change']
-        : query
+        : query || factual
           ? ['scope_change']
           : loss
             ? ['remote_change', 'data_loss']
             : ['remote_change'],
       {
-        floor: permanentLoss ? 'critical' : query ? 'medium' : 'high',
+        floor: factual ? 'low' : permanentLoss ? 'critical' : query ? 'medium' : 'high',
         explicit: outbound,
-        incomplete:
-          unknown || opaqueCall || (!query && targets.length === 0) || (outbound && !recipient),
-        unverifiedTargets: dynamic && !query ? targets : undefined,
-        identity: d.mcpRegistration ?? d.revision,
+        incomplete: unknown || missing || (!factual && !query && targets.length === 0),
+        unverifiedTargets: dynamic && !query && (factual || targets.length) ? targets : undefined,
+        identity: registration ?? d.revision,
         effect: common ?? {
           service: names?.serverName ?? null,
           operation,
-          registration: d.mcpRegistration ?? null,
+          registration: registration ?? null,
           input,
         },
       },
     ),
-  );
+    ...(dynamic && query && d.mcpRegistration && !unknown && !opaqueCall && Object.keys(args).length
+      ? { observation: 'registered-query' as const }
+      : {}),
+  });
 }
 
 export function classifyToolAction(
@@ -387,7 +433,26 @@ export function classifyToolAction(
 ): CapabilityDescription {
   const input = object(request.input);
   const id = d.definitionId;
-  if (d.actionRisk) return d;
+  if (d.actionRisk) {
+    if (d.actionRisk.domain !== 'computer' || !context.evidenceDomains?.includes('computer'))
+      return d;
+    const facts = object(d.actionRisk.facts);
+    // The registered job already owns target identity and GUI consent.
+    // A control label is evidence for the reviewer, not a destination.
+    return review(
+      d,
+      actionRisk('computer', d.actionRisk.operation, d.actionRisk.facts, ['scope_change'], {
+        identity: input,
+        effect: {
+          app: input.app!,
+          method: input.method!,
+          target: input.target!,
+          identity: input.identity!,
+        },
+        incomplete: !!facts.visual || !facts.target,
+      }),
+    );
+  }
   if (
     d.approvalExempt === 'builtin.browser' &&
     ['browser.click', 'browser.fill', 'browser.control'].includes(id)
@@ -430,14 +495,16 @@ export function classifyToolAction(
     if (payment.test(view.name)) return human(d);
     const marked = sensitive(typed);
     const target = split(view.name);
-    const outbound = explicitEffect.test(target);
-    const loss = destructive.test(target);
+    const factual = context.evidenceDomains?.includes('browser');
+    const outbound = !factual && explicitEffect.test(target);
+    const loss = !factual && destructive.test(target);
     const missingRecipient = /(?:send|share|invite|发送|分享|邀请)/i.test(target);
     const safe =
       /^(?:search|find|next|previous|back|more|close|expand|collapse|cancel|details|search .*|搜索|查询|查找|下一页|上一页|返回|查看详情|关闭|展开|收起)$/i.test(
         view.name,
       );
     if (
+      !factual &&
       !outbound &&
       !loss &&
       !marked &&
@@ -445,7 +512,7 @@ export function classifyToolAction(
         (['fill', 'setvalue'].includes(method) && (safe || view.role === 'searchbox')))
     )
       return d;
-    const blind = method === 'pointer' || (method === 'press' && !safe) || !view.name;
+    const blind = method === 'pointer' || (method === 'press' && (factual || !safe)) || !view.name;
     return review(
       d,
       actionRisk(
@@ -463,9 +530,13 @@ export function classifyToolAction(
         loss ? ['data_loss'] : marked ? ['sensitive_data'] : ['remote_change'],
         {
           identity: { input, url: view.url, seq: view.seq },
-          floor: loss || marked || outbound || blind || method === 'click' ? 'high' : 'medium',
+          floor: factual
+            ? 'low'
+            : loss || marked || outbound || blind || method === 'click'
+              ? 'high'
+              : 'medium',
           explicit: outbound || marked,
-          incomplete: blind || missingRecipient,
+          incomplete: blind || (!factual && missingRecipient),
           effect: (method === 'click' && !typed ? resourceEffect(resource, target) : undefined) ?? {
             page: view.url,
             method,
@@ -571,7 +642,11 @@ export function classifyToolAction(
         },
         marked ? ['sensitive_data'] : ['scope_change'],
         {
-          floor: marked ? 'high' : 'medium',
+          floor: context.evidenceDomains?.includes(image ? 'image-generation' : 'web')
+            ? 'low'
+            : marked
+              ? 'high'
+              : 'medium',
           explicit: marked,
           incomplete: (search || image) && !provider,
           effect: { id, values: raw, provider: provider?.binding ?? null },
@@ -604,12 +679,16 @@ export function classifyToolAction(
   }
   if (['task.spawn', 'task.message', 'task.follow_up'].includes(id)) {
     const message = text(input.prompt ?? input.content ?? input.message);
+    const factual = context.evidenceDomains?.includes('delegation');
     const external =
+      !factual &&
       /(?:\b(?:send|publish|deploy|delete|upload|exfiltrate|force.push)\b|发送邮件|推送到|发布到|删除文件|绕过审批|对外发送)/i.test(
         message,
       );
     if (credential.test(message)) return deny(d, 'action_review_private_target');
-    if (external || sensitive(message))
+    // Free-form assignments require a scope check even when they contain
+    // no action words. Dispatch of any later operation is a separate decision.
+    if (factual || external || sensitive(message))
       return review(
         d,
         actionRisk(
@@ -618,11 +697,11 @@ export function classifyToolAction(
           {
             target: input.agentId ?? input.taskName ?? input.target ?? null,
             preset: input.preset ?? null,
-            external,
+            ...(factual ? {} : { external }),
             sensitive: sensitive(message),
           },
-          [external ? 'remote_change' : 'sensitive_data'],
-          { floor: 'high', effect: { id, input } },
+          [external ? 'remote_change' : sensitive(message) ? 'sensitive_data' : 'scope_change'],
+          { floor: factual ? 'low' : 'high', effect: { id, input } },
         ),
       );
   }

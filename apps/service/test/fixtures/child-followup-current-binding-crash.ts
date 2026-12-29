@@ -10,6 +10,7 @@ import type { Store } from '@kite-ai/agent/storage';
 import type { ModelAdapter, ModelEvent } from '@kite-ai/ai';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from './live-permission-fixture';
 
 export const settings = {
@@ -188,7 +189,7 @@ export async function crashChild(directory: string) {
   await runtime.submitCommand({
     ...identity,
     commandId: 'first',
-    request: { kind: 'run.start', content: 'first' },
+    request: { kind: 'run.start', modelId: routeId('owned', 'fixture'), content: 'first' },
   });
   await runtime.waitForCommand('first', { timeoutMs: 7000 });
   const deadline = Date.now() + (process.platform === 'win32' ? 30000 : 7000);
@@ -207,7 +208,7 @@ export async function crashChild(directory: string) {
   await runtime.submitCommand({
     ...identity,
     commandId: 'second',
-    request: { kind: 'run.start', content: 'second' },
+    request: { kind: 'run.start', modelId: routeId('owned', 'fixture'), content: 'second' },
   });
   await new Promise<void>(() => {});
 }

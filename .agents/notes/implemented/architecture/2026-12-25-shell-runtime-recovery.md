@@ -10,7 +10,7 @@ Status: implemented
 
 保留[首次准入决定](./2026-12-24-rust-sandbox-shell-review.md)。在原 Job 内确认进程树已停止、命令非零退出和具体权限拒绝线索后，宿主按最小可行范围提出一次新的执行。原生运行的影响包含真实目录和当前用户权限。只有无法在原沙箱内再应用 Seatbelt 时才提出该范围。独立审批核对首次实际权限、用户最近授权、扩大范围的必要性和整条命令重复执行的后果。发生副作用的可能性须结合实际操作判断，不能仅凭验证工作已部分完成推断不可重复。
 
-[Codex 执行协调器](https://github.com/openai/codex/blob/main/codex-rs/core/src/tools/orchestrator.rs#L345-L498)根据沙箱拒绝、审批策略及保留的文件约束决定能否发起新尝试。[Claude Code 的沙箱说明](https://code.claude.com/docs/en/sandboxing)将沙箱外运行交给当前权限模式决定。Kite 在受信任 Auto 中沿用已有无工具审批器，限制一次并保留进程监督。详见[授权契约](../../../../docs/active/authorization.md)。
+[Claude Code 的沙箱说明](https://code.claude.com/docs/en/sandboxing)将沙箱外运行交给当前权限模式决定。Kite 在受信任 Auto 中沿用已有无工具审批器，限制一次并保留进程监督。详见[授权契约](../../../../docs/active/authorization.md)。
 
 系统可能在应用发现阶段拒绝访问，程序只报告组件不存在。为避免给所有命令开放应用目录和系统服务，按本次 Seatbelt 标识核对内核拒绝，只把归一化类别交给独立审核。项目测试副本超限发生在进程启动前，按宿主准备结果证明未执行，仍须审核真实项目范围。即使一次都未运行，旧批准也不能覆盖新权限。
 

@@ -28,9 +28,11 @@ if (process.argv[2] === '--fixture') {
     }));
     const { fixture } = await import('./shell-configuration.fixture');
     buildDesktopAssets(root);
-    for (const mode of ['full', 'auto', 'accept_edits'] as const) {
+    for (const run of ['full', 'auto', 'accept_edits', 'history'] as const) {
+      const mode = run === 'history' ? 'auto' : run;
       const f = await fixture({
         mode,
+        includeActionHistory: run === 'history',
         review: mode === 'auto' ? 'reject' : 'approve_once',
         hostBoundary: true,
         macosGui: true,

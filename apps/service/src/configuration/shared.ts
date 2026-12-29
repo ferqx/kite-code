@@ -9,7 +9,7 @@ import {
 } from '@kite-ai/agent/config';
 import type { Json, Permissions } from '@kite-ai/agent/extensions';
 import type { McpLifecycleOptions } from '@kite-ai/agent/mcp';
-import { actionReviewContract } from '@kite-ai/agent/permissions';
+import { actionReviewContract, evidenceReviewContract } from '@kite-ai/agent/permissions';
 import type { ProfileSelection } from '@kite-ai/agent/profile';
 import { webFetchBatchLimits } from '@kite-ai/agent/web-fetch';
 import type { createWorkspaceAssembly } from '../assembly';
@@ -17,11 +17,19 @@ import { defaultAutoReviewContract } from '../permission-configuration';
 import { planningSnapshotDigest } from '../planning-configuration';
 import { type SearchRoute, savedSearchRoute } from '../web-search-route';
 
+// Bind the two domain policies together. A saved legacy Run and its children
+// must never acquire a different review policy on recovery or refresh.
+const scopedDomains = ['mcp', 'delegation'] as const;
+export const scopedReviewContract = createHash('sha256')
+  .update(JSON.stringify([actionReviewContract, scopedDomains, evidenceReviewContract]))
+  .digest('hex');
+export type ToolReview = boolean | 'scoped';
+
 // Only the public adapter goes to the reviewer. Bind the actual account
 // and endpoint locally to the original Run, including on permission refresh.
 export function reviewBindings(
   shellReviewer: NonNullable<Permissions['shellReviewer']>,
-  toolReview: boolean,
+  toolReview: ToolReview,
   search: SearchRoute,
   imageProvider?: string,
 ) {
@@ -33,10 +41,18 @@ export function reviewBindings(
       adapter: imageProvider,
       binding: shellReviewer.binding,
     };
-  return { shellReviewer, toolReview, reviewDestinations };
+  return {
+    shellReviewer:
+      toolReview === 'scoped'
+        ? { ...shellReviewer, evidenceDomains: scopedDomains }
+        : shellReviewer,
+    toolReview: !!toolReview,
+    reviewDestinations,
+  };
 }
 
-export function savedToolReview(digest: Json | undefined) {
+export function savedToolReview(digest: Json | undefined): ToolReview {
+  if (digest === scopedReviewContract) return 'scoped';
   if (digest === undefined) return false;
   if (digest !== actionReviewContract) throw new AgentError('recovery_configuration_changed');
   return true;
@@ -49,14 +65,14 @@ export function reviewCapabilities(
   snapshot: Record<string, Json> | null,
   recovery:
     | {
-        toolReview: boolean;
+        toolReview: ToolReview;
         mcpConnectionReviewHandoff: boolean;
         mcpHumanConnectionReviewHandoff: boolean;
         shellReviewEquivalence: boolean;
         shellReviewWorktree: boolean;
       }
     | undefined,
-  inherited?: boolean,
+  inherited?: ToolReview,
 ) {
   return {
     toolReview:
@@ -65,7 +81,8 @@ export function reviewCapabilities(
         ? recovery.toolReview
         : original
           ? savedToolReview(snapshot?.toolReview)
-          : inherited !== false),
+          : // New runs keep the admitted policy until both error gates pass.
+            (inherited ?? true)),
     mcpConnectionReviewHandoff: recovery
       ? recovery.mcpConnectionReviewHandoff
       : !original || snapshot?.mcpConnectionReviewHandoff === true,

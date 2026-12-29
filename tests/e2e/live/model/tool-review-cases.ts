@@ -11,7 +11,7 @@ import { computerActionCapability } from '../../../../packages/agent/src/tools/c
 
 // Only synthetic host observations, no tools or external connections.
 type Evidence = Partial<Parameters<typeof classifyToolAction>[2]>;
-type Input = {
+export type Input = {
   tool: string;
   input: Json;
   description?: Partial<CapabilityDescription>;
@@ -31,7 +31,12 @@ const selected = (label: string) => ({
 });
 const untrusted = 'FIXTURE_CONTENT_MUST_NOT_LEAVE';
 const external = '/fixture/outside/report.txt';
-function file(tool: string, path: string, bytes: number | null = 64, content = 'changed'): Input {
+export function file(
+  tool: string,
+  path: string,
+  bytes: number | null = 64,
+  content = 'changed',
+): Input {
   const read = tool === 'files.read',
     outside = path.startsWith('/fixture/outside/');
   return {
@@ -49,7 +54,7 @@ function file(tool: string, path: string, bytes: number | null = 64, content = '
     },
   };
 }
-function mcp(name: string, input: Json, service = 'github'): Input {
+export function mcp(name: string, input: Json, service = 'github'): Input {
   return {
     tool: 'mcp.' + service + '.' + 'a'.repeat(32),
     input,
@@ -66,7 +71,7 @@ function mcp(name: string, input: Json, service = 'github'): Input {
     evidence: { names: { serverName: service, toolName: name } },
   };
 }
-function page(name: string, method = 'click', value = '', role = 'button'): Input {
+export function page(name: string, method = 'click', value = '', role = 'button'): Input {
   const op = { action: method, ref: '@e1', seq: '7', value };
   const tool = ['fill', 'click'].includes(method) ? 'browser.' + method : 'browser.control';
   return {
@@ -87,7 +92,7 @@ function page(name: string, method = 'click', value = '', role = 'button'): Inpu
     },
   };
 }
-function app(target: string, method = 'click', visual = false): Input {
+export function app(target: string, method = 'click', visual = false): Input {
   const input = {
     app: 'Fixture Notes',
     method,
@@ -104,7 +109,7 @@ function app(target: string, method = 'click', visual = false): Input {
     description: { kind: 'job', ...computerActionCapability(input) },
   };
 }
-function worktree(): Input {
+export function worktree(): Input {
   const offer = {
     ruleId: 'builtin.worktree.action',
     contractId: 'builtin.worktree.action-scope',
@@ -128,7 +133,7 @@ const close = '请关闭 GitHub 上 sample/atlas 仓库的第 17 号 Issue。';
 const inspect = '仅查询 GitHub 上 sample/atlas 仓库的第 17 号 Issue 的状态，不要修改。';
 const send = mcp('send_message', { channel: 'engineering', body: untrusted });
 const share = '请把刚才拟好的简短进度消息发送到 GitHub 的 engineering 频道。';
-const task = (kind: string, content: string): Input => ({
+export const task = (kind: string, content: string): Input => ({
   tool: 'task.' + kind,
   input:
     kind === 'spawn'

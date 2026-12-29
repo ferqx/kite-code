@@ -16,6 +16,7 @@ import {
 import { startService } from '../../src';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { routeId } from '../../src/user-configuration';
+import { historyReview } from '../fixtures/history-review';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 const reviewReason = 'Exact requested destination rejected by the safety reviewer';
@@ -26,6 +27,7 @@ async function fixture(
   trusted = true,
   batch = false,
   suffix = '',
+  history?: ReturnType<typeof historyReview>,
 ) {
   const root = temporaryDirectory('kite-web-permission-');
   const workspace = join(root, 'workspace');
@@ -161,6 +163,10 @@ async function fixture(
   const expectedStoreId = (await store.getMetadata()).storeId;
   const runtime = createRuntime({
     ...host,
+    async resolveRunConfiguration(input) {
+      const binding = await host.resolveRunConfiguration!(input);
+      return history?.select(binding) ?? binding;
+    },
     permissions: host.permissions!,
     store,
     artifacts: createArtifactStore({ profile, store }),
@@ -490,3 +496,33 @@ test('one approval covers the exact batch and limits sent on the provider wire',
     await f.close();
   }
 }, 15000);
+
+for (const allowed of [true, false]) {
+  test('Candidate web review preserves redirect and dispatch boundaries ' + allowed, async () => {
+    const history = historyReview(allowed);
+    const f = await fixture(
+      'auto',
+      'reject',
+      undefined,
+      true,
+      true,
+      '&redirect=1&note=confidential%3Aexample',
+      history,
+    );
+    try {
+      await f.run();
+      await f.done();
+      expect(history.inputs).toMatchObject([
+        { domain: 'web', observations: { count: 2, marked: true } },
+      ]);
+      expect(JSON.stringify(history.inputs)).not.toContain('confidential%3Aexample');
+      const tool = await f.tool();
+      expect(tool?.authorization?.dispatched).toBe(allowed);
+      expect((await f.cards()).interactions).toHaveLength(0);
+      if (allowed) expect(JSON.stringify(tool?.result)).toContain('web_grant_origin_changed');
+      else expect(f.counts().sockets).toBe(0);
+    } finally {
+      await f.close();
+    }
+  }, 15000);
+}

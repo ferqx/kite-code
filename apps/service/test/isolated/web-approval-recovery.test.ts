@@ -10,6 +10,7 @@ import {
   removeTemporaryDirectory,
   temporaryDirectory,
 } from '../../../../tests/fixtures/test-filesystem';
+import { routeId } from '../../src/user-configuration';
 
 async function until<T>(read: () => Promise<T>, ready: (value: T) => boolean) {
   const deadline = Date.now() + 10_000;
@@ -217,6 +218,7 @@ async function resumeWebApproval(
       kind: 'run.start',
       expectedStoreId,
       commandId: 'work',
+      modelId: routeId('local', 'fixture'),
       content: 'Use the original web fixture.',
     });
     const card = (await until(

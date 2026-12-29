@@ -1188,7 +1188,12 @@ export function createDefaultPermissionConfiguration(options: {
             policy?.mode !== 'auto' ||
             !policy.workspaceTrust ||
             !description?.hardAllowed ||
-            request.kind !== 'tool' ||
+            (request.kind !== 'tool' &&
+              !(
+                request.kind === 'job' &&
+                description.actionRisk?.domain === 'computer' &&
+                input.shellReviewer?.evidenceDomains?.includes('computer')
+              )) ||
             description.requiresApproval ||
             description.browserSiteConsent ||
             description.guiSession ||
@@ -1201,9 +1206,13 @@ export function createDefaultPermissionConfiguration(options: {
           )
             return description;
           return classifyToolAction(request, description, {
+            evidenceDomains: input.shellReviewer?.evidenceDomains,
             browserTarget: browser.reviewTarget,
             destination: input.reviewDestinations?.[request.definitionId],
             names: selectedMcp.approvalNames(request, planningRun),
+            ...(input.shellReviewer?.evidenceDomains?.includes('mcp')
+              ? { inheritedSource: selectedMcp.reviewScope(request) }
+              : {}),
             command: command.request,
             readOnly: input.readOnlyTask,
           });

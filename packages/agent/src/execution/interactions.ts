@@ -142,6 +142,7 @@ export type AdmissionPhase =
   | 'reviewStarted'
   | 'reviewReturned';
 export interface InteractionScope {
+  artifacts?: import('../artifact-port').ArtifactContentStore;
   onAdmissionPhase?: (phase: AdmissionPhase) => void;
   /** Direct reads validate context at dispatch. Other decisions validate before review too. */
   onDirectRead?: () => void;
@@ -637,6 +638,7 @@ export class InteractionGate {
             scope.owner,
             !!scope.final,
             signal,
+            scope.artifacts,
           ),
           this.policyChanged({ ...scope, signal }, { ...request, signal }, decision, cursor),
         ]);

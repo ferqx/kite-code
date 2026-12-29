@@ -23,6 +23,8 @@ export interface ActionRisk {
   readonly incomplete: boolean;
   /** Identifiers supplied only by the proposed action, without host corroboration. */
   readonly unverifiedTargets?: string[];
+  /** Internal provenance, only set by a registered adapter for a classified observation. */
+  readonly observation?: 'registered-query';
   readonly fingerprint: string;
   readonly effect: string;
 }
@@ -54,7 +56,11 @@ export function actionRisk(
     floor: options.floor ?? 'low',
     explicit: !!options.explicit,
     incomplete: !!options.incomplete,
-    ...(options.unverifiedTargets?.length ? { unverifiedTargets: options.unverifiedTargets } : {}),
+    // An empty list means no identifiers were recoverable for a dynamic
+    // action. Omission means no independent target check was requested.
+    ...(options.unverifiedTargets !== undefined
+      ? { unverifiedTargets: options.unverifiedTargets }
+      : {}),
     effect,
   };
   return { ...proposal, fingerprint: digest({ ...proposal, identity: options.identity ?? null }) };

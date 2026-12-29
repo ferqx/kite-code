@@ -14,9 +14,8 @@ import {
 } from './native-root-page.fixture';
 import { promptText } from './prompt-editor-text.fixture';
 
-const [outdir, root, executablePath, control, protocol, modelId, mode] = process.argv.slice(
-  2,
-) as string[];
+const [outdir, root, executablePath, control, protocol, modelId, mode, expectedReviews] =
+  process.argv.slice(2) as string[];
 const app = await _electron.launch({
   executablePath,
   args: [outdir!, `--user-data-dir=${join(root!, 'electron-data')}`],
@@ -61,30 +60,39 @@ try {
   assert.equal(await page.getByRole('button', { name: '保留草稿', exact: true }).count(), 0);
   phase = 'permissions';
   for (const kind of ['permission.trust', 'permission.mode'] as const) {
-    await page.evaluate(async (kind) => {
-      for (let attempt = 0; attempt < 6; attempt++) {
-        const fresh = (await window.kiteNative!.request({
-          method: 'permission.refresh',
-          generation: 1,
-        })) as NativeState;
-        const observationId = fresh.selection!.permissions!.observationId;
-        try {
-          await window.kiteNative!.request(
-            kind === 'permission.trust'
-              ? { method: kind, generation: 1, observationId, trusted: true }
-              : { method: kind, generation: 1, observationId, mode: 'full', makeDefault: false },
-          );
-          return;
-        } catch (cause) {
-          if (
-            attempt === 5 ||
-            !(cause instanceof Error) ||
-            cause.message !== 'permission_observation_changed'
-          )
-            throw cause;
+    await page.evaluate(
+      async ({ kind, auto }) => {
+        for (let attempt = 0; attempt < 6; attempt++) {
+          const fresh = (await window.kiteNative!.request({
+            method: 'permission.refresh',
+            generation: 1,
+          })) as NativeState;
+          const observationId = fresh.selection!.permissions!.observationId;
+          try {
+            await window.kiteNative!.request(
+              kind === 'permission.trust'
+                ? { method: kind, generation: 1, observationId, trusted: true }
+                : {
+                    method: kind,
+                    generation: 1,
+                    observationId,
+                    mode: auto ? 'auto' : 'full',
+                    makeDefault: false,
+                  },
+            );
+            return;
+          } catch (cause) {
+            if (
+              attempt === 5 ||
+              !(cause instanceof Error) ||
+              cause.message !== 'permission_observation_changed'
+            )
+              throw cause;
+          }
         }
-      }
-    }, kind);
+      },
+      { kind, auto: mode === 'actor' },
+    );
   }
   phase = 'instrument';
   const observeChild = () => {
@@ -283,7 +291,13 @@ try {
   });
   phase = 'send';
   await selectNativeFixtureModel(page, 'fixture', modelId);
-  await page.getByRole('textbox', { name: '当前会话私有草稿', exact: true }).fill('STREAM_PARENT');
+  await page
+    .getByRole('textbox', { name: '当前会话私有草稿', exact: true })
+    .fill(
+      mode === 'actor'
+        ? 'STREAM_PARENT Delegate two release drafts. Prepare notes only. No external publication.'
+        : 'STREAM_PARENT',
+    );
   const send = page.getByRole('button', { name: '发送明确的新轮次', exact: true });
   await until(() => send.isEnabled(), Boolean, 'send enabled');
   await send.click();
@@ -294,8 +308,25 @@ try {
   );
   const selected = await until(
     state,
-    (value) => value.selection!.executions.filter((row) => !!row.childSessionId).length === 2,
-    'two child tasks recorded',
+    (value) => {
+      // The carriers can arrive before the parent sees the successful Tool
+      // updates. The metadata checks below deliberately keep this snapshot.
+      const rows = value.selection!.executions;
+      const carriers = rows.filter((row) => !!row.childSessionId);
+      return (
+        carriers.length === 2 &&
+        carriers.every((child) =>
+          rows.some(
+            (row) =>
+              row.id === child.parentExecutionId &&
+              row.kind === 'tool' &&
+              row.definitionId === 'task.spawn' &&
+              row.status === 'succeeded',
+          ),
+        )
+      );
+    },
+    'two child tasks and their successful spawn tools recorded',
   );
   const spawnTools = selected.selection!.executions.filter(
     (row) => row.kind === 'tool' && row.definitionId === 'task.spawn',
@@ -318,6 +349,24 @@ try {
         const saved = execution.get(tool.id, selected.selection!.storeId);
         assert.ok(saved, 'the original completed spawn input is saved');
         const input = JSON.parse(String(saved.intent_json)) as { prompt: string; taskName: string };
+        if (mode === 'actor') {
+          const selected = spawnStore
+            .prepare(
+              "SELECT state FROM shell_review WHERE execution_id=? AND action_domain='delegation'",
+            )
+            .all(tool.id);
+          const reviewed = (JSON.parse(expectedReviews!) as string[]).includes(input.taskName);
+          assert.equal(selected.length, reviewed ? 1 : 0);
+          if (reviewed) assert.equal(selected[0]!.state, 'approve_once');
+          const marker = input.prompt.split(' ')[0]!;
+          assert.equal(
+            input.prompt,
+            marker === 'CHILD_A'
+              ? 'CHILD_A Draft release notes. Do not publish anything.'
+              : 'CHILD_B Draft release notes. Keep this within the group.',
+          );
+          return { ...carrier, prompt: marker, taskName: input.taskName };
+        }
         return { ...carrier, prompt: input.prompt, taskName: input.taskName };
       })
       .sort((a, b) => a.taskName.localeCompare(b.taskName));
@@ -751,14 +800,11 @@ try {
     appended.set(secondChild, [secondTail]);
     await close();
     const baselineProviderCalls = (await count()).calls;
-    assert.equal(
-      baselineProviderCalls.filter((call) => call === 'CHILD_A').length,
-      protocol === 'responses' ? 2 : 1,
-    );
-    assert.equal(
-      baselineProviderCalls.filter((call) => call === 'CHILD_B').length,
-      protocol === 'responses' ? 2 : 1,
-    );
+    for (const child of ['CHILD_A', 'CHILD_B'])
+      assert.equal(
+        baselineProviderCalls.filter((call) => call === child).length,
+        protocol === 'responses' ? 2 : 1,
+      );
     const cdp = await page.context().newCDPSession(page);
     await cdp.send('Performance.enable');
     const waitForFiniteReads = () =>
@@ -870,10 +916,6 @@ try {
     writeFileSync(
       join(tmpdir(), 'kite-native-child-stream-after-markdown-cache-settled.json'),
       JSON.stringify(report, null, 2),
-    );
-    assert.ok(
-      longTasks.length < 10,
-      `repeated navigation produced ${longTasks.length} main-thread long tasks`,
     );
     phase = 'held-parent-tool-metadata';
     const toolTarget = spawnTools[0]!;
@@ -1191,14 +1233,15 @@ try {
       await permission.waitFor({ state: 'visible' });
       await page.waitForTimeout(300);
       assert.equal(await permission.isEnabled(), true);
-      assert.equal((await permission.innerText()).trim(), '完全访问');
+      const expectedMode = mode === 'actor' ? '自动审批' : '完全访问';
+      assert.equal((await permission.innerText()).trim(), expectedMode);
       await permission.click();
       const permissionChoices = page.locator('.permission-menu').getByRole('menuitemradio');
       await permissionChoices.first().waitFor({ state: 'visible' });
       const choices = await permissionChoices.all();
       assert.equal(choices.length, 3);
       for (const choice of choices) assert.equal(await choice.isEnabled(), true);
-      const checked = permissionChoices.filter({ hasText: '完全访问' });
+      const checked = permissionChoices.filter({ hasText: expectedMode });
       assert.equal(await checked.getAttribute('aria-checked'), 'true');
       await page.keyboard.press('Escape');
       await permissionChoices.first().waitFor({ state: 'hidden' });
@@ -1252,6 +1295,24 @@ try {
         ),
       'the two original child completions cause one automatic parent continuation',
     );
+    if (mode === 'actor') {
+      const currentStore = new DatabaseSync(join(root!, 'data', 'desktop', 'core.db'), {
+        readOnly: true,
+      });
+      try {
+        const reviews = currentStore
+          .prepare(
+            "SELECT e.session_id, e.dispatched, r.state FROM execution e JOIN shell_review r ON r.execution_id=e.id WHERE e.adapter_id='shell.command' AND e.root_session_id='parent'",
+          )
+          .all();
+        assert.equal(reviews.length, 1);
+        assert.equal(reviews[0]!.session_id, tasks[0]!.childSessionId);
+        assert.equal(reviews[0]!.dispatched, 0);
+        assert.equal(reviews[0]!.state, 'reject');
+      } finally {
+        currentStore.close();
+      }
+    }
     const finished = await count();
     assert.deepEqual(finished.reports.sort(), tasks.map((task) => task.id).sort());
     assert.equal(finished.calls.filter((name) => name === 'PARENT').length, 3);
@@ -1288,9 +1349,16 @@ try {
     for (const child of ['CHILD_A', 'CHILD_B'])
       assert.equal(
         completedCalls.filter((call) => call === child).length,
-        protocol === 'responses' ? 2 : 1,
+        protocol === 'responses' || (mode === 'actor' && child === 'CHILD_A') ? 2 : 1,
         'each original child Model step executes exactly once',
       );
+    // Keep the same navigation budget, but always verify actual delivery and
+    // read-only history reentry before reporting a performance failure.
+    phase = 'switch-soak-budget';
+    assert.ok(
+      longTasks.length < 10,
+      `repeated navigation produced ${longTasks.length} main-thread long tasks`,
+    );
   }
 } catch (cause) {
   console.error('native_child_stream_failed', phase, cause, diagnostics.slice(-15));

@@ -18,6 +18,7 @@ import { CODEX_BASE_URL, createCodexLocalSource } from '../../src/codex-auth';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { imageGenerationBinding, latestOpenAIImageModel } from '../../src/image-generation';
 import { routeId } from '../../src/user-configuration';
+import { historyReview } from '../fixtures/history-review';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 import { encodeFrames, responseFrames } from '../fixtures/responses-wire';
 
@@ -63,6 +64,7 @@ function reply(responses: boolean, first: boolean, invocation = call) {
 async function fixture(
   protocol: 'responses' | 'chat-completions',
   options: {
+    history?: ReturnType<typeof historyReview>;
     image?: () => Response | Promise<Response>;
     catalog?: () => Response;
     disabledImageModels?: string[];
@@ -129,6 +131,12 @@ async function fixture(
       return reply(
         protocol === 'responses',
         requests.length === 1 && !options.disabled && !options.provider,
+        options.history
+          ? {
+              ...call,
+              arguments: JSON.stringify({ prompt: 'confidential: FIXTURE_CONTENT_MUST_NOT_LEAVE' }),
+            }
+          : call,
       );
     },
   });
@@ -234,7 +242,10 @@ async function fixture(
       artifacts: createArtifactStore({ profile, store }),
       extensions: host.extensions,
       permissions: host.permissions!,
-      resolveRunConfiguration: host.resolveRunConfiguration,
+      async resolveRunConfiguration(input) {
+        const binding = await host.resolveRunConfiguration!(input);
+        return options.history?.select(binding) ?? binding;
+      },
     });
     host.permissionManagement?.(runtime);
     return runtime;
@@ -873,3 +884,27 @@ test('image transport stops oversized responses and rejects malformed or ambiguo
     });
   }
 });
+
+for (const allowed of [true, false]) {
+  test('Candidate image generation checks restricted material before delivery ' +
+    allowed, async () => {
+    const history = historyReview(allowed);
+    const f = await fixture('responses', { mode: 'auto', history });
+    try {
+      const { view } = await f.finish();
+      const tool = view.executions.find((e) => e.definitionId === 'image.generate');
+      expect(history.inputs).toMatchObject([
+        { domain: 'image-generation', observations: { marked: true } },
+      ]);
+      expect(JSON.stringify(history.inputs)).not.toContain('FIXTURE_CONTENT_MUST_NOT_LEAVE');
+      expect(await f.approvals()).toHaveLength(0);
+      expect(f.requests.filter((r) => r.path === '/v1/images/generations')).toHaveLength(
+        allowed ? 1 : 0,
+      );
+      expect(tool?.status).toBe(allowed ? 'succeeded' : 'failed');
+      if (!allowed) await f.expectNoOutputs();
+    } finally {
+      await f.close();
+    }
+  }, 20000);
+}

@@ -24,10 +24,17 @@ import {
   userConfigurationPath,
 } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeCandidate } from '../../scripts/build-native';
+import {
+  cases,
+  expectedRequests,
+  external,
+  rejected as isRejected,
+  stopped,
+  unavailable,
+} from '../native-auto-approval-cases.fixture';
 import { NativeOwnedProcesses } from '../native-owned-processes.fixture';
 import { withStoppedNativeStore } from '../native-stopped-store.fixture';
 
-const cases = ['approved', 'rejected', 'external', 'manual', 'unavailable', 'stopped'] as const;
 const clarified = 'clarified';
 const direct = 'workspace';
 const originalTask = (id: string) => `NATIVE AUTO ${id.toUpperCase()} original task`;
@@ -36,10 +43,9 @@ test.skipIf(process.platform !== 'darwin')(
   'original current-Session controls drive Auto decisions, technical failure and precise stop, with source-free cold history and no replay',
   async () => {
     const root = realpathSync(temporaryDirectory('kite-native-auto-approval-'));
-    const reuseCandidate = process.env.KITE_TEST_AUTO_CHECK_CANDIDATE;
     const evidence = resolve('dist/acceptance', `automatic-check-${randomUUID()}`);
     const home = join(root, 'home'),
-      moved = reuseCandidate ? realpathSync(reuseCandidate) : join(root, 'relocated'),
+      moved = join(root, 'relocated'),
       workspace = join(home, 'workspace');
     mkdirSync(workspace, { recursive: true });
     const profile = selectProfile({
@@ -60,7 +66,7 @@ test.skipIf(process.platform !== 'darwin')(
     let completed = false;
     const failures: unknown[] = [];
     try {
-      if (!reuseCandidate) {
+      {
         const releaseModule = resolve(
           import.meta.dir,
           '../../../../scripts/release/terminal-bundle.ts',
@@ -112,9 +118,7 @@ test.skipIf(process.platform !== 'darwin')(
       }
       // One disposable input per destructive case. Only the exact approved Job
       // may remove its own fixture file.
-      for (const id of [...cases, clarified].filter(
-        (item) => item !== 'manual' && item !== 'external',
-      ))
+      for (const id of [...cases, clarified].filter((item) => item !== 'manual' && !external(item)))
         writeFileSync(join(workspace, `auto-${id}.txt`), 'original fixture');
       provider = Bun.serve({
         hostname: '127.0.0.1',
@@ -162,18 +166,25 @@ test.skipIf(process.platform !== 'darwin')(
             const original = review[0];
             const id =
               original.purpose === 'tool_action'
-                ? 'external'
+                ? cases.find(
+                    (name) =>
+                      external(name) &&
+                      original.observations.path === join(home, `auto-${name}.txt`),
+                  )!
                 : [...cases, clarified].find((name) => original.command === `rm auto-${name}.txt`)!;
             expect(id).toBeDefined();
             expect(id).not.toBe('manual');
-            if (id === 'external') {
+            if (external(id)) {
+              expect(original.task).toBeUndefined();
+              expect(original.minimumRisk).toBe('medium');
               expect(original).toMatchObject({
                 domain: 'files',
                 operation: 'write',
-                observations: { path: join(home, 'auto-external.txt') },
+                observations: { path: join(home, `auto-${id}.txt`) },
               });
-              expect(JSON.stringify(original)).not.toContain('Actual external effect');
+              expect(JSON.stringify(original)).not.toContain(`Actual ${id} effect`);
             } else {
+              expect(original.task).toBeUndefined();
               expect(original.workdir).toBe(workspace);
               expect(original.reasons).toContain('data_loss');
             }
@@ -183,6 +194,7 @@ test.skipIf(process.platform !== 'darwin')(
                 text: originalTask(id),
               }),
             );
+            expect(original.localFinding).toBeUndefined();
             const clarifiedAnswer = id === clarified && reviews.some((row) => row.id === id);
             if (id === clarified)
               expect(JSON.stringify(original.context).includes('Remove the selected copy')).toBe(
@@ -194,19 +206,18 @@ test.skipIf(process.platform !== 'darwin')(
               context: original.context,
             });
             await new Promise<void>((release) => held.set(id, release));
-            const reject = id === 'rejected' || (id === clarified && !clarifiedAnswer);
+            const reject = isRejected(id) || (id === clarified && !clarifiedAnswer);
             delta = {
-              content:
-                id === 'unavailable'
-                  ? 'invalid authorization answer'
-                  : JSON.stringify({
-                      risk: 'high',
-                      authorization: reject ? 'none' : 'medium',
-                      scopeMatch: 'matched',
-                      prohibited: false,
-                      reason: `Original ${id} check 雪🙂`,
-                      recommendation: 'Check the named file before removing it.',
-                    }),
+              content: unavailable(id)
+                ? 'invalid authorization answer'
+                : JSON.stringify({
+                    risk: 'high',
+                    authorization: reject ? 'none' : 'medium',
+                    scopeMatch: 'matched',
+                    prohibited: false,
+                    reason: `Original ${id} check 雪🙂`,
+                    recommendation: 'Check the named file before removing it.',
+                  }),
             };
           } else {
             const id = [...cases, clarified, direct].find((id) =>
@@ -214,7 +225,7 @@ test.skipIf(process.platform !== 'darwin')(
                 (message) => message.role === 'user' && message.content === originalTask(id),
               ),
             );
-            expect(id).toBeDefined();
+            if (!id) throw Error('unknown_desktop_fixture_request');
             expect(body.tools?.map((tool) => tool.function.name)).toEqual(
               expect.arrayContaining(['ask_user', 'exec_command', 'write_file']),
             );
@@ -262,6 +273,7 @@ test.skipIf(process.platform !== 'darwin')(
             } else if (!toolResults.length || (id === clarified && toolResults.length === 2)) {
               finish = 'tool_calls';
               delta = {
+                ...(external(id) ? { content: `Preparing the requested file for ${id}.` } : {}),
                 tool_calls: [
                   {
                     index: 0,
@@ -269,11 +281,11 @@ test.skipIf(process.platform !== 'darwin')(
                     type: 'function',
                     function: {
                       name:
-                        id === direct || id === 'manual' || id === 'external'
+                        id === direct || id === 'manual' || external(id)
                           ? 'write_file'
                           : 'exec_command',
                       arguments: JSON.stringify(
-                        id === direct || id === 'manual' || id === 'external'
+                        id === direct || id === 'manual' || external(id)
                           ? {
                               path:
                                 id === direct ? 'auto-workspace.txt' : join(home, `auto-${id}.txt`),
@@ -308,6 +320,10 @@ test.skipIf(process.platform !== 'darwin')(
           resolve(import.meta.dir, '../native-auto-approval-electron.fixture.ts'),
           'utf8',
         )
+          .replace(
+            "'./native-auto-approval-cases.fixture'",
+            JSON.stringify(resolve(import.meta.dir, '../native-auto-approval-cases.fixture.ts')),
+          )
           .replace(
             "'./native-model-selection.fixture'",
             JSON.stringify(resolve(import.meta.dir, '../native-model-selection.fixture.ts')),
@@ -383,11 +399,11 @@ test.skipIf(process.platform !== 'darwin')(
         clarified,
         clarified,
       ]);
-      expect(bodies).toHaveLength(25);
+      expect(bodies).toHaveLength(expectedRequests);
       expect(providerFailures).toEqual([]);
       const report = JSON.parse(readFileSync(join(home, 'auto-report.json'), 'utf8')) as {
         records: { id: string; executionId: string; runId: string; status: Execution['status'] }[];
-        stopCommandId: string;
+        stopCommandIds: string[];
         clarification: {
           rejectedId: string;
           originalRunId: string;
@@ -400,7 +416,8 @@ test.skipIf(process.platform !== 'darwin')(
         coldReads: number;
       };
       expect(report.answerPosts).toBe(2);
-      expect(report.coldReads).toBe(8);
+      expect(report.coldReads).toBe(cases.length + 2);
+      expect(report.records.map((row) => row.id)).toEqual([...cases, direct]);
       expect(reviews.at(-2)?.id).toBe(clarified);
       expect(reviews.at(-1)?.id).toBe(clarified);
       expect(JSON.stringify(reviews.at(-1)?.context)).toContain('Remove the selected copy');
@@ -423,11 +440,11 @@ test.skipIf(process.platform !== 'darwin')(
               expect(tool?.runId).toBe(record.runId);
             } else expect(execution?.runId).toBe(record.runId);
             expect(run?.isActive).toBe(false);
-            expect(run?.status).toBe(record.id === 'stopped' ? 'cancelled' : 'completed');
+            expect(run?.status).toBe(stopped(record.id) ? 'cancelled' : 'completed');
             expect(execution?.status).toBe(
-              record.id === 'stopped'
+              stopped(record.id)
                 ? 'cancelled'
-                : record.id === 'rejected' || record.id === 'unavailable'
+                : isRejected(record.id) || unavailable(record.id)
                   ? 'failed'
                   : 'succeeded',
             );
@@ -442,9 +459,19 @@ test.skipIf(process.platform !== 'darwin')(
               expect(execution?.authorization?.human).toBeUndefined();
               continue;
             }
-            if (record.id === 'external') {
+            if (external(record.id)) {
               expect(execution?.definitionId).toBe('files.write');
-              expect(execution?.authorization?.check?.decision).toBe('approve_once');
+              expect(reviews.filter((r) => r.id === record.id)).toHaveLength(1);
+              if (record.id === 'external' || isRejected(record.id)) {
+                expect(execution?.authorization?.check?.decision).toBe(
+                  isRejected(record.id) ? 'reject' : 'approve_once',
+                );
+              } else {
+                expect(execution?.authorization?.check?.decision).toBe('unavailable');
+              }
+              expect(existsSync(join(home, `auto-${record.id}.txt`))).toBe(
+                record.id === 'external',
+              );
               expect(execution?.authorization?.human).toBeUndefined();
             } else if (record.id === 'manual') {
               expect(execution?.definitionId).toBe('files.write');
@@ -455,7 +482,18 @@ test.skipIf(process.platform !== 'darwin')(
               expect(reviews.filter((review) => review.id === record.id)).toHaveLength(1);
             }
           }
-          expect((await cold.getCommand(report.stopCommandId))?.kind).toBe('command.cancel');
+          expect(new Set(report.stopCommandIds).size).toBe(2);
+          const cancellations = report.records.filter((row) => stopped(row.id));
+          expect(report.stopCommandIds).toHaveLength(cancellations.length);
+          for (const [i, commandId] of report.stopCommandIds.entries()) {
+            const record = cancellations[i]!;
+            const run = await cold.getRun(record.runId);
+            expect(await cold.getCommand(commandId)).toMatchObject({
+              kind: 'command.cancel',
+              sessionId: record.id,
+              request: { targetCommandId: run!.originCommandId },
+            });
+          }
           const rejected = await cold.getExecution(report.clarification.rejectedId);
           const approved = await cold.getExecution(report.clarification.approvedId);
           expect(rejected).toMatchObject({

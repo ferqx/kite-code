@@ -30,6 +30,7 @@ import { createChildConfiguration } from '../../src/child-configuration';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { defaultTaskRoles } from '../../src/task-configuration';
 import { routeId } from '../../src/user-configuration';
+import { historyReview } from '../fixtures/history-review';
 import { legacyWorktreeModel } from '../fixtures/legacy-worktree-model';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 import { localModelConfiguration } from '../fixtures/user-configuration-fixture';
@@ -51,7 +52,12 @@ async function until<T>(
     await Bun.sleep(10);
   }
 }
-async function fixture(requirePlan = false, defaultRootCase = false, moveBase = false) {
+async function fixture(
+  requirePlan = false,
+  defaultRootCase = false,
+  moveBase = false,
+  history?: ReturnType<typeof historyReview>,
+) {
   const root = defaultRootCase
     ? process.env.KITE_WORKTREE_HOME_ROOT
     : persistentWorktreeDirectory('kite-worktree-policy-');
@@ -447,7 +453,10 @@ async function fixture(requirePlan = false, defaultRootCase = false, moveBase = 
     store = await openSqliteStore(profile);
     runtime = createRuntime({
       ...host,
-      resolveRunConfiguration: legacyWorktreeModel(host.resolveRunConfiguration!),
+      resolveRunConfiguration: legacyWorktreeModel(async (input) => {
+        const binding = await host.resolveRunConfiguration!(input);
+        return history?.select(binding) ?? binding;
+      }),
       resolveChildRunConfiguration: legacyWorktreeModel(host.resolveChildRunConfiguration!),
       permissions: host.permissions!,
       store: moveBase
@@ -1565,3 +1574,30 @@ native(
   },
   60000,
 );
+
+for (const allowed of [true, false]) {
+  native(
+    'Candidate worktree review covers only the frozen checkout ' + allowed,
+    async () => {
+      const history = historyReview(allowed);
+      const f = await fixture(false, false, false, history);
+      let failure: unknown;
+      try {
+        const baseOid = f.git('rev-parse', 'HEAD');
+        const result = await f.run('auto-create', 'auto');
+        expect(history.inputs).toMatchObject([{ domain: 'worktree', observations: { baseOid } }]);
+        const tool = result.executions.find((e) => e.definitionId === 'git.worktree');
+        expect(tool?.authorization?.dispatched).toBe(allowed);
+        expect(existsSync(f.target)).toBe(allowed);
+        if (allowed) await f.run('auto-remove', 'auto');
+        expect(history.inputs).toHaveLength(1);
+        expect(existsSync(f.target)).toBeFalse();
+      } catch (error) {
+        failure = error;
+      } finally {
+        await f.close(failure);
+      }
+    },
+    30000,
+  );
+}

@@ -15,6 +15,7 @@ import {
 } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { routeId } from '../../src/user-configuration';
+import { historyReview, scopedAssignments } from '../fixtures/history-review';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 function finish(reason: 'stop' | 'tool_calls'): ModelEvent {
@@ -39,7 +40,7 @@ async function until<T>(label: string, read: () => Promise<T | undefined>) {
 }
 
 for (const mode of ['accept_edits', 'auto'] as const) {
-  test(`${mode} delivers exact builtin messages both ways without approval, while explicit new work uses normal authorization`, async () => {
+  test(`${mode} delivers exact builtin messages both ways without manual approval, while explicit new work uses normal authorization`, async () => {
     const root = temporaryDirectory('kite-agent-mail-permissions-');
     const workspace = join(root, 'work');
     const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'owned' });
@@ -63,6 +64,9 @@ for (const mode of ['accept_edits', 'auto'] as const) {
       }),
     );
     const reviews: ModelRequest[] = [];
+    const history = historyReview(false);
+    const assignments = historyReview(true);
+    let selectHistory = false;
     const host = createDefaultProcessConfiguration({
       profile,
       userConfigurationPath,
@@ -133,11 +137,13 @@ for (const mode of ['accept_edits', 'auto'] as const) {
       artifacts: createArtifactStore({ profile, store }),
       modelConcurrency: 3,
       resolveRunConfiguration: async (input) => ({
-        ...(await host.resolveRunConfiguration!(input)),
+        ...(selectHistory
+          ? history.select(await host.resolveRunConfiguration!(input))
+          : assignments.delegation(await host.resolveRunConfiguration!(input))),
         model: parent,
       }),
       resolveChildRunConfiguration: async (input) => ({
-        ...(await host.resolveChildRunConfiguration!(input)),
+        ...assignments.delegation(await host.resolveChildRunConfiguration!(input)),
         model: child,
       }),
     });
@@ -255,6 +261,32 @@ for (const mode of ['accept_edits', 'auto'] as const) {
       expect((await store.getView(childSessionId)).runs.map(({ id }) => id)).toEqual(before);
       expect(childRequests).toHaveLength(childCalls);
       expect(reviews).toEqual([]);
+      expect(assignments.inputs.map((t) => t.operation)).toEqual(
+        mode === 'auto' && scopedAssignments ? ['task.spawn', 'task.message', 'task.message'] : [],
+      );
+
+      if (mode === 'auto') {
+        selectHistory = true;
+        await begin(
+          'restricted',
+          'Keep the restricted brief in this conversation.',
+          call('follow_up_agent', {
+            target,
+            message: 'confidential: FIXTURE_CONTENT_MUST_NOT_LEAVE',
+          }),
+        );
+        await settled('restricted');
+        selectHistory = false;
+        expect(history.inputs).toMatchObject([
+          { domain: 'delegation', observations: { sensitive: true } },
+        ]);
+        expect(JSON.stringify(history.inputs)).not.toContain('FIXTURE_CONTENT_MUST_NOT_LEAVE');
+        const attempted = (await store.listExecutions('root')).find(
+          (e) => e.definitionId === 'task.follow_up',
+        );
+        expect(attempted?.authorization?.dispatched).toBe(false);
+        expect(childRequests).toHaveLength(childCalls);
+      }
 
       await begin(
         'follow',

@@ -51,6 +51,7 @@ export class UnifiedExecution {
   }
   interactionScope(scope: ToolScope, executionId: string) {
     return {
+      artifacts: this.options.artifacts,
       expectedStoreId: identity(scope).originStoreId,
       owner: scope.owner,
       executionId,

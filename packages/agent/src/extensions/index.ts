@@ -639,6 +639,14 @@ export interface PermissionDecision {
 }
 export interface Permissions {
   readonly shellReviewer?: {
+    /** Isolated review evaluation only. The default Service never opts in. */
+    actionHistory?: boolean;
+    /** Trusted host binding. Absent on default and recovered runs. Never applies to Shell. */
+    evidenceDomains?: readonly import('../permissions/action-risk').ActionRisk['domain'][];
+    /** Sealed local effect observations. Unavailable except on explicitly bound non-Shell hosts. */
+    actionObservations?: ReadonlyMap<string, import('../execution/action-proof').ReviewImpact>;
+    /** Trusted host registration by the full action fingerprint. Never read from a model or a tool description. */
+    actionImpacts?: ReadonlyMap<string, import('../execution/action-proof').ReviewImpact>;
     model: import('@kite-ai/ai').ModelAdapter;
     modelId: string;
     binding: string;

@@ -3,6 +3,7 @@ import { expect } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { scopedAssignments } from '../fixtures/history-review';
 import { fixture, nativeTest, until } from './shell-configuration.fixture';
 
 for (const answer of ['reject', 'approve_once', 'ask_user'] as const) {
@@ -184,12 +185,17 @@ for (const scenario of [
         );
         const db = new Database(f.profile.databasePath, { readonly: true });
         try {
-          const records = db.query('SELECT state,reason,ended_at FROM shell_review').all() as {
+          const records = db
+            .query('SELECT state,reason,ended_at FROM shell_review WHERE action_domain IS NULL')
+            .all() as {
             state: string;
             reason: string;
             ended_at: number;
           }[];
           expect(records).toHaveLength(scenario === 'manual' ? 0 : 1);
+          expect(
+            db.query("SELECT state FROM shell_review WHERE action_domain='delegation'").all(),
+          ).toEqual(scenario === 'child' && scopedAssignments ? [{ state: 'approve_once' }] : []);
           if (scenario === 'cancel') expect(records[0]?.reason).toBe('shell_review_cancelled');
           expect(records.every((r) => r.ended_at > 0)).toBe(true);
         } finally {

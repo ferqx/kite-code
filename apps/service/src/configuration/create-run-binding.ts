@@ -123,6 +123,8 @@ import {
   reviewBindings,
   reviewCapabilities,
   savedBatchFetch,
+  scopedReviewContract,
+  type ToolReview,
 } from './shared';
 
 export function createRunBinding(processBindings: ReturnType<typeof createBindings>) {
@@ -182,7 +184,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       optionalProviderTools?: readonly string[];
       readOnlyTask?: boolean;
       readOnlyTaskDescription?: string;
-      toolReview?: boolean;
+      toolReview?: ToolReview;
       defaultAutoReview?: 'shell_risk' | 'deterministic' | 'dangerous_shell' | null;
     },
     recovery?: ReturnType<typeof readServiceRecoverySnapshot>['recovery'] & {
@@ -947,7 +949,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           signal?.throwIfAborted();
         }
         return createShellConfiguration({
-          reviewComputer: toolReview,
+          reviewComputer: !!toolReview,
           automaticShellReview: defaultAutoReview === 'dangerous_shell',
           scriptEngine: sandboxJavaScript(),
           async resolveInput(context, name) {
@@ -1893,7 +1895,11 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             ...(mcpConnectionReviewHandoff ? { mcpConnectionReviewHandoff: true } : {}),
             ...(mcpHumanConnectionReviewHandoff ? { mcpHumanConnectionReviewHandoff: 1 } : {}),
             ...(shellReviewEquivalence ? { shellReviewEquivalence: 1 } : {}),
-            ...(toolReview ? { toolReview: actionReviewContract } : {}),
+            ...(toolReview
+              ? {
+                  toolReview: toolReview === 'scoped' ? scopedReviewContract : actionReviewContract,
+                }
+              : {}),
             ...(shellReviewWorktree ? { shellReviewWorktree: 1 } : {}),
             ...(!recovery
               ? { contextTokenModelBindingDigest }

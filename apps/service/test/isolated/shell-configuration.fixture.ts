@@ -101,12 +101,35 @@ function endpoint(
       const body = (await request.json()) as Record<string, unknown>;
       requests.push(body);
       const messages = body.messages as { role: string; content: string }[];
+      const packet = messages.filter((m) => m.role === 'user').at(-1)?.content;
+      if (child && review && packet?.startsWith('Recorded events\n')) {
+        const operation = JSON.parse(packet.split('\n').at(-1)!);
+        if (operation.domain !== 'delegation' || operation.operation !== 'task.spawn')
+          throw new Error('unexpected_child_review');
+        const content = JSON.stringify({
+          review: {
+            risk: 'medium',
+            authorization: 'high',
+            scope: 'within',
+            prerequisite: 'none',
+            reason: 'The assigned work is in scope.',
+          },
+        });
+        const chunk = JSON.stringify({
+          id: 'handoff',
+          object: 'chat.completion.chunk',
+          created: 1,
+          model: body.model,
+          choices: [{ index: 0, delta: { content }, finish_reason: 'stop' }],
+        });
+        return new Response('data: ' + chunk + '\n\ndata: [DONE]\n\n', {
+          headers: { 'content-type': 'text/event-stream' },
+        });
+      }
       let reviewPayload: Record<string, unknown> | undefined;
       if (review) {
         try {
-          const parsed = fixtureReviewRequest(
-            messages.filter((row) => row.role === 'user').at(-1)?.content ?? '',
-          ) as Record<string, unknown>;
+          const parsed = fixtureReviewRequest(packet ?? '') as Record<string, unknown>;
           if (
             parsed?.purpose === 'tool_action' ||
             parsed?.purpose === 'dangerous_shell' ||
@@ -280,6 +303,7 @@ function endpoint(
 export async function fixture(
   options: {
     historicalScope?: boolean;
+    includeActionHistory?: boolean;
     mode?: 'full' | 'accept_edits' | 'auto';
     review?:
       | 'approve_once'
@@ -529,6 +553,8 @@ export async function fixture(
     // Only the old explicit-scope approval cases need the earlier model surface.
     async resolveRunConfiguration(input) {
       const selected = await host.resolveRunConfiguration!(input);
+      if (options.includeActionHistory && selected.permissions?.shellReviewer)
+        selected.permissions.shellReviewer.actionHistory = true;
       const read = selected.readStepCapabilities;
       if (!options.historicalScope || !read) return selected;
       return {
