@@ -87,7 +87,7 @@ async function checkFileReference(page: import('playwright').Page, width: number
       };
     });
   const underline = { line: 'underline', style: 'dashed', thickness: '0.65px', softened: true };
-  const linkColor = { light: 'rgb(20, 95, 186)', dark: 'rgb(114, 183, 255)' };
+  const linkColor = { light: 'rgb(20, 95, 186)', dark: 'rgb(76, 158, 255)' };
   const checkFileLinkStyles = async (theme: 'light' | 'dark') => {
     const web = page.locator('a[href="https://example.com/markdown"]').first();
     assert.equal(await web.evaluate((node) => getComputedStyle(node).color), linkColor[theme]);
@@ -241,7 +241,7 @@ async function checkFileReference(page: import('playwright').Page, width: number
   });
   assert.equal(
     await noteTitle.evaluate((node) => getComputedStyle(node).color),
-    'rgb(128, 183, 255)',
+    'rgb(96, 165, 255)',
   );
   await region.screenshot({ path: path.join(artifact, `file-reference-dark-${width}.png`) });
   await link.hover();

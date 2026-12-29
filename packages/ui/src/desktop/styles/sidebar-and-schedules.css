@@ -377,7 +377,7 @@
   --message-tint: #323232;
   --diagram-accent: var(--info-foreground);
   --diagram-secondary: var(--identity-secondary);
-  --markdown-link-color: #72b7ff;
+  --markdown-link-color: #4c9eff;
   --destructive: #ff8c7d;
   --destructive-fill: #ad2d34;
   --destructive-fill-hover: #bd3539;
@@ -387,14 +387,15 @@
   --attention-background: color-mix(in srgb, var(--attention-foreground) 12%, var(--card));
   --permission-full-foreground: var(--attention-foreground);
   --success: #4ade91;
-  --info-foreground: #80b7ff;
+  --info-foreground: #60a5ff;
+  --info-tint: #125aff;
   --prompt-skill-foreground: var(--important-foreground);
   --prompt-skill-background: color-mix(in srgb, var(--prompt-skill-foreground) 13%, var(--card));
-  --info-background: color-mix(in srgb, var(--info-foreground) 12%, var(--card));
+  --info-background: color-mix(in srgb, var(--info-tint) 12%, var(--card));
   --info-border: color-mix(in srgb, var(--info-foreground) 75%, var(--card));
   --important-foreground: #d6a2ff;
   --identity-secondary: #41dcd2;
-  --child-agent-blue: #80bbff;
+  --child-agent-blue: #5aa6ff;
   --child-agent-purple: #cfa7ff;
   --child-agent-green: #41e69a;
   --child-agent-amber: #ffc45a;

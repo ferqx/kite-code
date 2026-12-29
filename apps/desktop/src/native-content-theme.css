@@ -207,7 +207,7 @@
   .client-main-panel
   .typeset-chat
   :is(.hljs-attr, .hljs-variable, .hljs-property) {
-  color: #92c5ff;
+  color: #70b2ff;
 }
 
 [data-theme="dark"] .kite-client .client-main-panel .typeset-chat .hljs-number {

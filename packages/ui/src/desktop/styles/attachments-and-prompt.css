@@ -1032,7 +1032,7 @@ html[data-platform="macos"] .image-gallery-toolbar {
   font-size: 12px;
 }
 .kite-client .prompt-context-labels button:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--info-foreground) 20%, var(--card));
+  background: color-mix(in srgb, var(--info-tint, var(--info-foreground)) 20%, var(--card));
 }
 .kite-client .prompt-context-labels button:focus-visible {
   outline: 1px solid var(--info-foreground);

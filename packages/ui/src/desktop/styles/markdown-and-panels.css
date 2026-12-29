@@ -706,6 +706,9 @@
   height: 16px;
   flex: none;
 }
+[data-theme="dark"] .kite-client .typeset-chat .markdown-alert[data-alert="note"] {
+  background: color-mix(in srgb, var(--info-tint) 9%, transparent);
+}
 .kite-client .typeset-chat .markdown-alert[data-alert="tip"] {
   --markdown-alert-accent: var(--success);
 }
@@ -789,7 +792,7 @@
 .kite-client .typeset-chat .hljs-title,
 .kite-client .typeset-chat .hljs-built_in,
 .kite-client .typeset-chat .hljs-attr {
-  color: light-dark(#275e90, #89bfff);
+  color: light-dark(#275e90, #65adff);
 }
 .kite-client .typeset-chat .hljs-number,
 .kite-client .typeset-chat .hljs-literal {
