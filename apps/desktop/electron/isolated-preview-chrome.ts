@@ -6,7 +6,7 @@ import desktopFontsCss from '@kite-ai/ui/desktop/fonts.css' with { type: 'text' 
 export const isolatedPreviewChromeCss = `${desktopFontsCss}
 .kite-office-chrome, .kite-file-preview-chrome, .kite-office-preview-document {
   color-scheme: light dark;
-  --office-background: light-dark(#fff, #1d1d1d);
+  --office-background: light-dark(#fff, #181818);
   --office-card: light-dark(#fff, #242424);
   --office-composer: light-dark(#f2f2f2, #2e2e2e);
   --office-foreground: light-dark(#222, #e0e0e0);

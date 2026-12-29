@@ -525,7 +525,7 @@ test('acrylic fallback replaces the backdrop without rebuilding Root and recover
   expect(root.colors.at(-1)).toBe('#ffffff');
   dark = true;
   window.messages.get(0x001a)!();
-  expect(root.colors.at(-1)).toBe('#1d1d1d');
+  expect(root.colors.at(-1)).toBe('#181818');
   applied = true;
   window.once('native-show', () => expect(root.colors.at(-1)).toBe('#00000000'));
   value.show();

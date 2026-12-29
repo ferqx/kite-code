@@ -1867,7 +1867,7 @@ export async function verifySidebarActions(browser: Browser, url: string, artifa
         ),
       );
       const day = 'rgb(255, 255, 255)';
-      const night = 'rgb(29, 29, 29)';
+      const night = 'rgb(24, 24, 24)';
       assert.deepEqual(previews, [[day, night], [day], [night]]);
       const options = page.locator('.theme-options');
       const selected = options.locator('.theme-option:has(input:checked)');

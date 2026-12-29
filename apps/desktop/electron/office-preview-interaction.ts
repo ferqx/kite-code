@@ -153,8 +153,7 @@ function installInteraction(
   style.textContent =
     chromeCss +
     `
-body{background:#fff!important}
-@media(prefers-color-scheme:dark){body{background:#1d1d1d!important}}
+body{background:var(--office-background)!important}
 body .kite-office-chrome.kite-office-request-trigger,body .kite-office-chrome.kite-thumbnail-rail,body .kite-thumbnail-rail .kite-thumbnail-button,body .kite-thumbnail-rail .kite-thumbnail-number,body .kite-office-chrome.kite-word-rail,body .kite-word-rail .kite-word-page-button,body .kite-word-rail .kite-word-number{font-family:var(--office-font)!important}
 body.kite-present .main>.slide-container{display:none!important}body.kite-present .main>.slide-container.kite-current{display:flex!important}
 `;

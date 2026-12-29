@@ -350,7 +350,7 @@
   overflow: visible;
 }
 [data-theme="dark"] {
-  --background: #1d1d1d;
+  --background: #181818;
   --page-background: var(--background);
   --card: #242424;
   --field-background: #2e2e2e;

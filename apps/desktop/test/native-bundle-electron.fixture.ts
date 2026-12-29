@@ -549,7 +549,7 @@ async function readOriginalTheme(page: import('playwright').Page, cold: boolean)
       await page.evaluate(
         () => getComputedStyle(document.querySelector('.client-main-panel')!).backgroundColor,
       ),
-      appearance.dark ? 'rgb(29, 29, 29)' : 'rgb(255, 255, 255)',
+      appearance.dark ? 'rgb(24, 24, 24)' : 'rgb(255, 255, 255)',
     );
   }
   async function choose(preference: 'dark' | 'light' | 'system', label: string) {
