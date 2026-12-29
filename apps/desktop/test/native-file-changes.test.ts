@@ -230,10 +230,45 @@ test('only a unique exact delivery path in the observed assistant Run can redire
       };
     };
     const lookup = (path: string) => f.manager.replyDelivery({ ...input, path });
+    // A historical reply must still resolve the exact target used by its card
+    // after the workspace bytes have changed or disappeared.
+    const relativePath = 'slides/' + file.name;
+    const original = join(f.workspace, relativePath);
+    mkdirSync(dirname(original));
+    writeFileSync(original, 'original');
+    const card = await lookup(relativePath);
+    expect(card).toEqual(file);
+    writeFileSync(original, 'replacement');
+    expect(await lookup(relativePath)).toEqual(card);
+    rmSync(original);
+    expect(await lookup(relativePath)).toEqual(card);
     for (const value of [path, './slides/预览 #1.svg', '/project/slides/预览 #1.svg'])
       expect(await lookup(value)).toEqual(file);
     for (const value of ['预览 #1.svg', '/unknown/预览 #1.svg', './../slides/预览 #1.svg'])
       expect(await lookup(value)).toBeUndefined();
+    const alias = 'slides/预览 #1.SVG';
+    const verified = {
+      ...file,
+      replyTargetKeys: [
+        createHash('sha256')
+          .update(JSON.stringify(['store', 's', message.id, alias]))
+          .digest('hex'),
+      ],
+    };
+    const query = f.client.queryOutputFiles;
+    f.client.queryOutputFiles = async ({ scope }) => ({
+      scope,
+      items: [verified],
+      collections: [],
+      revision: '1',
+    });
+    expect(await lookup(alias)).toEqual(verified);
+    expect(await lookup(relativePath)).toBeUndefined();
+    f.messages.set('other', { ...message, id: 'other' });
+    expect(
+      await f.manager.replyDelivery({ ...input, messageId: 'other', path: alias }),
+    ).toBeUndefined();
+    f.client.queryOutputFiles = query;
     ambiguous = true;
     await expect(lookup(path)).rejects.toMatchObject({ code: 'file_editor_target_unavailable' });
     ambiguous = false;

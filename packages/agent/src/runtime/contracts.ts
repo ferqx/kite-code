@@ -322,6 +322,7 @@ export function sealSources(sources: ContextSources | undefined): ContextSources
   return Object.freeze({
     ...(sources.freezeSessionSystem ? { freezeSessionSystem: true as const } : {}),
     capture,
+    ...(sources.finalFile && { finalFile: sources.finalFile.bind(sources) }),
     ...(sources.verifyWorktreeActivity && {
       verifyWorktreeActivity: sources.verifyWorktreeActivity.bind(sources),
     }),

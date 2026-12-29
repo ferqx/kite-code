@@ -474,6 +474,18 @@ export function literalOutput(name: string, args: readonly string[]) {
   return pos === values.length ? text : undefined;
 }
 
+// Negative filter for a write *request*, never evidence of read authority.
+// The read planner must still verify every operand and the checkout identity.
+export function inspectionInvocation([name, ...args]: readonly string[]) {
+  if (!name) return false;
+  if (name === 'git') return !!gitQuery(args, false);
+  if (name === 'echo' || name === 'printf') return literalOutput(name, args) !== undefined;
+  return (
+    (programs.has(name) || ['pwd', 'ls', 'date', 'rg'].includes(name)) &&
+    operands(name, args) !== undefined
+  );
+}
+
 function leaf(ctx: ReadContext, argv: readonly string[]) {
   const [raw, ...args] = argv;
   const name = process.platform === 'win32' ? raw?.replace(/^(git|rg)\.exe$/, '$1') : raw;

@@ -60,7 +60,7 @@ export {
   type ShellProcessEvidence,
   shellProcessEvidenceEnded,
 } from './shell-process-evidence';
-export { ShellScratch } from './shell-scratch';
+export { ProjectChangeBudget, ShellScratch } from './shell-scratch';
 export { stageWindowsGitBash } from './windows-git-bash';
 export { windowsGitBashPreparation } from './windows-git-bash-preparation';
 export {
@@ -378,15 +378,24 @@ function shellJob(
         configuration.trustedWorkerLaunch?.(command, context),
       );
       const confined = startPhase('prepare', () => prepare?.(command, shell, context));
-      if (confined?.prepareView) {
+      if (confined?.prepareView || (confined?.prepareInputs && !trusted)) {
+        let preparingInputs = false;
         try {
-          await confined.prepareView(context.signal);
+          if (confined.prepareView) await confined.prepareView(context.signal);
+          if (confined.prepareInputs && !trusted) {
+            preparingInputs = true;
+            await confined.prepareInputs();
+          }
           context.signal.throwIfAborted();
         } catch (cause) {
           confined.cleanup();
           throw new JobStartError(
             undefined,
-            context.signal.aborted ? 'shell_start_cancelled' : 'project_view_unavailable',
+            context.signal.aborted
+              ? 'shell_start_cancelled'
+              : preparingInputs
+                ? 'shell_input_changed'
+                : 'project_view_unavailable',
             { cause },
           );
         }
@@ -548,7 +557,11 @@ function shellJob(
         get reference() {
           return {
             nonce,
-            ...(collection?.documentOrigin ? { documentOrigin: collection.documentOrigin } : {}),
+            ...(collection?.documentOrigin
+              ? { documentOrigin: collection.documentOrigin }
+              : collection?.outputIdentity
+                ? { outputDirectoryOnly: true }
+                : {}),
             processGroupId: state.groupId ?? null,
             supervisorPid: proc.pid ?? null,
             ...(state.readyEvidence
@@ -582,6 +595,7 @@ function shellJob(
       if (
         confined?.hostScope &&
         !gui &&
+        !confined.hasSelectedInputs &&
         !confined.recoveryGrant &&
         (!collection ||
           (collection.outputIdentity &&
@@ -775,7 +789,9 @@ function shellJob(
                   Number.isSafeInteger(frame.exitCode) &&
                   !hasFailure &&
                   (frame.outcome === 'succeeded' || frame.outcome === 'failed')
-                    ? { executionCwd: launch.cwd }
+                    ? {
+                        executionCwd: launch.cwd,
+                      }
                     : {}),
                   exitCode: typeof frame.exitCode === 'number' ? frame.exitCode : null,
                   processGroupId: state.groupId ?? null,

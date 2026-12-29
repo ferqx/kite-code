@@ -131,6 +131,12 @@ export const WebLinkContext = createContext<((url: string) => void) | undefined>
 
 function absoluteMarkdownPath(href: string): string | undefined {
   try {
+    if (/^file:/i.test(href)) {
+      if (!/^file:\/\/\/(?!\/)/i.test(href) || /[?#\\]|%(?:2f|5c)/i.test(href)) return;
+      const local = decodeURIComponent(href.slice('file://'.length));
+      if (/[\\\p{Cc}]/u.test(local) || local.split('/').includes('..')) return;
+      return local.replace(/^\/(?=[a-z]:\/)/i, '');
+    }
     const path = decodeURIComponent(href);
     if (/\p{Cc}/u.test(path)) return;
     if (/^(?:[a-z]:[/\\][^/\\]|\/[^/])/i.test(path)) return path;
@@ -213,7 +219,7 @@ function MarkdownLink({
       </a>
     );
   const path = decodeMarkdownHref(href);
-  const reference = markdownFileLineReference(path);
+  const reference = /^file:/i.test(href) ? undefined : markdownFileLineReference(path);
   if (reference) return <MarkdownFileLink {...reference}>{children}</MarkdownFileLink>;
   const absolute = absoluteMarkdownPath(href);
   if (absolute)

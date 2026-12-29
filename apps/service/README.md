@@ -737,7 +737,6 @@ Process assembler 把 source factory 绑定到真实 Runtime，macOS／Windows s
 
 同一正式 assembler 现按实际平台选包内 Windows stdio guardian，Source approval、原 SQL Job／parent input／capture digest、最后准入与 wire freshness 不另建路径。Windows executable 只收绝对 `.exe`＋原 argv；当前 `.cmd`／`.bat` 明确拒绝，无 COMSPEC／PATH fallback。原 Job／HANDLE／FILETIME、实际 guardian reap 与 observation close 的 v3 归[Agent MCP owner](../../packages/agent/src/mcp/README.md#windows-stdio-所属-job)，不借 Shell 权限或旧 Host carrier。本机[完整封装默认链](test/isolated/mcp-source-packaged-default.test.ts)核资产进入清单、实际默认来源／Tool／准确取消和 cold 原 Command／Execution／完整输出零 Provider／RPC；Windows 原生分支及 installed 维护／版本链仍待验，不将本机邻接计为资格。
 
-
 普通 `mcp.sources.list@1` 提供冻结原 Run 安全目录与完整分页，`builtin.mcp.sources/mcp.sources` Query 读取当前安全目录，二者均不连接或查询 vault。来源批准和凭据绑定分别通过普通 Action、原 question accepted decision 与 HostMutation 保存；它们不替代 Workspace trust 或 Tool grant。`mcp.connect` 创建真实 `mcp.source.connection@1` Job，连接 Tool、Job、远端 Tool 各自授权。Job input 只有原 Store、safe server/config/capture digest、原 parent Execution/input digest、operation key 和 bootstrap ID。源/变量/批准/credential binding 在实际 vault/DNS、HTTP request 或 guardian spawn 前复核；拒绝、取消与无法确认 handle 停止保持准确原事实。HTTP loopback 只在可信测试选项中开放，stdio 资格及公共制品仍按实际日志记录。
 
 `search_tools` 以 `source` 类型取得的成功模型结果由原 owner 纯呈现为 `items[].server_id`、`connected` 和 `next_cursor`，与后续连接／搜索的准确参数同名；工具搜索可用 `server_name` 匹配唯一的 `name`，优先原名，再尝试忽略大小写，始终与 `server_id` 互斥。来源查询支持 `source=plugin`，按受管插件身份先筛选后分页。单独传名称列出该服务工具，可加 `query` 过滤或用 `limit` 限制条数。静态注册使用注册 ID 作为服务名。解析只使用当前步骤已选来源，连接和授权仍绑定稳定 ID。原 ToolResult 保留 `id`，Query 保留 `id/nextAfterId`，来源目录本身不触发连接、vault 读取或权限豁免。[来源配置回归](test/isolated/mcp-source-configuration.test.ts)核原目录、下一模型字段及实际连接身份。
@@ -1135,7 +1134,6 @@ reconciled 回执只投影原 Store／Session、Command 和公开 RecoveryReport
 
 [真实HTTP诊断](test/isolated/host-status.test.ts)核默认装配、当前控制变化、坏配置、不可用Store、零业务写入/Provider/凭据访问与真实Shell资产；Shell共享检查另由[实际Shell回归](test/isolated/shell-configuration.test.ts)核正常派发不变。
 
-
 ## 有条件 Skill Workflow
 
 2026-11-02 已完整退役执行实现和客户端入口；六工具、契约编译器、verifier／compensator 与 manual 目录不再注册。旧配置不能启用执行，旧激活请求明确拒绝。普通 Skill 知识和 Planning 的通用 extension input 保留；原记录只读不重放，旧配置仅按维护格式保留原字节。验证归[退役回归](test/isolated/tool-retirement.test.ts)。
@@ -1186,7 +1184,7 @@ Browser 工具在授权和执行时读取当前开关，技能加载和资源读
 
 内置 Office Skill 的目录和运行快照按 `office.*` 配置 ID 绑定，`load_skill` 将其解析到对应的 `builtin:office.*` 来源。OfficeCLI 的三个基础技能沿用 `office.docx`、`office.xlsx` 和 `office.pptx`，其他 OfficeCLI 技能各有独立 ID，`office.pdf` 沿用 PDF 来源。内置项可与用户同名 Skill 共存。默认受管 Shell 从[进程装配](src/process-service.ts)取得 `KITE_OFFICE_SKILLS_DIR` 及对应只读范围，OfficeCLI 命令从当前 Shell 环境解析并沿原权限执行。参见 [Office 资源](../../packages/agent/src/tools/documents/README.md#内置-office-skills)。
 
-Service 校验 PDF helper 的摘要，并通过 `KITE_DOCUMENTS_HELPER` 和 `KITE_DOCUMENTS_BUN` 将路径交给受管 Shell。 [固定资产与执行边界](../../packages/agent/src/tools/documents/README.md#固定资产与执行边界)
+默认 Shell 不注入文档助手、任务草稿和输出目录变量。办公技能使用普通文件路径。
 
 每次发现仍重新读取全部启用位置及内容版本；独立位置的 I/O 每批最多四项并发，结果按原配置顺序汇总后才发布绑定。完成顺序不决定重复物理位置的配置身份，原首项即使 digest 不匹配也保留其 ID，并将双方标为重复不可用。分页不缓存发现结果，后续页仍核当前字节与完整 revision。[目录测试](test/isolated/skill-catalogue.test.ts)覆盖同批别名、跨批重复、禁用项及新版本拒绝旧绑定；[Run 选择测试](test/isolated/skill-selection.test.ts)核准确 root/child 继承。
 
@@ -1507,17 +1505,23 @@ owned navigate沿原35秒默认／既有配置请求预算，不再被普通私�
 
 ## 办公文件交付与工作副本
 
-发布前，[工作副本绑定](src/configuration/session-documents.ts)从同一任务的取回记录生成原件摘要和相对路径。仅宿主将这些路径交给固定发布进程核对原件。Auto 下通过 `read_file` 请求当前任务受管临时目录内的 HTML 预览时，Service 直接返回 `private_html_preview`，不派发读取，不申请额外目录权限。其他文件仍走原有权限判断。
+当前 Service 通过[执行身份](src/configuration/shell-inputs.ts)解析可读输入，普通文件交付由主会话最终消息中的链接决定。没有运行时文档请求目录或专用发布进程。
 
 `output_library` 提供 `GET /v1/output-library`。Service 使用认证主体和请求 Store 调用[存储查询](../../packages/agent/src/storage/sqlite/output-collection.ts)，按登记的产物和来源会话名称筛选，每页最多 50 件。翻页键包含发布时间、原 Session 和记录键。会话被请求移除后不再出现在目录中。目录只交付展示元数据，文件解析和原件流继续使用原会话端点。 [跨包读取约束](../../docs/active/private-artifact-storage.md#当前办公交付与编辑边界)
 
 `output_library_removal` 提供 `POST /v1/output-library/remove`。请求绑定 Store、原会话与精确文件 target。Service 验证主体、根会话及原件引用后保存该主体的目录移除记录，重复请求返回同一 target。目录在分页前过滤该记录，会话交付和原件仍可读取。 [HTTP 回归](test/isolated/output-files.test.ts)
 
-默认生产装配独立准备通用 Shell，并只读提供已核验的 PDF helper、字体和内置 Skill 资源。用户选定的 Skill 经通用权限和 Shell 路径使用自身依赖。[命令绑定](src/configuration/create-run-binding.ts)持有[任务临时目录](../../packages/agent/src/jobs/README.md#跨调用临时目录)，共享给同会话、同工作区的受管 Shell，并在绑定释放时发起回收。Service 启动后在后台复查持久的临时目录分配，关闭时等待本轮复查。[历史交付取回](src/configuration/session-documents.ts)按原主体、会话和精确文件 ID 解析交付引用。macOS 受管草稿目录的历史查询与取回在 Job 准备时解析一次选择器，复验助手身份后准备本次请求的私有输入。程序路径由已核实的安装绑定提供，普通临时脚本不能借此读取历史交付或原件核验记录。[来源核验](src/configuration/document-origin.ts)将原 Shell Job、父调用、工作区身份与交付路径关联。默认安全读取本地文件，缺失或显式取历史版本时流式校验归档。任务绑定在会话和工作区内保留原件摘要或缺失状态，随 Job 提供给发布助手。真实 Shell Job 在私有持久 staging 分配后才启动，`KITE_OUTPUT_DIR` 由宿主派生。交付归[现有 Files/Job owner](../../packages/agent/src/business/output-collection.README.md)。
+[命令绑定](src/configuration/create-run-binding.ts)只为主会话提供宿主内部的文件读取回调。文件工具必须可用，且当前工作区受信任。读取前后核验模式、信任版本和执行根身份。
 
-默认宿主配置随 Shell 一起提供输出目录准备，正式进程与直接嵌入 Runtime 共用该配置。准备仍通过当前 Job 的原执行身份登记暂存，失败且清理已确认时在启动前结束。 [原生 Shell 和归档回归](test/isolated/shell-configuration.test.ts)
+[文件读取](src/file-checkpoint-configuration.ts)使用固定目录句柄和严格读取，校验受保护路径，拒绝符号链接、硬链接和不稳定文件。按文件身份合并别名，读取时再次核实身份。Full 模式允许外部普通文件绝对路径。工作区外的一次 Shell 写入审批不构成持续归档许可。
 
-[运行绑定](src/configuration/create-run-binding.ts)在启动办公助手前接收宿主已经核准的目标。[来源核验](src/configuration/document-origin.ts)按实际工作目录解析后的文件绑定原工作区，并在存在同轮未写回的项目改动时核对版本。针对已核实的单文件产物，`x-kite-reply-links: 1` 允许会话首窗和指定 Run 的文件页返回 `replyKeys`。依次对 `[storeId, sessionId, path]` 的 JSON UTF-8 编码计算 SHA-256，路径分别使用工作区相对位置和绝对位置，分隔符统一为 `/`。列表不附加原始路径。配对桌面点击链接时，指定 Run 的查询还可带 `x-kite-staging-link: 1`，按相同方式为收集记录中的完整输出路径返回 `stagingKey`。不要求暂存目录仍然存在。普通会话列表与旧请求保持原形状。[真实 Shell 和 HTTP 回归](test/isolated/shell-document-delivery.test.ts)
+[Shell 恢复回归](test/isolated/shell-recovery.test.ts)核对部分写入、原进程停止及单次补权。[父子任务回归](test/isolated/shell-configuration.permissions.cases.ts)核对并发同名输出、取消、重开和主会话引用归属。
+
+[最终回复归档回归](test/isolated/final-file-links.test.ts)覆盖无引用、代码块、工具伪链接、外部路径、隔离、同名文件和跨轮版本。[边界回归](test/isolated/final-file-boundaries.test.ts)覆盖权限变化、敏感名称、路径解码、配额、提交回滚、跨身份读取及冷启动重放。
+
+以下收集器及发布助手说明适用于历史记录、恢复和显式装配旧收集器的宿主。默认 Service 的新命令不启动该流程。
+
+[运行绑定](src/configuration/create-run-binding.ts)在快照读取前后核对授权。`x-kite-reply-links: 1` 允许会话首窗和指定 Run 的文件页返回排序用的 `replyKeys`。最终消息的 `replyTargetKeys` 按 `[storeId, sessionId, messageId, linkPath]` 的 JSON UTF-8 字节计算 SHA-256，保留核验过的路径拼写，分隔符统一为 `/`。这些摘要不授予读取权限，也不包含原始路径。配对桌面仍可按 Run 请求收集记录的 `stagingKey`。[真实 Shell 和 HTTP 回归](test/isolated/shell-document-delivery.test.ts)
 
 默认权限装配只接纳宿主实际 Files collector Job，并用 Store 的原 Action/operation/producer/allocation 完整链及当前 attempt/startCommand/intent 请求证明动态描述。其已绑定自有暂存到私有 Artifact 的归档属于 `read`＋`record_write` 内部持久化，不是 safeRead 或用户任意外部文件写；三种模式沿原 policy 自动归档，当前 trust 与注入 ceiling 不放宽。模型 Run 不增加此 Job 能力。adapter 前权限拒绝以可见失败收口，禁普通重试、冷 owner 不重放，原执行事实保留；私有暂存独立保留7天后才可清理，未知执行仍保留。对应[默认权限回归](test/isolated/output-collection.test.ts)覆盖三种模式、伪造来源/attempt、trust 撤销和注入拒绝。
 

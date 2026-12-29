@@ -8,9 +8,17 @@
 
 ## Shell 文件交付
 
+默认 Service 由[最终回复解析器](../runtime/final-files.ts)选择本地 Markdown 文件链接和图片，忽略引用块、删除线、代码及片段。每条回复最多检查 1,000 个候选链接，按规范路径和文件身份去重后最多交付 100 个文件，单文件最多 256 MiB，累计最多 1 GiB。已核验的同对象链接保留每个目标与原消息绑定的摘要，达到文件数量上限后只核验别名。缺失或无法解析的单项直接跳过。外部路径使用独立摘要，避免与工作区同名文件混淆。消息 ID、模型执行 ID、路径摘要与内容摘要区分版本。不可变字节先暂存，在完成事务内共同登记会话引用与交付记录。失败、取消或有待处理的新输入时，本次尝试不登记。同一批文件必须沿用同一授权上下文。提交时再核对执行根、工作区信任和权限模式版本。当前轮隔离写入失败时，排除仍匹配原文件身份与基线摘要的旧版本。后续原地修复内容或替换文件后重新核验。
+
+以下是显式启用旧收集器时的流程，保留历史交付读取和恢复语义。
+
 `output-collection.ts` 装饰已有 `builtin.files` namespace，增加宿主短 Action 与 detached collector Job，不增加模型工具或更改现有工具版本。Runtime 只转发宿主准备 port、执行 owner 和 Artifact stream；文件 I/O 不进入 Runtime 依赖闭包。
 
 宿主收集、模型轮次与不可变快照分离的取舍见[宿主交付决定](../../../../.agents/notes/implemented/architecture/2026-11-11-host-output-snapshots.md)与[未知结果下的归档决定](../../../../.agents/notes/implemented/bug-fix/2026-11-30-output-collection-with-unknown-effects.md)。
+
+### 通用程序交付
+
+任意获准的 Shell 进程或子进程均可在当前 Job 的 `KITE_OUTPUT_DIR` 生成一个或多个文件。普通目录写入与专用助手沿用相同的收集、拒绝和重试规则。macOS 生产者仅有输出目录来源时，宿主在启动引用中记录 `outputDirectoryOnly`。核实生产者和父调用后，默认取回使用归档，不把同名工作区文件当成原件。既有来源证明和旧交付的来源回溯保留。新任务明确选中归档作为附件时，按原有输入准备建立独立工作副本。[通用 Shell 交付测试](../../../../apps/service/test/isolated/shell-resources.test.ts)
 
 ## 同任务同路径的当前产物
 
@@ -86,6 +94,6 @@ ready后立即清理原身份目录；可重试 I/O 失败保留7天并显示ret
 
 2026-11-11，Linux x64／Bun 1.4.4 以 `bun packages/agent/test/isolated/execution/output-collection.measure.ts /tmp/kite-output-measurement` 实测同一真实 subprocess fixture，逐例保存原始请求、单调时钟和RSS采样JSON。空命令 `true` 开关收集交替顺序各5次、每次新进程：宿主准备配对增量中位4.696ms；原Run完成配对增量中位3.641ms，范围−120.570至138.268ms，调度噪声较大，不据此承诺稳定总开销。producer终态事务返回至collection ready事务返回中位为空99.387ms、32MiB 978.450ms、64MiB 1952.935ms，后两者各3次。32／64MiB收集区间宿主RSS采样峰值中位161.168／163.766MiB，较终态时分别增加38.582／42.578MiB；2ms采样包括SQLite Worker和native，排除生产者子进程，不能视为内存硬上限。计时排除Runtime启动和事后完整Artifact流式回读核验。全部16例均为2次固定模型请求，空输出的请求正文仅归一化不稳定身份和夹具路径后完全相同，均无交付fileId或collector回执注入；用量计数是夹具常量，不是实测Provider token。该测量不取得受管平台或Desktop体验资格。
 
-默认 Service 已移除 Files 会话 `outputDirectory` 工具入口及模型指导。Shell 交付只来自成功调用的 `KITE_OUTPUT_DIR`。生成图片由原工具直接登记。Files 普通写入不发布附件。历史 Files 输出记录与不可变引用保留，其查询和投影不代表仍可创建新的 Files 交付。
+默认 Service 已移除 Files 会话 `outputDirectory` 工具入口及模型指导。普通 Shell 和 Files 写入都不会自动发布附件，统一使用最终回复链接。生图沿原工具登记。旧交付记录与不可变引用仍可查询。
 
 2026-11-15 macOS／Bun 1.4.4，新增默认 Service 持久权限、受控 Provider 与真实受监督 Shell 回归核主／子 Full 无审批交付、子任务结束后归档、两个子任务同名隔离、普通 Workspace 文件不采集、unsafe link 失败后仅重试原 staging、根／子高局部序号 Stop 后明确重试，以及短 Action 权限拒绝的真实 Store 冷收口保真。Core 已有 output collector／native identity／物理 owner 恢复回归保持。此证据不等于另一台电脑现场复现、Windows/Linux执行或完整 Native UI 验收。真实 Store 冷 owner 回归另核：readonly 查询零恢复／零写，合法根派发取得物理 owner 后自动处理 child pending collector，已取消者不重启，不重跑模型／Shell，结束后根物理 owner 可交给另一实例。归档不会仅因打开只读列表而开始。

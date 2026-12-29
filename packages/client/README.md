@@ -378,7 +378,7 @@ Cookie Browser 也提供 `listBackgroundExecutions` / `listAllBackgroundExecutio
 
 ## 精确办公文件交付
 
-SDK 在会话首窗和产物查询中发送 `x-kite-reply-links: 1`。支持该请求的 Service 可在轮次文件上返回两个可选的 `replyKeys` 摘要，供[桌面文件卡](../../apps/desktop/src/native-reply-files.ts)匹配工作区相对路径和本机绝对路径。配对桌面在点击时可向 `queryOutputFiles` 传入 `runId` 和选项 `includeStagingKey`，通过 `x-kite-staging-link: 1` 读取原 Job 暂存路径的 `stagingKey`。旧服务和无来源的交付可以缺省。摘要不属于 `OutputFileTarget`，不能用于下载或放宽读取资格。
+SDK 在会话首窗和产物查询中发送 `x-kite-reply-links: 1`。支持该请求的 Service 可在轮次文件上返回两个可选的 `replyKeys` 摘要，供[桌面文件卡](../../apps/desktop/src/native-reply-files.ts)匹配工作区相对路径和本机绝对路径。最终消息归档另有可选的 `replyTargetKeys`，将原消息身份及每个核验过的链接目标绑定到同一份快照。配对桌面在点击时可向 `queryOutputFiles` 传入 `runId` 和选项 `includeStagingKey`，通过 `x-kite-staging-link: 1` 读取原 Job 暂存路径的 `stagingKey`。旧服务和无来源的交付可以缺省。摘要不属于 `OutputFileTarget`，不能用于下载或放宽读取资格。
 
 `listOutputLibrary` 在对端宣布 `output_library` 时读取已授权的跨会话产物目录。接受文件名或来源标题搜索、文件类别以及上一页的 `next`。SDK 核对连接代次和 Store。目录条目同时携带根会话与精确原产物 target，前者用于导航，后者用于原件读取。 [Service owner](../../apps/service/README.md#办公文件交付与工作副本)
 

@@ -12,7 +12,7 @@ import {
 const prefix = '"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" ';
 const id = 'a'.repeat(64);
 const checkout = `${prefix}checkout --input ${id}`;
-test('history and checkout require a standalone command with an exact selector', () => {
+test('legacy pre-staging requires a standalone command with an exact selector', () => {
   expect(sessionDocumentRequest(checkout)).toEqual({ kind: 'checkout', id });
   expect(
     sessionDocumentRequest(
@@ -95,7 +95,7 @@ test('delivery versions are bound to the session and original hash before exposu
         sessionDocumentRequest(checkout + ' --mode archived')!,
       ),
     ).rejects.toThrow('session_document_mismatch');
-    expect(await readdir(root)).not.toContain('session-document.json');
+    expect(await readdir(root)).toEqual([]);
     await prepareSessionDocument(
       runtime,
       context,

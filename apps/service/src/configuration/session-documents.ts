@@ -1,77 +1,9 @@
 import { createHash } from 'node:crypto';
-import { open, writeFile } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
-import { AgentError, type AgentRuntime } from '@kite-ai/agent';
+import type { AgentRuntime } from '@kite-ai/agent';
 import type { JobContext } from '@kite-ai/agent/extensions';
-import type { ShellOutputCollection } from '@kite-ai/agent/jobs/shell';
-
-import {
-  type DocumentScope,
-  documentOrigin,
-  localDocument,
-  prefixes,
-  verifyProjectRevision,
-  writeDocumentBases,
-} from './document-origin';
-
-/** Bind the exact checkout snapshot to one approved producer before allocating its output. */
-export function createDocumentOutputCollection(
-  options: Omit<DocumentScope, 'bases'> & {
-    runtime: () => AgentRuntime | undefined | null;
-    documentBases: Map<string, DocumentScope['bases']>;
-  },
-): ShellOutputCollection {
-  const { workspace, subjectId, expectedStoreId, protectedPaths, documentBases } = options;
-  return {
-    async prepare(context, identity, script, operation) {
-      const publication = operation?.kind === 'scratch' ? undefined : operation;
-      const runtime = options.runtime();
-      if (!runtime) throw new AgentError('execution_scope_unavailable');
-      if (publication?.kind === 'stage')
-        await verifyProjectRevision(
-          runtime,
-          context.executionId,
-          workspace,
-          publication.source,
-          context.signal,
-        );
-      let documentBasesForPublish: string[] | undefined;
-      const scratch = operation?.kind === 'scratch' ? operation : undefined;
-      const invocation = scratch ? scratch.invocation : script;
-      const request = invocation ? sessionDocumentRequest(invocation) : undefined;
-      if (scratch && request) await scratch.verify();
-      if (script) {
-        const key = JSON.stringify([context.sessionId, workspace]);
-        let bases = documentBases.get(key);
-        if (!bases) {
-          bases = new Map();
-          documentBases.set(key, bases);
-        }
-        const scope = { workspace, subjectId, expectedStoreId, protectedPaths, bases };
-        if (request)
-          await prepareSessionDocument(runtime, context, scope, identity.canonical, request);
-        if (!scratch) {
-          const paths = await writeDocumentBases(scope, identity.canonical);
-          if (publication?.kind === 'publish' && paths.length) documentBasesForPublish = paths;
-        }
-      }
-      const origin =
-        script || publication
-          ? await documentOrigin(script ?? '', workspace, publication, {
-              storeId: expectedStoreId,
-              sessionId: context.sessionId,
-            })
-          : undefined;
-      const allocation = await runtime.prepareOutputCollection(context, identity);
-      return {
-        ...allocation,
-        ...(request && { privateInputs: true }),
-        ...(origin && { documentOrigin: origin }),
-        ...(documentBasesForPublish && { documentBasesForPublish }),
-      };
-    },
-  };
-}
+import { type DocumentScope, localDocument, prefixes } from './document-origin';
 
 export function sessionDocumentRequest(command: string) {
   const prefix = prefixes.find((value) => command.trim().startsWith(value));
@@ -85,7 +17,7 @@ export function sessionDocumentRequest(command: string) {
   return { kind: match[1]!, id: match[3]!, ...(match[4] ? { mode: match[4] } : {}) };
 }
 
-/** Only the exact approved request can materialize a previous delivery for this Job. */
+/** Resolve only the requested resource within the original host-owned Job scope. */
 export async function prepareSessionDocument(
   runtime: Pick<
     AgentRuntime,
@@ -97,6 +29,7 @@ export async function prepareSessionDocument(
   request: NonNullable<ReturnType<typeof sessionDocumentRequest>>,
 ) {
   const { signal, sessionId } = context;
+  const check = () => signal.throwIfAborted();
   const source = { expectedStoreId: scope.expectedStoreId, subjectId: scope.subjectId, sessionId };
   let selector = request.id;
   let beforeKey: string | undefined;
@@ -109,6 +42,7 @@ export async function prepareSessionDocument(
       beforeKey,
       includeContentHash: true,
     });
+    check();
     const entries = page.items.filter(
       (item) =>
         item.sessionId === sessionId &&
@@ -116,6 +50,7 @@ export async function prepareSessionDocument(
         item.locator.kind === 'delivery',
     );
     if (request.kind === 'history' && selector === 'latest') {
+      check();
       await writeFile(
         metadata,
         JSON.stringify({
@@ -138,6 +73,7 @@ export async function prepareSessionDocument(
       if (!page.nextCursor) break;
     } else if (item) {
       const record = await runtime.resolveOutputFile({ ...source, target: item });
+      check();
       const ref = record.reference;
       if (
         ref.sessionId !== sessionId ||
@@ -145,9 +81,10 @@ export async function prepareSessionDocument(
         ref.subjectId !== scope.subjectId ||
         ref.scope.kind !== 'session' ||
         ref.scope.id !== sessionId ||
-        record.fileId !== request.id ||
+        record.fileId !== item.fileId ||
         ref.hash !== item.contentHash ||
         ref.size !== item.size ||
+        !/^[0-9]+$/.test(ref.size) ||
         BigInt(ref.size) > 256n * 1024n * 1024n
       )
         throw Error('session_document_mismatch');
@@ -155,34 +92,40 @@ export async function prepareSessionDocument(
         !request.mode || request.mode === 'latest'
           ? await localDocument(runtime, scope, sessionId, record, signal)
           : undefined;
-      const target = join(temp, 'session-document.bin');
-      if (local?.bytes) await writeFile(target, local.bytes, { flag: 'wx', mode: 0o600, signal });
-      else {
+      let bytes = local?.bytes;
+      if (!bytes) {
         const stream = await runtime.readArtifactStream({
           ...source,
           scope: ref.scope,
           refId: ref.id,
           signal,
         });
-        const file = await open(target, 'wx', 0o600);
+        // Verify all bytes before exposing a file.
+        check();
+        const buffer = Buffer.alloc(Number(ref.size));
         const hash = createHash('sha256');
         let count = 0;
-        try {
-          for await (const chunk of stream.content) {
-            signal.throwIfAborted();
-            count += chunk.byteLength;
-            if (count > Number(ref.size)) throw Error('session_document_mismatch');
-            hash.update(chunk);
-            await file.writeFile(chunk);
-          }
-          if (count !== Number(ref.size) || hash.digest('hex') !== ref.hash)
-            throw Error('session_document_mismatch');
-        } finally {
-          await file.close();
+        for await (const chunk of stream.content) {
+          signal.throwIfAborted();
+          if (count + chunk.byteLength > buffer.length) throw Error('session_document_mismatch');
+          buffer.set(chunk, count);
+          count += chunk.byteLength;
+          hash.update(chunk);
         }
+        if (count !== buffer.length || hash.digest('hex') !== ref.hash)
+          throw Error('session_document_mismatch');
+        bytes = buffer;
       }
+      check();
+
+      await writeFile(join(temp, 'session-document.bin'), bytes, {
+        flag: 'wx',
+        mode: 0o600,
+        signal,
+      });
       const extension = extname(item.name);
       const draft = `version-${item.fileId}${/^\.[a-z0-9]{1,12}$/i.test(extension) ? extension : '.bin'}`;
+      check();
       await writeFile(
         metadata,
         JSON.stringify({

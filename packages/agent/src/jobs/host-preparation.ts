@@ -1,7 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, mkdtempSync, readdirSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { acceptedScopeLeaves } from '../execution-runtime/authority';
 import { consumeGrant } from '../execution-runtime/grants';
 import {
@@ -12,9 +13,11 @@ import {
 import { compileProfile, confinedProfile } from '../execution-runtime/seatbelt';
 import { installationFile, toolchainRoots } from '../execution-runtime/toolchain';
 import { type JobContext, JobStartError } from '../extensions';
+import { isWorkingInputRecord } from '../input-working-files';
 import type { FileSelection } from '../permissions/direct-process';
 import { packageTask, projectScript, projectTest } from '../permissions/shell-invocation';
 import type { ShellAccess } from '../shell-access';
+import { createWorkspaceFiles } from '../tools/files';
 import { inspectWorktreeExecutionRoot } from '../tools/git-worktree/execution-root';
 import { isSessionOutputName } from '../tools/session-output-path';
 import type { PreparedMacosShellLaunch } from './confined-preparation';
@@ -24,7 +27,12 @@ import {
   fullDesktopDispatch,
   hasDesktopGrant,
 } from './desktop-application';
-import { launchIdentity, removeRuntimeTemp, verifyLaunchIdentities } from './launch-identity';
+import {
+  launchIdentity,
+  launchIdentityAsync,
+  removeRuntimeTemp,
+  verifyLaunchIdentities,
+} from './launch-identity';
 import { materialize, projectInputs } from './node-project';
 import { commitProject, projectTree } from './project-commit';
 import { captureProtectedFiles } from './protected-files';
@@ -33,6 +41,10 @@ import { creationParents } from './shell-access';
 
 export interface MacosHostPaths {
   /** Trusted host plan. Never inferred from shell command text. */
+  readonly projectBudget?: import('./shell-scratch').ProjectChangeBudget;
+  readonly selectedInputs?: (
+    context: JobContext,
+  ) => Promise<readonly import('../input-working-files').WorkingInputRecord[]>;
   readonly scratchOnly?: boolean;
   readonly workspaceReadOnly?: boolean;
   readonly isolatedTest?: boolean;
@@ -367,11 +379,12 @@ export function captureMacosHostLaunch(
         !within(workspace.canonical, cwd.canonical))
     )
       throw Error('readonly_scope_unavailable');
+    const budget = options.projectBudget ?? options.scratch;
     const operands = options.operands;
     if (
       operands &&
       (!acceptedScopeLeaves(context, 'shell.command').every((l) => l.mode === 'auto') ||
-        !options.scratch ||
+        !budget ||
         options.isolatedTest)
     )
       throw Error('invalid_operand_scope');
@@ -379,7 +392,7 @@ export function captureMacosHostLaunch(
     const writing =
       !!testView &&
       projectScript(command) &&
-      !!options.scratch &&
+      !!budget &&
       acceptedScopeLeaves(context, 'shell.command').some((leaf) => leaf.mode === 'auto');
     if (
       testView &&
@@ -484,14 +497,22 @@ export function captureMacosHostLaunch(
       )
         throw Error('scratch_scope_unavailable');
       const roots = readonly.map((r) => r.canonical);
-      const privateRoots = protectedRoots.map((r) => r.canonical);
+      const privateRoots = [
+        ...protectedRoots.map((r) => r.canonical),
+        ...(options.selectedInputs ? [join(workspace.canonical, '.kite-inputs')] : []),
+      ];
       const files = assets.filter((a) => a.digest !== null).map((a) => a.canonical);
       const dirs = assets.filter((a) => a.digest === null).map((a) => a.canonical);
       const read = local?.installationRead;
       let extra: ReturnType<typeof launchIdentity> | undefined;
       if (read) {
         const root = [...installations].find(([, selector]) => selector === read.selector)?.[0];
-        if (!root || !options.scratchOnly || local.network !== 'none' || local.executableTemp)
+        if (
+          !root ||
+          !(options.scratchOnly || (options.isolatedTest && !writing)) ||
+          local.network !== 'none' ||
+          local.executableTemp
+        )
           throw Error('installation_scope_changed');
         const target = join(root, read.name);
         if (installationFile(installations, target)?.identity !== read.identity)
@@ -522,6 +543,7 @@ export function captureMacosHostLaunch(
               privateFiles.missingParents,
               {
                 maps: [...system, ...roots],
+                selectedFiles: options.selectedInputs ? bases : undefined,
                 ...(readOnly && options.checkoutMarkers
                   ? { metadata: [...options.checkoutMarkers] }
                   : {}),
@@ -529,6 +551,9 @@ export function captureMacosHostLaunch(
                   ? { readFiles: nodeConfigs() }
                   : {}),
                 ...(extra ? { readFiles: [extra.canonical] } : {}),
+                ...(options.scratchOnly && bases.length
+                  ? { readFiles: bases, metadata: [...new Set(bases.flatMap(ancestors))] }
+                  : {}),
                 loopback: local?.network === 'local_ip',
                 localConnect: local?.network === 'localhost',
                 executableTemp: local?.executableTemp,
@@ -620,6 +645,7 @@ export function captureMacosHostLaunch(
                   .filter((a) => a.digest !== null)
                   .map((a) => a.canonical),
                 privateRoots,
+                selectedFiles: options.selectedInputs ? bases : undefined,
                 deniedFiles: [...privateFiles.deniedPaths],
                 missing: [...privateFiles.missingParents],
                 ancestors: renameProtected,
@@ -638,7 +664,8 @@ export function captureMacosHostLaunch(
       const profile = compile();
       if (Buffer.byteLength(profile) > 128 * 1024) throw Error('host_shell_profile_too_large');
       const launch: PreparedMacosShellLaunch = {
-        installations: options.scratchOnly ? installations : undefined,
+        installations:
+          options.scratchOnly || (options.isolatedTest && !writing) ? installations : undefined,
         executable: '/usr/bin/sandbox-exec',
         argv: ['-p', profile, realpathSync.native(shell), '-c', command],
         cwd: testView ? join(temp, 'project') : publication ? temp : cwd.canonical,
@@ -668,6 +695,81 @@ export function captureMacosHostLaunch(
             : {}),
         cleanup,
       };
+      const selectedInputs = options.selectedInputs;
+      // Bind the original Job's selected files independently of Shell syntax.
+      // Explicit network/access grants and replacement launches do not inherit them.
+      if (
+        selectedInputs &&
+        !recovery &&
+        !managed &&
+        !checkout &&
+        !access &&
+        !broker &&
+        !publication &&
+        !sourceProjection &&
+        !scope.gui &&
+        within(workspace.canonical, cwd.canonical) &&
+        context.dispatchAuthorization?.revision &&
+        acceptedScopeLeaves(context, 'shell.command').every(
+          (leaf) => scope.network === 'none' || leaf.mode === 'full',
+        )
+      )
+        launch.prepareInputs = async () => {
+          const inputs = await selectedInputs(context);
+          context.signal.throwIfAborted();
+          if (!inputs.length) return;
+          const files = createWorkspaceFiles({
+            root: workspace.canonical,
+            expectedRootIdentity: { dev: workspace.device, ino: workspace.inode },
+            strictReads: true,
+            protectReads: true,
+          });
+          try {
+            const paths: string[] = [];
+            for (const input of inputs) {
+              context.signal.throwIfAborted();
+              // Only a host-bound working file may be a literal read. Never grant
+              // the input directory, the Artifact store or executable mappings.
+              const name = input.workingRelativePath;
+              if (
+                input.state !== 'bound' ||
+                !isWorkingInputRecord(input) ||
+                resolve(fileURLToPath(input.workspaceRootUri)) !== workspace.canonical ||
+                input.rootIdentity.device !== workspace.device ||
+                input.rootIdentity.inode !== workspace.inode
+              )
+                throw Error('shell_input_changed');
+              const { file } = await files.inspectIdentity(name);
+              if (
+                !file ||
+                file.device !== input.fileIdentity.device ||
+                file.inode !== input.fileIdentity.inode
+              )
+                throw Error('shell_input_changed');
+              const path = join(workspace.canonical, name);
+              const fact = await launchIdentityAsync(path, true, context.signal);
+              if (
+                fact.canonical !== path ||
+                fact.device !== file.device ||
+                fact.inode !== file.inode
+              )
+                throw Error('shell_input_changed');
+              paths.push(path);
+              launch.identities.push(fact);
+            }
+            const selected = compile(0, paths);
+            if (Buffer.byteLength(selected) > 128 * 1024 || launch.identities.length > 200)
+              throw Error('shell_input_changed');
+            launch.argv[1] = selected;
+            launch.profileDigest = createHash('sha256').update(selected).digest('hex');
+            launch.hasSelectedInputs = true;
+          } catch (cause) {
+            context.signal.throwIfAborted();
+            throw Error('shell_input_changed', { cause });
+          } finally {
+            await files.close();
+          }
+        };
       if (publish)
         launch.bindDocumentBases = (paths) => {
           // Only the host's checkout snapshot supplies these relative names. Never
@@ -684,6 +786,7 @@ export function captureMacosHostLaunch(
       if (testView)
         launch.prepareView = async (signal) => {
           const excluded = [
+            ...(options.selectedInputs ? [join(workspace.canonical, '.kite-inputs')] : []),
             ...protectedRoots.map((root) => root.canonical),
             ...privateFiles.deniedPaths,
             control.canonical,
@@ -725,7 +828,7 @@ export function captureMacosHostLaunch(
                 signal,
                 protectedPaths,
                 executionId: context.executionId,
-                consume: (count, size) => options.scratch!.consumeProjectChanges(count, size),
+                consume: (count, size) => budget!.consumeProjectChanges(count, size),
               });
           }
         };

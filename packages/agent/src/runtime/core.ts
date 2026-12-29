@@ -974,12 +974,16 @@ export class AgentRuntime {
     return artifactsOps.resolveWorkingInputFile.call(this, ...args);
   }
 
+  selectedWorkingInputs(...args: Parameters<typeof artifactsOps.selectedWorkingInputs>) {
+    return artifactsOps.selectedWorkingInputs.call(this, ...args);
+  }
   async findSelectedInputFile<T>(
     input: {
       expectedStoreId: string;
       sessionId: string;
       subjectId: string;
       contextSelectionId?: string;
+      workingInputRunId?: string;
       signal?: AbortSignal;
     },
     match: (
@@ -1006,6 +1010,9 @@ export class AgentRuntime {
         afterSeq,
         afterSourceId,
         ...(contextSelectionId ? { contextSelectionId } : {}),
+        ...(input.workingInputRunId !== undefined && input.contextSelectionId
+          ? { workingInputRunId: input.workingInputRunId }
+          : {}),
         ...(upperSeq ? { upperSeq } : {}),
         messageLimit: 200,
         sourceLimit: 100,
@@ -1015,6 +1022,8 @@ export class AgentRuntime {
       upperSeq ??= page.highWaterSeq;
       for (const selected of page.messages) {
         if (selected.status !== 'complete' || selected.role !== 'user') continue;
+        if (input.workingInputRunId !== undefined && selected.runId !== input.workingInputRunId)
+          continue;
         const origin =
           selected.runId === null
             ? await this.options.store.getMessageOrigin({

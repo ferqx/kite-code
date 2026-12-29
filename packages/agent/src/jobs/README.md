@@ -2,7 +2,7 @@
 
 [Execution Runtime](../execution-runtime/README.md)持有活动执行与后端的对应关系。这里的 Job 适配器负责实际进程、操作系统证明和专用资源的释放。
 
-macOS 默认离线 Shell 的[恢复执行](../execution-runtime/grants.ts)只在原进程明确停止或宿主确认项目测试副本超限且进程未启动时消费一次宿主能力。[原生策略](../../../../native/process-policy/src/seatbelt.rs)保留原保护范围，可单独允许环回外连、本机 IP 监听与环回外连、过滤的公网 HTTPS 代理或一个全新私有目录内的程序执行。监听可能绑定通配地址。共享草稿、旧临时目录和输出目录不获得执行权限。代理模式保留系统工具路径的祖先元数据，以及 macOS 开发工具选择链接与系统级 Xcode 许可配置的只读访问。原输出目录按身份核实并要求为空，已写入交付物时保留第一次结果。宿主检查可解析的字面文件参数，但不承诺追踪动态依赖或回滚副作用。
+macOS 默认离线 Shell 的[恢复执行](../execution-runtime/grants.ts)只在原进程明确停止或宿主确认项目测试副本超限且进程未启动时消费一次宿主能力。[原生策略](../../../../native/process-policy/src/seatbelt.rs)保留原保护范围，可单独允许环回外连、本机 IP 监听与环回外连、过滤的公网 HTTPS 代理或一个全新私有目录内的程序执行。监听可能绑定通配地址。共享草稿、旧临时目录和输出目录不获得执行权限。代理模式保留系统工具路径的祖先元数据，以及 macOS 开发工具选择链接与系统级 Xcode 许可配置的只读访问。普通工作区恢复先核对工作区变化，已写入文件时保留第一次结果。旧收集器额外核实原输出目录身份及空目录状态。隔离项目测试仅在审批后读取单个已核实的安装文件。宿主检查可解析的字面文件参数，但不承诺追踪动态依赖或回滚副作用。
 
 对无法局部补权的嵌套沙箱、系统运行资源拒绝及项目测试副本超限，独立审批可允许在原工作目录运行一次受监督的当前用户进程。该路径明确包含工作区外读写和联网，可能从测试副本切换到真实目录。宿主自定义保护路径和只读资源始终阻止原生恢复。仅当批准范围明确包含 Kite 自带资源时，原生进程才可按当前用户权限访问这些资源。原生进程沿用监督、停止和取消链，不取得 GUI 授权。原生执行使用较短的私有临时目录，避免嵌套工具的 Unix 套接字路径过长。草稿任务复核原目录身份，若原生进程缺少 HOME 则按当前账号补全。新进程也失败时返回其结果，不再扩权。
 
@@ -26,11 +26,13 @@ run format 只发布已存在的普通文本。run build 仅接受 dist、build 
 
 [写回](project-commit.ts)适用于 macOS Auto 默认目录下符合隔离条件的 Python、Node、Bun、Shell 脚本或内联程序，以及简单 echo、printf 和带引号结束标记的 cat 文本重定向。程序内容视为不可信，不能直接写原目录。自动执行仍须持有本次 Job 的有效授权。进程树结束后在原工作区身份锁下校验父目录和每个目标基线。每个绑定累计最多 32 个文件、前后总计 4 MiB。除上述单个新构建目录，目录变化、删除、清空非空文件、非支持文本和配置变更拒绝发布。先同步前后镜像和意图，再逐个有条件发布。失败按相反顺序仅回退仍能证明归属的版本。多文件对其他进程不是瞬间可见的原子事务。下次同工作区写回时核对未结束日志，全部符合前像或后像才能清理，混合或不同版本保留证据并返回 `project_outcome_unknown`。日志不能触发脚本重跑或对用户文件的自动修复。见[写回用例](../../test/isolated/jobs/project-view.test.ts)。
 
-已确认停止的可写项目副本在检查写回资格之前比较文件基线。宿主把变动路径的摘要和目标内容摘要或删除标记保存在 Job 结果中。非零退出仅核对副本并保留原失败状态，不进入写回。无法完整读取副本时不推断文件变更。后续同轮交付的版本检查见[办公助手](../tools/documents/README.md#成品路径与交付)。
+已确认停止的可写项目副本在检查写回资格之前比较文件基线。宿主把变动前的文件身份摘要和原内容摘要保存在 Job 结果中。非零退出仅核对副本并保留原失败状态，不进入写回。无法完整读取副本时不推断文件变更。后续同轮交付的版本检查见[文件交付](../tools/documents/README.md#成品路径与交付)。
 
 [网络代理](../execution-runtime/network-broker.ts)按 Job 创建，使用临时凭证。配置代理的 macOS 工作区进程只放行代理本地端口，代理仅允许 CONNECT 到全部解析结果均为公网的目标，按已核地址连接 443。取消、终态或启动失败关闭连接。此限制不审查隧道内容，不保证项目中的所有秘密都已识别，也不覆盖 Full、GUI、Windows 或独立远端服务。见[地址测试](../../test/isolated/jobs/public-egress.test.ts)。
 
-[macOS 宿主](host-preparation.ts)对受管 Auto 草稿使用独立的文件读取和写入范围，固定发布助手仅增加准确成品路径的创建权限。临时目录的程序路径在宿主装配时确定，探测和调用使用相同入口。[输出收集器](output-collection.ts)只为准确的历史读取准备私有输入，普通临时脚本没有附件和发布基准。查询和取回保持原草稿目录的读写限制。输入文件只属于本次进程的私有目录，替换进程不能仅复用输出分配来重跑此类操作。[Shell 适配器](../permissions/shell.ts)在派发时重新核对命令、工作目录、后端和原授权范围。普通工作区 Shell 仍有较宽读取权限。Windows 的离线提示不等于强制断网。见[原生隔离用例](../../test/isolated/jobs/macos-host-shell.test.ts)。
+新任务由宿主提供普通工作目录。实际文件在磁盘上跨轮保留，归档入口见[最终回复](../runtime/final-files.ts)。
+
+[macOS 宿主](host-preparation.ts)在显式启用旧收集流程时对受管 Auto 草稿使用独立的文件读取和写入范围，固定发布助手仅增加准确成品路径的创建权限。临时目录的程序路径在宿主装配时确定，探测和调用使用相同入口。[输出收集器](output-collection.ts)为具有任务草稿目录的受管离线 Shell 提供本次进程私有的读取通道。请求不经过跨调用共享的草稿目录，调用成功后只有检出的工作副本留在那里。联网、GUI、固定发布和恢复进程不开放该通道。启动失败、取消或结束时撤销。[Shell 适配器](../permissions/shell.ts)在派发时重新核对命令、工作目录、后端和原授权范围。普通工作区 Shell 仍有较宽读取权限。Windows 的离线提示不等于强制断网。见[原生隔离用例](../../test/isolated/jobs/macos-host-shell.test.ts)。
 
 本 leaf 提供显式 POSIX、macOS host/confined 与 Windows 可信工厂。macOS confined 的 deny-fork 理由仍见[原决定](../../../../.agents/notes/implemented/architecture/2026-10-03-macos-confined-shell-refuses-fork-and-temp-exec.md)；允许 fork 的完整后代方案见[coalition 决定](../../../../.agents/notes/implemented/architecture/2026-10-07-macos-host-shell-owned-coalition.md)。
 
@@ -70,7 +72,7 @@ Ordinary builtin Shell publishes its stable prefix live and buffers a bounded su
 
 ## 跨调用临时目录
 
-[ShellScratch](shell-scratch.ts) 由一次 Service 命令绑定持有，按会话和规范工作区根惰性分配随机目录。普通受管 Shell 通过 `KITE_SCRATCH_DIR` 复用它。工作目录变化不影响同一工作区的复用。[权限装配](../permissions/shell.ts)将工作区路径注入 `KITE_WORKSPACE_DIR`，支持显式将任务目录选为进程 cwd，避免 here-document 的本地回退文件落在项目中。目录在工作区外，按宿主目录身份复核。macOS 把该目录加入启动身份与写入范围，沿用临时目录的执行限制。Windows 的可写调用单独授予本次运行的临时权限。Service 持有的任务草稿使用冷恢复所核实的私有协调目录。自定义 Runner 控制目录只承载各进程的临时文件，不改变任务草稿的位置。命令输入不能指定目录。
+[ShellScratch](shell-scratch.ts)仅供仍显式提供该能力的后端及兼容场景。默认 Service 不创建这类任务目录。
 
 `existingDirectory` 仅向同一绑定中的图片读取提供已分配目录的身份。按会话与规范工作区根查找并复核原目录，缺失或已释放时不再分配。
 

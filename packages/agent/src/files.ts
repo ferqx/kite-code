@@ -1,5 +1,7 @@
 import { executionArtifactId } from './extensions/artifact-id';
 
+export { fileObjectKey } from './output-files';
+export { privateName as privateProjectName } from './tools/private-file-name';
 /** Explicit Workspace file capabilities; importing this entry does not open files. */
 
 export {

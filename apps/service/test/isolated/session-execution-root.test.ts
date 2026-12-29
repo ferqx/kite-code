@@ -22,7 +22,7 @@ import {
 } from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import { createTemporaryCredentialBackend } from '@kite-ai/agent/config';
-import { verifyDocumentHelper } from '@kite-ai/agent/documents';
+
 import type { ToolContext } from '@kite-ai/agent/extensions';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
@@ -271,7 +271,7 @@ async function exerciseRootSwitch(
                 'exec_command',
                 {
                   background: true,
-                  cmd: 'while [ ! -f release-old-shell ]; do sleep 0.05; done; pwd; pwd > "$KITE_OUTPUT_DIR/late.txt"',
+                  cmd: 'while [ ! -f release-old-shell ]; do sleep 0.05; done; pwd; pwd > late.txt',
                 },
               ],
               ['git_worktree', { action: 'exit' }],
@@ -289,13 +289,13 @@ async function exerciseRootSwitch(
                 [
                   'exec_command',
                   {
-                    cmd: 'set -e; head -n 2 ledger.csv; "$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" pdf-text --input brief.pdf --pages 1; printf root-inspected > inspection.txt',
+                    cmd: 'set -e; head -n 2 ledger.csv; "$TEST_BUN" --no-install "$TEST_PDF_SOURCE" pdf-text --input brief.pdf --pages 1; printf root-inspected > inspection.txt',
                   },
                 ],
                 [
                   'exec_command',
                   {
-                    cmd: '"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" pdf-render --input scan.pdf --pages 2 --out . > render.json',
+                    cmd: '"$TEST_BUN" --no-install "$TEST_PDF_SOURCE" pdf-render --input scan.pdf --pages 2 --out . > render.json',
                   },
                 ],
                 ['view_images', {}],
@@ -587,7 +587,7 @@ async function exerciseRootSwitch(
     });
     expect(supervisor.success).toBe(true);
     const windows = onWindows ? await windowsShellFixture() : undefined;
-    const documentHelper = onWindows ? await verifyDocumentHelper() : undefined;
+
     const openHost = () =>
       createDefaultProcessConfiguration({
         profile,
@@ -605,8 +605,11 @@ async function exerciseRootSwitch(
                 USERPROFILE: hostRoot,
                 GIT_CONFIG_NOSYSTEM: '1',
                 GIT_CONFIG_GLOBAL: 'NUL',
-                KITE_DOCUMENTS_BUN: process.execPath,
-                KITE_DOCUMENTS_HELPER: documentHelper!,
+                TEST_BUN: process.execPath,
+                TEST_PDF_SOURCE: join(
+                  import.meta.dir,
+                  '../../../../packages/agent/src/tools/documents/kite-documents.ts',
+                ),
               }
             : { PATH: '/usr/bin:/bin', HOME: source },
           supervisorPath: windows?.runner ?? supervisor.outputs[0]!.path,
@@ -1207,30 +1210,9 @@ async function exerciseRootSwitch(
         },
         result: { details: { processTreeStopped: true } },
       });
-      const deadline = Date.now() + 10000;
-      let page = await runtime.queryOutputFiles(base);
-      // The file row can be published one transaction before collection completion.
-      while (
-        (!page.items.some((item) => item.name === 'late.txt') ||
-          page.collections.some((item) => item.state === 'pending')) &&
-        Date.now() < deadline
-      ) {
-        await Bun.sleep(20);
-        page = await runtime.queryOutputFiles(base);
-      }
-      expect(
-        page.collections.map((item) => item.state),
-        JSON.stringify(page),
-      ).toEqual(['ready']);
-      expect(page.items.map((item) => item.name)).toEqual(['late.txt']);
-      const record = await runtime.resolveOutputFile({ ...base, target: page.items[0]! });
-      expect(record.sourceExecutionId).toBe(jobs[0]!.id);
-      const read = await runtime.readArtifact({
-        ...base,
-        refId: record.reference.id,
-        scope: record.reference.scope,
-      });
-      expect(new TextDecoder().decode(read.content)).toBe(`${target}\n`);
+      expect(readFileSync(join(target, 'late.txt'), 'utf8').trim()).toBe(target);
+      expect(existsSync(join(source, 'late.txt'))).toBe(false);
+      expect((await runtime.queryOutputFiles(base)).items).toEqual([]);
       expect(existsSync(join(source, 'release-old-shell'))).toBe(false);
       return;
     }
@@ -1364,7 +1346,7 @@ native(
 );
 
 native(
-  'a dispatched background Shell retains its root and collects output after the same Run exits',
+  'a dispatched background Shell retains its root after checkout exit without publishing unlinked files',
   () => exerciseRootSwitch(false, 'full', true),
   60000,
 );

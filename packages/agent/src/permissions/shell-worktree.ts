@@ -197,8 +197,7 @@ type ShellSyntax = Awaited<
   ReturnType<Awaited<ReturnType<typeof createShellCommandPolicy>>['classify']>
 >;
 
-/** Eligibility for a one-off prompt, never a grant. An unrecognized read,
- * control flow or external operand alone is not a reason to ask for writes. */
+/** A potential writer needs an exact human decision on the verified checkout. */
 export function checkoutWriteCandidate(syntax: ShellSyntax) {
   const actions = syntax.hazards ?? [];
   if (

@@ -20,10 +20,11 @@ function contains(root: string, path: string) {
   return !isAbsolute(part) && part !== '..' && !part.startsWith(`..${sep}`);
 }
 
-/** One instance per command binding. Never derive paths from session IDs or command text. */
-export class ShellScratch {
-  private entries = new Map<string, Entry>();
-  private closed = false;
+export class ProjectChangeBudget {
+  protected closed = false;
+  closeBudget() {
+    this.closed = true;
+  }
   private remainingFiles = 32;
   private remainingBytes = 4 * 1024 * 1024;
   consumeProjectChanges(files: number, bytes: number) {
@@ -32,8 +33,14 @@ export class ShellScratch {
     this.remainingFiles -= files;
     this.remainingBytes -= bytes;
   }
+}
+
+/** One instance per command binding. Never derive paths from session IDs or command text. */
+export class ShellScratch extends ProjectChangeBudget {
+  private entries = new Map<string, Entry>();
   private readonly owner?: ScratchOwner;
   constructor(owner?: ScratchOwner) {
+    super();
     this.owner = owner;
   }
 

@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { extname } from 'node:path';
 import type { ArtifactReference } from './storage/types';
 
 export interface OutputDirectoryIdentity {
@@ -42,6 +44,8 @@ export interface OutputFileSummary extends OutputFileTarget {
   pathKey?: string;
   /** Scoped workspace link hints. Neither a filesystem path nor an access grant. */
   replyKeys?: string[];
+  /** Verified link destinations scoped to the original assistant message. */
+  replyTargetKeys?: string[];
   /** Exact Job output link, scoped like replyKeys and derived only on desktop click. */
   stagingKey?: string;
   /** SHA-256 of the saved artifact, included on request. */
@@ -73,7 +77,29 @@ export interface ConversationOutputPage {
   items: OutputFileSummary[];
   nextCursor?: string;
 }
+// Ephemeral host identity, independent of path spelling and file contents.
+export function fileObjectKey({ device, inode }: { device: string; inode: string }) {
+  return createHash('sha256')
+    .update(JSON.stringify([device, inode]))
+    .digest('hex');
+}
+
+export interface FinalFileGuard {
+  workspaceId: string;
+  epoch: string;
+  trust: string;
+  revision: string;
+  defaultRevision: string;
+}
+
+export interface FinalFileBatch {
+  guard: FinalFileGuard;
+  records: (OutputFileRecord & { revisionKey: string })[];
+}
+
 export interface OutputFileRecord {
+  finalMessageId?: string;
+  replyTargetKeys?: string[];
   fileId: string;
   replyKeys?: string[];
   /** Original image-tool delivery, displayed in the transcript instead of file lists. */
@@ -190,3 +216,23 @@ export type OutputCollectionMutation =
       expectedRevision: string;
       errors: OutputCollection['errors'];
     };
+
+export function outputMediaType(path: string) {
+  return (
+    (
+      {
+        '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        '.pdf': 'application/pdf',
+        '.txt': 'text/plain',
+        '.md': 'text/markdown',
+        '.json': 'application/json',
+        '.png': 'image/png',
+        '.jpg': 'image/jpeg',
+        '.jpeg': 'image/jpeg',
+        '.csv': 'text/csv',
+      } as Record<string, string>
+    )[extname(path).toLowerCase()] ?? 'application/octet-stream'
+  );
+}

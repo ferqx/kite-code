@@ -28,21 +28,20 @@ import { registerPermissionsTests } from './shell-configuration.permissions.case
 registerPermissionsTests();
 
 nativeTest(
-  'Auto creates and publishes a real scratch PPTX without an approval model',
+  'Auto creates and publishes a real PPTX via a final link without an approval model',
   async () => {
     const dist = join(import.meta.dir, '../../../../packages/agent/dist');
-    const helper = join(dist, 'tools/documents/kite-documents.js');
     const bin = join(dist, 'platform/process/tools');
-    const publish = `"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" publish --input 'draft.pptx' --out '年度报告.pptx'`;
     const f = await fixture({
       mode: 'auto',
       persistentPermissions: true,
       hostBoundary: true,
       review: 'reject',
-      office: { helper, bin },
+      office: { bin },
+      fileReads: true,
       commands: [
         `export OFFICECLI_NO_AUTO_RESIDENT=1
-FILE="$KITE_SCRATCH_DIR/draft.pptx"
+FILE="年度报告.pptx"
 officecli create "$FILE" || exit $?
 python3 - <<'PYTHON' || exit $?
 import json
@@ -53,15 +52,13 @@ officecli batch "$FILE" --input ops.json --json || exit $?
 officecli batch "$FILE" --json <<'JSON'
 [{"command":"add","parent":"/slide[1]","type":"shape","props":{"text":"2026 年度报告","x":"2cm","y":"6cm","width":"28cm","height":"3cm","size":"44"}}]
 JSON`,
-        'officecli validate "$KITE_SCRATCH_DIR/draft.pptx" --json',
-        { cmd: publish },
-        { cmd: publish },
+        'officecli validate "年度报告.pptx" --json',
       ],
     });
     try {
-      f.a.workdir('$KITE_SCRATCH_DIR');
+      f.a.reply('[ppt](年度报告.pptx) [again](./年度报告.pptx)');
       await f.submit();
-      // This one command runs four real Jobs, including cold OfficeCLI
+      // This one command runs two real Jobs, including cold OfficeCLI
       // startup. Leave cleanup time inside the 30s test deadline.
       await f.runtime.waitForCommand('work', { timeoutMs: 25000 });
       const jobs = (await f.store.listExecutions('s')).filter(
@@ -80,9 +77,10 @@ JSON`,
       expect(
         jobs.map((j) => j.status),
         JSON.stringify(output),
-      ).toEqual(['succeeded', 'succeeded', 'succeeded', 'failed']);
-      expect(output[2]).toContain('年度报告.pptx');
-      expect(output[3]).toContain('document_destination_exists');
+      ).toEqual(['succeeded', 'succeeded']);
+      expect((await f.runtime.queryOutputFiles(f.base)).items.map((i) => i.name)).toEqual([
+        '年度报告.pptx',
+      ]);
       expect(readFileSync(join(f.workspace, '年度报告.pptx')).subarray(0, 2).toString()).toBe('PK');
       const slide = Bun.spawnSync([
         '/usr/bin/unzip',
@@ -93,7 +91,7 @@ JSON`,
       expect(slide.exitCode).toBe(0);
       expect(slide.stdout.toString()).toContain('2026 年度报告');
       expect(existsSync(join(f.workspace, 'draft.pptx'))).toBe(false);
-      expect(existsSync(join(f.workspace, 'ops.json'))).toBe(false);
+      expect(existsSync(join(f.workspace, 'ops.json'))).toBe(true);
       expect((await f.runtime.listInteractions(f.base)).interactions).toHaveLength(0);
       expect(f.a.reviews).toHaveLength(0);
     } finally {
@@ -240,7 +238,7 @@ class ProjectTest(unittest.TestCase):
 );
 
 nativeTest(
-  'Auto confines scratch scripts without review or ambient workspace access',
+  'Auto shares ordinary files across Jobs without managed output paths',
   async () => {
     const f = await fixture({
       mode: 'auto',
@@ -248,12 +246,13 @@ nativeTest(
       hostBoundary: true,
       review: 'reject',
       commands: [
-        'test "$PWD" = "$KITE_SCRATCH_DIR" && printf saved > draft',
+        'test -z "$KITE_SCRATCH_DIR$KITE_OUTPUT_DIR" && printf saved > draft',
         'test "$(cat draft)" = saved && printf verified',
       ],
     });
     try {
-      f.a.workdir('$KITE_SCRATCH_DIR');
+      mkdirSync(join(f.workspace, 'drafts'));
+      f.a.workdir('drafts');
       const before = readdirSync(f.workspace);
       await f.submit();
       await f.done();
@@ -274,19 +273,22 @@ nativeTest(
 );
 
 nativeTest(
-  'Service shares scratch across Shell Jobs and reclaims it after the command',
+  'Full retains the selected workdir and archives only the linked result',
   async () => {
     const f = await fixture({
       mode: 'full',
+      fileReads: true,
       persistentPermissions: true,
       hostBoundary: true,
       commands: [
-        'test "$PWD" = "$KITE_SCRATCH_DIR" && printf saved > draft && printf "%s" "$PWD"',
-        'cp draft "$KITE_WORKSPACE_DIR/final.txt"',
+        'test -z "$KITE_SCRATCH_DIR$KITE_OUTPUT_DIR" && printf saved > draft && printf "%s" "$PWD"',
+        'cp draft ../final.txt',
       ],
     });
     try {
-      f.a.workdir('$KITE_SCRATCH_DIR');
+      mkdirSync(join(f.workspace, 'drafts'));
+      f.a.workdir('drafts');
+      f.a.reply('[result](final.txt)');
       const before = readdirSync(f.workspace);
       await f.submit();
       const receipt = await f.done();
@@ -301,13 +303,13 @@ nativeTest(
         limit: 10,
       });
       const draftRoot = output.items.map((item) => item.content).join('');
-      expect(draftRoot).toStartWith(
-        join(f.profile.coordinationPath, 'shell-staging', 'kite-scratch-'),
-      );
+      expect(draftRoot).toBe(join(f.workspace, 'drafts'));
       expect(readFileSync(join(f.workspace, 'final.txt'), 'utf8')).toBe('saved');
       expect(readdirSync(f.workspace).sort()).toEqual([...before, 'final.txt'].sort());
-      await until(async () => (existsSync(draftRoot) ? undefined : true));
-      expect(JSON.stringify(f.a.requests[0])).toContain('Prefer stdin for transient input');
+      expect(readFileSync(join(draftRoot, 'draft'), 'utf8')).toBe('saved');
+      expect((await f.runtime.queryOutputFiles(f.base)).items.map((i) => i.name)).toEqual([
+        'final.txt',
+      ]);
     } finally {
       await f.close();
     }
@@ -385,13 +387,14 @@ nativeTest(
       mode: 'accept_edits',
       persistentPermissions: true,
       hostBoundary: true,
-      command:
-        'pwd && printf root-owned > ../workspace-effect.txt && printf exported > "$KITE_OUTPUT_DIR/nested.txt"',
+      fileReads: true,
+      command: 'pwd && printf root-owned > ../workspace-effect.txt && printf exported > nested.txt',
     });
     try {
       const cwd = join(f.workspace, 'nested');
       mkdirSync(cwd);
       f.a.workdir('nested');
+      f.a.reply('[file](nested/nested.txt)');
       await f.submit();
       expect((await f.done()).status).toBe('applied');
       const jobs = (await f.store.listExecutions('s')).filter(
@@ -427,7 +430,10 @@ nativeTest(
         (await f.runtime.queryOutputFiles(f.base)).items.find((item) => item.name === 'nested.txt'),
       );
       const record = await f.runtime.resolveOutputFile({ ...f.base, target });
-      expect(record.sourceExecutionId).toBe(job.id);
+      expect(
+        (await f.store.listExecutions('s')).find((row) => row.id === record.sourceExecutionId)
+          ?.kind,
+      ).toBe('model');
       const artifact = await f.runtime.readArtifact({
         ...f.base,
         refId: record.reference.id,

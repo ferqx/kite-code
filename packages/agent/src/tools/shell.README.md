@@ -6,6 +6,8 @@ Auto 优先匹配可核实的工作区查询，macOS 的受支持离线脚本和
 
 模型侧使用 `exec_command(cmd,workdir?,background?,description?)`、`poll_command(session_id,wait_ms?,max_output_tokens?)` 和 `terminate_session(session_id)`。每次启动创建原受管 Job，返回会话内整数 ID、当前状态及已留存输出。前台默认最多等待 120 秒，宿主分段等待，每段至多 30 秒，中间不请求模型。持续服务和需要并行工作的命令用 `background:true`，最多等待 1 秒。首次等待扣除原授权等待，受所属 Run 期限约束。等待到期返回同一会话。启动不接受等待与输出预算参数，续读时可指定。原受管命令为非交互，stdin 由宿主关闭。可选 `description` 随原调用保留，桌面会话工具行显示原命令摘要。
 
+主会话的交付由[最终回复](../runtime/final-files.ts)确定。Shell 回执和中间命令不产生文件关联。
+
 [命令拒绝回执](../shell-result-presentation.ts)同时核对原 Job 的终态、未派发记录和未尝试启动的证据。只有原 Job 有已回答的拒绝决定时，才向模型说明用户拒绝。自动拒绝沿用审核原因和替代措施。整数会话把说明放在 `guidance`，保留原错误码、输出和持久回执。见[实际模型请求与存储回归](../../test/isolated/execution/shell-public-feedback.test.ts)。
 
 [运行时恢复](../execution-runtime/policy.ts)沿用同一个整数会话和输出位置。轮询可以先读到首次报错，只有终态表示整个任务已结束。[终态回执](../shell-result-presentation.ts)和[后台完成通知](../runtime/shell-completion.ts)说明首次退出、是否已启动第二次进程、实际范围及失败后的处理。恢复被拒时保留首次执行事实，不能声称命令从未运行。轮询本身不启动进程。
@@ -24,9 +26,7 @@ Windows 命令查找未命中时，`exec_command` 和 `poll_command` 在核实�
 
 [共享系统提示](../model-context.ts)保留 Shell 使用指导，包括 PowerShell 下给 `rg` 传目录、用 `-g` 筛选文件。当前平台、解释器和随包 `rg` 版本由[动态环境](../working-environment.ts)提供。普通 Shell 的 [输出采集](shell-output.ts) 共用 Store 的 1 MiB JSON／记录预算，在运行中发布稳定前缀，随后有界保留最近输出，在原终态前按顺序发布省略量和尾部。标准输出和错误输出共用预算；两个流的省略字节分别保存。Git 工作树的受信 worker 继续使用完整帧读取。Store 和旧记录合同见 [Jobs owner](../jobs/README.md)。
 
-文件生成命令使用 `workdir: "$KITE_SCRATCH_DIR"`，授权、风险审核与派发都解析同一会话与工作区的真实路径及身份。此值只作整体匹配，不展开任意变量。未设置时保留项目默认目录。
-
-[系统提示](../working-environment.ts)要求优先使用标准输入，跨调用的脚本、预览和草稿使用[受管临时目录](../jobs/README.md#跨调用临时目录)。没有该变量时在单次调用内使用独立临时目录。续编默认优先读取原工作区的已保存文件，[发布助手](documents/README.md#跨轮工作副本)在写入前复核来源。新成品用 `publish` 在同一调用保存并交付，保持原 Shell 审批。交付已保存成品时，随包文档 helper 的 `stage` 将已保存的文件复制到当前 Job 的 `KITE_OUTPUT_DIR`，并通过标准输出向模型提供实际绝对路径和可直接用于 Markdown 的路径。随后的模型请求沿现有工具结果读取回执，归档沿原 Job 终态独立执行。 [交付命令](documents/README.md#成品路径与交付)
+普通 Shell 使用实际工作区或经批准的目录。默认 Service 不提供专用交付环境变量。
 
 宿主把实际选中的方言、已核验版本、可用的 Windows 用户区域和 UTF-8 解码信息交给共享系统提示。PowerShell 的版本来自本次安装发现，Desktop／Core 指引依据真实 edition 或安装布局。工具概述说明 Job 生命周期、原句柄的用法、有界等待及具体权限申请。诊断指引优先采用退出状态和结构化输出。任务指定语言或区域时，使用实际程序提供的选项。 [Windows Job 运行环境](../jobs/README.md#默认-windows-git-bash)
 

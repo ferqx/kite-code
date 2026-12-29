@@ -22,8 +22,10 @@ import { AgentError, type Json } from '../types';
 import { artifactReferenceInTransaction, assertArtifactSessionScope } from './artifact-operations';
 import { actualRoot } from './execution-group-safety';
 import { forkSourceProjection } from './fork-readonly-sources';
+import { controlRevision } from './host-mutation-operations';
 import type { SqliteOperations } from './operations';
 import { outputProducerRun, readIndexedOutputHead, readOutputFileIndex } from './output-file-index';
+import { getSessionExecutionRoot } from './session-execution-root';
 
 const namespace = 'builtin.files';
 const libraryNamespace = 'builtin.output-library';
@@ -178,7 +180,7 @@ function outputPathKey(
 ): Pick<OutputFileSummary, 'pathKey'> {
   if (!input.includePathKey) return {};
   const scope = [input.expectedStoreId, input.sessionId];
-  if (output.collectionId && output.relativePath) {
+  if ((output.collectionId || output.finalMessageId) && output.relativePath) {
     // Keep the established key for a root file across older and newer Jobs.
     const source = output.replyKeys?.[0];
     if (source && source !== hash([...scope, output.relativePath]))
@@ -446,6 +448,9 @@ function deliverySummary(
     size: record.size,
     publishedAt: record.publishedAt,
     ...(stagingKey ? { stagingKey } : {}),
+    ...(input.includeReplyKeys && input.runId === record.sourceRunId && record.replyTargetKeys
+      ? { replyTargetKeys: record.replyTargetKeys }
+      : {}),
     ...(input.includeReplyKeys && input.runId === record.sourceRunId && record.replyKeys
       ? { replyKeys: record.replyKeys }
       : {}),
@@ -571,7 +576,8 @@ export function outputCollectionOperation(
       if (method === 'requiredProjectRevision') {
         // Only a host observation from a stopped project copy in the same Run
         // can constrain this source. stdout, receipts and file names cannot.
-        const key = `$.details.projectRevisions."${hash([input.source])}"`;
+        if (!/^[a-f0-9]{64}$/.test(input.source)) throw new AgentError('output_source_invalid');
+        const key = `$.details.projectRevisions."${input.source}"`;
         const prior = db.row(
           `SELECT j.state,json_extract(j.result_json,?) AS revision
              FROM execution t JOIN execution j ON j.parent_execution_id=t.id
@@ -1834,4 +1840,95 @@ export function cancelOutputCollectionCommand(db: SqliteOperations, commandId: s
   c.errorCode = 'output_collection_cancelled';
   c.retryUntil = new Date(Date.now() + 7 * 86400000).toISOString();
   save(db, c);
+}
+
+// Check the live control revisions inside the same write transaction as the refs.
+// A revoked batch is discarded; the original assistant message remains readable.
+export function canCommitFinalFiles(
+  db: SqliteOperations,
+  input: Parameters<Store['finishRun']>[0],
+) {
+  const batch = input.finalFiles;
+  const first = batch?.records[0];
+  if (!batch || !first) return false;
+  const { guard } = batch;
+  const sessionId = input.owner.sessionId;
+  const root = getSessionExecutionRoot(db, { sessionId });
+  if (root.workspaceId !== guard.workspaceId || root.epoch !== guard.epoch) return false;
+  const owner = { expectedStoreId: input.expectedStoreId, subjectId: first.reference.subjectId };
+  const current = (kind: 'permission.mode' | 'workspace.trust', scope: string) =>
+    controlRevision(db, { ...owner, kind, scope });
+  return (
+    guard.trust !== '0' &&
+    current('workspace.trust', `workspace:${root.workspaceId}`) === guard.trust &&
+    current('permission.mode', `session:${sessionId}`) === guard.revision &&
+    (guard.revision !== '0' || current('permission.mode', 'user') === guard.defaultRevision)
+  );
+}
+
+export function registerFinalFiles(
+  db: SqliteOperations,
+  input: Parameters<Store['finishRun']>[0],
+  register?: (index: number) => void,
+) {
+  const final = db.row(
+    `SELECT m.id,m.session_id,e.id AS producer,c.subject_id,c.seq FROM message m
+ JOIN run r ON r.id=m.run_id JOIN command c ON c.id=r.origin_command_id
+ JOIN execution e ON e.id=json_extract(m.source_json,'$.sourceIds[0]') AND e.run_id=r.id
+ WHERE m.run_id=? AND m.status='complete' AND m.role='assistant' AND e.kind='model' AND e.state='succeeded'
+ AND m.seq=(SELECT MAX(seq) FROM message WHERE run_id=?)`,
+    input.runId,
+    input.runId,
+  );
+  if (!final) throw new AgentError('output_reference_invalid');
+  const sessionId = String(final.session_id);
+  // An unsuccessful private project write must not turn the old workspace
+  // contents into a new revision. Later successful corrections take precedence.
+  const observed = new Map<string, string | null>();
+  for (const row of db.rows(
+    `SELECT j.state, rev.key, rev.value
+     FROM execution t JOIN execution j ON j.parent_execution_id=t.id
+     JOIN json_each(j.result_json,'$.details.projectRevisions') rev
+     WHERE t.run_id=? AND t.kind='tool' AND t.adapter_id='shell.execute'
+       AND t.session_id=? AND t.origin_store_id=? AND j.kind='job' AND j.adapter_id='shell.command'
+       AND j.session_id=t.session_id AND j.origin_store_id=t.origin_store_id
+       AND j.completed_cursor IS NOT NULL AND rev.type='text'
+       AND rev.key IN (SELECT value FROM json_each(?))
+     ORDER BY j.completed_cursor DESC`,
+    input.runId,
+    sessionId,
+    input.expectedStoreId,
+    JSON.stringify(input.finalFiles!.records.map((x) => x.revisionKey)),
+  )) {
+    const key = String(row.key);
+    if (!observed.has(key)) observed.set(key, row.state === 'succeeded' ? null : String(row.value));
+  }
+  for (const [index, { revisionKey, ...record }] of input.finalFiles!.records.entries()) {
+    if (observed.get(revisionKey) === record.reference.hash) continue;
+    register?.(index);
+    const ref = artifactReferenceInTransaction(db, {
+      expectedStoreId: input.expectedStoreId,
+      sessionId,
+      subjectId: String(final.subject_id),
+      scope: { kind: 'session', id: sessionId },
+      refId: record.reference.id,
+    });
+    if (
+      !ref ||
+      json(ref) !== json(record.reference) ||
+      record.sourceRunId !== input.runId ||
+      record.finalMessageId !== final.id ||
+      record.sourceExecutionId !== final.producer ||
+      record.collectionId !== null ||
+      record.name !== record.relativePath.split('/').at(-1) ||
+      ref.size !== record.size ||
+      ref.mediaType !== record.mediaType ||
+      !/^[a-f0-9]{64}$/.test(record.fileId) ||
+      ref.id !== `reply-${record.fileId}`
+    )
+      throw new AgentError('output_reference_invalid');
+    const key = `delivery/${seq(String(final.seq))}/${record.sourceExecutionId}/${record.fileId}`;
+    if (!get(db, sessionId, key))
+      write(db, sessionId, key, 'builtin.files.delivery', record, input.expectedStoreId);
+  }
 }

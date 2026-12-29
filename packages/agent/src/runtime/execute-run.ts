@@ -62,6 +62,7 @@ import {
 import type { AgentRuntime } from './core';
 import { decisionNotices } from './decision-input';
 import { environmentId, environmentSource, taskWorktreeResolver } from './environment-context';
+import { finalFiles } from './final-files';
 import { createLoopContext } from './loop-context';
 import { settleCancelledHandoff } from './recovery';
 import { createRunInbox } from './run-inbox';
@@ -1511,6 +1512,19 @@ export async function executeRunWithThread(
               owner,
               runId: run.id,
               status: 'completed',
+              finalFiles:
+                session.parentSessionId === null &&
+                !run.transcriptExcluded &&
+                !run.carrierExecutionId &&
+                command.kind !== 'context.compress'
+                  ? await finalFiles(
+                      this,
+                      run,
+                      command.subjectId,
+                      scope.bindings.sources?.finalFile,
+                      controller.signal,
+                    )
+                  : undefined,
               requirements: evaluations,
               deferTurnContext: this.options.deferTurnContext,
               ...(turnContext ? { turnContext } : {}),

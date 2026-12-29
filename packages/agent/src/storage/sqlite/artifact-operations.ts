@@ -32,7 +32,7 @@ type Verification = {
   identity: string;
   complete: boolean;
 };
-const verifications = new WeakMap<SqliteOperations, Map<number, Verification>>();
+const verifications = new WeakMap<SqliteOperations, Map<number, Map<object, Verification>>>();
 function physicalIdentity(profile: string, input: { hash: string; size: string }): string {
   const path = artifactPath(profile, input.hash);
   assertNoSymlinkPath(path);
@@ -58,9 +58,14 @@ export function disposeArtifactVerification(ops: SqliteOperations, requestId: nu
   const state = pending?.get(requestId);
   pending?.delete(requestId);
   if (pending?.size === 0) verifications.delete(ops);
-  state?.chunks.return();
+  if (state) for (const proof of state.values()) proof.chunks.return();
 }
-function verifyArtifact(ops: SqliteOperations, input: Register, requestId?: number): string {
+function verifyArtifact(
+  ops: SqliteOperations,
+  input: Register,
+  requestId?: number,
+  key: object = input,
+): string {
   const profile = dirname(ops.db.filename);
   const chunks = () =>
     input.parts
@@ -81,7 +86,12 @@ function verifyArtifact(ops: SqliteOperations, input: Register, requestId?: numb
     pending = new Map();
     verifications.set(ops, pending);
   }
-  let state = pending.get(requestId);
+  let batch = pending.get(requestId);
+  if (!batch) {
+    batch = new Map();
+    pending.set(requestId, batch);
+  }
+  let state = batch.get(key);
   if (!state) {
     state = {
       input,
@@ -89,9 +99,16 @@ function verifyArtifact(ops: SqliteOperations, input: Register, requestId?: numb
       chunks: chunks(),
       complete: false,
     };
-    pending.set(requestId, state);
+    batch.set(key, state);
   }
-  if (state.input !== input) throw new AgentError('artifact_scope_invalid');
+  if (
+    state.input !== input &&
+    (state.input.hash !== input.hash ||
+      state.input.size !== input.size ||
+      state.input.parts ||
+      input.parts)
+  )
+    throw new AgentError('artifact_scope_invalid');
   if (!state.complete) {
     const until = performance.now() + 8;
     for (let remaining = 64; remaining > 0; remaining--) {
@@ -363,6 +380,50 @@ export function callArtifact(
     }
   }
   if (method !== 'registerArtifact') throw new AgentError('storage_method_invalid');
+  return ops.tx(prepareRegistration(ops, input, requestId));
+}
+
+export function prepareFinalRegistrations(
+  ops: SqliteOperations,
+  finish: Parameters<Store['finishRun']>[0],
+) {
+  if (!finish.finalFiles?.records.length) return;
+  if (finish.status !== 'completed' || finish.finalFiles.records.length > 100)
+    throw new AgentError('output_reference_invalid');
+  const writes = finish.finalFiles.records.map(({ reference: ref }) => {
+    if (
+      ref.scope.kind !== 'session' ||
+      ref.scope.id !== finish.owner.sessionId ||
+      ref.sessionId !== finish.owner.sessionId ||
+      ref.storeId !== finish.expectedStoreId ||
+      !/^reply-[a-f0-9]{64}$/.test(ref.id)
+    )
+      throw new AgentError('output_reference_invalid');
+    return prepareRegistration(
+      ops,
+      {
+        expectedStoreId: ref.storeId,
+        sessionId: ref.sessionId,
+        subjectId: ref.subjectId,
+        scope: ref.scope,
+        refId: ref.id,
+        mediaType: ref.mediaType,
+        hash: ref.hash,
+        size: ref.size,
+      },
+      ops.requestId,
+      ref,
+    );
+  });
+  return (index: number) => writes[index]!();
+}
+
+function prepareRegistration(
+  ops: SqliteOperations,
+  input: Register,
+  requestId?: number,
+  key: object = input,
+) {
   // Full file validation belongs outside the short identity/reference commit.
   ops.identity(input.expectedStoreId);
   scope(ops, input, true);
@@ -387,8 +448,8 @@ export function callArtifact(
     if (input.parts.some((part) => part.hash === input.hash))
       throw new AgentError('model_body_archive_invalid');
   }
-  const verifiedIdentity = verifyArtifact(ops, input, requestId);
-  return ops.tx(() => {
+  const verifiedIdentity = verifyArtifact(ops, input, requestId, key);
+  return () => {
     // BEGIN may itself wait for a writer. Recheck the private complete proof
     // after that wait, before any registration effect, without whole-body IO.
     if (artifactIdentity(dirname(ops.db.filename), input) !== verifiedIdentity)
@@ -434,7 +495,7 @@ export function callArtifact(
     ops.event(input.sessionId, input.refId, 'artifact.published');
 
     return get(ops, input, true)!;
-  });
+  };
 }
 
 /** Existing transaction only: exact authorization and immutable ref lookup. */

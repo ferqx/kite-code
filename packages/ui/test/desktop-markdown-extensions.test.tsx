@@ -12,7 +12,10 @@ test('explicit absolute Markdown links use native file actions without filename 
     '[unix](</home/kite/发布计划 #1.pdf>)',
     '[old](sandbox:/mnt/data/legacy.pptx)',
     '[file URI](file:///D:/Projects/a.pptx)',
+    '<file:///tmp/report%20one.csv>',
     '[hosted](file://server/share/a.pptx)',
+    '[parent](file:///tmp/%2e%2e/a.csv)',
+    '[separator](file:///tmp/a%2Fb.csv)',
     '[drive-relative](D:a.pptx)',
     '[control](D:/Projects/a%00.pptx)',
   ].join('\n\n');
@@ -21,7 +24,7 @@ test('explicit absolute Markdown links use native file actions without filename 
   ).window.document;
   expect(
     [...document.querySelectorAll('.absolute-file-link')].map((node) => node.textContent),
-  ).toEqual(['saved', 'drive', 'unix']);
+  ).toEqual(['saved', 'drive', 'unix', 'file URI', 'file:///tmp/report%20one.csv']);
   expect(document.querySelector('a[href]')).toBeNull();
   expect(document.body.textContent).toContain('old');
 });

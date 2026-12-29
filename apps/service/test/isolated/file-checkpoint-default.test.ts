@@ -25,6 +25,7 @@ import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import type { Store } from '@kite-ai/agent/storage';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { launchPairedService } from '../../src/paired';
+import { routeId } from '../../src/user-configuration';
 import {
   createFileCheckpointProvider,
   expectFirstCheckpointInput,
@@ -180,6 +181,7 @@ test.each([
         expectedStoreId: storeId,
         commandId,
         kind: 'run.start',
+        ...(commandId === 'first' ? { modelId: routeId('local', 'fixed') } : {}),
         content,
         ...(commandId === 'first' ? { files: [attachment] } : {}),
       });

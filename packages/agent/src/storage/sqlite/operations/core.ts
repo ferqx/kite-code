@@ -44,7 +44,11 @@ import {
 } from '../input-operations';
 import { retireCancelledJobApprovals } from '../interaction-operations';
 import { childReportCarrier } from '../job-report-operations';
-import { outputCollectionWorkSequence } from '../output-collection';
+import {
+  canCommitFinalFiles,
+  outputCollectionWorkSequence,
+  registerFinalFiles,
+} from '../output-collection';
 import { OutputFileIndex } from '../output-file-index';
 import type { ReadPlan } from '../read-plan';
 import { closeReconciledHistory } from '../reconciliation-admission';
@@ -1383,7 +1387,10 @@ export class SqliteOperations {
       rows.map((row) => (row.usage_json ? parse(row.usage_json) : undefined)),
     );
   }
-  finishRun(input: Parameters<Store['finishRun']>[0]): RunRecord {
+  finishRun(
+    input: Parameters<Store['finishRun']>[0],
+    register?: (index: number) => void,
+  ): RunRecord {
     this.identity(input.expectedStoreId);
     this.owner(input.owner);
     const run = this.row('SELECT * FROM run WHERE id=?', input.runId);
@@ -1423,6 +1430,9 @@ export class SqliteOperations {
       if (hasOutstandingAsyncQuestion(this, input.expectedStoreId, input.runId))
         throw new AgentError('input_pending');
       this.active(input.owner, String(run.origin_command_id), input.runId);
+      if (canCommitFinalFiles(this, input)) {
+        registerFinalFiles(this, input, register);
+      }
       // A recorded Tool outcome_unknown can be explained by a completed reply.
       // It remains unknown in the original Execution; completion never resolves
       // its external effect or releases resources still owned by a Job.

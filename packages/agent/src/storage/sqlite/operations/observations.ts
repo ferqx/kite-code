@@ -7,6 +7,7 @@ import {
   readPublicMessages,
   readPublicMessageWindow,
 } from '../agent-result-display';
+import { prepareFinalRegistrations } from '../artifact-operations';
 import { cancel } from '../cancel-operations';
 import { readRunAgentWaitRefs } from '../child-query-operations';
 import { readCompressionStateMessages } from '../compression-display';
@@ -605,8 +606,11 @@ function* observe(this: SqliteOperations, method: string, args: unknown[]): Read
         }
         return this.runRecord(this.row('SELECT * FROM run WHERE id=?', run.id!)!);
       });
-    case 'finishRun':
-      return this.tx(() => this.finishRun(input as Parameters<Store['finishRun']>[0]));
+    case 'finishRun': {
+      const finish = input as Parameters<Store['finishRun']>[0];
+      const register = prepareFinalRegistrations(this, finish);
+      return this.tx(() => this.finishRun(finish, register));
+    }
     case 'cancelCommand':
     case 'cancelWork':
       return cancel(

@@ -12,7 +12,7 @@ import {
 } from '../execution-runtime/authority';
 import { createBackendFactory } from '../execution-runtime/backends';
 import { detectCapabilities } from '../execution-runtime/capabilities';
-import { captureRecoveryInputs } from '../execution-runtime/grants';
+import { captureRecoveryInputs, verifyUnchangedWorkspace } from '../execution-runtime/grants';
 import { processNetwork } from '../execution-runtime/network-scope';
 import { readSeatbeltEvents } from '../execution-runtime/seatbelt-events';
 import type { AuthorizationRequest, Extension } from '../extensions';
@@ -124,6 +124,8 @@ export async function createShellConfiguration(input: {
   bundledScript?: Parameters<typeof createShellRiskPreparer>[0]['bundledScript'];
   desktopPreview?: DesktopPreview;
   scriptEngine?: ScriptEngine;
+  projectBudget?: import('../jobs/host-preparation').MacosHostPaths['projectBudget'];
+  selectedInputs?: import('../jobs/host-preparation').MacosHostPaths['selectedInputs'];
   resolveInput?: import('../jobs/static-preview').WorkingInputResolver;
   desktopVisual?: import('../tools/computer-vision').DesktopVisual;
   computerExecutor?: Parameters<typeof createComputerTool>[0];
@@ -601,7 +603,7 @@ export async function createShellConfiguration(input: {
       // Only an independently approved native validation can leave a test copy.
       const projectCopy =
         automatic &&
-        !!scratch &&
+        !!(input.projectBudget ?? scratch) &&
         !windows &&
         !read &&
         isolatedProject(value, directory.path === cwd) &&
@@ -785,6 +787,8 @@ export async function createShellConfiguration(input: {
     const { desktopCli, usesDesktop, legacyDesktop, desktopDisabled, usesManagedScratch } =
       desktopChecks(options, !!scratch, jobOptions.trustedWorkerLaunch, input.desktopEnabled);
     const makeJob = createBackendFactory({
+      selectedInputs: input.selectedInputs,
+      projectBudget: input.projectBudget,
       scratchPrograms: documents.scratchPrograms,
       options,
       jobOptions,
@@ -1188,13 +1192,11 @@ export async function createShellConfiguration(input: {
                     scratchOnly,
                     publicationTarget: publication?.target,
                     outputCollection: documents.collection(
-                      command,
                       publication
                         ? { kind: 'publish', name: publication.target }
                         : staged
                           ? { kind: 'stage', source: staged.source }
                           : undefined,
-                      scratchOnly ? { invocation: classified.inputInvocation } : undefined,
                     ),
                     workspaceReadOnly: readOnly,
                     checkoutMarkers: readOnly ? verifiedRead?.checkoutMarkers : undefined,
@@ -1239,6 +1241,7 @@ export async function createShellConfiguration(input: {
                   )
                 : undefined;
             dispatched = true;
+            const startedAt = BigInt(Date.now()) * 1000000n;
             if (launch) readOnlyWindowsJobs.set(context.executionId, launch);
             try {
               const handle = await runtime.start({
@@ -1264,7 +1267,11 @@ export async function createShellConfiguration(input: {
                   projectCopy: !!testView,
                   scratchOnly,
                   risk,
-                  verify: (grant) => verifyRecoveryInputs(handle, grant),
+                  async verify(grant) {
+                    verifyRecoveryInputs(handle, grant);
+                    if (!testView && !scratchOnly)
+                      await verifyUnchangedWorkspace(cwd, startedAt, context.signal);
+                  },
                   async prepare(grant) {
                     const current = await executionDirectory(parsed.workdir, context.sessionId);
                     if (
@@ -1735,8 +1742,7 @@ export async function createShellConfiguration(input: {
                   direct ||
                   (host &&
                     !windows &&
-                    scratch &&
-                    (usesManagedScratch(value) || publication || projectCopy)))
+                    (projectCopy || (scratch && (usesManagedScratch(value) || publication)))))
               ? { autoReview: 'none' as const }
               : {}),
           ...(verifiedRead ? { safeRead: true, effects: ['read'] as const } : {}),

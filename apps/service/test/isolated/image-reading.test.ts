@@ -327,18 +327,18 @@ async function fixture(legacySetting = false, withShell = false) {
 }
 
 test.skipIf(process.platform !== 'darwin')(
-  'view_images reads a managed Shell preview only within its original task and session',
+  'view_images reads a persistent workspace preview and rejects obsolete scratch aliases',
   async () => {
     const f = await fixture(false, true);
     const scratch = '$KITE_SCRATCH_DIR';
-    const preview = `${scratch}/preview/年度报告.png`;
+    const preview = 'preview/年度报告.png';
     try {
       writeFileSync(join(f.workspace, 'workspace.png'), png(true));
       const result = await f.run([
         {
           id: 'render',
           shell: {
-            workdir: scratch,
+            workdir: '.',
             cmd: `mkdir preview && printf %s '${png().toString('base64')}' | /usr/bin/base64 -D > preview/年度报告.png`,
           },
         },
@@ -358,8 +358,12 @@ test.skipIf(process.platform !== 'darwin')(
       expect(
         (await f.store.listExecutions('s')).find((row) => row.callId === 'preview')?.authorization,
       ).toEqual({ dispatched: true });
+      const reopened = await f.run([{ id: 'reopen', path: preview }]);
+      expect(
+        reopened.requests.at(-1)!.messages.find((m) => m.toolCallId === 'reopen')?.images,
+      ).toHaveLength(1);
       for (const session of ['s', 'other']) {
-        const later = await f.run([{ id: 'stale', path: preview }], session);
+        const later = await f.run([{ id: 'stale', path: scratch + '/' + preview }], session);
         const failed = later.requests.at(-1)!.messages.find((m) => m.toolCallId === 'stale')!;
         expect(
           (await f.store.listExecutions(session)).find((row) => row.callId === 'stale')?.status,

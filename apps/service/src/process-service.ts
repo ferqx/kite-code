@@ -12,7 +12,7 @@ import {
 } from '@kite-ai/agent';
 import { acquireArtifactAccess } from '@kite-ai/agent/artifact-access';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
-import { verifyDocumentHelper, verifyDocumentNodeLauncher } from '@kite-ai/agent/documents';
+
 import { createWorkingInputFiles } from '@kite-ai/agent/files';
 import {
   bundledOfficeCliAsset,
@@ -955,10 +955,6 @@ async function packagedShellAssets(
       windows: windows.windows,
     };
   }
-  const helper = await verifyDocumentHelper().catch(() => undefined);
-  const documentRuntime = process.versions.electron
-    ? await verifyDocumentNodeLauncher().catch(() => undefined)
-    : process.execPath;
   const officeSkills = bundledOfficeSkillDirectory();
   const officeCli = bundledOfficeCliAsset();
   const desktopAssets = desktopRuntime();
@@ -989,13 +985,6 @@ async function packagedShellAssets(
   const env = {
     ...ripgrep.env,
     ...(!windows ? { PATH: macosSearchPath(ripgrep.env.PATH) } : {}),
-    ...(helper && documentRuntime
-      ? {
-          KITE_DOCUMENTS_BUN: documentRuntime,
-          KITE_DOCUMENTS_HELPER: helper,
-          ...(process.versions.electron ? { KITE_DOCUMENTS_NODE: process.execPath } : {}),
-        }
-      : {}),
     ...(officeSkills ? { KITE_OFFICE_SKILLS_DIR: officeSkills } : {}),
     ...(officeCli ? { KITE_OFFICE_CLI: officeCli } : {}),
     ...(!windows && desktopAssets?.desktopCli
@@ -1008,7 +997,6 @@ async function packagedShellAssets(
     ...(frameworks ? [frameworks] : []),
     ...(officeCli ? [dirname(officeCli)] : []),
     ...(desktopAssets ? [desktopAssets.root] : []),
-    ...(helper ? [dirname(helper)] : []),
     ...(officeSkills ? [officeSkills] : []),
   ];
   return {

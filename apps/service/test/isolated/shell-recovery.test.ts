@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { expect } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fixture, nativeTest, until } from './shell-configuration.fixture';
 
@@ -15,7 +15,6 @@ const approve = {
   recommendation: 'Inspect the result.',
 };
 const prelude = `import os,socket,subprocess,tempfile
-with open('attempts','a') as f: f.write('run\\n')
 print('first-or-second',flush=True)
 `;
 const listen = `with socket.socket() as s:
@@ -153,7 +152,7 @@ for (const [name, program, expected] of [
         });
         expect(JSON.stringify(f.a.reviews)).not.toContain('local-only-private-diagnostic');
         expect((await f.runtime.listInteractions(f.base)).interactions).toHaveLength(0);
-        expect(readFileSync(join(f.workspace, 'attempts'), 'utf8')).toBe('run\nrun\n');
+
         expect(output.match(/first-or-second/g)).toHaveLength(2);
         expect(JSON.parse(record.reference_json!)).toMatchObject({
           confinement: {
@@ -188,11 +187,7 @@ for (const [label, program, mode] of [
   ['port in use', "raise Exception('listen EADDRINUSE: 127.0.0.1:80')", 'auto'],
   ['different mode', "raise Exception('listen EPERM')", 'full'],
   ['temporary write error', "raise Exception('open EPERM '+os.environ['TMPDIR']+'/foo')", 'auto'],
-  [
-    'partial output',
-    `with open(os.environ['KITE_OUTPUT_DIR']+'/log.txt','w') as f: f.write('keep')\n${listen}`,
-    'auto',
-  ],
+  ['partial output', `with open('log.txt','a') as f: f.write('keep')\n${listen}`, 'auto'],
 ] as const)
   nativeTest(
     `no runtime approval for ${label}`,
@@ -207,13 +202,21 @@ for (const [label, program, mode] of [
         writeFileSync(join(f.workspace, 'probe.py'), prelude + program);
         await f.submit();
         await f.done();
-        const { jobs, rows } = await state(f);
+        const { jobs, rows, output } = await state(f);
         expect(jobs).toHaveLength(1);
         expect(jobs[0]!.status).toBe(label === 'success with diagnostic' ? 'succeeded' : 'failed');
         expect(f.a.reviews).toHaveLength(0);
         expect(rows).toHaveLength(0);
-        expect(readFileSync(join(f.workspace, 'attempts'), 'utf8')).toBe('run\n');
-        if (label === 'partial output') expect(feedback(f)).toContain('already produced files');
+        expect(output.match(/first-or-second/g)).toHaveLength(1);
+        if (label === 'partial output') {
+          expect(feedback(f)).not.toContain('already produced files');
+          expect(jobs[0]?.result).toMatchObject({
+            details: {
+              sandboxRecovery: { state: 'not_repeated', reason: 'shell_review_target_changed' },
+            },
+          });
+          expect(readFileSync(join(f.workspace, 'log.txt'), 'utf8')).toBe('keep');
+        }
       } finally {
         await f.close();
       }
@@ -253,7 +256,7 @@ for (const [label, answer] of [
         );
         await f.submit();
         await f.done();
-        const { jobs, rows } = await state(f);
+        const { jobs, rows, output } = await state(f);
         expect(jobs).toHaveLength(1);
         expect(jobs[0]!.status).toBe('failed');
         expect(rows).toHaveLength(1);
@@ -262,9 +265,7 @@ for (const [label, answer] of [
         expect(rows[0]!.state).toBe(
           repeated ? 'started' : label === 'missing recovery verdict' ? 'failed' : 'reject',
         );
-        expect(readFileSync(join(f.workspace, 'attempts'), 'utf8')).toBe(
-          repeated ? 'run\nrun\n' : 'run\n',
-        );
+        expect(output.match(/first-or-second/g)).toHaveLength(repeated ? 2 : 1);
         expect(jobs[0]!.result).toMatchObject({
           details: {
             exitCode: 1,
@@ -323,13 +324,13 @@ for (const change of ['cancel', 'narrow', 'replace script'] as const)
         if (change === 'replace script') writeFileSync(path, `${prelude}print('replacement')`);
         release();
         await f.done();
-        const { jobs, rows } = await state(f);
+        const { jobs, rows, output } = await state(f);
         expect(jobs).toHaveLength(1);
         expect(rows).toHaveLength(1);
         expect(rows[0]!.state).toBe('failed');
         expect(rows[0]!.reference_json).toBeNull();
         expect(f.a.reviews).toHaveLength(1);
-        expect(readFileSync(join(f.workspace, 'attempts'), 'utf8')).toBe('run\n');
+        expect(output.match(/first-or-second/g)).toHaveLength(1);
       } finally {
         release();
         await f.close();
@@ -402,9 +403,9 @@ nativeTest(
       writeFileSync(join(f.workspace, 'probe.py'), prelude + listen);
       await f.submit();
       await f.done();
-      const { jobs, rows } = await state(f);
+      const { jobs, rows, output } = await state(f);
       expect(jobs).toHaveLength(1);
-      expect(readFileSync(join(f.workspace, 'attempts'), 'utf8')).toBe('run\n');
+      expect(output.match(/first-or-second/g)).toHaveLength(1);
       expect(f.a.reviews).toHaveLength(2);
       expect(f.a.reviews[0]!.recovery).toBeUndefined();
       expect(f.a.reviews[1]!.recovery).toBeDefined();
@@ -653,18 +654,19 @@ with socket.socket() as server:
 );
 
 nativeTest(
-  'scratch retains its original directory across a reviewed local recovery',
+  'nested workdir retains its original directory across a reviewed local recovery',
   async () => {
     const f = await fixture({
       ...options,
       commands: [
         'printf retained > token',
-        `test "$KITE_SCRATCH_DIR" = "$PWD" && test "$(cat token)" = retained && python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print("ok")' || { echo "bind EPERM"; exit 1; }`,
+        `test "$PWD" = "$(dirname "$PWD")/nested" && test "$(cat token)" = retained && python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print("ok")' || { echo "bind EPERM"; exit 1; }`,
       ],
       review: async () => JSON.stringify(approve),
     });
     try {
-      f.a.workdir('$KITE_SCRATCH_DIR');
+      mkdirSync(join(f.workspace, 'nested'));
+      f.a.workdir('nested');
       await f.submit();
       await f.done();
       const { jobs, rows } = await state(f);
@@ -676,8 +678,8 @@ nativeTest(
       expect(rows[0]!.state).toBe('started');
       expect(f.a.reviews[0]).toMatchObject({
         recovery: {
-          initialProcess: { scratchOnly: true },
-          proposedLaunch: { scratchOnly: true, kind: 'seatbelt' },
+          initialProcess: { projectCopy: false },
+          proposedLaunch: { projectCopy: false, kind: 'seatbelt' },
         },
       });
     } finally {
@@ -726,7 +728,7 @@ nativeTest(
 );
 
 nativeTest(
-  'scratch mutations survive a failed compound command without native replay',
+  'workspace mutations survive a failed compound command without native replay',
   async () => {
     const probe = "/usr/bin/sandbox-exec -p '(version 1)(allow default)' /usr/bin/true";
     const f = await fixture({
@@ -736,10 +738,15 @@ nativeTest(
         'printf revision > build.log; ' + probe,
         'test "$(cat build.log)" = revision && ' + probe,
       ],
-      review: async () => JSON.stringify(approve),
+      review: async (messages) =>
+        JSON.stringify({
+          ...approve,
+          recovery: JSON.parse(messages.at(-1)!.content).recovery ? approve.recovery : undefined,
+        }),
     });
     try {
-      f.a.workdir('$KITE_SCRATCH_DIR');
+      mkdirSync(join(f.workspace, 'nested'));
+      f.a.workdir('nested');
       await f.submit();
       await f.done();
       const { jobs, rows } = await state(f);
@@ -749,11 +756,11 @@ nativeTest(
       ).toEqual(['succeeded', 'failed', 'succeeded']);
       expect(jobs[1]?.result).toMatchObject({
         details: {
-          sandboxRecovery: { state: 'not_repeated', reason: 'shell_recovery_scratch_changed' },
+          sandboxRecovery: { state: 'not_repeated', reason: 'shell_review_target_changed' },
         },
       });
-      expect(feedback(f)).toContain('only the failed step');
-      expect(feedback(f)).toContain('$KITE_SCRATCH_DIR/<relative image path>');
+      expect(readFileSync(join(f.workspace, 'nested/build.log'), 'utf8')).toBe('revision');
+      expect(feedback(f)).not.toContain('KITE_SCRATCH_DIR');
       expect(rows.map((r) => r.execution_id)).toEqual([jobs[2]!.id]);
     } finally {
       await f.close();
@@ -761,3 +768,46 @@ nativeTest(
   },
   25000,
 );
+
+for (const effect of ['append', 'remove', 'create during review'] as const)
+  nativeTest(
+    'stop recovery on a nested mutation: ' + effect,
+    async () => {
+      const f = await fixture({
+        ...options,
+        review: async () => {
+          if (effect === 'create during review')
+            writeFileSync(join(f.workspace, 'nested', 'other.txt'), 'concurrent');
+          return JSON.stringify(approve);
+        },
+      });
+      try {
+        const file = join(f.workspace, 'nested', 'data.txt');
+        mkdirSync(join(f.workspace, 'nested'));
+        writeFileSync(file, 'old');
+        const change =
+          effect === 'append'
+            ? "with open(target,'a') as out: out.write('new')"
+            : effect === 'remove'
+              ? 'os.unlink(target)'
+              : '';
+        writeFileSync(
+          join(f.workspace, 'probe.py'),
+          prelude + "target=os.path.join('nested','data'+'.txt')\n" + change + '\n' + listen,
+        );
+        await f.submit();
+        await f.done();
+        const { jobs, rows, output } = await state(f);
+        expect(jobs).toHaveLength(1);
+        expect(jobs[0]?.status).toBe('failed');
+        expect(output.match(/first-or-second/g)).toHaveLength(1);
+        expect(rows.some((r) => r.state === 'started')).toBe(false);
+        expect(f.a.reviews.length).toBe(effect === 'create during review' ? 1 : 0);
+        if (effect === 'remove') expect(existsSync(file)).toBe(false);
+        else expect(readFileSync(file, 'utf8')).toBe(effect === 'append' ? 'oldnew' : 'old');
+      } finally {
+        await f.close();
+      }
+    },
+    20000,
+  );

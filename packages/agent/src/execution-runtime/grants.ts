@@ -1,9 +1,11 @@
 import { lstatSync, readdirSync, realpathSync } from 'node:fs';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { lstat } from 'node:fs/promises';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { JobContext, JobHandle } from '../extensions';
 import { type LaunchIdentity, verifyLaunchIdentities } from '../jobs/launch-identity';
 import type { ShellAction } from '../permissions/shell-risk-types';
 import { AgentError } from '../storage/types';
+import { createWorkspaceFileIo } from '../tools/files-io';
 import { markTemporaryRoot, type RecoveryGrant } from './diagnosis';
 
 // The capability exists only on the fresh, single-use host context. It
@@ -28,6 +30,51 @@ export function bindRecoveryTemp(
 ) {
   markTemporaryRoot(handle, temp, installations);
   if (output) outputs.set(handle, output);
+}
+// Only on a proposed repeat. A different task's edits also invalidate the
+// original view. Do not read contents, follow links or infer authorship.
+export async function verifyUnchangedWorkspace(root: string, since: bigint, signal: AbortSignal) {
+  const io = createWorkspaceFileIo(root, [], true);
+  let remaining = 8192;
+  function check(stamp: bigint) {
+    // A concurrent editor can also advance ctime. Never claim the process
+    // produced an output unless its own private output proves it.
+    if (stamp >= since) throw new AgentError('shell_review_target_changed');
+  }
+  async function visit(parent: number, dir: string, depth: number, device: bigint) {
+    signal.throwIfAborted();
+    const stat = io.stat(parent);
+    if (depth > 64 || stat.dev !== device) throw new AgentError('shell_recovery_unavailable');
+    check(stat.ctimeNs);
+    const entries = io.listAt(parent, remaining);
+    remaining -= entries.length;
+    for (const { name, kind } of entries) {
+      signal.throwIfAborted();
+      const path = join(dir, name);
+      if (kind === 'directory') {
+        const child = io.openAt(parent, name, 'directory', true);
+        try {
+          await visit(child, path, depth + 1, device);
+        } finally {
+          io.closeHandle(child);
+        }
+      } else {
+        // lstat does not open the file or follow the final link.
+        check((await lstat(path, { bigint: true })).ctimeNs);
+      }
+    }
+    check(io.stat(parent).ctimeNs);
+  }
+  try {
+    await visit(io.root, root, 0, io.stat(io.root).dev);
+    io.verifyRoot();
+  } catch (error) {
+    signal.throwIfAborted();
+    if (error instanceof AgentError && error.code === 'shell_review_target_changed') throw error;
+    throw new AgentError('shell_recovery_unavailable');
+  } finally {
+    io.close();
+  }
 }
 // Snapshot only literal program and workspace file operands. This is a
 // change detector for the second launch, not a claim to know a script's effects.

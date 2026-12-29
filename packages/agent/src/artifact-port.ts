@@ -17,6 +17,10 @@ export interface ArtifactReferenceReadInput {
 }
 /** Host I/O port; the core imports no filesystem implementation. */
 export interface ArtifactContentStore {
+  /** Prepare immutable bytes only. No readable session reference until finishRun. */
+  stageFinalFile?(
+    input: ArtifactReadInput & { content: Uint8Array; mediaType: string },
+  ): Promise<ArtifactReference>;
   readonly compactModelBodies?: boolean;
   /** Optional host streaming transport, with the same publication and cancellation guarantees. */
   publishStream?(

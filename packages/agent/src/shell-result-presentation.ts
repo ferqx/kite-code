@@ -405,13 +405,6 @@ export function formatShellResult(
       appendCommandLookup(lines, object(object(observed.result)?.details)?.commandLookup);
       if (lines.length) guidance = [guidance, ...lines].filter(Boolean).join('\n');
     }
-    if (receipt.terminal && object(operation.input)?.workdir === '$KITE_SCRATCH_DIR')
-      guidance = [
-        guidance,
-        'For view_images use literal $KITE_SCRATCH_DIR/<relative image path> in this task. No absolute path is needed.',
-      ]
-        .filter(Boolean)
-        .join(' ');
     const compact =
       receipt.terminal && !receipt.has_more && !details.truncated
         ? repeatedLines(receipt.output)

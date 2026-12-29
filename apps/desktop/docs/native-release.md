@@ -80,7 +80,7 @@ Windows x64 开发候选 `b188b38704c5…` 通过资产闭包和 Electron 44.3.0
 
 同一归档经[离线安装包构建器](../../../scripts/release/windows-setup/build.ps1)组装为 `KiteDesktopSetup.exe`。准备阶段核对归档摘要并读回候选 ID `a71e1ed6f2c10…`，编译使用固定摘要核验过的 Zstandard 1.5.7 源归档。安装 EXE 为 249,862,656 字节，SHA-256 为 `ad61332de63df52dd64664edfe3e7a62521cd4802ecfd7978ccf791c8d7a4c4a`，复算与校验文件一致。Windows 签名检查结果为 `NotSigned`。本项证据覆盖该候选的离线包组装和完整性。[Zstandard 官方发布](https://github.com/meta/zstd/releases/tag/v1.5.7)
 
-Native 构建将 Word、Excel、PPT 原件预览脚本放入桌面应用目录，并随制品记录 Word、PPT 渲染器的许可与上游声明。Main 为沙箱 iframe 的已准入子帧装配这些脚本。默认运行时提供四个 Office Skill、PDF helper 与独立字体。运行时以已准入的 Service 入口定位同级 Agent 包，支持桌面专用 `terminal/code` 和完整 Terminal 的 `terminal/node_modules` 布局。 [已准入的 Service 入口](../electron/native-assets.ts) · [文档资产的构建与校验](../../../packages/agent/src/tools/documents/README.md#固定资产与执行边界)
+Native 构建将 Word、Excel、PPT 原件预览脚本放入桌面应用目录，并随制品记录 Word、PPT 渲染器的许可与上游声明。Main 为沙箱 iframe 的已准入子帧装配这些脚本。默认运行时提供四个 Office Skill、PDF.js 分页 Worker 与独立字体。运行时以已准入的 Service 入口定位同级 Agent 包，支持桌面专用 `terminal/code` 和完整 Terminal 的 `terminal/node_modules` 布局。 [已准入的 Service 入口](../electron/native-assets.ts) · [文档资产的构建与校验](../../../packages/agent/src/tools/documents/README.md#固定资产与执行边界)
 
 图片显示由[固定构建](../scripts/build-image-display.ts)加入独立codec JS、当前平台sharp原生绑定及libvips、完整第三方许可声明。JS与版本元数据打入固定入口，原生绑定只从入口同目录的私有assets加载，不依赖仓库或环境中的包，不新增`node_modules`目录。macOS本机的[默认路径与搬迁回归](../test/isolated/native-image-display-bundle.test.ts)核实际Electron整图／区域解码，并在禁止外部依赖查找时核包内闭包；绑定缺失时明确失败，不回退环境。此项构建验证不代表本轮完整DMG、Windows安装包或跨平台发行资格。
 

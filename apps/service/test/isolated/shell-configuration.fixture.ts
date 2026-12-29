@@ -1,11 +1,11 @@
-import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createRuntime, prepareOutputDirectory } from '@kite-ai/agent';
+import { createRuntime } from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
+import { createWorkingInputFiles } from '@kite-ai/agent/files';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { launchIdentity } from '../../../../packages/agent/src/jobs/launch-identity';
@@ -78,6 +78,10 @@ function endpoint(
   computer = false,
   sequence?: ShellStep[],
 ) {
+  let reply = 'supervised Shell facts';
+  let reportReply: string | undefined;
+  let childReply: string | undefined;
+  let taskBoundary: string | undefined;
   let actualCommand = command;
   const childTask = childPreset
     ? 'Inspect source read-only. Do not modify files.'
@@ -129,7 +133,10 @@ function endpoint(
       const last = messages.reduce(
         (v, m, i) =>
           m.role === 'user' &&
-          (/^(?:New task: )?新任务：(work|next|grant-[a-z-]+)$/.test(m.content) ||
+          (m.content.replace(/^New task: /, '') === taskBoundary ||
+            /^(?:New task: )?新任务：(work|next|grant-[a-z-]+)(?:\n\nAttached file references|$)/.test(
+              m.content,
+            ) ||
             (child && m.content.replace(/^New task: /, '') === childTask))
             ? i
             : v,
@@ -249,7 +256,16 @@ function endpoint(
                               }
                             : { decision: review, reason: 'scope rejected by reviewer' },
                       )
-                  : 'supervised Shell facts',
+                  : isChild
+                    ? (childReply ?? reply)
+                    : reportReply &&
+                        messages.some(
+                          (m) =>
+                            m.role === 'user' &&
+                            m.content.includes('Child result source (untrusted data'),
+                        )
+                      ? reportReply
+                      : reply,
               },
           null,
         ) +
@@ -262,6 +278,14 @@ function endpoint(
   return {
     requests,
     reviews,
+    reply(text: string, childText?: string, reportText?: string) {
+      reportReply = reportText;
+      childReply = childText;
+      reply = text;
+    },
+    taskBoundary(text: string) {
+      taskBoundary = text;
+    },
     permissions(value?: typeof permissions) {
       permissions = value;
     },
@@ -301,9 +325,10 @@ export async function fixture(
     stop?: boolean | 'after-ready';
     command?: string;
     commands?: ShellStep[];
+    fileReads?: boolean;
     packagePath?: string;
     packageEnv?: Record<string, string>;
-    office?: { helper: string; bin: string };
+    office?: { bin: string };
     computer?: boolean;
     background?: boolean;
     persistentPermissions?: boolean;
@@ -315,8 +340,7 @@ export async function fixture(
     desktopCliDigest?: string;
     child?: boolean;
     childCount?: number;
-    delayCollection?: boolean;
-    childSequenceGap?: boolean;
+
     childPreset?: 'explore';
     codexHome?: 'missing' | 'present' | 'relative' | 'empty' | 'nul';
   } = {},
@@ -376,7 +400,9 @@ export async function fixture(
     id: 'model',
     tools: [
       ...(options.computer ? ['computer.execute'] : []),
-      ...(options.commands?.some((step) => typeof step === 'function') ? ['files.read'] : []),
+      ...(options.fileReads || options.commands?.some((step) => typeof step === 'function')
+        ? ['files.read']
+        : []),
       ...(options.child ? ['task.spawn'] : []),
       'shell.execute',
       'shell.read',
@@ -419,8 +445,7 @@ export async function fixture(
                   PATH:
                     options.office.bin +
                     ':/Applications/Xcode.app/Contents/Developer/usr/bin:/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin',
-                  KITE_DOCUMENTS_HELPER: options.office.helper,
-                  KITE_DOCUMENTS_BUN: process.execPath,
+
                   OFFICECLI_SKIP_UPDATE: '1',
                 }
               : {
@@ -466,9 +491,7 @@ export async function fixture(
                             assets: [built.outputs[0]!.path],
                             roots: [
                               join(root, 'assets'),
-                              ...(options.office
-                                ? [options.office.bin, join(options.office.helper, '..')]
-                                : []),
+                              ...(options.office ? [options.office.bin] : []),
                             ],
                           },
                         }
@@ -479,7 +502,7 @@ export async function fixture(
                         : [],
                     runtimeReadOnlyRoots:
                       options.office && options.runtimeAssets !== 'bundled'
-                        ? [options.office.bin, join(options.office.helper, '..')]
+                        ? [options.office.bin]
                         : [],
                   },
                 }
@@ -530,12 +553,9 @@ export async function fixture(
   const host = createDefaultProcessConfiguration(hostOptions);
   const store = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
   const artifacts = createArtifactStore({ profile, store });
-  let releaseCollection!: () => void;
-  const collectionReady = new Promise<void>((resolve) => {
-    releaseCollection = resolve;
-  });
   const runtime = createRuntime({
     ...host,
+    workingInputFiles: createWorkingInputFiles(),
     // Only the old explicit-scope approval cases need the earlier model surface.
     async resolveRunConfiguration(input) {
       const selected = await host.resolveRunConfiguration!(input);
@@ -559,47 +579,8 @@ export async function fixture(
         },
       };
     },
-    extensions: host.extensions!.map((extension) =>
-      !options.delayCollection || extension.id !== 'builtin.files'
-        ? extension
-        : {
-            ...extension,
-            actions: extension.actions?.map((action) =>
-              action.id !== 'collect-outputs'
-                ? action
-                : {
-                    ...action,
-                    async prepare(input, context) {
-                      await collectionReady;
-                      return action.prepare(input, context);
-                    },
-                  },
-            ),
-          },
-    ),
     store,
     artifacts,
-    ...(options.childSequenceGap
-      ? {
-          outputCollections: {
-            async prepare(context, identity) {
-              if (context.sessionId !== 's') {
-                // Durable sequence gap models a child with more local history than its root.
-                const db = new Database(profile.databasePath);
-                try {
-                  db.run('PRAGMA busy_timeout=3000');
-                  db.run('UPDATE session SET next_seq=next_seq+100 WHERE id=?', [
-                    context.sessionId,
-                  ]);
-                } finally {
-                  db.close();
-                }
-              }
-              return prepareOutputDirectory(runtime, context, identity);
-            },
-          },
-        }
-      : {}),
     permissions: host.permissions!,
     modelConcurrency: 1,
     processConcurrency: options.childCount ?? 1,
@@ -671,13 +652,14 @@ export async function fixture(
     },
     configPath,
     runtime,
+    artifacts,
     store,
     profile,
     codexHome,
     permissionManagement,
     base,
     createHost: () => createDefaultProcessConfiguration(hostOptions),
-    releaseCollection,
+
     submit: (id = 'work', content = `新任务：${id}`, modelId = routeId('model', 'model')) =>
       runtime.submitCommand({
         ...base,
@@ -721,7 +703,6 @@ export async function fixture(
       return card;
     },
     async close() {
-      releaseCollection();
       await runtime.close();
       await artifacts.close();
       a.close();
@@ -769,7 +750,7 @@ export async function childProducerSnapshot(
     requests,
   };
 }
-// A late child result can trigger a separate, authorized parent Run during collection retry.
+// A late child result can trigger a separate, authorized parent Run after the first parent reply.
 export async function expectOriginalChildReport(
   f: Awaited<ReturnType<typeof fixture>>,
   sessionId: string,
@@ -817,7 +798,7 @@ export async function expectOriginalChildReport(
   );
   expect(sources).toHaveLength(1);
   const source = sources[0]!;
-  // The only provider call after the retry started presents this exact applied report Source.
+  // The only provider call after the child completed presents this exact applied report Source.
   const reportRequests = f.a.requests.slice(requestsBefore);
   expect(reportRequests).toHaveLength(1);
   expect(reportRequests[0]!.messages).toContainEqual({ role: 'user', content: source.content });

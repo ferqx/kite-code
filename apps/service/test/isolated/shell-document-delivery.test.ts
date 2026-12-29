@@ -1,34 +1,24 @@
 import { expect } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { AgentClient } from '@kite-ai/client';
 import { startService } from '../../src';
-import { localDocument } from '../../src/configuration/document-origin';
-import { fixture, nativeTest, type ShellStep, until } from './shell-configuration.fixture';
+import { fixture, nativeTest, until } from './shell-configuration.fixture';
 
-const dist = join(import.meta.dir, '../../../../packages/agent/dist');
-const office = {
-  helper: join(dist, 'tools/documents/kite-documents.js'),
-  bin: join(dist, 'platform/process/tools'),
-};
 const options = {
-  office,
+  fileReads: true,
   persistentPermissions: true,
   hostBoundary: true,
   mode: 'auto',
   review: 'reject',
 } as const;
-const stage = (name: string) =>
-  `"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" stage --input '${name}'`;
-
 nativeTest(
-  'the fixed workspace variable from a real model request keeps the root origin even in a subdirectory',
+  'a relative final link keeps the root origin even in a subdirectory',
   async () => {
     const name = '城市通勤.pptx';
-    const command =
-      '"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" stage --input "$KITE_WORKSPACE_DIR/城市通勤.pptx"';
-    const f = await fixture({ ...options, commands: [command] });
+    const f = await fixture({ ...options, commands: ['test "$(cat 城市通勤.pptx)" = decoy'] });
+    f.a.reply('[root](城市通勤.pptx)');
     try {
       const dir = join(f.workspace, 'reports');
       mkdirSync(dir);
@@ -40,7 +30,7 @@ nativeTest(
       const job = (await f.store.listExecutions('s')).find(
         (e) => e.definitionId === 'shell.command',
       );
-      expect(job?.reference).toMatchObject({ documentOrigin: { path: name } });
+      expect(job?.status).toBe('succeeded');
       const target = await until(async () => (await f.runtime.queryOutputFiles(f.base)).items[0]);
       const record = await f.runtime.resolveOutputFile({ ...f.base, target });
       expect(record.reference.hash).toBe(createHash('sha256').update('root').digest('hex'));
@@ -53,16 +43,17 @@ nativeTest(
 
 for (const subdir of ['', 'reports']) {
   nativeTest(
-    `stage binds the exact saved file with explicit workdir "${subdir || '.'}"`,
+    `final link binds the exact saved file with explicit workdir "${subdir || '.'}"`,
     async () => {
       const name = '统计 #1 (已核对).xlsx';
-      const f = await fixture({ ...options, commands: [stage(name)] });
+      const f = await fixture({ ...options, commands: [`test "$(cat '${name}')" = saved`] });
       try {
         const dir = join(f.workspace, subdir);
         mkdirSync(dir, { recursive: true });
         writeFileSync(join(f.workspace, name), 'other');
         writeFileSync(join(dir, name), 'saved');
         f.a.workdir(dir);
+        f.a.reply(`[file](<${join(subdir, name).replace('#', '%23')}>)`);
         await f.submit();
         await f.done();
         const target = await until(async () => (await f.runtime.queryOutputFiles(f.base)).items[0]);
@@ -85,20 +76,8 @@ for (const subdir of ['', 'reports']) {
           .digest('hex');
         expect(runPage.items[0]?.pathKey === rootKey).toBe(!subdir);
         expect(JSON.stringify(runPage)).not.toContain(f.workspace);
-        const scope = { ...f.base, workspace: f.workspace, protectedPaths: [], bases: new Map() };
-        const job = await f.runtime.getExecution(record.sourceExecutionId);
-        expect(job?.reference).toMatchObject({
-          documentOrigin: { path: subdir ? `${subdir}/${name}` : name },
-        });
+        expect((await f.runtime.getExecution(record.sourceExecutionId))?.kind).toBe('model');
         writeFileSync(join(dir, name), 'edited');
-        const latest = await localDocument(
-          f.runtime,
-          scope,
-          's',
-          record,
-          new AbortController().signal,
-        );
-        expect(new TextDecoder().decode(latest.bytes)).toBe('edited');
         const archived = await f.runtime.readArtifact({
           ...f.base,
           refId: record.reference.id,
@@ -117,9 +96,10 @@ nativeTest(
   'a failed project write cannot stage its previous bytes as a revision or prevent unrelated delivery',
   async () => {
     const name = '统计表.xlsx';
-    const commands = ['python3 fix.py', stage(name), stage('other.xlsx')];
+    const commands = ['python3 fix.py'];
     const f = await fixture({ ...options, commands });
     try {
+      f.a.reply('[x](统计表.xlsx) [other](other.xlsx)');
       writeFileSync(join(f.workspace, name), 'old');
       writeFileSync(join(f.workspace, 'other.xlsx'), 'other');
       writeFileSync(
@@ -137,10 +117,11 @@ nativeTest(
         const page = await f.runtime.queryOutputFiles(f.base);
         return page.items.some((i) => i.name === 'other.xlsx') ? page.items : undefined;
       });
-      expect(jobs[1]?.status).toBe('failed');
-      expect(jobs[1]?.result).toMatchObject({ content: 'document_version_conflict' });
+      expect(jobs).toHaveLength(1);
+
       expect(files.map((i) => i.name)).toEqual(['other.xlsx']);
-      commands.splice(0, commands.length, stage(name));
+      commands.splice(0, commands.length, 'cat 统计表.xlsx');
+      f.a.reply('[x](统计表.xlsx)');
       await f.submit('next');
       await f.done('next');
       const next = await until(async () =>
@@ -155,17 +136,25 @@ nativeTest(
 );
 
 nativeTest(
-  'a delayed collector keeps published bytes and exposes the same scoped keys through both HTTP reads',
+  'final file snapshots become visible together through both HTTP reads',
   async () => {
     const name = '最终 版.pptx';
     const f = await fixture({
       ...options,
-      delayCollection: true,
-      commands: [
-        'printf version1 > "$KITE_SCRATCH_DIR/draft.pptx"',
-        `"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" publish --input 'draft.pptx' --out '${name}'`,
-      ],
+
+      fileReads: true,
+      commands: [`printf version1 > '${name}'`],
     });
+    f.a.reply(`[report](<${name}>)`);
+    let staged = false;
+    const gate = Promise.withResolvers<void>();
+    const stageFile = f.artifacts.stageFinalFile.bind(f.artifacts);
+    f.artifacts.stageFinalFile = async (input) => {
+      const ref = await stageFile(input);
+      staged = true;
+      await gate.promise;
+      return ref;
+    };
     const profile = {
       dataRoot: f.profile.dataRoot,
       name: f.profile.profile,
@@ -187,15 +176,16 @@ nativeTest(
       await client.connect();
       const scope = { storeId: f.base.expectedStoreId, sessionId: 's' };
       await f.submit();
-      await f.done();
+      await until(async () => staged || undefined);
       const jobs = (await f.store.listExecutions('s')).filter(
         (j) => j.definitionId === 'shell.command',
       );
-      expect(jobs.map((j) => j.status)).toEqual(['succeeded', 'succeeded']);
+      expect(jobs.map((j) => j.status)).toEqual(['succeeded']);
       expect((await client.queryOutputFiles({ scope })).items).toEqual([]);
       expect(readFileSync(join(f.workspace, name), 'utf8')).toBe('version1');
       writeFileSync(join(f.workspace, name), 'version2');
-      f.releaseCollection();
+      gate.resolve();
+      await f.done();
       const target = await until(async () => (await client.queryOutputFiles({ scope })).items[0]);
       expect(target.replyKeys).toBeUndefined();
       const runId = target.ownerRunId;
@@ -227,9 +217,9 @@ nativeTest(
       expect(record.reference.hash).toBe(createHash('sha256').update('version1').digest('hex'));
       expect(
         (await f.store.listExecutions('s')).filter((j) => j.definitionId === 'shell.command'),
-      ).toHaveLength(2);
+      ).toHaveLength(1);
     } finally {
-      f.releaseCollection();
+      gate.resolve();
       await service.close();
       await f.close();
     }
@@ -242,34 +232,30 @@ nativeTest(
   async () => {
     const a = 'a/report.xlsx',
       b = 'b/report.xlsx';
-    const f = await fixture({ ...options, commands: [stage(a), stage(b), stage(a)] });
+    const f = await fixture({ ...options, commands: ['pwd'] });
     try {
+      f.a.reply(`[a](${a}) [b](${b}) [again](${a})`);
       for (const dir of ['a', 'b']) {
         mkdirSync(join(f.workspace, dir));
         writeFileSync(join(f.workspace, dir, 'report.xlsx'), 'same bytes');
       }
       await f.submit();
       await f.done();
-      const page = await until(async () => {
-        const p = await f.runtime.queryOutputFiles({ ...f.base, includePathKey: true });
-        return p.collections.length === 3 && p.collections.every((c) => c.state === 'ready')
-          ? p
-          : undefined;
-      });
+      const page = await f.runtime.queryOutputFiles({ ...f.base, includePathKey: true });
+      expect(page.collections).toEqual([]);
       expect(page.items).toHaveLength(2);
       expect(new Set(page.items.map((i) => i.pathKey)).size).toBe(2);
       const records = await Promise.all(
         page.items.map((target) => f.runtime.resolveOutputFile({ ...f.base, target })),
       );
-      const jobs = (await f.store.listExecutions('s')).filter(
-        (j) => j.definitionId === 'shell.command',
-      );
-      expect(records.map((r) => r.sourceExecutionId).sort()).toEqual(
-        jobs
-          .slice(1)
-          .map((j) => j.id)
-          .sort(),
-      );
+      expect(new Set(records.map((r) => r.sourceExecutionId)).size).toBe(1);
+      writeFileSync(join(f.workspace, b), 'changed');
+      f.a.reply(`[b](${b})`);
+      await f.submit('next');
+      await f.done('next');
+      const edited = await f.runtime.queryOutputFiles({ ...f.base, includePathKey: true });
+      expect(edited.items).toHaveLength(3);
+      expect(new Set(edited.items.map((i) => i.pathKey)).size).toBe(2);
     } finally {
       await f.close();
     }
@@ -283,9 +269,10 @@ nativeTest(
     const name = 'report.md';
     const f = await fixture({
       ...options,
-      commands: ['python3 broken.py', stage(name), 'python3 correct.py', stage(name)],
+      commands: ['python3 broken.py', 'python3 correct.py'],
     });
     try {
+      f.a.reply('[correct](report.md)');
       writeFileSync(join(f.workspace, name), 'original');
       for (const [script, text, exit] of [
         ['broken', 'incomplete', 1],
@@ -300,8 +287,8 @@ nativeTest(
       const jobs = (await f.store.listExecutions('s')).filter(
         (j) => j.definitionId === 'shell.command',
       );
-      expect(jobs.map((j) => j.status)).toEqual(['failed', 'failed', 'succeeded', 'succeeded']);
-      expect(jobs[1]?.result).toMatchObject({ content: 'document_version_conflict' });
+      expect(jobs.map((j) => j.status)).toEqual(['failed', 'succeeded']);
+
       const target = await until(async () => (await f.runtime.queryOutputFiles(f.base)).items[0]);
       const record = await f.runtime.resolveOutputFile({ ...f.base, target });
       expect(record.reference.hash).toBe(createHash('sha256').update('final').digest('hex'));
@@ -318,9 +305,10 @@ for (const action of ["write_bytes(b'new')", 'unlink()']) {
     async () => {
       const f = await fixture({
         ...options,
-        commands: ['python3 change.py', stage('report.xlsx')],
+        commands: ['python3 change.py'],
       });
       try {
+        f.a.reply('[x](report.xlsx)');
         writeFileSync(join(f.workspace, 'report.xlsx'), 'original');
         writeFileSync(
           join(f.workspace, 'change.py'),
@@ -332,7 +320,7 @@ for (const action of ["write_bytes(b'new')", 'unlink()']) {
           (j) => j.definitionId === 'shell.command',
         );
         expect(jobs[0]?.status).toBe('failed');
-        expect(jobs[1]?.result).toMatchObject({ content: 'document_version_conflict' });
+
         expect(readFileSync(join(f.workspace, 'report.xlsx'), 'utf8')).toBe('original');
         expect((await f.runtime.queryOutputFiles(f.base)).items).toEqual([]);
       } finally {
@@ -344,38 +332,21 @@ for (const action of ["write_bytes(b'new')", 'unlink()']) {
 }
 
 nativeTest(
-  'Auto declines private HTML without blocking delivery from the verified absolute scratch directory',
+  'an absolute report link does not publish a neighboring HTML preview',
   async () => {
-    const root = (results: { content: string }[]) => {
-      const output = JSON.parse(results[0]!.content).output.trim();
-      expect(output).toContain('kite-scratch-');
-      return output as string;
-    };
     const f = await fixture({
       ...options,
-      commands: [
-        'printf synthetic > report.xlsx && printf private > preview.html && pwd',
-        (results) => ({ name: 'read_file', input: { path: join(root(results), 'preview.html') } }),
-        (results) => ({
-          name: 'exec_command',
-          input: {
-            cmd: `"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" publish --input 'report.xlsx' --out 'report.xlsx'`,
-            workdir: root(results),
-          },
-        }),
-      ],
+      commands: ['printf synthetic > report.xlsx && printf private > preview.html'],
     });
     try {
-      f.a.workdir('$KITE_SCRATCH_DIR');
+      f.a.reply(`[report](<${join(f.workspace, 'report.xlsx')}>)`);
       await f.submit();
       await f.done();
-      expect((await f.runtime.listInteractions(f.base)).interactions).toHaveLength(0);
-      const read = (await f.store.listExecutions('s')).find((e) => e.definitionId === 'files.read');
-      expect(read?.authorization?.dispatched).toBe(false);
-      expect(JSON.stringify(read?.result)).toContain('private_html_preview');
-      expect(f.a.reviews).toHaveLength(0);
-      const target = await until(async () => (await f.runtime.queryOutputFiles(f.base)).items[0]);
-      expect(target.name).toBe('report.xlsx');
+      expect(readFileSync(join(f.workspace, 'preview.html'), 'utf8')).toBe('private');
+      expect((await f.runtime.queryOutputFiles(f.base)).items.map((i) => i.name)).toEqual([
+        'report.xlsx',
+      ]);
+      expect(f.a.reviews).toEqual([]);
     } finally {
       await f.close();
     }
@@ -383,180 +354,78 @@ nativeTest(
   20000,
 );
 
-nativeTest(
-  'Auto exposes verified scratch programs consistently and binds private files only to a single authorized read',
-  async () => {
-    const helper = '"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER"';
-    const commands = [
-      'printf 649 > "$KITE_SCRATCH_DIR/quote.xlsx"',
-      `${helper} publish --input 'quote.xlsx' --out 'quote.xlsx'`,
-    ];
-    const f = await fixture({ ...options, commands });
-    try {
-      f.a.workdir('$KITE_SCRATCH_DIR');
-      await f.submit();
-      await f.done();
-      const original = await until(async () => (await f.runtime.queryOutputFiles(f.base)).items[0]);
-      commands.splice(
-        0,
-        commands.length,
-        `${helper} history --input latest`,
-        `test -x "$KITE_DOCUMENTS_BUN" && test -r "$KITE_DOCUMENTS_HELPER" && /usr/bin/env`,
-        `set -e\n${helper} history --input latest`,
-        `pwd && ${helper} history --input latest`,
-        `result=$( ${helper} history --input latest ) && printf '%s' "$result"`,
-        `set -eu\n${helper} checkout --input '${original.fileId}'`,
-        `test "$(cat version-${original.fileId}.xlsx)" = 649 && test -x "$KITE_DOCUMENTS_BUN" && test -r "$KITE_DOCUMENTS_HELPER"`,
-        `test ! -e "$KITE_OUTPUT_DIR/../session-document.json" && test ! -e "$KITE_OUTPUT_DIR/../session-document.bin" && test ! -e "$KITE_OUTPUT_DIR/../document-bases.json"`,
-        `if ${helper} history --input latest; then exit 1; fi; test ! -e "$KITE_OUTPUT_DIR/../session-document.json"`,
-      );
-      await f.submit('next');
-      await f.done('next');
-      const jobs = (await f.store.listExecutions('s')).filter(
-        (j) => j.definitionId === 'shell.command',
-      );
-      expect(jobs.map((j) => j.status)).toEqual(Array(11).fill('succeeded'));
-      const probe = await f.store.listExecutionOutput({
-        executionId: jobs[3]!.id,
-        afterSeq: '0',
-        limit: 30,
-      });
-      const keys = probe.items
-        .map((x) => x.content)
-        .join('')
-        .split('\n')
-        .map((line) => line.split('=')[0]);
-      expect(keys).toContain('KITE_DOCUMENTS_HELPER');
-      expect(keys).not.toContain('KITE_WORKSPACE_DIR');
-      for (const job of [jobs[2]!, ...jobs.slice(4, 7)]) {
-        const history = await f.store.listExecutionOutput({
-          executionId: job.id,
-          afterSeq: '0',
-          limit: 10,
-        });
-        expect(history.items.map((x) => x.content).join('')).toContain(original.fileId);
+for (const scenario of [
+  'pipelines',
+  'serial edits',
+  'replaced original',
+  'moved original',
+] as const)
+  nativeTest(
+    'ordinary cross-turn access with ' + scenario,
+    async () => {
+      const commands = ['printf first > local.txt && printf archived > missing.txt'];
+      const f = await fixture({ ...options, commands });
+      try {
+        f.a.reply('[old](local.txt) [second](missing.txt)');
+        await f.submit();
+        await f.done();
+        const first = (await f.runtime.queryOutputFiles(f.base)).items;
+        expect(first).toHaveLength(2);
+        const local = join(f.workspace, 'local.txt');
+        if (scenario === 'moved original')
+          renameSync(join(f.workspace, 'missing.txt'), join(f.workspace, 'moved.txt'));
+        if (scenario === 'replaced original') renameSync(local, join(f.workspace, 'backup.txt'));
+        writeFileSync(local, 'edited');
+        const next =
+          scenario === 'pipelines'
+            ? [
+                'cat local.txt | tr a-z A-Z > result.txt',
+                "if test -s result.txt; then sh -c 'cat result.txt > copy.txt'; fi",
+              ]
+            : scenario === 'serial edits'
+              ? ['printf 2 >> local.txt', 'printf 3 >> local.txt']
+              : [
+                  scenario === 'moved original'
+                    ? 'test ! -e missing.txt && cat local.txt > result.txt'
+                    : 'cat local.txt > result.txt',
+                ];
+        commands.splice(0, commands.length, ...next);
+        const name =
+          scenario === 'serial edits'
+            ? 'local.txt'
+            : scenario === 'pipelines'
+              ? 'copy.txt'
+              : 'result.txt';
+        f.a.reply(`[new](${name})`);
+        await f.submit('next');
+        await f.done('next');
+        expect(
+          (await f.store.listExecutions('s'))
+            .filter((e) => e.definitionId === 'shell.command')
+            .map((e) => e.status),
+        ).toEqual(Array(next.length + 1).fill('succeeded'));
+        expect(readFileSync(join(f.workspace, name), 'utf8')).toBe(
+          scenario === 'serial edits' ? 'edited23' : scenario === 'pipelines' ? 'EDITED' : 'edited',
+        );
+        if (scenario === 'moved original')
+          expect(existsSync(join(f.workspace, 'missing.txt'))).toBe(false);
+        if (scenario === 'replaced original')
+          expect(readFileSync(join(f.workspace, 'backup.txt'), 'utf8')).toBe('first');
+        expect((await f.runtime.queryOutputFiles(f.base)).items).toHaveLength(3);
+        for (const target of first) {
+          const old = await f.runtime.resolveOutputFile({ ...f.base, target });
+          const bytes = await f.runtime.readArtifact({
+            ...f.base,
+            refId: old.reference.id,
+            scope: old.reference.scope,
+          });
+          expect(new TextDecoder().decode(bytes.content)).toBe(
+            target.name === 'local.txt' ? 'first' : 'archived',
+          );
+        }
+      } finally {
+        await f.close();
       }
-      expect(f.a.reviews).toHaveLength(0);
-      expect((await f.runtime.queryOutputFiles(f.base)).items).toHaveLength(1);
-    } finally {
-      await f.close();
-    }
-  },
-  30000,
-);
-
-nativeTest(
-  'Auto publishes from its own scratch and rechecks only checked out originals on revision',
-  async () => {
-    const helper = '"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER"';
-    const commands: (string | { cmd: string })[] = [
-      'printf 649 > "$KITE_SCRATCH_DIR/报价单.xlsx"',
-      `${helper} publish --input '报价单.xlsx' --out '报价单.xlsx'`,
-    ];
-    const f = await fixture({ ...options, commands });
-    try {
-      f.a.workdir('$KITE_SCRATCH_DIR');
-      await f.submit();
-      await f.done();
-      const original = await until(async () => (await f.runtime.queryOutputFiles(f.base)).items[0]);
-      expect(original.name).toBe('报价单.xlsx');
-      const jobs = async () =>
-        (await f.store.listExecutions('s')).filter((j) => j.definitionId === 'shell.command');
-      const { details: scratch } = (await jobs())[0]!.result as {
-        details: { executionCwd: string };
-      };
-      expect(scratch.executionCwd).toContain('kite-scratch-');
-      f.a.workdir(undefined);
-      commands.splice(
-        0,
-        commands.length,
-        `${helper} checkout --input '${original.fileId}'`,
-        { cmd: `printf 638 > "$KITE_SCRATCH_DIR/version-${original.fileId}.xlsx"` },
-        `${helper} publish --input 'version-${original.fileId}.xlsx' --out '新版.xlsx'`,
-      );
-      await f.submit('next');
-      await f.done('next');
-      const completed = await jobs();
-      expect(
-        completed.map((j) => j.status),
-        JSON.stringify(
-          completed.filter((j) => j.status !== 'succeeded').map((j) => j.result),
-        ).slice(0, 800),
-      ).toEqual(Array(5).fill('succeeded'));
-      const files = await until(async () => {
-        const page = await f.runtime.queryOutputFiles(f.base);
-        return page.items.length === 2 ? page.items : undefined;
-      });
-      for (const [name, text] of [
-        ['报价单.xlsx', '649'],
-        ['新版.xlsx', '638'],
-      ] as const) {
-        const target = files.find((row) => row.name === name)!;
-        const file = await f.runtime.resolveOutputFile({ ...f.base, target });
-        const archived = await f.runtime.readArtifact({
-          ...f.base,
-          refId: file.reference.id,
-          scope: file.reference.scope,
-        });
-        expect(new TextDecoder().decode(archived.content)).toBe(text);
-        expect(readFileSync(join(f.workspace, name), 'utf8')).toBe(text);
-      }
-      expect(f.a.reviews).toHaveLength(0);
-      expect((await f.runtime.listInteractions(f.base)).interactions).toHaveLength(0);
-    } finally {
-      await f.close();
-    }
-  },
-  45000,
-);
-
-nativeTest(
-  'Auto rejects a changed original after checkout and preserves the archived delivery',
-  async () => {
-    const helper = '"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER"';
-    const commands: ShellStep[] = [stage('original.pptx')];
-    const f = await fixture({ ...options, commands });
-    try {
-      const source = join(f.workspace, 'original.pptx');
-      writeFileSync(source, 'delivered');
-      await f.submit();
-      await f.done();
-      const target = await until(async () => (await f.runtime.queryOutputFiles(f.base)).items[0]);
-      commands.splice(0, commands.length, `${helper} checkout --input '${target.fileId}'`, () => {
-        writeFileSync(source, 'edited in another application');
-        return {
-          name: 'exec_command',
-          input: {
-            cmd: `${helper} publish --input 'version-${target.fileId}.pptx' --out 'revision.pptx'`,
-            workdir: '$KITE_SCRATCH_DIR',
-          },
-        };
-      });
-      await f.submit('next');
-      await f.done('next');
-      const jobs = (await f.store.listExecutions('s')).filter(
-        (j) => j.definitionId === 'shell.command',
-      );
-      expect(jobs.map((job) => job.status)).toEqual(['succeeded', 'succeeded', 'failed']);
-      const output = await f.store.listExecutionOutput({
-        executionId: jobs[2]!.id,
-        afterSeq: '0',
-        limit: 20,
-      });
-      expect(output.items.map((row) => row.content).join('')).toContain(
-        'document_version_conflict',
-      );
-      expect(readFileSync(source, 'utf8')).toBe('edited in another application');
-      expect(existsSync(join(f.workspace, 'revision.pptx'))).toBe(false);
-      expect((await f.runtime.queryOutputFiles(f.base)).items.map((item) => item.fileId)).toEqual([
-        target.fileId,
-      ]);
-      const saved = await f.runtime.resolveOutputFile({ ...f.base, target });
-      expect(saved.reference.hash).toBe(createHash('sha256').update('delivered').digest('hex'));
-      expect(f.a.reviews).toHaveLength(0);
-    } finally {
-      await f.close();
-    }
-  },
-  30000,
-);
+    },
+    20000,
+  );

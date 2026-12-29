@@ -40,7 +40,14 @@ pub fn compile(
 ) -> Result<String, &'static str> {
     // Only the host can designate its freshly allocated per-attempt directory.
     // All other temp roots (including shared scratch) remain non-executable.
+    // A working copy is readable by exact host-selected name only. Exclusions
+    // apply solely to the input container, never to overlapping private roots.
+    let (groups, inputs) = match groups {
+        [core @ .., files] if core.len() == 19 => (core, files.as_slice()),
+        other => (other, &[][..]),
+    };
     let (groups, executable_temp) = match groups {
+        [core @ .., grant] if core.len() == 18 && grant.is_empty() => (core, None),
         [core @ .., grant] if core.len() == 18 => (core, Some(grant.as_slice())),
         other => (other, None),
     };
@@ -49,7 +56,7 @@ pub fn compile(
     else {
         return Err("invalid_profile");
     };
-    if temp.is_empty() || groups.iter().map(Vec::len).sum::<usize>() > 8192 {
+    if inputs.len() > 100 || temp.is_empty() || groups.iter().map(Vec::len).sum::<usize>() > 8192 {
         return Err("invalid_profile");
     }
     // The host creates a fresh temporary directory per attempt. Tag default
@@ -111,6 +118,17 @@ pub fn compile(
         if let Some(tree) = source.filter(|tree| Path::new(tree).starts_with(root)) {
             let exceptions = paths(&[tree.to_string()], source_ancestors)?;
             denied = format!("(require-all {denied} (require-not (require-any {exceptions})))");
+        }
+        if !inputs.is_empty() && Path::new(root).ends_with(".kite-inputs") {
+            let files: Vec<_> = inputs
+                .iter()
+                .filter(|p| Path::new(p).starts_with(root))
+                .cloned()
+                .collect();
+            if !files.is_empty() {
+                let allowed = paths(&[], &files)?;
+                denied = format!("(require-all {denied} (require-not (require-any {allowed})))");
+            }
         }
         rule("deny file-read* file-read-metadata", denied);
     }
@@ -175,6 +193,22 @@ mod tests {
         assert!(profile.contains("(allow network-bind network-inbound (local ip \"localhost:*\")"));
         assert!(!profile.contains("(allow network*)"));
         assert!(compile(&groups, false, false, "loopback", 0, None).is_err());
+    }
+
+    #[test]
+    fn selected_input_cannot_exempt_another_private_root() {
+        let mut groups = vec![vec![]; 20];
+        groups[5] = vec!["/work".into()];
+        groups[9] = vec!["/work/.kite-inputs".into(), "/private".into()];
+        groups[13] = vec!["/tmp/job".into()];
+        groups[19] = vec![
+            "/work/.kite-inputs/a/input-file".into(),
+            "/private/ignored".into(),
+        ];
+        let profile = compile(&groups, true, false, "none", 0, None).unwrap();
+        assert!(profile.contains("(literal \"/work/.kite-inputs/a/input-file\")"));
+        assert!(!profile.contains("/private/ignored"));
+        assert!(profile.contains("(deny file-read* file-read-metadata (subpath \"/private\")"));
     }
 
     #[test]

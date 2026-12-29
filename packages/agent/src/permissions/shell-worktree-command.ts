@@ -3,17 +3,6 @@ import type { Node } from 'web-tree-sitter';
 import { gitQuery, gitVerbOffset } from './git-read';
 import { checkoutFileRead, literalOutput } from './workspace-shell-read';
 
-// This is only a reason to ask for a single human approval. A dynamic argument
-// in another command must not erase a known edit or supply a verified argv.
-export function checkoutWriter([program, ...args]: readonly string[]) {
-  const name = program?.split('/').at(-1) ?? '';
-  if (name === 'sed') return args.some((arg) => arg.startsWith('-i'));
-  if (name === 'git') return args[0] === 'apply' && !args.includes('--check');
-  return /^(?:python(?:3(?:\.\d+)?)?|node|bun|ruby|perl|bash|sh|zsh|patch|apply_patch|cp|mv|mkdir|touch|tee)$/u.test(
-    name,
-  );
-}
-
 /** A closed Shell subset. The launcher re-emits only validated argv, never this source. */
 export interface ShellCheckout {
   path: string;
@@ -100,7 +89,15 @@ function guard(node: Node, name: string, path: string, literal: (node: Node) => 
     !/^exit[ \t]+[1-9]\d?$/u.test(stop.text)
   )
     return false;
-  if (check.text !== '[ -e "$' + name + '" ]' && check.text !== '[ -d "$' + name + '" ]')
+  const predicate = check.firstNamedChild;
+  if (check.namedChildCount !== 1 || predicate?.type !== 'unary_expression') return false;
+  const operand = predicate.lastNamedChild;
+  if (
+    !operand ||
+    operand.type !== 'string' ||
+    targetArgument(operand, name, path) !== path ||
+    !['-e', '-d'].includes(predicate.firstChild?.text ?? '')
+  )
     return false;
   // Only a diagnostic and an early exit are meaningful on an occupied path.
   if (parts.length === 2) return true;

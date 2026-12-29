@@ -4,6 +4,7 @@ import { lstat, mkdir, mkdtemp, open, rename, writeFile } from 'node:fs/promises
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { publishBuildDirectory } from '../files-native-binding';
+import { fileObjectKey } from '../output-files';
 import type { FileSelection } from '../permissions/direct-process';
 import { acquireFileLock } from '../platform/locks';
 import {
@@ -12,6 +13,7 @@ import {
   type FileByteSnapshot,
   type WorkspaceFiles,
 } from '../tools/files';
+import { privateName } from '../tools/private-file-name';
 import {
   type LaunchIdentity,
   launchIdentity,
@@ -31,8 +33,8 @@ export interface ProjectTree {
   files: Map<string, FileByteSnapshot>;
   directories: Map<string, { device: string; inode: string }>;
 }
-export const privateName =
-  /^(?:\.|node_modules$|__pycache__$|venv$|id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.|$)|secrets?(?:\.|$))|\.(?:p12|pfx|pem|key|kdbx|sqlite|db)$/iu;
+export { privateName };
+
 const fileLimit = 8 * 1024 * 1024;
 
 // The destination is the fresh Job-owned private temporary directory. No
@@ -295,12 +297,10 @@ export async function commitProject(input: {
   if (input.observeRevisions) {
     const revisions: Record<string, string> = {};
     for (const path of new Set([...before.files.keys(), ...after.files.keys()])) {
-      const file = after.files.get(path);
-      if (before.files.get(path)?.baseline.hash === file?.baseline.hash) continue;
-      const key = createHash('sha256')
-        .update(JSON.stringify([join(root.canonical, path)]))
-        .digest('hex');
-      revisions[key] = file?.baseline.hash ?? 'removed';
+      const prior = before.files.get(path)?.baseline;
+      if (!prior || prior.hash === after.files.get(path)?.baseline.hash) continue;
+      // Only the unchanged original could be mistaken for a failed edit.
+      revisions[fileObjectKey(prior)] = prior.hash;
     }
     if (Object.keys(revisions).length) input.observeRevisions(revisions);
   }

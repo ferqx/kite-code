@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { expect } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
@@ -9,9 +9,8 @@ import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import type { JobContext, JobEvent } from '@kite-ai/agent/extensions';
 import { createShellConfiguration } from '@kite-ai/agent/permissions/shell';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
-import type { SqliteOperations } from '../../../../packages/agent/src/storage/sqlite/operations';
-import { isOutputCollectionCommand } from '../../../../packages/agent/src/storage/sqlite/output-collection';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { routeId } from '../../src/user-configuration';
 import {
   childProducerSnapshot,
   expectOriginalChildReport,
@@ -154,6 +153,7 @@ export function registerPermissionsTests() {
         mode: 'auto',
         hostBoundary: true,
         persistentPermissions: true,
+        ...(process.env.SDKROOT ? { packageEnv: { SDKROOT: process.env.SDKROOT } } : {}),
         command:
           '/usr/bin/clang source.c -o ' +
           name +
@@ -192,7 +192,13 @@ int main(void) {
         });
         expect(
           jobs.map((j) => j.status),
-          JSON.stringify(jobs.map((j) => j.result)),
+          JSON.stringify(
+            await f.store.listExecutionOutput({
+              executionId: jobs[0]!.id,
+              afterSeq: '0',
+              limit: 20,
+            }),
+          ).slice(0, 850),
         ).toEqual(['succeeded']);
         expect(readFileSync(join(f.workspace, 'result'), 'utf8')).toBe('NATIVE\n');
         expect((await f.runtime.listInteractions(f.base)).interactions).toHaveLength(0);
@@ -339,583 +345,305 @@ int main(void) {
     15000,
   );
 
-  for (const scenario of ['root', 'child', 'settled-child'] as const) {
-    const child = scenario !== 'root';
+  const childSettings = {
+    mode: 'full',
+    child: true,
+    hostBoundary: true,
+    persistentPermissions: true,
+    fileReads: true,
+    review: 'ask_user',
+  } as const;
+  type Fixture = Awaited<ReturnType<typeof fixture>>;
+  const jobs = async (f: Fixture, id: string) =>
+    (await f.store.listExecutions(id)).filter((e) => e.definitionId === 'shell.command');
+  const carrier = async (f: Fixture) =>
+    until(
+      async () =>
+        (await f.store.listExecutions('s')).find((e) => e.childSessionId)?.childSessionId ??
+        undefined,
+    );
+  async function empty(f: Fixture, id: string) {
+    const page = await f.runtime.queryOutputFiles({ ...f.base, sessionId: id });
+    expect(page.items).toEqual([]);
+    expect(page.collections).toEqual([]);
+  }
+  async function settled(f: Fixture, id: string) {
+    await until(async () =>
+      (await f.store.listExecutions('s')).find(
+        (e) => e.childSessionId === id && e.status === 'succeeded',
+      ),
+    );
+    const report = await until(async () =>
+      (await f.store.getView('s')).runs.find((r) => r.originCommandId.startsWith('report-')),
+    );
+    await f.done(report.originCommandId);
+    await expectOriginalChildReport(f, id, f.a.requests.length - 1);
+  }
+  for (const scenario of [
+    'root',
+    'child',
+    'settled-child',
+    'revoked',
+    'stage failure',
+    'cold',
+    'cold cancelled',
+  ] as const)
     nativeTest(
-      `fresh Full ${scenario} Shell delivers its own immutable attachment without approval or review`,
+      'final ownership ' + scenario,
       async () => {
+        const child = scenario !== 'root';
         const f = await fixture({
-          mode: 'full',
-          hostBoundary: true,
-          persistentPermissions: true,
+          ...childSettings,
           child,
-          delayCollection: scenario === 'settled-child',
-          review: 'ask_user',
           command:
-            'printf not-an-attachment > workspace-only.txt; printf full-delivery > "$KITE_OUTPUT_DIR/full.txt"; printf full-done',
+            'printf done >> runs.txt; printf full-delivery > full.txt; printf private > other.txt',
         });
+        const link = '[file](full.txt)';
         try {
+          f.a.reply(child ? 'Working' : link, link, scenario === 'child' ? 'Done' : link);
+          const stage = f.artifacts.stageFinalFile.bind(f.artifacts);
+          let stages = 0;
+          f.artifacts.stageFinalFile = async (input) => {
+            const ref = await stage(input);
+            stages++;
+            if (scenario === 'revoked') {
+              const trust = await f.permissionManagement.readTrust({ ...f.base, workspaceId: 'w' });
+              await f.permissionManagement.setTrust({
+                ...f.base,
+                workspaceId: 'w',
+                commandId: 'revoke',
+                trusted: false,
+                canonicalIdentity: trust.canonicalIdentity,
+                externalReadScopeDigest: trust.externalReadScopeDigest,
+                ifRevision: trust.revision,
+              });
+            }
+            if (scenario === 'stage failure') throw Error('fixture storage failure');
+            if (scenario === 'cold cancelled') {
+              const report = (await f.store.getView('s')).runs.find((r) =>
+                r.originCommandId.startsWith('report-'),
+              )!;
+              await f.runtime.cancelCommand({
+                ...f.base,
+                commandId: 'stop-report',
+                targetCommandId: report.originCommandId,
+              });
+            }
+            return ref;
+          };
           await f.submit();
           await f.done();
-          const sessionId = child
-            ? await until(async () => {
-                const carrier = (await f.store.listExecutions('s')).find(
-                  (row) => row.childSessionId,
-                );
-                return carrier?.status === 'succeeded' ? carrier.childSessionId! : undefined;
-              })
-            : 's';
-          const scope = { ...f.base, sessionId };
-          f.releaseCollection();
-          const page = await until(async () => {
-            const page = await f.runtime.queryOutputFiles(scope);
-            return page.items.length === 1 && page.collections[0]?.state === 'ready'
-              ? page
-              : undefined;
-          });
-          expect(page.items[0]?.name).toBe('full.txt');
-          const record = await f.runtime.resolveOutputFile({ ...scope, target: page.items[0]! });
-          const read = await f.runtime.readArtifact({
-            ...scope,
-            refId: record.reference.id,
-            scope: record.reference.scope,
-          });
-          expect(new TextDecoder().decode(read.content)).toBe('full-delivery');
+          const id = child ? await carrier(f) : 's';
+          if (child) {
+            if (scenario === 'cold cancelled' || scenario === 'stage failure') {
+              const report = await until(async () =>
+                (await f.store.getView('s')).runs.find((r) =>
+                  r.originCommandId.startsWith('report-'),
+                ),
+              );
+              await f.done(report.originCommandId);
+              expect((await f.store.getRun(report.id))?.status).toBe(
+                scenario === 'cold cancelled' ? 'cancelled' : 'failed',
+              );
+            } else await settled(f, id);
+            await empty(f, id);
+          }
+          expect(stages).toBe(scenario === 'child' ? 0 : 1);
+          expect(await jobs(f, id)).toMatchObject([
+            {
+              status: 'succeeded',
+              authorization: { dispatched: true },
+              result: { details: { processTreeStopped: true } },
+            },
+          ]);
           expect(f.a.reviews).toEqual([]);
           expect((await f.runtime.listInteractions(f.base)).interactions).toEqual([]);
-          const jobs = (await f.store.listExecutions(sessionId)).filter(
-            (row) => row.definitionId === 'shell.command',
-          );
-          expect(jobs).toHaveLength(1);
-          expect(jobs[0]).toMatchObject({
-            status: 'succeeded',
-            authorization: { dispatched: true },
-            result: { details: { processTreeStopped: true } },
-          });
-          expect(jobs[0]?.authorization?.human).toBeUndefined();
-          expect(jobs[0]?.authorization?.check).toBeUndefined();
-          expect(page.items[0]?.sessionId).toBe(sessionId);
-          expect(record.sourceRunId).toBe(page.items[0]!.ownerRunId);
-          expect(record.sourceExecutionId).toBe(jobs[0]!.id);
-          expect(record.reference.scope).toEqual({ kind: 'session', id: sessionId });
-          if (child) {
-            expect((await f.runtime.queryOutputFiles(f.base)).items).toEqual([]);
-            const wrongScope = await f.runtime
-              .resolveOutputFile({ ...f.base, target: page.items[0]! })
-              .then(
-                () => null,
-                (error) => error,
-              );
-            expect(wrongScope?.code).toBe('output_target_invalid');
+          const count = f.a.requests.length;
+          const before = await childProducerSnapshot(f, id);
+          await f.submit();
+          await f.done();
+          expect(await childProducerSnapshot(f, id)).toEqual(before);
+          expect(f.a.requests.length).toBe(count);
+          expect(readFileSync(join(f.workspace, 'runs.txt'), 'utf8')).toBe('done');
+          if (['revoked', 'child', 'stage failure', 'cold cancelled'].includes(scenario)) {
+            await empty(f, 's');
             const db = new Database(f.profile.databasePath, { readonly: true });
             try {
-              const query = db.query(
-                "SELECT * FROM command WHERE session_id=? AND kind='extension.invoke'",
-              );
-              query.safeIntegers(true);
-              const command = query.get(sessionId) as Record<
-                string,
-                string | number | bigint | null
-              >;
-              const reader = {
-                row(sql: string, ...args: (string | number | bigint | null)[]) {
-                  const query = db.query(sql);
-                  query.safeIntegers(true);
-                  return query.get(...args);
-                },
-              } as SqliteOperations;
-              expect(isOutputCollectionCommand(reader, command)).toBe(true);
-              for (const change of [
-                { id: 'forged-output-collect' },
-                { subject_id: 'other-subject' },
-                { session_id: 's' },
-                {
-                  request_json: JSON.stringify({
-                    ...JSON.parse(String(command.request_json)),
-                    input: { collectionId: page.collections[0]!.collectionId, attempt: 2 },
-                  }),
-                },
-              ] as Record<string, string | number | bigint | null>[])
-                expect(isOutputCollectionCommand(reader, { ...command, ...change })).toBe(false);
+              expect(db.query("SELECT id FROM blob_ref WHERE id LIKE 'reply-%'").all()).toEqual([]);
             } finally {
               db.close();
             }
-            expect((await f.runtime.queryOutputFiles(scope)).items).toEqual(page.items);
+          } else {
+            const page = await f.runtime.queryOutputFiles(f.base);
+            expect(page.items.map((i) => i.name)).toEqual(['full.txt']);
+            const target = page.items[0]!;
+            const record = await f.runtime.resolveOutputFile({ ...f.base, target });
+            expect(record.reference.scope).toEqual({ kind: 'session', id: 's' });
+            expect(await f.runtime.getExecution(record.sourceExecutionId)).toMatchObject({
+              kind: 'model',
+              sessionId: 's',
+              runId: target.ownerRunId,
+            });
+            if (child)
+              expect(
+                await f.runtime.resolveOutputFile({ ...f.base, sessionId: id, target }).then(
+                  () => false,
+                  () => true,
+                ),
+              ).toBe(true);
+            writeFileSync(join(f.workspace, 'full.txt'), 'changed');
+            const bytes = await f.runtime.readArtifact({
+              ...f.base,
+              refId: record.reference.id,
+              scope: record.reference.scope,
+            });
+            expect(Buffer.from(bytes.content).toString()).toBe('full-delivery');
+          }
+          if (scenario.startsWith('cold')) {
+            await f.runtime.close();
+            await f.artifacts.close();
+            const store = await openSqliteStore({
+              dataRoot: f.profile.dataRoot,
+              profile: f.profile.profile,
+            });
+            const artifacts = createArtifactStore({ profile: f.profile, store });
+            const host = f.createHost();
+            const runtime = createRuntime({
+              ...host,
+              store,
+              artifacts,
+              permissions: host.permissions!,
+            });
+            host.permissionManagement!(runtime);
+            try {
+              await runtime.submitCommand({
+                ...f.base,
+                commandId: 'work',
+                request: {
+                  kind: 'run.start',
+                  content: '新任务：work',
+                  modelId: routeId('model', 'model'),
+                },
+              });
+              await runtime.waitForCommand('work', { timeoutMs: 5000 });
+              expect((await runtime.queryOutputFiles(f.base)).items.map((i) => i.name)).toEqual(
+                scenario === 'cold' ? ['full.txt'] : [],
+              );
+              expect((await runtime.queryOutputFiles({ ...f.base, sessionId: id })).items).toEqual(
+                [],
+              );
+              expect(f.a.requests.length).toBe(count);
+              expect(readFileSync(join(f.workspace, 'runs.txt'), 'utf8')).toBe('done');
+            } finally {
+              await runtime.close();
+              await artifacts.close();
+            }
           }
         } finally {
           await f.close();
         }
       },
-      15000,
+      25000,
     );
-  }
 
-  nativeTest(
-    'settled child output still obeys revoked workspace trust without rerunning its Shell',
-    async () => {
-      const f = await fixture({
-        mode: 'full',
-        child: true,
-        hostBoundary: true,
-        persistentPermissions: true,
-        delayCollection: true,
-        command: 'printf private > "$KITE_OUTPUT_DIR/report.txt"',
-        review: 'ask_user',
-      });
-      try {
-        await f.submit();
-        await f.done();
-        const sessionId = await until(async () => {
-          const carrier = (await f.store.listExecutions('s')).find((row) => row.childSessionId);
-          return carrier?.status === 'succeeded' ? carrier.childSessionId! : undefined;
-        });
-        const trust = await f.permissionManagement.readTrust({ ...f.base, workspaceId: 'w' });
-        await f.permissionManagement.setTrust({
-          ...f.base,
-          workspaceId: 'w',
-          commandId: 'revoke-output-trust',
-          trusted: false,
-          canonicalIdentity: trust.canonicalIdentity,
-          externalReadScopeDigest: trust.externalReadScopeDigest,
-          ifRevision: trust.revision,
-        });
-        f.releaseCollection();
-        const page = await until(async () => {
-          const page = await f.runtime.queryOutputFiles({ ...f.base, sessionId });
-          return page.collections[0]?.state === 'failed' ? page : undefined;
-        });
-        expect(page.items).toEqual([]);
-        expect(page.collections[0]).toMatchObject({
-          state: 'failed',
-          errorCode: 'output_collection_permission_denied',
-          publishedCount: 0,
-        });
-        const executions = await f.store.listExecutions(sessionId);
-        expect(executions.filter((row) => row.definitionId === 'shell.command')).toHaveLength(1);
-        expect(page.collections[0]?.retryUntil).toBeUndefined();
-        expect(
-          executions.find((row) => row.definitionId === 'builtin.files/collect'),
-        ).toBeUndefined();
-        const action = executions.find(
-          (row) => row.definitionId === 'builtin.files/collect-outputs',
-        );
-        expect(action).toMatchObject({
-          status: 'failed',
-          result: {
-            outcome: 'failed',
-            details: { adapterAttempted: false, code: 'permission_denied' },
-          },
-        });
-        expect((action?.result as { content?: string })?.content).toContain('workspace_untrusted');
-        expect(f.a.reviews).toEqual([]);
-        // Recreate the historical crash window: a durable denied Action whose
-        // collection had not yet been closed. Cold recovery must preserve denial.
-        const original = {
-          result: action!.result,
-          resultRevision: action!.resultRevision,
-          status: action!.status,
-        };
-        await f.runtime.close();
-        const db = new Database(f.profile.databasePath);
-        try {
-          const row = db
-            .query<{ json: string }, [string]>('SELECT json FROM extension_record WHERE key=?')
-            .get(page.collections[0]!.collectionId)!;
-          const c = JSON.parse(row.json);
-          c.state = 'pending';
-          c.errorCode = null;
-          c.retryUntil = null;
-          db.run('UPDATE extension_record SET json=? WHERE key=?', JSON.stringify(c), c.id);
-        } finally {
-          db.close();
-        }
-        const reopened = await openSqliteStore({
-          dataRoot: f.profile.dataRoot,
-          profile: f.profile.profile,
-        });
-        try {
-          const owner = await reopened.acquireSessionOwner('s', 'cold-child-output');
-          expect(owner).not.toBeNull();
-          const after = await reopened.getExecution(action!.id);
-          expect({
-            result: after!.result,
-            resultRevision: after!.resultRevision,
-            status: after!.status,
-          }).toEqual(original);
-          const collection = await reopened.getOutputCollection({
-            ...f.base,
-            sessionId,
-            collectionId: page.collections[0]!.collectionId,
-          });
-          expect(collection).toMatchObject({
-            state: 'failed',
-            errorCode: 'output_collection_permission_denied',
-            retryUntil: null,
-            attempt: 1,
-          });
-          expect(
-            (await reopened.listExecutions(sessionId)).filter(
-              (e) => e.definitionId === 'shell.command',
-            ),
-          ).toHaveLength(1);
-        } finally {
-          await reopened.close();
-        }
-      } finally {
-        await f.close();
-      }
-    },
-    15000,
-  );
-
-  for (const stopChild of [false, true])
+  for (const stopChild of [true, false])
     nativeTest(
-      `${stopChild ? 'child' : 'root'} Stop includes high-sequence child output; explicit retry archives only the original staging`,
+      'cancel live child via ' + (stopChild ? 'child' : 'root'),
       async () => {
         const f = await fixture({
-          mode: 'full',
-          child: true,
-          hostBoundary: true,
-          persistentPermissions: true,
-          delayCollection: true,
-          childSequenceGap: true,
-          command: 'printf stopped > "$KITE_OUTPUT_DIR/report.txt"',
+          ...childSettings,
+          command: 'printf partial >> report.txt; sleep 30; printf late >> report.txt',
         });
         try {
+          f.a.reply('Working', '[child](report.txt)', 'Stopped');
           await f.submit();
           await f.done();
-          const sessionId = await until(async () => {
-            const e = (await f.store.listExecutions('s')).find((e) => e.childSessionId);
-            return e?.status === 'succeeded' ? e.childSessionId! : undefined;
-          });
-          const scope = { ...f.base, sessionId };
-          const db = new Database(f.profile.databasePath, { readonly: true });
-          try {
-            const child = await until(
-              async () =>
-                db
-                  .query<{ seq: number }, [string]>(
-                    "SELECT seq FROM command WHERE session_id=? AND kind='extension.invoke'",
-                  )
-                  .get(sessionId) ?? undefined,
-            );
-            const root = db
-              .query<{ next_seq: number }, []>("SELECT next_seq FROM session WHERE id='s'")
-              .get()!;
-            expect(child.seq).toBeGreaterThan(root.next_seq);
-          } finally {
-            db.close();
-          }
-          const requests = f.a.requests.length;
-          const producer = await childProducerSnapshot(f, sessionId);
+          const id = await carrier(f);
+          const path = join(f.workspace, 'report.txt');
+          await until(async () => existsSync(path) || undefined);
           await f.runtime.cancelSession({
-            ...(stopChild ? scope : f.base),
-            commandId: 'stop-child-output',
+            ...f.base,
+            sessionId: stopChild ? id : 's',
+            commandId: 'stop-child',
             includeBackground: true,
           });
-          f.releaseCollection();
-          const page = await until(async () => {
-            const p = await f.runtime.queryOutputFiles(scope);
-            return p.collections[0]?.state === 'failed' ? p : undefined;
-          });
-          expect(page.items).toEqual([]);
-          expect(page.collections[0]?.errorCode).toBe('output_collection_cancelled');
-          expect(
-            (await f.store.listExecutions(sessionId)).some(
-              (e) => e.definitionId === 'builtin.files/collect' && e.authorization?.dispatched,
-            ),
-          ).toBe(false);
-          expect(await childProducerSnapshot(f, sessionId)).toEqual(producer);
-          if (!stopChild) expect(f.a.requests).toHaveLength(requests);
-          await f.runtime.retryOutputCollection({
-            ...scope,
-            collectionId: page.collections[0]!.collectionId,
-            expectedRevision: page.collections[0]!.revision,
-          });
-          const ready = await until(async () => {
-            const p = await f.runtime.queryOutputFiles(scope);
-            return p.collections[0]?.state === 'ready' ? p : undefined;
-          });
-          expect(ready.items).toHaveLength(1);
-          if (stopChild) await expectOriginalChildReport(f, sessionId, requests);
-          else expect(f.a.requests).toHaveLength(requests);
-          expect(await childProducerSnapshot(f, sessionId)).toEqual(producer);
-          expect(
-            (await f.store.listExecutions(sessionId)).filter(
-              (e) => e.definitionId === 'shell.command',
-            ),
-          ).toHaveLength(1);
-        } finally {
-          await f.close();
-        }
-      },
-      15000,
-    );
-
-  nativeTest(
-    'two live children keep same-named Shell deliveries in distinct source sessions',
-    async () => {
-      const f = await fixture({
-        mode: 'full',
-        child: true,
-        childCount: 2,
-        hostBoundary: true,
-        persistentPermissions: true,
-        review: 'ask_user',
-        command: 'sleep 0.1; printf "%s" "$$" > "$KITE_OUTPUT_DIR/report.txt"',
-      });
-      try {
-        await f.submit();
-        await f.done();
-        const carriers = await until(async () => {
-          const rows = (await f.store.listExecutions('s')).filter((e) => e.childSessionId);
-          return rows.length === 2 && rows.every((e) => e.status === 'succeeded')
-            ? rows
-            : undefined;
-        });
-        const targets = [],
-          values = [];
-        for (const carrier of carriers) {
-          const scope = { ...f.base, sessionId: carrier.childSessionId! };
-          const page = await until(async () => {
-            const page = await f.runtime.queryOutputFiles(scope);
-            return page.items.length === 1 && page.collections[0]?.state === 'ready'
-              ? page
-              : undefined;
-          });
-          const target = page.items[0]!;
-          targets.push(target);
-          const record = await f.runtime.resolveOutputFile({ ...scope, target });
-          const bytes = await f.runtime.readArtifact({
-            ...scope,
-            refId: record.reference.id,
-            scope: record.reference.scope,
-          });
-          values.push(new TextDecoder().decode(bytes.content));
-          expect(target.name).toBe('report.txt');
-          expect(
-            (await f.store.listExecutions(scope.sessionId)).filter(
-              (e) => e.definitionId === 'shell.command',
-            ),
-          ).toHaveLength(1);
-        }
-        expect(targets[0]!.fileId).not.toBe(targets[1]!.fileId);
-        expect(targets[0]!.sessionId).not.toBe(targets[1]!.sessionId);
-        expect(values[0]).not.toBe(values[1]);
-        expect((await f.runtime.queryOutputFiles(f.base)).items).toEqual([]);
-        expect(f.a.reviews).toEqual([]);
-      } finally {
-        await f.close();
-      }
-    },
-    15000,
-  );
-
-  nativeTest(
-    'failed child collection retries its exact staging after child completion without rerunning Shell',
-    async () => {
-      const f = await fixture({
-        mode: 'full',
-        child: true,
-        hostBoundary: true,
-        persistentPermissions: true,
-        command: 'ln -s "$PWD/source.txt" "$KITE_OUTPUT_DIR/report.txt"',
-      });
-      try {
-        writeFileSync(join(f.workspace, 'source.txt'), 'outside-not-collected');
-        await f.submit();
-        await f.done();
-        const sessionId = await until(async () => {
-          const e = (await f.store.listExecutions('s')).find((e) => e.childSessionId);
-          return e?.status === 'succeeded' ? e.childSessionId! : undefined;
-        });
-        const scope = { ...f.base, sessionId };
-        const failed = await until(async () => {
-          const p = await f.runtime.queryOutputFiles(scope);
-          return p.collections[0]?.state === 'failed' ? p : undefined;
-        });
-        expect(failed.items).toEqual([]);
-        expect(failed.collections[0]?.errorCode).toBe('output_file_unsafe');
-        const c = await f.store.getOutputCollection({
-          ...scope,
-          collectionId: failed.collections[0]!.collectionId,
-        });
-        const path = join(c!.allocation.outputIdentity.canonical, 'report.txt');
-        rmSync(path);
-        writeFileSync(path, 'recovered-exact-staging');
-        const requests = f.a.requests.length;
-        const producer = await childProducerSnapshot(f, sessionId);
-        await f.runtime.retryOutputCollection({
-          ...scope,
-          collectionId: c!.id,
-          expectedRevision: failed.collections[0]!.revision,
-        });
-        const ready = await until(async () => {
-          const p = await f.runtime.queryOutputFiles(scope);
-          return p.collections[0]?.state === 'ready' ? p : undefined;
-        });
-        const record = await f.runtime.resolveOutputFile({ ...scope, target: ready.items[0]! });
-        const bytes = await f.runtime.readArtifact({
-          ...scope,
-          refId: record.reference.id,
-          scope: record.reference.scope,
-        });
-        expect(new TextDecoder().decode(bytes.content)).toBe('recovered-exact-staging');
-        await expectOriginalChildReport(f, sessionId, requests);
-        expect(await childProducerSnapshot(f, sessionId)).toEqual(producer);
-        expect(
-          (await f.store.listExecutions(sessionId)).filter(
-            (e) => e.definitionId === 'shell.command',
-          ),
-        ).toHaveLength(1);
-        expect(
-          (await f.store.getOutputCollection({ ...scope, collectionId: c!.id }))?.attempt,
-        ).toBe(2);
-      } finally {
-        await f.close();
-      }
-    },
-    15000,
-  );
-
-  for (const cancelled of [false, true])
-    nativeTest(
-      `cold root owner ${cancelled ? 'preserves cancelled' : 'dispatches pending'} child collection without model or Shell replay`,
-      async () => {
-        const f = await fixture({
-          mode: 'full',
-          child: true,
-          hostBoundary: true,
-          persistentPermissions: true,
-          command: 'ln -s "$PWD/source.txt" "$KITE_OUTPUT_DIR/report.txt"',
-        });
-        let reopened: ReturnType<typeof createRuntime> | undefined;
-        let artifacts: ReturnType<typeof createArtifactStore> | undefined;
-        try {
-          writeFileSync(join(f.workspace, 'source.txt'), 'not-collected');
+          await until(async () => (await jobs(f, id)).find((j) => j.status === 'cancelled'));
           await f.submit();
           await f.done();
-          const sessionId = await until(async () => {
-            const e = (await f.store.listExecutions('s')).find((e) => e.childSessionId);
-            return e?.status === 'succeeded' ? e.childSessionId! : undefined;
-          });
-          const scope = { ...f.base, sessionId };
-          const failed = await until(async () => {
-            const p = await f.runtime.queryOutputFiles(scope);
-            return p.collections[0]?.state === 'failed' ? p : undefined;
-          });
-          const c = await f.store.getOutputCollection({
-            ...scope,
-            collectionId: failed.collections[0]!.collectionId,
-          });
-          const path = join(c!.allocation.outputIdentity.canonical, 'report.txt');
-          rmSync(path);
-          writeFileSync(path, 'cold-exact-staging');
-          const requests = f.a.requests.length;
-          await f.runtime.close();
-          const db = new Database(f.profile.databasePath);
-          try {
-            const pending = { ...c!, state: 'pending', errorCode: null, retryUntil: null };
-            db.run('UPDATE extension_record SET json=? WHERE key=?', [
-              JSON.stringify(pending),
-              c!.id,
-            ]);
-            db.run("UPDATE execution SET state='running',cancel_requested=? WHERE id=?", [
-              cancelled ? 1 : 0,
-              c!.collectorExecutionId!,
-            ]);
-          } finally {
-            db.close();
-          }
-          const reader = await openSqliteStore({
-            dataRoot: f.profile.dataRoot,
-            profile: f.profile.profile,
-            mode: 'readonly',
-          });
-          try {
-            const before = await reader.getMetadata();
-            expect(
-              (await reader.getOutputCollection({ ...scope, collectionId: c!.id }))?.attempt,
-            ).toBe(1);
-            await reader.queryOutputFiles(scope);
-            expect(await reader.getMetadata()).toEqual(before);
-          } finally {
-            await reader.close();
-          }
-          const store = await openSqliteStore({
-            dataRoot: f.profile.dataRoot,
-            profile: f.profile.profile,
-          });
-          artifacts = createArtifactStore({ profile: f.profile, store });
-          const host = f.createHost();
-          reopened = createRuntime({
-            ...host,
-            store,
-            artifacts,
-            permissions: host.permissions!,
-            extensions: [
-              ...host.extensions!,
-              {
-                id: 'fixture.cold-trigger',
-                version: '1',
-                apiMajor: 1,
-                actions: [
-                  {
-                    id: 'wake',
-                    version: '1',
-                    description: 'No-effect owned dispatch fixture',
-                    inputSchema: { type: 'object' },
-                    async prepare(input) {
-                      return input;
-                    },
-                    async execute() {
-                      return { outcome: 'succeeded' as const, content: 'no effect' };
-                    },
-                  },
-                ],
-              },
-            ],
-          });
-          host.permissionManagement!(reopened);
-          // An explicit root dispatch acquires the physical owner. This deliberately
-          // unknown Action is rejected; it cannot run a model or act as a collector.
-          await reopened.submitCommand({
-            ...f.base,
-            commandId: 'cold-root-dispatch',
-            request: {
-              kind: 'extension.invoke',
-              extensionId: 'fixture.cold-trigger',
-              actionId: 'wake',
-              definitionVersion: '1',
-              input: {},
-            },
-          });
-          await reopened.waitForCommand('cold-root-dispatch', { timeoutMs: 5000 });
-          const page = await until(async () => {
-            const p = await reopened!.queryOutputFiles(scope);
-            return p.collections[0]?.state === (cancelled ? 'failed' : 'ready') ? p : undefined;
-          });
-          expect(page.items).toHaveLength(cancelled ? 0 : 1);
-          expect(
-            (await store.getOutputCollection({ ...scope, collectionId: c!.id }))?.attempt,
-          ).toBe(cancelled ? 1 : 2);
-          expect(
-            (await store.listExecutions(sessionId)).filter(
-              (e) => e.definitionId === 'shell.command',
-            ),
-          ).toHaveLength(1);
-          expect(f.a.requests).toHaveLength(requests);
-          await until(async () => (reopened!.getLifecycleState().busy ? undefined : true));
-          const owner = await store.acquireSessionOwner('s', 'post-cold-probe');
-          expect(owner).not.toBeNull();
-          if (owner) expect(await store.releaseSessionOwner(owner)).toBe(true);
+          expect(await jobs(f, id)).toHaveLength(1);
+          expect(readFileSync(path, 'utf8')).toBe('partial');
+          await empty(f, 's');
+          await empty(f, id);
         } finally {
-          await reopened?.close();
-          await artifacts?.close();
           await f.close();
         }
       },
-      15000,
+      20000,
+    );
+
+  for (const cancelOne of [false, true])
+    nativeTest(
+      'two live children keep same-named files and process outputs separate, cancel one: ' +
+        cancelOne,
+      async () => {
+        const f = await fixture({
+          ...childSettings,
+          childCount: 2,
+          command:
+            'mkdir "$$"; printf "%s" "$$" > "$$/report.txt"; printf "%s" "$$"; while test ! -e release; do sleep 0.1; done',
+        });
+        try {
+          f.a.reply('Done', '[report](report.txt)');
+          await f.submit();
+          await f.done();
+          const ids = await until(async () => {
+            const ids = (await f.store.listExecutions('s')).flatMap((e) =>
+              e.childSessionId ? [e.childSessionId] : [],
+            );
+            return ids.length === 2 &&
+              readdirSync(f.workspace).filter((n) => existsSync(join(f.workspace, n, 'report.txt')))
+                .length === 2
+              ? ids
+              : undefined;
+          });
+          expect(new Set(ids).size).toBe(2);
+          for (const id of ids) expect((await jobs(f, id))[0]?.status).toBe('running');
+          if (cancelOne) {
+            await f.runtime.cancelSession({
+              ...f.base,
+              sessionId: ids[0]!,
+              commandId: 'stop-first',
+              includeBackground: true,
+            });
+            await until(async () => (await jobs(f, ids[0]!)).find((j) => j.status === 'cancelled'));
+            expect((await jobs(f, ids[1]!))[0]?.status).toBe('running');
+          }
+          writeFileSync(join(f.workspace, 'release'), 'ok');
+          const values = new Set<string>();
+          for (const id of ids) {
+            const job = await until(async () =>
+              (await jobs(f, id)).find(
+                (e) => e.status === (cancelOne && id === ids[0] ? 'cancelled' : 'succeeded'),
+              ),
+            );
+            const output = await f.store.listExecutionOutput({
+              executionId: job.id,
+              afterSeq: '0',
+              limit: 20,
+            });
+            const pid = output.items.map((i) => i.content).join('');
+            expect(pid).toMatch(/^\d+$/);
+            expect(readFileSync(join(f.workspace, pid, 'report.txt'), 'utf8')).toBe(pid);
+            values.add(pid);
+            await empty(f, id);
+          }
+          expect(values.size).toBe(2);
+          await empty(f, 's');
+        } finally {
+          await f.close();
+        }
+      },
+      20000,
     );
 
   for (const mode of ['full', 'accept_edits', 'auto'] as const)

@@ -17,7 +17,7 @@
 
 ## 执行环境
 
-Shell最终文件沿[宿主输出收集](src/business/output-collection.README.md)从每Job持久out目录归档到不可变Artifact；原turn索引、失败重试与Fork只读引用不增加模型调用。平台实际资格与故障限制见该owner，不能用隔离subprocess测试代替受管native验收。
+[最终回复文件链接](src/runtime/final-files.ts)按会话执行根解析并保存不可变快照。历史交付索引、原生生图与旧收集器恢复见[输出管理](src/business/output-collection.README.md)。
 
 Desktop 配套 Service 在当前 Electron 的 Node 模式中运行 Core。开发构建与测试继续使用 Bun。运行时适配位于 SQLite Worker、系统进程与 I/O 端口，Agent 的执行、授权和恢复语义仍由原入口负责。当前格式的 Store 不在正常启动扫描历史外键；[存储边界](src/storage/README.md#trajectory-事实格式与一次性边界)区分普通打开、迁移、备份和恢复。 [Service](../../apps/service/README.md) · [SQLite 引擎](src/sqlite-engine.README.md) · [桌面启动恢复候选](src/storage/README.md#桌面启动恢复候选) · [原生平台端口](src/platform/README.md)
 
@@ -148,7 +148,6 @@ Desktop 给会话绑定 `firstInputCommandId` 时，Store 按原输入、当前 
 原全量429任务为342通过／87失败，整体返回1；完整文件摘要2563pass／450fail／183skip，Browser execute在已失败后的清理挂起中终止，故该摘要不是含其全部用例的完整总数。85个失败文件对照中，449个当前失败名称有448个HEAD同名失败；唯一独有名称所在协作整文件宿主复验11项／239断言通过。私有路径、平台、旧断言及原生构建限制保留，不能把名称交集当作原因全部一致。维护资产夹具不创建Runtime或调度命名，其超时后原生构建错误不构成本次命名路径的通过证据。本机原始证据已缺失。
 
 千次顺序子轮次在当前工作树达到原250秒时限；HEAD曾以原测试在228.44秒通过，随后同缓存路径、同依赖及原生资产的未改原测试中，HEAD和当前非TUI源码均达到250秒。前600次SQL累计接近，尚无稳定当前独有差异；不放宽时限、不授予千次耗时资格。诊断不替代原测试。本机原始证据已缺失。
-
 
 [统一执行](src/execution/index.ts)和[InteractionGate](src/execution/interactions.ts)区分业务信息与单次执行确认。`requestInteractionWithReceipt(question/plan_review)` 保存请求时完整 `informationPermission`，模式变化不取消原业务卡；接纳原答案前只计算原 Execution 的当前权限，硬拒绝仍拒绝，需人工或需审核只允许接纳信息，不因此启动审核或授予效果。当前控制读集的 SQL CAS 变化最多触发三次即刻重新观察；不重投卡、重复人答、调用模型或加入固定等待，其他身份、来源、版本、取消冲突不重试。持有自身执行槽、serial 资源或继承资源的执行请求信息时立即失败；业务等待须使用不持这些资源的定义，不自动暂停或释放活跃 lease。[信息回归](test/isolated/execution/information-permissions.test.ts)维护这些交错及资源边界。
 
@@ -374,7 +373,6 @@ Run 的初始化三态与原 selection 保持。明确 root 接续可在同一 O
 
 恢复会话的 `reconcileSession` 在取得原 root 系统排他锁并复核整个执行组后，保存主／子 Run 中断、未派发工作取消及已尝试调用的失败／未知状态。准确结果和身份保持，不调用模型、工具或后台任务。私有 checkpoint 保安全边界，供之后明确 `run.resume` 完整核验并接续；公共 View 不保 running。活 owner 不抢占，检查失败不伪造中断；[恢复 owner](src/storage/sqlite/run-resume.README.md#会话恢复时的状态核实)完整维护状态、CAS、失效和维护规则。
 
-
 显式 `recoverSession(decision='interrupt')` 取得原 Session OS 锁并 fencing，原子中断遗留 Run、保留 partial 和原执行来源。可证明未派发的同 Store 计划取消；可能产生效果的工具/Job 保持 `outcome_unknown`，不会重做启动。该入口不返回普通执行 owner，未知仍限制该 Session；其他 Session 可继续。已有持久根报告的显式冷恢复由 `resumeJobReport` 和专门 `resolveRecoveryRunConfiguration` 负责，详细资格与生命周期见 [Task owner](src/extensions/task/README.md)。外部 adapter 的显式核实见下方“显式 Job 外部核实”；原适配器必须提供可靠查询能力。离线备份恢复由 maintenance owner 单独负责。
 
 Job 输出与终态分开保存：单 chunk 32 KiB，内容的 JSON 编码与固定行开销共用 1 MiB 保留预算；每 stream 至多一个合并丢失区间。生产方主动丢弃只关闭该 stream 的保留尾部，其他 stream 仍可使用剩余总预算；任何丢失与总预算耗尽分别记录。独立 64 位高水位不依赖输出行是否保留。每页先确定最多 200 条正常行的上界，再合入与该页相交的至多三条 gap；裁剪区间返回准确 `throughSeq` 和无法精确归属时的 null 字节量。跨 stream 的 gap 可以重叠并包含别的 stream 正常行，消费方保留各条事实并以本页最大 `throughSeq` 推进。纯读取不写回截断结果，终态不受输出预算限制。
@@ -477,11 +475,9 @@ Operation 等待共享持久变化水位，最多 64 个活动 wake registration
 
 此前加入 maintenance 的18入口1/48与 profile-access 的19入口1/49只证明当时范围，包含v2原配置字节/摘要、原媒体/Store出处和新Store核对，零额外业务执行。源文件变化按Worker严格关闭SQLite缓存语句修复；恢复后 Artifact 读取曾混用当前 Store 与原来源，现分别校验当前 Store 准入、完整原执行链与原引用。当前源码外包继续通过实际 HTTP/Client 在新 Store 读取原 Artifact 全文，保留原 Store/hash/字节，冷读取零 Model。
 
-
 持久 mode/trust 权限决定使用有限 `controlReads`，不能只在宿主 authorize 时读取。真实 original subject、root Session、Workspace 和当前 Store 由 Execution/Command 派生，最终 markDispatching 同事务核对 session mode、user default 和 workspace trust 的准确 revision；审批和自动 review 返回必须保留这些 proof。批准后撤销或更新会在 adapter 前拒绝，不能由 human approval 擦除撤销资格。`getSession` 提供有限只读 Session 查询，权限范围读取不需拉取完整历史。事务入口与 journal 说明见[宿主控制 owner](src/storage/sqlite/host-mutations-README.md)。
 
 公共入口在 manifest 的同一次 Bun build 中使用 `--splitting` 共享领域类定义。SQLite leaf 从 Worker 回执重建的 `AgentError` 必须与根入口、storage 入口相同，否则 Service 的实际类判定会把 `command_conflict` 错投影为通用 503。完整包测试从源码树外核构造器身份、真实 Worker 错误和 HTTP 409，并继续实际执行 Worker、Shell/MCP guardian、Web parser 与备份，验证共享 chunk 后资产定位仍正确。此构建修复不以错误对象自报 code 放宽识别，也不代替正式发行资格。
-
 
 ## 显式 Job 外部核实
 
@@ -502,7 +498,6 @@ Store 的锁与事务见[存储 owner](src/storage/README.md)。[Runtime 实测]
 [会话日志](src/storage/sqlite/session-logs.README.md)由现有 change_event 的私有有限 envelope 记录当时 metadata，原公开 payload/SSE 不变。`@kite-ai/agent/storage` 提供有限 `readSessionLogs`，精确原主体和 Store/Session，固定 Decimal64 上界；observer AbortSignal 不进入 Worker，也不取消业务。实际原 Model 导航只验证现有 immutable binding，不读取全文或授予权限；Core 最后 subject 三文件 14/231 与原邻接/恢复媒体证据分开记录，HTTP/SDK/UI 各由其 owner 提供消费资格。
 
 [Files](src/tools/files/README.md)公开可信完整`readBytes/restore/remove`，保原Workspace、finite maxBytes与发布后unknown。独立[checkpoint leaf](src/business/file-checkpoints/README.md)捕获原preimage/Model消费边界，跨Fork保存完整业务snapshot并通过通用private readonly来源核未选后像；restore v2保存实际新inode与逐文件effect ledger，旧v1只读不回填。Core不识别Files ID，仅提供通用group/context/records/projection最终SQL约束和actual Run派生的[原selection观察](src/storage/sqlite/context/README.md)。默认跨Fork、A→B和同Session selector变化、Web有限只读均有实际资格；CLI/TUI/Native三个恢复范围与组合unknown caller继续实施，不能用底层手动组合替代产品交付。
-
 
 ## 终端只读展示来源
 

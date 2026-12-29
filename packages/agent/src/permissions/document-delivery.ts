@@ -5,10 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { DocumentOperation, ShellOutputCollection } from '../jobs/output-collection';
 import type { Json } from '../storage/types';
 import { AgentError } from '../storage/types';
-import {
-  verifyDocumentHelper,
-  verifyDocumentNodeLauncher,
-} from '../tools/documents/document-runtime';
+import { verifyDocumentHelper } from '../tools/documents/document-runtime';
 import { isSessionOutputName } from '../tools/session-output-path';
 import type { ShellConfigurationOptions } from './shell';
 import { asset } from './shell-assets';
@@ -134,14 +131,11 @@ async function verifiedDocumentDeliveryBinding(
     KITE_DOCUMENTS_BUN: runner,
     KITE_DOCUMENTS_NODE: node,
   } = env;
-  if (!helper || !runner || (node ?? runner) !== executable) return;
+  if (!helper || node || runner !== executable) return;
   try {
     if ((await verifyDocumentHelper()) !== helper) return;
-    if (node && (await verifyDocumentNodeLauncher()) !== runner) return;
-    // The configured Node is the same executable already bound by the Shell
-    // installation. Attest only the helper and launcher here.
-    const bind = () => Promise.all([asset(helper, false), ...(node ? [asset(runner, true)] : [])]);
-    return { helper, runner, node, assets: await bind(), bind };
+    const bind = () => Promise.all([asset(helper, false)]);
+    return { helper, runner, assets: await bind(), bind };
   } catch {
     return;
   }
@@ -174,7 +168,7 @@ export function documentDeliveryReview(
 
 export function documentDeliveryCommand(
   delivery: DocumentDelivery,
-  binding: { helper: string; runner: string; node?: string },
+  binding: { helper: string; runner: string },
   powershell: boolean,
 ) {
   const argv = [
@@ -243,32 +237,13 @@ export async function createDocumentDelivery(
         ? {
             KITE_DOCUMENTS_BUN: binding.runner,
             KITE_DOCUMENTS_HELPER: binding.helper,
-            ...(binding.node ? { KITE_DOCUMENTS_NODE: binding.node } : {}),
           }
         : undefined,
-    collection(
-      command: string,
-      publication?: Exclude<DocumentOperation, { kind: 'scratch' }>,
-      scratch?: { invocation?: string },
-    ): ShellOutputCollection | undefined {
+    collection(operation?: DocumentOperation): ShellOutputCollection | undefined {
       const collection = options.outputCollection;
-      if (!collection) return;
-      let operation: DocumentOperation | undefined = publication;
-      if (!operation && scratch && options.platform === 'darwin') {
-        operation = {
-          kind: 'scratch',
-          invocation: scratch.invocation,
-          async verify() {
-            if (!binding || !isDeepStrictEqual(await binding.bind(), binding.assets))
-              throw new AgentError('shell_asset_changed');
-          },
-        };
-      }
-      if (!operation) return collection;
+      if (!collection || !operation) return collection;
       return {
         prepare(context, identity, script) {
-          if (operation.kind === 'scratch' && operation.invocation && script !== command)
-            throw new AgentError('shell_asset_changed');
           return collection.prepare(context, identity, script, operation);
         },
       };

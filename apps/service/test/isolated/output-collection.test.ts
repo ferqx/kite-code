@@ -1,6 +1,7 @@
+import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { spawn } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -20,13 +21,15 @@ import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { createFixedModel } from '@kite-ai/ai';
 import { AgentClient } from '@kite-ai/client';
 import { launchIdentityAsync } from '../../../../packages/agent/src/jobs/launch-identity';
+import type { SqliteOperations } from '../../../../packages/agent/src/storage/sqlite/operations';
+import { isOutputCollectionCommand } from '../../../../packages/agent/src/storage/sqlite/output-collection';
 import { startService } from '../../src';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { createPermissionManagement } from '../../src/permission-management';
 
 type Fault = 'forged-operation' | 'wrong-attempt' | 'revoke-trust' | 'injected-deny';
 async function fixture(mode: PermissionMode, fault?: Fault) {
-  const root = await mkdtemp(join(tmpdir(), 'kite-default-output-'));
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'kite-default-output-')));
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'test' });
   const store = await openSqliteStore(profile);
   const base = {
@@ -284,6 +287,7 @@ async function fixture(mode: PermissionMode, fault?: Fault) {
   });
   await client.connect();
   return {
+    profile,
     runtime,
     store,
     base,
@@ -335,6 +339,40 @@ for (const mode of ['auto', 'accept_edits', 'full'] as const)
       expect(collector.status).toBe('succeeded');
       expect(page.items).toHaveLength(1);
       expect(page.collections[0]?.state).toBe('ready');
+      const db = new Database(f.profile.databasePath, { readonly: true });
+      try {
+        const query = db.query(
+          "SELECT * FROM command WHERE session_id=? AND kind='extension.invoke'",
+        );
+        query.safeIntegers(true);
+        const command = query.get(f.base.sessionId) as Record<
+          string,
+          string | number | bigint | null
+        >;
+        const reader = {
+          row(sql: string, ...args: (string | number | bigint | null)[]) {
+            const query = db.query(sql);
+            query.safeIntegers(true);
+            return query.get(...args);
+          },
+        } as SqliteOperations;
+        expect(isOutputCollectionCommand(reader, command)).toBe(true);
+        for (const change of [
+          { id: 'forged-output-collect' },
+          { subject_id: 'other-subject' },
+          { session_id: 'other' },
+          {
+            request_json: JSON.stringify({
+              ...JSON.parse(String(command.request_json)),
+              input: { collectionId: page.collections[0]!.collectionId, attempt: 2 },
+            }),
+          },
+        ] as Record<string, string | number | bigint | null>[])
+          expect(isOutputCollectionCommand(reader, { ...command, ...change })).toBe(false);
+      } finally {
+        db.close();
+      }
+
       expect(
         (await f.client.listInteractions('s', { storeId: f.base.expectedStoreId })).interactions,
       ).toEqual([]);

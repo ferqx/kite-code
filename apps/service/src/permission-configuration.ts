@@ -1380,6 +1380,30 @@ export function createDefaultPermissionConfiguration(options: {
 
   return {
     permissionManagement,
+    async deliveryWorkspace(
+      input: Parameters<PermissionManagementPort['readMode']>[0] & { workspaceId: string },
+    ) {
+      if (!managed || authority.permissions || options.externalPermissionAuthority) return false;
+      const mode = await managed.readMode(input);
+      if (
+        mode.storeId !== input.expectedStoreId ||
+        mode.sessionId !== input.sessionId ||
+        !['auto', 'full', 'accept_edits'].includes(mode.mode)
+      )
+        return false;
+      const trust = await managed.readTrust({ ...input, workspaceOnly: true });
+      return mode.revision &&
+        trust.status === 'trusted' &&
+        trust.workspaceId === input.workspaceId &&
+        trust.storeId === input.expectedStoreId
+        ? {
+            mode: mode.mode,
+            revision: mode.revision,
+            defaultRevision: mode.defaultRevision,
+            trust: trust.revision,
+          }
+        : undefined;
+    },
     async readEnvironmentMode(input: Parameters<PermissionManagementPort['readMode']>[0]) {
       if (!managed || authority.permissions || options.externalPermissionAuthority) return;
       return (await managed.readMode(input)).mode;

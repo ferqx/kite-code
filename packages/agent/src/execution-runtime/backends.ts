@@ -14,6 +14,8 @@ import { hostFilesystemScope, type workerExecutionScopes } from './authority';
 import { bindShellEnvironment } from './toolchain';
 
 interface BackendBinding {
+  readonly projectBudget?: MacosHostPaths['projectBudget'];
+  readonly selectedInputs?: MacosHostPaths['selectedInputs'];
   readonly scratchPrograms?: Readonly<Record<string, string>>;
   options: ShellConfigurationOptions;
   jobOptions: Omit<Parameters<typeof createShellJob>[0], 'trustedWorkerLaunch'> & {
@@ -153,6 +155,8 @@ export function createBackendFactory(binding: BackendBinding) {
             ...(omitDesktop ? { desktopCli: undefined } : {}),
             workspaceRoot: inspection ? directory : cwd,
             inspection,
+            selectedInputs: binding.selectedInputs,
+            projectBudget: binding.projectBudget,
             scratchOnly,
             workspaceReadOnly,
             isolatedTest: testView === true,

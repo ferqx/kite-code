@@ -7,6 +7,7 @@ import { processProfile } from '../files-native-binding';
 interface Profile {
   reads?: string[];
   readFiles?: string[];
+  selectedFiles?: string[];
   metadata?: string[];
   maps: string[];
   executables: string[];
@@ -50,7 +51,8 @@ export function compileProfile(p: Profile, port = 0) {
       p.sourceAncestors ?? [],
       p.managed ?? [],
       p.managedParents ?? [],
-      ...(p.executableTemp ? [[p.executableTemp]] : []),
+      ...(p.executableTemp ? [[p.executableTemp]] : p.selectedFiles?.length ? [[]] : []),
+      ...(p.selectedFiles?.length ? [p.selectedFiles] : []),
     ],
     !!p.fork,
     !!p.full,
@@ -72,6 +74,8 @@ export function confinedProfile(
   host?: {
     maps: string[];
     publish?: string;
+    selectedFiles?: string[];
+    lockedInput?: string;
     readFiles?: string[];
     metadata?: string[];
     loopback?: boolean;
@@ -109,13 +113,19 @@ export function confinedProfile(
       parents.add(current);
   return compileProfile({
     reads,
-    readFiles: [...executables, ...systemFiles, ...(host?.readFiles ?? [])],
+    selectedFiles: host?.selectedFiles,
+    readFiles: [
+      ...executables,
+      ...systemFiles,
+      ...(host?.readFiles ?? []),
+      ...(host?.selectedFiles ?? []),
+    ],
     metadata: [...ancestors, ...(host?.metadata ?? [])],
     maps: [...system, ...(host?.maps ?? [])],
     executables: [...executables],
     writes: [workspace, temp],
     create: host?.publish ? [host.publish] : [],
-    locked: [...readonlyRoots],
+    locked: [...readonlyRoots, ...(host?.lockedInput ? [host.lockedInput] : [])],
     lockedFiles: [...executables],
     privateRoots: [...protectedRoots],
     deniedFiles: [...protectedFiles],

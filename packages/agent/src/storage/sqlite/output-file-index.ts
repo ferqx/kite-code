@@ -67,9 +67,10 @@ export function outputChangeRunId(
   const sequence = BigInt(key[1] ?? key[3]!);
   if (sequence > 9223372036854775807n) return;
   const producer = db.row(
-    `SELECT ${producerFields} FROM execution WHERE id=? AND session_id=? AND kind IN ('tool','job')`,
+    `SELECT ${producerFields} FROM execution WHERE id=? AND session_id=? AND (kind IN ('tool','job') OR (kind='model' AND ?=1))`,
     (key[2] ?? key[4])!,
     sessionId,
+    key[4] ? 1 : 0,
   );
   if (!producer) return;
   const binding = outputProducerRun(db, producer);

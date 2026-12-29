@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import { createCredentialVault, createOsCredentialBackend } from '@kite-ai/agent/config';
-import { verifyDocumentHelper } from '@kite-ai/agent/documents';
+
 import { createWorkingInputFiles } from '@kite-ai/agent/files';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
@@ -196,7 +196,7 @@ try {
       }
     },
   };
-  // The fixture runs the shipped helper first. Model access to the resulting page uses the default scope.
+  // The fixture renders the input using test source. Model access to the resulting page uses the default scope.
   host = createDefaultProcessConfiguration({
     profile,
     planning: { requirePlan: false },
@@ -267,7 +267,9 @@ try {
   if (!working) throw Error('pdf_live_working_copy_missing');
   const workingPath = join(workspace, working.workingRelativePath);
   rmSync(source);
-  const helper = await verifyDocumentHelper();
+  const helper = fileURLToPath(
+    new URL('../../../../packages/agent/src/tools/documents/kite-documents.ts', import.meta.url),
+  );
   const render = Bun.spawn(
     [
       process.execPath,

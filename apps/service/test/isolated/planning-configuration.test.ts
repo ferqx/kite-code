@@ -553,7 +553,7 @@ test('mixed PDF, TXT and Office files are path-only while a direct PNG is inline
   }
 }, 20000);
 
-test('final model input offers only same-call Shell delivery without Files outputDirectory', async () => {
+test('final model input omits retired Shell staging from Files tools', async () => {
   const f = await fixture({}, ['files.write', 'files.edit'], async () => null, { mode: 'full' });
   try {
     await f.submit();
@@ -580,10 +580,9 @@ test('final model input offers only same-call Shell delivery without Files outpu
     for (const name of ['write_file', 'edit_file']) {
       const tool = tools.find((t) => t.function.name === name)!.function;
       expect(tool.description).not.toContain('outputDirectory');
-      expect(tool.description).toContain(
-        'Files read/write/edit operations do not collect attachments',
+      expect(tool.description).not.toMatch(
+        /KITE_(SCRATCH_DIR|OUTPUT_DIR|DOCUMENTS_)|previous Shell staging/,
       );
-      expect(tool.description).toContain('Do not use Files to write a previous Shell staging path');
       expect(tool.description).toContain('Preserve user-specified locations and permissions');
       expect(tool.parameters.properties).not.toHaveProperty('outputDirectory');
       expect(tool.parameters.properties).not.toHaveProperty('register_output');

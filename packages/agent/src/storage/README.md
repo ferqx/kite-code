@@ -1,4 +1,4 @@
-Shell交付的原子终态、私有索引、collector恢复与Fork只读来源见[输出收集owner](../business/output-collection.README.md)。仅复用extension_record与原Artifact；不增加数据库表或模型工具。
+[最终文件归档](../business/output-collection.README.md)在写事务外逐个验证已暂存的字节，验证可以让出执行权。写事务内核对输入边界、活动身份及每个文件的物理身份，原子登记 blob、blob_ref、交付记录和 Run 终态。未关联的物理内容由[维护 GC](../maintenance/gc.ts)按宽限期清理。历史 Shell collector 恢复和 Fork 只读来源沿用原流程。完成事务检查执行根与授权版本，并按本轮已停止的隔离任务修订记录过滤未提交的文件。
 
 # Store 边界
 
@@ -77,7 +77,6 @@ Host 发送队列分别为普通和控制任务保留 128／32 条等待容量�
 ## Trajectory 事实格式与一次性边界
 
 [明确迁移](migrations/0002-trajectory-facts.sql)为原 `change_event` 新增 nullable `trajectory_fact_json`，为 `storage_meta` 新增 `trajectory_enabled_after_cursor`。写入打开在原初始化事务内从准确 baseline 升级，并以当时的全 Store `last_change_cursor` 一次性封存边界；新库为 0，重开和追加不推进边界，旧事件不补造事实。`formatMajor`、原 `payload_json` 和 Session Log envelope 保持。
-
 
 [模型正文迁移](migrations/0003-model-body-parts.sql)在 Core 同一 major 下增加按原正文 SHA 和序号登记的物理块。原 `blob` 和 `blob_ref` 提供逻辑身份，分块只是私有存储布局。Worker 在短事务前逐段验证原始字节和实际文件身份，并在提交前复核路径与文件身份。原 schema 继续可只读打开。老正文回收使用独占 Profile 维护入口。 [维护与恢复](../maintenance/README.md#模型请求归档的分批回收)
 [连接 owner](sqlite/connection.ts)只在写入模式迁移，未知 schema/checksum 先拒绝。数据库提交后经私有 temporary、fsync 和原子 rename 发布新 Profile checksum；临时文件以可写句柄执行 fsync，兼容 Windows 的落盘要求。中断残留的旧 marker 仍由新程序核准确数据库，旧程序不能将新 schema 当旧格式读取。只读打开准确旧 baseline 不写库或 marker，也不承诺新增事实。
@@ -414,7 +413,6 @@ Windows 原生私有 ACL 拒绝 `windows_path_security_denied` 在公开预检�
 
 `sqliteStorageAssets()` 是同一公开 leaf 的纯 metadata getter，返回实际 `module`、`worker`、`baseline` 及完整 `migrations` URL 清单。`openSqliteStore` 的 Worker 与 preflight 共用这些实际选择，source/built 分别选择 main.ts/main.js，不由 Service 猜私有路径，也不把 module 的任意父目录当专用 runtime root。它不打开库、读取文件或证明候选目录身份；完整安装 candidate 的 host-only closure 证明归[Service 资产 owner](../../../../apps/service/src/runtime-assets.ts)。
 
-
 ## 原 active Run 的显式恢复
 
 [Run resume 协议](sqlite/run-resume.README.md)将持久意图、Model 尝试、已确认结果与进程监督分开。同 Store 的真实 root 主体可显式恢复原活动 Run 及其 child 闭包；原 Run、carrier、结果和子期限保持。没有派生 Tool/Job 的 running/dispatching 或 failed/incomplete Model 结束旧尝试后使用新 Execution，partial 保留。自动压缩 pending 不进入上下文，发布后的原点继续使用。可信 Tool 只有提前声明并封存版本化 continuation 时才可通过 resume 接回原操作；普通 Tool/外部 Job 的未知效果仍拒绝自动重放。
@@ -438,7 +436,6 @@ begin 取得真实 root OS 锁并登记受限 RunResumeLease。Runtime 按实际
 [Store 验证](../../test/isolated/recovery/run-resume-store.test.ts) 覆盖真实 SQLite 事务、实际 root 锁、公共 lease 投影拒绝、epoch/config/selection CAS、原 planned attempt／Interaction 保持、初始化三态、取消与事务故障回滚；SQL 修改仅用于明确标注的故障注入。[Runtime 验证](../../test/isolated/recovery/run-resume-runtime.test.ts) 使用所属子进程真实 SIGKILL、固定 Model 和独立效果 ledger，核原边界恢复与拒绝路径。业务 Run 事实可经 [原始导出](sqlite/export/README.md) 读取，私有 purpose lease 不导出。
 
 Windows x64／Bun 1.4.2 的真实强杀、原审批、并行结果与完整历史验证入口见[恢复协议](sqlite/run-resume.README.md)。既有 length、版本化增量摘要与原完整审计回退保留；新增纯 Model、三种压缩边界、任务组与连续两次压缩强杀，不代表实际连续数周或全部平台资格。
-
 
 ## Job 核实的受限所有权
 
@@ -516,7 +513,6 @@ Runtime 从已提交的完整模型回复取得原调用，Store 在 `finishRun`
 
 暂停后的原完成订阅沿 [继续资格 owner](sqlite/job-report-continuation-README.md)处理：真实 continue 决定同事务保存有限 carrier/start/subscription 依据，旧 suppressed report 保留历史，新 `job.report.continue` 仍由既有 Source/ack 事务唯一接纳。原停止、unknown、Rewind 与 fence 不因继续而解除。
 
-
 ## 子 Agent 的首次激活复用
 
 [首次激活证明](sqlite/child-first-activation.ts)的 `prepareFirstActivation` 在新 carrier 写入前核旧 carrier 已取消、从未派发、无 reference、准确 rejected `child.start` 回执及 child Session 尚无 Run，也拒绝未知执行。新 operation 与 `child.start` 封存相同私有 `firstActivation`，保原 Session 创建血缘和旧取消事实；`predecessor_execution_id` 指向旧 carrier，但 `after_run_id` 仍为空，不伪造前驱 Run。普通已有 Run 的后继合同不变。
@@ -593,7 +589,6 @@ Runtime 从已提交的完整模型回复取得原调用，Store 在 `finishRun`
 
 原主体成功 Rewind 时，在同一事务先核当前 selection、完整执行组已结算且没有未知 Tool／Job，再由 [retireReconciliationForRewind](sqlite/session-reconciliation.ts) 完整验证旧 checkpoint 的来源、generation、组与原行读集，并与新 selection／Command 一起退休该准确边界。准备中的恢复 owner 仍拒绝 Rewind；校验仅临时叠加并回滚原 frontier，不恢复旧活动状态或执行。退休后的新明确 start／follow-up 可以正常开始，旧 Run 仍为 interrupted 且不可 resume；错误主体／Store／selection、损坏证明、未知效果及后续 SQL 失败均保原 checkpoint。[真实强杀与事务回归](../../test/isolated/recovery/reconciled-rewind-runtime.test.ts)覆盖新输入、旧恢复拒绝、子组未知效果、恢复 lease、双 Worker 选择 CAS 与整体回滚。
 
-
 内部 Model 与通用子 Agent 分开建模：`authorization.check` 和 `session.title` 仅保存原 Session 的准确 Command／无 Run Model，分别由[权限检查](sqlite/authorization-check.ts)与[标题内部模型](sqlite/internal-model.ts)封闭写入。通用 planExecution 仍拒绝任意 runless Model。[独立基线](migrations/0001-baseline.sql)直接定义当前 execution 约束、索引和恢复触发器；Worker 资产只复制该 reviewed SQL 和明确列出的 `0002-trajectory-facts.sql`；不自动发现目录迁移。历史未受支持格式在只读 preflight 即拒绝，不执行旧迁移／清空或转换。
 
 2026-11-07 本轮编号统一回归：20个相关整文件206项／2718断言通过，覆盖 Store build／preflight、维护备份恢复、真实历史 major 1 归档拒绝且全文件／sidecar不变、新版完整 v1 回执与旧同编号形状拒绝、非内置工具及冷恢复。伪造当前清单指纹的旧 schema 仍拒绝，未放宽最终校验。真实开发入口整文件10项／177断言含原 Main 三场景，TUI工作区信任1项／28断言通过；6545文件／9项目类型检查通过。当前本机开发库在独占、完整旧／新 schema 相同及原checksum确认后，只重标版本／准确checksum／清单指纹，26张表其他事实与Store ID不变；原 `bun run desktop:dev` 随后5.11秒就绪，准确原生窗口已实际核对。旧实模及历史报告保原来源与当时编号，这组验证不重授其他平台或发行资格。
@@ -605,7 +600,6 @@ Runtime 从已提交的完整模型回复取得原调用，Store 在 `finishRun`
 `readHistoricallyConfirmedImageMembers` is a read-only manual-compression qualification query. It requires a caller Run in the current Store/session/selection/subject, and returns only validated member identity (source execution, 1-based ordinal, SHA-256 and size) from successful model executions in that same scope. Sealed request/result manifests must agree; observations require complete stop, no tools and a bounded low-trust note. Unknown outcomes and explicit rejection are not confirmation. No note, route, image bytes or authorization is returned. This historical evidence does not assert that the currently selected model has seen an image: the caller must separately validate destination equivalence and current authority. Ordinary route-bound delivery facts retain their existing semantics.
 
 `readSessionModelAnchors` 在同一 Store、工作区和会话内定位第一份已派发的主模型请求和当前上下文分支的最近一次请求，排除压缩和图像观察。Runtime 通过原始输入快照核验正文和工具定义。来源正文已经归档时，先校验归属并展开原始记录。首份能力快照限制后续 MCP 发现的来源范围。切换历史分支后不复用其他分支的消息。
-
 
 ### 工作树创建与计划子任务回执
 

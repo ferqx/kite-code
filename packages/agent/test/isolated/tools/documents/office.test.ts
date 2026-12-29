@@ -8,6 +8,31 @@ import { createBuiltinSkillSources } from '../../../../src/skills/registry';
 
 const verifier = join(import.meta.dir, '../../../../src/tools/documents/kite-documents.ts');
 
+test('desktop builds PDFs and Office skills without document launchers', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'kite-clean-documents-'));
+  try {
+    const build = Bun.spawn(
+      [process.execPath, join(dirname(verifier), 'build-assets.ts'), root, '--desktop'],
+      { stdout: 'ignore', stderr: 'pipe' },
+    );
+    const stderr = await new Response(build.stderr).text();
+    expect(await build.exited, stderr).toBe(0);
+    expect(await readFile(join(root, 'skills/office/xlsx/SKILL.md'), 'utf8')).not.toContain(
+      'verify-sum.ts',
+    );
+    expect(await Bun.file(join(root, 'skills/office/xlsx/verify-sum.ts')).exists()).toBe(false);
+    const tools = join(root, 'tools/documents');
+    for (const name of ['verify-sum.js', 'node-launcher', 'node-launcher.exe', 'kite-documents.js'])
+      expect(await Bun.file(join(tools, name)).exists()).toBe(false);
+    const bytes = await readFile(join(tools, 'pdf-worker.js'));
+    expect(new Bun.CryptoHasher('sha256').update(bytes).digest('hex')).toBe(
+      (await readFile(join(tools, 'pdf-worker.sha256'), 'utf8')).trim(),
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}, 150000);
+
 const officeSkills = [
   ['docx', 'docx'],
   ['pdf', 'pdf'],
@@ -33,19 +58,18 @@ test.each(officeSkills)('packaged %s skill loads its pinned document', async (ke
   const [entry] = (await source.list()).entries;
   expect(entry).toMatchObject({ id, name, requiredCapabilities: [] });
   const loaded = await source.load({ id, version: entry!.version });
+  expect(loaded.body).not.toMatch(
+    /KITE_(SCRATCH_DIR|OUTPUT_DIR|DOCUMENTS_)|stage --input|publish --input/,
+  );
   if (key === 'pdf') {
     expect(loaded.body).toContain('KITE_OFFICE_SKILLS_DIR');
-    expect(loaded.body).toContain('pdf-fields --input filled.pdf');
-    expect(loaded.body).toContain('report its actual absolute path');
+    expect(loaded.body).toContain('PdfReader');
   } else {
     const path = join(bundledOfficeSkillDirectory()!, key, 'SKILL.md');
     expect(loaded.body).toBe(await readFile(path, 'utf8'));
     expect(loaded.body).toContain('Kite provides the bundled `officecli` on the Shell PATH.');
     expect(loaded.body).toContain('<!-- Modified by Kite from the upstream OfficeCLI skill. -->');
     expect(loaded.body).toContain('OFFICECLI_NO_AUTO_RESIDENT');
-    expect(loaded.body).toContain('stage --input');
-    expect(loaded.body).toContain('absolutePath');
-    expect(loaded.body).toContain('KITE_SCRATCH_DIR');
     expect(loaded.body).toContain('HTML is optional');
     expect(loaded.body).not.toMatch(/read the returned HTML path/i);
     expect(loaded.body).toContain('officecli batch "$FILE" --json <<');
@@ -58,15 +82,12 @@ test.each(officeSkills)('packaged %s skill loads its pinned document', async (ke
     expect(loaded.body).toContain('verify the series and categories');
   }
   if (key === 'xlsx') {
-    expect(loaded.body).toContain('verify-sum.ts');
+    expect(loaded.body).not.toContain('verify-sum.ts');
     expect(loaded.body).toContain('use the labels in the source headings');
     expect(loaded.body).toContain('Do not substitute line numbers');
-    const helper = await source.readResource({
-      skillId: id,
-      version: loaded.version,
-      path: 'verify-sum.ts',
-    });
-    expect(helper.body).toContain('OFFICECLI_NO_AUTO_RESIDENT');
+    await expect(
+      source.readResource({ skillId: id, version: loaded.version, path: 'verify-sum.ts' }),
+    ).rejects.toThrow('skill_resource_not_declared');
   }
   expect(
     await source.readDocument({ id, version: loaded.version, maxTextBytes: 1048576 }),
@@ -591,14 +612,36 @@ test('PDF parsing and cleanup retain independent outcomes without leaking input'
 test.skipIf(process.platform !== 'darwin')(
   'built document helper reads a PDF using the packaged thread observer',
   async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'kite-pdf-observer-'));
+    const dir = await mkdtemp(join(import.meta.dir, 'kite-pdf-observer-'));
     try {
       const pdf = await PDFDocument.create();
       pdf.addPage().drawText('first');
       pdf.addPage().drawText('second-page');
       const input = join(dir, 'pages.pdf');
       await writeFile(input, await pdf.save());
-      const helper = join(import.meta.dir, '../../../../dist/tools/documents/kite-documents.js');
+      const build = Bun.spawnSync([
+        process.execPath,
+        join(dirname(verifier), 'build-assets.ts'),
+        dir,
+      ]);
+      expect(build.exitCode, build.stderr.toString()).toBe(0);
+      const observer = await Bun.build({
+        entrypoints: [join(import.meta.dir, '../../../../src/storage/worker/observer-preload.ts')],
+        outdir: join(dir, 'storage/worker'),
+        target: 'node',
+        external: ['koffi', 'bun:ffi', 'bun:sqlite'],
+      });
+      expect(observer.success).toBe(true);
+      const fixture = await Bun.build({
+        entrypoints: [verifier],
+        outdir: join(dir, 'tools/documents'),
+        target: 'node',
+        packages: 'bundle',
+        define: { __KITE_DOCUMENT_HELPER__: 'true' },
+        naming: 'kite-documents.js',
+      });
+      expect(fixture.success).toBe(true);
+      const helper = fixture.outputs[0]!.path;
       const result = Bun.spawnSync({
         cmd: ['node', helper, 'pdf-text', '--input', input, '--pages', '2'],
         cwd: dir,

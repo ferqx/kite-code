@@ -45,6 +45,7 @@ export interface ArtifactPublishInput extends ArtifactReadInput {
   mediaType: string;
 }
 export interface ArtifactStore {
+  stageFinalFile: NonNullable<ArtifactContentStore['stageFinalFile']>;
   readonly compactModelBodies?: boolean;
   publish(input: ArtifactPublishInput & { content: Uint8Array }): Promise<ArtifactReference>;
   publishModelBody(
@@ -372,6 +373,7 @@ export function createArtifactStore(options: {
       signal?: AbortSignal;
     },
     admission?: Promise<() => void>,
+    stageOnly = false,
   ): Promise<ArtifactReference> {
     const { content, signal, ...metadata } = input;
     const sealed = { ...metadata, scope: { ...metadata.scope } };
@@ -401,6 +403,17 @@ export function createArtifactStore(options: {
             )
           : await publishPhysicalArtifact(access.profilePath, content, signal);
       signal?.throwIfAborted();
+      if (stageOnly)
+        return {
+          id: sealed.refId,
+          scope: sealed.scope,
+          sessionId: sealed.sessionId,
+          storeId: sealed.expectedStoreId,
+          subjectId: sealed.subjectId,
+          mediaType: sealed.mediaType,
+          hash: blob.hash,
+          size: blob.size,
+        };
       return options.store.registerArtifact({ ...sealed, ...blob });
     });
   }
@@ -450,6 +463,46 @@ export function createArtifactStore(options: {
       chunks.push(chunk);
     return Buffer.concat(chunks);
   }
+  function publishBytes(input: ArtifactPublishInput & { content: Uint8Array }, stageOnly: boolean) {
+    if (!(input.content instanceof Uint8Array))
+      return Promise.reject(new AgentError('artifact_content_invalid'));
+    try {
+      input.signal?.throwIfAborted();
+      if (closing) throw new AgentError('artifact_closed');
+      const { content: originalContent, ...metadata } = input;
+      const sealed = { ...metadata, scope: { ...metadata.scope } };
+      const bytes = metadataBytes(sealed) + originalContent.byteLength;
+      if (!canEnter('publish', bytes)) {
+        const spool = snapshot(originalContent);
+        snapshots++;
+        const admission = enter('publish', metadataBytes(sealed), input.signal);
+        return publishStream({ ...sealed, content: spool.chunks() }, admission, stageOnly).finally(
+          () => {
+            try {
+              spool.close();
+            } finally {
+              snapshots--;
+              pump();
+            }
+          },
+        );
+      }
+      const admission = enter('publish', bytes, input.signal);
+      let content: Uint8Array;
+      try {
+        content = Uint8Array.from(originalContent);
+      } catch (error) {
+        void admission.then(
+          (release) => release(),
+          () => {},
+        );
+        return Promise.reject(error);
+      }
+      return publishStream({ ...sealed, content: [content] }, admission, stageOnly);
+    } catch (error) {
+      return Promise.reject(error);
+    }
+  }
   return {
     compactModelBodies: options.compactModelBodies,
     publishModelBody(input) {
@@ -495,42 +548,10 @@ export function createArtifactStore(options: {
       });
     },
     publish(input) {
-      if (!(input.content instanceof Uint8Array))
-        return Promise.reject(new AgentError('artifact_content_invalid'));
-      try {
-        input.signal?.throwIfAborted();
-        if (closing) throw new AgentError('artifact_closed');
-        const { content: originalContent, ...metadata } = input;
-        const sealed = { ...metadata, scope: { ...metadata.scope } };
-        const bytes = metadataBytes(sealed) + originalContent.byteLength;
-        if (!canEnter('publish', bytes)) {
-          const spool = snapshot(originalContent);
-          snapshots++;
-          const admission = enter('publish', metadataBytes(sealed), input.signal);
-          return publishStream({ ...sealed, content: spool.chunks() }, admission).finally(() => {
-            try {
-              spool.close();
-            } finally {
-              snapshots--;
-              pump();
-            }
-          });
-        }
-        const admission = enter('publish', bytes, input.signal);
-        let content: Uint8Array;
-        try {
-          content = Uint8Array.from(originalContent);
-        } catch (error) {
-          void admission.then(
-            (release) => release(),
-            () => {},
-          );
-          return Promise.reject(error);
-        }
-        return publishStream({ ...sealed, content: [content] }, admission);
-      } catch (error) {
-        return Promise.reject(error);
-      }
+      return publishBytes(input, false);
+    },
+    stageFinalFile(input) {
+      return publishBytes(input, true);
     },
     publishStream(input) {
       return publishStream(input);

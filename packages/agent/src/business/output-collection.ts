@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, realpath } from 'node:fs/promises';
-import { extname, join } from 'node:path';
+import { join } from 'node:path';
 import { setImmediate as yieldIo } from 'node:timers/promises';
 import type { Extension, JobContext, JobHandle, ToolResult } from '../extensions';
 import {
@@ -16,6 +16,7 @@ import {
   type OutputFileRecord,
   type OutputSourceIdentity,
   outputCollectionLimits,
+  outputMediaType,
 } from '../output-files';
 import type { AgentRuntime } from '../runtime';
 import type { Json } from '../storage/types';
@@ -214,25 +215,6 @@ export async function prepareOutputDirectory(
     },
   };
 }
-function media(path: string) {
-  return (
-    (
-      {
-        '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-        '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-        '.pdf': 'application/pdf',
-        '.txt': 'text/plain',
-        '.md': 'text/markdown',
-        '.json': 'application/json',
-        '.png': 'image/png',
-        '.jpg': 'image/jpeg',
-        '.jpeg': 'image/jpeg',
-        '.csv': 'text/csv',
-      } as Record<string, string>
-    )[extname(path).toLowerCase()] ?? 'application/octet-stream'
-  );
-}
 export async function collectOutputFiles(
   runtime: AgentRuntime,
   context: JobContext,
@@ -314,7 +296,7 @@ export async function collectOutputFiles(
             context,
             c,
             `output-file-${fileId}`,
-            media(expected.relativePath),
+            outputMediaType(expected.relativePath),
             chunks(),
           );
           c = await runtime.mutateShellOutput(context, {

@@ -9,15 +9,9 @@ description: "Create, inspect, or revise editable Excel workbooks (.xlsx) in Kit
 
 ## Kite runtime
 
-To continue editing an earlier delivery from this session, use the document helper in a standalone Shell command: `"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" history --input latest` (PowerShell prefix: `& $env:KITE_DOCUMENTS_BUN --no-install $env:KITE_DOCUMENTS_HELPER`). Page with next if needed. Select the matching fileId by name and time. Ask if ambiguous. Use the same prefix with `checkout --input <fileId>` for ordinary edits. It prefers the latest saved workspace file, including local edits, and falls back to the archive only if missing. Honor an explicitly supplied current file or new upload first. Only for explicit restoration or a specific archived version, use `checkout --input <fileId> --mode archived`. Work on the returned scratch draft, preserve local changes and publish under a new name. For exact restoration publish the unchanged draft. On document_version_conflict or an unverified source, stop and explain that nothing was published. The latest local contents are unknown. Omit stale draft values and ask whether to retry from the latest saved file. Never bypass it by copying, staging or switching to the archive.
-
-For every generation, editing, validation and preview command set the `exec_command` **workdir** field to the literal `$KITE_SCRATCH_DIR` (also on PowerShell). This keeps relative files and shell here-documents in task scratch. Use `$KITE_WORKSPACE_DIR` (PowerShell `$env:KITE_WORKSPACE_DIR`) for original workspace paths and final destinations. Omit workdir for the separate delivery command.
-
 Kite provides the bundled `officecli` on the Shell PATH. Start with the document operation. Use the actual Shell dialect and version shown in the Shell tool description.
 
-- **Work in scratch.** Inspect the supplied file and honor the requested selection and template. Create or copy the editable document under `$KITE_SCRATCH_DIR` (PowerShell `$env:KITE_SCRATCH_DIR`). Preserve the original. Use distinct names for concurrent drafts. Keep scripts, previews, retries and any operation files there. Each Shell call starts fresh. Resolve the variable again and confirm the draft exists before resuming. If unavailable, keep all intermediate work in a single call using its private temporary directory. Never fall back to the workspace for drafts.
 - **Use standalone commands by default.** Set `$env:OFFICECLI_NO_AUTO_RESIDENT = '1'` in PowerShell or `export OFFICECLI_NO_AUTO_RESIDENT=1` in Git Shell and other POSIX shells in each call that edits the file. Group related edits with `officecli batch "$FILE" --json` using UTF-8 JSON on stdin. For large or replayable batches use `--input` with a unique file in scratch. This avoids native argument quoting issues with multiline text, non-ASCII text and formulas. If a task explicitly requires a resident session, open, edit, save and close it in the same Shell call. Check the exit status and batch result before proceeding.
-- **Publish once.** After validation, run a separate Shell call without workdir. Use the actual top-level scratch filename and final workspace filename (bare names, no directories). POSIX: `"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" publish --input 'sales.xlsx' --out 'sales.xlsx'`. PowerShell: `& $env:KITE_DOCUMENTS_BUN --no-install $env:KITE_DOCUMENTS_HELPER publish --input 'sales.xlsx' --out 'sales.xlsx'`. This saves and delivers the same verified bytes. Do not copy first or stage again. Existing targets are preserved. On failure check the final path before retrying. For an already saved file or an explicitly authorized different destination, use `stage --input` on the durable file only. Report the returned `absolutePath` using `[filename](<markdownTarget>)` verbatim.
 - **Check what is available.** Use `officecli help` for uncertain flags and check exit status or JSON instead of matching localized messages. Match the requested document language and formats. Use the available preview or viewer when visual verification is needed. Report the checks you actually ran.
 - **Verify the saved file before publishing.** Reopen the saved document, check the requested data, structure and edits, and resolve validation errors. HTML is optional. Inspect any preview output inside the same authorized scratch Shell call. Never request separate file access for a private preview. If a viewer is unavailable, publish the valid attachment and identify any unverified visual requirements. Honor explicit requirements to withhold delivery until visual verification. Never claim a failed check passed.
 - **Verify recovery before retrying.** If a call times out or encounters a file lock, inspect the original Shell result. Resume from the last confirmed scratch file once the process has stopped and the file is available.
@@ -125,30 +119,13 @@ Any hardcoded number without a source is an undocumented assumption — a review
 
 ## Common Workflow
 
-Six steps. Every non-trivial build follows this shape.
+Every non-trivial build follows this shape.
 
 1. Create a new scratch workbook with `officecli create "$FILE"` or copy the supplied workbook for editing.
 2. Inspect existing sheets, named ranges and the requested cells with `view "$FILE" outline` and `get` before editing.
 3. Group related cell edits using `batch` with stdin. Build input ranges before dependent formulas and charts. Inspect new sheets, charts or pivots before using them as the basis for later edits.
 4. **Format.** Column widths, number formats, freeze panes, tab colors, header fills. Formatting is not optional polish — per "Requirements for Outputs" it is part of the deliverable.
 5. Reopen the saved workbook and verify the formulas, references and cached results that readers will see. Check inputs before refreshing any downstream formulas with standalone `set`. A cached value can be empty or stale, especially in cross-sheet chains. If it needs recalculation in Excel, say so in the delivery message.
-6. Run the relevant checks below and publish the verified scratch workbook in a separate Shell call.
-
-### Verify a summary before delivery
-
-For a standalone, directly referenced, same-sheet integer SUM (at most 16 numeric input cells), use the [bundled checker](verify-sum.ts) on your authorized edited working copy, after all inputs are final. Supply the existing formula verbatim and the integer you independently expect from the final inputs. This example expects 33:
-
-```sh
-"$KITE_DOCUMENTS_BUN" --no-install "$KITE_OFFICE_SKILLS_DIR/xlsx/verify-sum.ts" "$KITE_SCRATCH_DIR/edited.xlsx" "$KITE_SCRATCH_DIR/verified.xlsx" /Sheet1/D2 'SUM(B2:C2)' 33
-```
-
-```powershell
-& $env:KITE_DOCUMENTS_BUN --no-install "$env:KITE_OFFICE_SKILLS_DIR/xlsx/verify-sum.ts" "$env:KITE_SCRATCH_DIR/edited.xlsx" "$env:KITE_SCRATCH_DIR/verified.xlsx" /Sheet1/D2 'SUM(B2:C2)' 33
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-```
-
-Only after verification succeeds, publish the verified scratch workbook directly with `publish --input verified.xlsx --out sales.xlsx` using the actual filenames. The checker creates a new file without overwriting either input or destination. It refuses shared, array, data-table, or otherwise unverified formula structures; do not bypass a refusal by resetting the formula. It refreshes the same standalone formula using bundled OfficeCLI if necessary and checks both the saved cache and the independently computed CLI result after reopening. A structural `validate` or a successful `get` with only `computedValue` does not prove the result is stored. OfficeCLI can refresh or remove other formulas' cached results during a save. Do not assume those caches are unchanged; verify other important results before delivery. For formulas outside this scope, retain the formula, verify saved results independently when possible, and tell the user which results still need recalculation in Excel; never report an unverified value as saved.
-
 ## Quick Start
 
 Adapt the following content to the task. These examples create a fresh scratch document. Use a new name if a draft already exists.
@@ -156,7 +133,7 @@ Adapt the following content to the task. These examples create a fresh scratch d
 ```powershell
 $ErrorActionPreference = 'Stop'
 $env:OFFICECLI_NO_AUTO_RESIDENT = '1'
-$FILE = Join-Path $env:KITE_SCRATCH_DIR 'sales.xlsx'
+$FILE = 'sales.xlsx'
 officecli create $FILE
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
@@ -181,7 +158,7 @@ In Git Shell or another POSIX shell:
 
 ```bash
 export OFFICECLI_NO_AUTO_RESIDENT=1
-FILE="${KITE_SCRATCH_DIR:?}/sales.xlsx"
+FILE="sales.xlsx"
 officecli create "$FILE" || exit $?
 officecli batch "$FILE" --json <<'JSON' || exit $?
 [
@@ -232,12 +209,12 @@ officecli view "$FILE" text --start 1 --end 50 --cols A,B,C
 
 Other `view` modes worth knowing: `annotated` (cell values + types/formulas + warnings), `stats` (numeric summaries), `issues` (broken formulas, empty sheets, missing refs).
 
-**Round-trip dump.** `officecli dump "$FILE" [path]` serializes the workbook — or one worksheet (`/Sheet1`, `/sheet[N]`) — into a replayable batch JSON; `officecli batch "$KITE_SCRATCH_DIR/new.xlsx" --input "$KITE_SCRATCH_DIR/dump.json"` replays it. Use it to learn from an existing workbook's structure or clone/adapt a template instead of reading raw OOXML. Coverage per `dump --help`; subtree dumps don't carry workbook-level resources (settings, named ranges) — the replay target must already define them.
+**Round-trip dump.** `officecli dump "$FILE" [path]` serializes the workbook — or one worksheet (`/Sheet1`, `/sheet[N]`) — into a replayable batch JSON; `officecli batch "new.xlsx" --input "dump.json"` replays it. Use it to learn from an existing workbook's structure or clone/adapt a template instead of reading raw OOXML. Coverage per `dump --help`; subtree dumps don't carry workbook-level resources (settings, named ranges) — the replay target must already define them.
 
 ```bash
-officecli dump "$FILE" -o "$KITE_SCRATCH_DIR/blueprint.json"            # whole workbook
-officecli dump "$FILE" /Sheet1 -o "$KITE_SCRATCH_DIR/sheet.json"        # one worksheet
-officecli batch "$KITE_SCRATCH_DIR/new.xlsx" --input "$KITE_SCRATCH_DIR/blueprint.json"
+officecli dump "$FILE" -o "blueprint.json"            # whole workbook
+officecli dump "$FILE" /Sheet1 -o "sheet.json"        # one worksheet
+officecli batch "new.xlsx" --input "blueprint.json"
 ```
 
 **Inspect one element.** Use XPath-style paths. Always quote — shells glob `[N]`.

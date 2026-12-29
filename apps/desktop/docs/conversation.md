@@ -238,7 +238,7 @@ Windows 本机使用生产组件和受控读取验证：Electron 44.3.0 的短�
 
 ## 原消息文件路径与常规摘要
 
-在主会话点击无行号的助手正文文件链接时，[Main](../electron/file-changes.ts)按已读消息的 Store、Session 与 Run 查询可见交付。工作区相对路径、绝对路径或原 Job 输出路径的摘要只选择候选。逐页核对读取版本和唯一性，复核原 Run 与窗口。命中后[界面](../src/desktop/use-message-presentation.tsx)复用[文件卡打开动作](../src/native-output-files.tsx)，仍由主进程重新准入准确目标。多个候选或跨页版本变化时停止，切换会话后忽略旧结果。没有命中时走原消息的本机路径校验。恢复预览标签、行号定位与继承消息不触发交付文件的外部打开。
+在主会话点击无行号的助手正文文件链接时，[Main](../electron/file-changes.ts)按已读消息的 Store、Session 与 Run 查询可见交付。最终回复文件按原消息 ID 和每个已核验的链接目标摘要匹配。别名只共用同一个快照，不能按文件名、大小写折叠或当前磁盘内容推断。工作区相对路径、绝对路径或原 Job 输出路径的摘要只选择候选。逐页核对读取版本和唯一性，复核原 Run 与窗口。命中后[界面](../src/desktop/use-message-presentation.tsx)复用[文件卡打开动作](../src/native-output-files.tsx)，仍由主进程重新准入准确目标。没有默认打开支持的链接在 Kite 内预览。多个候选或跨页版本变化时停止，切换会话后忽略旧结果。没有命中时走原消息的本机路径校验。恢复预览标签、行号定位与继承消息不触发交付文件的外部打开。
 
 Markdown 文件引用复用 `messageFile.open`，可选正整数行号独立于路径传递。Windows Main 通过系统关联查找 VS Code，并校验原来源、工作区、普通文件和 frame。每次点击由有界的 PowerShell helper 请求当前 Explorer 桌面执行 `ShellExecute`。普通路径交接编码后的 `vscode://file` URI 和可选行号，超过 URL 长度上限时交接已核实的编辑器和独立文件参数。Explorer 启动编辑器，Kite 只持有 helper 的进程句柄。VS Code 管理窗口复用、退出后重开和本地文件 URI 确认。macOS 的 VS Code 行号定位使用固定 `vscode://file` 入口，其余编辑器继续打开文件。[文件回归](../test/native-file-changes.test.ts)覆盖可选行号校验、编辑器关联交接、放行前 frame 复核、重复打开和失败后重试，以及正文链接和工具回执各自的路径校验。[浏览器夹具](../test/markdown-content-browser-runner.fixture.ts)覆盖流式闭合、深浅主题、窄列换行、悬停／焦点提示、激活和缓存返回。文件 URI 格式见 [VS Code 文档](https://code.visualstudio.com/docs/configure/command-line#_opening-vs-code-with-urls)。
 

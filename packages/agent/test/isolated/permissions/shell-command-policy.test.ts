@@ -18,41 +18,6 @@ import { createShellCommandPolicy, readOnlySearchCommand } from '@kite-ai/agent/
 import { Parser } from 'web-tree-sitter';
 import { windowsBashRead } from '../../../src/permissions/shell-search';
 
-test('private input candidates require one real invocation and cannot confer a read proof', async () => {
-  const policy = await createShellCommandPolicy({ cwd: process.cwd(), shellExecutable: '/bin/sh' });
-  const read = '"$RUNNER" --no-install "$HELPER" history --input latest';
-  for (const script of [
-    read,
-    `set -eu\n${read}`,
-    `pwd && ${read}`,
-    `result=$(${read}) && printf "%s" "$result"`,
-    read.replace(' history', `   ${String.fromCharCode(92)}\n history`),
-  ]) {
-    const result = await policy.classify(script);
-    expect(result.inputInvocation, script).toBe(read);
-    expect(result.readOnlyCommands).toBeNull();
-  }
-  for (const script of [
-    `echo ${read}`,
-    `false && ${read}`,
-    `eval ${read}`,
-    `${read} | cat`,
-    `${read}; env`,
-    `cat file; ${read}`,
-    `${read} > output`,
-    `if true; then ${read}; fi`,
-    `# ${read}`,
-    `x=$(${read}; env)`,
-    `x=$(${read}) && printf "%s" "$(env)"`,
-    `x=$(${read}) && eval "$x"`,
-    `RUNNER=x ${read}`,
-    `${read} && ${read}`,
-    `cat <<END\n${read}\nEND`,
-    `bash -c ${JSON.stringify(read)}`,
-  ])
-    expect((await policy.classify(script)).inputInvocation, script).toBeUndefined();
-});
-
 test('literal search uses bundled rg through Bash with quoted arguments and no ambient rg configuration', async () => {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'kite-shell-search-')));
   const shell =
@@ -682,6 +647,7 @@ test.skipIf(process.platform !== 'darwin')(
     const check = 'git -C "$(dirname "$PWD")/source" status --short --branch';
     const candidate = await policy.classify("python3 -c 'print(1)'; " + check);
     expect(candidate.checkoutWriter).toBe(true);
+    expect((await policy.classify('./project-transform file.txt')).checkoutWriter).toBe(true);
     expect(candidate.plainCommands).toBeNull();
     expect(candidate.readExpression).toBeUndefined();
     expect(candidate.networkOperands).toBeUndefined();
@@ -731,6 +697,9 @@ test.skipIf(process.platform !== 'darwin')(
     expect(await checkGuard('printf \'Target already exists: %s\\n\' "$dest"')).toMatchObject({
       path: '../new',
     });
+    expect(
+      await check('p=../new; if [   -e   "${p}" ]; then exit 1; fi; git worktree add -d "$p" HEAD'),
+    ).toMatchObject({ path: '../new' });
     expect(await checkGuard('printf "%s" "$(pwd)"')).toBeUndefined();
     expect(await checkGuard('printf "%s" "$elsewhere"')).toBeUndefined();
     expect(await checkGuard('printf "%s" "$dest" > out')).toBeUndefined();

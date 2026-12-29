@@ -411,7 +411,36 @@ export async function resolveWorkingInputFile(
   },
 ): Promise<WorkingInputAttachment | null> {
   const requestedPath = fileURLToPath(input.uri);
-  return this.findSelectedInputFile(input, async (imported, inheritedWorking) => {
+  return visitWorkingInputs(this, input, (item) =>
+    fileURLToPath(workingInputUri(item.working)) === requestedPath ? item : null,
+  );
+}
+
+/** Only explicitly attached working files on complete user messages of this live Run. */
+export async function selectedWorkingInputs(
+  this: AgentRuntime,
+  input: Omit<Parameters<typeof resolveWorkingInputFile>[0], 'uri'> & { runId: string },
+) {
+  const selected = new Map<string, WorkingInputAttachment['working']>();
+  await visitWorkingInputs(this, { ...input, workingInputRunId: input.runId }, (item) => {
+    if (
+      item.imported.sessionId === input.sessionId &&
+      item.imported.originStoreId === input.expectedStoreId
+    )
+      selected.set(item.working.workingRelativePath, item.working);
+    return null;
+  });
+  return [...selected.values()];
+}
+
+function visitWorkingInputs(
+  runtime: AgentRuntime,
+  input: Omit<Parameters<typeof resolveWorkingInputFile>[0], 'uri'> & {
+    workingInputRunId?: string;
+  },
+  match: (item: WorkingInputAttachment) => WorkingInputAttachment | null,
+) {
+  return runtime.findSelectedInputFile(input, async (imported, inheritedWorking) => {
     if (
       !imported.boundCommandId ||
       (inheritedWorking === undefined && imported.originStoreId !== input.expectedStoreId)
@@ -426,18 +455,17 @@ export async function resolveWorkingInputFile(
     };
     const working =
       inheritedWorking === undefined
-        ? await this.options.store.getWorkingInput(preparation)
+        ? await runtime.options.store.getWorkingInput(preparation)
         : inheritedWorking;
     if (
       working?.state !== 'bound' ||
       working.commandId !== preparation.commandId ||
       working.importId !== preparation.importId ||
       working.inputRefId !== imported.reference.id ||
-      working.workingRelativePath !== workingInputPath(preparation, imported.name) ||
-      fileURLToPath(workingInputUri(working)) !== requestedPath
+      working.workingRelativePath !== workingInputPath(preparation, imported.name)
     )
       return null;
-    return { imported, working, contextSelectionId: input.contextSelectionId };
+    return match({ imported, working, contextSelectionId: input.contextSelectionId });
   });
 }
 

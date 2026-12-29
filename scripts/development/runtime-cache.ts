@@ -130,7 +130,7 @@ async function builder(script: string, out: string, ...args: string[]) {
 export async function prepareDevelopmentAssets(cache: string, service: string) {
   const agentPath = join('code', '@kite-ai', 'agent');
   const destination = join(service, agentPath);
-  // The macOS guardian, document launcher and Git worker run without the workspace loader.
+  // The macOS guardian and Git worker run without the workspace loader.
   const ffi = process.platform === 'darwin' ? nodeFfiAsset() : undefined;
   const common = () =>
     fingerprint(
@@ -217,11 +217,7 @@ export async function prepareDevelopmentAssets(cache: string, service: string) {
           copyFileSync(ffi, join(directory, 'koffi.node'), constants.COPYFILE_EXCL);
         }
         await builder('src/jobs/build-assets.ts', code, ...(ffi ? ['--desktop'] : []));
-        await builder(
-          'src/tools/documents/build-assets.ts',
-          code,
-          ...(ffi ? ['--desktop-helper'] : []),
-        );
+        await builder('src/tools/documents/build-assets.ts', code);
       },
       service,
     ),

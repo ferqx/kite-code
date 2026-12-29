@@ -68,15 +68,23 @@ export async function readSeatbeltEvents(
       ],
       { timeout: 2500, maxBuffer: 512 * 1024, env: { PATH: '/usr/bin:/bin' } },
     );
-    const reads = new Map<string, InstallationRead>();
-    const signals = seatbeltEvents(stdout, tag, (target) => {
-      if (!installations?.size || reads.size > 1 || reads.has(target)) return;
-      const file = installationFile(installations, target);
-      if (file) reads.set(target, file);
-    });
-    return { signals, read: reads.size === 1 ? [...reads.values()][0] : undefined };
+    return resolveDenials(stdout, tag, installations);
   } catch {
     // Log privacy, retention and availability differ across installations.
     return { signals: [] };
   }
+}
+
+export function resolveDenials(
+  stdout: string,
+  tag: string,
+  installations?: ReadonlyMap<string, string>,
+) {
+  const reads = new Map<string, InstallationRead>();
+  const signals = seatbeltEvents(stdout, tag, (target) => {
+    if (!installations?.size || reads.size > 1 || reads.has(target)) return;
+    const file = installationFile(installations, target);
+    if (file) reads.set(target, file);
+  });
+  return { signals, read: reads.size === 1 ? [...reads.values()][0] : undefined };
 }

@@ -50,6 +50,7 @@ export type AgentRuntime = Pick<
   | 'projectModelInputFileContent'
   | 'resolveInputFile'
   | 'resolveWorkingInputFile'
+  | 'selectedWorkingInputs'
   | 'releaseInputFileImport'
   | 'uploadInputImage'
   | 'listSelectedImageSources'

@@ -708,10 +708,13 @@ export class NativeFileChanges {
       return;
     const { storeId, sessionId } = scope;
     const runId = message.runId;
-    const path = (
-      process.platform === 'win32' ? input.path.replaceAll('\\', '/') : input.path
-    ).replace(/^\.\//, '');
-    if (path.split('/').includes('..') || path.includes('//')) return;
+    const destination =
+      process.platform === 'win32' ? input.path.replaceAll('\\', '/') : input.path;
+    const targetKey = createHash('sha256')
+      .update(JSON.stringify([storeId, sessionId, message.id, destination]))
+      .digest('hex');
+    const path = destination.replace(/^\.\//, '');
+    if (path.split('/').includes('..') || path.startsWith('//')) return;
     const key = createHash('sha256')
       .update(JSON.stringify([storeId, sessionId, path]))
       .digest('hex');
@@ -734,7 +737,9 @@ export class NativeFileChanges {
         for (const file of page.items) {
           if (
             file.locator.kind !== 'delivery' ||
-            (file.stagingKey !== key && !file.replyKeys?.includes(key))
+            (file.replyTargetKeys
+              ? !file.replyTargetKeys.includes(targetKey)
+              : file.stagingKey !== key && !file.replyKeys?.includes(key))
           )
             continue;
           if (
@@ -742,7 +747,7 @@ export class NativeFileChanges {
             file.storeId !== storeId ||
             file.sessionId !== sessionId ||
             file.ownerRunId !== runId ||
-            path.split('/').at(-1) !== file.name
+            (!file.replyTargetKeys && path.split('/').at(-1) !== file.name)
           )
             throw new ClientError('file_editor_target_unavailable');
           matched = file;

@@ -191,7 +191,7 @@ export function assertWorkspaceTrustRevision(
     throw new AgentError('workspace_trust_changed');
 }
 
-function controlRevision(
+export function controlRevision(
   db: SqliteOperations,
   input: Parameters<Store['readHostControl']>[0],
 ): string {

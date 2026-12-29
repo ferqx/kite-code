@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   AgentError,
   type AgentRuntime,
@@ -28,6 +29,8 @@ import {
   type FileCheckpoint,
   type FileCheckpointCaptureProof,
   fileEditBatchTarget,
+  fileObjectKey,
+  privateProjectName,
   withExternalFileReads,
   withFullAccessFiles,
   withInputFileReads,
@@ -48,7 +51,7 @@ import type {
   SessionExecutionRoot,
 } from '@kite-ai/agent/storage';
 import { createPermissionManagement } from './permission-management';
-import { resolveSessionExecutionRoot } from './session-execution-root';
+import { inspectExecutionRoot, resolveSessionExecutionRoot } from './session-execution-root';
 import { withSkillFileReads } from './skill-file-reads';
 
 const maxBytes = 16 * 1024 * 1024;
@@ -98,6 +101,50 @@ function selected(selection: ContextSelection, seq: string) {
       (range) => value > BigInt(range.afterSeq) && value <= BigInt(range.throughSeq),
     )
   );
+}
+function localReplyPath(root: string, href: string, full: boolean) {
+  if (!href || href.startsWith('//') || href.startsWith('\\') || /[?#]/u.test(href)) return;
+  let path: string;
+  try {
+    // Validate components before URL or path normalization can erase them.
+    if (/%(?:2f|5c)/iu.test(href)) return;
+    const decoded = decodeURIComponent(href);
+    if (decoded.split(/[\\/]/u).includes('..')) return;
+    if (/^file:/i.test(href)) {
+      if (!/^file:\/\//i.test(href)) return;
+      const url = new URL(href);
+      if (url.hostname) return;
+      path = fileURLToPath(url);
+    } else {
+      if (!isAbsolute(href) && /^[a-z][a-z0-9+.-]*:/i.test(href)) return;
+      path = decoded;
+    }
+  } catch {
+    return;
+  }
+  if (/\p{Cc}/u.test(path) || path.startsWith('\\') || path.startsWith('//')) return;
+  if (process.platform === 'win32' && path.slice(2).includes(':')) return;
+  const rel = relative(root, resolve(root, path));
+  if (!isRelativeDescendant(rel) && (!full || !isAbsolute(path))) return;
+  if (
+    !isRelativeDescendant(rel) &&
+    path
+      .split(/[\\/]/)
+      .some(
+        (part) =>
+          privateProjectName.test(part) ||
+          /^(?:Keychains|Credentials|Cookies|System Volume Information)$/i.test(part),
+      )
+  )
+    return;
+  const external = !isRelativeDescendant(rel);
+  const parts = external ? [basename(path)] : rel.split(sep);
+  if (parts.some((part) => privateProjectName.test(part))) return;
+  return {
+    path: parts.join('/'),
+    linkPath: path.split(sep).join('/'),
+    external: external ? dirname(path) : undefined,
+  };
 }
 async function canonicalProtection(path: string): Promise<string> {
   try {
@@ -1142,7 +1189,7 @@ export function createDefaultFileCheckpointConfiguration(options: {
     if (operation === undefined) return tool;
     return {
       ...tool,
-      description: `${operation} ${fileScopeDescription} Files read/write/edit operations do not collect attachments. Use Files for the requested working or saved file location; final attachments are collected only from a successful Shell execution’s current KITE_OUTPUT_DIR. Preserve user-specified locations and permissions; never redirect them merely to obtain an attachment. Do not use Files to write a previous Shell staging path or reuse it in another Shell call.`,
+      description: `${operation} ${fileScopeDescription} Preserve user-specified locations and permissions.`,
       inputSchema: describeFilePath(tool.inputSchema),
       ...(tool.model?.inputSchema
         ? { model: { ...tool.model, inputSchema: describeFilePath(tool.model.inputSchema) } }
@@ -1175,7 +1222,74 @@ export function createDefaultFileCheckpointConfiguration(options: {
   return {
     // Keep registered historical output queries/records without enabling the retired
     // Files delivery tools, authorization adapter or model context. New deliveries
-    // are produced exclusively by the Shell output collector.
+    // are selected only by final assistant links.
+    async readFinalFile(
+      bound: Awaited<ReturnType<typeof resolveSessionExecutionRoot>>,
+      href: string,
+      signal: AbortSignal,
+      full: boolean,
+      seen: ReadonlySet<string>,
+      aliasesOnly: boolean,
+    ) {
+      const { root, binding } = bound;
+      const current = await resolveSessionExecutionRoot(options.runtime(), {
+        sessionId: binding.sessionId,
+      });
+      if (current.revision !== bound.revision || current.root !== root) return;
+      const target = localReplyPath(root, href, full);
+      if (!target) return;
+      const { path, external } = target;
+      const parent = external
+        ? await inspectExecutionRoot(pathToFileURL(external).href)
+        : undefined;
+      if (parent && parent.root !== external) return;
+      const folder = parent?.root ?? root;
+      const absolute = resolve(folder, path);
+      const key = absolute.split(sep).join('/');
+
+      for (const privateRoot of [
+        options.profile.coordinationPath,
+        options.profile.profilePath,
+        options.profile.dataRoot,
+      ]) {
+        const diff = relative(await canonicalProtection(privateRoot), absolute);
+        if (!diff || isRelativeDescendant(diff)) return;
+      }
+      const files = createWorkspaceFiles({
+        ...(await workspaceFileOptions(
+          folder,
+          parent ? { ...binding, identity: parent.identity } : binding,
+        )),
+        strictReads: true,
+      });
+      try {
+        const { file } = await files.inspectIdentity(path);
+        if (!file) return;
+        const identity = fileObjectKey(file);
+        const source = {
+          path,
+          absolute: key,
+          objectKey: identity,
+          linkPath: target.linkPath,
+          external: !!external,
+        };
+        if (seen.has(identity)) return source;
+        if (aliasesOnly || seen.has(key)) return;
+        const { bytes, baseline } = await files.readBytes(path, {
+          maxBytes: 256 * 1024 * 1024,
+          signal,
+        });
+        const objectKey = fileObjectKey(baseline);
+        if (objectKey !== identity) return;
+        const after = await resolveSessionExecutionRoot(options.runtime(), {
+          sessionId: binding.sessionId,
+        });
+        if (after.revision !== bound.revision || after.root !== root) return;
+        return { ...source, bytes };
+      } finally {
+        await files.close();
+      }
+    },
     extension: {
       ...withOutputCollection(outputs, options.runtime),
       tools,

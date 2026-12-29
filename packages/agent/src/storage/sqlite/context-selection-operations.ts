@@ -1314,23 +1314,28 @@ function* readContext(db: SqliteOperations, method: string, args: unknown[]): Re
       ? `, (NOT EXISTS(SELECT 1 FROM message_part p WHERE p.message_id=message.id AND p.ordinal=0)
             OR EXISTS(SELECT 1 FROM message_part p WHERE p.message_id=message.id AND (p.kind<>'text' OR p.content_version<>1 OR p.ordinal<>0))) AS unsupported_content`
       : '';
+    const workingRun = modelContext ? input.workingInputRunId : undefined;
     const messageRows = yield* db.batch(
-      `SELECT message.*${modelContentCheck} FROM message WHERE session_id=? AND seq>? AND seq<=? AND status='complete' AND ${mf.sql} AND ${historyOnlyCompression()} AND ${modelContext ? `(seq>${covered} OR (${coveredInputs}))` : `seq>${covered}`} ORDER BY seq LIMIT ?`,
+      `SELECT message.*${modelContentCheck} FROM message WHERE session_id=? ${workingRun !== undefined ? "AND run_id=? AND role='user'" : ''} AND seq>? AND seq<=? AND status='complete' AND ${mf.sql} AND ${historyOnlyCompression()} AND ${modelContext ? `(seq>${covered} OR (${coveredInputs}))` : `seq>${covered}`} ORDER BY seq LIMIT ?`,
       input.sessionId,
+      ...(workingRun !== undefined ? [workingRun] : []),
       after,
       upper,
       ...mf.args,
       ...(restrictedCoverage ? [JSON.stringify([...retainedRuns]), input.expectedStoreId] : []),
       messageLimit + 1,
     );
-    const sourceRows = yield* db.batch(
-      `SELECT * FROM context_snapshot WHERE session_id=? AND kind='result_ref' AND COALESCE(json_extract(request_json,'$.pendingInput'),0)=0 AND id>? AND seq<=? AND ${sf.sql} AND seq>${compression ? BigInt(compression.coveredThroughSeq) : 0n} ORDER BY id LIMIT ?`,
-      input.sessionId,
-      input.afterSourceId ?? '',
-      upper,
-      ...sf.args,
-      sourceLimit + 1,
-    );
+    const sourceRows =
+      workingRun !== undefined
+        ? []
+        : yield* db.batch(
+            `SELECT * FROM context_snapshot WHERE session_id=? AND kind='result_ref' AND COALESCE(json_extract(request_json,'$.pendingInput'),0)=0 AND id>? AND seq<=? AND ${sf.sql} AND seq>${compression ? BigInt(compression.coveredThroughSeq) : 0n} ORDER BY id LIMIT ?`,
+            input.sessionId,
+            input.afterSourceId ?? '',
+            upper,
+            ...sf.args,
+            sourceLimit + 1,
+          );
     const messages: ReturnType<SqliteOperations['message']>[] = [];
     const verifiedInputMessageIds: string[] = [];
     const retainedInputMessageIds: string[] = [];

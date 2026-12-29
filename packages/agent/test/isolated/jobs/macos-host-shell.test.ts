@@ -1139,13 +1139,11 @@ macTest(
 );
 const office = join(import.meta.dir, '../../../dist/platform/process/tools/officecli');
 (process.platform === 'darwin' && existsSync(office) ? test : test.skip)(
-  'bundled Office recipes validate in scratch and deliver only the final documents',
+  'bundled Office recipes create and validate ordinary files without a publisher',
   async () => {
-    const scratch = new ShellScratch();
     const config = options();
     const job = createMacosHostShellJob({
       ...config,
-      scratch,
       runtimeReadOnlyRoots: [...config.runtimeReadOnlyRoots, dirname(office)],
       env: {
         ...config.env,
@@ -1171,43 +1169,15 @@ const office = join(import.meta.dir, '../../../dist/platform/process/tools/offic
           terminal(events).result.outcome,
           JSON.stringify(events.filter((event) => event.type === 'output')),
         ).toBe('succeeded');
-        expect(readdirSync(workspace).sort()).toEqual([...before, ...saved].sort());
-        const draft = `"$KITE_SCRATCH_DIR/${name}"`;
-        const verified = await run(job, `officecli validate ${draft} --json`);
-        expect(terminal(verified).result.outcome).toBe('succeeded');
         saved.push(name);
-        const helper = join(import.meta.dir, '../../../src/tools/documents/kite-documents.ts');
-        let staging = '';
-        const publisher = createMacosHostShellJob({
-          ...config,
-          env: { ...config.env, KITE_WORKSPACE_DIR: workspace },
-          scratch,
-          outputCollection: {
-            async prepare(_context, temp) {
-              staging = join(temp.canonical, 'out');
-              privateDirectory(staging);
-              return { env: { KITE_OUTPUT_DIR: staging }, cleanupTransferred: true };
-            },
-          },
-        });
-        expect(readdirSync(workspace).sort()).toEqual([...before, ...saved.slice(0, -1)].sort());
-        const delivery = await run(
-          publisher,
-          `${quote(process.execPath)} --no-install ${quote(helper)} publish --input ${quote(name)} --out ${quote(name)}`,
-        );
-        expect(
-          terminal(delivery).result.outcome,
-          JSON.stringify(delivery.filter((event) => event.type === 'output')),
-        ).toBe('succeeded');
+        expect(readdirSync(workspace).sort()).toEqual([...before, ...saved].sort());
+        const verified = await run(job, `officecli validate "${name}" --json`);
+        expect(terminal(verified).result.outcome).toBe('succeeded');
         expect(readFileSync(join(workspace, name)).subarray(0, 2).toString()).toBe('PK');
-        expect(readFileSync(join(staging, name))).toEqual(readFileSync(join(workspace, name)));
-        rmSync(dirname(staging), { recursive: true });
       }
-      await scratch.dispose();
       expect(readdirSync(tempBase)).toEqual([]);
       expect(readdirSync(workspace).sort()).toEqual([...before, ...saved].sort());
     } finally {
-      await scratch.dispose();
       for (const name of saved) rmSync(join(workspace, name), { force: true });
     }
   },

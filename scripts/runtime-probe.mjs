@@ -138,7 +138,6 @@ async function verifyWorkers() {
 }
 
 async function exerciseShell(shell, options, powershell) {
-  const scratch = new shell.ShellScratch();
   const sessionId = randomUUID();
   const cwd = join(probe, sessionId);
   mkdirSync(cwd);
@@ -150,28 +149,7 @@ async function exerciseShell(shell, options, powershell) {
       process.platform === 'win32' ? ';' : ':',
     ),
   };
-  const { prepareOutputDirectory } = await load('index');
-  let outputDir;
-  const common = {
-    ...options,
-    cwd,
-    controlBase,
-    env,
-    scratch,
-    outputCollection: {
-      prepare: (context, identity) =>
-        prepareOutputDirectory(
-          {
-            async allocateShellOutput(_, __, out) {
-              outputDir = out.canonical;
-              return async () => false;
-            },
-          },
-          context,
-          identity,
-        ),
-    },
-  };
+  const common = { ...options, cwd, controlBase, env };
   const job =
     process.platform === 'win32'
       ? await shell.createWindowsShellJob({
@@ -187,47 +165,43 @@ async function exerciseShell(shell, options, powershell) {
         });
   const commands = powershell
     ? [
-        "Set-Content (Join-Path $env:KITE_SCRATCH_DIR 'check') 'verified'",
-        "if ((Get-Content (Join-Path $env:KITE_SCRATCH_DIR 'check')) -ne 'verified') {exit 1}; officecli create (Join-Path $env:KITE_OUTPUT_DIR 'probe.pptx'); if ($LASTEXITCODE -ne 0) {exit 1}; Write-Output 'verified'",
+        'Set-Content -LiteralPath check -Value verified',
+        "if ((Get-Content -LiteralPath check) -ne 'verified') {exit 1}; officecli create probe.pptx; if ($LASTEXITCODE -ne 0) {exit 1}; Write-Output 'verified'",
       ]
     : [
-        'set -e; printf verified > "$KITE_SCRATCH_DIR/check"',
-        'set -e; cat "$KITE_SCRATCH_DIR/check"; officecli create "$KITE_OUTPUT_DIR/probe.pptx"; test -s "$KITE_OUTPUT_DIR/probe.pptx"',
+        'set -e; printf verified > check',
+        'set -e; cat check; officecli create probe.pptx; test -s probe.pptx',
       ];
-  try {
-    for (const command of commands) {
-      const context = { sessionId, executionId: randomUUID(), signal: AbortSignal.timeout(20000) };
-      const handle = await job.start({ command }, context).catch((error) => {
-        if (error.handle) console.error('runtime_probe_cleanup_unknown');
-        throw error;
-      });
-      let result,
-        output = '';
-      for await (const event of job.observe(handle)) {
-        if (event.type === 'terminal') result = event.result;
-        if (event.type === 'output') output += event.content;
-      }
-      await job.dispose(handle).catch((error) => {
-        console.error('runtime_probe_cleanup_unknown');
-        throw error;
-      });
-      assert.equal(
-        result?.outcome,
-        'succeeded',
-        'shell_probe_failed: ' + result?.content + ' ' + output.slice(0, 180),
-      );
-      assert.equal(result.details.processTreeStopped, true);
-      if (process.platform === 'win32') assert.equal(result.details.cleanupConfirmed, true);
-      if (command === commands[1]) {
-        assert.match(output, /verified/);
-        assert.equal(
-          readFileSync(join(outputDir, 'probe.pptx')).subarray(0, 4).toString('hex'),
-          '504b0304',
-        );
-      }
+  for (const command of commands) {
+    const context = { sessionId, executionId: randomUUID(), signal: AbortSignal.timeout(20000) };
+    const handle = await job.start({ command }, context).catch((error) => {
+      if (error.handle) console.error('runtime_probe_cleanup_unknown');
+      throw error;
+    });
+    let result,
+      output = '';
+    for await (const event of job.observe(handle)) {
+      if (event.type === 'terminal') result = event.result;
+      if (event.type === 'output') output += event.content;
     }
-  } finally {
-    await scratch.dispose();
+    await job.dispose(handle).catch((error) => {
+      console.error('runtime_probe_cleanup_unknown');
+      throw error;
+    });
+    assert.equal(
+      result?.outcome,
+      'succeeded',
+      'shell_probe_failed: ' + result?.content + ' ' + output.slice(0, 180),
+    );
+    assert.equal(result.details.processTreeStopped, true);
+    if (process.platform === 'win32') assert.equal(result.details.cleanupConfirmed, true);
+    if (command === commands[1]) {
+      assert.match(output, /verified/);
+      assert.equal(
+        readFileSync(join(cwd, 'probe.pptx')).subarray(0, 4).toString('hex'),
+        '504b0304',
+      );
+    }
   }
 }
 
@@ -237,12 +211,21 @@ async function verifyShell() {
   shell.ripgrepAsset();
   shell.shellSupervisorAsset();
   const docs = await load('tools/documents/index');
-  await docs.verifyDocumentHelper();
-  await docs.verifyDocumentNodeLauncher();
+  assert.equal(typeof docs.readCachedPdf, 'function');
+  assert.equal(
+    digest(path('tools/documents/pdf-worker.js')),
+    readFileSync(path('tools/documents/pdf-worker.sha256'), 'utf8').trim(),
+  );
+  assert.equal(digest(path('tools/documents/font.ttf')), docs.documentFontAsset.sha256);
   if (process.platform === 'win32') {
     const dir = path('platform/process/windows-shell');
     const manifest = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
-    for (const file of ['kite-windows-runner.exe', 'Install Kite Sandbox Server.exe', 'Uninstall Kite Sandbox Server.exe', 'ktipc.dll'])
+    for (const file of [
+      'kite-windows-runner.exe',
+      'Install Kite Sandbox Server.exe',
+      'Uninstall Kite Sandbox Server.exe',
+      'ktipc.dll',
+    ])
       assert.equal(digest(join(dir, file)), manifest.files[file]);
   }
   if (!smoke.includes('shell')) return;

@@ -25,6 +25,7 @@ import type { Store } from '@kite-ai/agent/storage';
 import { taskQualityPresentedRead } from '../../../../tests/e2e/live/model/agent-task-quality-fixture';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { launchPairedService } from '../../src/paired';
+import { routeId } from '../../src/user-configuration';
 import {
   createFileCheckpointProvider,
   expectFirstCheckpointInput,
@@ -190,6 +191,7 @@ for (const scenario of ['fork', 'combined', 'selector'] as const) {
           expectedStoreId: storeId,
           commandId,
           kind: 'run.start',
+          ...(commandId === 'first' ? { modelId: routeId('local', 'fixed') } : {}),
           content,
           ...(commandId === 'first' && attachment ? { files: [attachment] } : {}),
         });
@@ -895,6 +897,7 @@ for (const scenario of ['fork', 'combined', 'selector'] as const) {
           expectedStoreId: storeId,
           commandId,
           kind: 'run.start',
+          modelId: routeId('local', 'fixed'),
           content: continueFork,
         });
         const command = await until(

@@ -24,7 +24,7 @@ Windows Beta 与本机共用安装包构建入口准备并校验固定的 Zstand
 
 ## 当前发行与源身份
 
-Electron Node 的 [Terminal 构建](../../scripts/release/terminal-bundle.ts)和 [Native 构建](../../apps/desktop/scripts/build-native.ts)在最终候选清单验证通过后，使用候选实际 Electron 和随包 Agent 执行[共用运行验证](../../scripts/runtime-dependencies.ts)。桌面专用内层目录随外层 Native 一起验证。生产不采信开发缓存里的通过记录。验证在隔离临时目录中检查 SQLite、原生文件、受管 Shell 及其停止与清理、跨命令暂存、PPTX 创建、PDF 和图片处理、网页提取、MCP Schema、Git Worker 协议拒绝、浏览器执行器就绪与守护程序语法。缺失依赖或执行失败阻止构建成功，原清单、签名、安装、`release:verify` 和 `release:smoke` 资格要求保持。
+Electron Node 的 [Terminal 构建](../../scripts/release/terminal-bundle.ts)和 [Native 构建](../../apps/desktop/scripts/build-native.ts)在最终候选清单验证通过后，使用候选实际 Electron 和随包 Agent 执行[共用运行验证](../../scripts/runtime-dependencies.ts)。桌面专用内层目录随外层 Native 一起验证。生产不采信开发缓存里的通过记录。验证在隔离临时目录中检查 SQLite、原生文件、受管 Shell 及其停止与清理、普通 Shell 跨进程读写工作文件、PPTX 创建、PDF 和图片处理、网页提取、MCP Schema、Git Worker 协议拒绝、浏览器执行器就绪与守护程序语法。缺失依赖或执行失败阻止构建成功，原清单、签名、安装、`release:verify` 和 `release:smoke` 资格要求保持。
 
 桌面开发入口和新建 Terminal、Native 候选使用 Electron 自带的 Node。独立 Terminal 带完整 Electron，Native 的窗口、配套 Service、权限辅助进程和组合包的 CLI 复用外层 Electron。依赖准备、构建、测试以及仓库内的 `bun run release:*` 管理命令继续使用 Bun。已安装的 `kite maintenance` 和普通 CLI 由选中候选的 Electron Node 执行，安装运行无需另装 Bun 或 Node。 [Native 发行 owner](../../apps/desktop/docs/native-release.md) · [迁移取舍](../../.agents/notes/implemented/architecture/2026-11-29-electron-node-runtime.md)
 
@@ -88,7 +88,7 @@ Native非development renderer的React／JSX模式由[builder](../../apps/desktop
 
 Windows 安装包在私有解包树中替换同名普通文件。写入或验包失败时，以本次写入的对象身份和有限库存回收。失败结果页报告回收结果和错误代码，并提供与暂存文件分开保存的本地安装日志。长文件路径在 Win32 文件调用边界处理，详见 [Native 发行 owner](../../apps/desktop/docs/native-release.md#构建与安装)。
 
-Native 的 Word、Excel、PPT 浏览器渲染脚本进入完整制品库存。标准 Terminal 与 Native 均包含四个固定 Office Skill、PDF helper 和独立字体。 [文档资产边界](../../packages/agent/src/tools/documents/README.md#固定资产与执行边界)
+Native 的 Word、Excel、PPT 浏览器渲染脚本进入完整制品库存。标准 Terminal 与 Native 均包含四个固定 Office Skill、PDF.js 分页 Worker 和独立字体。 [文档资产边界](../../packages/agent/src/tools/documents/README.md#固定资产与执行边界)
 
 Terminal 中的独立 Web 使用与开发入口相同的[生产构建](../../apps/web/build-assets.ts)。HTML、JavaScript 和 CSS 三个固定资产及其 manifest 纳入候选库存，Daemon 核对选定清单及字节后交给只读 Gateway。 [Web 资产验证](../../apps/web/README.md#有限可信资产)
 

@@ -9,7 +9,6 @@ import {
   officePublication,
 } from '../../../src/permissions/document-delivery';
 import { createShellConfiguration } from '../../../src/permissions/shell';
-import { verifyDocumentHelper } from '../../../src/tools/documents/document-runtime';
 
 const posix = '"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" stage --input ';
 const ps = '& $env:KITE_DOCUMENTS_BUN --no-install $env:KITE_DOCUMENTS_HELPER stage --input ';
@@ -132,7 +131,7 @@ test('stage refuses source replacement after Shell review and leaves output empt
 });
 
 test.skipIf(process.platform !== 'darwin')(
-  'enrolled macOS Shell exposes a scoped delivery fact without marking it read-only',
+  'untrusted helper path cannot enroll a delivery or mark the command read-only',
   async () => {
     const root = await realpath(await mkdtemp(join(tmpdir(), 'kite-stage-enrolled-')));
     try {
@@ -144,7 +143,8 @@ test.skipIf(process.platform !== 'darwin')(
       const source = join(workspace, 'report.pptx');
       await writeFile(supervisor, '// prepare-only fixture; never launched');
       await writeFile(source, 'saved file');
-      const helper = await verifyDocumentHelper();
+      const helper = join(root, 'kite-documents.js');
+      await writeFile(helper, '// not an installed program');
       const enrolled = await createShellConfiguration({
         workspaceRoot: workspace,
         toolIds: ['shell.execute'],
@@ -184,30 +184,9 @@ test.skipIf(process.platform !== 'darwin')(
         signal: new AbortController().signal,
       };
       const review = await enrolled.prepareRiskReview(request);
-      expect(review).toMatchObject({
-        reusable: false,
-        material: {
-          scope: { filesystem: 'workspace_write', network: 'none' },
-          commandFacts: {
-            source,
-            operation: 'stage_existing_workspace_output',
-            destination: 'host_owned_current_shell_job_output_directory',
-            outputName: 'report.pptx',
-            overwrites: false,
-          },
-        },
-      });
+      expect(JSON.stringify(review ?? null)).not.toContain('stage_existing_workspace_output');
       const description = await enrolled.describeRequest(request);
-      expect(description?.hardAllowed).toBeTrue();
       expect(description?.safeRead).not.toBeTrue();
-      const denied = await enrolled.describeRequest({
-        ...request,
-        input: { command: `${posix}../outside.pptx` },
-      });
-      expect(denied).toMatchObject({
-        hardAllowed: false,
-        denialReason: 'document_delivery_source_invalid',
-      });
       const compound = await enrolled.prepareRiskReview({
         ...request,
         input: { command: `pwd; ${posix}report.pptx` },

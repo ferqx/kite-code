@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { lstat, realpath, writeFile } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { AgentRuntime } from '@kite-ai/agent';
-import { createWorkspaceFiles, isSessionOutputName } from '@kite-ai/agent/files';
+import { createWorkspaceFiles, fileObjectKey, isSessionOutputName } from '@kite-ai/agent/files';
 
 export const prefixes = [
   '"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" ',
@@ -97,24 +97,27 @@ export async function verifyProjectRevision(
   source: string,
   signal: AbortSignal,
 ) {
-  const expected = await runtime.requiredProjectRevision(executionId, source);
-  if (!expected) return;
-  if (expected === 'removed') throw Error('document_version_conflict');
-  // Only reached for a scoped stage whose prior project write did not commit.
-  // The helper also checks the original device/inode/size/timestamps on its open file.
   const files = createWorkspaceFiles({ root: workspace, strictReads: true, protectReads: true });
   try {
     const path = relative(workspace, source).split(sep).join('/');
+    const { file } = await files.inspectIdentity(path);
+    if (!file) return;
+    const prior = await runtime.requiredProjectRevision(executionId, fileObjectKey(file));
+    if (!prior) return;
     const snapshot = await files.readBytes(path, { maxBytes: 8 * 1024 * 1024, signal });
-    if (snapshot.baseline.hash !== expected) throw Error('document_version_conflict');
+    if (
+      fileObjectKey(snapshot.baseline) !== fileObjectKey(file) ||
+      snapshot.baseline.hash === prior
+    )
+      throw Error('document_version_conflict');
   } finally {
     await files.close();
   }
 }
 
-async function originalPath(
+export async function deliveryProducer(
   runtime: Provenance,
-  scope: Pick<DocumentScope, 'workspace' | 'expectedStoreId'>,
+  scope: Pick<DocumentScope, 'expectedStoreId'>,
   sessionId: string,
   item: Version,
 ) {
@@ -124,8 +127,7 @@ async function originalPath(
     job.sessionId !== sessionId ||
     job.originStoreId !== scope.expectedStoreId ||
     job.definitionId !== 'shell.command' ||
-    job.status !== 'succeeded' ||
-    item.relativePath !== item.name
+    job.status !== 'succeeded'
   )
     throw Error('document_origin_unverified');
   const parent = job.parentExecutionId
@@ -139,8 +141,26 @@ async function originalPath(
     parent.originStoreId !== scope.expectedStoreId
   )
     throw Error('document_origin_unverified');
+  return { job, parent };
+}
+
+async function originalPath(
+  runtime: Provenance,
+  scope: Pick<DocumentScope, 'workspace' | 'expectedStoreId'>,
+  sessionId: string,
+  item: Version,
+) {
+  const { job, parent } = await deliveryProducer(runtime, scope, sessionId, item);
   const input = parent.input as { command?: string; workdir?: string };
-  const proof = (job.reference as { documentOrigin?: Origin } | null)?.documentOrigin;
+  const provenance = job.reference as {
+    documentOrigin?: Origin;
+    outputDirectoryOnly?: boolean;
+  } | null;
+  // A generic producer has no proven local counterpart. Never guess by basename.
+  if (provenance?.outputDirectoryOnly === true && provenance.documentOrigin === undefined)
+    return null;
+  if (item.relativePath !== item.name) throw Error('document_origin_unverified');
+  const proof = provenance?.documentOrigin;
   let path = proof?.path;
   if (proof) {
     if (proof.root !== (await rootKey(scope.workspace))) throw Error('document_workspace_changed');
@@ -178,7 +198,9 @@ export async function outputOriginHeader(
   sessionId: string,
   item: Version,
 ) {
-  const { path, root } = await originalPath(runtime, scope, sessionId, item);
+  const origin = await originalPath(runtime, scope, sessionId, item);
+  if (!origin) return;
+  const { path, root } = origin;
   const encoded = encodeURIComponent(path.split(sep).join('/'));
   return encoded.length <= 4096 ? root + '.' + encoded : undefined;
 }
@@ -190,7 +212,9 @@ export async function localDocument(
   item: Version,
   signal: AbortSignal,
 ) {
-  const { path, root } = await originalPath(runtime, scope, sessionId, item);
+  const origin = await originalPath(runtime, scope, sessionId, item);
+  if (!origin) return { bytes: undefined, hash: undefined };
+  const { path, root } = origin;
   const full = join(scope.workspace, path);
   if (
     scope.protectedPaths.some((root) => {
@@ -220,8 +244,9 @@ export async function localDocument(
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
         throw Error('document_source_unavailable', { cause: error });
     }
-    const prior = scope.bases.get(path);
     if (root !== (await rootKey(scope.workspace))) throw Error('document_workspace_changed');
+    signal.throwIfAborted();
+    const prior = scope.bases.get(path);
     if (prior && (prior.hash !== hash || prior.root !== root))
       throw Error('document_version_conflict');
     scope.bases.set(path, { path, hash, root });

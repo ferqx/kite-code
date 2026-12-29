@@ -144,7 +144,7 @@ Desktop 开发版的看图进程使用该 Service 构建代的固定模块解析
 
 Native 发送非图片附件时把名称和工作区副本路径交给模型。工作副本准备和绑定核对原 Session、选区、工作目录以及物理身份。CSV 和 TSV 与工程文本共用 UTF-8 读取、物理行分页和编辑基线，不解析记录。执行 `read_file` 时，PDF、Office 和其他范围外格式在读取正文之前返回 `unsupported_file_type`。已保留的原件及历史执行结果继续按各自的范围复核。 [输入文件](../input-files.ts) · [文件类型范围](read-scope.ts)
 
-受管 Shell 用按页 `pdf-text` 或 `pdf-render` 处理工作区副本。后者只返回落盘路径，页图通过后续 `view_images` 的准确权限查看。原生 [PDF Worker](../documents/pdf-worker.ts) 由 Shell 助手和 Desktop 分页预览复用，使用固定 PDF.js、Canvas 与本地资产，禁用网络、XFA 和系统字体回退。缓存继续用于 Desktop 预览。页图每边最多 2048 像素，每批结果最多 16 MiB，源文件最多 256 MiB。所提取的文字保留物理页号和页标签。 [文档助手](../documents/README.md#pdf-读取渲染与交付)
+原生 [PDF Worker](../documents/pdf-worker.ts) 为 Desktop 提供分页预览，使用固定 PDF.js、Canvas 与本地资产，禁用网络、XFA 和系统字体回退。Shell 文件沿用[通用交付规则](../documents/README.md#pdf-读取渲染与交付)。
 
 该固定 parser 会把部分字体错误降为警告；Worker 只识别已核对的字体诊断前缀并返回 `pdf_font_invalid`，其他格式错误警告返回 `pdf_processing_failed`，不发布降级的文本或页图，也不传播命中的原始诊断。记录只存在于单次解析 Worker，结束恢复原警告处理；版本变化必须重新核对。未嵌入字体的 `missingFile` 也可能合法，不能据此拒绝无故障的 CMap 文本读取。此处理拒绝已识别的解析失败，不修复字体，也不承诺任意字体或排版都可读取。
 

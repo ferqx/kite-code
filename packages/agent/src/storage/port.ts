@@ -1396,6 +1396,7 @@ export interface Store {
       runId: string;
       status: Extract<RunStatus, 'completed' | 'failed' | 'cancelled' | 'interrupted'>;
       reason?: string;
+      finalFiles?: import('../output-files').FinalFileBatch;
       inputHandoffCommandId?: string;
       stoppedModelOutput?: import('./recovery-history').StoppedModelProof;
       turnContext?: TurnContextProjection;
@@ -1730,6 +1731,8 @@ export interface Store {
   getModelContext(
     input: Parameters<Store['getSelectedContext']>[0] & {
       retainedInputRunIds?: readonly string[];
+      /** Host-only, narrow a selected-context read to this Run's user inputs. */
+      workingInputRunId?: string;
       boundRetainedInputs?: true;
       includeExecutionFacts?: true;
       replayTurnContext?: PendingTurnContext;

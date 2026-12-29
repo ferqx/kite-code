@@ -12,7 +12,7 @@ Electron 模式将 Registry 固定启动器生成在当前 Service 版本的 Age
 
 `bun install` 的 postinstall 会准备源码运行使用的 ripgrep。已有 `packages/agent/dist/jobs/shell.js` 时，还会修复随包的 OfficeCLI、rg、许可证和 `manifest.json`。OfficeCLI 和 rg 分别复用 `.cache/officecli-assets` 与 `.cache/ripgrep-assets` 中的有效文件。缓存缺失或校验失败时，安装或构建从 GitHub 获取对应平台的固定发行资产，校验后写入缓存。Windows 使用系统的 `tar.exe` 读取已校验的 ripgrep ZIP。使用 `--ignore-scripts` 会跳过安装阶段的资产准备。全新检出在安装依赖后执行 `bun run build` 生成开发所需的完整产物。 [共用资产准备入口](../../packages/agent/src/jobs/prepare-shell-tools.ts)
 
-`bun run build` 准备开发 Service 所需的文档资产，包括固定版本且经摘要校验的 OfficeCLI 可执行文件、Office 与 PDF 技能、PDF helper 和 Noto Sans SC 字体。Terminal 和 Native 打包使用同一构建入口。执行 OfficeCLI 技能时，受管 Shell 从随包工具目录解析 `officecli`。 [文档资产边界](../../packages/agent/src/tools/documents/README.md#固定资产与执行边界)
+`bun run build` 准备开发 Service 所需的文档资产，包括固定版本且经摘要校验的 OfficeCLI 可执行文件、Office 与 PDF 技能、PDF.js 分页 Worker 和 Noto Sans SC 字体。Terminal 和 Native 打包使用同一构建入口。执行 OfficeCLI 技能时，受管 Shell 从随包工具目录解析 `officecli`。 [文档资产边界](../../packages/agent/src/tools/documents/README.md#固定资产与执行边界)
 
 Required 的纯静态 `quality` 作业使用 `bun install --frozen-lockfile --ignore-scripts`，不需要 Rust，也不准备 Files 原生资产。安装后以 Actions 的 `working-directory: apps/web` 执行 `bun run build`，生成公开 `./assets` 的实际默认导出 `apps/web/dist/assets.js`，再执行原全部质量门禁；缺少该导出仍由工作区守卫拒绝。该准备只构建 Web，不执行整个 workspace build。其他运行时测试、qualification、发布和普通源码安装继续执行 postinstall，不能照搬 quality 的安装方式后直接运行文件工具。
 

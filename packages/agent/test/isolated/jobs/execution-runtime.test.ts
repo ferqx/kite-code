@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type ExecutionPlan, ExecutionRuntime } from '../../../src/execution-runtime';
 import { detectCapabilities } from '../../../src/execution-runtime/capabilities';
+import { verifyUnchangedWorkspace } from '../../../src/execution-runtime/grants';
 import { bindLoopback, PortManager } from '../../../src/execution-runtime/ports';
 import { seatbeltEvents } from '../../../src/execution-runtime/seatbelt-events';
 import { bindShellEnvironment, toolchainRoots } from '../../../src/execution-runtime/toolchain';
@@ -339,3 +340,35 @@ test.skipIf(process.platform !== 'darwin')(
     }
   },
 );
+
+if (process.platform === 'darwin')
+  test('workspace recovery metadata is bounded, cancellable and never follows a directory link', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-replay-')));
+    try {
+      const workspace = join(root, 'workspace'),
+        external = join(root, 'external');
+      mkdirSync(workspace);
+      mkdirSync(external);
+      symlinkSync(external, join(workspace, 'link'));
+      const controller = new AbortController();
+      const boundary = BigInt(Date.now() + 1) * 1_000_000n;
+      while (BigInt(Date.now()) * 1_000_000n <= boundary) await Bun.sleep(1);
+      writeFileSync(join(external, 'change'), 'outside');
+      await verifyUnchangedWorkspace(workspace, boundary, controller.signal);
+      controller.abort();
+      await expect(
+        verifyUnchangedWorkspace(workspace, boundary, controller.signal),
+      ).rejects.toMatchObject({ name: 'AbortError' });
+      let nested = workspace;
+      for (let i = 0; i < 65; i++) {
+        nested = join(nested, 'a');
+        mkdirSync(nested);
+      }
+      const later = BigInt(Date.now() + 1000) * 1_000_000n;
+      await expect(
+        verifyUnchangedWorkspace(workspace, later, new AbortController().signal),
+      ).rejects.toMatchObject({ code: 'shell_recovery_unavailable' });
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });

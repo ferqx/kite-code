@@ -22,6 +22,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
+import { canOpenPreviewInDefaultApp } from './file-preview-actions';
 import type { NativeBridge } from './native-bridge';
 import { NativeFilePreview } from './native-file-preview';
 import { NativeOutputReadCache } from './native-output-read-cache';
@@ -494,7 +495,8 @@ export function useNativeOutputFiles(input: {
   };
   return {
     turnOutputFacts,
-    openDelivery: actions.onOpenInApp,
+    openDelivery: (file: OutputFileSummary) =>
+      canOpenPreviewInDefaultApp(file.name) ? actions.onOpenInApp(file) : actions.onOpen(file),
     // Without related child sources, all ordinary turns share these output invalidations.
     plainTurnFacts: sourcesByParent.size
       ? undefined

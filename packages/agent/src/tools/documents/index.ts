@@ -1,2 +1,2 @@
-export { verifyDocumentHelper, verifyDocumentNodeLauncher } from './document-runtime';
+export { documentFontAsset } from './document-runtime';
 export { pdfRecipe, readCachedPdf } from './pdf';

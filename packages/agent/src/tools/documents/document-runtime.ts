@@ -35,17 +35,6 @@ export function verifyDocumentHelper() {
   return verifyDocumentProgram('kite-documents', 'kite-documents.js');
 }
 
-export async function verifyDocumentNodeLauncher() {
-  const [launcher] = await Promise.all([
-    verifyDocumentProgram(
-      'node-launcher',
-      process.platform === 'win32' ? 'node-launcher.exe' : 'node-launcher',
-    ),
-    verifyDocumentProgram('verify-sum', 'verify-sum.js'),
-  ]);
-  return launcher;
-}
-
 export async function readDocumentFont() {
   const font = documentAsset('font.ttf');
   if (!font) throw Error('documents_font_unavailable');

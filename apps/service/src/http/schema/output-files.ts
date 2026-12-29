@@ -22,6 +22,7 @@ export const OutputFileSummarySchema = OutputFileTargetSchema.extend({
   publishedAt: z.union([z.string().datetime(), z.literal('')]),
   pathKey: hash.optional(),
   replyKeys: z.array(hash).length(2).optional(),
+  replyTargetKeys: z.array(hash).min(1).max(1000).optional(),
   stagingKey: hash.optional(),
   contentHash: hash.optional(),
 });

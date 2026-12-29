@@ -416,9 +416,6 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
         .filter(Boolean)
         .join(' ')
     : '';
-  const outputGuidance = options.outputCollection
-    ? 'KITE_OUTPUT_DIR belongs to the current Job. Use KITE_SCRATCH_DIR when available for intermediate files across calls. Never stage a scratch path. Keep the verified final file in the workspace or user-requested destination. If KITE_DOCUMENTS_BUN and KITE_DOCUMENTS_HELPER are available, the helper can publish a saved file using stage --input <saved-file> in a separate command after validation. Keep document creation, validation, and other shell commands out of that delivery invocation. It copies the saved file into KITE_OUTPUT_DIR and returns its actual absolutePath and a Markdown-ready absolute path in markdownTarget. Report the saved location with [filename](<markdownTarget>), using that value exactly. Otherwise resolve the actual absolute path in Shell before reporting it and copy the saved file to KITE_OUTPUT_DIR. Files from a failed Job are not delivered.'
-    : '';
   const outputTokens = {
     type: 'integer',
     minimum: 1,
@@ -604,7 +601,6 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
           'For portable offline JavaScript use kite run task.js. Use kite run task.js input.txt > output.txt for named files and a new output. No Node, modules or network. Use kite get URL for a single public HTTPS or loopback HTTP text request. For project scripts pass exact GET URLs as arguments, e.g. node read.mjs https://example.org/data. Use kite run task.cjs for a standalone Node program with built-in modules, files[name] and stdout. For offline Python use kite run task.py with files[name] and stdout. For scoped text GET requests use kite run task.py --fetch URL, then fetch(sys.argv[1]) inside the script. Use kite run main.mjs --project for an offline read-only copy of project JS and installed dependencies with stdout only. Use kite dev dist --node for a server.cjs HTTP JSON service under api/.',
           worktreeGuidance,
           windowsGuidance,
-          outputGuidance,
         ]
           .filter(Boolean)
           .join('\n\n'),

@@ -1,5 +1,5 @@
 import { dirname, join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import {
   AgentError,
@@ -22,7 +22,7 @@ import {
   imageGenerationExtensionId,
   imageGenerationToolId,
 } from '@kite-ai/agent/files';
-import { ShellScratch } from '@kite-ai/agent/jobs/shell';
+import { ProjectChangeBudget } from '@kite-ai/agent/jobs/shell';
 import {
   createMcpResourceModelSource,
   mcpReadToolIds,
@@ -103,9 +103,7 @@ import {
   shellSnapshotForHistory,
 } from '../worktree-host';
 import type { createBindings } from './create-bindings';
-import type { DocumentScope } from './document-origin';
 import { resolveSettings } from './resolve-settings';
-import { createDocumentOutputCollection } from './session-documents';
 import {
   assertSelectedToolVersions,
   commandSkills,
@@ -118,6 +116,7 @@ import {
   savedBatchFetch,
   selectMcpHumanConnectionHandoff,
 } from './shared';
+import { normalEnvironment, shellInputs } from './shell-inputs';
 
 export function createRunBinding(processBindings: ReturnType<typeof createBindings>) {
   const {
@@ -929,13 +928,8 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           ? createDesktopBrowserClient(options.desktopBrowser)
           : undefined;
       const previewId = crypto.randomUUID();
-      const scratch = new ShellScratch({
-        coordinationPath: options.profile.coordinationPath,
-        store: command.originStoreId,
-        task: command.rootWorkCommandId,
-        readJob: async (id) => (await processBindings.policyRuntime?.getExecution(id)) ?? null,
-      });
-      const documentBases = new Map<string, DocumentScope['bases']>();
+      const fileOwner = Symbol();
+      const projectBudget = new ProjectChangeBudget();
       const makeShell = async (workspaceRoot: string, selection: typeof rootSelection) => {
         if (workspaceRoots && selection && runShellOptions && processBindings.policyRuntime) {
           await rememberShellCheckout(
@@ -951,45 +945,8 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         return createShellConfiguration({
           automaticShellReview: defaultAutoReview === 'dangerous_shell',
           scriptEngine: sandboxJavaScript(),
-          async resolveInput(context, name) {
-            const runtime = processBindings.policyRuntime;
-            if (!runtime) return null;
-            const job = await runtime.getExecution(context.executionId);
-            const parent = job?.parentExecutionId
-              ? await runtime.getExecution(job.parentExecutionId)
-              : null;
-            if (
-              job?.kind !== 'job' ||
-              job.definitionId !== 'shell.command' ||
-              job.rootWorkCommandId !== context.rootWorkCommandId ||
-              job.sessionId !== context.sessionId ||
-              job.originStoreId !== command.originStoreId ||
-              parent?.kind !== 'tool' ||
-              parent.definitionId !== 'shell.execute' ||
-              parent.sessionId !== job.sessionId ||
-              parent.rootWorkCommandId !== job.rootWorkCommandId ||
-              !parent.runId
-            )
-              return null;
-            const run = await runtime.getRun(parent.runId);
-            if (
-              !run?.isActive ||
-              run.sessionId !== context.sessionId ||
-              run.originStoreId !== command.originStoreId ||
-              run.originCommandId !== parent.originCommandId ||
-              !run.contextSelectionId
-            )
-              return null;
-            const bound = await runtime.resolveWorkingInputFile({
-              expectedStoreId: command.originStoreId,
-              sessionId: context.sessionId,
-              subjectId: command.subjectId,
-              contextSelectionId: run.contextSelectionId,
-              uri: pathToFileURL(join(workspaceRoot, name)).href,
-              signal: context.signal,
-            });
-            return bound?.working.workingRelativePath === name ? bound.working : null;
-          },
+          projectBudget,
+          ...shellInputs(() => processBindings.policyRuntime, command, workspaceRoot),
           computerExecutor: browser.computerExecutor,
           desktopVisual: publish
             ? (event, signal) =>
@@ -1021,18 +978,20 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             runShellOptions && !workspaceUnavailable
               ? {
                   ...runShellOptions,
-                  ...(scopeHostEnvironment
-                    ? {
-                        env: workspaceShellEnvironment(
+                  env: normalEnvironment(
+                    scopeHostEnvironment
+                      ? workspaceShellEnvironment(
                           runShellOptions.platform,
                           runShellOptions.env,
                           workspaceRoot,
                           workspaceRoots,
                           workspaceContext?.projectRoot,
                           options.macosTools,
-                        ),
-                      }
-                    : {}),
+                        )
+                      : runShellOptions.env,
+                  ),
+                  scratch: undefined,
+                  outputCollection: undefined,
                   host: {
                     controlBase: options.profile.coordinationPath,
                     protectedRoots: [],
@@ -1043,20 +1002,6 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
                       join(options.profile.coordinationPath, 'shell-staging'),
                     ),
                   },
-                  scratch,
-                  outputCollection: createDocumentOutputCollection({
-                    runtime: () => processBindings.policyRuntime,
-                    documentBases,
-                    workspace: workspaceRoot,
-                    expectedStoreId: command.originStoreId,
-                    subjectId: command.subjectId,
-                    protectedPaths: [
-                      ...(runShellOptions.host?.protectedRoots ?? []),
-                      ...(runShellOptions.host?.protectedFiles ?? []),
-                      options.profile.profilePath,
-                      options.profile.coordinationPath,
-                    ],
-                  }),
                 }
               : undefined,
           signal,
@@ -1304,11 +1249,11 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       const dispose = () =>
         (disposal ??= Promise.allSettled([
           Promise.resolve().then(async () => {
+            projectBudget.closeBudget();
             for (const runId of ownedRuns)
-              if (runFileBindings.get(runId)?.scratch === scratch) runFileBindings.delete(runId);
+              if (runFileBindings.get(runId)?.owner === fileOwner) runFileBindings.delete(runId);
             await Promise.all([...epochAssemblies].map((entry) => entry.dispose()));
           }),
-          scratch.dispose(),
           Promise.resolve().then(() => webBinding?.dispose()),
           Promise.resolve().then(() => browser.disposeCommand(session.id, command.id)),
           Promise.resolve().then(() => modelTransport?.close()),
@@ -1492,8 +1437,10 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           readOnlyTaskSource: ContextSource | undefined,
           mcpResourceSource?: ContextSource | null,
           reference?: ContextSource,
+          finalFile?: NonNullable<RunConfiguration['sources']>['finalFile'],
         ): NonNullable<RunConfiguration['sources']> => ({
           freezeSessionSystem: true,
+          finalFile,
           verifyWorktreeActivity: assembly.sources.verifyWorktreeActivity,
           modelEnvironment: assembly.sources.modelEnvironment,
           async capture(
@@ -1793,9 +1740,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             ownedRuns.add(input.run.id);
             runFileBindings.set(input.run.id, {
               sessionId: input.session.id,
-              storeId: command.originStoreId,
-              task: command.rootWorkCommandId,
-              scratch,
+              owner: fileOwner,
               read: bundle.assembly.readSkillFile,
             });
             const step = await selectedMcp.readStepCapabilities({
@@ -1868,6 +1813,47 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
                   step.snapshot,
                   () => plugins.mcpSources(workspace.id),
                 ),
+                !bundle.role &&
+                  bound &&
+                  input.session.parentSessionId === null &&
+                  bundle.assembly.toolIds.includes('files.read')
+                  ? async (href, signal, seen, aliasesOnly) => {
+                      const owner = {
+                        expectedStoreId: input.command.originStoreId,
+                        subjectId: input.command.subjectId,
+                        sessionId: input.session.id,
+                        workspaceId: input.session.workspaceId,
+                      };
+                      const permission = await permissionConfiguration.deliveryWorkspace(owner);
+                      if (!permission) return;
+                      const result = await files.readFinalFile(
+                        bound,
+                        href,
+                        signal,
+                        permission.mode === 'full',
+                        seen,
+                        aliasesOnly,
+                      );
+                      if (
+                        !result ||
+                        !isDeepStrictEqual(
+                          permission,
+                          await permissionConfiguration.deliveryWorkspace(owner),
+                        )
+                      )
+                        return;
+                      return {
+                        ...result,
+                        guard: {
+                          epoch: bound.binding.epoch,
+                          workspaceId: owner.workspaceId,
+                          revision: permission.revision,
+                          defaultRevision: permission.defaultRevision,
+                          trust: permission.trust,
+                        },
+                      };
+                    }
+                  : undefined,
               ),
               permissions: bundle.permissions.permissions,
               conditions: planning.conditions,

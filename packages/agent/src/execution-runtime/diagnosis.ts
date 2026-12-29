@@ -98,7 +98,7 @@ export interface RecoveryHost {
   hasBundledRuntime?: boolean;
   loginSession?: boolean;
   risk?: ShellRisk;
-  verify(grant: RecoveryGrant): void;
+  verify(grant: RecoveryGrant): void | Promise<void>;
   prepare(grant: RecoveryGrant): Promise<() => Promise<JobHandle>>;
 }
 const candidates = new WeakMap<JobHandle, RecoveryHost>();
@@ -236,7 +236,12 @@ export class DenialEvidence {
       ...(host.scratchOnly ? { scratchOnly: true } : {}),
       ...(this.kernelDenials.length ? { kernelDenials: this.kernelDenials } : {}),
     };
-    if (this.read && host.scratchOnly && !this.signals.size && !this.kernelDenials.length)
+    if (
+      this.read &&
+      (host.scratchOnly || host.projectCopy) &&
+      !this.signals.size &&
+      !this.kernelDenials.length
+    )
       return {
         ...first,
         grant: {

@@ -109,6 +109,25 @@ export interface SkillReadSelection {
 
 /** Host-owned applicable sources. Extensions and HTTP callers cannot assert freshness. */
 export interface ContextSources {
+  /** Host-only reader. Never serialized into model context or exposed as a tool. */
+  finalFile?: (
+    href: string,
+    signal: AbortSignal,
+    seen: ReadonlySet<string>,
+    aliasesOnly: boolean,
+  ) => Promise<
+    | {
+        path: string;
+        absolute: string;
+        objectKey: string;
+        linkPath: string;
+        /** Omitted for an alias of a snapshot already read in this batch. */
+        bytes?: Uint8Array;
+        external?: boolean;
+        guard: import('./output-files').FinalFileGuard;
+      }
+    | undefined
+  >;
   /** Kite business sessions keep the system projection of their first model request. */
   readonly freezeSessionSystem?: true;
   /** Host observation only. No execution or permission binding. */
