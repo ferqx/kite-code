@@ -220,7 +220,6 @@ export default {
   'cannotBranchFromThisMessageRightNow': 'Cannot branch from this message right now.',
   'branchCreationStillUnconfirmedCheckAgainLater':
     'Branch creation is still unconfirmed. Check again later.',
-  'interruptedReplyFragment': 'Interrupted reply fragment',
   'answerNotSavedYouCanStopThe': 'Answer not saved. You can stop the current task.',
   'directoryAndSavedDrafts': 'Directory and saved drafts',
   'workspacesAndChats': 'Workspaces and chats',

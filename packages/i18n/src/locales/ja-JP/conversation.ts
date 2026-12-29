@@ -215,7 +215,6 @@ export default {
   'cannotBranchFromThisMessageRightNow': '現在このメッセージからは分岐できません。',
   'branchCreationStillUnconfirmedCheckAgainLater':
     '分岐の作成はまだ未確認です。後で確認してください。',
-  'interruptedReplyFragment': '中断された返信の一部',
   'answerNotSavedYouCanStopThe': '回答は未保存です。現在のタスクを停止できます。',
   'directoryAndSavedDrafts': '一覧と保存済みの下書き',
   'workspacesAndChats': 'ワークスペースとチャット',

@@ -663,7 +663,9 @@ export function useConversationProjection(
         // keyed parent, outside the process disclosure.
         const reply =
           finalGroup?.[0] ??
-          ((!showElapsed || completed) && lastMessage?.role === 'assistant'
+          ((!showElapsed || completed) &&
+          lastMessage?.role === 'assistant' &&
+          !lastMessage.interruptedReplyInActivity
             ? lastMessage
             : undefined);
         const hasBrowserTask = browserTasks.has(entry.turnId);
@@ -770,7 +772,7 @@ export function useConversationProjection(
           const message = Array.isArray(block) ? block[0] : undefined;
           const collapsible =
             message !== undefined &&
-            message.role !== 'assistant' &&
+            (message.role !== 'assistant' || message.interruptedReplyInActivity === true) &&
             message.systemKind !== 'model_connection' &&
             !isImageGenerationTool(message) &&
             !isComputerStep(message);

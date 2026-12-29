@@ -812,9 +812,6 @@ export function useMessagePresentation(
           )));
     return (
       <>
-        {interruptedReply && (
-          <p className="message-label">{displayText('activity', 'interruptedReplyFragment')}</p>
-        )}
         <NativeModelOutputMessage
           key={JSON.stringify([
             state.generation,

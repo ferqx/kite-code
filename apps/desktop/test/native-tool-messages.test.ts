@@ -1,4 +1,6 @@
 import { expect, test } from 'bun:test';
+import type { JobDefinition, ToolContext } from '@kite-ai/agent/extensions';
+import { createShellExtension } from '@kite-ai/agent/shell';
 import type { Execution, Run } from '@kite-ai/client';
 import { nativeMcpServerName, nativeMcpToolName } from '../electron/mcp-tool-label';
 import { decodeNativeRequest } from '../electron/native-ipc';
@@ -704,3 +706,104 @@ test('Trace categories follow exact tool definitions without changing individual
       }).toolSummaryCategory,
     ).toBeUndefined();
 });
+
+for (const outputReadable of [true, false])
+  test(`model Shell stop projects a verified original Job when output is ${outputReadable ? 'saved' : 'unavailable'}`, async () => {
+    const f = fixture();
+    f.add('stop-receipt', 'cancelled', 'run', 'shell.execute');
+    const message = f.messages.get('stop-receipt')!;
+    const execution = {
+      ...f.executions.get('execution-stop-receipt')!,
+      rootWorkCommandId: 'root-command',
+      rootWorkSeq: '1',
+    };
+    const ref = {
+      originStoreId: 'store',
+      sessionId: 's',
+      extensionId: 'builtin.shell',
+      key: 'original-shell',
+      commandId: 'job-command',
+      executionId: 'job',
+    };
+    const job: JobDefinition = {
+      id: 'shell.command',
+      version: '1',
+      description: 'Test-owned Job',
+      inputSchema: { type: 'object' },
+      start() {
+        throw Error('must_not_restart');
+      },
+      async *observe() {},
+      async cancel() {
+        throw Error('must_not_cancel_again');
+      },
+      async dispose() {},
+    };
+    const shell = createShellExtension({ job }).tools!.find((tool) => tool.id === 'shell.execute')!;
+    const controller = new AbortController();
+    const records = new Map();
+    const receipt = await shell.execute({ key: ref.key, command: 'stop-receipt 雪🙂' }, {
+      executionId: execution.id,
+      signal: controller.signal,
+      readDecisionToolResults: async () => [],
+      records: {
+        get: (key: string) => records.get(key) ?? null,
+        write: (record: { key: string }) => records.set(record.key, record),
+      },
+      operations: {
+        ensure: async () => ref,
+        waitAny: async () => {
+          controller.abort();
+          throw controller.signal.reason;
+        },
+        get: async () => ({
+          id: ref.executionId,
+          status: 'cancelled',
+          kind: 'job',
+          definitionId: 'shell.command',
+          definitionVersion: '1',
+          originStoreId: ref.originStoreId,
+          sessionId: ref.sessionId,
+          originCommandId: ref.commandId,
+          rootWorkCommandId: execution.rootWorkCommandId,
+          rootWorkSeq: execution.rootWorkSeq,
+          parentExecutionId: execution.id,
+          result: { outcome: 'cancelled', content: 'confirmed stop', details: { exitCode: 130 } },
+        }),
+        readOutput: async () => {
+          if (!outputReadable) throw Error('output_unavailable');
+          return {
+            highWaterSeq: '1',
+            items: [
+              {
+                executionId: ref.executionId,
+                seq: '1',
+                throughSeq: '1',
+                stream: 'stdout',
+                droppedBytes: '0',
+                content: 'original output\n',
+              },
+            ],
+          };
+        },
+      },
+    } as unknown as ToolContext);
+    message.content = receipt.content;
+    const fact = nativeToolMessageFact({
+      execution: { ...execution, result: JSON.parse(JSON.stringify(receipt)) },
+      message,
+      messages: f.messages.values(),
+      sessionId: 's',
+    })!;
+    expect(fact.shellSession).toMatchObject({ jobExecutionId: ref.executionId, terminal: true });
+    const rendered = desktopToolMessage(fact, message.id, message.content);
+    expect(rendered).toMatchObject({
+      status: 'cancelled',
+      shell: {
+        jobStatus: 'cancelled',
+        outputComplete: outputReadable,
+        ...(outputReadable ? { output: 'original output\n' } : {}),
+      },
+    });
+    expect(rendered.shell?.exitCode).toBeUndefined();
+  });

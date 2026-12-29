@@ -208,7 +208,6 @@ export default {
   'cannotBranchFromThisMessageRightNow': '현재 이 메시지에서 분기할 수 없습니다.',
   'branchCreationStillUnconfirmedCheckAgainLater':
     '분기 생성이 아직 확인되지 않았습니다. 나중에 확인하세요.',
-  'interruptedReplyFragment': '중단된 답변 일부',
   'answerNotSavedYouCanStopThe': '답변이 저장되지 않았습니다. 현재 작업을 중지할 수 있습니다.',
   'directoryAndSavedDrafts': '목록 및 저장된 초안',
   'workspacesAndChats': '작업 공간 및 채팅',
