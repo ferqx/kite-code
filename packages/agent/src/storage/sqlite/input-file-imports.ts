@@ -1,8 +1,9 @@
 import { dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { artifactRelativePath } from '../../artifact-port';
 import { artifactPath } from '../../artifacts-files';
 import { inputFileReferences } from '../../input-files';
-import { type BoundInputFile, workingInputPath } from '../../input-working-files';
+import type { BoundInputFile } from '../../input-working-files';
 import { canonicalJson } from '../../json';
 import type { InputFileImport, InputFileImportScope } from '../input-file-imports';
 import type { Store } from '../port';
@@ -55,7 +56,7 @@ export function readInputFileImportInTransaction(
     originStoreId: String(row.origin_store_id),
     name: String(row.name),
     reference,
-    uri: pathToFileURL(artifactPath(dirname(ops.db.filename), actual.hash)).href,
+    uri: pathToFileURL(artifactPath(dirname(ops.db.filename), actual.hash, String(row.name))).href,
     state: String(row.state) as InputFileImport['state'],
     boundCommandId: row.bound_command_id === null ? null : String(row.bound_command_id),
     createdAt: Number(row.created_at),
@@ -139,7 +140,7 @@ export function readBoundInputFileInTransaction(
     working &&
     (working.state !== 'bound' ||
       working.inputRefId !== reference.id ||
-      working.workingRelativePath !== workingInputPath(scope, file.name))
+      working.workingRelativePath !== artifactRelativePath(reference.hash, imported.name))
   )
     throw new AgentError('input_preparation_conflict');
   return { imported, working };

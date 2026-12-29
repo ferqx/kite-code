@@ -129,6 +129,36 @@ export async function submitCommand(
         signal: editSignal,
       });
     editSignal?.throwIfAborted();
+  } else if (
+    !existing &&
+    this.options.workingInputFiles &&
+    (input.request.kind === 'run.start' ||
+      input.request.kind === 'input.steer' ||
+      input.request.kind === 'input.follow_up')
+  ) {
+    // API clients may submit a saved upload directly, without desktop preflight.
+    const files = [];
+    for (const file of input.request.files ?? []) {
+      if (!file.reference) continue;
+      const ready = await this.options.store.getWorkingInput({
+        expectedStoreId: input.expectedStoreId,
+        sessionId: input.sessionId,
+        subjectId: input.subjectId,
+        commandId: input.commandId,
+        importId: file.reference.id.slice('input-file-'.length),
+      });
+      if (!ready) files.push(file);
+    }
+    if (files.length) {
+      await this.prepareWorkingInputs({
+        expectedStoreId: input.expectedStoreId,
+        targetSessionId: input.sessionId,
+        subjectId: input.subjectId,
+        commandId: input.commandId,
+        files,
+        signal: editSignal,
+      });
+    }
   }
   if (
     (!existing || existing.status === 'accepted') &&

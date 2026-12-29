@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { linkSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createCanvas, GifEncoder, loadImage } from '@napi-rs/canvas';
 import {
@@ -9,6 +9,9 @@ import {
   removeTemporaryDirectory,
   temporaryDirectory,
 } from '../../../../../tests/fixtures/test-filesystem';
+import { artifactRelativePath } from '../../../src/artifact-port';
+import { checkArtifactAddress } from '../../../src/artifact-publication';
+import { artifactPath } from '../../../src/artifacts-files';
 import type { AuthorizationRequest, ToolContext } from '../../../src/extensions';
 import {
   createImageFileReads,
@@ -419,10 +422,14 @@ test('image paths reuse native/protected roots, exact input binding and dispatch
     external = join(root, 'external');
   for (const path of [workspace, profile, external]) mkdirSync(path);
   const bytes = await sample().encode('png'),
-    original = join(profile, 'original.png'),
+    hash = createHash('sha256').update(bytes).digest('hex'),
+    blob = artifactPath(profile, hash),
+    original = artifactPath(profile, hash, 'original.png'),
     outside = join(external, 'outside.png');
-  for (const path of [join(workspace, 'picture.dat'), original, outside])
-    writeFileSync(path, bytes);
+  mkdirSync(dirname(blob), { recursive: true, mode: 0o700 });
+  writeFileSync(blob, bytes, { mode: 0o400 });
+  checkArtifactAddress(profile, hash, artifactRelativePath(hash, 'original.png'), true);
+  for (const path of [join(workspace, 'picture.dat'), outside]) writeFileSync(path, bytes);
   linkSync(outside, join(external, 'shared.png'));
   directoryLink(profile, join(workspace, 'private-link'));
   const imported = {
@@ -560,7 +567,7 @@ test('image paths reuse native/protected roots, exact input binding and dispatch
     expect(published).toHaveLength(priorPublications);
     for (const path of [
       join(profile, 'not-imported.png'),
-      'private-link/original.png',
+      join('private-link', relative(profile, original)),
       '../external/outside.png',
       'https://example.invalid/a.png',
     ]) {
@@ -572,7 +579,8 @@ test('image paths reuse native/protected roots, exact input binding and dispatch
     expect((await adapter.tool.execute({ path: original }, context)).content).toBe(
       'file_dispatch_scope_unavailable',
     );
-    writeFileSync(original, await sample(8, 8).encode('png'));
+    renameSync(blob, blob + '.previous');
+    writeFileSync(blob, await sample(8, 8).encode('png'), { mode: 0o400 });
     expect((await adapter.tool.execute({ path: original }, bound)).content).toBe(
       'artifact_content_mismatch',
     );

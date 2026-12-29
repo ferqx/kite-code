@@ -1,4 +1,4 @@
-import { basename, dirname, extname } from 'node:path';
+import { basename, extname } from 'node:path';
 import { AgentError } from '../../storage/types';
 
 const extensions = new Set(
@@ -20,12 +20,7 @@ export const pdfHeaderSearchBytes = 1024;
 
 export function isEngineeringTextPath(path: string): boolean {
   const leaf = basename(path).toLowerCase();
-  const parent = dirname(path);
-  const workingCopy =
-    basename(dirname(parent)).toLowerCase() === '.kite-inputs' &&
-    /^[a-f0-9]{64}$/i.test(basename(parent)) &&
-    leaf.startsWith('input-');
-  const name = (workingCopy ? leaf.slice(6) : leaf).replace(/\.(?:example|sample|template)$/, '');
+  const name = leaf.replace(/\.(?:example|sample|template)$/, '');
   return (
     names.has(name) ||
     /^(?:dockerfile|containerfile|makefile)(?:\.[a-z0-9_-]+)?$/.test(name) ||

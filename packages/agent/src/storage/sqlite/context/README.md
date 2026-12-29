@@ -20,7 +20,7 @@ Selection metadata and immutable result references reuse context_snapshot. Refer
 
 `getSelectedContext` is a consistent read snapshot. It returns the current selection, complete selected messages, selected result sources and a Session sequence high water. A caller paginating must keep contextSelectionId and upperSeq fixed and exhaust both independent message/source cursors. New later messages and references belong to the next snapshot. Defaults are 50 messages, 50 sources and 1 MiB body budget, with finite maxima of 200/100/8 MiB. An individual fact exceeding the selected budget produces context_item_too_large instead of falsely claiming a complete truncated result. Raw listMessages remains history-only.
 
-Shell 工作副本的内部查询通过 `workingInputRunId` 将原有 `getModelContext` 选区收窄到该 Run 的用户消息，跳过结果来源分页，保留原选区、压缩、重复消息过滤和读取水位。Runtime 再核对消息、主体、导入引用及工作副本。此筛选不用于模型请求构建。见[选区读取](../context-selection-operations.ts)和[工作副本解析](../../../runtime/artifacts.ts)。
+Shell 通过 `workingInputsOnly` 查询当前模型选区中完整的用户消息，跨轮保留可见附件并跳过结果来源分页。Runtime 再核对 Store、会话、主体和已绑定的导入引用，Shell 不继承其他会话的目录权限。见[选区读取](../context-selection-operations.ts)和[附件引用解析](../../../runtime/artifacts.ts)。
 
 For root Session pages in `getModelContext` and `getExpandedContext`, [input evidence reads](../human-input-display.ts) batch the page's original Commands, Runs and first user messages in the existing SQLite read transaction. Verification and message projection share those rows within the page. Fork origins and delegated inputs continue through their original proof paths. Model pages also check Part support in the page query and apply that check to the same eligible messages during projection.
 

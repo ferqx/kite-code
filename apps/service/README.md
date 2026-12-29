@@ -130,7 +130,7 @@ Chat Completions 保留原 HTTP 取消和重建路径。官方 OpenAI `gpt-6-lun
 
 桌面双工作树变更沿同一私有通道的 `changes` 读取。Service 核对原主体、Store、Workspace、Session、已接纳尝试和首次绑定的目标。来源与目标分别核实持久目录身份及同一 Git 仓库的登记，返回经核实的路径及读取状态。恢复沿原物理目录和仓库身份，分支名称只供界面展示。该读取保持原执行根与权限流程。[首发协调器](src/desktop-startup-worktree-coordinator.ts)
 
-首发移交前失败时，Service 保留用户消息及其已核验的附件引用。移交前明确取消时，Service 撤回该次消息。失败或取消写入 Store 后，原会话即可接受新消息。新的 Command 分配独立工作树目标和附件工作副本，移交后只把新的输入送入首轮。旧尝试继续按自身进程门闩、Git 登记、目录身份和占用回收。Main 的准备失败仅能结束仍处于预留阶段的准确尝试，并沿原失败结果回收资源。旧尝试正在停止或清理时，后续首发可在独立调度位置继续。仓库锁串行保护同一仓库的实际 Git 写入。[Store 执行根及首发尝试](../../packages/agent/src/storage/README.md#当前会话执行根)
+首发移交前失败时，Service 保留用户消息及其已核验的附件引用。移交前明确取消时，Service 撤回该次消息。失败或取消写入 Store 后，原会话即可接受新消息。新的 Command 分配独立工作树目标并核对本次附件绑定，移交后只把新的输入送入首轮。旧尝试继续按自身进程门闩、Git 登记、目录身份和占用回收。Main 的准备失败仅能结束仍处于预留阶段的准确尝试，并沿原失败结果回收资源。旧尝试正在停止或清理时，后续首发可在独立调度位置继续。仓库锁串行保护同一仓库的实际 Git 写入。[Store 执行根及首发尝试](../../packages/agent/src/storage/README.md#当前会话执行根)
 
 桌面首发的 Git 创建和移除要求支持私有进程门闩的受管 worker。创建先持久记录目标目录的物理归属，再执行 Git 写入。旧尝试的原创建门闩封存后，若仍有候选目录或 Git 登记且缺少原始归属记录，Service 持久结算原失败或取消并记录保留原因。重启后沿用同一终态和保留记录。新的发送可以按原会话发起独立尝试。[受管 Git 工作进程](../../packages/agent/src/tools/git-worktree/README.md)
 
@@ -138,7 +138,7 @@ Chat Completions 保留原 HTTP 取消和重建路径。官方 OpenAI `gpt-6-lun
 
 [配套设置](src/desktop-worktree-settings.ts)将首发目录偏好保存在当前 Store 的私有宿主记录中，默认根为 `~/.kite-code/worktrees/`。保存时核验自定义目录的绝对路径、持久位置、可写性、物理路径与私有权限。尚不存在的目标须有可核验的直接父目录，保存偏好时不创建目录。提交首条输入时重新核验配置并封存目标，执行和恢复沿原尝试、原父目录身份及同级 `.kite-startup` 记录。Windows x64 继续要求目标根和操作记录使用私有 ACL，并恢复仍在 `worktrees/new-conversation/` 下的旧尝试。固定守护进程先将 worker 纳入 Windows Job，再允许它启动。守护进程在配套 Service 意外退出后仍负责收束原 Job，并保存停止证据。后台结合原作业的停止证据、系统启动身份、Git 登记和文件物理身份结算清理。若守护进程本身在一次可能的仓库变更中意外退出，且缺少停止证据，后台保留现场，在核实系统已重新启动后继续处理。[Windows Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects) · [Win32 对象生命周期](https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/life-cycle-of-an-object)
 
-[真实 Git 回归](test/isolated/desktop-startup-worktree.test.ts)在 macOS 验证 Git 派发前可读取已发布的会话和用户消息，此时模型尚未调用。测试分别暂停失败后的工作副本回收和已取消的工作树准备，确认同一会话可在另一目录创建工作树并完成新输入的首轮。恢复旧尝试后，核对旧 Git 登记和工作副本释放，新工作树、附件和会话绑定仍可读。另核对固定提交、首轮沿用原消息 ID、取消和重启接管。Windows x64 的原生 Git 和普通 Electron 回归已接入[现有 Desktop CI](../../.github/workflows/required.yml)，本轮仍待实际 Windows 主机运行。
+[真实 Git 回归](test/isolated/desktop-startup-worktree.test.ts)在 macOS 验证 Git 派发前可读取已发布的会话和用户消息，此时模型尚未调用。测试分别暂停失败后的附件绑定核验和已取消的工作树准备，确认同一会话可在另一目录创建工作树并完成新输入的首轮。恢复旧尝试后，核对旧 Git 登记释放及共享原件保留，新工作树、附件和会话绑定仍可读。另核对固定提交、首轮沿用原消息 ID、取消和重启接管。Windows x64 的原生 Git 和普通 Electron 回归已接入[现有 Desktop CI](../../.github/workflows/required.yml)，本轮仍待实际 Windows 主机运行。
 
 2026-12-06，Windows x64／Bun 1.4.4，在 `beeee0d53` 加本次差量运行上述 Service 回归。使用较短的隔离根时共 199 项断言通过。已验证旧目录兼容、自定义目录首次创建、Service 重启前恢复默认，以及重启后仍沿原目标接管已创建的工作树。较深的夹具路径曾在 Windows 旧尝试清理阶段超时。
 
@@ -184,13 +184,13 @@ Native 只读 `GET /v1/sessions/:id/execution-root` 复用同一解析器，核�
 
 默认 Files 装配依次组合工作区检查点、只读输入、Plan owner 协调与会话输出；请求分类和 execute 使用同一准确目标 revision，不放开整个 Profile。`read_file` 限于源码与工程文本。PDF 和其他文档通过受管 Shell 处理，上传文档使用已准备的工作区副本。PDF 页图在 `view_images` 显式读取时通过原 Artifact 和 Runtime 交接。 [Files](../../packages/agent/src/tools/files/README.md) · [文档助手](../../packages/agent/src/tools/documents/README.md) · [默认宿主联验](test/isolated/planning-configuration.test.ts)
 
-Files 写入检查点从原成功模型请求确定触发消息。带文件的输入按原绑定的导入和工作副本重建模型实际收到的附件路径，再核对完整正文和准确来源 ID。当前文件内容无需读取，证明无法核对时仍拒绝写入。[默认配对回归](test/isolated/file-checkpoint-default.test.ts)覆盖附文件的首轮、无附件的后续轮次和三种恢复权限模式。
+Files 写入检查点从原成功模型请求确定触发消息。带文件的输入按原绑定的导入引用重建模型实际收到的附件路径，再核对完整正文和准确来源 ID。当前文件内容无需读取，证明无法核对时仍拒绝写入。[默认配对回归](test/isolated/file-checkpoint-default.test.ts)覆盖附文件的首轮、无附件的后续轮次和三种恢复权限模式。
 
 自动报告续轮保存普通文件写入时，实际 Tool、Model 和文件来源仍归技术续轮。检查点沿原报告接纳、同一用户工作和真实模型消费证明复用原人类触发点。当前读取归档的证明只能服务于检查点验证，不能授予执行、续轮或恢复权限。新的独立用户工作或后续恢复已改变可核验时间线时，要求由新明确用户轮建立独立检查点。[配对报告续轮测试](test/isolated/file-checkpoint-report-continuation.test.ts)覆盖正常写入、独立输入防护、冷读、原会话删除后的 Fork 和实际恢复。
 
 2026-11-26，Windows 源码 Desktop 与配套 Service 使用本机登录的 `gpt-6-luna`／`medium` 完成一次带附件的首轮。模型读取首条输入的 `sample-alpha.txt`，写入并读回 `ps-check-attachment-note.md`。本次写入生成一条持久检查点，触发消息核实为原首条用户消息。
 
-带文件工作副本的会话通过现有 Service Fork 接口保留所选消息和原附件引用，并重建 Files 检查点。准备工作副本的内部记录在回执中标记省略。源会话删除后，分支仍可按自身权限读取保留的所选附件。继承的检查点经所选消息、封存模型调用及原附件绑定核对，并按当前分支独立审批恢复。覆盖入口见[真实配对分叉回归](test/isolated/file-checkpoint-fork.test.ts)。
+带附件的会话通过现有 Service Fork 接口保留所选消息和原附件引用，并重建 Files 检查点。附件绑定的内部记录在回执中标记省略。源会话删除后，分支仍可按自身权限读取保留的所选附件。继承的检查点经所选消息、封存模型调用及原附件绑定核对，并按当前分支独立审批恢复。覆盖入口见[真实配对分叉回归](test/isolated/file-checkpoint-fork.test.ts)。
 
 Fork HTTP 接口接受消息边界的可选 `before: true`，将排除该消息的历史切点交给 Core 核验。响应及已保存回执仍报告实际包含上界 `sourceUpperSeq`。所有 Fork 都在同一事务写入自描述历史并封存完整轮次；可选 `desktop` 只提供初始模型／思考档位，不决定是否封存。分支的上下文和轨迹接口核该封存边界，原主体仍由 Service 注入。 [Store 边界](../../packages/agent/src/storage/sqlite/context/README.md)
 
@@ -1503,7 +1503,7 @@ owned navigate沿原35秒默认／既有配置请求预算，不再被普通私�
 
 2026-11-06 持久默认目录差量：[权限链路](test/isolated/git-worktree-permissions.test.ts)整文件10项／109断言通过（5个启动隔离HOME子进程各自核1pass0fail），验证根与默认 worker child 的手动／Auto 省略 path 流程、批准前零mkdir、四个原Job复用、按原回执删除保留分支，以及 workspace_write 不扩权。默认根为可信 homedir() 下 `.kite-code/worktrees`，Bun会缓存启动HOME，测试必须在子进程启动时隔离并在任何Git变更前核对。
 
-## 办公文件交付与工作副本
+## 办公文件交付与输入引用
 
 当前 Service 通过[执行身份](src/configuration/shell-inputs.ts)解析可读输入，普通文件交付由主会话最终消息中的链接决定。没有运行时文档请求目录或专用发布进程。
 
@@ -1527,7 +1527,7 @@ owned navigate沿原35秒默认／既有配置请求预算，不再被普通私�
 
 具备流式 Artifact port 的 Service 宣告 `output_files`。支持流式产出的 Service 同时宣告 `output_file_path_keys`。列表显式请求 `includePathKey=true` 时，已核实交付路径的记录附带会话范围内的 `pathKey`，默认列表省略该字段。声明 `output_file_content_hashes` 时，列表可独立请求 `includeContentHash=true` 读取已授权产出的原 Artifact SHA-256。支持 `generated_image_outputs` 的服务默认在分页前排除生图工具交付，`generatedImagesOnly=true` 只列出该类原图，继续按原会话身份解析。文件库保留全部交付。同源 schema 定义 `/output-files` 列表、`/resolve`、`/retry` 与 `/pdf-page`；全部按认证主体及准确 Store/Session/locator 解析。PDF 页图由现有 PDF.js worker按需生成，返回指定页 PNG 及可选的有界真实文本层；原始文件可独立下载。文本层使用与 PNG 相同的 viewport，保留文本顺序、方向和变换，字体仅允许通用白名单；缺文本与不可用明确区分，不执行 OCR、不接受任意 HTML，也不扩大原文件权限。Artifact GET 为有背压的二进制流，完整EOF验证原字节，关闭和取消等待原迭代器释放。Main必须在临时落盘完成SHA/size核实后才发布保存文件，HTTP头不单独证明完整文件。
 
-`input-files/from-output` 将精确来源导入目标 Session 的合法 input ref；`input-files/prepare-working` 在原 command ID 提交前创建工作区 `.kite-inputs` 副本。映射由Store持久保存并与原输入绑定同事务落定，模型只收到工作路径，不收到私有Blob路径或交付catalog。ACK重入不会覆盖已绑定命令的编辑；祖先symlink、hardlink、来源中断或hash不符均拒绝；生产装配额外拒绝Profile、协调目录和Runtime资产内的Workspace，逐4MiB核验让出事件循环以响应取消。路径/复制事实归[工作副本实现](../../packages/agent/src/tools/input-working-files.ts)。
+`input-files/from-output` 按原版本导入目标会话。`input-files/prepare-working` 和直接提交上传引用共用 [Artifact Store 的文件准备](../../packages/agent/src/runtime/artifacts.ts)。附件直接关联已有不可变 Blob。原文件名由引用保留，原件按内容摘要寻址。macOS 通过同一分片内的只读相对链接保留安全扩展名，OfficeCLI 可直接读取。链接必须指向同目录下已核验的摘要文件。无扩展名时使用原件路径。只有最终回复里的有效文件链接会关联普通文件交付。相同内容复用字节，授权按 Store、会话、命令和导入身份独立判断。宿主逐块校验大小和摘要，拒绝链接替换、绑定冲突及内容变化。原工作区只用于验证提交来源，不再承载附件。
 
 2026-11-11 Linux x64/Bun1.4.4基于`0d17ab9`的办公分支，[真实 Bash→HTTP→输入→工作副本回归](test/isolated/output-files.test.ts)1项17断言、[native路径与失败安全回归](../../packages/agent/test/isolated/tools/input-working-files.test.ts)5项20断言通过。模型由固定fixture提供，Bash、SQLite、Artifact、native文件I/O及HTTP为真实链路；不是外部模型或Electron视觉验收。
 
@@ -1717,6 +1717,6 @@ Service 按当前工作区将包内 Skill 接入原[知识来源](src/skill-sour
 
 Windows 和 macOS 普通 Shell 的[配置校验](../../packages/agent/src/permissions/shell-assets.ts)不按变量数、总字节数或单值长度删减环境。键名须非空且不含等号，键和值均不能含 NUL。宿主环境和工具目录的[合并结果](src/windows-shell-environment.ts)按实际内容派发，操作系统拒绝启动时不删变量重试。
 
-运行绑定为受管 Shell 输入提供当前附件解析。访问必须追溯到同一会话内的原始工具、活动 Run 及选中上下文。宿主验证文件身份后才向隔离进程提供文本，模型不直接授予文件权限。
+运行绑定为受管 Shell 解析可读资源。访问必须追溯到同一会话内的原始工具、活动 Run 及选中上下文。macOS 宿主复核资源根、文件身份和原件摘要后，为进程授予精确只读权限。普通执行与隔离项目副本使用同一绝对路径。
 
 Windows [权限管理](src/permission-management.ts)在默认值、会话读取和切换 Auto 前核实当前用户的沙箱就绪状态。旧 Auto 在不可用时暂按请求批准处理，[授权](src/permission-configuration.ts)使用同次观测抑制普通工作区写入免审。显式 Full 不变。见[Windows 服务](../../docs/active/windows-shell-sandbox.md#可选网络防护服务)。

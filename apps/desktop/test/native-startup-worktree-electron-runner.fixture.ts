@@ -1477,7 +1477,10 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     });
     assert.ok(working);
     assert.equal(realpathSync(fileURLToPath(working.workspaceRootUri)), project);
-    assert.deepEqual(readFileSync(join(project, working.workingRelativePath)), localFile.buffer);
+    assert.deepEqual(
+      readFileSync(join(fileURLToPath(working.resourceRootUri), working.workingRelativePath)),
+      localFile.buffer,
+    );
     assert.deepEqual(worktrees(), [project]);
     finishLocalReply.resolve();
     await page.getByText(localReply, { exact: true }).waitFor();

@@ -1,5 +1,3 @@
-import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import type { AgentRuntime } from '@kite-ai/agent';
 import type { JobContext } from '@kite-ai/agent/extensions';
 import type { createShellConfiguration } from '@kite-ai/agent/permissions/shell';
@@ -10,19 +8,28 @@ export async function shellInputScope(
   subjectId: string,
 ) {
   context.signal.throwIfAborted();
-  const job = await runtime.getExecution(context.executionId);
-  const parent = job?.parentExecutionId ? await runtime.getExecution(job.parentExecutionId) : null;
+  const execution = await runtime.getExecution(context.executionId);
   if (
-    job?.kind !== 'job' ||
-    job.definitionId !== 'shell.command' ||
-    job.rootWorkCommandId !== context.rootWorkCommandId ||
-    job.sessionId !== context.sessionId ||
-    job.originStoreId !== expectedStoreId ||
+    !execution ||
+    execution.sessionId !== context.sessionId ||
+    execution.originStoreId !== expectedStoreId ||
+    execution.rootWorkCommandId !== context.rootWorkCommandId
+  )
+    return null;
+  const parent =
+    execution.kind === 'tool'
+      ? execution
+      : execution.kind === 'job' &&
+          execution.definitionId === 'shell.command' &&
+          execution.parentExecutionId
+        ? await runtime.getExecution(execution.parentExecutionId)
+        : null;
+  if (
     parent?.kind !== 'tool' ||
     parent.definitionId !== 'shell.execute' ||
-    parent.sessionId !== job.sessionId ||
+    parent.sessionId !== execution.sessionId ||
     parent.originStoreId !== expectedStoreId ||
-    parent.rootWorkCommandId !== job.rootWorkCommandId ||
+    parent.rootWorkCommandId !== execution.rootWorkCommandId ||
     !parent.runId
   )
     return null;
@@ -32,7 +39,7 @@ export async function shellInputScope(
     run.sessionId !== context.sessionId ||
     run.originStoreId !== expectedStoreId ||
     run.originCommandId !== parent.originCommandId ||
-    run.rootWorkCommandId !== job.rootWorkCommandId ||
+    run.rootWorkCommandId !== execution.rootWorkCommandId ||
     !run.contextSelectionId
   )
     return null;
@@ -50,8 +57,8 @@ export async function shellInputScope(
 export function shellInputs(
   readRuntime: () => AgentRuntime | undefined | null,
   command: { originStoreId: string; subjectId: string },
-  workspaceRoot: string,
-): Pick<Parameters<typeof createShellConfiguration>[0], 'resolveInput' | 'selectedInputs'> {
+  resourceRoot: string,
+): Pick<Parameters<typeof createShellConfiguration>[0], 'resourceRoot' | 'selectedInputs'> {
   return {
     async selectedInputs(context) {
       const runtime = readRuntime();
@@ -64,26 +71,7 @@ export function shellInputs(
       );
       return scope ? runtime.selectedWorkingInputs(scope) : [];
     },
-    async resolveInput(context, name) {
-      const runtime = readRuntime();
-      if (!runtime) return null;
-      const scope = await shellInputScope(
-        runtime,
-        context,
-        command.originStoreId,
-        command.subjectId,
-      );
-      if (!scope) return null;
-      const bound = await runtime.resolveWorkingInputFile({
-        expectedStoreId: scope.expectedStoreId,
-        sessionId: scope.sessionId,
-        subjectId: scope.subjectId,
-        contextSelectionId: scope.contextSelectionId,
-        uri: pathToFileURL(join(workspaceRoot, name)).href,
-        signal: context.signal,
-      });
-      return bound?.working.workingRelativePath === name ? bound.working : null;
-    },
+    resourceRoot,
   };
 }
 

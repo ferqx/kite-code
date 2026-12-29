@@ -1,6 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { execFileSync } from 'node:child_process';
-import { unlinkSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, renameSync, rmdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { _electron } from 'playwright';
@@ -314,11 +315,13 @@ try {
   await page
     .getByRole('textbox', { name: '当前会话私有草稿', exact: true })
     .fill('Explicitly submit these restored attachments now.');
-  // An ordinary file deliberately obstructs this disposable workspace's derived import directory.
-  // This exercises real Main -> Service -> native Files preparation failure, not a renderer mock.
-  const obstruction = join(root!, 'workspace', '.kite-inputs');
+  // Simulate an unavailable artifact during submission without changing its bytes.
+  const hash = createHash('sha256').update('PRIVATE ATTACHMENT BYTES\n').digest('hex');
+  const blob = join(root!, 'data', 'desktop', 'blobs', hash.slice(0, 2), hash);
   const retained = await persisted();
-  writeFileSync(obstruction, 'isolated input preparation obstruction', { flag: 'wx', mode: 0o600 });
+  const existed = existsSync(blob);
+  if (existed) renameSync(blob, blob + '.held');
+  mkdirSync(blob, { recursive: true, mode: 0o700 });
   try {
     await page.getByRole('button', { name: '发送明确的新轮次', exact: true }).click();
     await page.locator('.native-toast-card').filter({ hasText: '发送失败' }).waitFor();
@@ -344,7 +347,8 @@ try {
     writeFileSync(join(evidence!, 'predispatch-result.json'), JSON.stringify(result, null, 2));
     await sample('04-pre-dispatch-failed');
   } finally {
-    unlinkSync(obstruction);
+    rmdirSync(blob);
+    if (existed) renameSync(blob + '.held', blob);
   }
   assert.equal(await count(), 0);
   await page.getByRole('button', { name: '发送明确的新轮次', exact: true }).click();

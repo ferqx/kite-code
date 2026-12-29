@@ -873,10 +873,6 @@ export function createDefaultFileCheckpointConfiguration(options: {
     tools: fullAccessFiles.tools,
     workspaceRoot: fileScope.workspaceRoot,
     async resolve(request, uri) {
-      const { runtime, scope } = await inputReadScope(request);
-      return runtime.resolveInputFile({ ...scope, uri });
-    },
-    async resolveWorking(request, uri) {
       const { runtime, actual, scope } = await inputReadScope(request);
       const run = actual.runId ? await runtime.getRun(actual.runId) : null;
       if (
@@ -887,7 +883,7 @@ export function createDefaultFileCheckpointConfiguration(options: {
         !run.contextSelectionId
       )
         return null;
-      return runtime.resolveWorkingInputFile({
+      return runtime.resolveInputFile({
         ...scope,
         contextSelectionId: run.contextSelectionId,
         uri,
@@ -1085,7 +1081,17 @@ export function createDefaultFileCheckpointConfiguration(options: {
         actual.definitionVersion !== '1'
       )
         fail('input_file_scope_denied');
+      const run = actual.runId ? await runtime.getRun(actual.runId) : null;
+      if (
+        !run?.isActive ||
+        run.sessionId !== actual.sessionId ||
+        run.originStoreId !== metadata.storeId ||
+        run.originCommandId !== actual.originCommandId ||
+        !run.contextSelectionId
+      )
+        return null;
       return runtime.resolveInputFile({
+        contextSelectionId: run.contextSelectionId,
         expectedStoreId: metadata.storeId,
         sessionId: request.sessionId,
         subjectId: command.subjectId,
@@ -1323,7 +1329,7 @@ export function createDefaultFileCheckpointConfiguration(options: {
           const native = createWorkspaceFiles(fileOptions);
           try {
             const path = native.relativePath(input.path);
-            if (!path || path.toLowerCase().split('/').includes('.kite-inputs')) return null;
+            if (!path) return null;
             await native.inspectIdentity(path);
             request.signal.throwIfAborted();
             return { root: binding, path: resolve(root, path) };

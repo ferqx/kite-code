@@ -166,18 +166,28 @@ async function holdWindowsRemoval(
     const settings = createDesktopWorktreeSettings(store, [profile.profilePath, control]);
     const artifacts = createArtifactStore({ profile, store });
     const inputFiles = createWorkingInputFiles({
-      protectedPaths: [profile.profilePath, profile.coordinationPath],
+      protectedPaths: [profile.coordinationPath],
     });
-    let onWorkingCopy:
-      | ((input: Parameters<typeof inputFiles.materialize>[0]) => Promise<void>)
+    let onInputVerified:
+      | ((input: Parameters<typeof inputFiles.inspect>[0]) => Promise<void>)
       | undefined;
-    let heldCopyCleanup:
+    let heldBindingCheck:
       | {
           rootUri: string;
           entered: boolean;
           release: ReturnType<typeof Promise.withResolvers<void>>;
         }
       | undefined;
+    const checkInputs = store.getStartupWorktreeWorkingInputs.bind(store);
+    store.getStartupWorktreeWorkingInputs = async (input) => {
+      const result = await checkInputs(input);
+      const hold = heldBindingCheck;
+      if (hold && result.some((item) => item.record?.resourceRootUri === hold.rootUri)) {
+        hold.entered = true;
+        await hold.release.promise;
+      }
+      return result;
+    };
     const model = createFixedModel(
       [
         'first reply',
@@ -199,18 +209,10 @@ async function holdWindowsRemoval(
       model,
       artifacts,
       workingInputFiles: {
-        async materialize(input) {
-          const result = await inputFiles.materialize(input);
-          await onWorkingCopy?.(input);
+        async inspect(input) {
+          const result = await inputFiles.inspect(input);
+          await onInputVerified?.(input);
           return result;
-        },
-        async cleanupStartup(input) {
-          const hold = heldCopyCleanup;
-          if (hold?.rootUri === input.rootUri) {
-            hold.entered = true;
-            await hold.release.promise;
-          }
-          await inputFiles.cleanupStartup!(input);
         },
       },
       permissions: {
@@ -1039,14 +1041,14 @@ async function holdWindowsRemoval(
           mediaType: 'text/plain',
           content: [Buffer.from('old working copy\n')],
         });
-        const workingCopies = new Map<string, string>();
+        const artifactPaths = new Map<string, string>();
         const cleanup = { rootUri: '', entered: false, release: Promise.withResolvers<void>() };
         const verification = { sessionId, entered: false, release: Promise.withResolvers<void>() };
-        onWorkingCopy = async ({ reference, rootUri, relativePath }) => {
-          workingCopies.set(reference.id, join(fileURLToPath(rootUri), relativePath));
+        onInputVerified = async ({ reference, rootUri, relativePath }) => {
+          artifactPaths.set(reference.id, join(fileURLToPath(rootUri), relativePath));
           if (reference.id === oldFile.reference!.id) {
             cleanup.rootUri = rootUri;
-            heldCopyCleanup = cleanup;
+            heldBindingCheck = cleanup;
             if (outcome === 'cancelled') heldWorkingVerification = verification;
             else await setSourceTrust('fail-after-materializing-old-copy', false);
           }
@@ -1074,8 +1076,8 @@ async function holdWindowsRemoval(
           expect(cleanup.entered).toBe(true);
           await setSourceTrust('restore-source-for-immediate-retry', true);
         }
-        const oldCopy = workingCopies.get(oldFile.reference!.id)!;
-        expect(readFileSync(oldCopy, 'utf8')).toBe('old working copy\n');
+        const oldBlob = artifactPaths.get(oldFile.reference!.id)!;
+        expect(readFileSync(oldBlob, 'utf8')).toBe('old working copy\n');
         expect(await runtime.getCommand(oldCommand)).toBeNull();
 
         expect(
@@ -1112,10 +1114,10 @@ async function holdWindowsRemoval(
           effectiveRootUri: newTarget,
           epoch: '1',
         });
-        const newCopy = workingCopies.get(newFile.reference!.id)!;
+        const newBlob = artifactPaths.get(newFile.reference!.id)!;
         expect((await attempt(oldCommand))?.state).toBe('cleaning');
-        expect(readFileSync(oldCopy, 'utf8')).toBe('old working copy\n');
-        expect(readFileSync(newCopy, 'utf8')).toBe('new working copy\n');
+        expect(readFileSync(oldBlob, 'utf8')).toBe('old working copy\n');
+        expect(readFileSync(newBlob, 'utf8')).toBe('new working copy\n');
         expect(registeredRoots()).toContain(fileURLToPath(oldTarget));
         expect(registeredRoots()).toContain(fileURLToPath(newTarget));
         await modelCalls(5 + index);
@@ -1138,15 +1140,16 @@ async function holdWindowsRemoval(
         const oldResult = await readResult(oldCommand, outcome);
         if (outcome === 'failed') expect(oldResult.code).toBe('workspace_untrusted');
         assertCleaned(fileURLToPath(oldTarget), [legacyGate!]);
-        expect(existsSync(oldCopy)).toBe(false);
-        expect(readFileSync(newCopy, 'utf8')).toBe('new working copy\n');
+        expect(readFileSync(oldBlob, 'utf8')).toBe('old working copy\n');
+        expect(livePrompt).not.toContain(oldBlob);
+        expect(readFileSync(newBlob, 'utf8')).toBe('new working copy\n');
         expect(registeredRoots()).toContain(fileURLToPath(newTarget));
         expect(await runtime.getSessionExecutionRoot({ sessionId })).toMatchObject({
           effectiveRootUri: newTarget,
           epoch: '1',
         });
         heldWorkingVerification = undefined;
-        heldCopyCleanup = undefined;
+        heldBindingCheck = undefined;
       }
 
       const sessionId = 'switch-to-project';
@@ -1166,9 +1169,9 @@ async function holdWindowsRemoval(
         });
       const worktreeFile = await upload('original-worktree-file');
       const verification = { sessionId, entered: false, release: Promise.withResolvers<void>() };
-      const copies = new Map<string, string>();
-      onWorkingCopy = async ({ reference, rootUri, relativePath }) => {
-        copies.set(reference.id, join(fileURLToPath(rootUri), relativePath));
+      const artifactByRef = new Map<string, string>();
+      onInputVerified = async ({ reference, rootUri, relativePath }) => {
+        artifactByRef.set(reference.id, join(fileURLToPath(rootUri), relativePath));
         if (reference.id === worktreeFile.reference!.id) heldWorkingVerification = verification;
       };
       await submit(commandId, { kind: 'run.start', content, files: [worktreeFile] });
@@ -1216,15 +1219,17 @@ async function holdWindowsRemoval(
       const result = await readResult(commandId, 'cancelled');
       expect((await deliver()).attempts[0]).toEqual(result);
       assertCleaned(originalTarget, [legacyGate!]);
-      expect(existsSync(copies.get(worktreeFile.reference!.id)!)).toBe(false);
-      expect(readFileSync(copies.get(projectFile.reference!.id)!, 'utf8')).toBe(
+      expect(artifactByRef.get(worktreeFile.reference!.id)).toBe(
+        artifactByRef.get(projectFile.reference!.id),
+      );
+      expect(readFileSync(artifactByRef.get(projectFile.reference!.id)!, 'utf8')).toBe(
         'same file content\n',
       );
       await modelCalls(7);
     } finally {
       serviceRemovalBarrier?.release.resolve();
       heldWorkingVerification?.release.resolve();
-      heldCopyCleanup?.release.resolve();
+      heldBindingCheck?.release.resolve();
       try {
         heldRepositoryLock?.release();
         await heldRemoval?.finish();

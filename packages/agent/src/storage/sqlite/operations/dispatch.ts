@@ -89,7 +89,6 @@ import {
   getStartupWorktree,
   getStartupWorktreeWorkingInputs,
   listStartupWorktrees,
-  recordStartupWorkingInputStaging,
   reserveStartupWorktree,
 } from '../startup-worktree';
 import { readWorkspaceRemoval, removeWorkspace, workspaceRemoval } from '../workspace-removal';
@@ -459,11 +458,6 @@ export function call(this: SqliteOperations, method: string, args: unknown[]): u
       return getStartupWorktreeWorkingInputs(
         this,
         args[0] as Parameters<Store['getStartupWorktreeWorkingInputs']>[0],
-      );
-    case 'recordStartupWorkingInputStaging':
-      return recordStartupWorkingInputStaging(
-        this,
-        args[0] as Parameters<Store['recordStartupWorkingInputStaging']>[0],
       );
     case 'readDesktopShellPreference':
       return readDesktopShellPreference(this, String(args[0]));

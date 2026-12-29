@@ -1,6 +1,17 @@
 import { expect } from 'bun:test';
-import { mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  renameSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { routeId } from '../../src/user-configuration';
 import { fixture, nativeTest, until } from './shell-configuration.fixture';
@@ -30,7 +41,7 @@ async function prepare(f: Fixture, commandId: string, files: Input[]) {
         commandId,
         importId: file.reference!.id.slice('input-file-'.length),
       });
-      return join(f.workspace, input!.workingRelativePath);
+      return join(fileURLToPath(input!.resourceRootUri), input!.workingRelativePath);
     }),
   );
 }
@@ -63,7 +74,10 @@ nativeTest(
         mediaType: 'text/plain',
         content: [Buffer.from('alpha')],
       });
+      const before = readdirSync(f.workspace);
       const [path] = await prepare(f, 'original', [upload]);
+      expect(readdirSync(f.workspace)).toEqual(before);
+      expect(path!.startsWith(f.profile.profilePath + '/')).toBe(true);
       const sibling = join(dirname(path!), 'private');
       writeFileSync(sibling, 'secret');
       scripts.push(`set -eu
@@ -99,7 +113,7 @@ nativeTest(
         0,
         scripts.length,
         `set -eu
-      if cat '${path}'; then exit 3; fi
+      test "$(cat '${path}')" = alpha
       test ! -e previous
       test "$(cat '${next}')" = ALPHA
       mkdir "sub"
@@ -123,7 +137,7 @@ nativeTest(
       scripts.splice(
         0,
         scripts.length,
-        `if cat '${next}'; then exit 1; fi; printf ok`,
+        `test "$(cat '${next}')" = ALPHA`,
         `printf bad > "bad.txt"; exit 4`,
       );
       f.a.reply('finished');
@@ -364,6 +378,154 @@ with socket.socket() as s:
       expect(output).toContain('listen EPERM');
       expect(runs[0]!.result).not.toHaveProperty('details.sandboxRecovery');
       expect(f.a.reviews).toHaveLength(0);
+    } finally {
+      await f.close();
+    }
+  },
+  20000,
+);
+
+nativeTest(
+  'a direct upload stays outside the project and only its owning session can read it on a later turn',
+  async () => {
+    const commands = ['find . -name AGENTS.md -print'];
+    const f = await fixture({ ...settings, mode: 'full', commands });
+    try {
+      const input = await f.runtime.uploadInputFile({
+        ...f.base,
+        id: 'owned',
+        name: 'note.txt',
+        mediaType: 'text/plain',
+        content: [Buffer.from('owner-only')],
+      });
+      const before = readdirSync(f.workspace);
+      await submit(f, 'original', [input]);
+      expect(readdirSync(f.workspace)).toEqual(before);
+      const record = await f.store.getWorkingInput({
+        ...f.base,
+        commandId: 'original',
+        importId: 'owned',
+      });
+      const path = join(fileURLToPath(record!.resourceRootUri), record!.workingRelativePath);
+      expect(path).toBe(fileURLToPath(input.uri));
+      expect(JSON.stringify(f.a.requests[0])).toContain(path);
+      expect(JSON.stringify(f.a.requests)).not.toContain('attached_inputs');
+      const other = { ...f.base, sessionId: 'other' };
+      await f.runtime.createSession({
+        ...other,
+        commandId: 'create-other',
+        workspaceId: 'w',
+        title: 'other',
+      });
+      const mode = await f.permissionManagement.readMode(other);
+      await f.permissionManagement.setMode({
+        ...other,
+        commandId: 'other-mode',
+        mode: 'full',
+        ifRevision: mode.revision,
+        ifDefaultRevision: mode.defaultRevision,
+        makeDefault: false,
+      });
+      commands[0] = `test ! -r '${path}' && ! cat '${path}' && ! ls '${dirname(path)}'`;
+      await f.runtime.submitCommand({
+        ...other,
+        commandId: 'other-read',
+        request: { kind: 'run.start', modelId: routeId('model', 'model'), content: '新任务：work' },
+      });
+      await f.done('other-read');
+      expect(
+        (await f.store.listExecutions('other'))
+          .filter((j) => j.definitionId === 'shell.command')
+          .map((j) => j.status),
+      ).toEqual(['succeeded']);
+      commands[0] = `test "$(cat '${path}')" = owner-only && ! ls '${dirname(path)}'`;
+      await f.submit('next');
+      await f.done('next');
+      expect((await jobs(f)).map((j) => j.status)).toEqual(['succeeded', 'succeeded']);
+      expect(readdirSync(f.workspace)).toEqual(before);
+    } finally {
+      await f.close();
+    }
+  },
+  30000,
+);
+
+nativeTest(
+  '128 distinct attachments are usable together by an ordinary shell',
+  async () => {
+    const commands: string[] = [];
+    const f = await fixture({ ...settings, commands });
+    try {
+      const files: Input[] = [];
+      for (let i = 0; i < 128; i++) {
+        files.push(
+          await f.runtime.uploadInputFile({
+            ...f.base,
+            id: 'data-' + i,
+            name: 'same.txt',
+            mediaType: 'text/plain',
+            content: [Buffer.from(String(i))],
+          }),
+        );
+      }
+      const paths = files.map((file) => fileURLToPath(file.uri));
+      commands.push(
+        `test "$(cat '${paths[0]}')" = 0 && test "$(cat '${paths.at(-1)}')" = 127 && ! ls '${dirname(paths[0]!)}'`,
+      );
+      await submit(f, 'many', files);
+      const list = await jobs(f);
+      expect(
+        list.map((item) => item.status),
+        JSON.stringify(list.map((item) => item.result)).slice(0, 420),
+      ).toEqual(['succeeded']);
+    } finally {
+      await f.close();
+    }
+  },
+  60000,
+);
+
+nativeTest(
+  'one immutable object supports different extension names without exposing siblings',
+  async () => {
+    const commands: string[] = [];
+    const f = await fixture({ ...settings, commands });
+    try {
+      const names = ['预算 版本.XLSX', 'same.dat', 'duplicate.dat', 'no-suffix'];
+      const files: Input[] = [];
+      for (const [index, name] of names.entries()) {
+        files.push(
+          await f.runtime.uploadInputFile({
+            ...f.base,
+            id: 'same-' + index,
+            name,
+            mediaType: 'application/octet-stream',
+            content: [Buffer.from('shared')],
+          }),
+        );
+      }
+      const unselected = await f.runtime.uploadInputFile({
+        ...f.base,
+        id: 'other-extension',
+        name: 'private.bin',
+        mediaType: 'application/octet-stream',
+        content: [Buffer.from('shared')],
+      });
+      const paths = await prepare(f, 'names', files);
+      const blob = paths[3]!;
+      expect(paths).toEqual([blob + '.XLSX', blob + '.dat', blob + '.dat', blob]);
+      expect(statSync(blob).nlink).toBe(1);
+      expect(readlinkSync(paths[0]!)).toBe(files[0]!.reference!.hash);
+      for (const p of paths) expect(realpathSync.native(p)).toBe(blob);
+      commands.push(`set -e
+ test "$(cat '${paths[0]}')" = shared
+ test "$(cat '${paths[1]}')" = shared
+ if printf changed > '${paths[0]}'; then exit 2;fi
+ if ls '${dirname(blob)}';then exit 3;fi
+ if cat '${fileURLToPath(unselected.uri)}';then exit 4;fi`);
+      await submit(f, 'names', files);
+      expect((await jobs(f)).map((job) => job.status)).toEqual(['succeeded']);
+      expect(readFileSync(blob, 'utf8')).toBe('shared');
     } finally {
       await f.close();
     }

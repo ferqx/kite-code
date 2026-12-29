@@ -1,7 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import {
-  mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
@@ -11,7 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { AgentError, createRuntime } from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
@@ -285,18 +284,15 @@ test('message edits and nested edits recover the original cut and forecast acros
       process.env.KITE_TEST_EDIT_ATTACHMENTS_NATIVE === '1'
         ? createWorkingInputFiles()
         : {
-            async materialize(input) {
-              expect(realpathSync(fileURLToPath(input.rootUri))).toBe(root);
-              const path = join(root, input.relativePath);
-              const content: Uint8Array[] = [];
-              for await (const chunk of input.content()) content.push(chunk);
-              mkdirSync(dirname(path), { recursive: true });
-              writeFileSync(path, Buffer.concat(content));
+            async inspect(input) {
+              const storage = fileURLToPath(input.rootUri);
+              const path = join(storage, input.relativePath);
+              expect(storage).not.toBe(root);
               const identity = (file: string) => {
                 const info = statSync(file, { bigint: true });
                 return { device: String(info.dev), inode: String(info.ino) };
               };
-              return { rootIdentity: identity(root), fileIdentity: identity(path) };
+              return { rootIdentity: identity(storage), fileIdentity: identity(path) };
             },
           },
     extensions: [
@@ -1053,9 +1049,12 @@ test('message edits and nested edits recover the original cut and forecast acros
       importId: savedMixed.files![0]!.reference!.id.slice('input-file-'.length),
     });
     expect(working).toMatchObject({ state: 'bound', commandId: 'mixed-edit' });
-    expect(readFileSync(join(root, working!.workingRelativePath))).toEqual(fileBytes);
+    expect(
+      readFileSync(join(fileURLToPath(working!.resourceRootUri), working!.workingRelativePath)),
+    ).toEqual(fileBytes);
     const beforeMissing = await client.getView('mixed-missing');
-    unlinkSync(fileURLToPath(managed.uri));
+    // A missing derived name can be rebuilt. Remove the immutable object itself.
+    unlinkSync(realpathSync.native(fileURLToPath(managed.uri)));
     expect(await sendMixed('mixed-missing', 'missing-edit')).toMatchObject({
       phase: 'failed',
       error: 'message_edit_attachment_unavailable',

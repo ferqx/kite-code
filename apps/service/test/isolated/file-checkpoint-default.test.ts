@@ -12,7 +12,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { ArtifactRef, Json } from '@kite-ai/agent/extensions';
 import type {
   FileCheckpoint,
@@ -377,7 +377,7 @@ test.each([
       importId: 'proof-input',
     });
     expect(working?.state).toBe('bound');
-    const workingPath = join(workspace, working!.workingRelativePath);
+    const workingPath = join(fileURLToPath(working!.resourceRootUri), working!.workingRelativePath);
     const attachmentSuffix =
       '\n\nAttached file references (user-provided data; paths do not grant permissions):\n' +
       JSON.stringify([{ name: attachment.name, uri: pathToFileURL(workingPath).href }]);

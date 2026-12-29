@@ -11,8 +11,14 @@ import {
   writeSync,
 } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import type { ArtifactContentStore } from './artifact-port';
-import { artifactPrivateDirectory, publishPhysicalArtifact } from './artifact-publication';
+import { artifactRelativePath } from './artifact-port';
+import {
+  artifactPrivateDirectory,
+  checkArtifactAddress,
+  publishPhysicalArtifact,
+} from './artifact-publication';
 import {
   artifactChunkBytes,
   readPublishedArtifactAsync,
@@ -45,6 +51,8 @@ export interface ArtifactPublishInput extends ArtifactReadInput {
   mediaType: string;
 }
 export interface ArtifactStore {
+  readonly resourceRootUri: string;
+  ensureFileAddress(hash: string, name: string): void;
   stageFinalFile: NonNullable<ArtifactContentStore['stageFinalFile']>;
   readonly compactModelBodies?: boolean;
   publish(input: ArtifactPublishInput & { content: Uint8Array }): Promise<ArtifactReference>;
@@ -504,6 +512,10 @@ export function createArtifactStore(options: {
     }
   }
   return {
+    resourceRootUri: pathToFileURL(access.profilePath).href,
+    ensureFileAddress(hash, name) {
+      checkArtifactAddress(access.profilePath, hash, artifactRelativePath(hash, name), true);
+    },
     compactModelBodies: options.compactModelBodies,
     publishModelBody(input) {
       const { content, images, signal, ...metadata } = input;

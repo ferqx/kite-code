@@ -963,12 +963,6 @@ export interface Store {
   getStartupWorktreeWorkingInputs(
     input: StartupWorktreeScope & { ownerId: string },
   ): Promise<import('../input-working-files').StartupWorkingInput[]>;
-  recordStartupWorkingInputStaging(
-    input: import('../input-working-files').WorkingInputScope & {
-      startupWorktreeOwnerId: string;
-      staged: import('../input-working-files').StartupWorkingInputStaging;
-    },
-  ): Promise<void>;
   readDesktopWorktreeDirectory(expectedStoreId: string): Promise<string | null>;
   saveDesktopWorktreeDirectory(expectedStoreId: string, directory: string | null): Promise<void>;
   readDesktopShellPreference(
@@ -1732,7 +1726,7 @@ export interface Store {
     input: Parameters<Store['getSelectedContext']>[0] & {
       retainedInputRunIds?: readonly string[];
       /** Host-only, narrow a selected-context read to this Run's user inputs. */
-      workingInputRunId?: string;
+      workingInputsOnly?: boolean;
       boundRetainedInputs?: true;
       includeExecutionFacts?: true;
       replayTurnContext?: PendingTurnContext;

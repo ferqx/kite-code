@@ -64,7 +64,7 @@ Client 用兼容请求头接收可选的首屏文件页。核对文件的 Store�
 
 ## 文件上传
 
-桌面附件预览用 `readInputFileStream` 读取当前会话的准确已保存引用。SDK 核对连接、主体、范围和响应长度，调用者在原件交付前校验全部字节的 SHA-256。PDF 页读取也可提交该引用及原摘要给配对服务，避免逐页回传源文件。 [Service 预览边界](../../apps/service/README.md#办公文件交付与工作副本)
+桌面附件预览用 `readInputFileStream` 读取当前会话的准确已保存引用。SDK 核对连接、主体、范围和响应长度，调用者在原件交付前校验全部字节的 SHA-256。PDF 页读取也可提交该引用及原摘要给配对服务，避免逐页回传源文件。 [Service 预览边界](../../apps/service/README.md#办公文件交付与输入引用)
 
 `uploadInputFile/getInputFileImport/releaseInputFileImport` 复用当前连接与 `input_files` 能力，上传传送二进制流，不将普通文件全文塞入 JSON。查回核对稳定导入 ID、Session、原 Store、subject 与完整引用；异步返回必须仍属于原连接代次。释放只作用于原准备项，不隐式取消消息或 Run。消息 `files` 的新完整引用与旧 `{name,uri}` 均由生成协议保存，SDK 不从 URI 推定权限或偷偷读取本机路径。实际持久关系归 [Agent](../agent/README.md#用户图片输入)，公开路由归 [Service](../../apps/service/README.md#会话持久文件)。
 
@@ -380,13 +380,13 @@ Cookie Browser 也提供 `listBackgroundExecutions` / `listAllBackgroundExecutio
 
 SDK 在会话首窗和产物查询中发送 `x-kite-reply-links: 1`。支持该请求的 Service 可在轮次文件上返回两个可选的 `replyKeys` 摘要，供[桌面文件卡](../../apps/desktop/src/native-reply-files.ts)匹配工作区相对路径和本机绝对路径。最终消息归档另有可选的 `replyTargetKeys`，将原消息身份及每个核验过的链接目标绑定到同一份快照。配对桌面在点击时可向 `queryOutputFiles` 传入 `runId` 和选项 `includeStagingKey`，通过 `x-kite-staging-link: 1` 读取原 Job 暂存路径的 `stagingKey`。旧服务和无来源的交付可以缺省。摘要不属于 `OutputFileTarget`，不能用于下载或放宽读取资格。
 
-`listOutputLibrary` 在对端宣布 `output_library` 时读取已授权的跨会话产物目录。接受文件名或来源标题搜索、文件类别以及上一页的 `next`。SDK 核对连接代次和 Store。目录条目同时携带根会话与精确原产物 target，前者用于导航，后者用于原件读取。 [Service owner](../../apps/service/README.md#办公文件交付与工作副本)
+`listOutputLibrary` 在对端宣布 `output_library` 时读取已授权的跨会话产物目录。接受文件名或来源标题搜索、文件类别以及上一页的 `next`。SDK 核对连接代次和 Store。目录条目同时携带根会话与精确原产物 target，前者用于导航，后者用于原件读取。 [Service owner](../../apps/service/README.md#办公文件交付与输入引用)
 
-`removeOutputLibraryFile` 要求 `output_library_removal`，使用精确交付 target 提交资料目录移除，并核对返回的 Store、连接代次和 target。相同请求可安全重试。 [Service owner](../../apps/service/README.md#办公文件交付与工作副本)
+`removeOutputLibraryFile` 要求 `output_library_removal`，使用精确交付 target 提交资料目录移除，并核对返回的 Store、连接代次和 target。相同请求可安全重试。 [Service owner](../../apps/service/README.md#办公文件交付与输入引用)
 
 `output_files` 能力提供 `queryOutputFiles/resolveOutputFile/retryOutputCollection`，目标始终携带 Store、Session、fileId 和原 locator；`queryOutputFiles` 可以在对端声明 `output_file_path_keys` 时通过 `includePathKey` 请求供列表去重的路径键。对端声明 `output_file_content_hashes` 时，可独立通过 `includeContentHash` 请求 Artifact SHA-256 以匹配同名附件。普通列表排除生图工具的原图。对端声明 `generated_image_outputs` 时，`generatedImagesOnly: true` 只读取[生图交付](../agent/src/business/output-collection.README.md#生成的图片)，使用独立分页，不混入普通文件或收集进度。列表只读固定来源元数据，不递归扩展轨迹或猜测 latest。分页最多50项，已指定 Run 只展示原 Run 产物；Fork 下载沿验证后的原 Artifact Session。响应核当前连接代次、目标和引用大小/MIME，不改变原模型工具或协议版本。
 
-`readOutputFileStream` 使用认证 Artifact HTTP 二进制流，核全部响应头和总长；调用方必须只写临时文件、增量核完整 SHA/size 后发布，并在失败、提前退出或取消时调用 cancel。SDK 不把文件整体塞进 JSON/base64，也不将 Blob 路径交给 Renderer。`prepareInputFromOutput` 复制精确选择到新合法 input import，`prepareWorkingInputs` 在命令提交前创建独立工作副本。POST 不自动重试或更换 ID，未知结果按原身份查询与重入。实际闭环与不覆写编辑行为由[真实 HTTP 回归](../../apps/service/test/isolated/output-files.test.ts)验证。
+`readOutputFileStream` 使用认证 Artifact HTTP 二进制流，核全部响应头和总长；调用方必须只写临时文件、增量核完整 SHA/size 后发布，并在失败、提前退出或取消时调用 cancel。SDK 不把文件整体塞进 JSON/base64，也不将 Blob 路径交给 Renderer。`prepareInputFromOutput` 复制精确选择到新合法 input import，`prepareWorkingInputs` 在命令提交前核验并绑定已有 Artifact 原件。POST 不自动重试或更换 ID，未知结果按原身份查询与重入。实际闭环与不覆写编辑行为由[真实 HTTP 回归](../../apps/service/test/isolated/output-files.test.ts)验证。
 
 Native 本地 PDF 只读预览使用 `renderLocalPdfSnapshot`，仅允许明确回环 IP endpoint，沿现有认证、禁止重定向、连接代际与 OutputPdfPage 响应检查。快照请求不包含磁盘路径、写回授权或产物身份；服务端仍验证有界 bytes/hash、会话与 Store。它是 UI 读取适配，不是新增 Agent 工具或协议版本。
 
@@ -394,4 +394,4 @@ Native 本地 PDF 只读预览使用 `renderLocalPdfSnapshot`，仅允许明确�
 
 Shell 审批只从冻结策略中的 `shellAccess` 读取文件目标，单次外部工作树创建或编辑读取 `shellWorktreeTarget` 中的动作与目标。冲突、非法或范围不符的目标不会作为已核实路径显示。TUI 和桌面端分别标注输入和输出，识别 Windows 盘符，模型参数不能替换可信目标。
 
-Shell 审批范围从已封存策略解码，工作副本路径只作为读取目标展示。命令输入不能自行填充授权说明。
+Shell 审批范围从已封存策略解码，附件权限由执行身份及有效选区决定。命令输入不能自行填充授权说明。

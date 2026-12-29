@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, fstatSync, lstatSync, unlinkSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
+import { isArtifactAddress } from '../artifact-port';
+import { checkArtifactAddress } from '../artifact-publication';
 import { readPublishedArtifactChunks } from '../artifacts-files';
 import { acquireProfileAccess, type ProfileOptions } from '../platform/profile';
 import {
@@ -54,7 +56,9 @@ export interface ProfileGarbageCollection {
   removedFiles: number;
   removedBytes: string;
 }
-function* entries(root: string): Generator<{ path: string; hash: string | null }> {
+function* entries(
+  root: string,
+): Generator<{ path: string; hash: string | null; aliases?: string[] }> {
   if (!existsSync(root)) return;
   privateDirectory(root);
   const top = openMaintenanceDirectory(root);
@@ -68,11 +72,25 @@ function* entries(root: string): Generator<{ path: string; hash: string | null }
       const directory = privateDirectory(join(root, entry.name)),
         children = openMaintenanceDirectory(directory);
       try {
+        // Group derived names by digest within this shard. Never follow a
+        // directory entry as a source of content or count it as another blob.
+        const files = new Set<string>();
+        const aliases = new Map<string, string[]>();
         for (let child = children.readSync(); child; child = children.readSync()) {
-          if (!/^[a-f0-9]{64}$/.test(child.name) || !child.name.startsWith(entry.name))
+          const hash = child.name.slice(0, 64);
+          const address = `blobs/${entry.name}/${child.name}`;
+          if (!/^[a-f0-9]{64}$/.test(hash) || !isArtifactAddress(address, hash))
             throw new MaintenanceError('gc_unexpected_asset');
-          yield { path: join(directory, child.name), hash: child.name };
+          if (child.name === hash) files.add(hash);
+          else {
+            checkArtifactAddress(dirname(root), hash, address);
+            const names = aliases.get(hash) ?? [];
+            names.push(address);
+            aliases.set(hash, names);
+          }
         }
+        for (const hash of files)
+          yield { path: join(directory, hash), hash, aliases: aliases.get(hash) };
       } catch (error) {
         preserveMaintenanceFailure(error);
         throw error;
@@ -206,6 +224,11 @@ async function collectArtifacts(
       )
         throw new MaintenanceError('backup_content_changed');
       signal?.throwIfAborted();
+      if (entry.hash && entry.aliases)
+        for (const address of entry.aliases) {
+          checkArtifactAddress(profilePath, entry.hash, address);
+          unlinkSync(join(profilePath, address));
+        }
       unlinkSync(entry.path);
       syncDirectory(dirname(entry.path));
       result.removedFiles++;

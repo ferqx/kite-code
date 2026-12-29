@@ -792,7 +792,7 @@ test('attached Fork input is projected only for the original alias and its seale
     };
     const message = await f.store.readForkSourceMessage(input);
     expect(message.modelInputFiles).toEqual([
-      { name: 'source.txt', uri: expect.stringContaining('/.kite-inputs/') },
+      { name: 'source.txt', uri: expect.stringContaining('/blobs/') },
     ]);
     expect(
       await code(f.store.readForkSourceMessage({ ...input, messageId: aliases.current.messageId })),

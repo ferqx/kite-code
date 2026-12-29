@@ -1963,10 +1963,7 @@ test('Shell approval uses verified access for its target and loopback notice', a
       executionScope: { filesystem: 'full_access', network: 'internet' },
       shellAccess: {
         network: 'localhost',
-        read_paths: [
-          'C:\\data\\a.csv',
-          '.kite-inputs/' + 'a'.repeat(64) + '/input-source file.csv',
-        ],
+        read_paths: ['C:\\data\\a.csv', '/chosen/input-source file.csv'],
         write_paths: ['/chosen/report.md'],
       },
     },

@@ -1,15 +1,11 @@
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import type { ArtifactReadInput } from '../artifact-port';
+import { artifactRelativePath } from '../artifact-port';
 import { CONTEXT_ESTIMATE_VERSION } from '../context-estimate';
 import { inputFileContent, inputFileReferences } from '../input-files';
 import { decodeInputImage, inputImages } from '../input-images';
-import {
-  type PrepareWorkingInputsRequest,
-  type WorkingInputAttachment,
-  workingInputPath,
-  workingInputUri,
-} from '../input-working-files';
+import type { PrepareWorkingInputsRequest, WorkingInputAttachment } from '../input-working-files';
 import { canonicalJson } from '../json';
 import { semanticDigestBytes } from '../model-body/digest';
 import type { SelectedImageRead, SourceListing } from '../model-body/selected-image-source';
@@ -177,6 +173,7 @@ export async function uploadInputFile(
     content: limited(),
     signal: input.signal,
   });
+  artifacts.ensureFileAddress?.(reference.hash, input.name);
   const imported = await this.options.store.registerInputFileImport({
     ...scope,
     name: input.name,
@@ -238,7 +235,9 @@ export async function prepareWorkingInputs(
   input: PrepareWorkingInputsRequest,
   startup?: { startupWorktreeCommandId: string; ownerId: string },
 ) {
-  if (!this.options.workingInputFiles) throw new AgentError('input_preparation_unavailable');
+  const resourceRootUri = this.options.artifacts?.resourceRootUri;
+  if (!this.options.workingInputFiles || !resourceRootUri)
+    throw new AgentError('input_preparation_unavailable');
   if (!/^[A-Za-z0-9_-]{1,100}$/.test(input.commandId))
     throw new AgentError('input_preparation_invalid');
   const command = {
@@ -281,34 +280,15 @@ export async function prepareWorkingInputs(
       importId: imported.id,
     };
     const existing = await this.options.store.getWorkingInput(preparation);
-    const relativePath = workingInputPath(preparation, imported.name);
-    const runtime = this;
-    const identities = await this.options.workingInputFiles.materialize({
-      rootUri: root.rootUri,
+    const relativePath = artifactRelativePath(imported.reference.hash, imported.name);
+    if (existing && existing.resourceRootUri !== resourceRootUri)
+      throw new AgentError('input_preparation_conflict');
+    const identities = await this.options.workingInputFiles.inspect({
+      rootUri: resourceRootUri,
       relativePath,
       reference: imported.reference,
       existing,
-      ...(root.identity && { expectedRootIdentity: root.identity }),
-      ...(startup && {
-        stageStartupTemporary: (staged) =>
-          this.options.store.recordStartupWorkingInputStaging({
-            ...preparation,
-            startupWorktreeOwnerId: startup.ownerId,
-            staged,
-          }),
-      }),
       signal: input.signal,
-      async *content() {
-        const stream = await runtime.readArtifactStream({
-          expectedStoreId: input.expectedStoreId,
-          sessionId: input.targetSessionId,
-          subjectId: input.subjectId,
-          refId: imported.reference.id,
-          scope: imported.reference.scope,
-          signal: input.signal,
-        });
-        yield* stream.content;
-      },
     });
     await this.options.store.registerWorkingInput({
       ...preparation,
@@ -319,6 +299,7 @@ export async function prepareWorkingInputs(
         inputRefId: imported.reference.id,
         workingRelativePath: relativePath,
         workspaceRootUri: root.rootUri,
+        resourceRootUri,
         state: 'ready',
         ...identities,
       },
@@ -367,19 +348,7 @@ export async function projectModelInputFileContent(
         canonicalJson(file.reference as unknown as Json)
     )
       throw new AgentError('input_file_scope_denied');
-    const working = imported.boundCommandId
-      ? await this.options.store.getWorkingInput({
-          expectedStoreId,
-          sessionId: message.sessionId,
-          subjectId,
-          commandId: imported.boundCommandId,
-          importId: imported.id,
-        })
-      : null;
-    if (working && working.state !== 'bound') throw new AgentError('input_preparation_conflict');
-    // Keep the private immutable reference internal; only the selected working path is projected.
-    const uri = working ? workingInputUri(working) : imported.uri;
-    files.push({ name: file.name, uri });
+    files.push({ name: file.name, uri: imported.uri });
   }
   return inputFileContent(message.content, files);
 }
@@ -391,6 +360,7 @@ export async function resolveInputFile(
     sessionId: string;
     subjectId: string;
     uri: string;
+    contextSelectionId?: string;
     signal?: AbortSignal;
   },
 ): Promise<InputFileImport | null> {
@@ -412,22 +382,25 @@ export async function resolveWorkingInputFile(
 ): Promise<WorkingInputAttachment | null> {
   const requestedPath = fileURLToPath(input.uri);
   return visitWorkingInputs(this, input, (item) =>
-    fileURLToPath(workingInputUri(item.working)) === requestedPath ? item : null,
+    fileURLToPath(item.imported.uri) === requestedPath ? item : null,
   );
 }
 
-/** Only explicitly attached working files on complete user messages of this live Run. */
+/** Bound user resources in the active context, including prior turns in this session. */
 export async function selectedWorkingInputs(
   this: AgentRuntime,
   input: Omit<Parameters<typeof resolveWorkingInputFile>[0], 'uri'> & { runId: string },
 ) {
-  const selected = new Map<string, WorkingInputAttachment['working']>();
-  await visitWorkingInputs(this, { ...input, workingInputRunId: input.runId }, (item) => {
+  const selected = new Map<string, { working: WorkingInputAttachment['working']; hash: string }>();
+  await visitWorkingInputs(this, { ...input, workingInputsOnly: true }, (item) => {
     if (
       item.imported.sessionId === input.sessionId &&
       item.imported.originStoreId === input.expectedStoreId
     )
-      selected.set(item.working.workingRelativePath, item.working);
+      selected.set(item.working.workingRelativePath, {
+        working: item.working,
+        hash: item.imported.reference.hash,
+      });
     return null;
   });
   return [...selected.values()];
@@ -436,7 +409,7 @@ export async function selectedWorkingInputs(
 function visitWorkingInputs(
   runtime: AgentRuntime,
   input: Omit<Parameters<typeof resolveWorkingInputFile>[0], 'uri'> & {
-    workingInputRunId?: string;
+    workingInputsOnly?: boolean;
   },
   match: (item: WorkingInputAttachment) => WorkingInputAttachment | null,
 ) {
@@ -462,7 +435,7 @@ function visitWorkingInputs(
       working.commandId !== preparation.commandId ||
       working.importId !== preparation.importId ||
       working.inputRefId !== imported.reference.id ||
-      working.workingRelativePath !== workingInputPath(preparation, imported.name)
+      working.workingRelativePath !== artifactRelativePath(imported.reference.hash, imported.name)
     )
       return null;
     return match({ imported, working, contextSelectionId: input.contextSelectionId });

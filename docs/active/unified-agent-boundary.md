@@ -103,6 +103,8 @@ Web 经 Cookie 网关取得当前 View 并核实归属和读取资格后，可�
 
 Service 为新派发封存同批续跑及批次状态资格。父回复结束后，Core 依准确派发关系观察直属工作。已受理的直接续作可把原工作和后继父轮关联，合格报告在相关派发结算后进入同一个空闲续轮，每份跨原父轮接纳的报告各自核对原配置及交付许可。默认 Service 的新许可在派发时封存，可复用于原报告交付。续轮工具仍核当前权限。活动父轮依原检查点接收，旧快照保持原策略。子终态和父结果接纳分别投影。公共 Run 与子结果沿接纳证明保留派发身份、实际结果来源及续轮身份。Runtime 提示子模型以最终回复交付报告，普通协作消息承载需要对端处理的工作信息。Store 用续轮启动时间投影接纳顺序，Desktop 子详情读取绑定原载体、会话和持久消息身份。跨层取舍见[迟到子结果交付](../../.agents/notes/implemented/bug-fix/2026-11-16-late-agent-result-delivery.md)，桌面读口归 [Native owner](../../apps/desktop/docs/planning-and-settings.md#内部模型调用与子-agent)。
 
+附件原件由 Artifact Store 保存。宿主通过[资源绑定](../../packages/agent/src/runtime/artifacts.ts)提供项目外的只读文件路径，按活动执行身份重新授权。macOS 的扩展名地址由 Artifact Store 在原件所在分片中生成，同一内容不产生第二份字节。同一项目不共享其他会话的输入权限。资源不会参与项目复制、写回或 Git 变更。
+
 [最终回复文件关联](../../packages/agent/src/runtime/final-files.ts)读取主会话成功收尾时的完整助手正文，排除引用块、删除线和代码。按规范路径和文件身份去重后才计入交付配额。每个已核验的链接按原消息和实际目标关联，单个路径解析失败不阻塞完成。桌面点击按原轮次唯一匹配并重新准入产物。文件字节可以提前暂存，只有成功完成事务才共同登记会话引用和交付记录。被取消、被追加输入替代或失败的尝试不会留下可读的会话引用。
 
 [Service](../../apps/service/src/file-checkpoint-configuration.ts)复核受信任的执行根、文件权限和身份。Store 在成功完成 Run 的事务中核对最终消息、模型执行和不可变引用。链接表明交付意图，不能证明文件作者或授予额外权限。完成事务重新核对执行根和信任、模式版本。拒绝过时授权下的整批文件，保留正常回复。核对本轮项目修订记录中的原文件身份和基线摘要，排除隔离写入失败后未改变的旧文件。
@@ -421,7 +423,7 @@ macOS 受管创建仅在原父工具与派发 Job、封存请求、稳定目标�
 
 工作树仓库发现受已授权执行根约束。切换复核同时使用源与目标的 Git 登记和真实目录身份。普通文件快速读取及实际操作使用同一会话根身份核验，Windows 在原生句柄固定目录期间读取当前 Runtime 使用的目录身份。 [仓库边界](../../packages/agent/src/tools/git-worktree/README.md) [文件身份](../../packages/agent/src/tools/files/README.md#windows-workspace-文件源码)
 
-`read_file` 提供工程文本及 CSV、TSV 原文的分页与基线，范围外格式在读取正文前提示「不支持该文件格式读取」。文档的工作副本供原受管 Shell 按权限处理，PDF 页图经显式 `view_images` 进入后续模型。私有原件解析、附件绑定和原生路径校验分别在原 owner 核实。桌面编辑重发只提交原已保存附件对应的新输入标识；Store 以原消息和历史切点核验附件再关联同一原件，Service 按新命令准备受管工作副本。普通输入和上传权限不变。 [文件范围](../../packages/agent/src/tools/files/README.md) [文档读取](../../packages/agent/src/tools/documents/README.md#pdf-读取渲染与交付)
+`read_file` 提供工程文本及 CSV、TSV 原文的分页与基线，范围外格式在读取正文前提示「不支持该文件格式读取」。受管 Shell 按执行身份只读访问已绑定文档，PDF 页图经显式 `view_images` 进入后续模型。私有原件解析、附件绑定和原生路径校验分别在原 owner 核实。桌面编辑重发只提交原已保存附件对应的新输入标识；Store 以原消息和历史切点核验附件再关联同一原件，Service 按新命令核验原件绑定。普通输入和上传权限不变。 [文件范围](../../packages/agent/src/tools/files/README.md) [文档读取](../../packages/agent/src/tools/documents/README.md#pdf-读取渲染与交付)
 
 Worktree 新失败的可选分类由实际失败阶段产生，仍属于原版本1回执，不改变输入、权限或 Job 身份。spawn 失败与明确访问拒绝、Git 非零退出分开，旧 generic 不追溯猜测；清理未确认保主因与原 mutation。Native 仅从准确原消息／Execution／Run 注册投影有限可读说明，完整配置不进入展示 IPC。默认模型指导不得因错误码猜用户拒绝、自动扩权或换 key／参数／工具重放；原稳定记录、未知效果只查原 Job 的恢复合同保持，当前范围与验证归[Worktree owner](../../packages/agent/src/tools/git-worktree/README.md)。
 
@@ -645,7 +647,7 @@ MCP 选择另用 CLI host 私有 `ui/mcp-selection-intents.json@1`，普通五�
 
 Files完整原字节原语由独立[checkpoint leaf](../../packages/agent/src/business/file-checkpoints/README.md)捕获原Tool/Model/Run选择、完整preimage和实际postimage，当前Store观察与原Source保持各自身份。Files rebuild封存完整业务时间线与有限来源，selected aliases决定目标资格，未selected后像只作连续性证明；v2 restore/effect ledger记录真实新inode或confirmed missing，旧v1只读不回填。准确failed Job与完整空ledger共同证明的零效果失败保为no-op证据，pending/partial/unknown继续拒绝；任何一次性批准都不复制。默认两层Fork、code恢复后更早点、A→B、same-S selector及Web闭合只读都有实际资格。独立Action的人类Ask与通用[group/context/record/projection最终SQL](../../packages/agent/src/storage/README.md)不承诺跨文件/两leg原子；CLI/TUI/Native三种范围与组合unknown持久caller仍按已确认设计实施。
 
-Files 检查点分叉保留选中原消息的附件来源。宿主准备工作副本的记录参加原事务的漂移检查，并在分叉回执中报告省略。恢复核验经封存的原消息别名和原模型调用重建附件路径、比对完整已封存的输入与来源 ID，原会话删除后仅保留这条精确的历史读取能力。[Files 检查点](../../packages/agent/src/business/file-checkpoints/README.md) · [Service 回归](../../apps/service/test/isolated/file-checkpoint-fork.test.ts)
+Files 检查点分叉保留选中原消息的附件来源。宿主核验输入资源的记录参加原事务的漂移检查，并在分叉回执中报告省略。恢复核验经封存的原消息别名和原模型调用重建附件路径、比对完整已封存的输入与来源 ID，原会话删除后仅保留这条精确的历史读取能力。[Files 检查点](../../packages/agent/src/business/file-checkpoints/README.md) · [Service 回归](../../apps/service/test/isolated/file-checkpoint-fork.test.ts)
 
 通用 Action 的 prepare 固定原完整 contextRevision 与 scoped records/missing/list；用户 Ask 后只能重新核当前 quiescence，不替换原上下文和读集。final dispatch SQL 先核实际 root/descendants safety 再核原 context，carrier 在 dispatching/running/unknown 持续封闭新效果。adapter 的合法写入消耗原 absence 后不再将其当最终提交前条件，child 则独立核当前权限/来源/必要条件。真实竞态及独立 unseen extension 证明分别归 [Store owner](../../packages/agent/src/storage/README.md)和[取舍](../../.agents/notes/implemented/architecture/2026-10-03-guarded-actions-pin-original-context-and-group.md)，不推导所有外部 IO 可原子化。
 

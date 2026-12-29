@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { basename, dirname, isAbsolute, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { authorizedArtifactPath } from '../../artifact-publication';
 import type { AuthorizationRequest, ToolContext } from '../../extensions';
 import { canonicalJson } from '../../json';
 import type { CapabilityDescription } from '../../permissions';
@@ -49,6 +50,12 @@ export function createImageFileReads(options: {
         throw new AgentError('input_file_scope_denied');
       return {
         kind: 'input' as const,
+        anchor: authorizedArtifactPath(
+          options.profilePath,
+          path,
+          imported.reference,
+          imported.name,
+        ),
         path,
         imported,
         revision: `image-input:${createHash('sha256')
@@ -173,9 +180,9 @@ export function createImageFileReads(options: {
           }
         }
         if (selected.kind === 'input') {
-          const files = createWorkspaceFiles({ root: dirname(path), strictReads: true });
+          const files = createWorkspaceFiles({ root: dirname(selected.anchor), strictReads: true });
           try {
-            const value = await files.readBytes(basename(path), {
+            const value = await files.readBytes(basename(selected.anchor), {
               maxBytes: imageInputBytes,
               signal,
             });

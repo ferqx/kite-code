@@ -40,11 +40,14 @@ pub fn compile(
 ) -> Result<String, &'static str> {
     // Only the host can designate its freshly allocated per-attempt directory.
     // All other temp roots (including shared scratch) remain non-executable.
-    // A working copy is readable by exact host-selected name only. Exclusions
-    // apply solely to the input container, never to overlapping private roots.
-    let (groups, inputs) = match groups {
-        [core @ .., files] if core.len() == 19 => (core, files.as_slice()),
-        other => (other, &[][..]),
+    // An exact grant may narrow only its designated private root.
+    // Count every supplied path, including the resource and executable grants.
+    if groups.iter().map(Vec::len).sum::<usize>() > 8192 {
+        return Err("invalid_profile");
+    }
+    let (groups, resource_root, inputs) = match groups {
+        [core @ .., root, files] if core.len() == 19 && root.len() == 1 => (core, root.first(), files.as_slice()),
+        other => (other, None, &[][..]),
     };
     let (groups, executable_temp) = match groups {
         [core @ .., grant] if core.len() == 18 && grant.is_empty() => (core, None),
@@ -56,7 +59,9 @@ pub fn compile(
     else {
         return Err("invalid_profile");
     };
-    if inputs.len() > 100 || temp.is_empty() || groups.iter().map(Vec::len).sum::<usize>() > 8192 {
+    // One verified identity can have multiple literal names. The host bounds
+    // identities and the serialized policy separately from this path budget.
+    if temp.is_empty() {
         return Err("invalid_profile");
     }
     // The host creates a fresh temporary directory per attempt. Tag default
@@ -119,7 +124,7 @@ pub fn compile(
             let exceptions = paths(&[tree.to_string()], source_ancestors)?;
             denied = format!("(require-all {denied} (require-not (require-any {exceptions})))");
         }
-        if !inputs.is_empty() && Path::new(root).ends_with(".kite-inputs") {
+        if resource_root == Some(root) && !inputs.is_empty() {
             let files: Vec<_> = inputs
                 .iter()
                 .filter(|p| Path::new(p).starts_with(root))
@@ -197,16 +202,17 @@ mod tests {
 
     #[test]
     fn selected_input_cannot_exempt_another_private_root() {
-        let mut groups = vec![vec![]; 20];
+        let mut groups = vec![vec![]; 21];
         groups[5] = vec!["/work".into()];
-        groups[9] = vec!["/work/.kite-inputs".into(), "/private".into()];
+        groups[9] = vec!["/store".into(), "/private".into()];
         groups[13] = vec!["/tmp/job".into()];
-        groups[19] = vec![
-            "/work/.kite-inputs/a/input-file".into(),
+        groups[19] = vec!["/store".into()];
+        groups[20] = vec![
+            "/store/a/input-file".into(),
             "/private/ignored".into(),
         ];
         let profile = compile(&groups, true, false, "none", 0, None).unwrap();
-        assert!(profile.contains("(literal \"/work/.kite-inputs/a/input-file\")"));
+        assert!(profile.contains("(literal \"/store/a/input-file\")"));
         assert!(!profile.contains("/private/ignored"));
         assert!(profile.contains("(deny file-read* file-read-metadata (subpath \"/private\")"));
     }

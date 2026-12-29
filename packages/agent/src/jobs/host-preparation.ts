@@ -3,6 +3,8 @@ import { chmodSync, existsSync, lstatSync, mkdtempSync, readdirSync, realpathSyn
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { artifactRelativePath } from '../artifact-port';
+import { checkArtifactAddress } from '../artifact-publication';
 import { acceptedScopeLeaves } from '../execution-runtime/authority';
 import { consumeGrant } from '../execution-runtime/grants';
 import {
@@ -42,9 +44,12 @@ import { creationParents } from './shell-access';
 export interface MacosHostPaths {
   /** Trusted host plan. Never inferred from shell command text. */
   readonly projectBudget?: import('./shell-scratch').ProjectChangeBudget;
+  readonly resourceRoot?: string;
   readonly selectedInputs?: (
-    context: JobContext,
-  ) => Promise<readonly import('../input-working-files').WorkingInputRecord[]>;
+    context: Pick<JobContext, 'executionId' | 'sessionId' | 'rootWorkCommandId' | 'signal'>,
+  ) => Promise<
+    readonly { working: import('../input-working-files').WorkingInputRecord; hash: string }[]
+  >;
   readonly scratchOnly?: boolean;
   readonly workspaceReadOnly?: boolean;
   readonly isolatedTest?: boolean;
@@ -153,6 +158,9 @@ export function captureMacosHostLaunch(
     else writable.push(bound);
   }
   const control = launchIdentity(options.controlBase);
+  const resources = options.resourceRoot ? launchIdentity(options.resourceRoot) : undefined;
+  if (resources && resources.canonical !== options.resourceRoot)
+    throw Error('invalid_resource_root');
   const protectedRoots = [...new Set(options.protectedRoots)].map((path) => launchIdentity(path));
   const tempBase = launchIdentity(options.temporaryRoot ?? tmpdir());
   const privateFiles = captureProtectedFiles(options.protectedFiles ?? []);
@@ -201,6 +209,7 @@ export function captureMacosHostLaunch(
     ...writable,
     ...linkedReads,
     control,
+    ...(resources ? [resources] : []),
     ...(anchor ? [anchor] : []),
     tempBase,
     ...protectedRoots,
@@ -216,6 +225,7 @@ export function captureMacosHostLaunch(
     ...new Set(
       [
         ...protectedRoots,
+        ...(resources ? [resources] : []),
         ...readonly,
         ...readonlyAssets,
         ...(sourceProjection ? [sourceProjection.source] : []),
@@ -499,7 +509,7 @@ export function captureMacosHostLaunch(
       const roots = readonly.map((r) => r.canonical);
       const privateRoots = [
         ...protectedRoots.map((r) => r.canonical),
-        ...(options.selectedInputs ? [join(workspace.canonical, '.kite-inputs')] : []),
+        ...(options.resourceRoot ? [options.resourceRoot] : []),
       ];
       const files = assets.filter((a) => a.digest !== null).map((a) => a.canonical);
       const dirs = assets.filter((a) => a.digest === null).map((a) => a.canonical);
@@ -543,7 +553,8 @@ export function captureMacosHostLaunch(
               privateFiles.missingParents,
               {
                 maps: [...system, ...roots],
-                selectedFiles: options.selectedInputs ? bases : undefined,
+                resourceRoot: options.resourceRoot,
+                selectedFiles: options.resourceRoot && !options.scratchOnly ? bases : undefined,
                 ...(readOnly && options.checkoutMarkers
                   ? { metadata: [...options.checkoutMarkers] }
                   : {}),
@@ -645,7 +656,8 @@ export function captureMacosHostLaunch(
                   .filter((a) => a.digest !== null)
                   .map((a) => a.canonical),
                 privateRoots,
-                selectedFiles: options.selectedInputs ? bases : undefined,
+                resourceRoot: options.resourceRoot,
+                selectedFiles: options.resourceRoot && !options.scratchOnly ? bases : undefined,
                 deniedFiles: [...privateFiles.deniedPaths],
                 missing: [...privateFiles.missingParents],
                 ancestors: renameProtected,
@@ -718,15 +730,17 @@ export function captureMacosHostLaunch(
           const inputs = await selectedInputs(context);
           context.signal.throwIfAborted();
           if (!inputs.length) return;
+          if (!resources) throw Error('shell_input_changed');
+          const root = resources;
           const files = createWorkspaceFiles({
-            root: workspace.canonical,
-            expectedRootIdentity: { dev: workspace.device, ino: workspace.inode },
+            root: root.canonical,
+            expectedRootIdentity: { dev: root.device, ino: root.inode },
             strictReads: true,
             protectReads: true,
           });
           try {
-            const paths: string[] = [];
-            for (const input of inputs) {
+            const paths = new Set<string>();
+            for (const { working: input, hash } of inputs) {
               context.signal.throwIfAborted();
               // Only a host-bound working file may be a literal read. Never grant
               // the input directory, the Artifact store or executable mappings.
@@ -734,30 +748,35 @@ export function captureMacosHostLaunch(
               if (
                 input.state !== 'bound' ||
                 !isWorkingInputRecord(input) ||
-                resolve(fileURLToPath(input.workspaceRootUri)) !== workspace.canonical ||
-                input.rootIdentity.device !== workspace.device ||
-                input.rootIdentity.inode !== workspace.inode
+                resolve(fileURLToPath(input.resourceRootUri)) !== root.canonical ||
+                input.rootIdentity.device !== root.device ||
+                input.rootIdentity.inode !== root.inode
               )
                 throw Error('shell_input_changed');
-              const { file } = await files.inspectIdentity(name);
+              const path = checkArtifactAddress(root.canonical, hash, name);
+              const { file } = await files.inspectIdentity(artifactRelativePath(hash));
               if (
                 !file ||
                 file.device !== input.fileIdentity.device ||
                 file.inode !== input.fileIdentity.inode
               )
                 throw Error('shell_input_changed');
-              const path = join(workspace.canonical, name);
+              const address = join(root.canonical, name);
+              const verified = paths.has(path);
+              paths.add(address);
+              if (verified) continue;
               const fact = await launchIdentityAsync(path, true, context.signal);
               if (
                 fact.canonical !== path ||
+                fact.digest !== hash ||
                 fact.device !== file.device ||
                 fact.inode !== file.inode
               )
                 throw Error('shell_input_changed');
-              paths.push(path);
+              paths.add(path);
               launch.identities.push(fact);
             }
-            const selected = compile(0, paths);
+            const selected = compile(0, [...paths]);
             if (Buffer.byteLength(selected) > 128 * 1024 || launch.identities.length > 200)
               throw Error('shell_input_changed');
             launch.argv[1] = selected;
@@ -786,7 +805,7 @@ export function captureMacosHostLaunch(
       if (testView)
         launch.prepareView = async (signal) => {
           const excluded = [
-            ...(options.selectedInputs ? [join(workspace.canonical, '.kite-inputs')] : []),
+            ...(options.resourceRoot ? [options.resourceRoot] : []),
             ...protectedRoots.map((root) => root.canonical),
             ...privateFiles.deniedPaths,
             control.canonical,

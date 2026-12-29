@@ -3,15 +3,15 @@ import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
+import { artifactRelativePath } from './artifact-port';
 import { assertNoSymlinkPath } from './platform/profile-identity';
 import { readWindowsArtifactChunks } from './platform/windows-artifact-files';
 import { markMissingPublishedImage } from './published-blob-missing';
 import { AgentError } from './storage/types';
 
 export const artifactChunkBytes = 64 * 1024;
-export function artifactPath(profilePath: string, hash: string): string {
-  if (!/^[a-f0-9]{64}$/.test(hash)) throw new AgentError('artifact_hash_invalid');
-  return join(profilePath, 'blobs', hash.slice(0, 2), hash);
+export function artifactPath(profilePath: string, hash: string, name?: string): string {
+  return join(profilePath, artifactRelativePath(hash, name));
 }
 /** Chunk ownership is transferred to the caller. Integrity is established only at successful EOF. */
 export function* readPublishedArtifactChunks(

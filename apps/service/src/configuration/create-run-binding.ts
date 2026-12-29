@@ -946,7 +946,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           automaticShellReview: defaultAutoReview === 'dangerous_shell',
           scriptEngine: sandboxJavaScript(),
           projectBudget,
-          ...shellInputs(() => processBindings.policyRuntime, command, workspaceRoot),
+          ...shellInputs(() => processBindings.policyRuntime, command, options.profile.profilePath),
           computerExecutor: browser.computerExecutor,
           desktopVisual: publish
             ? (event, signal) =>

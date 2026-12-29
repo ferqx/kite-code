@@ -181,7 +181,7 @@ test('working attachments project only paths and use the authorized explicit Fil
           name: 'edit_file',
           input: {
             path: paths[1]!,
-            old_string: 'WORKING_VERSION',
+            old_string: 'ORIGINAL_VERSION',
             new_string: 'EDITED_VERSION',
           },
         };
@@ -247,14 +247,17 @@ test('working attachments project only paths and use the authorized explicit Fil
     const working = await Promise.all(
       ownFiles.map(({ id }) => f.store.getWorkingInput({ ...f.base, commandId, importId: id })),
     );
-    const workingPaths = working.map((item) => join(f.workspace, item!.workingRelativePath));
+    const workingPaths = working.map((item) =>
+      join(fileURLToPath(item!.resourceRootUri), item!.workingRelativePath),
+    );
+    const unboundBytes = Buffer.concat([Buffer.from(pdf), Buffer.from('\n% unpublished\n')]);
     const unpublished = await f.runtime.uploadInputFile({
       ...f.base,
       id: 'unbound',
       name: ownFiles[0]!.name,
       mediaType: 'application/pdf',
       content: (async function* () {
-        yield pdf;
+        yield unboundBytes;
       })(),
     });
     await f.runtime.prepareWorkingInputs({
@@ -270,9 +273,10 @@ test('working attachments project only paths and use the authorized explicit Fil
       importId: 'unbound',
     });
     expect(unbound?.state).toBe('ready');
-    unboundPath = join(f.workspace, unbound!.workingRelativePath);
-    expect(readFileSync(unboundPath)).toEqual(Buffer.from(pdf));
-    writeFileSync(workingPaths[1]!, 'WORKING_VERSION\n');
+    unboundPath = join(fileURLToPath(unbound!.resourceRootUri), unbound!.workingRelativePath);
+    expect(unboundPath).not.toBe(workingPaths[0]);
+    expect(readFileSync(unboundPath)).toEqual(unboundBytes);
+
     writeFileSync(join(f.workspace, 'unregistered.pdf'), pdf);
     await f.runtime.submitCommand({
       ...f.base,
@@ -283,8 +287,7 @@ test('working attachments project only paths and use the authorized explicit Fil
     expect(paths).toEqual(workingPaths);
     const first = JSON.stringify(f.requests[0]);
     for (const file of files) {
-      expect(first).not.toContain(file.uri);
-      expect(first).not.toContain(file.reference!.hash);
+      expect(first).toContain(file.uri);
     }
     expect(first).not.toContain('Hello PDF');
     expect(first).not.toContain('ORIGINAL_VERSION');
@@ -309,7 +312,7 @@ test('working attachments project only paths and use the authorized explicit Fil
     }
     expect(JSON.stringify(f.requests)).not.toContain('Hello PDF');
     expect(JSON.stringify(f.requests)).not.toContain('data:image/png;base64,');
-    expect(JSON.stringify(rows[2]!.result)).toContain('WORKING_VERSION');
+    expect(JSON.stringify(rows[2]!.result)).toContain('ORIGINAL_VERSION');
     expect(rows[3]!.result).toMatchObject({ details: { code: 'invalid_tool_arguments' } });
     expect(
       rows.slice(5).map((row) => ({
@@ -331,9 +334,9 @@ test('working attachments project only paths and use the authorized explicit Fil
     );
     expect(editRows.map((entry) => [entry.definitionId, entry.status])).toEqual([
       ['files.read', 'succeeded'],
-      ['files.edit', 'succeeded'],
+      ['files.edit', 'failed'],
     ]);
-    expect(readFileSync(workingPaths[1]!, 'utf8')).toBe('EDITED_VERSION\n');
+    expect(readFileSync(workingPaths[1]!, 'utf8')).toBe('ORIGINAL_VERSION\n');
     expect(readFileSync(fileURLToPath(files[1]!.uri), 'utf8')).toBe('ORIGINAL_VERSION\n');
     await f.runtime.createSession({
       ...f.base,
@@ -363,7 +366,7 @@ test('working attachments project only paths and use the authorized explicit Fil
       result: { details: { reason: 'input_file_scope_denied' } },
     });
     rmSync(paths[0]!);
-    expect(readFileSync(fileURLToPath(files[0]!.uri))).toEqual(Buffer.from(pdf));
+    expect(paths[0]).toBe(fileURLToPath(files[0]!.uri));
     await f.submit('missing-working-read');
     expect((await f.done('missing-working-read')).run?.status).toBe('completed');
     const missing = (await f.store.listExecutions('s')).filter(
@@ -373,7 +376,7 @@ test('working attachments project only paths and use the authorized explicit Fil
     expect(missing[0]).toMatchObject({ status: 'failed' });
     expect((missing[0]?.result as Record<string, Json>).modelImages).toBeUndefined();
     for (const recorded of f.requests)
-      expect(JSON.stringify(recorded)).not.toContain(fileURLToPath(files[0]!.uri));
+      expect(JSON.stringify(recorded)).not.toContain(Buffer.from(pdf).toString('base64'));
   } finally {
     await f.close();
   }
@@ -521,10 +524,12 @@ test('mixed PDF, TXT and Office files are path-only while a direct PNG is inline
       expect(bound?.state).toBe('bound');
       expect(Object.keys(refs[i]!).sort()).toEqual(['name', 'uri']);
       expect(refs[i]!.name).toBe(fixture.name);
-      expect(fileURLToPath(refs[i]!.uri)).toBe(join(f.workspace, bound!.workingRelativePath));
+      expect(fileURLToPath(refs[i]!.uri)).toBe(
+        join(fileURLToPath(bound!.resourceRootUri), bound!.workingRelativePath),
+      );
       const sha = (value: Uint8Array) => createHash('sha256').update(value).digest('hex');
       expect(sha(readFileSync(fileURLToPath(refs[i]!.uri)))).toBe(sha(fixture.bytes));
-      expect(first).not.toContain(files[i]!.uri);
+      expect(refs[i]!.uri).toBe(files[i]!.uri);
       expect(first).not.toContain(fixture.bytes.toString('base64'));
     }
     for (const sourceText of [

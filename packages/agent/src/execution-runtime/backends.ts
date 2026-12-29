@@ -15,6 +15,7 @@ import { bindShellEnvironment } from './toolchain';
 
 interface BackendBinding {
   readonly projectBudget?: MacosHostPaths['projectBudget'];
+  readonly resourceRoot?: string;
   readonly selectedInputs?: MacosHostPaths['selectedInputs'];
   readonly scratchPrograms?: Readonly<Record<string, string>>;
   options: ShellConfigurationOptions;
@@ -155,6 +156,7 @@ export function createBackendFactory(binding: BackendBinding) {
             ...(omitDesktop ? { desktopCli: undefined } : {}),
             workspaceRoot: inspection ? directory : cwd,
             inspection,
+            resourceRoot: binding.resourceRoot,
             selectedInputs: binding.selectedInputs,
             projectBudget: binding.projectBudget,
             scratchOnly,

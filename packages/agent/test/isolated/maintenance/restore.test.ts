@@ -2,8 +2,10 @@ import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { ModelAdapter, ModelEvent } from '@kite-ai/ai';
 import { temporaryDirectory } from '../../../../../tests/fixtures/test-filesystem';
+import { createArtifactStore } from '../../../src/artifacts';
 import {
   createProfileBackup,
   inspectProfileBackup,
@@ -40,7 +42,7 @@ async function fails(work: Promise<unknown>, code: string) {
   }
   expect((error as { code?: string })?.code ?? (error as Error)?.message).toBe(code);
 }
-async function fixture(seed = false) {
+async function fixture(seed = false, attachment = false) {
   const directory = temporaryDirectory('kite-restore-'),
     profile = { dataRoot: join(directory, 'data'), profile: 'test' },
     store = await openSqliteStore(profile),
@@ -59,6 +61,30 @@ async function fixture(seed = false) {
     subjectId: 'owner',
     title: 'backup title',
   });
+  let namedPath = '';
+  if (attachment) {
+    const artifacts = createArtifactStore({ store, profile: selectProfile(profile) });
+    try {
+      const scope = { expectedStoreId: storeId, sessionId: 's', subjectId: 'owner' };
+      const reference = await artifacts.publish({
+        ...scope,
+        refId: 'input-file-one',
+        scope: { kind: 'session', id: 's' },
+        mediaType: 'text/plain',
+        content: Buffer.from('one'),
+      });
+      artifacts.ensureFileAddress(reference.hash, 'report.TXT');
+      const file = await store.registerInputFileImport({
+        ...scope,
+        id: 'one',
+        name: 'report.TXT',
+        reference,
+      });
+      namedPath = fileURLToPath(file.uri);
+    } finally {
+      await artifacts.close();
+    }
+  }
   if (seed) {
     await store.acceptCommand({
       expectedStoreId: storeId,
@@ -134,6 +160,7 @@ async function fixture(seed = false) {
   seedTuiAsset(profile, storeId, 'later unsent original');
   await seedRecoveryAsset(profile, storeId, true);
   return {
+    namedPath,
     directory,
     profile,
     storeId,
@@ -150,6 +177,24 @@ async function fixture(seed = false) {
     },
   };
 }
+test.skipIf(process.platform === 'win32')(
+  'restore derives extension names from the backed up reference without copying symlinks',
+  async () => {
+    const f = await fixture(false, true);
+    try {
+      expect(f.namedPath.endsWith('.TXT')).toBe(true);
+      expect(readFileSync(f.namedPath, 'utf8')).toBe('one');
+      expect(existsSync(f.namedPath.replace(f.selected.profilePath, f.backup.directory))).toBe(
+        false,
+      );
+      expect((await restoreProfileBackup(f.input)).outcome).toBe('restored');
+      expect(readFileSync(f.namedPath, 'utf8')).toBe('one');
+    } finally {
+      rmSync(f.directory, { recursive: true, force: true });
+    }
+  },
+  60000,
+);
 test('a backup declaring unsupported Store format 2 is rejected without replacing or rewriting original data', async () => {
   const f = await fixture();
   try {

@@ -126,7 +126,7 @@ export async function createShellConfiguration(input: {
   scriptEngine?: ScriptEngine;
   projectBudget?: import('../jobs/host-preparation').MacosHostPaths['projectBudget'];
   selectedInputs?: import('../jobs/host-preparation').MacosHostPaths['selectedInputs'];
-  resolveInput?: import('../jobs/static-preview').WorkingInputResolver;
+  resourceRoot?: string;
   desktopVisual?: import('../tools/computer-vision').DesktopVisual;
   computerExecutor?: Parameters<typeof createComputerTool>[0];
   desktopEnabled?: () => boolean;
@@ -541,6 +541,23 @@ export async function createShellConfiguration(input: {
               ...(actions ?? []),
               { reason: 'scope_change', program: 'script', targets: scripts },
             ];
+          // Resolve the same owner-bound read set used by the launcher. A resource
+          // outside the checkout is not an expansion of an existing read grant.
+          const resources =
+            owner &&
+            input.selectedInputs &&
+            input.resourceRoot &&
+            !windows &&
+            !value.access &&
+            !checkout &&
+            defaultShellScope(value.executionScope) &&
+            parsed?.some(([, ...args]) => args.some((arg) => isAbsolute(arg) && outside(arg)))
+              ? new Set(
+                  (await input.selectedInputs({ ...owner, signal })).map(({ working }) =>
+                    resolve(input.resourceRoot!, working.workingRelativePath),
+                  ),
+                )
+              : undefined;
           const externalOperand = parsed?.some(
             ([program, ...args]) =>
               program !== 'test' &&
@@ -555,7 +572,8 @@ export async function createShellConfiguration(input: {
                     /^\/\/[cks]$/iu.test(arg)
                   ) &&
                   (isAbsolute(arg) || arg.split(/[\\/]/u).includes('..')) &&
-                  outside(resolve(directory.path, arg)),
+                  outside(resolve(directory.path, arg)) &&
+                  !resources?.has(arg),
               ),
           );
           scopeChange =
@@ -787,6 +805,7 @@ export async function createShellConfiguration(input: {
     const { desktopCli, usesDesktop, legacyDesktop, desktopDisabled, usesManagedScratch } =
       desktopChecks(options, !!scratch, jobOptions.trustedWorkerLaunch, input.desktopEnabled);
     const makeJob = createBackendFactory({
+      resourceRoot: input.resourceRoot,
       selectedInputs: input.selectedInputs,
       projectBudget: input.projectBudget,
       scratchPrograms: documents.scratchPrograms,
@@ -806,7 +825,7 @@ export async function createShellConfiguration(input: {
       signal: input.signal,
     });
     const job = await makeJob();
-    const services = { endpoints, resolveInput: input.resolveInput };
+    const services = { endpoints };
     const extension = createShellExtension({
       listening: (sessionId, executionId) => runtime.listening(sessionId, executionId),
       ...(selected.includes('computer.execute') && host?.desktopCli && input.computerExecutor

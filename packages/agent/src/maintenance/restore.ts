@@ -10,6 +10,8 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
+import { artifactRelativePath, isArtifactAddress } from '../artifact-port';
+import { checkArtifactAddress } from '../artifact-publication';
 import { artifactPath } from '../artifacts-files';
 import { canonicalJson } from '../json';
 import {
@@ -73,6 +75,12 @@ function digestTree(directory: string): string {
     for (const name of names.sort()) {
       const target = join(path, name),
         key = `${relative}${name}`;
+      const alias = /^blobs\/[a-f0-9]{2}\/([a-f0-9]{64})\./.exec(key)?.[1];
+      if (alias && isArtifactAddress(key, alias)) {
+        checkArtifactAddress(directory, alias, key);
+        digest.update(JSON.stringify([key, 'artifact-link', alias]));
+        continue;
+      }
       const readOnly = /^blobs\/[a-f0-9]{2}\/[a-f0-9]{64}$/.test(key);
       const fd = opendirOrFile(target, readOnly);
       if (fd === 'directory') {
@@ -314,6 +322,27 @@ async function runProfileRestoreOwned(
       for (const row of mediaRows(copied))
         if (fingerprint(artifactPath(staging, row.hash), undefined, true).sha256 !== row.hash)
           throw new MaintenanceError('backup_content_changed');
+      // Backups contain only immutable bytes. Derive names from verified
+      // import references, never from links found in an archive.
+      if (
+        process.platform !== 'win32' &&
+        copied
+          .query("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='input_file_import'")
+          .get()
+      ) {
+        for (const { hash, name } of copied
+          .query<
+            { hash: string; name: string },
+            []
+          >(`SELECT DISTINCT b.blob_hash AS hash, i.name FROM input_file_import i
+          JOIN blob_ref b ON b.id=i.reference_id AND b.session_id=i.session_id
+            AND b.subject_id=i.subject_id AND b.origin_store_id=i.origin_store_id
+          WHERE i.state IN ('prepared','bound')`)
+          .iterate()) {
+          input.signal?.throwIfAborted();
+          checkArtifactAddress(staging, hash, artifactRelativePath(hash, name), true);
+        }
+      }
     } catch (error) {
       preserveMaintenanceFailure(error);
       throw error;

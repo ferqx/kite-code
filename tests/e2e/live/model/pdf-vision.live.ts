@@ -265,7 +265,7 @@ try {
   });
   const working = await store.getWorkingInput({ ...scope, commandId: 'read', importId: 'scan' });
   if (!working) throw Error('pdf_live_working_copy_missing');
-  const workingPath = join(workspace, working.workingRelativePath);
+  const workingPath = join(fileURLToPath(working.resourceRootUri), working.workingRelativePath);
   rmSync(source);
   const helper = fileURLToPath(
     new URL('../../../../packages/agent/src/tools/documents/kite-documents.ts', import.meta.url),

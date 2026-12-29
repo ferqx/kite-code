@@ -758,9 +758,8 @@ nativeTest(
         const executions = await f.store.listExecutions(carrier.childSessionId!);
         const launch = executions.find((row) => row.definitionId === 'shell.execute');
         const jobs = executions.filter((row) => row.definitionId === 'shell.command');
-        expect(readFileSync(f.configPath, 'utf8')).toBe(
-          mode === 'full' ? `${originalConfig}\n` : originalConfig,
-        );
+        // Profile data stays protected even when Full permits the ordinary external write below.
+        expect(readFileSync(f.configPath, 'utf8')).toBe(originalConfig);
         expect(f.a.reviews).toHaveLength(0);
         if (mode === 'auto') {
           expect(launch?.authorization?.check).toBeUndefined();

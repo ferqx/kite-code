@@ -20,7 +20,7 @@ macOS 默认离线 Shell 的[恢复执行](../execution-runtime/grants.ts)只在
 
 项目脚本与版本、文件存在或结果读取检查通过 `&&` 串联时，[命令识别](../permissions/shell-invocation.ts)只接纳一个受支持脚本和限定的本地检查，合计最多 16 步。脚本仍在离线项目副本中运行，可读取项目内间接依赖的配置。Homebrew Node 需要的 OpenSSL 配置只读授权限于固定安装位置的普通单链接文件。
 
-[项目副本](project-commit.ts)限制为 4096 项、24 层、单文件 8 MiB、合计 64 MiB。默认目录下的离线 unittest、pytest 和 bun test 只接受列明的命令。宿主从工作区文件接口读取，拒绝不支持的节点与跨设备路径。项目副本排除隐藏文件。npm、Bun、pnpm、Yarn 的 test 和 run test、lint、typecheck 只在离线副本内执行，改动全丢弃。受控联网或私有项目任务可从已选 nvm 版本读取 bin 及 npm 安装目录。Node 和 Bun 项目使用[已验证的依赖文件](node-project.ts)在 Job 临时目录提供相邻 node_modules，不能保证原生插件、任意符号链接或缺少的工具可用。[带依赖的项目测试](../../../../apps/service/test/isolated/shell-package.test.ts)同时检查零人工卡和零自动审核。
+[项目副本](project-commit.ts)限制为 4096 项、24 层、单文件 8 MiB、合计 64 MiB。默认目录下的离线 unittest、pytest 和 bun test 只接受列明的命令。宿主从工作区文件接口读取，拒绝不支持的节点与跨设备路径。项目副本排除隐藏文件。已授权附件保存在项目外的 Artifact Store 中，普通 Shell 和隔离脚本按相同的绝对路径只读访问，不向项目副本添加链接或文件。npm、Bun、pnpm、Yarn 的 test 和 run test、lint、typecheck 只在离线副本内执行，改动全丢弃。受控联网或私有项目任务可从已选 nvm 版本读取 bin 及 npm 安装目录。Node 和 Bun 项目使用[已验证的依赖文件](node-project.ts)在 Job 临时目录提供相邻 node_modules，不能保证原生插件、任意符号链接或缺少的工具可用。[带依赖的项目测试](../../../../apps/service/test/isolated/shell-package.test.ts)同时检查零人工卡和零自动审核。
 
 run format 只发布已存在的普通文本。run build 仅接受 dist、build 或 out 下的合规文本产物，已有目录沿用逐文件校验。单个全新产物目录由宿主在私有暂存区重建，核实根目录身份后通过 [Rust 独占改名](../../native/files/src/build_output.rs)整目录发布。跨卷、已有同名目标和越界变更停止发布。
 

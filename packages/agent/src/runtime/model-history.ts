@@ -16,7 +16,6 @@ import { readExecutionToolOwner } from '../execution/definition-owner';
 import type { ToolDefinition } from '../extensions';
 import { inputFileContent, inputFileReferences } from '../input-files';
 import { inputImages, isLocalImageMediaType, matchesImageType } from '../input-images';
-import { workingInputUri } from '../input-working-files';
 import { canonicalJson } from '../json';
 import { boundedMcpHistory, isMcpResultDefinition } from '../mcp-result-presentation';
 import {
@@ -479,7 +478,7 @@ export async function modelMessages(
                   throw new AgentError('input_file_scope_denied');
                 return {
                   name: file.name,
-                  uri: binding.working ? workingInputUri(binding.working) : binding.imported.uri,
+                  uri: binding.imported.uri,
                 };
               }),
             )

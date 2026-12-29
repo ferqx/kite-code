@@ -8,11 +8,14 @@ import {
   lstatSync,
   mkdirSync,
   openSync,
+  readlinkSync,
+  symlinkSync,
   unlinkSync,
   writeSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
+import { artifactRelativePath, isArtifactAddress } from './artifact-port';
 import { artifactChunkBytes, artifactPath, verifyPublishedArtifactAsync } from './artifacts-files';
 import { assertNoSymlinkPath } from './platform/profile';
 import { createWindowsArtifactTemporary } from './platform/windows-artifact-files';
@@ -40,6 +43,52 @@ function syncArtifactDirectory(path: string): void {
   } finally {
     closeSync(directory);
   }
+}
+
+export function authorizedArtifactPath(
+  profile: string,
+  path: string,
+  reference: { hash: string },
+  name: string,
+) {
+  const address = artifactRelativePath(reference.hash, name);
+  if (join(profile, address) !== path) throw new AgentError('input_file_scope_denied');
+  return checkArtifactAddress(profile, reference.hash, address);
+}
+
+// Never follow an alias to discover its target. The caller already knows the
+// digest from an authorized reference. Only a single sibling name is valid.
+export function checkArtifactAddress(
+  profile: string,
+  hash: string,
+  address: string,
+  create = false,
+) {
+  if (!isArtifactAddress(address, hash)) throw new AgentError('artifact_address_invalid');
+  const target = artifactPath(profile, hash);
+  if (address === artifactRelativePath(hash)) return target;
+  assertNoSymlinkPath(target);
+  const file = lstatSync(target);
+  if (!file.isFile() || file.nlink !== 1 || (file.mode & 0o222) !== 0)
+    throw new AgentError('artifact_content_mismatch');
+  const alias = join(profile, address);
+  if (create) {
+    try {
+      symlinkSync(hash, alias);
+      syncArtifactDirectory(dirname(target));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    }
+  }
+  const link = lstatSync(alias);
+  if (
+    !link.isSymbolicLink() ||
+    link.nlink !== 1 ||
+    link.uid !== file.uid ||
+    readlinkSync(alias) !== hash
+  )
+    throw new AgentError('artifact_address_invalid');
+  return target;
 }
 
 /** Publish verified immutable bytes before the caller can install any SQLite reference. */

@@ -181,11 +181,8 @@ test.skipIf(process.platform !== 'darwin')(
       expect(
         createHash('sha256').update(Buffer.from(deliveredImage![1]!, 'base64')).digest('hex'),
       ).toBe('60def254db835fc2b2ba18cce5ed11b64ee24386c1bce2a657da2dbf15c434b7');
-      const imported = [
-        ...new Bun.Glob('**/input-restart.txt').scanSync(join(workspace, '.kite-inputs')),
-      ];
-      expect(imported).toHaveLength(1);
-      expect(readFileSync(join(workspace, '.kite-inputs', imported[0]!), 'utf8')).toBe(
+      const hash = createHash('sha256').update('PRIVATE ATTACHMENT BYTES\n').digest('hex');
+      expect(readFileSync(join(profile.profilePath, 'blobs', hash.slice(0, 2), hash), 'utf8')).toBe(
         'PRIVATE ATTACHMENT BYTES\n',
       );
       expect(output).toContain(

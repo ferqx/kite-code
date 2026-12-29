@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   type AgentRuntime,
   createRuntime,
@@ -53,7 +53,7 @@ for (const paired of [true, false])
   );
 
 test(
-  'real HTTP output stream and input preparation preserve exact source and edited work after ACK',
+  'real HTTP output stream and input preparation bind the exact immutable source after ACK',
   () => verifyOutputFiles(false),
   30000,
 );
@@ -533,7 +533,7 @@ async function verifyOutputFiles(
       importId: 'edit-source',
     });
     expect(working?.state).toBe('ready');
-    const workingPath = join(root, working!.workingRelativePath);
+    const workingPath = join(fileURLToPath(working!.resourceRootUri), working!.workingRelativePath);
     expect(await readFile(workingPath)).toEqual(source.bytes);
     await client.startRun('s', {
       expectedStoreId: storeId,
@@ -544,18 +544,22 @@ async function verifyOutputFiles(
     });
     await runtime.waitForCommand('edit', { timeoutMs: 5000 });
     const projected = JSON.stringify(model.requests.at(-1)?.messages);
-    expect(projected).toContain('.kite-inputs/');
-    expect(projected).not.toContain(input.reference!.hash);
-    expect(projected).not.toContain(input.uri);
-    await writeFile(workingPath, 'user edits already started');
+    expect(projected).toContain(pathToFileURL(workingPath).href);
+    expect(input.reference!.hash).toBe(resolved.reference.hash);
+    expect(pathToFileURL(workingPath).href).toBe(input.uri);
     await client.prepareWorkingInputs(prepare);
-    expect(await readFile(workingPath, 'utf8')).toBe('user edits already started');
     const original = await runtime.readArtifact({
       ...base,
       refId: resolved.reference.id,
       scope: resolved.reference.scope,
     });
     expect(Buffer.from(original.content)).toEqual(source.bytes);
+    await expect(writeFile(workingPath, 'overwrite')).rejects.toThrow();
+    expect(await readFile(workingPath)).toEqual(source.bytes);
+    await rm(workingPath);
+    await writeFile(workingPath, 'corrupt');
+    await expect(client.prepareWorkingInputs(prepare)).rejects.toThrow();
+    expect(await readFile(workingPath, 'utf8')).toBe('corrupt');
     const mismatched = { ...target, sessionId: 'other' };
     let denied: unknown;
     try {

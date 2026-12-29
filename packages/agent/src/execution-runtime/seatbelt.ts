@@ -7,6 +7,7 @@ import { processProfile } from '../files-native-binding';
 interface Profile {
   reads?: string[];
   readFiles?: string[];
+  resourceRoot?: string;
   selectedFiles?: string[];
   metadata?: string[];
   maps: string[];
@@ -52,7 +53,7 @@ export function compileProfile(p: Profile, port = 0) {
       p.managed ?? [],
       p.managedParents ?? [],
       ...(p.executableTemp ? [[p.executableTemp]] : p.selectedFiles?.length ? [[]] : []),
-      ...(p.selectedFiles?.length ? [p.selectedFiles] : []),
+      ...(p.selectedFiles?.length ? [[p.resourceRoot!], p.selectedFiles] : []),
     ],
     !!p.fork,
     !!p.full,
@@ -74,6 +75,7 @@ export function confinedProfile(
   host?: {
     maps: string[];
     publish?: string;
+    resourceRoot?: string;
     selectedFiles?: string[];
     lockedInput?: string;
     readFiles?: string[];
@@ -113,6 +115,7 @@ export function confinedProfile(
       parents.add(current);
   return compileProfile({
     reads,
+    resourceRoot: host?.resourceRoot,
     selectedFiles: host?.selectedFiles,
     readFiles: [
       ...executables,

@@ -1,6 +1,29 @@
 import type { DecodedModelOutput, ModelOutputReference } from './model-output';
 import type { Store } from './storage/port';
-import type { ArtifactReference, ArtifactScope } from './storage/types';
+import { AgentError, type ArtifactReference, type ArtifactScope } from './storage/types';
+
+// Immutable bytes always have the bare hash address. A suffix is presentation only.
+export function artifactRelativePath(hash: string, name?: string): string {
+  if (!/^[a-f0-9]{64}$/.test(hash)) throw new AgentError('artifact_hash_invalid');
+  const base = `blobs/${hash.slice(0, 2)}/${hash}`;
+  if (!name || process.platform === 'win32') return base;
+  const dot = name.lastIndexOf('.');
+  const suffix = name.slice(dot + 1);
+  if (
+    dot <= 0 ||
+    !/^[\p{L}\p{N}][\p{L}\p{N}\p{M}_+-]*$/u.test(suffix) ||
+    Buffer.byteLength(suffix.normalize('NFD')) > 180
+  )
+    return base;
+  return `${base}.${suffix}`;
+}
+
+export function isArtifactAddress(path: string, hash: string): boolean {
+  const base = artifactRelativePath(hash);
+  return (
+    path === base || (path.startsWith(base + '.') && artifactRelativePath(hash, path) === path)
+  );
+}
 
 export interface ArtifactReadInput {
   expectedStoreId: string;
@@ -17,6 +40,8 @@ export interface ArtifactReferenceReadInput {
 }
 /** Host I/O port; the core imports no filesystem implementation. */
 export interface ArtifactContentStore {
+  readonly resourceRootUri?: string;
+  ensureFileAddress?(hash: string, name: string): void;
   /** Prepare immutable bytes only. No readable session reference until finishRun. */
   stageFinalFile?(
     input: ArtifactReadInput & { content: Uint8Array; mediaType: string },

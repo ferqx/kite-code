@@ -31,10 +31,7 @@ export function compatibleAccessSchema(): Json {
 export function absoluteAccessPath(path: string) {
   return process.platform === 'win32' ? /^[A-Za-z]:[\\/]/u.test(path) : path.startsWith('/');
 }
-export function workingTextPath(name: string) {
-  return /^\.kite-inputs\/[a-f0-9]{64}\/input-[\p{L}\p{N}_ .-]+\.(?:txt|md|csv|json)$/u.test(name);
-}
-function validPaths(value: Json | undefined, read = false): value is string[] | undefined {
+function validPaths(value: Json | undefined): value is string[] | undefined {
   return (
     value === undefined ||
     (Array.isArray(value) &&
@@ -48,11 +45,10 @@ function validPaths(value: Json | undefined, read = false): value is string[] | 
           p.length <= 4096 &&
           !/[\p{Cc}\p{Cf}*?[\]]/u.test(p) &&
           (!p.includes('\\') || (process.platform === 'win32' && absoluteAccessPath(p))) &&
-          ((read && workingTextPath(p)) ||
-            !(absoluteAccessPath(p) ? p.slice(process.platform === 'win32' ? 3 : 1) : p)
-              .replaceAll('\\', '/')
-              .split('/')
-              .some((part) => !part || part.startsWith('.'))),
+          !(absoluteAccessPath(p) ? p.slice(process.platform === 'win32' ? 3 : 1) : p)
+            .replaceAll('\\', '/')
+            .split('/')
+            .some((part) => !part || part.startsWith('.')),
       ))
   );
 }
@@ -66,7 +62,7 @@ export function parseAccess(value: Json): ShellAccess | undefined {
   )
     return;
   const { service, read_paths, write_paths } = value;
-  if (!validPaths(read_paths, true) || !validPaths(write_paths)) return;
+  if (!validPaths(read_paths) || !validPaths(write_paths)) return;
   const network = value.network === 'local' ? 'localhost' : value.network;
   if (service !== undefined) {
     if (

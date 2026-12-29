@@ -3,6 +3,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import {
   existsSync,
+  lstatSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -78,6 +79,10 @@ test.skipIf(process.platform === 'win32')(
   async () => {
     const f = await fixture();
     const originalNow = Date.now;
+    const kept = f.referenced.file + '.CSV',
+      removed = f.orphan.file + '.csv';
+    symlinkSync(f.referenced.hash, kept);
+    symlinkSync(f.orphan.hash, removed);
     try {
       expect(
         await collectProfileGarbage({ profile: f.profile, expectedStoreId: f.storeId }).catch(
@@ -124,6 +129,8 @@ test.skipIf(process.platform === 'win32')(
         removedBytes: String(f.orphan.bytes.length),
       });
       expect(existsSync(f.orphan.file)).toBe(false);
+      expect(lstatSync(removed, { throwIfNoEntry: false })).toBeUndefined();
+      expect(readFileSync(kept)).toEqual(f.referenced.bytes);
       expect(readFileSync(f.referenced.file)).toEqual(f.referenced.bytes);
       expect(readFileSync(artifactPath(backup.directory, f.referenced.hash))).toEqual(
         f.referenced.bytes,
@@ -211,6 +218,14 @@ test.skipIf(process.platform === 'win32')(
       const prefix = Array.from({ length: 256 }, (_, n) => n.toString(16).padStart(2, '0')).find(
         (n) => !existsSync(join(f.path, 'blobs', n)),
       )!;
+      const invalidName = f.referenced.file + '.txt';
+      symlinkSync(outside, invalidName);
+      await expect(
+        collectProfileGarbage({ profile: f.profile, expectedStoreId: f.storeId }),
+      ).rejects.toThrow();
+      expect(readFileSync(outside, 'utf8')).toBe('untouched');
+      expect(readFileSync(f.orphan.file)).toEqual(f.orphan.bytes);
+      rmSync(invalidName);
       const link = join(f.path, 'blobs', prefix);
       symlinkSync(f.root, link);
       await expect(

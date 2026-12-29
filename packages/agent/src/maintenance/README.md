@@ -310,7 +310,7 @@ macOS真实代码版本链另由未修改的包内 `bin/kite maintenance backup/
 
 事务开启 `secure_delete`，提交后checkpoint／VACUUM／再次truncate WAL并同步文件和目录；已清理标记也让后续显式调用重做这段物理收尾。SQL错误回滚，提交后的取消或后续文件错误不返回 collected；已提交正文清理和已完成unlink不承诺跨介质回滚。该过程清除当前Core的历史页与WAL，不擦除独立备份、系统快照或项目文件。原不可变回执中的必要小型控制信息仍保留；Desktop私有未发送草稿和原意图资产不修改。
 
-附件只扫描生成的 `blobs/<2hex>/<64hex>` 和 `.publish-UUID` temporary；先完整预检私有目录、当前用户、无软链及单硬链，再允许任何SQL／unlink删除。清理后仍被 `blob_ref` 或 `execution_output` 引用的附件保留，包括其他空间与未结束执行的正文。ctime／mtime均过宽限、published内容全量SHA及原实体再核通过才unlink并同步父目录；temporary沿同宽限／实体规则清理。没有新候选或既有清理标记时，孤儿回收不写原Core。
+附件扫描生成的 `blobs/<2hex>/<64hex>`、同分片内的扩展名链接和 `.publish-UUID` 临时文件。原件仍须是无链接跳转、单硬链的只读文件。扩展名链接只接受同一所有者、单链接、目标为同目录同一摘要的相对路径。完整预检通过后才允许删除，回收原件前先解除对应链接。备份按摘要只保存一份原件，恢复时根据已核对的导入记录重建名称，恢复日志对链接单独核验。清理后仍被 `blob_ref` 或 `execution_output` 引用的附件保留，包括其他空间与未结束执行的正文。ctime／mtime均过宽限、published内容全量SHA及原实体再核通过才unlink并同步父目录；temporary沿同宽限／实体规则清理。没有新候选或既有清理标记时，孤儿回收不写原Core。
 
 [真实 GC／离线 argv 测试](../../test/isolated/maintenance/gc.test.ts)用选定SQLite3.51.3核原owner busy／Store／宽限／引用／备份／Core字节、hostile预检零SQL和文件删除、取消，以及实际Runtime完成正文和同空间Fork清理、外部关系拒绝、原回执与去重／迟到新建封锁、未知Execution原证据完整保留。测试只推进维护时钟，不改真实mtime／ctime。当前 macOS证据覆盖POSIX端口；Windows GC原对象端口已接源码、原生验收未运行，详见上节。新增实际Runtime单组测试核live Fork空历史祖先保留、最后依赖删除后同批清链、原delete receipt／控制快照／digest及其他空间登记保留、unknown组Core完整bytes不变。macOS installed Native／登记前门的实际 DB8／v17 五项常用维护、过期 GC 的安装包 Host 选择器范围见[Native owner](../../../../apps/desktop/docs/native-release.md#macos-安装版离线维护)。DB9 原代码回退的本机有限运行边界另见[Native owner](../../../../apps/desktop/docs/native-release.md#真实代码升级与冷回退)；其余恢复发布窗口与完整W19／三平台资格仍按[进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md)闭合；新基线前版样本的当前适用范围归[release control](../../../../docs/active/release-control.md#sqlite-与可选能力)。
 

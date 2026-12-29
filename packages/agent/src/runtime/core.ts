@@ -983,7 +983,7 @@ export class AgentRuntime {
       sessionId: string;
       subjectId: string;
       contextSelectionId?: string;
-      workingInputRunId?: string;
+      workingInputsOnly?: boolean;
       signal?: AbortSignal;
     },
     match: (
@@ -1010,8 +1010,8 @@ export class AgentRuntime {
         afterSeq,
         afterSourceId,
         ...(contextSelectionId ? { contextSelectionId } : {}),
-        ...(input.workingInputRunId !== undefined && input.contextSelectionId
-          ? { workingInputRunId: input.workingInputRunId }
+        ...(input.workingInputsOnly !== undefined && input.contextSelectionId
+          ? { workingInputsOnly: input.workingInputsOnly }
           : {}),
         ...(upperSeq ? { upperSeq } : {}),
         messageLimit: 200,
@@ -1022,8 +1022,7 @@ export class AgentRuntime {
       upperSeq ??= page.highWaterSeq;
       for (const selected of page.messages) {
         if (selected.status !== 'complete' || selected.role !== 'user') continue;
-        if (input.workingInputRunId !== undefined && selected.runId !== input.workingInputRunId)
-          continue;
+
         const origin =
           selected.runId === null
             ? await this.options.store.getMessageOrigin({

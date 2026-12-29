@@ -1,13 +1,9 @@
 import { createHash } from 'node:crypto';
 import { isAbsolute, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { artifactRelativePath } from '../../artifact-port';
 import { inputFileReferences } from '../../input-files';
-import {
-  isStartupWorkingInputStaging,
-  type StartupWorkingInput,
-  type WorkingInputScope,
-  workingInputPath,
-} from '../../input-working-files';
+import type { StartupWorkingInput } from '../../input-working-files';
 import { canonicalJson } from '../../json';
 import type { AcceptCommandInput, Store } from '../port';
 import {
@@ -39,9 +35,6 @@ import { workspaceRemoval } from './workspace-removal';
 
 type Row = NonNullable<ReturnType<SqliteOperations['row']>>;
 type OwnerScope = StartupWorktreeScope & { ownerId: string };
-const stagingNamespace = 'host.startup-worktree-inputs';
-const stagingType = 'application/vnd.kite.startup-worktree-input+json';
-const stagingKey = (scope: WorkingInputScope) => `${scope.commandId}/${scope.importId}`;
 const terminal = (state: StartupWorktreeAttempt['state']) =>
   ['accepted', 'failed', 'cancelled'].includes(state);
 const continuesLocally = (code: string | null) =>
@@ -753,8 +746,7 @@ function workingInputs(
     )
       throw new AgentError('input_file_scope_denied');
     const record = readWorkingInputInTransaction(db, scope);
-    const staged = readStaging(db, scope);
-    const relativePath = workingInputPath(scope, imported.name);
+    const relativePath = artifactRelativePath(imported.reference.hash, imported.name);
     if (
       record &&
       (record.workspaceRootUri !== attempt.targetUri ||
@@ -762,71 +754,7 @@ function workingInputs(
         record.state !== 'ready')
     )
       throw new AgentError('input_preparation_conflict');
-    if (
-      record &&
-      staged &&
-      (!equal(record.rootIdentity, staged.rootIdentity) ||
-        !equal(record.fileIdentity, staged.fileIdentity))
-    )
-      throw new AgentError('input_preparation_conflict');
-    return { record, staged, relativePath, reference: imported.reference };
-  });
-}
-
-function readStaging(db: SqliteOperations, input: WorkingInputScope) {
-  const row = db.row(
-    `SELECT json,content_type,content_version,origin_store_id,fork_provenance_json FROM extension_record
-     WHERE extension_id=? AND scope_kind='host' AND scope_id=? AND key=?`,
-    stagingNamespace,
-    input.sessionId,
-    stagingKey(input),
-  );
-  if (!row) return null;
-  const evidence = parse(row.json);
-  if (
-    !isStartupWorkingInputStaging(evidence) ||
-    row.content_type !== stagingType ||
-    Number(row.content_version) !== 1 ||
-    row.origin_store_id !== input.expectedStoreId ||
-    row.fork_provenance_json !== null
-  )
-    throw new AgentError('input_preparation_conflict');
-  return evidence;
-}
-
-export function recordStartupWorkingInputStaging(
-  db: SqliteOperations,
-  input: Parameters<Store['recordStartupWorkingInputStaging']>[0],
-) {
-  return db.tx(() => {
-    const attempt = original(db, input);
-    if (
-      !['ready', 'cleaning'].includes(attempt.state) ||
-      !attempt.identity ||
-      attempt.ownerId !== input.startupWorktreeOwnerId ||
-      attempt.sessionId !== input.sessionId ||
-      !inputFileReferences(attempt.request?.files ?? []).some(
-        (file) => file.reference?.id === `input-file-${input.importId}`,
-      ) ||
-      !isStartupWorkingInputStaging(input.staged)
-    )
-      changed();
-    const previous = readStaging(db, input);
-    if (previous) {
-      if (!equal(previous, input.staged)) throw new AgentError('input_preparation_conflict');
-      return;
-    }
-    db.run(
-      `INSERT INTO extension_record(extension_id,scope_kind,scope_id,key,revision,
-       content_type,content_version,origin_store_id,json) VALUES(?,'host',?,?,1,?,1,?,?)`,
-      stagingNamespace,
-      input.sessionId,
-      stagingKey(input),
-      stagingType,
-      input.expectedStoreId,
-      stringify(input.staged),
-    );
-    db.event(attempt.sessionId, attempt.commandId, 'session.startup_worktree.input_staged');
+    return { record, relativePath, reference: imported.reference };
   });
 }
 

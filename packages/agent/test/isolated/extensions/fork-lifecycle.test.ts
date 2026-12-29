@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { ModelAdapter, ModelEvent } from '@kite-ai/ai';
+import { artifactRelativePath } from '../../../src/artifact-port';
 import { createArtifactStore } from '../../../src/artifacts';
 import type { Extension, RecordDefinition, ToolContext } from '../../../src/extensions';
 import {
@@ -14,7 +15,6 @@ import {
 import {
   type WorkingInputRecord,
   workingInputNamespace,
-  workingInputPath,
   workingInputRecordKey,
   workingInputRecordType,
   workingInputRecordVersion,
@@ -497,8 +497,9 @@ test('private input preparation remains stamped while only valid working copies 
     commandId: scope.commandId,
     importId: scope.importId,
     inputRefId: 'input-file-text',
-    workingRelativePath: workingInputPath(scope, `${'测'.repeat(200)}.txt`),
+    workingRelativePath: artifactRelativePath('a'.repeat(64)),
     workspaceRootUri: pathToFileURL(import.meta.dir).href,
+    resourceRootUri: pathToFileURL(import.meta.dir).href,
     state: 'bound',
     rootIdentity: identity,
     fileIdentity: identity,

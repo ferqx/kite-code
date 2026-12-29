@@ -93,7 +93,6 @@ export const storeMethods: readonly (keyof Store)[] = [
   'commitStartupWorktree',
   'cancelStartupWorktree',
   'getStartupWorktreeWorkingInputs',
-  'recordStartupWorkingInputStaging',
   'readDesktopShellPreference',
   'saveDesktopShellPreference',
   'readDesktopWorktreeDirectory',

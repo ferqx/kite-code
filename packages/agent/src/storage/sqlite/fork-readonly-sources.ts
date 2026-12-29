@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { ForkReadSourceDeclaration } from '../../extensions/fork';
 import { inputFileReferences } from '../../input-files';
-import { workingInputNamespace, workingInputUri } from '../../input-working-files';
+import { workingInputNamespace } from '../../input-working-files';
 import { canonicalJson } from '../../json';
 import { bodyReference } from '../../model-body';
 import type { Store } from '../port';
@@ -664,8 +664,8 @@ function modelInputFiles(
   };
   return inputFileReferences(message.files).map((file) => {
     if (!file.reference) return file;
-    const { imported, working } = readBoundInputFileInTransaction(db, scope, file);
-    return { name: file.name, uri: working ? workingInputUri(working) : imported.uri };
+    const { imported } = readBoundInputFileInTransaction(db, scope, file);
+    return { name: file.name, uri: imported.uri };
   });
 }
 

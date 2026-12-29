@@ -467,7 +467,7 @@ export async function assembleProcessService(
           workspaceSerialLocks: runtimeConfiguration.workspaceSerialLocks ?? workspaceSerialLocks,
           artifacts,
           workingInputFiles: createWorkingInputFiles({
-            protectedPaths: [selected.profilePath, selected.coordinationPath, ...runtimeAssets],
+            protectedPaths: [selected.coordinationPath, ...runtimeAssets],
           }),
           outputCollections: runtimeConfiguration.outputCollections ?? {
             prepare: (context, identity) => prepareOutputDirectory(runtime!, context, identity),

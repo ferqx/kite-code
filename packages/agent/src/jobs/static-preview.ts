@@ -12,7 +12,7 @@ import {
   JobStartError,
 } from '../extensions';
 import { previewMime, previewPlan, processLoopback, sandboxRoute } from '../files-native-binding';
-import { type ShellAccess, workingTextPath } from '../shell-access';
+import type { ShellAccess } from '../shell-access';
 import {
   frameworkCommand,
   scopedNodeScript,
@@ -217,23 +217,13 @@ function resolvePreview(
 
 export { bindLoopback as bindPreview } from '../execution-runtime/ports';
 
-export type WorkingInputResolver = (
-  context: JobContext,
-  name: string,
-) => Promise<Pick<
-  import('../input-working-files').WorkingInputRecord,
-  'rootIdentity' | 'fileIdentity'
-> | null>;
 export async function startPreview(
   job: JobDefinition,
   context: JobContext,
   plan: ReturnType<typeof planPreview>,
   owners: WeakMap<JobHandle, JobDefinition>,
   engine?: ScriptEngine,
-  {
-    endpoints,
-    resolveInput,
-  }: { endpoints?: ActiveEndpoints; resolveInput?: WorkingInputResolver } = {},
+  { endpoints }: { endpoints?: ActiveEndpoints } = {},
 ) {
   const scope = hostExecutionScope(context);
   const dependencyAuthority = JSON.stringify([
@@ -310,27 +300,11 @@ export async function startPreview(
         throw Error('script_changed');
     };
     check();
-    const working = workingTextPath(name);
-    const proof = working ? await resolveInput?.(context, name) : undefined;
-    if (working) {
-      const held = await files.inspectRootIdentity!();
-      if (
-        !proof ||
-        proof.rootIdentity.device !== held.device ||
-        proof.rootIdentity.inode !== held.inode
-      )
-        throw Error('script_input_unavailable');
-    }
-    const { bytes, baseline } = bound?.external
+    const { bytes } = bound?.external
       ? await withExternalFile(bound.external, (owner, leaf) =>
           owner.readBytes(leaf, { maxBytes: 262144, signal }),
         )
       : await files.readBytes(name, { maxBytes: 262144, signal });
-    if (
-      proof &&
-      (proof.fileIdentity.device !== baseline.device || proof.fileIdentity.inode !== baseline.inode)
-    )
-      throw Error('script_input_changed');
     check();
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   };

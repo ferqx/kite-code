@@ -243,23 +243,8 @@ export async function cleanupStartupWorktreeWorkingInputs(
   this: AgentRuntime,
   input: Parameters<Store['getStartupWorktreeWorkingInputs']>[0],
 ) {
-  const inputs = await this.options.store.getStartupWorktreeWorkingInputs(input);
-  if (!inputs.length) return;
-  const attempt = await this.options.store.getStartupWorktree(input);
-  const io = this.options.workingInputFiles;
-  if (
-    attempt?.state !== 'cleaning' ||
-    attempt.ownerId !== input.ownerId ||
-    !attempt.identity ||
-    !attempt.targetUri ||
-    !io?.cleanupStartup
-  )
-    throw new AgentError('input_preparation_scope_denied');
-  await io.cleanupStartup({
-    rootUri: attempt.targetUri,
-    rootIdentity: { device: attempt.identity.dev, inode: attempt.identity.ino },
-    inputs,
-  });
+  // Verify ownership before allowing worktree cleanup. The store owns all bytes.
+  await this.options.store.getStartupWorktreeWorkingInputs(input);
 }
 
 export async function listBackgroundExecutions(

@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import {
@@ -12,6 +12,9 @@ import {
   simplePdf,
 } from '../../../../../tests/fixtures/pdf';
 import { temporaryDirectory } from '../../../../../tests/fixtures/test-filesystem';
+import { artifactRelativePath } from '../../../src/artifact-port';
+import { checkArtifactAddress } from '../../../src/artifact-publication';
+import { artifactPath } from '../../../src/artifacts-files';
 import type { AuthorizationRequest, ToolContext } from '../../../src/extensions';
 import { createFileTools, createWorkspaceFiles, withInputFileReads } from '../../../src/files';
 import type { InputFileImport } from '../../../src/storage/input-file-imports';
@@ -19,6 +22,14 @@ import type { Json } from '../../../src/storage/types';
 import { readCachedPdf, readPdf } from '../../../src/tools/documents/pdf';
 import { readPdfForShell } from '../../../src/tools/documents/pdf-shell';
 
+function storedFile(root: string, name: string, bytes: string | Uint8Array) {
+  const hash = createHash('sha256').update(bytes).digest('hex');
+  const blob = artifactPath(root, hash);
+  mkdirSync(dirname(blob), { recursive: true, mode: 0o700 });
+  writeFileSync(blob, bytes, { mode: 0o400 });
+  checkArtifactAddress(root, hash, artifactRelativePath(hash, name), true);
+  return { path: artifactPath(root, hash, name), blob };
+}
 test('engineering text keeps its baseline and unsupported formats are rejected without reading their bytes', async () => {
   const root = temporaryDirectory('kite-pdf-text-contract-'),
     workspace = join(root, 'workspace'),
@@ -26,9 +37,8 @@ test('engineering text keeps its baseline and unsupported formats are rejected w
   mkdirSync(workspace);
   mkdirSync(profilePath);
   const text = 'first\nWORKSPACE_TOKEN\nthird\n',
-    path = join(profilePath, 'saved.txt');
+    { path, blob } = storedFile(profilePath, 'saved.txt', text);
   writeFileSync(join(workspace, 'note.txt'), text);
-  writeFileSync(path, text);
   const files = createWorkspaceFiles({ root: workspace });
   const imported: InputFileImport = {
     id: 'saved-text',
@@ -133,7 +143,8 @@ test('engineering text keeps its baseline and unsupported formats are rejected w
     expect(saved.content).toContain('WORKSPACE_TOKEN');
     const foreign = await read.execute({ path }, { ...context, sessionId: 'other' });
     expect(foreign).toMatchObject({ outcome: 'failed', content: 'input_file_scope_denied' });
-    writeFileSync(path, 'changed saved attachment');
+    rmSync(blob);
+    writeFileSync(blob, 'changed saved attachment', { mode: 0o400 });
     const changed = await read.execute(
       { path },
       {
@@ -159,8 +170,7 @@ test('a saved PDF read refuses cleanly while the Shell helper delivers text and 
   const profilePath = temporaryDirectory('kite-pdf-layout-');
   const files = createWorkspaceFiles({ root: profilePath });
   const bytes = columnsAndTablePdf();
-  const path = join(profilePath, 'layout.pdf');
-  writeFileSync(path, bytes);
+  const { path, blob } = storedFile(profilePath, 'layout.pdf', bytes);
   const imported: InputFileImport = {
     id: 'layout',
     sessionId: 'session',
@@ -223,8 +233,9 @@ test('a saved PDF read refuses cleanly while the Shell helper delivers text and 
     expect(refused.content).toBe('不支持该文件格式读取');
     expect(refused.artifactRefs).toBeUndefined();
     expect(refused.modelImages).toBeUndefined();
+    // The standalone decoder consumes a regular file and keeps its no-follow contract.
     const body = JSON.parse(
-      JSON.stringify(await readPdfForShell({ input: path, mode: 'text', pages: '1', signal })),
+      JSON.stringify(await readPdfForShell({ input: blob, mode: 'text', pages: '1', signal })),
     );
     expect(body.pages[0].text.replace(/[ \t]+/g, ' ').trim()).toBe(
       [
@@ -246,14 +257,14 @@ test('a saved PDF read refuses cleanly while the Shell helper delivers text and 
       pages: [{ number: 1, extraction: 'text_extracted_reading_order_not_guaranteed' }],
     });
     const textFile = join(profilePath, 'selected.json');
-    const saved = await readPdfForShell({ input: path, mode: 'text', out: textFile, signal });
+    const saved = await readPdfForShell({ input: blob, mode: 'text', out: textFile, signal });
     expect(saved).toMatchObject({ outputPath: textFile });
     expect(JSON.parse(readFileSync(textFile, 'utf8'))).toEqual(body);
     await expect(
-      readPdfForShell({ input: path, mode: 'text', out: textFile, signal }),
+      readPdfForShell({ input: blob, mode: 'text', out: textFile, signal }),
     ).rejects.toMatchObject({ code: 'EEXIST' });
     const image = await readPdfForShell({
-      input: path,
+      input: blob,
       mode: 'image',
       pages: '1',
       out: profilePath,

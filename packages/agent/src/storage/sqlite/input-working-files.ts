@@ -1,3 +1,6 @@
+import { dirname } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { artifactRelativePath } from '../../artifact-port';
 import {
   workingInputRecordType as contentType,
   workingInputRecordVersion as contentVersion,
@@ -7,7 +10,6 @@ import {
   type WorkingInputRecord,
   type WorkingInputRoot,
   type WorkingInputScope,
-  workingInputPath,
 } from '../../input-working-files';
 import { canonicalJson } from '../../json';
 import {
@@ -179,8 +181,13 @@ export function registerWorkingInput(
       record.commandId !== input.commandId ||
       record.importId !== input.importId ||
       record.inputRefId !== `input-file-${input.importId}` ||
-      record.workingRelativePath !== workingInputPath(input, String(actual.imported.name)) ||
+      record.workingRelativePath !==
+        artifactRelativePath(
+          JSON.parse(String(actual.imported.reference_json)).hash,
+          String(actual.imported.name),
+        ) ||
       record.workspaceRootUri !== actual.rootUri ||
+      record.resourceRootUri !== pathToFileURL(dirname(ops.db.filename)).href ||
       (actual.identity &&
         (actual.identity.device !== input.executionRootIdentity?.device ||
           actual.identity.inode !== input.executionRootIdentity?.inode)) ||
