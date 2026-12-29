@@ -389,14 +389,15 @@
   --success: #4ade91;
   --info-foreground: #60a5ff;
   --info-tint: #125aff;
+  --important-foreground: #c28aff;
+  --important-tint: #7c28ed;
   --prompt-skill-foreground: var(--important-foreground);
-  --prompt-skill-background: color-mix(in srgb, var(--prompt-skill-foreground) 13%, var(--card));
+  --prompt-skill-background: color-mix(in srgb, var(--important-tint) 13%, var(--card));
   --info-background: color-mix(in srgb, var(--info-tint) 12%, var(--card));
   --info-border: color-mix(in srgb, var(--info-foreground) 75%, var(--card));
-  --important-foreground: #d6a2ff;
   --identity-secondary: #41dcd2;
   --child-agent-blue: #5aa6ff;
-  --child-agent-purple: #cfa7ff;
+  --child-agent-purple: #bb86ff;
   --child-agent-green: #41e69a;
   --child-agent-amber: #ffc45a;
   --child-agent-pink: #ff94db;

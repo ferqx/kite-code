@@ -715,6 +715,9 @@
 .kite-client .typeset-chat .markdown-alert[data-alert="important"] {
   --markdown-alert-accent: var(--important-foreground);
 }
+[data-theme="dark"] .kite-client .typeset-chat .markdown-alert[data-alert="important"] {
+  background: color-mix(in srgb, var(--important-tint) 9%, transparent);
+}
 .kite-client .typeset-chat .markdown-alert[data-alert="warning"] {
   --markdown-alert-accent: var(--attention-foreground);
 }
