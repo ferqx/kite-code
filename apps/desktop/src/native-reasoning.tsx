@@ -115,6 +115,7 @@ export function renderNativeReasoning({
   scope,
   original,
   open,
+  preview = false,
   revision,
   readEpoch,
   authorized = true,
@@ -125,6 +126,7 @@ export function renderNativeReasoning({
   scope: string;
   original?: Message;
   open: boolean;
+  preview?: boolean;
   revision?: string;
   readEpoch?: number;
   authorized?: boolean;
@@ -141,6 +143,7 @@ export function renderNativeReasoning({
       bodyKey={identity.key}
       cache={cache}
       open={open}
+      preview={preview}
       settled={original.status === 'complete' && (original.outputBody?.complete ?? true)}
       revision={identity.revision}
       readEpoch={readEpoch}
@@ -156,6 +159,7 @@ export function renderNativeReasoning({
 export function NativeReasoning({
   bodyKey,
   open,
+  preview = false,
   revision,
   readEpoch,
   settled,
@@ -165,6 +169,7 @@ export function NativeReasoning({
 }: {
   bodyKey: string;
   open: boolean;
+  preview?: boolean;
   revision: string;
   readEpoch?: number;
   settled: boolean;
@@ -179,7 +184,6 @@ export function NativeReasoning({
   reader.current = read;
   const available = !!read;
   const readyText = readActive ? verifiedText : undefined;
-  const prefetched = !!readyText;
   // Presentation survives regrouping and revision changes. A cache hit alone grants no read.
   const [body, setBody] = useState(() => cache.get(bodyKey));
   const [retry, setRetry] = useState(0);
@@ -196,6 +200,9 @@ export function NativeReasoning({
     (cached && cached.revision === revision && cached.readEpoch === readEpoch
       ? cached.text
       : body?.text);
+  // Once the first paragraph ends, later streamed paragraphs need no preview reads.
+  const paragraphs = preview ? bodyText?.trimStart().split(/\r?\n[^\S\r\n]*\r?\n/, 2) : undefined;
+  const readSatisfied = !!readyText || paragraphs?.length === 2;
   useEffect(() => {
     if (!readyText || !open) return;
     const next = { text: readyText, revision, readEpoch };
@@ -212,17 +219,17 @@ export function NativeReasoning({
   // A newer output revision can wait. Leaving the disclosure or losing admission must cancel immediately.
   // biome-ignore lint/correctness/useExhaustiveDependencies: These values define one reader's lifetime independently of output revisions.
   useEffect(() => {
-    if (!open || prefetched) return;
+    if (!open || readSatisfied) return;
     const controller = new AbortController();
     reading.current = { signal: controller.signal, busy: false };
     return () => {
       controller.abort();
       reading.current = undefined;
     };
-  }, [open, readActive, available, bodyKey, cache, readEpoch, prefetched]);
+  }, [open, readActive, available, bodyKey, cache, readEpoch, readSatisfied]);
   useEffect(() => {
     const current = reading.current;
-    if (!open || !current || prefetched) return;
+    if (!open || !current || readSatisfied) return;
     current.next = { revision, settled, retry };
     if (current.busy) return;
     current.busy = true;
@@ -287,7 +294,7 @@ export function NativeReasoning({
     readEpoch,
     settled,
     retry,
-    prefetched,
+    readSatisfied,
   ]);
 
   const problem =
@@ -298,7 +305,7 @@ export function NativeReasoning({
   const loading = readable && !problem;
   // A reasoning step may be finished while its model is still streaming prose.
   // Keep one feedback deadline across revisions of the same open read.
-  const showDelay = open && loading && !bodyText;
+  const showDelay = !preview && open && loading && !bodyText;
   const feedbackKey = showDelay ? JSON.stringify([bodyKey, readEpoch, retry]) : undefined;
   useEffect(() => {
     if (feedbackKey === undefined) {
@@ -309,6 +316,10 @@ export function NativeReasoning({
     return () => clearTimeout(timer);
   }, [feedbackKey]);
 
+  if (preview) {
+    const paragraph = paragraphs?.[0]?.trim();
+    return paragraph || activityText('thinking');
+  }
   if (bodyText)
     return (
       <div

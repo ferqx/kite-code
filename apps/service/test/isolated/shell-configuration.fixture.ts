@@ -7,6 +7,7 @@ import { createRuntime } from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import { createWorkingInputFiles } from '@kite-ai/agent/files';
 import { selectProfile } from '@kite-ai/agent/profile';
+import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { launchIdentity } from '../../../../packages/agent/src/jobs/launch-identity';
 import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
@@ -328,6 +329,7 @@ export async function fixture(
     command?: string;
     commands?: ShellStep[];
     fileReads?: boolean;
+    fileWrites?: boolean;
     packagePath?: string;
     packageEnv?: Record<string, string>;
     office?: { bin: string };
@@ -399,11 +401,12 @@ export async function fixture(
     })),
   };
   // File delivery can be exercised without a platform-specific Shell host.
-  const filesOnly = options.fileReads && options.commands?.length === 0;
+  const filesOnly = options.fileReads && (options.fileWrites || options.commands?.length === 0);
   const document = localModelConfiguration(a.baseURL, {
     id: 'model',
     tools: [
       ...(options.computer ? ['computer.execute'] : []),
+      ...(options.fileWrites ? ['files.write', 'files.edit'] : []),
       ...(options.fileReads || options.commands?.some((step) => typeof step === 'function')
         ? ['files.read']
         : []),
@@ -553,10 +556,13 @@ export async function fixture(
       : {}),
   };
   const host = createDefaultProcessConfiguration(hostOptions);
+  const locks = options.fileWrites ? createWorkspaceSerialLocks(profile) : undefined;
+  if (locks) host.bindWorkspaceSerialLocks?.(locks);
   const store = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
   const artifacts = createArtifactStore({ profile, store });
   const runtime = createRuntime({
     ...host,
+    ...(locks ? { workspaceSerialLocks: locks } : {}),
     workingInputFiles: createWorkingInputFiles(),
     // Only the old explicit-scope approval cases need the earlier model surface.
     async resolveRunConfiguration(input) {
@@ -706,6 +712,7 @@ export async function fixture(
     },
     async close() {
       await runtime.close();
+      await locks?.close();
       await artifacts.close();
       a.close();
       b.close();

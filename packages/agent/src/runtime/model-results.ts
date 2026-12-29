@@ -96,7 +96,11 @@ export async function modelResultPresentation(
     input.result.content === USER_STOPPED_UNDISPATCHED_TOOL
   )
     return USER_STOPPED_UNDISPATCHED_TOOL;
-  const presented = await this.formatModelResult(input, signal, shellTokenLimit);
+  const owner =
+    input.kind === 'tool'
+      ? await readExecutionToolOwner(this.options.store, input.execution)
+      : undefined;
+  const presented = await this.formatModelResult(input, owner, signal, shellTokenLimit);
   if (
     input.kind !== 'tool' ||
     input.execution.status !== 'succeeded' ||
@@ -105,6 +109,17 @@ export async function modelResultPresentation(
     !input.result.artifactRefs.length
   )
     return presented;
+  // A file mutation's saved postimage is internal. Its ID is not a download URL.
+  if (
+    owner === 'builtin.files' &&
+    (input.execution.definitionId === 'files.write' ||
+      input.execution.definitionId === 'files.edit')
+  )
+    return (
+      presented ??
+      input.body ??
+      (typeof input.result.content === 'string' ? input.result.content : undefined)
+    );
   const references = input.result.artifactRefs.map((reference, index) => ({
     content_ref: modelReference(
       'artifact',
@@ -166,6 +181,7 @@ export async function formatModelResult(
         body?: string;
       }
     | ({ kind: 'child' } & Parameters<typeof formatChildResult>[0]),
+  owner: string | undefined,
   signal?: AbortSignal,
   shellTokenLimit?: number,
 ): Promise<string | undefined> {
@@ -178,8 +194,6 @@ export async function formatModelResult(
   )
     return;
   const { execution, result } = input;
-  const owner =
-    input.kind === 'tool' ? await readExecutionToolOwner(this.options.store, execution) : undefined;
   if (
     input.kind === 'tool' &&
     input.optimizationTools &&

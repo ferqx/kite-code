@@ -1507,7 +1507,7 @@ owned navigate沿原35秒默认／既有配置请求预算，不再被普通私�
 
 ## 办公文件交付与输入引用
 
-当前 Service 通过[执行身份](src/configuration/shell-inputs.ts)解析可读输入，普通文件交付由主会话最终消息中[文件链接及目标文件的创建、修改时间](../../packages/agent/src/business/output-collection.README.md#shell-文件交付)决定。没有运行时文档请求目录或专用发布进程。
+当前 Service 通过[执行身份](src/configuration/shell-inputs.ts)解析可读输入，普通文件交付由主会话最终消息中[文件链接、目标类型和本轮创建或修改时间](../../packages/agent/src/business/output-collection.README.md#shell-文件交付)决定。没有运行时文档请求目录或专用发布进程。
 
 `output_library` 提供 `GET /v1/output-library`。Service 使用认证主体和请求 Store 调用[存储查询](../../packages/agent/src/storage/sqlite/output-collection.ts)，按登记的产物和来源会话名称筛选，每页最多 50 件。翻页键包含发布时间、原 Session 和记录键。会话被请求移除后不再出现在目录中。目录只交付展示元数据，文件解析和原件流继续使用原会话端点。 [跨包读取约束](../../docs/active/private-artifact-storage.md#当前办公交付与编辑边界)
 
@@ -1515,13 +1515,15 @@ owned navigate沿原35秒默认／既有配置请求预算，不再被普通私�
 
 [命令绑定](src/configuration/create-run-binding.ts)只为主会话提供宿主内部的文件读取回调。文件工具必须可用，且当前工作区受信任。读取前后核验模式、信任版本和执行根身份。
 
-[文件读取](src/file-checkpoint-configuration.ts)使用固定目录句柄和严格读取，校验受保护路径，拒绝符号链接、硬链接和不稳定文件。按文件身份合并别名，读取时再次核实身份。Full 模式允许外部普通文件绝对路径。工作区外的一次 Shell 写入审批不构成持续归档许可。
+[文件读取](src/file-checkpoint-configuration.ts)使用固定目录句柄和严格读取，校验受保护路径，拒绝符号链接、硬链接和不稳定文件。按文件身份合并别名，读取时再次核实身份。所有普通链接均按类型和本轮文件时间筛选，写入方式不影响收集条件。读取时按单件上限和剩余额度限制字节数，超额后继续检查后续文件。Full 模式允许外部普通文件绝对路径。工作区外的一次 Shell 写入审批不构成持续归档许可。
 
 [Shell 恢复回归](test/isolated/shell-recovery.test.ts)核对部分写入、原进程停止及单次补权。[父子任务回归](test/isolated/shell-configuration.permissions.cases.ts)核对并发同名输出、取消、重开和主会话引用归属。
 
-[最终回复归档回归](test/isolated/final-file-links.test.ts)覆盖只读项目引用、本轮新建、保留旧修改时间的副本、旧文件更新、跨轮只读复用及显式交付已有文件、代码块、工具伪链接、外部路径、隔离、同名文件和跨轮版本。[边界回归](test/isolated/final-file-boundaries.test.ts)覆盖权限变化、敏感名称、路径解码、配额、提交回滚、跨身份读取及冷启动重放。
+[最终回复归档回归](test/isolated/final-file-links.test.ts)覆盖内置工具写入和编辑后仍按时间判断、外部改写后的快照内容、源码与文档混排、SVG、只读项目引用、本轮新建、保留旧修改时间的副本、旧文件更新、跨轮只读复用、标题不绕过筛选、写入快照引用不进入模型请求、代码块、工具伪链接、外部路径、隔离、同名文件和跨轮版本。[边界回归](test/isolated/final-file-boundaries.test.ts)覆盖隔离脚本写回后的类型和时间筛选、权限变化、敏感名称、路径解码、超额后继续收集小文件与空文件、提交回滚、跨身份读取及冷启动重放。
 
-Windows x64 上，使用[隔离桌面夹具](../desktop/test/session-files-browser-runner.fixture.ts)的受控回复、真实 Service 和 SQLite，依次发送 `REFERENCES`、`REPORT`、`REVISIT`、`REPORT` 和 `DELIVER`。第一轮四条引用只在正文显示。夹具在两次 `REPORT` 期间分别新建、改写报告，`REVISIT` 回复与前一轮相同但只读。正文先出现，随后各轮累计文件卡为 0、1、1、2、3，最后一轮显式交付旧文件。页面刷新后仍为三份。浏览器夹具不提供 Electron 的原生打开操作，链接与文件卡的目标选择由[主进程回归](../desktop/test/native-file-changes.test.ts)另行验证。
+Windows x64 上，使用[隔离桌面夹具](../desktop/test/session-files-browser-runner.fixture.ts)的受控回复、真实 Service 和 SQLite，依次发送 `REFERENCES`、`REPORT`、`REVISIT` 和 `REPORT`。第一轮四条引用只在正文显示。夹具在两次 `REPORT` 期间分别新建、改写报告，`REVISIT` 回复与前一轮相同但只读。正文先出现，前四轮的累计文件卡为 0、1、1、2。另一次会话依次发送 `CODE`、`DIAGRAM`、`REPORT`、`REVISIT`。修改源码和 JSON 时只保留正文链接，加入 SVG 后只显示这张图。新增报告后有两份附件，再次引用和刷新页面均未重复收集。另用 `WRITTEN` 和 `OVERWRITTEN` 执行实际写入和编辑，在第二次回复前对同一文件作外部改写。两轮各收集一份快照，第二轮保存外部改写后的内容。随后发送 `REPORT` 和 `REVISIT`，新建报告后增加一份，只读引用没有增加附件，刷新后仍为三份。浏览器夹具不提供 Electron 的原生打开操作，链接与文件卡的目标选择由[主进程回归](../desktop/test/native-file-changes.test.ts)另行验证。
+
+2026-12-29 在 Windows x64 使用 Codex `gpt-6-luna` 真实会话复测。只读引用四份旧文档时没有附件，混合改动只收集 Markdown 和 SVG，再次只读引用及刷新后仍为两份。原件被改写后，独立 Electron 预览从归档副本读到原文。另用指定链接顺序的回复验证批次剩余 1 MiB 时跳过 2 MiB 文件并收集后续 1 字节文件，额度用尽后仍能收集空文件。本轮未更新的旧文件和非本地地址均不收集。另用同一模型分别给旧文档、新源码和新文档加上原交付标题，只有新文档入选。文件工具的原始执行记录仍包含快照，后续模型请求不再收到写入和编辑的快照 ID。
 
 以下收集器及发布助手说明适用于历史记录、恢复和显式装配旧收集器的宿主。默认 Service 的新命令不启动该流程。
 

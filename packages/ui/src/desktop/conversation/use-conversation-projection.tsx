@@ -123,6 +123,7 @@ export function useConversationProjection(
     pendingTraceToolTurns,
     committedTraceProcesses,
     renderReasoning,
+    renderReasoningPreview,
     traceContentId,
     renderTurnDetails,
     preserveReadingAnchor,
@@ -1102,6 +1103,7 @@ export function useConversationProjection(
                 )
               }
               renderReasoning={renderReasoning}
+              renderReasoningPreview={renderReasoningPreview}
               readReasoningFacts={
                 historyEntryFacts && !loading
                   ? (step) => [
@@ -1583,6 +1585,7 @@ export function useConversationProjection(
     deferredTools,
     pendingTraceToolTurns,
     renderReasoning,
+    renderReasoningPreview,
     historyEntryFacts,
     childSessionIdsByTaskId,
     onOpenChildSession,

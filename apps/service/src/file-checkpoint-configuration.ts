@@ -1237,7 +1237,8 @@ export function createDefaultFileCheckpointConfiguration(options: {
       full: boolean,
       seen: ReadonlySet<string>,
       aliasesOnly: boolean,
-      changedDuring: FileChangeWindow | undefined,
+      changedDuring: FileChangeWindow,
+      maxBytes: number,
     ) {
       const { root, binding } = bound;
       const current = await resolveSessionExecutionRoot(options.runtime(), {
@@ -1284,12 +1285,13 @@ export function createDefaultFileCheckpointConfiguration(options: {
         };
         if (seen.has(identity)) return source;
         if (aliasesOnly || seen.has(key)) return;
+        // Native reads require a positive limit. A zero budget still admits empty files.
         const { bytes, baseline } = await files.readBytes(path, {
-          maxBytes: 256 * 1024 * 1024,
+          maxBytes: Math.max(1, maxBytes),
           signal,
         });
         const objectKey = fileObjectKey(baseline);
-        if (objectKey !== identity) return;
+        if (objectKey !== identity || bytes.byteLength > maxBytes) return;
         const after = await resolveSessionExecutionRoot(options.runtime(), {
           sessionId: binding.sessionId,
         });

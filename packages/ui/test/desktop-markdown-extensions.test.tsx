@@ -11,6 +11,7 @@ test('explicit absolute Markdown links use native file actions without filename 
     '[drive](D:/Projects/win.pptx)',
     '[unix](</home/kite/发布计划 #1.pdf>)',
     '[old](sandbox:/mnt/data/legacy.pptx)',
+    '[virtual](sandbox:/workspace/report.pdf)',
     '[file URI](file:///D:/Projects/a.pptx)',
     '<file:///tmp/report%20one.csv>',
     '[hosted](file://server/share/a.pptx)',
@@ -27,6 +28,10 @@ test('explicit absolute Markdown links use native file actions without filename 
   ).toEqual(['saved', 'drive', 'unix', 'file URI', 'file:///tmp/report%20one.csv']);
   expect(document.querySelector('a[href]')).toBeNull();
   expect(document.body.textContent).toContain('old');
+  expect(document.body.textContent).toContain('virtual');
+  const links = [...document.querySelectorAll('.file-link')].map((node) => node.textContent);
+  expect(links).not.toContain('old');
+  expect(links).not.toContain('virtual');
 });
 
 test('Chinese punctuation beside emphasis parses identically in direct, cached and prepared Desktop rendering', () => {

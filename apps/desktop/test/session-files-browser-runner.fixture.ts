@@ -101,7 +101,9 @@ const provider = Bun.serve({
           .reverse()
           .map((text) => text.replace(/^New task: /, ''))
           .find((text) =>
-            /^(UPLOAD|EDIT|PLAN|REOPEN|MISSING|REFERENCES|DELIVER|REPORT|REVISIT)/.test(text),
+            /^(UPLOAD|EDIT|PLAN|REOPEN|MISSING|REFERENCES|REPORT|REVISIT|CODE|DIAGRAM|WRITTEN|OVERWRITTEN)/.test(
+              text,
+            ),
           ) ?? 'UPLOAD';
       const phase = user.split(/[\s\n]/)[0]!;
       const step = steps.get(phase) ?? 0;
@@ -113,13 +115,35 @@ const provider = Bun.serve({
       } catch {}
       if (phase === 'REFERENCES') {
         answer = `项目说明见 ${references.map((path) => `[${path}](${path})`).join('、')}。`;
+      } else if (phase === 'WRITTEN' || phase === 'OVERWRITTEN') {
+        const path = join(workspace, 'published.md');
+        if (step === 0) {
+          call =
+            phase === 'WRITTEN'
+              ? { name: 'write_file', input: { path, content: 'first version' } }
+              : {
+                  name: 'edit_file',
+                  input: { path, old_string: 'first version', new_string: 'agent edit' },
+                };
+        } else if (phase === 'OVERWRITTEN' && readFileSync(path, 'utf8') === 'agent edit') {
+          writeFileSync(path, 'external edit');
+        }
+        answer = '文档见 [本轮报告](published.md)。';
+      } else if (phase === 'CODE' || phase === 'DIAGRAM') {
+        writeFileSync(join(workspace, 'example.ts'), `export const version = '${phase}';\n`);
+        writeFileSync(join(workspace, 'settings.json'), '{}');
+        answer = '已修改 [源码](example.ts) 和 [配置](settings.json)。';
+        if (phase === 'DIAGRAM') {
+          writeFileSync(
+            join(workspace, 'diagram.svg'),
+            '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><circle cx="40" cy="40" r="30" fill="#3388cc"/></svg>',
+          );
+          answer += '另见 [示意图](diagram.svg)。';
+        }
       } else if (phase === 'REPORT' || phase === 'REVISIT') {
         // Simulate an arbitrary producer during the active run, without a delivery tool.
         if (phase === 'REPORT') writeFileSync(outputPath, `# 报告第 ${step + 1} 版\n`);
         answer = '项目说明见 [开发说明](docs/README.md)，报告见 [报告](report.md)。';
-      } else if (phase === 'DELIVER') {
-        answer =
-          '参考 [开发说明](docs/README.md)，交付 [测试指南](tests/README.md "kite:deliver")。';
       } else if (phase === 'MISSING') {
         const path = join(workspace, 'ordinary-missing.txt');
         if (step === 0) call = { name: 'read_file', input: { path } };
@@ -159,7 +183,7 @@ const provider = Bun.serve({
               content: '# 首次报告\n保存的原件可继续读取。\n',
             },
           };
-        answer = '已读取文本与 PDF，并保存 [报告](report.md "kite:deliver")。';
+        answer = '已读取文本与 PDF，并保存 [报告](report.md)。';
       } else if (phase === 'EDIT' || phase === 'REOPEN') {
         if (step === 0) call = { name: 'read_file', input: { path: outputPath } };
         if (step === 1 && phase === 'EDIT')

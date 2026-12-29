@@ -79,6 +79,7 @@ export function useConversationState({
   deferredTools,
   pendingTraceToolTurns,
   renderReasoning,
+  renderReasoningPreview,
   forkDivider,
   historyEntryFacts,
   plainHistoryFacts,
@@ -172,6 +173,7 @@ export function useConversationState({
   };
   /** Saved Turns with receipts whose first presentation is still being verified. */
   pendingTraceToolTurns?: ReadonlySet<string>;
+  renderReasoningPreview?: (message: Message) => ReactNode;
   renderReasoning?: (message: Message, open: boolean) => ReactNode;
   /** Exact host facts read by a saved entry's renderers, including read authority and output revisions. */
   historyEntryFacts?: (messages: readonly Message[], turnId?: string) => readonly unknown[];
@@ -888,6 +890,7 @@ export function useConversationState({
     pendingTraceToolTurns,
     committedTraceProcesses,
     renderReasoning,
+    renderReasoningPreview,
     traceContentId,
     renderTurnDetails,
     preserveReadingAnchor,

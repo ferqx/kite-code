@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { extname } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import remarkCjkFriendly from 'remark-cjk-friendly/parseOnly';
 import remarkGfm from 'remark-gfm';
@@ -26,20 +27,62 @@ const parser = unified()
   .use(remarkMath)
   .freeze();
 
-type Destination = { url: string; title?: string | null };
+// Keep automatic delivery narrower than the set of files the desktop can open.
+// Match the link target, never the visible label, alt text or a parent directory.
+const automaticExtensions = new Set([
+  '.doc',
+  '.docx',
+  '.odt',
+  '.rtf',
+  '.wps',
+  '.xls',
+  '.xlsx',
+  '.ods',
+  '.et',
+  '.csv',
+  '.tsv',
+  '.ppt',
+  '.pptx',
+  '.odp',
+  '.dps',
+  '.pdf',
+  '.md',
+  '.markdown',
+  '.txt',
+  '.tex',
+  '.svg',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.webp',
+  '.gif',
+  '.bmp',
+  '.tif',
+  '.tiff',
+  '.avif',
+  '.heic',
+  '.heif',
+]);
+
+function automaticTarget(href: string) {
+  try {
+    return automaticExtensions.has(extname(decodeURIComponent(href)).toLowerCase());
+  } catch {
+    return false;
+  }
+}
 
 export function fileLinks(content: string) {
-  const marked = new Set<string>();
   const linked = new Set<string>();
   const tree = parser.parse(content);
-  const definitions = new Map<string, Destination>();
-  const targets: (Destination | { identifier: string })[] = [];
+  const definitions = new Map<string, string>();
+  const targets: ({ url: string } | { identifier: string })[] = [];
   const stack = [...tree.children].reverse();
   while (stack.length) {
     const node = stack.pop()!;
     if (node.type === 'blockquote' || node.type === 'delete') continue;
     if (node.type === 'definition' && !definitions.has(node.identifier))
-      definitions.set(node.identifier, node);
+      definitions.set(node.identifier, node.url);
     if (
       node.type === 'link' ||
       node.type === 'image' ||
@@ -51,24 +94,20 @@ export function fileLinks(content: string) {
       for (let i = node.children.length - 1; i >= 0; i--) stack.push(node.children[i]!);
   }
   for (const target of targets) {
-    const destination = 'url' in target ? target : definitions.get(target.identifier);
-    const path = destination?.url;
+    const path = 'url' in target ? target.url : definitions.get(target.identifier);
     if (
       !path ||
       path.length > 4096 ||
       /[?#]/u.test(path) ||
       path.startsWith('//') ||
-      (/^[a-z][a-z0-9+.-]*:/i.test(path) && !/^(?:file:\/\/|[a-z]:[\\/])/i.test(path))
+      (/^[a-z][a-z0-9+.-]*:/i.test(path) && !/^(?:file:\/\/|[a-z]:[\\/])/i.test(path)) ||
+      !automaticTarget(path)
     )
       continue;
-    if (destination.title === 'kite:deliver') {
-      marked.add(path);
-      linked.delete(path);
-      if (marked.size >= limits.entries) break;
-    } else if (!marked.has(path) && linked.size < limits.entries) linked.add(path);
+    linked.add(path);
+    if (linked.size >= limits.entries) break;
   }
-  // A long list of references must not crowd out an explicit delivery further down.
-  return { marked, linked: [...linked].slice(0, limits.entries - marked.size) };
+  return [...linked];
 }
 
 export async function finalFiles(
@@ -111,36 +150,38 @@ export async function finalFiles(
     }
   }
   if (!content.includes('[')) return;
-  const { marked, linked } = fileLinks(content);
-  if (!marked.size && !linked.length) return;
+  const linked = fileLinks(content);
+  if (!linked.length) return;
   const turn =
-    linked.length && run.conversationTurnId && run.conversationTurnId !== run.id
+    run.conversationTurnId && run.conversationTurnId !== run.id
       ? await store.getRun(run.conversationTurnId)
       : run;
-  const window =
-    turn &&
-    turn.originStoreId === storeId &&
-    turn.sessionId === sessionId &&
-    Number.isSafeInteger(turn.createdAt) &&
-    turn.createdAt > 0 &&
-    turn.createdAt <= throughMs
-      ? { fromMs: turn.createdAt, throughMs }
-      : undefined;
+  if (
+    !turn ||
+    turn.originStoreId !== storeId ||
+    turn.sessionId !== sessionId ||
+    !Number.isSafeInteger(turn.createdAt) ||
+    turn.createdAt <= 0 ||
+    turn.createdAt > throughMs
+  )
+    return;
+  const window = { fromMs: turn.createdAt, throughMs };
   const records: FinalFileBatch['records'] = [];
   const seen = new Set<string>();
   const destinations = new Map<string, string[]>();
   let guard: FinalFileBatch['guard'] | undefined;
   let total = 0;
-  let aliasesOnly = false;
-  for (const href of [...marked, ...(window ? linked : [])]) {
+  for (const href of linked) {
     signal.throwIfAborted();
+    const maxBytes = Math.min(limits.fileBytes, limits.batchBytes - total);
     // The file budget limits new snapshots, not later links to an existing one.
     const snapshot = await read(
       href,
       signal,
       seen,
-      aliasesOnly || records.length >= limits.files,
-      marked.has(href) ? undefined : window,
+      records.length >= limits.files,
+      window,
+      maxBytes,
     ).catch(() => {
       signal.throwIfAborted();
       return undefined;
@@ -154,11 +195,8 @@ export async function finalFiles(
       if (!existing.includes(target)) existing.push(target);
       continue;
     }
-    if (!snapshot.bytes || seen.has(snapshot.absolute)) continue;
-    if (total + snapshot.bytes.byteLength > limits.batchBytes) {
-      aliasesOnly = true;
+    if (!snapshot.bytes || seen.has(snapshot.absolute) || snapshot.bytes.byteLength > maxBytes)
       continue;
-    }
     total += snapshot.bytes.byteLength;
     const { bytes, path, absolute } = snapshot;
     seen.add(absolute);

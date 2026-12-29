@@ -2,6 +2,7 @@ import type { Translator } from '@kite-ai/i18n';
 import { questionDraftKey } from '@kite-ai/ui';
 import {
   Button as DesktopButton,
+  type Message as DesktopMessage,
   MessageEditButton,
   MessageForkButton,
   NativeButton,
@@ -383,6 +384,50 @@ export function renderSessionPage(
     permissionChanging ||
     (!!selection && imageDrafts.blocked(imageScope(selection.storeId, selection.session.id))) ||
     (!nextModelReady && !localWorktreeExit);
+  const renderThought = (model: DesktopMessage, open: boolean, preview = false) => {
+    const message = model.reasoningSource && messagesById.get(model.reasoningSource);
+    const original = message || undefined;
+    const executionId = original?.sourceIds?.[0];
+    const runId = original?.originMessage?.runId ?? original?.runId;
+    if (!original || !executionId || !runId || !selection || !state) return null;
+    const current = state.generation;
+    const nonce = viewIntent.current;
+    const readable =
+      selection.canReadModelOutput &&
+      !directory?.unavailable &&
+      historyState.phase !== 'unavailable' &&
+      !selection.permissionUnavailable;
+    return renderNativeReasoning({
+      // Transport revalidation retires the reader, not the already verified display body.
+      scope: JSON.stringify([replyDisplayScope, reasoningAccessEpoch]),
+      readEpoch: state.historyEpoch,
+      authorized: selection.canReadModelOutput === true,
+      original,
+      open,
+      preview,
+      cache: reasoningBodies.current,
+      // A settled thinking label can still receive reasoning from the same streaming Model.
+      revision: history.current?.inlineReasoningRevision(original),
+      read: readable
+        ? (signal) =>
+            readNativeReasoning({
+              bridge,
+              generation: current,
+              expectedStoreId: selection.storeId,
+              sessionId: original.originMessage?.sessionId ?? original.sessionId,
+              viewSessionId: selection.session.id,
+              messageId: original.id,
+              executionId,
+              runId,
+              signal,
+              isCurrent: () =>
+                generation.current === current &&
+                viewIntent.current === nonce &&
+                selected.current === selection.session.id,
+            })
+        : undefined,
+    });
+  };
   const sessionPage = (
     <SessionPage
       key={directory?.storeId ?? 'connecting'}
@@ -637,49 +682,8 @@ export function renderSessionPage(
       traceTurns
       deferredTools={historyTools.disclosure}
       pendingTraceToolTurns={pendingTraceToolTurns}
-      renderReasoning={(model, open) => {
-        const message = model.reasoningSource && messagesById.get(model.reasoningSource);
-        const original = message || undefined;
-        const executionId = original?.sourceIds?.[0];
-        const runId = original?.originMessage?.runId ?? original?.runId;
-        if (!original || !executionId || !runId || !selection || !state) return null;
-        const current = state.generation;
-        const nonce = viewIntent.current;
-        const readable =
-          selection.canReadModelOutput &&
-          !directory?.unavailable &&
-          historyState.phase !== 'unavailable' &&
-          !selection.permissionUnavailable;
-        return renderNativeReasoning({
-          // Transport revalidation retires the reader, not the already verified display body.
-          scope: JSON.stringify([replyDisplayScope, reasoningAccessEpoch]),
-          readEpoch: state.historyEpoch,
-          authorized: selection.canReadModelOutput === true,
-          original,
-          open,
-          cache: reasoningBodies.current,
-          // A settled thinking label can still receive reasoning from the same streaming Model.
-          revision: history.current?.inlineReasoningRevision(original),
-          read: readable
-            ? (signal) =>
-                readNativeReasoning({
-                  bridge,
-                  generation: current,
-                  expectedStoreId: selection.storeId,
-                  sessionId: original.originMessage?.sessionId ?? original.sessionId,
-                  viewSessionId: selection.session.id,
-                  messageId: original.id,
-                  executionId,
-                  runId,
-                  signal,
-                  isCurrent: () =>
-                    generation.current === current &&
-                    viewIntent.current === nonce &&
-                    selected.current === selection.session.id,
-                })
-            : undefined,
-        });
-      }}
+      renderReasoning={renderThought}
+      renderReasoningPreview={(model) => renderThought(model, true, true)}
       turnActivity={turnActivity}
       notices={
         <>

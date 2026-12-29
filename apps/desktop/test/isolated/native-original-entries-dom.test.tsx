@@ -331,7 +331,7 @@ test('original Markdown path callbacks apply only to the automatic verified body
     opened: string[] = [];
   const content = [
     '[原文件](space%20%E9%9B%AA.txt) [外链](https://example.com) [定位](#part)',
-    '[交付文件](file:///outside "kite:deliver") [远程文件](file://host/share/file.txt)',
+    '[交付文件](file:///outside "文件说明") [远程文件](file://host/share/file.txt)',
     '![图片](https://invalid/image.png)',
   ].join(' ');
   const message: Message = {

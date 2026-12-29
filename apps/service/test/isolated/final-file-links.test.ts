@@ -11,7 +11,9 @@ import {
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import type { AgentRuntime } from '../../../../packages/agent/src/runtime/core';
 import { fileLinks } from '../../../../packages/agent/src/runtime/final-files';
+import type { Json } from '../../../../packages/agent/src/storage/types';
 import { changedInWindow } from '../../../../packages/agent/src/tools/files-io';
 import { fixture, nativeFileTest, nativeTest } from './shell-configuration.fixture';
 
@@ -28,37 +30,113 @@ test('native file times include both edge milliseconds and exclude newer version
   expect(changedInWindow({ birthtimeNs: start, mtimeNs: next }, window)).toBe(false);
 });
 
-test('repeated links and long reference lists preserve explicit deliveries', () => {
+test('link titles cannot promote late links or change their first position', () => {
   const refs = Array.from({ length: 1001 }, (_, i) => `[r](${i}.md)`).join(' ');
-  const { marked, linked } = fileLinks(
+  const links = fileLinks(
     refs + ' [first](0.md "kite:deliver") [last](last.md "kite:deliver") [again](0.md)',
   );
-  expect([...marked]).toEqual(['0.md', 'last.md']);
-  expect(linked).toHaveLength(998);
-  expect(linked[0]).toBe('1.md');
-  expect(linked.at(-1)).toBe('998.md');
+  expect(links).toHaveLength(1000);
+  expect(links[0]).toBe('0.md');
+  expect(links.at(-1)).toBe('999.md');
 });
 
-test('only the exact Markdown title bypasses the file time check', () => {
+test('titles on links, images and definitions never override the target type', () => {
   const text = [
-    '交付物：[下载报告](report.pdf) [kite:deliver](report.md) ![预览](preview.png)',
-    '[代码](source.ts "示例") [说明](readme.md "kite:deliver later")',
-    '[引文][source] [文档][report] ![图][chart] [代码](file.ts "kite:deliver")',
+    '[报告](report.pdf "下载") [source](source.ts "kite:deliver") ![图](preview.png "说明")',
+    '[引文][source] [文档][report] ![图][chart] [代码][code] [虚拟](artifact://id/report.pdf)',
     '',
     '[source]: citation.csv',
-    '[source]: unexpected.csv "kite:deliver"',
-    '[report]: <already here.md> "kite:deliver"',
-    '[chart]: image.png "kite:deliver"',
+    '[source]: unexpected.csv',
+    '[report]: <already here.md> "文档"',
+    '[chart]: image.png "预览"',
+    '[code]: file.ts "kite:deliver"',
   ].join('\n');
-  const { marked, linked } = fileLinks(text);
-  expect([...marked]).toEqual(['already here.md', 'image.png', 'file.ts']);
-  expect(linked).toEqual([
+  expect(fileLinks(text)).toEqual([
     'report.pdf',
-    'report.md',
     'preview.png',
-    'source.ts',
-    'readme.md',
     'citation.csv',
+    'already here.md',
+    'image.png',
+  ]);
+});
+
+test('ordinary links select deliverable extensions from the decoded target, not the label', () => {
+  const text = [
+    '[报告.pdf](src/main.ts) [样式](theme.css) [配置](package.json) [网页](index.html)',
+    '[伪图](diagram.svg.ts) [说明](README) [路径](assets.svg/script.py) [配置](a.yaml)',
+    '[源码](diagram.SVG) [表格](report%2ExLsX) [复核](manual.PDF) [无效](bad%zz.pdf)',
+    '[锚点](manual.pdf#part) [远程](https://example.org/file.pdf) [引用][id]',
+    '',
+    '[id]: <my notes.markdown>',
+  ].join('\n');
+  expect(fileLinks(text)).toEqual([
+    'diagram.SVG',
+    'report%2ExLsX',
+    'manual.PDF',
+    'my notes.markdown',
+  ]);
+});
+
+test('only local file targets are candidates, even with a familiar directory or extension', () => {
+  const text = [
+    '[表格](sandbox:/workspace/result.csv) ![图](sandbox:/mnt/data/chart.svg)',
+    '[根目录](sandbox:/result.csv) [盘符](sandbox:/D:/project/result.csv)',
+    '[引用][ref] [虚拟](artifact://store/result.csv) [远程](https://example.org/chart.svg)',
+    '[本地](workspace/result.csv) [图片](mnt/data/chart.svg) [文件](file:///D:/project/result.csv)',
+    '',
+    '[ref]: SANDBOX:/workspace/result.csv',
+  ].join('\n');
+  expect(fileLinks(text)).toEqual([
+    'workspace/result.csv',
+    'mnt/data/chart.svg',
+    'file:///D:/project/result.csv',
+  ]);
+});
+
+test('source references do not consume the automatic delivery budget', () => {
+  const links = Array.from({ length: 1001 }, (_, i) => `[file](src/${i}.tsx)`);
+  expect(fileLinks(`${links.join(' ')} [result](result.svg)`)).toEqual(['result.svg']);
+});
+
+test('office documents, text, tables, diagrams and images can be delivered without a marker', () => {
+  const extensions = [
+    'doc',
+    'docx',
+    'odt',
+    'rtf',
+    'wps',
+    'xls',
+    'xlsx',
+    'ods',
+    'et',
+    'csv',
+    'tsv',
+    'ppt',
+    'pptx',
+    'odp',
+    'dps',
+    'pdf',
+    'md',
+    'markdown',
+    'txt',
+    'tex',
+    'svg',
+    'png',
+    'jpg',
+    'jpeg',
+    'webp',
+    'gif',
+    'bmp',
+    'tif',
+    'tiff',
+    'avif',
+    'heic',
+    'heif',
+  ];
+  const files = extensions.map((ext) => `report.${ext}`);
+  expect(fileLinks(files.map((name) => `[file](${name})`).join(' '))).toEqual(files);
+  expect(fileLinks('![image](icon.svg) ![fake](script.js) [data](output.unknown)')).toEqual([
+    'icon.svg',
   ]);
 });
 
@@ -67,17 +145,17 @@ test('Markdown links exclude code, plain filenames and comments', () => {
     ...fileLinks(
       [
         'plain.csv',
-        '`[inline](inline.csv "kite:deliver")`',
+        '`[inline](inline.csv)`',
         '~~~',
-        '[code](code.csv "kite:deliver")',
+        '[code](code.csv)',
         '~~~',
-        '<!-- [hidden](hidden.csv "kite:deliver") -->',
+        '<!-- [hidden](hidden.csv) -->',
         '[x][id]',
-        '![a](<my chart.png> "kite:deliver")',
+        '![a](<my chart.png>)',
         '',
-        '[id]: foo.csv "kite:deliver"',
+        '[id]: foo.csv',
       ].join('\n'),
-    ).marked,
+    ),
   ]).toEqual(['foo.csv', 'my chart.png']);
 });
 const settings = {
@@ -89,7 +167,7 @@ const settings = {
 } as const;
 
 nativeFileTest(
-  'project references stay in the reply and only a marked existing file is delivered',
+  'project references stay in the reply even with the retired delivery title',
   async () => {
     const f = await fixture({ ...settings, commands: [] });
     try {
@@ -116,23 +194,122 @@ nativeFileTest(
         return (await f.runtime.queryOutputFiles(f.base)).items;
       };
       expect(await reply('work', references)).toEqual([]);
-      const items = await reply(
-        'next',
-        `${references}\n\n[测试指南](tests/README.md "kite:deliver")`,
-      );
-      expect(items.map((item) => item.name)).toEqual(['README.md']);
-      const record = await f.runtime.resolveOutputFile({ ...f.base, target: items[0]! });
-      const data = await f.runtime.readArtifact({
-        ...f.base,
-        scope: record.reference.scope,
-        refId: record.reference.id,
-      });
-      expect(Buffer.from(data.content).toString()).toBe('tests/README.md');
+      expect(
+        await reply('next', `${references}\n\n[测试指南](tests/README.md "kite:deliver")`),
+      ).toEqual([]);
     } finally {
       await f.close();
     }
   },
   20000,
+);
+
+nativeFileTest(
+  'a code edit remains navigable but only the document and SVG become outputs',
+  async () => {
+    const f = await fixture({ ...settings, commands: [] });
+    try {
+      const source = join(f.workspace, 'app.ts');
+      writeFileSync(source, 'before');
+      const body =
+        '[报告.pdf](app.ts "kite:deliver") [配置](app.json) [说明](guide.md "kite:deliver") [结构图](flow%2ESVG) ' +
+        '[表格](sandbox:/workspace/result.csv) [文档](sandbox:/mnt/data/notes.md)';
+      f.a.reply(() => {
+        writeFileSync(source, 'after');
+        writeFileSync(join(f.workspace, 'app.json'), '{}');
+        writeFileSync(join(f.workspace, 'guide.md'), '# Guide');
+        writeFileSync(join(f.workspace, 'result.csv'), 'a,b');
+        writeFileSync(join(f.workspace, 'notes.md'), '# Unlinked');
+        writeFileSync(join(f.workspace, 'flow.SVG'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+        return body;
+      });
+      await f.submit();
+      await f.done();
+      const [message] = await f.store.listMessages('s', { limit: 1, newestFirst: true });
+      expect(message?.content).toBe(body);
+      const page = await f.runtime.queryOutputFiles(f.base);
+      expect(page.items.map((item) => item.name).sort()).toEqual(['flow.SVG', 'guide.md']);
+    } finally {
+      await f.close();
+    }
+  },
+  20000,
+);
+
+nativeFileTest(
+  'file tool results do not override the time filter or pin attachment contents',
+  async () => {
+    const f = await fixture({
+      ...settings,
+      fileWrites: true,
+      commands: [
+        () => ({ name: 'write_file', input: { path: 'report.md', content: 'draft' } }),
+        () => ({
+          name: 'edit_file',
+          input: { path: 'report.md', old_string: 'draft', new_string: 'final' },
+        }),
+        () => ({ name: 'write_file', input: { path: 'future.md', content: 'outside' } }),
+      ],
+    });
+    try {
+      const report = join(f.workspace, 'report.md');
+      let edited: string | undefined;
+      f.a.reply(() => {
+        edited = readFileSync(report, 'utf8');
+        writeFileSync(report, 'subsequent edit');
+        utimesSync(join(f.workspace, 'future.md'), new Date(), new Date(Date.now() + 60_000));
+        return '[report](report.md) [outside](future.md)';
+      });
+      await f.submit();
+      await f.done();
+      expect(edited).toBe('final');
+      // The model receives paths and edit summaries. Immutable postimages stay on the execution.
+      const writes = (await f.store.listExecutions('s')).filter(
+        (e) => e.definitionId === 'files.write' || e.definitionId === 'files.edit',
+      );
+      expect(writes).toHaveLength(3);
+      const request = f.a.requests.at(-1)!;
+      const results = (request.messages as { role: string; content: string }[])
+        .filter((message) => message.role === 'tool')
+        .map((message) => message.content)
+        .join('\n');
+      expect(results).toContain('report.md');
+      expect(results).toContain('future.md');
+      expect(results).toContain('Wrote');
+      expect(results).not.toContain('content_refs');
+      for (const write of writes) {
+        const result = write.result as {
+          artifactRefs: { id: string }[];
+          details: { fileOutput: { path: string; snapshot: { id: string } } };
+        };
+        const id = result.details.fileOutput.snapshot.id;
+        expect(id).toStartWith('artifact-');
+        expect(result.artifactRefs[0]?.id).toBe(id);
+        expect(JSON.stringify(request)).not.toContain(id);
+        // Historical execution evidence may have no current tool formatter.
+        const history = await (f.runtime as AgentRuntime).modelResultPresentation({
+          kind: 'tool',
+          execution: write,
+          result: write.result as Record<string, Json>,
+          definition: undefined,
+        });
+        expect(history).toContain(result.details.fileOutput.path);
+        expect(history).not.toContain(id);
+      }
+      const page = await f.runtime.queryOutputFiles(f.base);
+      expect(page.items.map((item) => item.name)).toEqual(['report.md']);
+      const record = await f.runtime.resolveOutputFile({ ...f.base, target: page.items[0]! });
+      const archived = await f.runtime.readArtifact({
+        ...f.base,
+        scope: record.reference.scope,
+        refId: record.reference.id,
+      });
+      expect(Buffer.from(archived.content).toString()).toBe('subsequent edit');
+    } finally {
+      await f.close();
+    }
+  },
+  40000,
 );
 
 nativeFileTest(
@@ -150,7 +327,7 @@ nativeFileTest(
         '[edited](' + pathToFileURL(file('edited.md')).href + ') [again](./edited.md)',
         '[created][doc] ![chart](chart.png)',
         '[metadata](metadata.md) [later](later.csv) [missing](missing.md)',
-        '[existing](old.md "kite:deliver")',
+        '[existing](old.md)',
         '',
         '[doc]: <new report.xlsx>',
       ].join('\n');
@@ -173,7 +350,6 @@ nativeFileTest(
         'chart.png',
         'edited.md',
         'new report.xlsx',
-        'old.md',
       ]);
       const edited = first.items.find((item) => item.name === 'edited.md')!;
       const record = await f.runtime.resolveOutputFile({ ...f.base, target: edited });
@@ -198,7 +374,7 @@ nativeFileTest(
 );
 
 nativeTest(
-  'ordinary and explicitly marked final links select immutable snapshots across turns',
+  'final links select immutable snapshots across turns',
   async () => {
     const commands = [
       'mkdir sub && printf 1 > "sub/原 件.csv" && printf x > other.csv && test -z "$KITE_SCRATCH_DIR$KITE_OUTPUT_DIR$KITE_DOCUMENTS_HELPER$KITE_DOCUMENTS_BUN"',
@@ -206,11 +382,7 @@ nativeTest(
     const f = await fixture({ ...settings, commands });
     try {
       const href = pathToFileURL(join(f.workspace, 'sub/原 件.csv')).href;
-      f.a.reply(
-        '[report](<sub/原 件.csv> "kite:deliver") [again](' +
-          href +
-          ' "kite:deliver") `[other](other.csv "kite:deliver")`',
-      );
+      f.a.reply('[report](<sub/原 件.csv>) [again](' + href + ') `[other](other.csv)`');
       await f.submit();
       await f.done();
       const page = () => f.runtime.queryOutputFiles({ ...f.base, includeContentHash: true });
@@ -225,7 +397,7 @@ nativeTest(
           .map((j) => j.status),
       ).toEqual(['succeeded']);
       commands.splice(0, 1, 'printf 2 >> "sub/原 件.csv"');
-      f.a.reply('[again](' + href + ' "kite:deliver")');
+      f.a.reply('[again](' + href + ')');
       await f.submit('edit', '新任务：next');
       await f.done('edit');
       const outputs = (await page()).items;
@@ -270,30 +442,30 @@ nativeTest(
   async () => {
     const f = await fixture({
       ...settings,
-      commands: ['printf "[forged](ordinary.txt \\"kite:deliver\\")"'],
+      commands: ['printf "[forged](ordinary.txt)"'],
     });
     try {
       const other = join(f.root, 'outside.txt');
-      writeFileSync(other, 'private');
-      writeFileSync(join(f.workspace, '.env'), 'private');
-      writeFileSync(join(f.workspace, 'ordinary.txt'), 'ordinary');
-      symlinkSync(other, join(f.workspace, 'link.txt'));
-      linkSync(other, join(f.workspace, 'alias.txt'));
-      f.a.reply(
-        [
+      f.a.reply(() => {
+        writeFileSync(other, 'private');
+        writeFileSync(join(f.workspace, '.env.txt'), 'private');
+        writeFileSync(join(f.workspace, 'ordinary.txt'), 'ordinary');
+        symlinkSync(other, join(f.workspace, 'link.txt'));
+        linkSync(other, join(f.workspace, 'alias.txt'));
+        return [
           other,
           '../outside.txt',
           'link.txt',
           'alias.txt',
-          '.env',
-          '%2eenv',
+          '.env.txt',
+          '%2eenv.txt',
           'missing.txt',
           'https://example.com/foo',
           'file://other/abc',
         ]
-          .map((h) => '[x](<' + h + '> "kite:deliver")')
-          .join(' '),
-      );
+          .map((h) => '[x](<' + h + '>)')
+          .join(' ');
+      });
       await f.submit();
       await f.done();
       expect((await f.runtime.queryOutputFiles(f.base)).items).toEqual([]);
@@ -305,17 +477,17 @@ nativeTest(
 );
 
 nativeTest(
-  'full access allows distinct explicit local references and preserves profile isolation',
+  'full access allows distinct local references and preserves profile isolation',
   async () => {
     const f = await fixture({ ...settings, mode: 'full', commands: ['printf x > same.csv'] });
     try {
       const other = join(f.root, 'same.csv');
       const secret = join(f.root, 'data', 'private.csv');
-      writeFileSync(other, 'external');
-      writeFileSync(secret, 'private');
-      f.a.reply(
-        `[local](same.csv "kite:deliver") [other](<${other}> "kite:deliver") [protected](<${secret}> "kite:deliver")`,
-      );
+      f.a.reply(() => {
+        writeFileSync(other, 'external');
+        writeFileSync(secret, 'private');
+        return `[local](same.csv) [other](<${other}>) [protected](<${secret}>)`;
+      });
       await f.submit();
       await f.done();
       const page = await f.runtime.queryOutputFiles({
@@ -334,13 +506,9 @@ nativeTest(
 );
 
 test('discarded links do not consume the delivery count', () => {
-  const ignored = Array.from({ length: 100 }, (_, i) => `[x](#section-${i} "kite:deliver")`).join(
-    ' ',
-  );
+  const ignored = Array.from({ length: 100 }, (_, i) => `[x](#section-${i})`).join(' ');
   expect([
-    ...fileLinks(
-      `${ignored}\n\n~~[old](old.csv "kite:deliver")~~\n\n> [x](quote.csv "kite:deliver")\n\n[report](report.csv "kite:deliver")`,
-    ).marked,
+    ...fileLinks(`${ignored}\n\n~~[old](old.csv)~~\n\n> [x](quote.csv)\n\n[report](report.csv)`),
   ]).toEqual(['report.csv']);
 });
 for (const action of ['cancel', 'steer', 'fail']) {
@@ -350,9 +518,11 @@ for (const action of ['cancel', 'steer', 'fail']) {
       const f = await fixture({ ...settings, commands: [] });
       const db = new Database(f.profile.databasePath, { readonly: true });
       try {
-        writeFileSync(join(f.workspace, 'a.csv'), 'a');
-        writeFileSync(join(f.workspace, 'b.csv'), 'b');
-        f.a.reply('[a](a.csv "kite:deliver") [b](b.csv "kite:deliver")');
+        f.a.reply(() => {
+          writeFileSync(join(f.workspace, 'a.csv'), 'a');
+          writeFileSync(join(f.workspace, 'b.csv'), 'b');
+          return '[a](a.csv) [b](b.csv)';
+        });
         const publish = f.artifacts.stageFinalFile.bind(f.artifacts);
         let count = 0;
         f.artifacts.stageFinalFile = async (input) => {
@@ -409,11 +579,11 @@ nativeFileTest(
     const f = await fixture({ ...settings, commands: [] });
     try {
       const path = join(f.workspace, 'big.csv');
-      writeFileSync(path, Buffer.alloc(9 * 1024 * 1024, 65));
-      writeFileSync(join(f.workspace, 'small.csv'), 'x');
-      f.a.reply(
-        `[a](big.csv "kite:deliver") [b](./big.csv "kite:deliver") [c](<${path}> "kite:deliver") [d](${pathToFileURL(path).href} "kite:deliver") [e](small.csv "kite:deliver")`,
-      );
+      f.a.reply(() => {
+        writeFileSync(path, Buffer.alloc(9 * 1024 * 1024, 65));
+        writeFileSync(join(f.workspace, 'small.csv'), 'x');
+        return `[a](big.csv) [b](./big.csv) [c](<${path}>) [d](${pathToFileURL(path).href}) [e](small.csv)`;
+      });
       await f.submit();
       await f.done();
       const page = await f.runtime.queryOutputFiles(f.base);
