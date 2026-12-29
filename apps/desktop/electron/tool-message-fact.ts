@@ -37,24 +37,7 @@ import {
 import { nativeMcpServerName } from './mcp-tool-label';
 import { nativeText } from './native-copy';
 import { numericShellStopReceipt } from './numeric-shell-stop-receipt';
-import { nativeLocalToolImageType, nativeMcpImageReceipt, nativeToolImages } from './tool-images';
-
-function receiptImages(execution: Execution) {
-  try {
-    return nativeToolImages(execution);
-  } catch (error) {
-    // A damaged generated attachment must not suppress its receipt or its
-    // neighbours. Grant no preview, and leave the original reader fail-closed.
-    if (
-      ((execution.definitionId === 'image.generate' && execution.definitionVersion === '1') ||
-        nativeMcpImageReceipt(execution)) &&
-      error instanceof ClientError &&
-      error.code === 'tool_images_invalid'
-    )
-      return [];
-    throw error;
-  }
-}
+import { nativeLocalToolImageType, nativeMcpImageReceipt, receiptImages } from './tool-images';
 
 const object = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === 'object' && !Array.isArray(value)

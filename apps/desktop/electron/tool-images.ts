@@ -152,3 +152,20 @@ export function nativeToolImages(execution: Execution) {
     };
   });
 }
+
+export function receiptImages(execution: Execution) {
+  try {
+    return nativeToolImages(execution);
+  } catch (error) {
+    // A damaged generated attachment must not suppress its receipt or its
+    // neighbours. Grant no preview, and leave the original reader fail-closed.
+    if (
+      ((execution.definitionId === 'image.generate' && execution.definitionVersion === '1') ||
+        nativeMcpImageReceipt(execution)) &&
+      error instanceof ClientError &&
+      error.code === 'tool_images_invalid'
+    )
+      return [];
+    throw error;
+  }
+}
