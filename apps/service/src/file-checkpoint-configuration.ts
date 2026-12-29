@@ -26,6 +26,7 @@ import {
   createScopedFileCheckpointing,
   createWorkspaceFiles,
   type EditablePlanFile,
+  type FileChangeWindow,
   type FileCheckpoint,
   type FileCheckpointCaptureProof,
   fileEditBatchTarget,
@@ -203,9 +204,17 @@ export function createDefaultFileCheckpointConfiguration(options: {
     const { binding, root } = await resolveSessionExecutionRoot(runtime, request);
     const native = createWorkspaceFiles(await workspaceFileOptions(root, binding));
     try {
-      await native.inspectIdentity(native.relativePath(input.path));
+      const identity = await native.inspectIdentity(native.relativePath(input.path), true);
       request.signal.throwIfAborted();
-      return { autoReview: 'none' as const };
+      return {
+        autoReview: 'none' as const,
+        mutationEvidence: {
+          bytes: identity.version?.size ?? null,
+          stamp: createHash('sha256')
+            .update(JSON.stringify([binding, identity]))
+            .digest('hex'),
+        },
+      };
     } catch (error) {
       request.signal.throwIfAborted();
       if (error instanceof AgentError && error.code === 'file_root_changed')
@@ -1236,6 +1245,8 @@ export function createDefaultFileCheckpointConfiguration(options: {
       full: boolean,
       seen: ReadonlySet<string>,
       aliasesOnly: boolean,
+      changedDuring: FileChangeWindow,
+      maxBytes: number,
     ) {
       const { root, binding } = bound;
       const current = await resolveSessionExecutionRoot(options.runtime(), {
@@ -1267,6 +1278,7 @@ export function createDefaultFileCheckpointConfiguration(options: {
           parent ? { ...binding, identity: parent.identity } : binding,
         )),
         strictReads: true,
+        changedDuring,
       });
       try {
         const { file } = await files.inspectIdentity(path);
@@ -1281,12 +1293,13 @@ export function createDefaultFileCheckpointConfiguration(options: {
         };
         if (seen.has(identity)) return source;
         if (aliasesOnly || seen.has(key)) return;
+        // Native reads require a positive limit. A zero budget still admits empty files.
         const { bytes, baseline } = await files.readBytes(path, {
-          maxBytes: 256 * 1024 * 1024,
+          maxBytes: Math.max(1, maxBytes),
           signal,
         });
         const objectKey = fileObjectKey(baseline);
-        if (objectKey !== identity) return;
+        if (objectKey !== identity || bytes.byteLength > maxBytes) return;
         const after = await resolveSessionExecutionRoot(options.runtime(), {
           sessionId: binding.sessionId,
         });
@@ -1463,6 +1476,7 @@ export function createDefaultFileCheckpointConfiguration(options: {
     async describeRequest(
       request: import('@kite-ai/agent/extensions').AuthorizationRequest,
       policy?: Readonly<PermissionPolicySnapshot>,
+      reviewExternal = false,
     ) {
       const skillFile = await skillFiles?.describeRequest(request);
       if (skillFile) return skillFile;
@@ -1492,7 +1506,7 @@ export function createDefaultFileCheckpointConfiguration(options: {
         }
       }
       const special =
-        (await images.describeRequest(request)) ??
+        (await images.describeRequest(request, false, reviewExternal)) ??
         (await planFiles.describeRequest(request)) ??
         (await inputFiles.describeRequest(request));
       if (special)

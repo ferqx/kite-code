@@ -15,6 +15,7 @@ interface NativeStat {
   dev: string;
   ino: string;
   size: string;
+  birthtimeNs?: string;
   mtimeNs: string;
   ctimeNs: string;
   nlink: string;
@@ -270,6 +271,7 @@ export function createNativeWorkspaceFileIo(
         dev: BigInt(stat.dev),
         ino: BigInt(stat.ino),
         size: BigInt(stat.size),
+        birthtimeNs: stat.birthtimeNs == null ? undefined : BigInt(stat.birthtimeNs),
         mtimeNs: BigInt(stat.mtimeNs),
         ctimeNs: BigInt(stat.ctimeNs),
         nlink: BigInt(stat.nlink),

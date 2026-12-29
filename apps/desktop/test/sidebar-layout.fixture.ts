@@ -680,7 +680,10 @@ export async function verifyWindowsBackdropLayout(
       assert.equal(mode.radius, '0px');
       assert.equal(mode.shadow, 'none');
       assert.equal(mode.outline, 'none');
-      assert.notEqual(mode.contentBackground, 'rgba(0, 0, 0, 0)');
+      assert.equal(
+        mode.contentBackground,
+        theme === 'dark' ? 'rgb(24, 24, 24)' : 'rgb(255, 255, 255)',
+      );
       assert.equal(mode.toolbarBackground, 'rgba(0, 0, 0, 0)');
       assert.equal(mode.sidebarBackground, 'rgba(0, 0, 0, 0)');
       assert.equal(mode.contentSurfaceBackground, mode.contentBackground);
@@ -1052,7 +1055,7 @@ export async function verifyReadingColors(page: Page, theme: 'light' | 'dark') {
     return `rgb(${level}, ${level}, ${level})`;
   };
   await expect(page.getByText('Reply a', { exact: true })).toHaveCSS('color', gray(34, 224));
-  await expect(page.locator('.client-main-panel')).toHaveCSS('background-color', gray(255, 29));
+  await expect(page.locator('.client-main-panel')).toHaveCSS('background-color', gray(255, 24));
   await expect(page.locator('.user-message-body')).toHaveCSS('background-color', gray(238, 50));
   await expect(page.locator('form.composer')).toHaveCSS('background-color', gray(242, 46));
   const send = page.locator('.composer-action');

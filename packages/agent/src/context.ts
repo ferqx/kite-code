@@ -115,6 +115,8 @@ export interface ContextSources {
     signal: AbortSignal,
     seen: ReadonlySet<string>,
     aliasesOnly: boolean,
+    changedDuring: import('./output-files').FileChangeWindow,
+    maxBytes: number,
   ) => Promise<
     | {
         path: string;

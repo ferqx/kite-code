@@ -890,7 +890,13 @@ int main(void) {
         ).toEqual([
           expect.objectContaining({
             definitionId: 'task.spawn',
-            authorization: { dispatched: true },
+            authorization: {
+              dispatched: true,
+              check: expect.objectContaining({
+                decision: 'approve_once',
+                status: 'succeeded',
+              }),
+            },
           }),
           expect.objectContaining({
             definitionId: 'agent/general',

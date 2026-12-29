@@ -434,7 +434,9 @@ try {
         const label = button.textContent;
         if (
           /^(进行中|等待工具执行|正在等待|等待处理|正在停止|需要恢复|执行状态待确认)/.test(label) ||
-          (label === '思考中' && !button.querySelector('[data-status="running"]'))
+          (button.querySelector('[data-reasoning]') &&
+            label !== '已思考' &&
+            !button.querySelector('[data-status="running"]'))
         )
           probe.violations.push(`${kind}:${probe.phase}:trace_borrowed_turn_activity`);
         return {
@@ -466,7 +468,7 @@ try {
       const value = {
         phase: probe.phase,
         assistants,
-        thinking: visible.includes('思考中'),
+        thinking: !!conversation.querySelector('[data-reasoning][data-status="running"]'),
         final,
         segments,
         timer: timerText,
@@ -1029,7 +1031,7 @@ try {
   );
   await until(
     () => traceHeadings.allTextContents(),
-    (labels) => labels.length === 2 && labels[1] === '思考中',
+    (labels) => labels.length === 2 && labels[1] === '核对结果。',
     'the original Trace heading reflects the third Model phase',
   );
   assert.equal(await activeToolSteps.filter({ hasText: 'read-only.txt' }).count(), 2);
@@ -1063,13 +1065,13 @@ try {
   await setPhase('second-reasoning');
   await until(
     () => toolHeading.textContent(),
-    (value) => value === '思考中',
+    (value) => value === '核对结果。',
     'new reasoning takes over the unfinished tool Trace',
   );
   await checkBeforeReply('second-reasoning', 1);
   assert.deepEqual(
     await traceHeadings.allTextContents(),
-    ['已思考', '思考中'],
+    ['已思考', '核对结果。'],
     'only the current trace shows the current Model phase',
   );
   assert.equal(

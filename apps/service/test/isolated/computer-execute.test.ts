@@ -28,10 +28,12 @@ if (process.argv[2] === '--fixture') {
     }));
     const { fixture } = await import('./shell-configuration.fixture');
     buildDesktopAssets(root);
-    for (const mode of ['full', 'auto', 'accept_edits'] as const) {
+    for (const run of ['full', 'auto', 'accept_edits', 'history'] as const) {
+      const mode = run === 'history' ? 'auto' : run;
       const f = await fixture({
         mode,
-        review: 'approve_once',
+        includeActionHistory: run === 'history',
+        review: mode === 'auto' ? 'reject' : 'approve_once',
         hostBoundary: true,
         macosGui: true,
         desktopCli: join(root, 'desktop-assets', 'agent-desktop'),
@@ -90,6 +92,33 @@ if (process.argv[2] === '--fixture') {
             authorization: { dispatched: true },
           });
         expect(f.a.reviews).toHaveLength(0);
+        if (mode === 'auto') {
+          f.a.command(
+            'await computer.click({windowId:"w-0",state:"000000000000",name:"Delete"});await computer.status()',
+          );
+          await f.submit('grant-deny-desktop-click');
+          await f.done('grant-deny-desktop-click');
+          const after = await f.store.listExecutions('s');
+          const gate = after.find((row) => row.definitionId === 'computer.action');
+          expect(
+            gate,
+            JSON.stringify(
+              after
+                .filter((e) => e.definitionId.startsWith('computer.'))
+                .map((e) => [e.definitionId, e.status, e.result]),
+            ),
+          ).toMatchObject({
+            status: 'failed',
+            authorization: { dispatched: false, check: { decision: 'reject' } },
+          });
+          expect(f.a.reviews).toHaveLength(1);
+          expect(f.a.reviews[0]).toMatchObject({
+            purpose: 'tool_action',
+            domain: 'computer',
+            operation: 'click',
+          });
+          expect(after.filter((e) => e.definitionId === 'shell.command')).toHaveLength(2);
+        }
         if (mode === 'full') {
           f.a.command(
             'await computer.status(); await computer.click({name:"wrong"}); await computer.status()',

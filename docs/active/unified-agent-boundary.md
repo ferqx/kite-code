@@ -105,9 +105,9 @@ Service 为新派发封存同批续跑及批次状态资格。父回复结束后
 
 附件原件由 Artifact Store 保存。宿主通过[资源绑定](../../packages/agent/src/runtime/artifacts.ts)提供项目外的只读文件路径，按活动执行身份重新授权。macOS 的扩展名地址由 Artifact Store 在原件所在分片中生成，同一内容不产生第二份字节。同一项目不共享其他会话的输入权限。资源不会参与项目复制、写回或 Git 变更。
 
-[最终回复文件关联](../../packages/agent/src/runtime/final-files.ts)读取主会话成功收尾时的完整助手正文，排除引用块、删除线和代码。按规范路径和文件身份去重后才计入交付配额。每个已核验的链接按原消息和实际目标关联，单个路径解析失败不阻塞完成。桌面点击按原轮次唯一匹配并重新准入产物。文件字节可以提前暂存，只有成功完成事务才共同登记会话引用和交付记录。被取消、被追加输入替代或失败的尝试不会留下可读的会话引用。
+[最终回复文件关联](../../packages/agent/src/runtime/final-files.ts)读取主会话成功收尾时的完整助手正文，排除引用块、删除线和代码。普通本地 Markdown 链接和图片先按解码后目标文件名的扩展名筛选，使用[交付类型规则](../handbook/features/sessions.md#回复中的文件交付)。不符合条件的链接不占候选名额，也不触发宿主读取。宿主统一用受控句柄核验创建或最后写入时间是否落在本轮，未命中时不读正文。链接标题不影响候选顺序、文件类型或时间核验。按规范路径和文件身份去重后才计入交付配额。Agent 把本次可用的字节数传给宿主，超额时只跳过该文件，继续核对后续候选。每个已核验的链接按原消息和实际目标关联，单个路径解析失败不阻塞完成。桌面点击按原轮次唯一匹配并重新准入产物。文件字节可以提前暂存，只有成功完成事务才共同登记会话引用和交付记录。被取消、被追加输入替代或失败的尝试不会留下可读的会话引用。
 
-[Service](../../apps/service/src/file-checkpoint-configuration.ts)复核受信任的执行根、文件权限和身份。Store 在成功完成 Run 的事务中核对最终消息、模型执行和不可变引用。链接表明交付意图，不能证明文件作者或授予额外权限。完成事务重新核对执行根和信任、模式版本。拒绝过时授权下的整批文件，保留正常回复。核对本轮项目修订记录中的原文件身份和基线摘要，排除隔离写入失败后未改变的旧文件。
+[Service](../../apps/service/src/file-checkpoint-configuration.ts)复核受信任的执行根、文件权限和身份。Store 在成功完成 Run 的事务中复核最终消息、模型执行和不可变引用。文件时间无法证明文件作者，也不授予额外权限。内置写入和编辑的快照引用保存在执行记录中，不作为内容引用回传给模型。完成事务重新核对执行根和信任、模式版本。拒绝过时授权下的整批文件，保留正常回复。核对本轮项目修订记录中的原文件身份和基线摘要，排除隔离写入失败后未改变的旧文件。
 
 以下 Shell 暂存和项目副本规则保留给历史收集器。默认 Service 已取消单次 Job 自动交付。
 普通 macOS 离线工作区调用的[附件隔离](../../packages/agent/src/execution-runtime/README.md)单独按当前选择和 Job 身份执行。默认 Service 已取消单次 Job 自动交付。以下输出暂存说明仅适用于旧收集器。
@@ -145,7 +145,7 @@ Native 编辑重发在 Main 固定原 Store、Session、上下文选择、历史
 
 状态：active
 
-[危险 Shell 单次审核](authorization.md)在默认宿主与原 Job 权限交集中完成。macOS 运行时的第二次启动必须由原宿主确认首次进程停止并独立核权，不能从轮询、持久记录或新宿主取得启动能力。Loop 不接入文件、网络或模型审批 I/O，实际执行和恢复沿原 Store 与 Job。
+[按需审核](authorization.md)由默认宿主在实际 Tool 或 Job 的权限交集中完成。危险 Shell 与其他工具共用执行准入、模型连接和派发复核，各自限定注册身份、事实与审核指令。macOS 运行时的第二次启动必须由原宿主确认首次进程停止并独立核权，不能从轮询、持久记录或新宿主取得启动能力。Loop 不接入文件、网络或模型审批 I/O，实际执行和恢复沿原 Store 与 Job。
 
 [Execution Runtime](../../packages/agent/src/execution-runtime/README.md)是宿主内部模块。Loop 只使用既有 Job 接口。派发层通过有限回调连接[协调器](../../packages/agent/src/execution-runtime/coordinator.ts)，权限与进程后端保留原主子会话范围。浏览器、MCP 和 Git 共享进程监督原语，各自核实进程树与资源释放。
 
@@ -719,7 +719,7 @@ Web Search 的原生搜索由现有模型请求执行，普通搜索沿 Tool 审
 
 普通搜索无每轮次数上限。外部派发前按原 Tool Execution 登记去重，历史预留也继续阻止其对应执行被重派。实现和历史记录兼容见[普通网页搜索](../../packages/agent/src/tools/web-search/README.md)。
 
-默认宿主的 OpenAI/compatible 连接可显式选择 Responses；旧配置缺省仍为 Chat Completions。协议冻结在实际 Run 绑定与公开非秘密 metadata 中；定时任务继续复用同一选择和 Agent Loop，不另建模型执行器。Responses 由官方 SDK 传输，单次零内部重试、`store:false`，错误不回退其他协议。
+默认宿主的 OpenAI/compatible 连接可显式选择 Responses；旧配置缺省仍为 Chat Completions。协议冻结在实际 Run 绑定与公开非秘密 metadata 中；定时任务继续复用同一选择和 Agent Loop，不另建模型执行器。Responses 由官方 SDK 传输，单次零内部重试、`store:false`，错误不回退其他协议。开场事件里的空消息只用于匹配消息身份，已流出的正文仍须与后续可核验的完整正文一致。
 
 加密推理状态与 SDK assistant parts 只作为不透明 continuation，沿已有私有 ModelOutput Artifact 链保存、恢复并传回匹配的 endpoint/provider/model/账户/header/路由绑定；它不授予工具执行权限，也不作为用户可见消息或 Inspector 正文。取消、流异常、截断工具批次及未完成压缩不提交可重放状态；非空纯文本 length 仍按长任务续接保存原文本段与其私有 continuation，由下一 Model Execution 继续。技术契约与测试见 [AI owner](../../packages/ai/README.md) 和 [ModelOutput owner](../../packages/agent/src/model-output/README.md)。
 

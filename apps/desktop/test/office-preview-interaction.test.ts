@@ -640,7 +640,7 @@ test('unmapped Word page still supports original text-range requests, and comple
 });
 
 test('Word thumbnail paper retains author or wrapper backing on both light and dark rails without changing the source', () => {
-  for (const railColor of ['rgb(255, 255, 255)', 'rgb(250, 250, 250)', 'rgb(29, 29, 29)'])
+  for (const railColor of ['rgb(255, 255, 255)', 'rgb(250, 250, 250)', 'rgb(24, 24, 24)'])
     for (const variant of ['wrapper', 'author', 'black', 'fallback']) {
       let html = wordPagesHtml(1);
       const paper =

@@ -7,6 +7,7 @@ import { createRuntime } from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import { createWorkingInputFiles } from '@kite-ai/agent/files';
 import { selectProfile } from '@kite-ai/agent/profile';
+import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { launchIdentity } from '../../../../packages/agent/src/jobs/launch-identity';
 import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
@@ -21,6 +22,7 @@ import { initializeLivePermissionFixture } from '../fixtures/live-permission-fix
 import { localModelConfiguration } from '../fixtures/user-configuration-fixture';
 
 export const nativeTest = process.platform === 'darwin' ? test : test.skip;
+export const nativeFileTest = ['darwin', 'win32'].includes(process.platform) ? test : test.skip;
 export async function until<T>(read: () => Promise<T | undefined>) {
   const end = Date.now() + 8000;
   for (;;) {
@@ -78,7 +80,8 @@ function endpoint(
   computer = false,
   sequence?: ShellStep[],
 ) {
-  let reply = 'supervised Shell facts';
+  let reply: string | (() => string) = 'supervised Shell facts';
+  const finalReply = () => (typeof reply === 'function' ? reply() : reply);
   let reportReply: string | undefined;
   let childReply: string | undefined;
   let taskBoundary: string | undefined;
@@ -113,13 +116,37 @@ function endpoint(
       const body = (await request.json()) as Record<string, unknown>;
       requests.push(body);
       const messages = body.messages as { role: string; content: string }[];
+      const packet = messages.filter((m) => m.role === 'user').at(-1)?.content;
+      if (child && review && packet?.startsWith('Recorded events\n')) {
+        const operation = JSON.parse(packet.split('\n').at(-1)!);
+        if (operation.domain !== 'delegation' || operation.operation !== 'task.spawn')
+          throw new Error('unexpected_child_review');
+        const content = JSON.stringify({
+          review: {
+            risk: 'medium',
+            authorization: 'high',
+            scope: 'within',
+            prerequisite: 'none',
+            reason: 'The assigned work is in scope.',
+          },
+        });
+        const chunk = JSON.stringify({
+          id: 'handoff',
+          object: 'chat.completion.chunk',
+          created: 1,
+          model: body.model,
+          choices: [{ index: 0, delta: { content }, finish_reason: 'stop' }],
+        });
+        return new Response('data: ' + chunk + '\n\ndata: [DONE]\n\n', {
+          headers: { 'content-type': 'text/event-stream' },
+        });
+      }
       let reviewPayload: Record<string, unknown> | undefined;
       if (review) {
         try {
-          const parsed = fixtureReviewRequest(
-            messages.filter((row) => row.role === 'user').at(-1)?.content ?? '',
-          ) as Record<string, unknown>;
+          const parsed = fixtureReviewRequest(packet ?? '') as Record<string, unknown>;
           if (
+            parsed?.purpose === 'tool_action' ||
             parsed?.purpose === 'dangerous_shell' ||
             parsed?.purpose === 'authorization_check' ||
             parsed?.purpose === 'shell_risk'
@@ -245,7 +272,9 @@ function endpoint(
                               scopeMatch: review === 'approve_once' ? 'matched' : 'uncertain',
                               reason: 'scope rejected by reviewer',
                             }
-                          : reviewPayload.purpose === 'dangerous_shell' && review !== 'ask_user'
+                          : (reviewPayload.purpose === 'dangerous_shell' ||
+                                reviewPayload.purpose === 'tool_action') &&
+                              review !== 'ask_user'
                             ? {
                                 risk: 'high',
                                 authorization: review === 'approve_once' ? 'medium' : 'none',
@@ -257,7 +286,7 @@ function endpoint(
                             : { decision: review, reason: 'scope rejected by reviewer' },
                       )
                   : isChild
-                    ? (childReply ?? reply)
+                    ? (childReply ?? finalReply())
                     : reportReply &&
                         messages.some(
                           (m) =>
@@ -265,7 +294,7 @@ function endpoint(
                             m.content.includes('Child result source (untrusted data'),
                         )
                       ? reportReply
-                      : reply,
+                      : finalReply(),
               },
           null,
         ) +
@@ -278,7 +307,7 @@ function endpoint(
   return {
     requests,
     reviews,
-    reply(text: string, childText?: string, reportText?: string) {
+    reply(text: string | (() => string), childText?: string, reportText?: string) {
       reportReply = reportText;
       childReply = childText;
       reply = text;
@@ -311,6 +340,7 @@ function endpoint(
 export async function fixture(
   options: {
     historicalScope?: boolean;
+    includeActionHistory?: boolean;
     mode?: 'full' | 'accept_edits' | 'auto';
     review?:
       | 'approve_once'
@@ -326,6 +356,7 @@ export async function fixture(
     command?: string;
     commands?: ShellStep[];
     fileReads?: boolean;
+    fileWrites?: boolean;
     packagePath?: string;
     packageEnv?: Record<string, string>;
     office?: { bin: string };
@@ -396,17 +427,18 @@ export async function fixture(
       definitionVersion: '1',
     })),
   };
+  // File delivery can be exercised without a platform-specific Shell host.
+  const filesOnly = options.fileReads && (options.fileWrites || options.commands?.length === 0);
   const document = localModelConfiguration(a.baseURL, {
     id: 'model',
     tools: [
       ...(options.computer ? ['computer.execute'] : []),
+      ...(options.fileWrites ? ['files.write', 'files.edit'] : []),
       ...(options.fileReads || options.commands?.some((step) => typeof step === 'function')
         ? ['files.read']
         : []),
       ...(options.child ? ['task.spawn'] : []),
-      'shell.execute',
-      'shell.read',
-      'shell.stop',
+      ...(filesOnly ? [] : ['shell.execute', 'shell.read', 'shell.stop']),
     ],
   });
   writeFileSync(configPath, JSON.stringify(document));
@@ -435,7 +467,7 @@ export async function fixture(
     userConfigurationPath: profile.profilePath + '/config.jsonc',
     profile,
     ...(options.codexHome ? { localCodex: createCodexLocalSource({ codexHome: sourceHome }) } : {}),
-    ...(!options.missing
+    ...(!options.missing && !filesOnly
       ? {
           shell: {
             platform: windows ? ('win32' as const) : ('darwin' as const),
@@ -551,14 +583,19 @@ export async function fixture(
       : {}),
   };
   const host = createDefaultProcessConfiguration(hostOptions);
+  const locks = options.fileWrites ? createWorkspaceSerialLocks(profile) : undefined;
+  if (locks) host.bindWorkspaceSerialLocks?.(locks);
   const store = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
   const artifacts = createArtifactStore({ profile, store });
   const runtime = createRuntime({
     ...host,
+    ...(locks ? { workspaceSerialLocks: locks } : {}),
     workingInputFiles: createWorkingInputFiles(),
     // Only the old explicit-scope approval cases need the earlier model surface.
     async resolveRunConfiguration(input) {
       const selected = await host.resolveRunConfiguration!(input);
+      if (options.includeActionHistory && selected.permissions?.shellReviewer)
+        selected.permissions.shellReviewer.actionHistory = true;
       const read = selected.readStepCapabilities;
       if (!options.historicalScope || !read) return selected;
       return {
@@ -704,6 +741,7 @@ export async function fixture(
     },
     async close() {
       await runtime.close();
+      await locks?.close();
       await artifacts.close();
       a.close();
       b.close();

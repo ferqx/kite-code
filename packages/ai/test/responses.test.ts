@@ -203,6 +203,34 @@ for (const source of [
     }
   });
 
+test('Responses accepts an empty completed placeholder before Codex streams the message', async () => {
+  const text = '[报告](report.md)';
+  const { item } = completedText('msg_placeholder', 0, [], text);
+  const f = endpoint(() =>
+    sse(
+      created() +
+        event('response.output_item.added', { output_index: 0, item: { ...item, content: [] } }) +
+        event('response.output_text.delta', {
+          output_index: 0,
+          item_id: item.id,
+          content_index: 0,
+          delta: text,
+        }) +
+        event('response.output_item.done', { output_index: 0, item }) +
+        completed([item]),
+    ),
+  );
+  try {
+    const events = await collect(f.adapter);
+    expect(events.filter((part) => part.type === 'text_delta')).toEqual([
+      { type: 'text_delta', text },
+    ]);
+    expect(events.at(-1)).toMatchObject({ type: 'finish', reason: 'stop' });
+  } finally {
+    f.close();
+  }
+});
+
 test('Responses terminal counts supersede early partial usage and retain verified cache writes', async () => {
   const message = completedText('msg_first', 0, [], 'The complete answer.');
   const early = event('response.in_progress', {

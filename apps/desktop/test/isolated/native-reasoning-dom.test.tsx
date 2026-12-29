@@ -582,6 +582,7 @@ test('verified reasoning survives a read epoch without reviving revoked, unrelat
   let available = true;
   let authorized = true;
   let open = true;
+  let preview = false;
   let mounted = 0;
   const render = () =>
     act(async () => {
@@ -592,6 +593,7 @@ test('verified reasoning survives a read epoch without reviving revoked, unrelat
             scope: JSON.stringify([scope, accessEpoch]),
             original: message,
             open,
+            preview,
             revision,
             readEpoch: epoch,
             authorized,
@@ -614,6 +616,23 @@ test('verified reasoning survives a read epoch without reviving revoked, unrelat
   try {
     const feedback = () =>
       host.querySelector<HTMLElement>('[data-reasoning-read-state]')?.dataset.reasoningReadState;
+    preview = true;
+    await render();
+    expect(host.textContent).toBe('思考中');
+    await finish('\n  第一段\r\n续行\r\n  \r\n第二段');
+    expect(host.textContent).toBe('第一段\r\n续行');
+    revision = '2';
+    await render();
+    expect(reads).toBe(1);
+    revision = '1';
+    authorized = false;
+    await render();
+    expect(host.textContent).toBe('');
+    authorized = true;
+    preview = false;
+    reads = 0;
+    pending.length = 0;
+    mounted++;
     available = false;
     await render();
     expect(feedback()).toBe('unavailable');

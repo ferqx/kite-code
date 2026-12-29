@@ -87,9 +87,9 @@ nativeTest(
       if printf bad > "$src"; then exit 2; fi
       /bin/sh -c 'cat "$1"' worker "$src" > raw
       test "$(cat raw)" = alpha
-      tr a-z A-Z < raw > "result.dat"
+      tr a-z A-Z < raw > "result.txt"
       printf intermediate > draft`);
-      f.a.reply('[result](result.dat)');
+      f.a.reply('[result](result.txt)');
       await submit(f, 'original', [upload]);
       const initial = await jobs(f);
       expect(
@@ -98,7 +98,7 @@ nativeTest(
       ).toEqual(['succeeded']);
       expect(readFileSync(path!, 'utf8')).toBe('alpha');
       const source = await until(async () => (await f.runtime.queryOutputFiles(f.base)).items[0]);
-      expect(source.name).toBe('result.dat');
+      expect(source.name).toBe('result.txt');
       writeFileSync(join(f.workspace, source.name), 'unrelated');
       const selected = await f.runtime.prepareInputFromOutput({
         expectedStoreId: f.base.expectedStoreId,
@@ -117,15 +117,15 @@ nativeTest(
       test ! -e previous
       test "$(cat '${next}')" = ALPHA
       mkdir "sub"
-      cp '${next}' "sub/answer.bin"`,
+      cp '${next}' "sub/answer.txt"`,
       );
       const beforeSelected = f.a.requests.length;
-      f.a.reply('[answer](sub/answer.bin)');
+      f.a.reply('[answer](sub/answer.txt)');
       await submit(f, 'second', [selected]);
       expect(JSON.stringify(f.a.requests[beforeSelected])).not.toContain('current_task');
       expect((await jobs(f)).map((j) => j.status)).toEqual(['succeeded', 'succeeded']);
       const result = await until(async () =>
-        (await f.runtime.queryOutputFiles(f.base)).items.find((e) => e.name === 'answer.bin'),
+        (await f.runtime.queryOutputFiles(f.base)).items.find((e) => e.name === 'answer.txt'),
       );
       const file = await f.runtime.resolveOutputFile({ ...f.base, target: result });
       const got = await f.runtime.readArtifact({
@@ -150,8 +150,8 @@ nativeTest(
         'failed',
       ]);
       expect((await f.runtime.queryOutputFiles(f.base)).items.map((i) => i.name).sort()).toEqual([
-        'answer.bin',
-        'result.dat',
+        'answer.txt',
+        'result.txt',
       ]);
       expect(f.a.reviews).toHaveLength(0);
     } finally {
@@ -217,12 +217,12 @@ nativeTest(
       scripts.push(`set -eu
 python3 - '${paths[0]}' '${paths[1]}' <<'PY'
 import os,sys
-with open('both.bin','xb') as result:
+with open('both.png','xb') as result:
     for arg in sys.argv[1:]:
         with open(arg,'rb') as source:
             result.write(source.read())
 PY`);
-      f.a.reply('[binary](both.bin)');
+      f.a.reply('[binary](both.png)');
       await submit(f, 'combine', uploads);
       const executed = await jobs(f);
       const out =

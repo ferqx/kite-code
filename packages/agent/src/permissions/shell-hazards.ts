@@ -3,17 +3,13 @@ import { createHash } from 'node:crypto';
 import { lstat, realpath } from 'node:fs/promises';
 import { isAbsolute, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { resolverFile, security, sensitive } from './file-path-hazards';
 import { gitQuery, gitVerbOffset } from './git-read';
 
 import type { Hazard, ShellAction, ShellRisk } from './shell-risk-types';
 
 export type { ShellAction } from './shell-risk-types';
 
-const sensitive =
-  /(?:^|[\\/=:])(?:\.env(?:\.[^/\\]*)?|\.ssh|\.aws|\.gnupg|\.npmrc|\.netrc|\.git-credentials|id_(?:rsa|ed25519|ecdsa)|[^/\\]+\.(?:pem|key|p12|pfx)|\.git[\\/]credentials)(?:[\\/]|$)/i;
-const security =
-  /(?:^|[\\/])(?:\.git[\\/](?:hooks|config)|\.github[\\/]workflows|\.ssh[\\/]authorized_keys|\.bashrc|\.zshrc|\.profile|sudoers|LaunchAgents|CurrentVersion[\\/]Run)(?:[\\/]|$)/i;
-const resolverFile = /(?:^|[\\/])(?:etc[\\/](?:hosts|resolv\.conf)|hosts\.ics)$/iu;
 const writers = new Set([
   'cp',
   'mv',

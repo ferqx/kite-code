@@ -329,8 +329,11 @@ test('General shows detected applications with icons and selects a detected targ
 test('original Markdown path callbacks apply only to the automatic verified body while unsafe schemes, images and paused bodies remain inert', async () => {
   const f = fixture(),
     opened: string[] = [];
-  const content =
-    '[原文件](space%20%E9%9B%AA.txt) [外链](https://example.com) [定位](#part) [文件协议](file:///outside) ![图片](https://invalid/image.png)';
+  const content = [
+    '[原文件](space%20%E9%9B%AA.txt) [外链](https://example.com) [定位](#part)',
+    '[交付文件](file:///outside "文件说明") [远程文件](file://host/share/file.txt)',
+    '![图片](https://invalid/image.png)',
+  ].join(' ');
   const message: Message = {
     id: 'message',
     sessionId: 's',
@@ -401,7 +404,10 @@ test('original Markdown path callbacks apply only to the automatic verified body
     expect(f.host.querySelector('.model-output-message > button')).toBeNull();
     await act(async () => completeRead(snapshot));
     expect(reads).toBe(1);
-    expect(f.host.querySelectorAll('.file-link')).toHaveLength(1);
+    expect([...f.host.querySelectorAll('.file-link')].map((node) => node.textContent)).toEqual([
+      '原文件',
+      '交付文件',
+    ]);
     await click('原文件');
     expect(opened).toEqual(['space 雪.txt']);
     expect(f.host.querySelectorAll('img')).toHaveLength(0);
@@ -417,10 +423,12 @@ test('original Markdown path callbacks apply only to the automatic verified body
     expect(fileLink.getAttribute('aria-disabled')).toBeNull();
     await click('原文件');
     expect(opened).toEqual(['space 雪.txt', 'space 雪.txt']);
+    await click('交付文件');
+    expect(opened).toEqual(['space 雪.txt', 'space 雪.txt', '/outside']);
     await render(true, true);
     expect(f.host.querySelector('.message-markdown')!.textContent).toBe('PREVIEW');
     expect(reads).toBe(1);
-    expect(opened).toHaveLength(2);
+    expect(opened).toHaveLength(3);
   } finally {
     await f.close();
   }

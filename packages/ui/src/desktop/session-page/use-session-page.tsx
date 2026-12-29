@@ -550,6 +550,7 @@ export function useSessionPage(
       openingInputIds={props.openingInputIds}
       followInputId={props.followInputId}
       renderReasoning={props.renderReasoning}
+      renderReasoningPreview={props.renderReasoningPreview}
       turnActivity={props.turnActivity}
       preserveReadingAnchor={keepAlive}
       windowHistory={props.conversationCache?.restoreInteractive !== undefined}

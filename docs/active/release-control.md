@@ -14,6 +14,8 @@
 
 本轮桌面验收覆盖安装、启动、配套 Service、更新、退出与用户数据保护。TUI 交互及 PTY 结果继续记录在工程验证中。正式分发仍需取得所发安装包的原机验证和适用的签名资格。[平台验证](execution-platform-support.md)的 formal 结果仅覆盖对应平台的候选包和原生进程测试，不能替代桌面安装、签名或公证验收。
 
+[桌面运行时](../../scripts/release/desktop-runtime.ts)须向配套 Service 提供 `undici` 的 `WebSocket`、`Agent` 和 `ProxyAgent` 导出。缺少导出会导致打包后的 Service 在会话开始前加载失败。[原生会话验证](../../apps/desktop/test/isolated/native-auto-approval-bundle.test.ts)覆盖实际加载和重开。
+
 ## 桌面 PR 与 Beta 制品
 
 [Required 的桌面作业](../../.github/workflows/required.yml)在 Windows x64 与 macOS arm64 上分别构建。构建成功后，浏览器、模型偏好、图片、文件窗口及平台专属检查分别运行；某项失败不跳过其他检查，也不将失败记为通过。文件窗口用例成功时仍核对其报告与截图。现有 macOS Electron 用例包含配套 Service 和固定响应回合，Windows Office 用例不替代已安装应用的 Agent 回合。

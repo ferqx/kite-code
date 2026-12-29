@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { extname } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import remarkCjkFriendly from 'remark-cjk-friendly/parseOnly';
 import remarkGfm from 'remark-gfm';
@@ -25,8 +26,54 @@ const parser = unified()
   .use(remarkCjkFriendly)
   .use(remarkMath)
   .freeze();
+
+// Keep automatic delivery narrower than the set of files the desktop can open.
+// Match the link target, never the visible label, alt text or a parent directory.
+const automaticExtensions = new Set([
+  '.doc',
+  '.docx',
+  '.odt',
+  '.rtf',
+  '.wps',
+  '.xls',
+  '.xlsx',
+  '.ods',
+  '.et',
+  '.csv',
+  '.tsv',
+  '.ppt',
+  '.pptx',
+  '.odp',
+  '.dps',
+  '.pdf',
+  '.md',
+  '.markdown',
+  '.txt',
+  '.tex',
+  '.svg',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.webp',
+  '.gif',
+  '.bmp',
+  '.tif',
+  '.tiff',
+  '.avif',
+  '.heic',
+  '.heif',
+]);
+
+function automaticTarget(href: string) {
+  try {
+    return automaticExtensions.has(extname(decodeURIComponent(href)).toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
 export function fileLinks(content: string) {
-  const links = new Set<string>();
+  const linked = new Set<string>();
   const tree = parser.parse(content);
   const definitions = new Map<string, string>();
   const targets: ({ url: string } | { identifier: string })[] = [];
@@ -53,13 +100,14 @@ export function fileLinks(content: string) {
       path.length > 4096 ||
       /[?#]/u.test(path) ||
       path.startsWith('//') ||
-      (/^[a-z][a-z0-9+.-]*:/i.test(path) && !/^(?:file:\/\/|[a-z]:[\\/])/i.test(path))
+      (/^[a-z][a-z0-9+.-]*:/i.test(path) && !/^(?:file:\/\/|[a-z]:[\\/])/i.test(path)) ||
+      !automaticTarget(path)
     )
       continue;
-    links.add(path);
-    if (links.size >= limits.entries) break;
+    linked.add(path);
+    if (linked.size >= limits.entries) break;
   }
-  return links;
+  return [...linked];
 }
 
 export async function finalFiles(
@@ -71,6 +119,9 @@ export async function finalFiles(
 ) {
   const { store, artifacts } = runtime.options;
   if (!read || !artifacts?.stageFinalFile) return;
+  // The first streamed token can predate the last file write. Freeze one cutoff
+  // when the complete run enters settlement, before any candidate is inspected.
+  const throughMs = Date.now();
   const { sessionId, originStoreId: storeId } = run;
   const [message] = await store.listMessages(sessionId, { limit: 1, newestFirst: true });
   const executionId = message?.sourceIds?.[0];
@@ -98,21 +149,39 @@ export async function finalFiles(
       content = full.content;
     }
   }
-  if (!content.includes('[') && !content.includes('<')) return;
+  if (!content.includes('[')) return;
+  const linked = fileLinks(content);
+  if (!linked.length) return;
+  const turn =
+    run.conversationTurnId && run.conversationTurnId !== run.id
+      ? await store.getRun(run.conversationTurnId)
+      : run;
+  if (
+    !turn ||
+    turn.originStoreId !== storeId ||
+    turn.sessionId !== sessionId ||
+    !Number.isSafeInteger(turn.createdAt) ||
+    turn.createdAt <= 0 ||
+    turn.createdAt > throughMs
+  )
+    return;
+  const window = { fromMs: turn.createdAt, throughMs };
   const records: FinalFileBatch['records'] = [];
   const seen = new Set<string>();
   const destinations = new Map<string, string[]>();
   let guard: FinalFileBatch['guard'] | undefined;
   let total = 0;
-  let aliasesOnly = false;
-  for (const href of fileLinks(content)) {
+  for (const href of linked) {
     signal.throwIfAborted();
+    const maxBytes = Math.min(limits.fileBytes, limits.batchBytes - total);
     // The file budget limits new snapshots, not later links to an existing one.
     const snapshot = await read(
       href,
       signal,
       seen,
-      aliasesOnly || records.length >= limits.files,
+      records.length >= limits.files,
+      window,
+      maxBytes,
     ).catch(() => {
       signal.throwIfAborted();
       return undefined;
@@ -126,11 +195,8 @@ export async function finalFiles(
       if (!existing.includes(target)) existing.push(target);
       continue;
     }
-    if (!snapshot.bytes || seen.has(snapshot.absolute)) continue;
-    if (total + snapshot.bytes.byteLength > limits.batchBytes) {
-      aliasesOnly = true;
+    if (!snapshot.bytes || seen.has(snapshot.absolute) || snapshot.bytes.byteLength > maxBytes)
       continue;
-    }
     total += snapshot.bytes.byteLength;
     const { bytes, path, absolute } = snapshot;
     seen.add(absolute);

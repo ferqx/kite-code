@@ -519,7 +519,7 @@ async function exerciseRootSwitch(
                         scopeMatch: 'matched',
                         reason: 'Prints the current directory and writes a fixed fixture marker.',
                       }
-                    : review.purpose === 'dangerous_shell'
+                    : ['dangerous_shell', 'tool_action'].includes(String(review.purpose))
                       ? {
                           risk: 'high',
                           authorization: 'high',
@@ -1235,9 +1235,12 @@ async function exerciseRootSwitch(
     expect(paths(requests.length - 1)).toEqual(originalPaths);
     expect(JSON.stringify(requests)).not.toContain('current_workspace_root');
     if (mode === 'auto') {
-      expect(reviews.length).toBe(2);
-      expect(reviews.map((review) => review.workdir)).toEqual([target, source]);
-      for (const review of reviews)
+      const shellReviews = reviews.filter((review) => review.purpose === 'dangerous_shell');
+      expect(shellReviews.map((review) => review.workdir)).toEqual([target, source]);
+      expect(reviews.filter((review) => review.purpose === 'tool_action')).toMatchObject([
+        { domain: 'worktree', operation: 'create' },
+      ]);
+      for (const review of shellReviews)
         expect(review).toMatchObject({
           purpose: 'dangerous_shell',
           command: 'pwd; printf root-inspected > inspection.txt',

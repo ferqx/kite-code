@@ -1,7 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
@@ -14,6 +13,7 @@ import {
   usesTaskAuthorizationInput,
 } from '../../../src/storage/sqlite/authorization-check-context';
 import { rankShellEvidence } from '../../../src/storage/sqlite/authorization-check-user-evidence';
+import { supportedSchemas } from '../../../src/storage/sqlite/migrations';
 import { SqliteOperations } from '../../../src/storage/sqlite/operations';
 import type { Json } from '../../../src/storage/types';
 
@@ -22,12 +22,7 @@ const shellCwd = resolve('/real/owned');
 
 function fixture() {
   const sql = new Database(':memory:');
-  sql.exec(
-    readFileSync(
-      new URL('../../../src/storage/migrations/0001-baseline.sql', import.meta.url),
-      'utf8',
-    ),
-  );
+  for (const migration of supportedSchemas().at(-1)!.migrations) sql.exec(migration.sql);
   sql.run("INSERT INTO storage_meta(singleton,store_id,format_major) VALUES(1,'store',1)");
   sql.run("INSERT INTO workspace(id,root_uri,name) VALUES('w',?,'owned')", [
     pathToFileURL(workspaceRoot).href,
@@ -123,7 +118,7 @@ function fixture() {
     parent: string | null = null,
   ) {
     sql.run(
-      "INSERT INTO execution(id,session_id,run_id,kind,origin_command_id,origin_store_id,root_work_command_id,root_work_seq,parent_execution_id,root_session_id,step_id,call_id,attempt,adapter_id,definition_version,child_session_id,state,intent_json,decision_source_json,owner_generation) VALUES(?,?,?,'tool',?,'store','work',2,?,'z-root',?,?,1,'shell.execute','1',?,'planned','{}','{}',1)",
+      "INSERT INTO execution(id,session_id,run_id,kind,origin_command_id,origin_store_id,root_work_command_id,root_work_seq,parent_execution_id,root_session_id,step_id,call_id,attempt,adapter_id,definition_version,child_session_id,state,intent_json,decision_source_json,owner_generation,dispatch_authorization_json) VALUES(?,?,?,'tool',?,'store','work',2,?,'z-root',?,?,1,'shell.execute','1',?,'planned','{}','{}',1,'{\"authority\":\"host\",\"toolPolicy\":\"classified\"}')",
       [id, session, runId, origin, parent, id, id, child],
     );
   }

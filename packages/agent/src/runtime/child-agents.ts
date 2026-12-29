@@ -198,6 +198,12 @@ export function childPermissions(
           reason: denied.reason ?? 'parent_child_permission_denied',
           ...proof,
         };
+      const action = challenges.find((d) => d.actionRisk)?.actionRisk;
+      if (
+        action &&
+        challenges.some((d) => d.actionRisk && d.actionRisk.fingerprint !== action.fingerprint)
+      )
+        return { allowed: false, revision, reason: 'action_review_target_changed', ...proof };
       if (!challenges.length) return finish({ allowed: true, revision, grantOffers, ...proof });
       const approval = approvals.length
         ? {
@@ -233,6 +239,12 @@ export function childPermissions(
         revision,
         grantOffers,
         ...proof,
+        ...(challenges.every(
+          (d) =>
+            d.actionRisk && d.actionRisk.fingerprint === challenges[0]?.actionRisk?.fingerprint,
+        )
+          ? { actionRisk: challenges[0]?.actionRisk }
+          : {}),
         ...(challenges.every(
           (d) => d.shellRisk && d.shellRisk.fingerprint === challenges[0]?.shellRisk?.fingerprint,
         )

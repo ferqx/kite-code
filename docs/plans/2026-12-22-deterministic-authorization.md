@@ -107,24 +107,23 @@
 5. 验收目标为两条原始调用形态均可完成，正常路径零审批模型请求、零额外人工卡、一个可打开的 PPTX。若平台不能强制隔离，应明确显示缺少的能力，不把该环境计为成功。
 
 
-## 7. 十个热门项目如何处理这件事
+## 7. 其他项目的执行与隔离边界
 
-**抽样口径。** 2026-12-22 使用 [GitHub 仓库搜索 API](https://api.github.com/search/repositories?q=agent%20in%3Aname%2Cdescription%2Ctopics%20stars%3A%3E15000%20archived%3Afalse%20fork%3Afalse&sort=stars&per_page=100) 按 Star 降序抓取首 100 个结果。人工筛选有自带任务执行体验、可操作代码或本地文件及命令的通用或编程 Agent。排除技能和提示词集合、课程、纯框架、编排平台、单一垂直场景和专用浏览器工具。选前十作为对照。查询依赖英文关键词，未必覆盖无此标签或描述的项目。下表为该样本的快照，非全网权威榜或安全排名。仓库热度不代表当前版本的安全能力，项目也并非都取消了模型审批。依据为链接中的公开文档或源码，未逐一安装实测。
+**抽样口径。** 2026-12-22 使用 [GitHub 仓库搜索 API](https://api.github.com/search/repositories?q=agent%20in%3Aname%2Cdescription%2Ctopics%20stars%3A%3E15000%20archived%3Afalse%20fork%3Afalse&sort=stars&per_page=100) 按 Star 降序抓取首 100 个结果。人工筛选有自带任务执行体验、可操作代码或本地文件及命令的通用或编程 Agent。排除技能和提示词集合、课程、纯框架、编排平台、单一垂直场景和专用浏览器工具。下表节选与权限设计相关的项目。查询依赖英文关键词，未必覆盖无此标签或描述的项目。星标数按调研当天记录。仓库热度不代表当前版本的安全能力，项目也并非都取消了模型审批。依据为链接中的公开文档或源码，未逐一安装实测。
 
-| 样本顺序与 Star | 机制证据 | Kite 应吸收的部分与限制 |
+| 项目与 Star | 机制证据 | Kite 应吸收的部分与限制 |
 |---|---|---|
-| 1 · Hermes Agent · 275,363 | [Smart approval 实现](https://github.com/NousResearch/hermes-agent/blob/main/tools/approval_smart.py)有模型评估路径和超时。 | 这是与当前 Kite 相似的对照。将权限决策独立于主模型便于替换，目标架构不保留智能评审兜底。 |
-| 2 · OpenCode · 235,244 | [Permissions](https://opencode.ai/docs/permissions/)允许配置工具、路径、外部目录和子 Agent 权限。 | 学习规则可见性和精确范围。不照搬自定义子 Agent 独立权限，也不能把目录模式匹配当成内核级隔离。 |
-| 3 · Claw Code · 194,193 | [Rust 执行检查](https://github.com/ultraworkers/claw-code/blob/main/rust/crates/runtime/src/permission_enforcer.rs)将工具、写入和 Bash 检查组合。 | 适合统一策略返回值和单元测试。命令只读启发式不足以保证任意脚本只读。仅评价该代码路径。 |
-| 4 · Claude Code · 160,096 | [Bash 沙箱](https://code.claude.com/docs/en/sandboxing)明确区分命令权限和沙箱，[参考运行时](https://github.com/anthropics/sandbox-runtime/blob/main/README.md)涉及文件、网络和 Unix socket。 | 借鉴隔离内自动执行。Kite 禁止受限失败后自动切到原生宿主，其他工具仍要单独治理。 |
-| 5 · Codex · 139,610 | [配置](https://github.com/openai/codex/blob/main/codex-rs/core/config.schema.json)区分审批策略和沙箱配置，[网络代理](https://github.com/openai/codex/blob/main/codex-rs/network-proxy/README.md)支持域名策略。 | 最适合参考策略与后端分离、网络出口控制。不要把关闭询问理解为关闭隔离。 |
-| 6 · Pi · 128,298 | [安全边界](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/security.md)明确说明本机运行账户权限和外部隔离责任。 | 作为低打断对照。Kite 桌面默认不能假设用户已自行准备隔离账户或容器。 |
-| 7 · OpenHands · 96,104 | [官方运行选项](https://github.com/OpenHands/OpenHands#readme)区分无沙箱、Docker 以及多个 Docker 沙箱。 | 学习可切换执行环境。挂载真实可写目录仍有数据损失风险，宿主写回需要独立保护。 |
-| 8 · LobeHub · 86,841 | [连接器配置](https://landing-staging.lobehub.com/ja/docs/usage/agent/connectors)区分工具载入、自动执行、批准和停用。 | 借鉴 MCP 按连接和动作配置。工具能被发现、服务已登录都不等同于允许发送数据。 |
-| 9 · DeerFlow · 86,699 | [仓库文档](https://github.com/bytedance/deer-flow#readme)将工作区文件、隔离 Shell、上传与输出分层，并提供不同后端。 | 对文档任务尤其有用。按任务分离输入、草稿、输出，核验产物后交付。 |
-| 10 · Cline · 72,292 | [Auto Approve](https://docs.cline.bot/features/auto-approve)按动作类别配置自动授权与命令范围。 | 学习减少弹窗的权限界面。类别开关不能代替进程隔离。 |
+| Hermes Agent · 275,363 | [Smart approval 实现](https://github.com/NousResearch/hermes-agent/blob/main/tools/approval_smart.py)有模型评估路径和超时。 | 这是与当前 Kite 相似的对照。将权限决策独立于主模型便于替换，目标架构不保留智能评审兜底。 |
+| OpenCode · 235,244 | [Permissions](https://opencode.ai/docs/permissions/)允许配置工具、路径、外部目录和子 Agent 权限。 | 学习规则可见性和精确范围。不照搬自定义子 Agent 独立权限，也不能把目录模式匹配当成内核级隔离。 |
+| Claw Code · 194,193 | [Rust 执行检查](https://github.com/ultraworkers/claw-code/blob/main/rust/crates/runtime/src/permission_enforcer.rs)将工具、写入和 Bash 检查组合。 | 适合统一策略返回值和单元测试。命令只读启发式不足以保证任意脚本只读。仅评价该代码路径。 |
+| Claude Code · 160,096 | [Bash 沙箱](https://code.claude.com/docs/en/sandboxing)明确区分命令权限和沙箱，[参考运行时](https://github.com/anthropics/sandbox-runtime/blob/main/README.md)涉及文件、网络和 Unix socket。 | 借鉴隔离内自动执行。Kite 禁止受限失败后自动切到原生宿主，其他工具仍要单独治理。 |
+| Pi · 128,298 | [安全边界](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/security.md)明确说明本机运行账户权限和外部隔离责任。 | 作为低打断对照。Kite 桌面默认不能假设用户已自行准备隔离账户或容器。 |
+| OpenHands · 96,104 | [官方运行选项](https://github.com/OpenHands/OpenHands#readme)区分无沙箱、Docker 以及多个 Docker 沙箱。 | 学习可切换执行环境。挂载真实可写目录仍有数据损失风险，宿主写回需要独立保护。 |
+| LobeHub · 86,841 | [连接器配置](https://landing-staging.lobehub.com/ja/docs/usage/agent/connectors)区分工具载入、自动执行、批准和停用。 | 借鉴 MCP 按连接和动作配置。工具能被发现、服务已登录都不等同于允许发送数据。 |
+| DeerFlow · 86,699 | [仓库文档](https://github.com/bytedance/deer-flow#readme)将工作区文件、隔离 Shell、上传与输出分层，并提供不同后端。 | 对文档任务尤其有用。按任务分离输入、草稿、输出，核验产物后交付。 |
+| Cline · 72,292 | [Auto Approve](https://docs.cline.bot/features/auto-approve)按动作类别配置自动授权与命令范围。 | 学习减少弹窗的权限界面。类别开关不能代替进程隔离。 |
 
-补充对照：[OpenClaw 的主机执行审批](https://docs.openclaw.ai/tools/exec-approvals)明确指出命令获批不保证文件只读。它没有出现在此次关键词查询的首百样本中，未强行计入名次。
+审批与执行隔离要分别核实。[OpenClaw 的主机执行审批](https://docs.openclaw.ai/tools/exec-approvals)明确指出命令获批不保证文件只读。该项目没有出现在此次关键词查询的首百样本中。
 
 ## 8. 如何迁移到零模型审批
 
@@ -636,7 +635,7 @@ macOS 首次排队取消，随后[外部硬链接读取失败](https://github.co
 
 优先使用原目录与已有工具链，操作系统在打开对象时裁决。不能证明整棵树、子进程和网络边界时只映射已经授权的资源。只能在映射也不可用时使用必要的单独副本。暂停通用 VFS、专用依赖存储和按语言或框架推导权限。此前快照仅作为受限后备和独立对照，禁止将缺少文件的视图标为完整工作区。
 
-- [Codex 启动准备](https://github.com/openai/codex/blob/main/codex-rs/windows-sandbox-rs/src/spawn_prep.rs) 按工作区根匹配能力 SID、生成受限令牌并处理受保护路径。[独立初始化](https://github.com/openai/codex/blob/main/codex-rs/windows-sandbox-rs/src/setup_provisioning.rs) 与逐命令执行分离。Kite 已有工作区账本、受限令牌与 Job Object，但离线环境变量不构成网络隔离，不能由此移除普通进程的确认。
+- Kite 使用工作区账本、受限令牌与 Job Object 限定执行范围。离线环境变量无法单独实现网络隔离，普通进程的确认要求继续生效。
 - [Anthropic sandbox-runtime 的 macOS 后端](https://github.com/anthropic-experimental/sandbox-runtime/blob/main/src/sandbox/macos-sandbox-utils.ts) 用 Seatbelt 表达宿主路径规则，代理由宿主管理。沿用 Kite 的原路径规则、端点持有和任务认证。
 - 首批在 Windows 默认 Auto 实际派发中接入受限单进程。仅处理能固定系统映像、字面参数、有限普通文件与新建目标的短前台调用。以 AppContainer 阻断外联，限制子进程，由 Files 复核明确操作数并只发布成功的新文件。不能确认时保留原裁决，已启动后禁止降级重放。两代 Server 上 PowerShell 和 Git Bash 的两条普通 CLI 总计 8 次新增审批须降至 0。检查实际执行器、输出、越界拒绝与取消。
 - 原工作区默认路径另行验证受限身份与网络强制边界。首次初始化只检查能力及准备必要的身份。项目授权按根身份、保护项和权限版本复核。逐命令只取最小令牌、受控环境与独立 Job。撤权先停止树再移除能力并检查账本。专用账户和 [WFP](https://learn.microsoft.com/en-us/windows/win32/fwp/windows-filtering-platform-start-page) 涉及系统权限、部署和卸载恢复，在未获系统级授权时不安装、不改变主机防火墙。保留 Win10 19045 和现有 AppContainer 退路。
@@ -692,7 +691,7 @@ e2396e5e8 两代 Server 功能诊断通过，正式资格仍为 default_effectfu
 
 同提交 [macOS 15 作业](https://github.com/ferqx/kite-code/actions/runs/51440883614/job/158978036000)第二次重试获得 Runner。原路径在 1025 个资源中选择 2 个，耗时 306 毫秒。三平台 functional diagnosticPassed 均为 true，唯一失败步骤均为正式资格 default_effectful_platform_not_qualified。本次没有变更本机或 Runner 的防火墙、账户或回环豁免。
 
-显式目录阶段沿用 [Codex 的工作区根能力](https://github.com/openai/codex/blob/main/codex-rs/windows-sandbox-rs/src/spawn_prep.rs)和 [Anthropic 的宿主代理边界](https://github.com/anthropic-experimental/sandbox-runtime/blob/main/src/sandbox/sandbox-manager.ts)。在默认 Shell 选择读取目录时只向原生执行层传目录身份。由 Rust 在后台固定目录下的现有资源，程序自行选择未列在参数中的嵌套依赖。保留敏感项、链接、所有者和撤权检查，不通过继承授权未来新增对象。分别记录核验条目与正文复制，核对取消和回收。目录元数据仍需遍历，不能承诺常数成本。系统网络规则与用户机器隔离，现有应用不自动修改防火墙。
+显式目录阶段按工作区根限定能力，参考[Anthropic 的宿主代理边界](https://github.com/anthropic-experimental/sandbox-runtime/blob/main/src/sandbox/sandbox-manager.ts)。在默认 Shell 选择读取目录时只向原生执行层传目录身份。由 Rust 在后台固定目录下的现有资源，程序自行选择未列在参数中的嵌套依赖。保留敏感项、链接、所有者和撤权检查，不通过继承授权未来新增对象。分别记录核验条目与正文复制，核对取消和回收。目录元数据仍需遍历，不能承诺常数成本。系统网络规则与用户机器隔离，现有应用不自动修改防火墙。
 
 [普通防火墙规则对照](https://github.com/ferqx/kite-code/actions/runs/51491018574)中，单独打开回环豁免后，目标任务能连到未经允许的端口。此组合不用于产品。[临时 WFP 对照](https://github.com/ferqx/kite-code/actions/runs/51493951142)仅在用户授权的两代一次性 Windows Runner 上执行，按本次 SID 在动态会话中限制地址、端口和协议。宿主同时持有两个合成回环端点。两代结果一致。
 
@@ -788,7 +787,7 @@ macOS 本地桌面、权限及输出收集 179 项通过，1 项停服测试由 
 
 ### 28.2 同阶段核验收敛
 
-从默认 Shell 授权和实际启动分别进入。受管路径在各阶段只选择一次引擎，派发沿用本次预览选择，不能跨审批保存执行权。Windows 原目录只读路径按目录项流式固定对象，保留原预算、敏感项拒绝、硬链接检查和根优先的恢复摘要。按句柄编辑 ACL 时合并同一次读取的 SID 和继承状态判断，写后重新读取确认，部分失败仍须撤权。用中断账本、碰撞和三平台默认 Shell 作业验证。对照 [Codex ACL](https://github.com/openai/codex/blob/main/codex-rs/windows-sandbox-rs/src/acl.rs) 和 [sandbox-runtime Seatbelt](https://github.com/anthropic-experimental/sandbox-runtime/blob/main/src/sandbox/macos-sandbox-utils.ts) 的权限检查与端口约束，沿用第 27 节的退役条件和第 28 节的服务边界。
+从默认 Shell 授权和实际启动分别进入。受管路径在各阶段只选择一次引擎，派发沿用本次预览选择，不能跨审批保存执行权。Windows 原目录只读路径按目录项流式固定对象，保留原预算、敏感项拒绝、硬链接检查和根优先的恢复摘要。按句柄编辑 ACL 时合并同一次读取的 SID 和继承状态判断，写后重新读取确认，部分失败仍须撤权。用中断账本、碰撞和三平台默认 Shell 作业验证。对照 [sandbox-runtime Seatbelt](https://github.com/anthropic-experimental/sandbox-runtime/blob/main/src/sandbox/macos-sandbox-utils.ts) 的端口约束，沿用第 27 节的退役条件和第 28 节的服务边界。
 
 [f5c133193 的同提交作业](https://github.com/ferqx/kite-code/actions/runs/51532900561)移除了独立 ProjFS 试验及可选组件探测，保留产品使用的 Node VFS 和实际框架验证。受管脚本仍负责活跃服务及端点归属，project-view 仍负责多文件变更核对，operand-view 仍负责复合命令在离线副本中的单个新文件发布。原生单映像执行尚不能等价替代这三项。
 

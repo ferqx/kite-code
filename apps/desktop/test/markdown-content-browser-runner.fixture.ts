@@ -87,7 +87,7 @@ async function checkFileReference(page: import('playwright').Page, width: number
       };
     });
   const underline = { line: 'underline', style: 'dashed', thickness: '0.65px', softened: true };
-  const linkColor = { light: 'rgb(20, 95, 186)', dark: 'rgb(123, 182, 250)' };
+  const linkColor = { light: 'rgb(20, 95, 186)', dark: 'rgb(76, 158, 255)' };
   const checkFileLinkStyles = async (theme: 'light' | 'dark') => {
     const web = page.locator('a[href="https://example.com/markdown"]').first();
     assert.equal(await web.evaluate((node) => getComputedStyle(node).color), linkColor[theme]);
@@ -241,7 +241,7 @@ async function checkFileReference(page: import('playwright').Page, width: number
   });
   assert.equal(
     await noteTitle.evaluate((node) => getComputedStyle(node).color),
-    'rgb(148, 180, 224)',
+    'rgb(96, 165, 255)',
   );
   await region.screenshot({ path: path.join(artifact, `file-reference-dark-${width}.png`) });
   await link.hover();
@@ -392,7 +392,7 @@ async function checkDiagramSurface(page: import('playwright').Page) {
   );
   return surface;
 }
-async function checkMessageStyles(page: import('playwright').Page) {
+async function checkMessageStyles(page: import('playwright').Page, theme: 'light' | 'dark') {
   const styles = await page.evaluate(() => {
     const root = document.querySelector('.typeset-chat')!;
     const canvas = document.createElement('canvas');
@@ -486,12 +486,12 @@ async function checkMessageStyles(page: import('playwright').Page) {
   for (const alert of styles.alerts) {
     assert.notEqual(alert.background, transparent);
     assert.ok(
-      alert.titleContrast >= 4.5,
-      `${alert.kind} title remains readable against its composited surface`,
+      alert.titleContrast >= (theme === 'dark' ? 6.5 : 4.5),
+      `${theme} ${alert.kind} title contrast on its composited surface: ${alert.titleContrast}`,
     );
   }
-  assert.equal(styles.table.fontSize, '12.6px');
-  assert.equal(styles.table.lineHeight, '20.79px');
+  assert.equal(styles.table.fontSize, '13px');
+  assert.equal(styles.table.lineHeight, '21px');
   assert.equal(styles.tableRegion.border, '1px');
   assert.equal(styles.tableHead.border, '1px');
   assert.equal(styles.tableHead.background, transparent);
@@ -622,7 +622,7 @@ if (process.argv.includes('--serve')) {
       await page.getByText('图表生成中，当前显示源码').waitFor();
       assert.equal(await page.locator('.markdown-diagram img').count(), 0);
       assert.equal(await page.locator('.katex').count(), 2);
-      const lightStyles = await checkMessageStyles(page);
+      const lightStyles = await checkMessageStyles(page, 'light');
       const typography = await checkTypography(page);
       await page
         .locator('.markdown-code-block')
@@ -692,7 +692,7 @@ if (process.argv.includes('--serve')) {
       );
       await diagram.evaluate(async (image) => (image as HTMLImageElement).decode());
       const darkInk = await diagramInk(page);
-      const darkStyles = await checkMessageStyles(page);
+      const darkStyles = await checkMessageStyles(page, 'dark');
       assert.equal(await region.evaluate((node) => node.scrollLeft), horizontalPosition);
       await page.screenshot({ path: path.join(artifact, `dark-${width}.png`), fullPage: true });
       for (const name of ['时序图', '类图', '状态图', 'ER 图', '流程图']) {

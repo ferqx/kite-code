@@ -3,27 +3,30 @@ import { expect, test } from 'bun:test';
 import {
   existsSync,
   mkdirSync,
+  readFileSync,
   symlinkSync,
   truncateSync,
   unlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
 import { createRuntime } from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
-import { fileLinks } from '../../../../packages/agent/src/runtime/final-files';
+import { outputCollectionLimits } from '../../../../packages/agent/src/output-files';
+import { fileLinks, finalFiles } from '../../../../packages/agent/src/runtime/final-files';
 import { routeId } from '../../src/user-configuration';
-import { fixture, nativeTest, until } from './shell-configuration.fixture';
+import { fixture, nativeFileTest, nativeTest, until } from './shell-configuration.fixture';
 
 const settings = {
-  mode: 'auto',
+  mode: process.platform === 'win32' ? 'accept_edits' : 'auto',
   review: 'reject',
   persistentPermissions: true,
   hostBoundary: true,
   fileReads: true,
 } as const;
-const setup = () => fixture({ ...settings, commands: ['pwd'] });
+const setup = () => fixture({ ...settings, commands: [] });
 type Fixture = Awaited<ReturnType<typeof setup>>;
 async function refs(f: Fixture) {
   const db = new Database(f.profile.databasePath, { readonly: true });
@@ -34,13 +37,15 @@ async function refs(f: Fixture) {
   }
 }
 for (const change of ['trust', 'mode'] as const)
-  nativeTest(
+  nativeFileTest(
     'no stale grant after stage: ' + change,
     async () => {
       const f = await setup();
       try {
-        writeFileSync(join(f.workspace, 'a.txt'), 'test');
-        f.a.reply('[a](a.txt)');
+        f.a.reply(() => {
+          writeFileSync(join(f.workspace, 'a.txt'), 'test');
+          return '[a](a.txt)';
+        });
         const stage = f.artifacts.stageFinalFile.bind(f.artifacts);
         let changed = false;
         f.artifacts.stageFinalFile = async (input) => {
@@ -62,7 +67,7 @@ for (const change of ['trust', 'mode'] as const)
             await pm.setMode({
               ...f.base,
               commandId: 'change',
-              mode: 'accept_edits',
+              mode: m.mode === 'accept_edits' ? 'full' : 'accept_edits',
               ifRevision: m.revision,
               ifDefaultRevision: m.defaultRevision,
               makeDefault: false,
@@ -89,14 +94,16 @@ nativeTest(
     const commands = ['pwd'];
     const f = await fixture({ ...settings, mode: 'full', commands });
     try {
+      mkdirSync(join(f.workspace, 'folder.md'));
       const invalid =
-        '[bad](bad%zz) [missing](missing.csv) [directory](.) [null](%00) [uri](file://host/no.csv)';
+        '[bad](bad%zz.csv) [missing](missing.csv) [directory](folder.md) [null](%00.txt) [uri](file://host/no.csv)';
       for (const id of ['work', 'next']) {
-        if (id === 'next') {
-          commands.push('pwd');
+        if (id === 'next') commands.push('pwd');
+        f.a.reply(() => {
+          if (id === 'work') return invalid;
           writeFileSync(join(f.workspace, 'valid.csv'), 'saved');
-        }
-        f.a.reply(id === 'work' ? invalid : invalid + ' [valid](valid.csv) [absent](gone.csv)');
+          return invalid + ' [valid](valid.csv) [absent](gone.csv)';
+        });
         await f.submit(id, id);
         const command = await f.done(id);
         const run = await f.store.getRun((command.receipt as { runId: string }).runId);
@@ -118,27 +125,27 @@ nativeTest(
     const f = await setup();
     try {
       const root = f.workspace;
-      mkdirSync(join(root, 'files'));
-      writeFileSync(join(root, 'files', 'ok.txt'), 'OK');
-      writeFileSync(join(root, 'empty.txt'), '');
-      writeFileSync(join(root, 'overflow.bin'), '');
-      truncateSync(join(root, 'overflow.bin'), 256 * 1024 * 1024 + 1);
-      writeFileSync(join(root, 'space #1.txt'), 'ok');
-      writeFileSync(join(root, 'private.pem'), 'secret');
-      symlinkSync(join(root, 'files'), join(root, 'via'));
-      f.a.reply(
-        [
-          '[bad](overflow.bin)',
-          '[broken](a%zz)',
-          '[private](private.pem)',
+      f.a.reply(() => {
+        mkdirSync(join(root, 'files'));
+        writeFileSync(join(root, 'files', 'ok.txt'), 'OK');
+        writeFileSync(join(root, 'empty.txt'), '');
+        writeFileSync(join(root, 'overflow.pdf'), '');
+        truncateSync(join(root, 'overflow.pdf'), 256 * 1024 * 1024 + 1);
+        writeFileSync(join(root, 'space #1.txt'), 'ok');
+        writeFileSync(join(root, 'credentials.txt'), 'secret');
+        symlinkSync(join(root, 'files'), join(root, 'via'));
+        return [
+          '[bad](overflow.pdf)',
+          '[broken](a%zz.pdf)',
+          '[private](credentials.txt)',
           '[alias](via/ok.txt)',
           '[empty](empty.txt)',
           '[encoded](space%20%231.txt)',
           '[missing](missing.txt)',
           '[ok](files/ok.txt)',
           '[invalid](%00.txt)',
-        ].join(' '),
-      );
+        ].join(' ');
+      });
       await f.submit();
       await f.done();
       const page = await f.runtime.queryOutputFiles(f.base);
@@ -152,17 +159,19 @@ nativeTest(
   20000,
 );
 
-nativeTest(
+nativeFileTest(
   '100 valid deliveries after missing files and aliases, sorted and paginated without loss',
   async () => {
     const f = await setup();
     try {
-      const links = Array.from({ length: 101 }, (_, i) => {
-        const name = 'report-' + i + '.txt';
-        writeFileSync(join(f.workspace, name), String(i));
-        return '[a](' + name + ') [alias](./' + name + ')';
+      f.a.reply(() => {
+        const links = Array.from({ length: 101 }, (_, i) => {
+          const name = 'report-' + i + '.txt';
+          writeFileSync(join(f.workspace, name), String(i));
+          return '[a](' + name + ') [alias](./' + name + ')';
+        });
+        return '[no](missing.txt) ' + links.join(' ');
       });
-      f.a.reply('[no](missing) ' + links.join(' '));
       await f.submit();
       await f.runtime.waitForCommand('work', { timeoutMs: 45000 });
       const names = new Set<string>();
@@ -202,13 +211,15 @@ nativeTest(
   60000,
 );
 
-nativeTest(
+nativeFileTest(
   'cross-session target substitution and cross-subject access are refused after original removal',
   async () => {
     const f = await setup();
     try {
-      writeFileSync(join(f.workspace, 'doc.csv'), 'v1');
-      f.a.reply('[doc](doc.csv)');
+      f.a.reply(() => {
+        writeFileSync(join(f.workspace, 'doc.csv'), 'v1');
+        return '[doc](doc.csv)';
+      });
       await f.submit();
       await f.done();
       const [target] = (await f.runtime.queryOutputFiles(f.base)).items;
@@ -261,12 +272,49 @@ nativeTest(
 );
 
 test('unreferenced definitions, nested formatting, quoted and crossed out examples', () => {
-  expect([
-    ...fileLinks(
+  expect(
+    fileLinks(
       '[unused]: bogus.txt\n\n> [ref]: wrong.csv\n\n[**A**][ref]\n\n[ref]: correct.csv\n\n~~![x](gone.png)~~',
     ),
-  ]).toEqual(['correct.csv']);
+  ).toEqual(['correct.csv']);
 });
+
+nativeTest(
+  'isolated script outputs use the same type and turn time filters as other links',
+  async () => {
+    const f = await fixture({ ...settings, commands: ['python3 publish.py'] });
+    try {
+      const file = (name: string) => join(f.workspace, name);
+      writeFileSync(file('old.csv'), 'before');
+      writeFileSync(
+        file('publish.py'),
+        [
+          'from pathlib import Path',
+          "Path('old.csv').write_text('updated')",
+          "Path('new.csv').write_text('new')",
+          "Path('future.csv').write_text('outside')",
+          "Path('example.ts').write_text('export const value = 1;')",
+        ].join('\n'),
+      );
+      let published: string | undefined;
+      f.a.reply(() => {
+        published = readFileSync(file('old.csv'), 'utf8');
+        writeFileSync(file('old.csv'), 'outside edit');
+        utimesSync(file('future.csv'), new Date(), new Date(Date.now() + 60_000));
+        return '[edited](old.csv) [new](new.csv) [outside](future.csv) [source](example.ts)';
+      });
+      await f.submit();
+      await f.done();
+      expect(published).toBe('updated');
+      const files = await f.runtime.queryOutputFiles(f.base);
+      expect(files.items.map((item) => item.name).sort()).toEqual(['new.csv', 'old.csv']);
+      expect(await refs(f)).toHaveLength(2);
+    } finally {
+      await f.close();
+    }
+  },
+  30000,
+);
 
 nativeTest(
   'a failed project revision must not re-deliver stale bytes as a new file',
@@ -275,12 +323,17 @@ nativeTest(
     const f = await fixture({ ...settings, commands });
     try {
       writeFileSync(join(f.workspace, 'original.csv'), 'old');
-      writeFileSync(join(f.workspace, 'other.csv'), 'other');
+
       writeFileSync(
         join(f.workspace, 'change.py'),
         "from pathlib import Path\nPath('original.csv').write_text('broken')\nraise SystemExit(1)\n",
       );
-      f.a.reply('[revision](original.csv) [other](other.csv)');
+      f.a.reply(() => {
+        // Keep the unchanged original inside the time window to exercise the failed-write guard.
+        utimesSync(join(f.workspace, 'original.csv'), new Date(), new Date());
+        writeFileSync(join(f.workspace, 'other.csv'), 'other');
+        return '[revision](original.csv) [other](other.csv)';
+      });
       await f.submit();
       await f.done();
       const jobs = (await f.store.listExecutions('s')).filter(
@@ -315,7 +368,7 @@ nativeTest(
   },
   30000,
 );
-nativeTest(
+nativeFileTest(
   'sensitive workspace project inputs are not automatically archived',
   async () => {
     const f = await setup();
@@ -330,8 +383,10 @@ nativeTest(
         'profile.db',
         'identity.pfx',
       ];
-      for (const name of names) writeFileSync(join(f.workspace, name), 'synthetic');
-      f.a.reply(names.map((n) => '[private](' + n + ')').join(' '));
+      f.a.reply(() => {
+        for (const name of names) writeFileSync(join(f.workspace, name), 'synthetic');
+        return names.map((n) => '[private](' + n + ')').join(' ');
+      });
       await f.submit();
       await f.done();
       expect((await f.runtime.queryOutputFiles(f.base)).items.map((r) => r.name)).toEqual([]);
@@ -342,13 +397,15 @@ nativeTest(
   15000,
 );
 
-nativeTest(
+nativeFileTest(
   'cold reopen and idempotent command replay keep the original snapshot after source deletion',
   async () => {
     const f = await setup();
     try {
-      writeFileSync(join(f.workspace, 'doc.txt'), 'original');
-      f.a.reply('[doc](doc.txt)');
+      f.a.reply(() => {
+        writeFileSync(join(f.workspace, 'doc.txt'), 'original');
+        return '[doc](doc.txt)';
+      });
       await f.submit();
       await f.done();
       const [target] = (await f.runtime.queryOutputFiles(f.base)).items;
@@ -404,8 +461,7 @@ nativeTest(
       const path = join(f.workspace, 'stable.txt'),
         second = join(f.workspace, 'replace.txt');
       const privatePath = join(f.root, 'outside.txt');
-      writeFileSync(path, 'one');
-      writeFileSync(second, 'two');
+
       writeFileSync(privatePath, 'external');
       const stage = f.artifacts.stageFinalFile.bind(f.artifacts);
       f.artifacts.stageFinalFile = async (input) => {
@@ -415,7 +471,11 @@ nativeTest(
         symlinkSync(privatePath, second);
         return ref;
       };
-      f.a.reply('[stable](stable.txt) [changed](replace.txt)');
+      f.a.reply(() => {
+        writeFileSync(path, 'one');
+        writeFileSync(second, 'two');
+        return '[stable](stable.txt) [changed](replace.txt)';
+      });
       await f.submit();
       await f.done();
       const page = await f.runtime.queryOutputFiles(f.base);
@@ -434,17 +494,19 @@ nativeTest(
   20000,
 );
 
-nativeTest(
+nativeFileTest(
   'a transaction failure on the second delivery rolls back both references and the first delivery',
   async () => {
     const f = await setup();
     const db = new Database(f.profile.databasePath);
     try {
-      for (const name of ['a.txt', 'b.txt']) writeFileSync(join(f.workspace, name), name);
       db.run(
         "CREATE TRIGGER reject_last BEFORE INSERT ON extension_record WHEN NEW.content_type='builtin.files.delivery' AND json_extract(NEW.json,'$.name')='b.txt' BEGIN SELECT RAISE(ABORT,'second delivery refused'); END",
       );
-      f.a.reply('[a](a.txt) [b](b.txt)');
+      f.a.reply(() => {
+        for (const name of ['a.txt', 'b.txt']) writeFileSync(join(f.workspace, name), name);
+        return '[a](a.txt) [b](b.txt)';
+      });
       await f.submit();
       await f.done();
       expect(db.query('SELECT status FROM run').get()).toEqual({ status: 'failed' });
@@ -458,7 +520,7 @@ nativeTest(
   20000,
 );
 
-nativeTest(
+nativeFileTest(
   'two independent hosts with identical workspace filenames and command IDs never share references',
   async () => {
     const first = await setup();
@@ -466,8 +528,10 @@ nativeTest(
     try {
       const hosts = [first, second];
       for (const [i, f] of hosts.entries()) {
-        writeFileSync(join(f.workspace, 'shared.csv'), 'private-' + i);
-        f.a.reply('[file](shared.csv)');
+        f.a.reply(() => {
+          writeFileSync(join(f.workspace, 'shared.csv'), 'private-' + i);
+          return '[file](shared.csv)';
+        });
       }
       await Promise.all(
         hosts.map(async (f) => {
@@ -506,8 +570,10 @@ nativeTest(
   async () => {
     const f = await fixture({ ...settings, fileReads: false, commands: ['pwd'] });
     try {
-      writeFileSync(join(f.workspace, 'ordinary.csv'), 'x');
-      f.a.reply('[file](ordinary.csv)');
+      f.a.reply(() => {
+        writeFileSync(join(f.workspace, 'ordinary.csv'), 'x');
+        return '[file](ordinary.csv)';
+      });
       await f.submit();
       await f.done();
       expect((await f.runtime.queryOutputFiles(f.base)).items).toEqual([]);
@@ -522,11 +588,16 @@ nativeTest(
 nativeTest(
   'intermediate Shell stdout and inline paths do not become attachments even with a duplicate final link',
   async () => {
-    const f = await fixture({ ...settings, commands: ['printf "[x](draft.txt)"'] });
+    const f = await fixture({
+      ...settings,
+      commands: ['printf "[x](draft.txt \\"kite:deliver\\")"'],
+    });
     try {
-      for (const name of ['draft.txt', 'saved.txt', 'snippet.txt'])
-        writeFileSync(join(f.workspace, name), name);
-      f.a.reply('~~~\n[example](snippet.txt)\n~~~\n\n[final](saved.txt) [final](saved.txt)');
+      f.a.reply(() => {
+        for (const name of ['draft.txt', 'saved.txt', 'snippet.txt'])
+          writeFileSync(join(f.workspace, name), name);
+        return '~~~\n[example](snippet.txt)\n~~~\n\n[final](saved.txt) [final](saved.txt)';
+      });
       await f.submit();
       await f.done();
       const items = (await f.runtime.queryOutputFiles(f.base)).items;
@@ -539,13 +610,15 @@ nativeTest(
   15000,
 );
 
-nativeTest(
+nativeFileTest(
   'nested traversal and encoded separators cannot silently resolve a different local file',
   async () => {
     const f = await setup();
     try {
-      writeFileSync(join(f.workspace, 'report.txt'), 'x');
-      f.a.reply('[a](absent/../report.txt) [b](absent/%2E%2E/report.txt) [c](%2E%2Freport.txt)');
+      f.a.reply(() => {
+        writeFileSync(join(f.workspace, 'report.txt'), 'x');
+        return '[a](absent/../report.txt) [b](absent/%2E%2E/report.txt) [c](%2E%2Freport.txt)';
+      });
       await f.submit();
       await f.done();
       expect((await f.runtime.queryOutputFiles(f.base)).items).toEqual([]);
@@ -556,12 +629,66 @@ nativeTest(
   15000,
 );
 
+test('a file over the remaining byte budget does not exclude later small or empty files', async () => {
+  // Reuse a single zero-filled buffer to exercise the actual batch limit without storing 1 GiB.
+  const block = new Uint8Array(outputCollectionLimits.fileBytes);
+  const names = ['a', 'b', 'c', 'd', 'large', 'small', 'extra', 'empty'];
+  const sizes = [block.length, block.length, block.length, block.length - 1, 2, 1, 1, 0];
+  const message = {
+    id: 'm',
+    runId: 'r',
+    role: 'assistant',
+    status: 'complete',
+    sourceIds: ['model'],
+    content: names.map((n) => `[file](${n}.txt)`).join(' '),
+  };
+  const runtime = {
+    options: {
+      store: { listMessages: async () => [message] },
+      artifacts: { stageFinalFile: async () => ({ mediaType: 'text/plain' }) },
+    },
+  } as unknown as Parameters<typeof finalFiles>[0];
+  const run = { id: 'r', sessionId: 's', originStoreId: 'store', createdAt: Date.now() };
+  const guard = { workspaceId: 'w', epoch: '1', trust: '1', revision: '1', defaultRevision: '1' };
+  const budgets: number[] = [];
+  const batch = await finalFiles(
+    runtime,
+    run as Parameters<typeof finalFiles>[1],
+    'user',
+    async (path, _signal, _seen, aliasesOnly, _window, maxBytes) => {
+      if (aliasesOnly) return;
+      budgets.push(maxBytes);
+      const size = sizes[names.indexOf(path.split('.')[0]!)]!;
+      return {
+        path,
+        absolute: path,
+        linkPath: path,
+        objectKey: path,
+        guard,
+        bytes: block.subarray(0, size),
+      };
+    },
+    new AbortController().signal,
+  );
+  expect(batch?.records.map((item) => item.name)).toEqual([
+    'a.txt',
+    'b.txt',
+    'c.txt',
+    'd.txt',
+    'small.txt',
+    'empty.txt',
+  ]);
+  expect(budgets.slice(-4)).toEqual([1, 1, 0, 0]);
+});
+
 test('candidate ceiling counts distinct local links independently of delivery quota', () => {
   const links = Array.from({ length: 1001 }, (_, i) => `[item](${i}.txt)`);
-  const parsed = fileLinks(['[remote](https://example.com)', links[0], ...links].join(' '));
-  expect(parsed.size).toBe(1000);
-  expect(parsed.has('999.txt')).toBe(true);
-  expect(parsed.has('1000.txt')).toBe(false);
+  const parsed = fileLinks(
+    ['[source](src.ts)', '[remote](https://example.com)', links[0], ...links].join(' '),
+  );
+  expect(parsed).toHaveLength(1000);
+  expect(parsed.at(-1)).toBe('999.txt');
+  expect(parsed).not.toContain('1000.txt');
 });
 nativeTest(
   'a child reply cannot publish a shared file without a final root reference',
@@ -600,15 +727,18 @@ nativeTest(
   20000,
 );
 
-nativeTest(
+nativeFileTest(
   'object aliases share one delivery but distinct case-sensitive files remain separate',
   async () => {
     const f = await setup();
     try {
-      writeFileSync(join(f.workspace, 'report.csv'), 'same');
-      const independent = !existsSync(join(f.workspace, 'REPORT.csv'));
-      if (independent) writeFileSync(join(f.workspace, 'REPORT.csv'), 'same');
-      f.a.reply('[one](report.csv) [two](REPORT.csv)');
+      let independent = false;
+      f.a.reply(() => {
+        writeFileSync(join(f.workspace, 'report.csv'), 'same');
+        independent = !existsSync(join(f.workspace, 'REPORT.csv'));
+        if (independent) writeFileSync(join(f.workspace, 'REPORT.csv'), 'same');
+        return '[one](report.csv) [two](REPORT.csv)';
+      });
       await f.submit();
       await f.done();
       const items = (await f.runtime.queryOutputFiles(f.base)).items;
@@ -649,7 +779,11 @@ for (const correction of ['none', 'in-place', 'replace'] as const)
           );
           commands.push('/usr/bin/python3 fix.py');
         }
-        f.a.reply('[file](report.csv) [alternate](REPORT.csv)');
+        f.a.reply(() => {
+          if (correction === 'none')
+            utimesSync(join(f.workspace, 'report.csv'), new Date(), new Date());
+          return '[file](report.csv) [alternate](REPORT.csv)';
+        });
         await f.submit();
         await f.done();
         const jobs = (await f.store.listExecutions('s')).filter(

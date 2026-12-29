@@ -1,6 +1,13 @@
 import { expect } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { join, sep } from 'node:path';
 import { AgentClient } from '@kite-ai/client';
 import { startService } from '../../src';
@@ -18,12 +25,14 @@ nativeTest(
   async () => {
     const name = '城市通勤.pptx';
     const f = await fixture({ ...options, commands: ['test "$(cat 城市通勤.pptx)" = decoy'] });
-    f.a.reply('[root](城市通勤.pptx)');
     try {
       const dir = join(f.workspace, 'reports');
       mkdirSync(dir);
       writeFileSync(join(dir, name), 'decoy');
-      writeFileSync(join(f.workspace, name), 'root');
+      f.a.reply(() => {
+        writeFileSync(join(f.workspace, name), 'root');
+        return '[root](城市通勤.pptx)';
+      });
       f.a.workdir(dir);
       await f.submit();
       await f.done();
@@ -53,7 +62,10 @@ for (const subdir of ['', 'reports']) {
         writeFileSync(join(f.workspace, name), 'other');
         writeFileSync(join(dir, name), 'saved');
         f.a.workdir(dir);
-        f.a.reply(`[file](<${join(subdir, name).replace('#', '%23')}>)`);
+        f.a.reply(() => {
+          writeFileSync(join(dir, name), 'saved');
+          return `[file](<${join(subdir, name).replace('#', '%23')}>)`;
+        });
         await f.submit();
         await f.done();
         const target = await until(async () => (await f.runtime.queryOutputFiles(f.base)).items[0]);
@@ -99,9 +111,12 @@ nativeTest(
     const commands = ['python3 fix.py'];
     const f = await fixture({ ...options, commands });
     try {
-      f.a.reply('[x](统计表.xlsx) [other](other.xlsx)');
       writeFileSync(join(f.workspace, name), 'old');
-      writeFileSync(join(f.workspace, 'other.xlsx'), 'other');
+      f.a.reply(() => {
+        utimesSync(join(f.workspace, name), new Date(), new Date());
+        writeFileSync(join(f.workspace, 'other.xlsx'), 'other');
+        return '[x](统计表.xlsx) [other](other.xlsx)';
+      });
       writeFileSync(
         join(f.workspace, 'fix.py'),
         "from pathlib import Path\nPath('统计表.xlsx').write_bytes(b'new')\n",
@@ -121,7 +136,10 @@ nativeTest(
 
       expect(files.map((i) => i.name)).toEqual(['other.xlsx']);
       commands.splice(0, commands.length, 'cat 统计表.xlsx');
-      f.a.reply('[x](统计表.xlsx)');
+      f.a.reply(() => {
+        writeFileSync(join(f.workspace, name), 'revised');
+        return '[x](统计表.xlsx)';
+      });
       await f.submit('next');
       await f.done('next');
       const next = await until(async () =>
@@ -234,11 +252,13 @@ nativeTest(
       b = 'b/report.xlsx';
     const f = await fixture({ ...options, commands: ['pwd'] });
     try {
-      f.a.reply(`[a](${a}) [b](${b}) [again](${a})`);
-      for (const dir of ['a', 'b']) {
-        mkdirSync(join(f.workspace, dir));
-        writeFileSync(join(f.workspace, dir, 'report.xlsx'), 'same bytes');
-      }
+      f.a.reply(() => {
+        for (const dir of ['a', 'b']) {
+          mkdirSync(join(f.workspace, dir));
+          writeFileSync(join(f.workspace, dir, 'report.xlsx'), 'same bytes');
+        }
+        return `[a](${a}) [b](${b}) [again](${a})`;
+      });
       await f.submit();
       await f.done();
       const page = await f.runtime.queryOutputFiles({ ...f.base, includePathKey: true });
@@ -249,8 +269,10 @@ nativeTest(
         page.items.map((target) => f.runtime.resolveOutputFile({ ...f.base, target })),
       );
       expect(new Set(records.map((r) => r.sourceExecutionId)).size).toBe(1);
-      writeFileSync(join(f.workspace, b), 'changed');
-      f.a.reply(`[b](${b})`);
+      f.a.reply(() => {
+        writeFileSync(join(f.workspace, b), 'changed');
+        return `[b](${b})`;
+      });
       await f.submit('next');
       await f.done('next');
       const edited = await f.runtime.queryOutputFiles({ ...f.base, includePathKey: true });
@@ -308,7 +330,10 @@ for (const action of ["write_bytes(b'new')", 'unlink()']) {
         commands: ['python3 change.py'],
       });
       try {
-        f.a.reply('[x](report.xlsx)');
+        f.a.reply(() => {
+          utimesSync(join(f.workspace, 'report.xlsx'), new Date(), new Date());
+          return '[x](report.xlsx)';
+        });
         writeFileSync(join(f.workspace, 'report.xlsx'), 'original');
         writeFileSync(
           join(f.workspace, 'change.py'),

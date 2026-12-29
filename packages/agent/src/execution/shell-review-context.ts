@@ -65,6 +65,8 @@ export async function reviewContext(
   room: number,
   binding: string,
   select: (payload: string) => Promise<string>,
+  positions?: number[],
+  evidenceBudget = 0,
 ): Promise<Json[] | undefined> {
   // Never cross a gap where an intervening instruction cannot be sent.
   const turns: Json[][] = [];
@@ -80,13 +82,19 @@ export async function reviewContext(
     turns.push(turn);
   }
   const records = turns.reverse().flat();
+  const offset = positions
+    ? history.slice(0, history.length - turns.length).reduce((n, t) => n + t.length, 0)
+    : 0;
   const firstCurrent = records.length;
   for (const entry of current) records.push(entry);
   const widths = records.map(width);
   let total = widths.reduce((a, b) => a + b, 0);
-  if (total <= room) return records;
+  if (total <= room - (positions ? evidenceBudget : 0)) {
+    if (positions) for (let i = 0; i < records.length; i++) positions.push(offset + i);
+    return records;
+  }
 
-  // Never let selection omit a user answer, delegation, current task, or
+  // Never let selection omit a user answer, current delegation, task, or
   // recent correction. Keep a raw tail even when one Run has many steers.
   let latestUser = records.length - 1;
   while (latestUser >= 0 && object(records[latestUser])?.source !== 'user') latestUser--;
@@ -96,8 +104,8 @@ export async function reviewContext(
       index === 0 ||
       index === firstCurrent ||
       index === latestUser ||
-      r?.source !== 'user' ||
-      r.kind === 'ask_user'
+      (r?.source !== 'user' && (r?.source !== 'delegated' || index >= firstCurrent)) ||
+      r?.kind === 'ask_user'
     );
   };
   let end = records.length,
@@ -106,6 +114,10 @@ export async function reviewContext(
   let required = tail;
   for (let i = 0; i < end; i++) if (pinned(i)) required += widths[i]!;
   if (required > room) return;
+  // Allow the non-Shell caller to retain a bounded pair of call and receipt
+  // alongside local comparisons. Never evict a pinned instruction or answer.
+  const materialLimit = room;
+  if (positions) room = Math.max(required, room - evidenceBudget);
   const result: Json[] = [];
   let start = 0;
   // On overflow, leave recent corrections unfiltered and room to append
@@ -128,10 +140,107 @@ export async function reviewContext(
     start = from + selection.count;
     for (let i = from; i < start; i++) {
       unread -= widths[i]!;
-      if (pinned(i) || selection.keep.has(i - from)) result.push(records[i]!);
-      else total -= widths[i]!;
+      if (pinned(i) || selection.keep.has(i - from)) {
+        result.push(records[i]!);
+        positions?.push(offset + i);
+      } else total -= widths[i]!;
+    }
+  }
+  // A selection from an oversized prefix can itself fill the budget.
+  // Only the isolated non-Shell caller requests positions. Reconsider the
+  // retained optional entries together, keeping every pinned record and raw tail.
+  if (total > room && positions) {
+    const removable = result.flatMap((entry, i) =>
+      pinned(positions[i]! - offset) ? [] : [{ entry, i }],
+    );
+    const remove = new Set<number>();
+    for (let first = 0; first < removable.length && total > room; ) {
+      let next = first,
+        size = JSON.stringify({ records: [] }).length;
+      while (next < removable.length) {
+        size += width({ id: next - first + 1, entry: removable[next]!.entry });
+        if (size > reviewLimit) break;
+        next++;
+      }
+      if (next === first) return;
+      const batch = removable.slice(first, next);
+      const kept = await retained(
+        batch.map((r) => r.entry),
+        first,
+        binding + '-retained',
+        select,
+      );
+      if (!kept) return;
+      for (let j = 0; j < kept.count; j++) {
+        if (kept.keep.has(j)) continue;
+        const row = batch[j]!;
+        remove.add(row.i);
+        total -= width(row.entry);
+      }
+      first += kept.count;
+    }
+    // A block of older records on its own may not identify the active task.
+    // Only when both reductions overflow, give the selector the actual latest
+    // user entry as a non-removable anchor. Never truncate or synthesize text.
+    if (total > materialLimit && latestUser >= start) {
+      const anchor = records[latestUser]!;
+      const pending = removable.filter((row) => !remove.has(row.i));
+      const key = await semanticDigest([binding, 'anchored', anchor]);
+      let first = 0;
+      // Bound extra work. No response or a result that still exceeds the
+      // original budget leaves the proposal unapproved.
+      for (let pass = 0; pass < 2 && first < pending.length && total > materialLimit; pass++) {
+        const rest = pending.slice(first);
+        // When even omitting every remaining record could not fit, use a
+        // complete recent window instead, including the chronological tail.
+        // The tail supplies context only. Pinned entries cannot be evicted.
+        const suffix =
+          pass === 1 &&
+          rest.reduce((size, row) => size + widths[positions[row.i]! - offset]!, 0) < total - room;
+        const references = suffix ? records.slice(start) : [anchor];
+        const available = suffix ? pending.filter((row) => !remove.has(row.i)).reverse() : rest;
+        const group: typeof pending = [];
+        let size = JSON.stringify({ records: [] }).length - 1;
+        let space = 0;
+        // Account for wrapper overhead, including digit growth when a new
+        // entry precedes a record. Reordering preserves the total id width.
+        for (const [i, entry] of references.entries()) size += width({ id: i + 1, entry });
+        for (const row of available) {
+          const used = width({ id: group.length + references.length + 1, entry: row.entry });
+          if (size + used > reviewLimit) break;
+          group.push(row);
+          size += used;
+          space += width(row.entry);
+        }
+        if (!group.length || (pass === 1 && space < total - materialLimit)) return;
+        if (suffix) group.reverse();
+        const block = [...group.map((r) => r.entry), ...references];
+        const selected = await retained(
+          block,
+          first,
+          suffix ? await semanticDigest([key, block]) : key,
+          select,
+        );
+        if (!selected || selected.count !== block.length) return;
+        for (const [j, row] of group.entries()) {
+          if (selected.keep.has(j)) continue;
+          remove.add(row.i);
+          total -= width(row.entry);
+        }
+        first += group.length;
+      }
+    }
+    // Supplemental history is optional. If selection retained more user
+    // evidence than anticipated, give it priority and let projectReviewHistory
+    // use the exact remainder. The final serialized limit is unchanged.
+    room = materialLimit;
+    if (total > room) return;
+    for (const index of [...remove].reverse()) {
+      positions.splice(index, 1);
+      result.splice(index, 1);
     }
   }
   if (total > room) return;
+  if (positions) for (let i = start; i < records.length; i++) positions.push(offset + i);
   return result.concat(records.slice(start));
 }

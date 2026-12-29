@@ -112,6 +112,13 @@ export interface BrowserReleasedPage {
 }
 /** A trusted Service-scoped controller. It owns no resource before its ordinary Job starts. */
 export interface BrowserController {
+  /** Synchronous lookup of a reference in the current controlled page only. */
+  reviewElement?(
+    sessionId: string,
+    target: BrowserTarget,
+    seq: string,
+    ref: string,
+  ): BrowserElement | undefined;
   readonly job: JobDefinition;
   /** Trusted host admission barrier. Never exposed as a model Tool or page operation. */
   prepareRun?(sessionId: string, runId: string): Promise<void>;

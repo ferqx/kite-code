@@ -194,6 +194,7 @@ export function ConversationTrace({
   onToggle,
   renderTool,
   renderReasoning,
+  renderReasoningPreview,
   readReasoningFacts,
 }: {
   steps: readonly Message[];
@@ -214,6 +215,7 @@ export function ConversationTrace({
   restoredExpanded: ReadonlySet<string>;
   onToggle: (id: string, open: boolean) => void;
   renderTool: (message: Message, parentOpen: boolean, summaryTitle?: string) => ReactNode;
+  renderReasoningPreview?: (message: Message) => ReactNode;
   renderReasoning?: (message: Message, open: boolean) => ReactNode;
   readReasoningFacts?: (message: Message) => readonly unknown[];
 }) {
@@ -266,6 +268,10 @@ export function ConversationTrace({
     if (expanded[detailKey] === undefined) onToggle(detailKey, true);
   }, [grouped, open, firstKey, first?.role, expanded, onToggle]);
   if (!first) return null;
+  const summaryPreview =
+    grouped && firstTool && thinkingNow && processOpen
+      ? renderReasoningPreview?.(activeReasoning)
+      : undefined;
   const summary = (
     <TraceLine
       className="conversation-trace-line"
@@ -285,11 +291,11 @@ export function ConversationTrace({
         )}
       </TraceIcon>
       <TraceTitle
-        title={target ? label + ' ' + target : label}
-        aria-live="polite"
+        title={summaryPreview ? undefined : target ? label + ' ' + target : label}
+        aria-live={summaryPreview ? 'off' : 'polite'}
         aria-atomic="true"
       >
-        {label}
+        {summaryPreview ?? label}
         {target && (
           <>
             <span className="trace-target-space"> </span>

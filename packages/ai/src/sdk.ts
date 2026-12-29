@@ -144,8 +144,12 @@ class ResponsesText {
     if (frame?.type !== 'response.output_item.added' && frame?.type !== 'response.output_item.done')
       return;
     const index = frame.output_index;
-    const message = readResponsesMessage(frame.item);
+    let message = readResponsesMessage(frame.item);
     if (!message || typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0) return;
+    // Codex can mark the empty opening item completed before any text arrives.
+    // Keep its identity and let the done item or terminal response supply the text.
+    if (frame.type === 'response.output_item.added' && message.text === '')
+      message = { id: message.id };
     const known = this.messages.get(index);
     if (
       known &&

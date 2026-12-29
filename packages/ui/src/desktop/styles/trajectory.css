@@ -21,7 +21,7 @@
 .kite-client .trajectory-panel {
   --trajectory-blue: var(--info-foreground);
   --trajectory-model: var(--important-foreground);
-  --trajectory-tool: light-dark(#a46110, #e6a34c);
+  --trajectory-tool: light-dark(#a46110, var(--attention-foreground));
   --trajectory-message: var(--info-foreground);
   --trajectory-compression: var(--identity-secondary);
   --trajectory-approval: var(--info-foreground);

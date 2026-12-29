@@ -4,7 +4,7 @@
 
 [Execution Runtime](src/execution-runtime/README.md)统一装配执行计划与后端，协调启动、观察、取消、端口和单次恢复。原 Job 继续持有持久身份，内核不引入宿主 I/O。
 
-普通 Shell 和其他工具不发起模型审批。宿主按[权限策略](src/permissions/README.md)决定允许、询问或拒绝，实际进程由[Job](src/jobs/README.md)约束。[Store](src/storage/README.md)在派发事务中拒绝旧审批依据。
+普通 Shell 和已核实的常规操作直接执行。默认 Auto 为已登记的[风险操作](src/permissions/action-risk.ts)复用同一条审核和派发链路，按执行领域选用独立材料。宿主按[权限策略](src/permissions/README.md)决定允许、询问或拒绝，实际进程由[Job](src/jobs/README.md)约束。[Store](src/storage/README.md)在派发事务中拒绝旧审批依据。
 
 ## 从一次请求定位实现
 
@@ -17,7 +17,7 @@
 
 ## 执行环境
 
-[最终回复文件链接](src/runtime/final-files.ts)按会话执行根解析并保存不可变快照。历史交付索引、原生生图与旧收集器恢复见[输出管理](src/business/output-collection.README.md)。
+[最终回复中的交付链接](src/runtime/final-files.ts)按会话执行根解析并保存不可变快照。所有本地链接统一按目标类型和本轮创建或修改时间筛选，忽略链接标题。超过剩余字节额度的文件不影响后续较小文件的收集。历史交付索引、原生生图与旧收集器恢复见[输出管理](src/business/output-collection.README.md)。
 
 Desktop 配套 Service 在当前 Electron 的 Node 模式中运行 Core。开发构建与测试继续使用 Bun。运行时适配位于 SQLite Worker、系统进程与 I/O 端口，Agent 的执行、授权和恢复语义仍由原入口负责。当前格式的 Store 不在正常启动扫描历史外键；[存储边界](src/storage/README.md#trajectory-事实格式与一次性边界)区分普通打开、迁移、备份和恢复。 [Service](../../apps/service/README.md) · [SQLite 引擎](src/sqlite-engine.README.md) · [桌面启动恢复候选](src/storage/README.md#桌面启动恢复候选) · [原生平台端口](src/platform/README.md)
 

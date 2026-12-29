@@ -706,11 +706,17 @@
   height: 16px;
   flex: none;
 }
+[data-theme="dark"] .kite-client .typeset-chat .markdown-alert[data-alert="note"] {
+  background: color-mix(in srgb, var(--info-tint) 9%, transparent);
+}
 .kite-client .typeset-chat .markdown-alert[data-alert="tip"] {
   --markdown-alert-accent: var(--success);
 }
 .kite-client .typeset-chat .markdown-alert[data-alert="important"] {
   --markdown-alert-accent: var(--important-foreground);
+}
+[data-theme="dark"] .kite-client .typeset-chat .markdown-alert[data-alert="important"] {
+  background: color-mix(in srgb, var(--important-tint) 9%, transparent);
 }
 .kite-client .typeset-chat .markdown-alert[data-alert="warning"] {
   --markdown-alert-accent: var(--attention-foreground);
@@ -778,10 +784,10 @@
 .kite-client .typeset-chat .hljs-keyword,
 .kite-client .typeset-chat .hljs-selector-tag,
 .kite-client .typeset-chat .hljs-type {
-  color: light-dark(#713ca4, #cba2ee);
+  color: light-dark(#713ca4, var(--important-foreground));
 }
 .kite-client .typeset-chat .hljs-string {
-  color: light-dark(#236544, #92c9a2);
+  color: light-dark(#236544, var(--success));
 }
 .kite-client .typeset-chat .hljs-addition {
   color: var(--diff-added-foreground);
@@ -789,11 +795,11 @@
 .kite-client .typeset-chat .hljs-title,
 .kite-client .typeset-chat .hljs-built_in,
 .kite-client .typeset-chat .hljs-attr {
-  color: light-dark(#275e90, #9bbfe0);
+  color: light-dark(#275e90, #65adff);
 }
 .kite-client .typeset-chat .hljs-number,
 .kite-client .typeset-chat .hljs-literal {
-  color: light-dark(#a33e31, #e4a095);
+  color: light-dark(#a33e31, #ff9b80);
 }
 .kite-client .typeset-chat .hljs-deletion {
   color: var(--diff-removed-foreground);

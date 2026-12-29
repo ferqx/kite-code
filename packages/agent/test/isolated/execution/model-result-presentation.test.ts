@@ -217,7 +217,7 @@ for (const artifact of [false, true])
 
 test('unsupported, throwing or mutating formatters preserve the exact original and failure outcomes', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-result-fallback-')));
-  const store = await openSqliteStore({ dataRoot: root, profile: 'test' });
+  const store = await openSqliteStore({ dataRoot: join(root, 'data'), profile: 'test' });
   const formatted: string[] = [];
   const tools: ToolDefinition[] = [
     'throw',

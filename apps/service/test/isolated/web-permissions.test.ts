@@ -16,6 +16,7 @@ import {
 import { startService } from '../../src';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { routeId } from '../../src/user-configuration';
+import { historyReview } from '../fixtures/history-review';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 const reviewReason = 'Exact requested destination rejected by the safety reviewer';
@@ -26,6 +27,7 @@ async function fixture(
   trusted = true,
   batch = false,
   suffix = '',
+  history?: ReturnType<typeof historyReview>,
 ) {
   const root = temporaryDirectory('kite-web-permission-');
   const workspace = join(root, 'workspace');
@@ -41,6 +43,8 @@ async function fixture(
     port: 0,
     fetch(request) {
       sockets++;
+      if (new URL(request.url).searchParams.has('redirect'))
+        return Response.redirect('http://different.test/page', 302);
       return new Response(
         new URL(request.url).pathname === '/robots.txt'
           ? 'User-agent: *'
@@ -70,12 +74,26 @@ async function fixture(
             .reverse()
             .find((message) => message.role === 'user')?.content ?? '',
         );
-        if (['authorization_check', 'shell_risk'].includes(parsed.purpose)) payload = parsed;
+        if (['authorization_check', 'shell_risk', 'tool_action'].includes(parsed.purpose))
+          payload = parsed;
       } catch {}
       let delta: unknown, finish: string;
       if (payload) {
         reviews.push({ body, payload, beforeNetwork: { dns, sockets } });
-        delta = { content: JSON.stringify({ decision, reason: reviewReason }) };
+        delta = {
+          content: JSON.stringify(
+            payload.purpose === 'tool_action'
+              ? {
+                  risk: 'low',
+                  authorization: 'high',
+                  prohibited: decision === 'reject',
+                  scopeMatch: 'matched',
+                  reason: 'Original destination only.',
+                  recommendation: 'Keep the original service.',
+                }
+              : { decision, reason: reviewReason },
+          ),
+        };
         finish = 'stop';
       } else if (normal++ === 0) {
         wireTools.push(...(body.tools ?? []));
@@ -145,6 +163,10 @@ async function fixture(
   const expectedStoreId = (await store.getMetadata()).storeId;
   const runtime = createRuntime({
     ...host,
+    async resolveRunConfiguration(input) {
+      const binding = await host.resolveRunConfiguration!(input);
+      return history?.select(binding) ?? binding;
+    },
     permissions: host.permissions!,
     store,
     artifacts: createArtifactStore({ profile, store }),
@@ -330,6 +352,48 @@ test.each([
   }
 }, 15000);
 
+test.each([
+  'approve_once',
+  'reject',
+])('sensitive Auto batch is checked before DNS and keeps redirects inside its reviewed origin: %s', async (decision) => {
+  const f = await fixture(
+    'auto',
+    decision,
+    undefined,
+    true,
+    true,
+    '&redirect=1&note=confidential%3Aexample',
+  );
+  try {
+    await f.run();
+    await f.done();
+    expect(f.reviews).toMatchObject([
+      {
+        payload: {
+          domain: 'web',
+          observations: {
+            count: 2,
+            marked: true,
+            targets: [
+              { sensitivePath: false, sensitiveQuery: false },
+              { sensitivePath: false, sensitiveQuery: true },
+            ],
+          },
+        },
+        beforeNetwork: { dns: 0, sockets: 0 },
+      },
+    ]);
+    expect(JSON.stringify(f.reviews)).not.toContain('confidential%3Aexample');
+    expect((await f.cards()).interactions).toHaveLength(0);
+    const tool = await f.tool();
+    expect(tool?.authorization?.dispatched).toBe(decision === 'approve_once');
+    if (decision === 'reject') expect(f.counts().sockets).toBe(0);
+    else expect(JSON.stringify(tool?.result)).toContain('web_grant_origin_changed');
+  } finally {
+    await f.close();
+  }
+}, 15000);
+
 test('default Auto cannot bypass untrusted workspace admission to reach Web DNS or sockets', async () => {
   const f = await fixture('auto', 'approve_once', undefined, false);
   try {
@@ -432,3 +496,33 @@ test('one approval covers the exact batch and limits sent on the provider wire',
     await f.close();
   }
 }, 15000);
+
+for (const allowed of [true, false]) {
+  test('Candidate web review preserves redirect and dispatch boundaries ' + allowed, async () => {
+    const history = historyReview(allowed);
+    const f = await fixture(
+      'auto',
+      'reject',
+      undefined,
+      true,
+      true,
+      '&redirect=1&note=confidential%3Aexample',
+      history,
+    );
+    try {
+      await f.run();
+      await f.done();
+      expect(history.inputs).toMatchObject([
+        { domain: 'web', observations: { count: 2, marked: true } },
+      ]);
+      expect(JSON.stringify(history.inputs)).not.toContain('confidential%3Aexample');
+      const tool = await f.tool();
+      expect(tool?.authorization?.dispatched).toBe(allowed);
+      expect((await f.cards()).interactions).toHaveLength(0);
+      if (allowed) expect(JSON.stringify(tool?.result)).toContain('web_grant_origin_changed');
+      else expect(f.counts().sockets).toBe(0);
+    } finally {
+      await f.close();
+    }
+  }, 15000);
+}

@@ -4,7 +4,7 @@
 
 `edit_file` 在授权后按当前文件精确匹配，默认要求唯一命中（包括重叠位置），显式 `replace_all` 替换非重叠匹配。发布前核对本次读取的完整版本，保留内部显式版本约束。同批按目标路径依次执行读写，不要求先有读取回执。仅 `write_file` 覆盖已有文件需要从封存模型请求选取同路径最近的有效读取或修改回执。即使只读取数行，写入也核整个文件的原身份和字节摘要。最近一次成功读取确认同一路径不存在时，不复用更早的基线；新建仍核目标不存在。已存在路径缺少可用基线时先读取；文件变化时返回冲突，以新读核实后再决定是否修改。显式 `write_plan` 仍从读取结果取得原 `file_base_ref`。
 
-默认宿主不再提供 Files 的 `outputDirectory` 或 `session_files` 上下文。Files 仅按真实目标路径读写，成功写入不自动成为附件；交付只由成功 Shell 调用的当前 `KITE_OUTPUT_DIR` 收集。用户指定保存位置保持，不为附件展示擅自重定向；需要附件时在同次 Shell 中校验并导出。既有记录、快照及备份不删除，历史附件仍沿准确 Artifact 引用读取。
+默认宿主不再提供 Files 的 `outputDirectory` 或 `session_files` 上下文。Files 按真实路径读写。是否收集为附件取决于[最终回复链接、文件类型和本轮时间](../../business/output-collection.README.md#shell-文件交付)。既有记录、快照及备份不删除，历史附件仍沿准确 Artifact 引用读取。
 
 ## 同文件连续编辑批次
 
@@ -20,7 +20,7 @@
 
 持久理由见[严格本地图片读取决定](../../../../../.agents/notes/implemented/architecture/2026-11-04-strict-local-image-reading.md)。
 
-`builtin.files/files.view_images@1` 的模型入口为 `view_images({paths:[...]})`，一次1至10张，兼容单图 `view_images({path})`；两种参数互斥，重复路径、空列表和11张在任何源文件读取前拒绝。工具模型名、内部标识和公开工厂统一为`view_images`、`files.view_images@1`和`createViewImagesTool`；按用户要求不保留旧名称别名或数据迁移，版本保持1。默认 CLI/TUI/Native 装配，复用普通只读授权和实际工作区身份；Web 仍只读。工作区相对／内部绝对路径沿原生 no-follow Files 引擎；普通外部绝对路径同时核词法和实际受保护根，允许普通硬链接，不发现外部项目指令。私有上传原件必须来自当前选择的输入或准确 Fork 来源，核 Store/Session/subject、完整 hash/size 和派发 revision；知道 Blob 路径不授予读取权。工具不返回编辑 baseline，不形成文件恢复点。
+`builtin.files/files.view_images@1` 的模型入口为 `view_images({paths:[...]})`，一次1至10张，兼容单图 `view_images({path})`；两种参数互斥，重复路径、空列表和11张在任何源文件读取前拒绝。工具模型名、内部标识和公开工厂统一为`view_images`、`files.view_images@1`和`createViewImagesTool`；按用户要求不保留旧名称别名或数据迁移，版本保持1。默认 CLI/TUI/Native 装配核实际工作区身份。默认 Auto 下含普通外部图片的批次须整批审核，仅提供目标路径和数量。派发时重新核验路径、文件身份及版本，受管临时目录和附件沿用原读取权限；Web 仍只读。工作区相对／内部绝对路径沿原生 no-follow Files 引擎；普通外部绝对路径同时核词法和实际受保护根，允许普通硬链接，不发现外部项目指令。私有上传原件必须来自当前选择的输入或准确 Fork 来源，核 Store/Session/subject、完整 hash/size 和派发 revision；知道 Blob 路径不授予读取权。工具不返回编辑 baseline，不形成文件恢复点。
 
 [图片入口](../images/reader.ts)只对 `$KITE_SCRATCH_DIR/` 加相对路径查找当前任务的受管目录。使用原生 Files 严格读取，拒绝越界、链接和替换对象。完整有序派发摘要绑定目录、父目录与文件身份，读取后核原目标，元数据保留传入路径。缺少受管目录时直接失败。其他变量不展开。见[图片读取](../../../test/isolated/files/images.test.ts)与[真实 Shell 交接](../../../../../apps/service/test/isolated/image-reading.test.ts)。
 
@@ -128,7 +128,7 @@ Desktop 开发版的看图进程使用该 Service 构建代的固定模块解析
 
 可信客户端的 PDF 页图可附有界文本层：复用同一 PDF.js 页面 viewport（含旋转与裁剪）的真实文字、变换和方向，不提供 HTML、任意字体 CSS 或 OCR。每页最多 10,000 项、单项 16,384 字符、文字合计 1 MiB，序列化几何也计入原 16 MiB 结果预算；文字不可用或超限时不发布截断选文。无文本与提取不可用分别标记，客户端可退回页／区域定位。此内部选项不改变公开 Files 图像模式；缓存区分带层／不带层，恢复时重新验证有界结构。多栏阅读顺序与复杂字体的字形精度仍不能由单个固定样本保证。
 
-普通 Workspace 与明确外部路径的文本写入／编辑通过原 [文件工具](../files-tools.ts)封存完整 postimage，结果 `details.fileOutput` 与 `artifactRefs` 绑定原 Execution。为避免靠文件名或模型自然语言猜测“交付”，每次具备 Artifact port 的成功文本变更均保留该快照；没有另建外部工作文件登记数据库。当前目标仍在原路径，原权限与 Workspace 检查点保持。快照发布失败返回 `outcome_unknown`，不重做实际已发生的写入。外部路径的未封存修改不进入 Profile 备份，恢复只保历史快照，绝不回写外部目标。此范围由 [完整快照与失败窗口回归](../../../test/isolated/files/change-preview.test.ts)验证。
+普通 Workspace 与明确外部路径的文本写入／编辑通过原 [文件工具](../files-tools.ts)封存完整 postimage，结果 `details.fileOutput` 与 `artifactRefs` 绑定原 Execution。[模型结果投影](../../runtime/model-results.ts)保留写入和编辑的路径与变更摘要，省略这些内部快照的 ID 和 `content_refs`。快照 ID 不能用作下载地址。其他工具的内容引用仍按原合同传递。为避免靠文件名或模型自然语言猜测“交付”，每次具备 Artifact port 的成功文本变更均保留该快照；没有另建外部工作文件登记数据库。当前目标仍在原路径，原权限与 Workspace 检查点保持。快照发布失败返回 `outcome_unknown`，不重做实际已发生的写入。外部路径的未封存修改不进入 Profile 备份，恢复只保历史快照，绝不回写外部目标。此范围由 [完整快照与失败窗口回归](../../../test/isolated/files/change-preview.test.ts)验证。
 
 [默认 Service 文件联验](../../../../../apps/service/test/isolated/planning-configuration.test.ts)另在会话输出物理写后分别注入 Artifact 登记失败与 saved record 写失败，真实两分支67断言通过：当前与原 operation 保留 pending，原 Execution 为 unknown，无成功交付卡；原 Command 重复提交与冷查询都不改文件、不增加模型或效果。现有 `session.recover interrupt` 仍报告该已尝试的未知副作用，不能据此解锁后继工作；未取得可靠结果证明时保留 `recovery_required`，不自动重放写入。这与正常已成功输出的后续编辑、备份恢复后新授权读写是不同边界。
 

@@ -14,10 +14,10 @@
 
 | 参考 | 对 Kite 的取舍 |
 | --- | --- |
-| [Codex Auto-review](https://learn.chatgpt.com/docs/sandboxing/auto-review) 和 [Rust 命令策略](https://github.com/openai/codex/blob/main/codex-rs/core/src/exec_policy.rs) | 把“是否需要审批”和“由谁审批”分开。已获准的动作通常直接执行，沙箱内命中危险规则也能要求审批。Kite 只开放 Shell Job 一个模型入口。 |
+| [Shell 审核入口](../../packages/agent/src/execution/shell-review.ts) | 先由权限策略确定是否送审。需要送审的危险命令只在实际 Shell Job 处审核一次，工具提交任务时不重复审核。 |
 | [Claude Code 自动模式的设计与评估](https://www.anthropic.com/research/claude-code-auto-mode) 和 [权限顺序](https://code.claude.com/docs/en/permission-modes#how-auto-mode-evaluates-actions) | 采用常规项目操作免审、完整动作与用户原话对照、必要时补充 Git 工作区状态。Kite 在本地完成初筛，省掉对所有剩余工具调用模型初筛的开销。 |
-| [Codex 复合命令规则](https://learn.chatgpt.com/docs/agent-configuration/rules) 和 [Gemini CLI 策略](https://geminicli.com/docs/reference/policy-engine/) | 看实际参数、子命令、重定向和命令替换。按整条调用合并风险，保留原 Shell 的管道和短路语义。 |
-| [Anthropic sandbox-runtime](https://github.com/anthropics/sandbox-runtime) 和 [OpenAI 的评估](https://openai.com/safety-alignment/auto-review/) | 隔离与代理约束可达资源，语义审核仍有漏判。按受审比例、打断和危险动作漏放分别衡量，外部产品的通过率不作为 Kite 的目标。 |
+| [Gemini CLI 策略](https://geminicli.com/docs/reference/policy-engine/) | 看实际参数、子命令、重定向和命令替换。按整条调用合并风险，保留原 Shell 的管道和短路语义。 |
+| [Anthropic sandbox-runtime](https://github.com/anthropics/sandbox-runtime) | 隔离与代理约束可达资源，语义审核仍有漏判。按受审比例、打断和危险动作漏放分别衡量，外部产品的通过率不作为 Kite 的目标。 |
 
 ### 本机基线
 

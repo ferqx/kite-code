@@ -2,6 +2,8 @@
 
 本页负责 Native 物化、归档、使用锁和安装注册。新候选包含 Electron、Main、preload、renderer、配套 Service 和运行资源。Service 与权限辅助进程复用外层 Electron 内置的 Node。macOS arm64 和 Windows x64 默认生成桌面专用候选，`--terminal` 可嵌入已验证的完整 Electron Node Terminal。Windows 新候选使用原生前门和 Electron Node 验证器，本机证据见 [Windows 离线安装](#windows-x64-离线安装)。安装、登记和回退只接收 Electron Node 候选。旧 Bun 候选的原清单仍供离线核验及受管卸载。整体 V1.3、签名与三平台发布仍未完成。
 
+[桌面运行依赖](../../../scripts/release/desktop-runtime.ts)为配套 Service 提供 `undici` 的 `Agent`、`ProxyAgent` 和 `WebSocket` 导出。缺少任一导出会阻止加载[模型传输](../../service/src/model-transport.ts)。[窗口回归](../test/isolated/native-auto-approval-bundle.test.ts)使用制品内服务验证启动、审核和冷读。
+
 桌面专用和完整 Native 都只带外层的一份 Electron。内层 Terminal 清单记录 Electron 与 Node 版本，外层清单绑定实际执行文件和内层清单。窗口、配套 Service、组合包自带的 `kite` 和登记到组合包的独立 CLI 均由这一份 Electron 启动。内层目录须凭所属 Native 制品通过准入。 [构建入口](../scripts/build-native.ts) · [运行时准入](../electron/native-assets.ts) · [发布边界](../../../docs/active/release-control.md)
 
 2026-11-29 在 macOS arm64 安装桌面专用版及完整 Native，核对两个候选均由同一外层 Electron 分别运行窗口与配套 Service。两种候选均创建本机 Store，正常退出后原 Service PID 已结束。使用[安装切换回归](../../../tests/fixtures/unified-agent/native-terminal-split.qualification.ts)验证了已注册 CLI、升级移除登记、独立 CLI 接回、TUI 输入与回执、重开只读原历史、离线维护及保留 Store 身份。

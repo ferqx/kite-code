@@ -89,7 +89,7 @@ test.skipIf(process.platform !== 'darwin')(
             send({ content: ' BURST_END' });
           } else if (stage === 'tool-reasoning')
             send({
-              reasoning_content: `PRIVATE_REASONING_SENTINEL_TOOL_MODEL\n${'核对工具结果。\n'.repeat(60)}`,
+              reasoning_content: `核对工具。\n\nPRIVATE_REASONING_SENTINEL_TOOL_MODEL\n${'核对工具结果。\n'.repeat(60)}`,
             });
           else if (stage === 'tool' || stage === 'pure-tool') {
             send(
@@ -139,7 +139,9 @@ test.skipIf(process.platform !== 'darwin')(
             start(controller) {
               active = controller;
               if (calls === 3)
-                send({ reasoning_content: 'PRIVATE_REASONING_SENTINEL_SECOND_MODEL' });
+                send({
+                  reasoning_content: '核对结果。\n\nPRIVATE_REASONING_SENTINEL_SECOND_MODEL',
+                });
             },
           }),
           { headers: { 'content-type': 'text/event-stream' } },

@@ -676,6 +676,10 @@ test('reasoning keeps its own disclosure through streaming, tool updates, reconn
         loading={false}
         saveReading={(value) => reading.push(value)}
         turnActivity={{ turnId: 'run', status, executionUnconfirmed }}
+        renderReasoningPreview={(message) => {
+          expect(message.reasoningSource).toBe('second-source');
+          return 'Preview';
+        }}
         renderReasoning={(message, open) => (
           <p data-thought-body={message.reasoningSource} data-reader-active={open}>
             {bodyText}
@@ -750,17 +754,20 @@ test('reasoning keeps its own disclosure through streaming, tool updates, reconn
       reasoningSource: 'second-source',
     };
     await act(async () => draw([done, second]));
-    expect(summary.textContent).toBe('思考中');
+    expect(summary.textContent).toBe('Preview');
     expect(host.querySelectorAll('.conversation-reasoning')).toHaveLength(2);
     const secondButton = host.querySelectorAll<HTMLButtonElement>(
       '.conversation-reasoning > button',
     )[1]!;
     expect(secondButton.getAttribute('aria-expanded')).toBe('false');
+    expect(secondButton.textContent).toBe('思考中');
     await act(async () => secondButton.click());
     expect(secondButton.getAttribute('aria-expanded')).toBe('true');
+    expect(summary.textContent).toBe('Preview');
     await act(async () => button.click());
     expect(button.getAttribute('aria-expanded')).toBe('false');
     await act(async () => summary.click());
+    expect(summary.textContent).toBe('Preview');
     await act(async () => summary.click());
     expect(
       host.querySelector('.conversation-reasoning > button')?.getAttribute('aria-expanded'),
