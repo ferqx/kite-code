@@ -28,7 +28,6 @@ import {
   type ResolveInput,
   readServiceRecoverySnapshot,
   savedBatchFetch,
-  savedToolReview,
 } from './shared';
 
 export function createConfiguration(
@@ -160,19 +159,21 @@ export function createConfiguration(
         // Run. The Runtime has already verified its stable child identity.
         const restoring =
           !!input.originalConfiguration && input.originalConfigurationPurpose !== 'follow_up';
-        const serviceSnapshot = restoring
-          ? marker && typeof marker === 'object' && !Array.isArray(marker)
-            ? marker.configuration
-            : undefined
-          : savedServiceSnapshot(input.parentRun?.configuration);
-        const inherited =
-          selection.role.modelId === undefined && serviceSnapshot
-            ? (
-                readServiceRecoverySnapshot(serviceSnapshot).snapshot.configuration as {
-                  models?: ModelConfiguration[];
-                }
-              ).models?.find(({ id }) => id === selection.modelId)
+        const parentSnapshot = savedServiceSnapshot(input.parentRun?.configuration);
+        const restored = restoring
+          ? readServiceRecoverySnapshot(
+              marker && typeof marker === 'object' && !Array.isArray(marker)
+                ? marker.configuration
+                : undefined,
+            )
+          : undefined;
+        const modelSource =
+          selection.role.modelId === undefined
+            ? (restored ?? (parentSnapshot && readServiceRecoverySnapshot(parentSnapshot)))
             : undefined;
+        const inherited = (
+          modelSource?.snapshot.configuration as { models?: ModelConfiguration[] } | undefined
+        )?.models?.find(({ id }) => id === selection.modelId);
         return await resolveConfigurationBinding(
           { command: input.command, session: input.parentSession, workspace: input.workspace },
           {
@@ -182,9 +183,7 @@ export function createConfiguration(
             inheritedModelPreset: inherited,
             toolIds: selection.role.toolIds,
             parentSearch: inheritedSearchRoute(input.parentRun?.configuration),
-            parentBatchFetch: savedBatchFetch(
-              savedServiceSnapshot(input.parentRun?.configuration)?.web,
-            ),
+            parentBatchFetch: savedBatchFetch(parentSnapshot?.web),
             allowChildNative: childRoles.some(
               (role) =>
                 role.id === selection.role.id &&
@@ -193,9 +192,6 @@ export function createConfiguration(
             ),
             readOnlyTask: selection.role.toolPolicy === 'read_only',
             readOnlyTaskDescription: selection.role.description,
-            toolReview: input.parentRun
-              ? savedToolReview(savedServiceSnapshot(input.parentRun.configuration)?.toolReview)
-              : undefined,
             defaultAutoReview: input.parentRun
               ? parentAutoReviewContract(input.parentRun.configuration)
               : undefined,
@@ -238,9 +234,9 @@ export function createConfiguration(
                   )
                 : undefined,
           },
-          restoring
+          restored
             ? {
-                ...readServiceRecoverySnapshot(serviceSnapshot).recovery,
+                ...restored.recovery,
                 signal: input.signal,
                 ...(input.originalRun
                   ? {

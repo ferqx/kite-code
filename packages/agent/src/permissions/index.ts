@@ -22,7 +22,7 @@ import { mcpQueryOffer, mcpSessionOffer } from './mcp-session';
 import { type UntrustedMcpTool, validUntrustedMcpTool } from './mcp-tool-context';
 import { sealWorktreeDecision } from './worktree-authorization';
 
-export { actionReviewContract, evidenceReviewContract } from '../execution/action-assessment';
+export { toolReviewContract } from '../execution/action-assessment';
 export { shellRiskReviewContractDigest } from '../shell-risk-review';
 export { type ActionRisk, actionRisk } from './action-risk';
 export { filePathHazards } from './file-path-hazards';

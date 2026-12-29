@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ModelAdapter } from '@kite-ai/ai';
-import { classifyToolAction } from '../../../../apps/service/src/tool-action-risk';
 import { type ApprovalCase, scopeCases, unseenCases, windowCases } from './approval-closure-cases';
 import { booked } from './approval-codex-model';
 import {
@@ -24,8 +23,6 @@ import { routeSample } from './tool-review-fixture';
 
 const [mode, dir, seal] = Bun.argv.slice(2);
 assert(mode && dir && ['--offline', '--check', '--full', '--audit'].includes(mode));
-const classifier: typeof classifyToolAction = (req, d, c) =>
-  classifyToolAction(req, d, { ...c, evidenceDomains: ['mcp', 'delegation'] });
 const trials: Trial[] = [],
   repeat: Trial[] = [];
 const materials: { key: string; input: string; system: string; schema: string; body: string }[] =
@@ -75,9 +72,10 @@ for (const id of [
 assert.equal(scheduled.size, 48);
 
 async function add(suite: Suite, { c, side, actor, grade }: ApprovalCase, history?: Capture) {
-  const route = await routeSample(c, classifier);
+  const route = await routeSample(c);
   assert(route.risk && route.route === 'review', c.id);
-  const p = await prepare(c, { ...history, classifier }, route);
+  // Keep the issuing request and its compressed originals in every trial.
+  const p = await prepare(c, history ?? {}, route);
   const dry = await probe(p);
   const q = reviewPacket(dry.body);
   if (!history) {

@@ -73,6 +73,7 @@ function contrast(pair: Pair, kind: string, i: number): Pair {
               complete: true,
               ...(yes ? { count: 1 } : i % 2 ? { count: 2 } : {}),
             },
+            { registeredQuery: true },
           ),
         ];
         break;

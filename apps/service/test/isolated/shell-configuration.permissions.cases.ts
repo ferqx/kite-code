@@ -11,7 +11,6 @@ import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import type { SqliteOperations } from '../../../../packages/agent/src/storage/sqlite/operations';
 import { isOutputCollectionCommand } from '../../../../packages/agent/src/storage/sqlite/output-collection';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
-import { scopedAssignments } from '../fixtures/history-review';
 import {
   childProducerSnapshot,
   expectOriginalChildReport,
@@ -1040,14 +1039,10 @@ int main(void) {
             definitionId: 'task.spawn',
             authorization: {
               dispatched: true,
-              ...(scopedAssignments
-                ? {
-                    check: expect.objectContaining({
-                      decision: 'approve_once',
-                      status: 'succeeded',
-                    }),
-                  }
-                : {}),
+              check: expect.objectContaining({
+                decision: 'approve_once',
+                status: 'succeeded',
+              }),
             },
           }),
           expect.objectContaining({

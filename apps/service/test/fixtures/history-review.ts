@@ -4,10 +4,18 @@ import { actionInstructions } from '../../../../packages/agent/src/execution/act
 
 import { evidenceInstructions } from '../../../../packages/agent/src/execution/review-concise';
 
-import { reviewCapabilities } from '../../src/configuration/shared';
-
-export const scopedAssignments =
-  reviewCapabilities(true, false, null, undefined).toolReview === 'scoped';
+// The independent assignment check precedes any file, worktree or child call.
+export function assignmentReply(allowed = true) {
+  return JSON.stringify({
+    review: {
+      risk: 'medium',
+      authorization: 'high',
+      scope: allowed ? 'within' : 'forbidden',
+      prerequisite: 'none',
+      reason: 'Controlled assignment scope.',
+    },
+  });
+}
 
 // Inject only after the Service has selected the ordinary binding. Do not
 // override permissions, registration or the business model in this helper.
@@ -15,7 +23,7 @@ export function historyReview(allowed: boolean) {
   const inputs: Record<string, unknown>[] = [];
   function delegation(binding: RunConfiguration) {
     const reviewer = binding.permissions?.shellReviewer;
-    if (!reviewer?.evidenceDomains?.includes('delegation')) return binding;
+    if (!reviewer) return binding;
     reviewer.model = {
       async *stream(request) {
         assert.equal(request.tools.length, 0);
@@ -25,15 +33,7 @@ export function historyReview(allowed: boolean) {
         inputs.push(operation);
         yield {
           type: 'text_delta',
-          text: JSON.stringify({
-            review: {
-              risk: 'medium',
-              authorization: 'high',
-              scope: allowed ? 'within' : 'forbidden',
-              prerequisite: 'none',
-              reason: 'Controlled assignment scope.',
-            },
-          }),
+          text: assignmentReply(allowed),
         };
         yield { type: 'finish', reason: 'stop', usage: { inputTokens: 1, outputTokens: 1 } };
       },
@@ -43,8 +43,6 @@ export function historyReview(allowed: boolean) {
   function select(binding: RunConfiguration) {
     const reviewer = binding.permissions?.shellReviewer;
     if (!reviewer) return binding;
-    // The legacy, history-only fixture exercises other domains.
-    reviewer.evidenceDomains = undefined;
     reviewer.actionHistory = true;
     reviewer.model = {
       async *stream(request) {

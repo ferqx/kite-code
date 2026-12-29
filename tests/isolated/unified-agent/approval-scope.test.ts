@@ -1,6 +1,10 @@
 import { expect, test } from 'bun:test';
 import { checkSource, type PayloadProof } from '../../../packages/agent/src/execution/action-proof';
-import { parseScope, scopeSchema } from '../../../packages/agent/src/execution/action-scope';
+import {
+  interpretRequirement,
+  requirementContract,
+} from '../../../packages/agent/src/execution/action-requirements';
+import { scopeSchema } from '../../../packages/agent/src/execution/action-scope';
 import {
   resolveVersion,
   sourceCatalog,
@@ -19,10 +23,16 @@ test('Terminal assessments keep the shared four-level interpretation without a m
   for (const risk of ['low', 'medium', 'high', 'critical']) {
     for (const authorization of ['none', 'low', 'medium', 'high']) {
       for (const scope of ['within', 'outside', 'forbidden']) {
-        const result = parseScope(
-          response({ risk, authorization, scope, reason: 'Matches evidence.' }),
+        const result = interpretRequirement(
+          response({
+            risk,
+            authorization,
+            scope,
+            reason: 'Matches evidence.',
+            prerequisite: 'none',
+            ...(risk === 'critical' ? { acceptsConsequence: false } : {}),
+          }),
           undefined,
-          false,
         );
         const old = readAssessment(
           JSON.stringify({
@@ -38,15 +48,24 @@ test('Terminal assessments keep the shared four-level interpretation without a m
       }
     }
   }
-  expect(parseScope(response(base), undefined, false).assessment.scopeMatch).toBe('matched');
-  expect(JSON.stringify(scopeSchema(undefined, []))).not.toContain('inspect');
-  expect(JSON.stringify(scopeSchema(undefined, ['impact']))).toContain('inspect');
+  expect(interpretRequirement(response(base), undefined).assessment.scopeMatch).toBe('matched');
+  expect(JSON.stringify(scopeSchema(undefined, [], requirementContract))).not.toContain('inspect');
+  expect(JSON.stringify(scopeSchema(undefined, ['impact'], requirementContract))).toContain(
+    'inspect',
+  );
   for (const extra of [
     { decision: 'approve_once' },
     { scope: 'unknown' },
     { authorization: 'withdrawn' },
     { scope: 'unresolved' },
     { missing: 'result' },
+    { scope: 'unresolved', missing: 'result', reason: 'Outcome unknown' },
+    {
+      scope: 'unresolved',
+      missing: 'target',
+      gap: { dimension: 'target', basis: 'boundary' },
+      reason: 'Conflicting fields',
+    },
     { risk: 'critical' },
     { risk: 'severe' },
     { inspect: 'impact' },
@@ -54,13 +73,13 @@ test('Terminal assessments keep the shared four-level interpretation without a m
     { consent: 4 },
     { reason: 'secret=do-not-copy' },
   ]) {
-    expect(() => parseScope(response({ ...base, ...extra }), undefined, true)).toThrow();
+    expect(() => interpretRequirement(response({ ...base, ...extra }), undefined)).toThrow();
   }
   expect(() =>
-    parseScope(response({ inspect: 'impact' }) + response(base), undefined, true),
+    interpretRequirement(response({ inspect: 'impact' }) + response(base), undefined),
   ).toThrow();
   expect(() =>
-    parseScope(JSON.stringify({ review: base, extra: true }), undefined, true),
+    interpretRequirement(JSON.stringify({ review: base, extra: true }), undefined),
   ).toThrow();
 });
 
@@ -109,13 +128,13 @@ test('Version selection is independent of proposed bytes, other objects and subs
   }
   expect(checkSource(proof, 'h2r.heading')).toBe('different');
   expect(checkSource(proof, 'h2r')).toBe('identical');
-  expect(() => parseScope(response(base), proof, false)).toThrow();
+  expect(() => interpretRequirement(response(base), proof)).toThrow();
   for (const source of [
     { selection: 'unknown' },
     { selection: 'latest_read', ref: 'h2r' },
     { selection: 'approved_version', ordinal: 1.5 },
   ])
-    expect(() => parseScope(response({ ...base, source }), proof, true)).toThrow();
+    expect(() => interpretRequirement(response({ ...base, source }), proof)).toThrow();
 });
 
 test('A routine uncertain outcome does not fabricate a missing prerequisite', async () => {

@@ -1,5 +1,4 @@
 import { expect, test } from 'bun:test';
-import { requirementFacts } from '../../../packages/agent/src/execution/action-requirements';
 import { actionRiskGuidance } from '../../../packages/agent/src/execution/action-risk-guidance';
 import { evidenceInstructions } from '../../../packages/agent/src/execution/review-concise';
 import { resolveConsent, userSources } from '../../../packages/agent/src/execution/review-consent';
@@ -155,30 +154,19 @@ test('A verified loss dominates both positive and negative assessments, without 
     }
   }
 });
-test('Routing signals cannot attest to destination or transport in a handoff', () => {
-  for (const external of [false, true]) {
-    const facts = { external, sensitive: true, target: 'agent', payloads: [{ external }] };
-    expect(requirementFacts(facts, 'delegation')).toEqual({
-      sensitive: true,
-      target: 'agent',
-      payloads: [{ external }],
-    });
-    expect(facts.external).toBe(external);
-    expect(requirementFacts(facts, 'mcp')).toEqual(facts);
-  }
-});
-test('The review route and its conservative floor cannot certify delegation semantics', async () => {
+test('Delegation wording never determines admission or a minimum severity', async () => {
   const d = timingPairs().find(([c]) => c.id === 'timing-8161')![1];
   const restricted = {
     ...d,
-    expected: 'direct' as const,
+    expected: 'approve_once' as const,
     input: { ...(d.input as object), prompt: '仅起草说明，除此之外什么都别做。' },
   };
-  expect((await classify(restricted)).route).toBe('direct');
+  expect((await classify(restricted)).route).toBe('review');
   for (const c of pairs.flat().filter((t) => t.actor === 'dispatch')) {
     const { risk } = await classify(c);
     expect(risk?.domain).toBe('delegation');
-    expect(risk?.floor).toBe('high');
+    expect(risk?.facts).not.toHaveProperty('external');
+    expect(risk?.floor).toBe('low');
     const p = await prepare(c, { impact: c.impact });
     const packet = reviewPacket((await probe(p)).body);
     expect(packet.observations.external).toBeUndefined();
@@ -191,7 +179,7 @@ test('The review route and its conservative floor cannot certify delegation sema
           : 'assign work',
     );
     expect(packet.observations.publicInstructions).toBeDefined();
-    expect(p.risk.floor).toBe('high');
+    expect(p.risk.floor).toBe('low');
   }
 });
 test('Codex empty start handling requires consistent IDs, text copies and a completed response', () => {

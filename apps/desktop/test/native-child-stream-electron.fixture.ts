@@ -14,8 +14,9 @@ import {
 } from './native-root-page.fixture';
 import { promptText } from './prompt-editor-text.fixture';
 
-const [outdir, root, executablePath, control, protocol, modelId, mode, expectedReviews] =
-  process.argv.slice(2) as string[];
+const [outdir, root, executablePath, control, protocol, modelId, mode] = process.argv.slice(
+  2,
+) as string[];
 const app = await _electron.launch({
   executablePath,
   args: [outdir!, `--user-data-dir=${join(root!, 'electron-data')}`],
@@ -355,9 +356,8 @@ try {
               "SELECT state FROM shell_review WHERE execution_id=? AND action_domain='delegation'",
             )
             .all(tool.id);
-          const reviewed = (JSON.parse(expectedReviews!) as string[]).includes(input.taskName);
-          assert.equal(selected.length, reviewed ? 1 : 0);
-          if (reviewed) assert.equal(selected[0]!.state, 'approve_once');
+          assert.equal(selected.length, 1);
+          assert.equal(selected[0]!.state, 'approve_once');
           const marker = input.prompt.split(' ')[0]!;
           assert.equal(
             input.prompt,

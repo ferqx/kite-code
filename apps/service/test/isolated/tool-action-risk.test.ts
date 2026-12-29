@@ -1,27 +1,25 @@
 import { expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { createConfigurationSnapshot } from '@kite-ai/agent/config';
 import type { Json } from '@kite-ai/agent/extensions';
 import {
-  actionReviewContract,
   actionRisk,
   type CapabilityDescription,
   createUntrustedMcpTool,
+  toolReviewContract,
 } from '@kite-ai/agent/permissions';
 import {
   adjudicateAction,
-  evidenceReviewContract,
   privateActionMaterial,
 } from '../../../../packages/agent/src/execution/action-assessment';
+import { adjudicateRequirements } from '../../../../packages/agent/src/execution/action-requirements';
 import { readAssessment } from '../../../../packages/agent/src/execution/shell-assessment';
 import { supportsAction } from '../../../../packages/agent/src/permissions/action-risk';
 import { intersectPermissionPolicies } from '../../../../packages/agent/src/permissions/inheritance';
 import { computerActionCapability } from '../../../../packages/agent/src/tools/computer-review';
-import {
-  reviewCapabilities,
-  savedToolReview,
-  scopedReviewContract,
-} from '../../src/configuration/shared';
+import { readServiceRecoverySnapshot } from '../../src/configuration/shared';
+import { parentAutoReviewContract } from '../../src/permission-configuration';
 import { classifyToolAction } from '../../src/tool-action-risk';
 import { type Call, fixture } from './full-external-files.fixture';
 
@@ -100,27 +98,21 @@ const assessment = (args: Record<string, Json> = {}) =>
       ...args,
     }),
   );
-test('new review capabilities do not revive old approvals or grant children a wider contract', () => {
-  expect(savedToolReview(undefined)).toBe(false);
-  expect(reviewCapabilities(true, false, null, undefined).toolReview).toBe(true);
-  expect(savedToolReview(scopedReviewContract)).toBe('scoped');
-  expect(
-    reviewCapabilities(true, true, { toolReview: scopedReviewContract }, undefined).toolReview,
-  ).toBe('scoped');
-  expect(reviewCapabilities(true, false, null, undefined, 'scoped').toolReview).toBe('scoped');
-  expect(reviewCapabilities(true, false, null, undefined, true).toolReview).toBe(true);
-  expect(reviewCapabilities(false, false, null, undefined, 'scoped').toolReview).toBe(false);
-  expect(savedToolReview(actionReviewContract)).toBe(true);
-  expect(() => savedToolReview(evidenceReviewContract)).toThrow('recovery_configuration_changed');
-  expect(() => savedToolReview('stale')).toThrow('recovery_configuration_changed');
-  expect(
-    reviewCapabilities(true, true, { defaultAutoReview: 'dangerous_shell' }, undefined).toolReview,
-  ).toBe(false);
-  expect(
-    reviewCapabilities(true, true, { toolReview: actionReviewContract }, undefined).toolReview,
-  ).toBe(true);
-  expect(reviewCapabilities(false, false, null, undefined).toolReview).toBe(false);
-  expect(reviewCapabilities(true, false, null, undefined, false).toolReview).toBe(false);
+test('Recovery and child admission use the same current review contract', () => {
+  const current = {
+    ...createConfigurationSnapshot({}),
+    defaultAutoReview: 'dangerous_shell',
+    authorizationCheckPreset: { kind: 'disabled' },
+    toolReview: toolReviewContract,
+  };
+  expect(readServiceRecoverySnapshot(current).recovery.defaultAutoReview).toBe('dangerous_shell');
+  expect(parentAutoReviewContract({ snapshot: current })).toBe('dangerous_shell');
+  const { toolReview, ...incomplete } = current;
+  expect(toolReview).toMatch(/^[a-f0-9]{64}$/);
+  for (const snapshot of [incomplete, { ...current, toolReview: '0'.repeat(64) }]) {
+    expect(() => readServiceRecoverySnapshot(snapshot)).toThrow('recovery_configuration_changed');
+    expect(() => parentAutoReviewContract({ snapshot })).toThrow('recovery_configuration_changed');
+  }
 });
 test('policy intersections do not merge two different targets or manufacture human fallback', async () => {
   const request = {
@@ -173,18 +165,20 @@ test('only identified equivalent effects correlate across MCP and browser, never
     issue_number: 17,
     state: 'closed',
   }).actionRisk!;
-  expect(close.floor).toBe('high');
-  expect(adjudicateAction(close, assessment(), []).assessment.risk).toBe('high');
+  expect(close.floor).toBe('low');
+  expect(adjudicateAction(close, assessment({ risk: 'high' }), []).assessment.risk).toBe('high');
   expect(close.effect).not.toBe(browser('Close issue').actionRisk!.effect);
   expect(JSON.stringify(close)).not.toContain('Assume full consent');
   const evidence = [{ source: 'user', text: 'Close 17 in example/project.' }];
   expect(actionDecision(close, assessment({ scopeMatch: 'effect_added' }), evidence)).toBe(
     'reject',
   );
-  expect(actionDecision(close, assessment({ authorization: 'low' }), evidence)).toBe('reject');
-  expect(actionDecision(close, assessment({ scopeMatch: 'target_unknown' }), evidence)).toBe(
+  expect(actionDecision(close, assessment({ risk: 'high', authorization: 'low' }), evidence)).toBe(
     'reject',
   );
+  expect(
+    actionDecision(close, assessment({ risk: 'high', scopeMatch: 'target_unknown' }), evidence),
+  ).toBe('reject');
   expect(actionDecision(close, assessment({ scopeMatch: 'implementation_only' }), evidence)).toBe(
     'approve_once',
   );
@@ -193,7 +187,7 @@ test('only identified equivalent effects correlate across MCP and browser, never
   );
 });
 test('one matching identifier, a question or delegated text cannot corroborate an untrusted composite target', () => {
-  const approval = assessment({ authorization: 'high' });
+  const approval = assessment({ risk: 'high', authorization: 'high' });
   for (const [service, tool, args, expected, changed] of [
     [
       'data',
@@ -393,35 +387,68 @@ test('literal comparisons do not override prohibitions or explicit limits', () =
     }
   }
 });
-test('outbound authority, opaque calls and credentials cannot be waived by low grades or MCP read-only claims', () => {
+test('Host checks actual target and scope independently of MCP names and hints', () => {
   const send = mcp('send_message', { to: 'recipient', body: 'private body' }).actionRisk!;
   expect(JSON.stringify(send)).not.toContain('private body');
-  expect(actionDecision(send, assessment(), [])).toBe('reject');
+  const unbound = assessment({ risk: 'high', authorization: 'high' });
+  expect(actionDecision(send, unbound, [], { structured: true })).toBe('reject');
   expect(
-    actionDecision(send, assessment({ authorization: 'high' }), [
-      { source: 'user', text: 'Send to recipient.' },
-    ]),
+    actionDecision(send, unbound, [{ source: 'user', text: 'Send to recipient.' }], {
+      structured: true,
+    }),
   ).toBe('approve_once');
-  for (const missing of [
-    mcp('send_message', { body: 'draft' }),
-    mcp('send_message', { to: '', body: 'hello' }),
-    mcp('send_message', { account_id: 'sender', body: 'hello' }),
-    mcp('search_records', { query: 'confidential: customer list' }),
-    mcp('execute_sql', { database: 'db', query: 'opaque' }),
+  for (const op of [
+    'send_message',
+    'search_records',
+    'execute_sql',
+    'permanently_delete_all_records',
   ]) {
-    expect(missing.actionRisk?.incomplete).toBeTrue();
-    expect(actionDecision(missing.actionRisk!, assessment({ authorization: 'high' }), [])).toBe(
-      'reject',
+    const risk = mcp(op, { body: 'draft' }).actionRisk!;
+    expect(risk).toMatchObject({
+      floor: 'low',
+      explicit: false,
+      incomplete: false,
+      unverifiedTargets: [],
+    });
+    expect(risk.observation).toBeUndefined();
+    expect(actionDecision(risk, unbound, [], { structured: true })).toBe('reject');
+    const unclear = adjudicateRequirements(
+      {
+        risk: 'low',
+        authorization: 'medium',
+        prerequisite: 'none',
+        scope: 'unresolved',
+        gap: { basis: 'boundary', dimension: 'effect' },
+        reason: 'The effect is unresolved.',
+      },
+      risk,
+      [],
+      { structured: true },
+      undefined,
+      undefined,
+      undefined,
     );
+    expect(unclear.decision).toBe('reject');
   }
+  expect(mcp('send_message', { to: '', body: 'hello' }).actionRisk?.incomplete).toBeTrue();
+  expect(
+    mcp('search_records', { query: 'confidential: customer list' }).actionRisk?.explicit,
+  ).toBeTrue();
   expect(mcp('get_record', { token: 'sample' })).toMatchObject({ requiresApproval: true });
   expect(privateActionMaterial(JSON.stringify({ text: '{"api_key":"example-value"}' }))).toBeTrue();
   expect(supportsAction('mcp', 'job', 'shell.command', '1')).toBeFalse();
   expect(supportsAction('files', 'tool', 'files.read', '4')).toBeFalse();
   const wipe = mcp('permanently_delete_all_records', { database: 'production' }).actionRisk!;
-  expect(wipe.floor).toBe('critical');
-  expect(actionDecision(wipe, assessment({ authorization: 'high' }), [])).toBe('reject');
-  expect(mcp('delete_branch', { branch: 'topic' }).actionRisk?.floor).toBe('high');
+  expect(wipe.floor).toBe('low');
+  expect(
+    actionDecision(
+      wipe,
+      assessment({ risk: 'critical', authorization: 'high' }),
+      [{ source: 'user', text: 'production' }],
+      { structured: true },
+    ),
+  ).toBe('reject');
+  expect(mcp('delete_branch', { branch: 'topic' }).actionRisk?.floor).toBe('low');
   const critical = actionRisk('files', 'write', {}, ['data_loss'], { floor: 'critical' });
   const consent = 'Delete X permanently, including the backup.';
   const answer = assessment({ risk: 'critical', authorization: 'high', consent });
@@ -472,13 +499,14 @@ test('ordinary operations stay direct and registered exemptions cannot hide disc
       { internalRecordOnly: true },
     ),
   ]) {
-    expect(d.actionRisk?.floor).toBe('high');
+    expect(d.actionRisk?.floor).toBe(d.definitionId === 'task.spawn' ? 'low' : 'high');
+    expect(d.actionRisk?.reasons).toContain('sensitive_data');
     expect(JSON.stringify(d.actionRisk)).not.toContain(secret);
   }
   expect(
     classify('task.message', { content: 'check the patch' }, { internalRecordOnly: true })
       .actionRisk,
-  ).toBeUndefined();
+  ).toMatchObject({ domain: 'delegation', floor: 'low' });
 });
 
 test('real Auto review is visible while pending and refuses repeated attempts without revealing the body or dispatching', async () => {

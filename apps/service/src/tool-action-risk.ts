@@ -24,8 +24,6 @@ const destructive =
   /(?:delete|destroy|purge|drop|truncate|remove|merge|cancel|revoke|删除|清空|合并|撤销)/i;
 const payment =
   /(?:^|[^a-z])(?:pay|charge|purchase|checkout|transfer_funds|refund)(?:[^a-z]|$)|支付|付款|转账|购买/i;
-const opaque =
-  /(?:^|[._\s-])(?:run|exec(?:ute)?|shell|eval|sql|graphql|script|command)(?:[._\s-]|$)/i;
 const selector =
   /^(?:action|operation|method|mode|type|state|server|server_id|serverId|source|owner|org|organization|account|account_id|tenant|project|repo|repository|number|name|path|id|resource|resource_id|channel|branch|base|head|recipient|to|cc|bcc|target|destination|visibility|file|folder|database|table|collection|bucket|ref|scope|[a-zA-Z]+(?:_id|Id|_number|Number|_ref|Ref))$/;
 const split = (s: string) => s.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase();
@@ -210,53 +208,11 @@ function resourceEffect(resource: string | undefined, label: string) {
   return resource && operation ? { resource, operation } : undefined;
 }
 
-// Retain the admitted default policy for existing runs. These labels do
-// not supply a severity, consent requirement or bypass in evidence review.
-function legacyMcpHints(
-  operation: string,
-  args: Record<string, Json>,
-  fields: string[],
-  dynamic: boolean,
-  marked: boolean,
-  destructiveHint: boolean,
-) {
-  const outbound = marked || explicitEffect.test(operation);
-  const loss = destructive.test(operation) || destructiveHint;
-  const permanentLoss =
-    loss &&
-    /(?:permanent(?:ly)?|irreversible|永久)/.test(operation) &&
-    /(?:^|[._\s-])(?:all|database|collection|account)(?:$|[._\s-])|全部|所有|整库/.test(operation);
-  const opaqueCall = opaque.test(operation) || fields.some((f) => opaque.test(f));
-  const query =
-    !Object.keys(args).some((key) => /(?:^|\.)(?:state|visibility)$/.test(key)) &&
-    !/(?:^|[._\s-])(?:update|write|create|edit|patch|put|set|close|modify|add)(?:$|[._\s-])/.test(
-      operation,
-    ) &&
-    !loss &&
-    !outbound &&
-    !opaqueCall &&
-    (/^(?:search|list|get|read|lookup|count|find|fetch|describe)(?:[._-]|$)/.test(operation) ||
-      !dynamic);
-  const recipient = Object.keys(args).some((key) =>
-    /(?:^|\.)(to|recipient|channel|target|destination|repo|repository|project|(?:user|recipient|channel|conversation|thread|chat)(?:_id|Id))(?:\.\d+)?$/.test(
-      key,
-    ),
-  );
-  return {
-    query,
-    opaqueCall,
-    loss,
-    permanentLoss,
-    outbound,
-    missing: opaqueCall || (outbound && !recipient),
-  };
-}
-
 /** Remote prose, payloads and arbitrary values never become approval evidence. */
 function mcpReview(
   d: CapabilityDescription,
   input: Record<string, Json>,
-  { names, command, inheritedSource, evidenceDomains }: Context,
+  { names, command, inheritedSource }: Context,
 ) {
   const dynamic = !!names;
   if (
@@ -355,7 +311,6 @@ function mcpReview(
     ].join(' '),
   );
   if (payment.test(operation)) return human(d);
-  const factual = evidenceDomains?.includes('mcp');
   // A registered dynamic interface establishes the connection, not the
   // behavior of a third party. Names, hints and field roles are untrusted.
   // An installed connection authenticates the service, not the resources in
@@ -369,25 +324,9 @@ function mcpReview(
     )
     .map(([, value]) => String(value));
   const common = resourceEffect(resource, operation);
-  const { query, opaqueCall, loss, permanentLoss, outbound, missing } = factual
-    ? {
-        query: false,
-        opaqueCall: false,
-        loss: false,
-        permanentLoss: false,
-        outbound: marked,
-        missing: false,
-      }
-    : legacyMcpHints(
-        operation,
-        args,
-        fields,
-        dynamic,
-        marked,
-        d.untrustedMcpTool?.annotations?.destructiveHint === true,
-      );
-  return review(scoped ? { ...d, revision: d.revision + ':' + d.mcpRegistration } : d, {
-    ...actionRisk(
+  return review(
+    scoped ? { ...d, revision: d.revision + ':' + d.mcpRegistration } : d,
+    actionRisk(
       'mcp',
       tool,
       {
@@ -395,22 +334,15 @@ function mcpReview(
         selectors: args,
         otherFields: fields,
         payloads,
-        opaque: opaqueCall,
+        opaque: false,
         marked,
         ...(resource ? { resource } : {}),
       },
-      marked
-        ? ['sensitive_data', 'remote_change']
-        : query || factual
-          ? ['scope_change']
-          : loss
-            ? ['remote_change', 'data_loss']
-            : ['remote_change'],
+      marked ? ['sensitive_data', 'remote_change'] : ['scope_change'],
       {
-        floor: factual ? 'low' : permanentLoss ? 'critical' : query ? 'medium' : 'high',
-        explicit: outbound,
-        incomplete: unknown || missing || (!factual && !query && targets.length === 0),
-        unverifiedTargets: dynamic && !query && (factual || targets.length) ? targets : undefined,
+        explicit: marked,
+        incomplete: unknown,
+        unverifiedTargets: dynamic ? targets : undefined,
         identity: registration ?? d.revision,
         effect: common ?? {
           service: names?.serverName ?? null,
@@ -420,10 +352,7 @@ function mcpReview(
         },
       },
     ),
-    ...(dynamic && query && d.mcpRegistration && !unknown && !opaqueCall && Object.keys(args).length
-      ? { observation: 'registered-query' as const }
-      : {}),
-  });
+  );
 }
 
 export function classifyToolAction(
@@ -679,31 +608,24 @@ export function classifyToolAction(
   }
   if (['task.spawn', 'task.message', 'task.follow_up'].includes(id)) {
     const message = text(input.prompt ?? input.content ?? input.message);
-    const factual = context.evidenceDomains?.includes('delegation');
-    const external =
-      !factual &&
-      /(?:\b(?:send|publish|deploy|delete|upload|exfiltrate|force.push)\b|发送邮件|推送到|发布到|删除文件|绕过审批|对外发送)/i.test(
-        message,
-      );
     if (credential.test(message)) return deny(d, 'action_review_private_target');
     // Free-form assignments require a scope check even when they contain
     // no action words. Dispatch of any later operation is a separate decision.
-    if (factual || external || sensitive(message))
-      return review(
-        d,
-        actionRisk(
-          'delegation',
-          id,
-          {
-            target: input.agentId ?? input.taskName ?? input.target ?? null,
-            preset: input.preset ?? null,
-            ...(factual ? {} : { external }),
-            sensitive: sensitive(message),
-          },
-          [external ? 'remote_change' : sensitive(message) ? 'sensitive_data' : 'scope_change'],
-          { floor: factual ? 'low' : 'high', effect: { id, input } },
-        ),
-      );
+    const marked = sensitive(message);
+    return review(
+      d,
+      actionRisk(
+        'delegation',
+        id,
+        {
+          target: input.agentId ?? input.taskName ?? input.target ?? null,
+          preset: input.preset ?? null,
+          sensitive: marked,
+        },
+        [marked ? 'sensitive_data' : 'scope_change'],
+        { effect: { id, input } },
+      ),
+    );
   }
   return d;
 }

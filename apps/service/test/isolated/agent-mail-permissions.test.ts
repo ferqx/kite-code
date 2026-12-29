@@ -15,7 +15,7 @@ import {
 } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { routeId } from '../../src/user-configuration';
-import { historyReview, scopedAssignments } from '../fixtures/history-review';
+import { historyReview } from '../fixtures/history-review';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 function finish(reason: 'stop' | 'tool_calls'): ModelEvent {
@@ -138,7 +138,7 @@ for (const mode of ['accept_edits', 'auto'] as const) {
       modelConcurrency: 3,
       resolveRunConfiguration: async (input) => ({
         ...(selectHistory
-          ? history.select(await host.resolveRunConfiguration!(input))
+          ? history.delegation(await host.resolveRunConfiguration!(input))
           : assignments.delegation(await host.resolveRunConfiguration!(input))),
         model: parent,
       }),
@@ -262,7 +262,7 @@ for (const mode of ['accept_edits', 'auto'] as const) {
       expect(childRequests).toHaveLength(childCalls);
       expect(reviews).toEqual([]);
       expect(assignments.inputs.map((t) => t.operation)).toEqual(
-        mode === 'auto' && scopedAssignments ? ['task.spawn', 'task.message', 'task.message'] : [],
+        mode === 'auto' ? ['task.spawn', 'task.message', 'task.message'] : [],
       );
 
       if (mode === 'auto') {

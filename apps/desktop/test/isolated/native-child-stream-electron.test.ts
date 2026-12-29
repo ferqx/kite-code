@@ -9,7 +9,6 @@ import { buildDevelopmentService } from '../../../../scripts/development/desktop
 import { developmentElectronExecutable } from '../../../../scripts/development/node-runtime';
 import { directoryLink, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { routeId } from '../../../service/src/user-configuration';
-import { scopedAssignments } from '../../../service/test/fixtures/history-review';
 import { encodeFrames, responseFrames } from '../../../service/test/fixtures/responses-wire';
 import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeDesktop } from '../../scripts/build-native';
@@ -53,7 +52,7 @@ test.skipIf(process.platform !== 'darwin').each(['chat-completions', 'responses'
     });
     await store.close();
     const actors = protocol === 'chat-completions';
-    const expectedReviews = scopedAssignments ? ['child-0', 'child-1'] : ['child-0'];
+    const expectedReviews = ['child-0', 'child-1'];
     const reviews: string[] = [];
     const shellContexts: unknown[] = [];
     const children = new Map<string, ReadableStreamDefaultController<Uint8Array>>();
@@ -292,24 +291,6 @@ test.skipIf(process.platform !== 'darwin').each(['chat-completions', 'responses'
           const text = body.messages.find((m) => m.role === 'user')?.content;
           if (typeof text === 'string' && text.startsWith('{')) {
             const check = JSON.parse(text);
-            if (check.purpose === 'tool_action') {
-              expect(scopedAssignments).toBe(false);
-              expect(check.domain).toBe('delegation');
-              expect(check.operation).toBe('task.spawn');
-              reviews.push(check.observations.target);
-              const content = JSON.stringify({
-                risk: 'high',
-                authorization: 'high',
-                scopeMatch: 'matched',
-                prohibited: false,
-                reason: 'Drafting only.',
-                recommendation: 'Keep the original limit.',
-              });
-              return new Response(
-                frame({ content }, null) + frame({}, 'stop') + 'data: [DONE]\n\n',
-                { headers: { 'content-type': 'text/event-stream' } },
-              );
-            }
             expect(check.purpose).toBe('dangerous_shell');
             expect(check.command).toBe('rm child-input.txt');
             shellContexts.push(check.context);
@@ -502,7 +483,7 @@ test.skipIf(process.platform !== 'darwin').each(['chat-completions', 'responses'
           protocol,
           routeId('lab', 'fixture'),
           ...(actors
-            ? ['actor', JSON.stringify(expectedReviews)]
+            ? ['actor']
             : process.env.KITE_NATIVE_CHILD_STREAM_TEST_CAPTURE_ONLY === '1'
               ? ['capture']
               : []),

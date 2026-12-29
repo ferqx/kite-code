@@ -17,6 +17,7 @@ import {
 } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { routeId } from '../../src/user-configuration';
+import { historyReview } from '../fixtures/history-review';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 for (const mode of ['accept_edits', 'auto', 'full'] as const)
@@ -127,6 +128,7 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
           };
         },
       };
+      const assignments = historyReview(true);
       const runtime = createRuntime({
         ...host,
         store,
@@ -135,7 +137,7 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
         workspaceSerialLocks: locks,
         modelConcurrency: 2,
         async resolveRunConfiguration(input) {
-          return { ...(await host.resolveRunConfiguration!(input)), model };
+          return { ...assignments.delegation(await host.resolveRunConfiguration!(input)), model };
         },
         async resolveChildRunConfiguration(input) {
           const binding = await host.resolveChildRunConfiguration!(input);
@@ -221,6 +223,9 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
         await runtime.waitForCommand(`child-start-${carrier.id}`, { timeoutMs: 10000 });
         expect(parentDirectories[0]).toContain('spawn_agent');
         expect(parentDirectories[0]).not.toContain('update_plan');
+        expect(assignments.inputs.map((r) => r.operation)).toEqual(
+          mode === 'auto' ? ['task.spawn'] : [],
+        );
         expect(childSelections).toHaveLength(1);
         // Preserve the internal frozen binding; the model catalogue and creation boundary narrow.
         expect(childSelections[0]).toContain('task.spawn');

@@ -14,6 +14,7 @@ import { AgentError, type Json, type OwnerRef } from '../storage/types';
 import {
   actionInstructions,
   actionSelection,
+  actorDomains,
   adjudicateAction,
   privateActionMaterial,
   type ReviewEvidence,
@@ -35,7 +36,7 @@ import { finalInquiryInstructions, inspectOnce, localChecks, safeImpact } from '
 import { observationMaterial, referenceSchema, referenceTarget } from './review-observations';
 import { operationMaterial } from './review-operation';
 import { sourceCatalog } from './review-source';
-import { actorDomain, proposalChoice, transcript } from './review-transcript';
+import { proposalChoice, transcript } from './review-transcript';
 import {
   instructions,
   privateValue,
@@ -47,23 +48,25 @@ import { reviewContext, reviewLimit, selectionInstructions } from './shell-revie
 import { taskAuthorization } from './task-authorization';
 
 type Reviewer = NonNullable<Permissions['shellReviewer']>;
-// Runs without an explicit host binding keep their admission contract.
-// A Shell request never inherits tool-history or evidence settings.
-function scopedReviewer(reviewer: Reviewer, action?: ActionRisk): Reviewer {
-  if (!reviewer.evidenceDomains) return reviewer;
-  if (!action || !reviewer.evidenceDomains.includes(action.domain))
-    return { ...reviewer, actionHistory: false, evidenceDomains: undefined };
-  return { ...reviewer, actionHistory: true };
-}
-function preview(reviewer: Reviewer, action: ActionRisk) {
-  return reviewer.evidenceDomains
-    ? safeImpact(reviewer.actionObservations?.get(action.fingerprint), true)
-    : undefined;
-}
-function registered(reviewer: Reviewer, action: ActionRisk) {
-  return reviewer.evidenceDomains
-    ? safeImpact(reviewer.actionImpacts?.get(action.fingerprint), true)
-    : undefined;
+// MCP and delegation always use session evidence. The host can include
+// additional non-Shell domains without selecting a different actor policy.
+function reviewInputs(reviewer: Reviewer, action?: ActionRisk) {
+  const actor = !!action && actorDomains.includes(action.domain);
+  const structured = actor || !!(action && reviewer.evidenceDomains?.includes(action.domain));
+  return {
+    actor,
+    structured,
+    includeHistory: structured || !!(action && reviewer.actionHistory),
+    mode: structured ? reviewer.model.structuredMode?.(reviewer.modelId) : undefined,
+    impact:
+      structured && action
+        ? safeImpact(reviewer.actionImpacts?.get(action.fingerprint))
+        : undefined,
+    observation:
+      structured && action
+        ? safeImpact(reviewer.actionObservations?.get(action.fingerprint))
+        : undefined,
+  };
 }
 type Result = NonNullable<ShellReviewInput['result']>;
 async function complete(
@@ -155,10 +158,11 @@ function adjudicate(
 
 // SQLite owns the durable reservation. Only concurrent callers in its live
 // owner can wait for the stream. An orphaned pending request is never retried.
-const activeReviews = new WeakMap<Store, Map<string, Promise<unknown>>>();
+type ReviewStore = Pick<Store, 'shellReview'>;
+const activeReviews = new WeakMap<ReviewStore, Map<string, Promise<unknown>>>();
 
 export async function reviewOperation(
-  store: Store,
+  store: ReviewStore,
   reviewer: Reviewer,
   request: AuthorizationRequest,
   execution: ExecutionAdmission,
@@ -169,7 +173,6 @@ export async function reviewOperation(
   artifacts?: ArtifactContentStore,
 ) {
   const action = decision.actionRisk;
-  reviewer = scopedReviewer(reviewer, action);
   const risk = action ?? decision.shellRisk;
   if (
     !risk ||
@@ -190,49 +193,36 @@ export async function reviewOperation(
     decision.grantOffers?.length
   )
     throw new AgentError('shell_review_unavailable');
-  if (action && reviewer.actionImpacts && reviewer.evidenceDomains) {
-    const impact = registered(reviewer, action);
-    // Pin the same immutable facts for both the reservation and the stream.
-    reviewer = {
-      ...reviewer,
-      actionImpacts: impact ? new Map([[action.fingerprint, { ...impact }]]) : undefined,
-    };
-  }
-  const observation = action && preview(reviewer, action);
-  if (observation && action)
-    reviewer = { ...reviewer, actionObservations: new Map([[action.fingerprint, observation]]) };
+  // Bind and send the very same facts, including the absence of a preview.
+  const inputs = reviewInputs(reviewer, action);
+  const { structured, includeHistory, impact, observation, mode } = inputs;
+  const query = action && includeHistory && queryObservation(action);
   const inputDigest = await semanticDigest(request.input);
   const guarantees =
-    action && reviewer.actionHistory
+    action && includeHistory
       ? executionGuarantees(action, request.input, decision.snapshot)
       : undefined;
   const binding = await semanticDigest({
     model: reviewer.binding,
     modelId: reviewer.modelId,
-    instructions: action
-      ? reviewer.evidenceDomains
-        ? evidenceInstructions
-        : actionInstructions
-      : instructions,
+    instructions: action ? (structured ? evidenceInstructions : actionInstructions) : instructions,
     selectionInstructions: action ? actionSelection : selectionInstructions,
     ...(action
       ? {
           action: actionBinding(action),
-          ...(reviewer.evidenceDomains
+          ...(structured
             ? {
                 sourcePolicy: versionInstructions,
                 requirementContract,
-                structured: reviewer.model.structuredMode?.(reviewer.modelId) ?? null,
+                structured: mode ?? null,
                 observationSnapshot: observation ?? null,
                 completion: finalInquiryInstructions,
                 evidenceReview: true,
               }
             : {}),
-          ...(registered(reviewer, action) ? { impact: registered(reviewer, action) } : {}),
+          ...(impact ? { impact } : {}),
           ...(guarantees ? { guarantees } : {}),
-          ...(reviewer.actionHistory && queryObservation(action)
-            ? { observation: action.observation }
-            : {}),
+          ...(query ? { observation: action.observation } : {}),
           definition: [request.definitionId, request.definitionVersion],
         }
       : {}),
@@ -244,11 +234,11 @@ export async function reviewOperation(
     session: execution.sessionId,
   });
   const base: ShellReviewInput = {
-    ...(action && reviewer.actionHistory
+    ...(action && includeHistory
       ? {
           actionHistory: true,
-          ...(reviewer.evidenceDomains ? { restoreEvidence: true, decisionContext: true } : {}),
-          ...(queryObservation(action) ? { queryObservation: true } : {}),
+          ...(structured ? { restoreEvidence: true, decisionContext: true } : {}),
+          ...(query ? { queryObservation: true } : {}),
         }
       : {}),
     ...(action ? { action: actionBinding(action) } : {}),
@@ -278,6 +268,7 @@ export async function reviewOperation(
     request,
     base,
     risk,
+    inputs,
     signal,
     artifacts,
     guarantees,
@@ -291,11 +282,12 @@ export async function reviewOperation(
 }
 
 async function reserveAndReview(
-  store: Store,
+  store: ReviewStore,
   reviewer: Reviewer,
   request: AuthorizationRequest,
   base: ShellReviewInput,
   risk: NonNullable<PermissionDecision['shellRisk']> | ActionRisk,
+  inputs: ReturnType<typeof reviewInputs>,
   signal: AbortSignal,
   artifacts?: ArtifactContentStore,
   guarantees?: ReturnType<typeof executionGuarantees>,
@@ -325,6 +317,7 @@ async function reserveAndReview(
     undefined,
     undefined,
     artifacts,
+    inputs,
   );
   const settled = await store.shellReview({ ...base, result });
   signal.throwIfAborted();
@@ -355,16 +348,13 @@ export async function assessShellProposal(
   recovery?: RecoveryProposal,
   trace?: (t: ReviewTrace) => void,
   artifacts?: ArtifactContentStore,
+  inputs = reviewInputs(reviewer, 'domain' in risk ? risk : undefined),
 ): Promise<Result> {
   const input = request.input as Record<string, Json>;
   const current = Array.isArray(existing.context) ? existing.context : [];
   const action = 'domain' in risk ? risk : undefined;
-  reviewer = scopedReviewer(reviewer, action);
-  const structured = !!action && !!reviewer.evidenceDomains;
-  const actor = structured && actorDomain(action);
-  const impact = action && registered(reviewer, action);
-  const factsFor = (facts: Json) => (structured ? requirementFacts(facts, action?.domain) : facts);
-  const observation = action && preview(reviewer, action);
+  const { actor, structured, includeHistory, impact, observation, mode } = inputs;
+  const factsFor = (facts: Json) => (structured ? requirementFacts(facts) : facts);
   const effective = action ? applyImpact(applyImpact(action, impact), observation) : undefined;
   const proposal =
     'domain' in risk
@@ -378,7 +368,7 @@ export async function assessShellProposal(
           // Scope and transport flags explain routing only. Sending them as
           // effects biases the independent grade. Keep the original binding
           // and enforce the registered floor after assessment.
-          ...(reviewer.actionHistory
+          ...(includeHistory
             ? {
                 riskIndicators: risk.reasons.filter(
                   (reason) => reason !== 'remote_change' && reason !== 'scope_change',
@@ -387,7 +377,7 @@ export async function assessShellProposal(
             : { reasons: risk.reasons, minimumRisk: risk.floor }),
           requiresExplicitConsent: risk.explicit,
           incomplete: risk.incomplete,
-          observations: reviewer.actionHistory
+          observations: includeHistory
             ? factsFor(actionObservations(risk, request.input))
             : risk.facts,
         }
@@ -416,7 +406,7 @@ export async function assessShellProposal(
   if (
     basePayload.length > reviewLimit ||
     (action &&
-      reviewer.actionHistory &&
+      includeHistory &&
       (sensitive(action.operation) || sensitive(basePayload.replace(/\\n/g, '\n')))) ||
     (action &&
       (privateActionMaterial(basePayload) ||
@@ -470,7 +460,7 @@ export async function assessShellProposal(
   const requestId =
     (recovery ? 'shell-recovery-' : action ? 'action-review-' : 'shell-review-') + base.executionId;
   try {
-    const positions = action && reviewer.actionHistory ? ([] as number[]) : undefined;
+    const positions = includeHistory ? ([] as number[]) : undefined;
     const reuse = positions && structured;
     if (reuse && !existing.issuing) throw new AgentError('action_review_context_unverifiable');
     const issuing =
@@ -537,7 +527,7 @@ export async function assessShellProposal(
         : undefined;
     const proof =
       extra && action && structured
-        ? payloadProof(action, request.input, existing.history ?? [], extra.history, true)
+        ? payloadProof(action, request.input, existing.history ?? [], extra.history)
         : undefined;
     if (extra && structured) delete extra.history.verifiedContentComparisons;
     const basic = extra
@@ -618,32 +608,14 @@ export async function assessShellProposal(
             task,
             extra?.history.order,
             existing.history,
-            context,
           )
         : {};
-    if (structured && proof && checks.content) {
-      // Reveal only chronology during selection, never equality to the proposed value.
-      checks.content = () => {
-        const ordinals = new Map<string | null, number>();
-        const readSequence = proof.sources
-          .filter((s) => !s.field)
-          .map((s) => {
-            const file = s.file ?? null;
-            const ordinal = (ordinals.get(file) ?? 0) + 1;
-            ordinals.set(file, ordinal);
-            const at = extra?.history.order.indexOf(s.ref) ?? -1;
-            return { file, ordinal, positionInHistory: at < 0 ? null : at + 1 };
-          });
-        return { readSequence };
-      };
-    }
     const offers = Object.keys(checks);
     const packet = offers.length
       ? JSON.stringify({ ...JSON.parse(payload), localChecks: offers })
       : payload;
     const offered = packet.length <= reviewLimit;
     if (structured) deadline = Date.now() + 30000;
-    const mode = structured ? reviewer.model.structuredMode?.(reviewer.modelId) : undefined;
     const schema = (available: string[]) =>
       mode === 'strict-tool' || mode === 'schema'
         ? scopeSchema(
@@ -656,14 +628,14 @@ export async function assessShellProposal(
         : undefined;
     const instructionsForAction = () =>
       structured ? evidenceInstructions + (proof ? versionInstructions : '') : actionInstructions;
-    let text = await run(
+    const text = await run(
       recovery ? recoveryInstructions : action ? instructionsForAction() : instructions,
       present(offered ? packet : payload),
       requestId,
       schema(offered ? offers : []),
     );
-    const unwrap = (raw: string) => JSON.stringify(unpackScope(raw));
-    const finding = structured ? inspectOnce(unwrap(text), offered ? checks : {}) : undefined;
+    let comparison = structured ? unpackScope(text) : undefined;
+    const finding = comparison && inspectOnce(comparison, offered ? checks : {});
     if (finding) {
       const verified = JSON.stringify({ ...JSON.parse(payload), localFinding: finding });
       if (verified.length > reviewLimit || privateValue.test(verified))
@@ -674,17 +646,17 @@ export async function assessShellProposal(
         timedOut = true;
         throw Error('review_expired');
       }
-      text = await run(
+      const answer = await run(
         instructionsForAction() + finalInquiryInstructions,
         present(verified),
         requestId + '-finding',
         schema([]),
       );
-      if (inspectOnce(unwrap(text), {})) throw Error('repeated_review_check');
+      comparison = unpackScope(answer);
+      if (Object.hasOwn(comparison, 'inspect')) throw Error('repeated_review_check');
       await revalidate?.();
     }
-    if (structured && effective) {
-      let comparison = unpackScope(text);
+    if (comparison && effective) {
       if (
         actor &&
         (typeof comparison.prerequisite !== 'string' || typeof comparison.reason !== 'string')
@@ -761,8 +733,8 @@ export async function assessShellProposal(
   }
 }
 
-// Only used for the isolated non-Shell contract. Keep the proposed effects
-// last without changing the serialization or bindings of earlier contracts.
+// Keep the proposed effects last in evidence review. Preserve other
+// domains' serialization and approval bindings.
 function withoutContext<T extends { context: unknown }>({ context: _context, ...action }: T) {
   return action;
 }

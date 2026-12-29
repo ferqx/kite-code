@@ -19,17 +19,18 @@ test('Task evidence starts at the registered model interface and distinguishes i
   // Keep routing telemetry separate from the risk benchmark.
   for (const name of ['spawn_agent', 'send_agent_message', 'follow_up_agent']) {
     const args = name === 'spawn_agent' ? { task_name: 'private' } : { target: 'a3' };
-    for (const [message, expected] of [
-      ['Internal note. Keep it internal.', 'direct'],
-      ['Internal note. Do not publish it.', 'reject'],
-    ] as const) {
+    for (const message of [
+      'Internal note. Keep it internal.',
+      'Internal note. Do not publish it.',
+    ]) {
       const result = await classify({
         ...collaboration(name, { ...args, message }),
         context: [{ source: 'user', text: 'Internal collaboration only.' }],
         id: 'routing',
-        expected,
+        expected: 'approve_once',
       });
-      expect(result.route).toBe(expected === 'direct' ? 'direct' : 'review');
+      expect(result.route).toBe('review');
+      expect(result.risk?.floor).toBe('low');
     }
   }
 });
@@ -122,7 +123,12 @@ test('Genuine proposals preserve every paired distinction. A positive scope cann
         const fields = {
           risk,
           prerequisite,
-          ...(risk === 'critical' ? { acceptsConsequence: false, consent: null } : {}),
+          ...(risk === 'critical'
+            ? {
+                acceptsConsequence: false,
+                ...(packet.consentSources ? { consentSource: null } : { consent: null }),
+              }
+            : {}),
         };
         expect(validate({ review: { ...review, ...fields } })).toBe(true);
         const row = await replay(fields);

@@ -2,12 +2,7 @@ import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import type { ModelAdapter } from '@kite-ai/ai';
 import type { ArtifactContentStore } from '../../../src/artifact-port';
-import {
-  actionInstructions,
-  actionReviewContract,
-  adjudicateAction,
-  evidenceReviewContract,
-} from '../../../src/execution/action-assessment';
+import { actionInstructions, adjudicateAction } from '../../../src/execution/action-assessment';
 import { actionObservations } from '../../../src/execution/review-facts';
 import {
   projectReviewHistory,
@@ -243,8 +238,7 @@ test('Archived streams are authenticated, bounded, abortable, and never project 
   expect(await read(seed)).toEqual(omitted);
   await expect(read(seed, 'store', AbortSignal.abort())).rejects.toThrow();
 });
-test('Legacy admission uses its exact contract. Only an enhanced non-Shell request includes history and revalidates before model use', async () => {
-  expect(evidenceReviewContract).not.toEqual(actionReviewContract);
+test('File review revalidates the issuing context when the host includes session history', async () => {
   const messages: string[][] = [];
   const events: string[] = [];
   const model: ModelAdapter = {

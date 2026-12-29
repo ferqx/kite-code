@@ -973,6 +973,15 @@ for (const mode of ['full', 'auto', 'accept_edits'] as const) {
         const child = (await f.store.listExecutions(carrier.childSessionId!)).filter(
           (e) => e.kind === 'tool',
         );
+        if (mode === 'auto') {
+          const spawn = (await f.store.listExecutions('s')).find(
+            (row) => row.definitionId === 'task.spawn',
+          );
+          expect(spawn?.authorization?.check).toMatchObject({
+            status: 'succeeded',
+            decision: 'approve_once',
+          });
+        }
         if (mode === 'full') {
           expect(f.reviewRequests()).toBe(0);
           const history = await f.runtime.listInteractions({

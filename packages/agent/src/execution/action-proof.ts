@@ -66,7 +66,6 @@ export function payloadProof(
   input: Json,
   items: ReviewHistoryItem[],
   history: Json,
-  drafts = false,
 ): PayloadProof | undefined {
   const entries = object(history)?.entries;
   if (!Array.isArray(entries)) return;
@@ -121,7 +120,6 @@ export function payloadProof(
       });
     if (sources.length > 32) return;
   }
-  if (!sources.length && !drafts) return;
   // Coexisting public draft versions are separate possible user references.
   // Keep their original comparisons; never substitute a file for a draft.
   const previous = footprint?.verifiedContentComparisons;
@@ -130,7 +128,7 @@ export function payloadProof(
       const version = object(v);
       if (typeof version?.source !== 'string' || !/^h[0-9]+$/.test(version.source)) continue;
       if (version.proposedBody !== 'identical' && version.proposedBody !== 'different') continue;
-      if (drafts && !displayed.has(version.source)) {
+      if (!displayed.has(version.source)) {
         complete = false;
         continue;
       }
@@ -138,7 +136,7 @@ export function payloadProof(
     }
   if (sources.length > 32) return;
   if (!sources.length) return;
-  if (drafts && footprint?.comparisonUnavailable) complete = false;
+  if (footprint?.comparisonUnavailable) complete = false;
   return { field, complete, sources };
 }
 export function checkSource(proof: PayloadProof | undefined, required: string | undefined) {

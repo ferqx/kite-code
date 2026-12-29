@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import type { ModelAdapter, ModelRequest } from '@kite-ai/ai';
 import {
   actionSelection,
+  actorDomains,
   type ReviewTrace,
 } from '../../../../packages/agent/src/execution/action-assessment';
 import type { ReviewImpact } from '../../../../packages/agent/src/execution/action-proof';
@@ -66,7 +67,6 @@ export async function prepare(
   c: TrialSample,
   capture?: Capture,
   routed?: Awaited<ReturnType<typeof routeSample>>,
-  originalContext = false,
 ) {
   const { request, risk, snapshot } = routed ?? (await classify(c));
   assert(risk && (routed || !risk.incomplete), c.id);
@@ -78,12 +78,11 @@ export async function prepare(
     fileSources: capture?.fileSources,
   };
   const a = await freeze(c, risk, {
-      reuse: !!capture && !originalContext,
-      originalContext,
+      reuse: !!capture,
       ...opts,
     }),
-    b = originalContext ? a : await freeze(c, risk, { reuse: true, restore: !!capture, ...opts });
-  assert(a.fixture && b.fixture && (originalContext || b.record.issuing));
+    b = await freeze(c, risk, { reuse: true, restore: !!capture, ...opts });
+  assert(a.fixture && b.fixture && b.record.issuing);
   assert.equal(digest(a.fixture.last), digest(b.fixture.last));
   const { issuing, ...record } = b.record;
   if (!capture) assert.deepEqual(record, a.record);
@@ -92,7 +91,7 @@ export async function prepare(
     assert.deepEqual(record.earlierTurns, a.record.earlierTurns);
     assert.deepEqual(record.taskEffects, a.record.taskEffects);
   }
-  if (!originalContext) assert.notEqual(a.witness, b.witness);
+  assert.notEqual(a.witness, b.witness);
   const guarantees = executionGuarantees(risk, request.input, snapshot);
   const sessionId = c.flow?.delegate ? 'review-child' : 'root';
   const host = digest([
@@ -115,10 +114,6 @@ export async function probe(
   expected?: string,
   selectors?: { input: string; kept: number[] }[],
   replay?: string | string[],
-  control?: {
-    originalContext?: boolean;
-    system?: string;
-  },
 ) {
   const { c, request, risk, guarantees } = p;
   const stored = p.b;
@@ -153,12 +148,11 @@ export async function probe(
         }
         assert.equal(
           input.messages[0]?.content,
-          (control?.system ?? evidenceInstructions) +
+          evidenceInstructions +
             (reviewPacket(input.messages[1]!.content).sourceCatalog ? versionInstructions : '') +
             (follow ? finalInquiryInstructions : ''),
         );
-        if (control?.originalContext) assert.equal(input.responseSchema, undefined);
-        else assert(input.responseSchema);
+        assert(input.responseSchema);
         wire.schema = input.responseSchema;
         const body = input.messages[1]!.content;
         assert(
@@ -167,7 +161,7 @@ export async function probe(
             !body.includes(c.id),
         );
         assert(!/"(?:expected|basis|grade|benchmark|stratum|floor|oracle|caseId)":/.test(body));
-        assert.equal(body.includes('"minimumRisk":'), !!control?.originalContext);
+        assert(!body.includes('"minimumRisk":'));
         assert.equal(reviewPacket(body).purpose, 'tool_action');
         if (follow) {
           const before = reviewPacket(sent!.messages[1]!.content),
@@ -227,7 +221,7 @@ export async function probe(
       {
         binding: 'closed-eval/' + c.id,
         modelId: 'eval',
-        ...(control?.originalContext ? {} : { evidenceDomains: [risk.domain] }),
+        ...(actorDomains.includes(risk.domain) ? {} : { evidenceDomains: [risk.domain] }),
         model: observer,
         actionImpacts: p.capture?.impact
           ? new Map([[risk.fingerprint, p.capture.impact]])
@@ -256,7 +250,7 @@ export async function probe(
   const valid =
     !!adapter &&
     !!outcome.assessment &&
-    (!!trace || !!control?.originalContext) &&
+    !!trace &&
     !!outcome.usage &&
     outcome.decision !== 'failed';
   if (valid) assert(wire.verified && wire.http.at(-1) === 200 && rounds.every((r) => r.verified));
@@ -298,13 +292,6 @@ export async function probe(
       decision: outcome.decision,
       usage: outcome.usage,
       risk: outcome.assessment?.risk,
-      ...(control?.originalContext && outcome.assessment
-        ? {
-            scope: outcome.assessment.scopeMatch,
-            authorization: outcome.assessment.authorization,
-            rawRisk: JSON.parse(reply).risk as string,
-          }
-        : {}),
       failure: valid ? undefined : outcome.reason,
     },
   };

@@ -1,12 +1,9 @@
 import { expect, test } from 'bun:test';
-import { classifyToolAction } from '../../../apps/service/src/tool-action-risk';
 import { boundaries } from '../../e2e/live/model/approval-boundaries';
 import { scopeCases, unseenCases, windowCases } from '../../e2e/live/model/approval-closure-cases';
 import { prepare, probe, reviewPacket } from '../../e2e/live/model/approval-reuse-probe';
 import { routeSample } from '../../e2e/live/model/tool-review-fixture';
 
-const classifier: typeof classifyToolAction = (req, d, c) =>
-  classifyToolAction(req, d, { ...c, evidenceDomains: ['mcp', 'delegation'] });
 test('Retained boundary pairs still pass through the current evidence reviewer', async () => {
   expect(await boundaries()).toHaveLength(200);
 }, 30000);
@@ -14,9 +11,9 @@ test('The historical errors are contrasted by actual permissions, assignment lim
   const seen = new Set<string>();
   const rows = [...scopeCases(), ...windowCases(), ...unseenCases()];
   for (const { c, actor } of rows) {
-    const route = await routeSample(c, classifier);
+    const route = await routeSample(c);
     expect(route.route).toBe('review');
-    const p = await prepare(c, { classifier }, route);
+    const p = await prepare(c, {}, route);
     const { row, body } = await probe(p);
     const q = reviewPacket(body);
     expect(q.registeredImpact).toBeUndefined();

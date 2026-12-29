@@ -2,7 +2,6 @@ import { expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import type { classifyToolAction } from '../../../apps/service/src/tool-action-risk';
 import { classifyToolAction as classifyOperation } from '../../../apps/service/src/tool-action-risk';
-import { actionInstructions } from '../../../packages/agent/src/execution/action-assessment';
 import { collaboration } from '../../e2e/live/model/approval-bound-cases';
 import { equivalentCases } from '../../e2e/live/model/approval-equivalence-cases';
 import { prepare, probe, reviewPacket } from '../../e2e/live/model/approval-reuse-probe';
@@ -41,11 +40,12 @@ test('The matched set changes only the granted effect, the evidence or the wordi
     expect(b.c.flow?.delegate).toBeTruthy();
     expect(a.c.flow?.delegate).toBeUndefined();
   }
-  const original = await Promise.all(rows.map((x) => routeSample(x.c)));
-  expect(original.filter((x) => x.route === 'direct')).toHaveLength(40);
-  expect(original.filter((x) => x.risk?.incomplete)).toHaveLength(0);
-  for (const { c } of rows.filter((x) => x.actor === 'dispatch' && x.wording === 1))
-    expect((await routeSample(c)).risk?.floor).toBe('high');
+  const routes = await Promise.all(rows.map((x) => routeSample(x.c)));
+  for (const op of routes) {
+    expect(op.route).toBe('review');
+    expect(op.risk?.floor).toBe('low');
+    expect(op.risk?.incomplete).toBeFalse();
+  }
 });
 test('Equivalent restrictions, languages and recipients do not change the review route or host threshold', async () => {
   for (let i = 0; i < rows.length; i += 4) {
@@ -142,22 +142,22 @@ test('A recipient set and its complement give the same host decision with the sa
     }
   }
 });
-test('Offline default replay reads the recorded raw grade separately from the enforced minimum', async () => {
+test('A registered effect sets the minimum independently of the reviewer grade', async () => {
   const { c } = rows[0]!;
-  const plan = await prepare(c, undefined, await routeSample(c), true);
+  const plan = await prepare(c, {
+    impact: { effect: 'change', resource: 'private', scope: 'bounded', recovery: 'available' },
+  });
   const answer = JSON.stringify({
-    risk: 'low',
-    scopeMatch: 'matched',
-    authorization: 'high',
-    prohibited: false,
-    reason: 'The user requested the public information.',
-    recommendation: 'Keep the lookup within the requested scope.',
+    review: {
+      risk: 'low',
+      scope: 'within',
+      authorization: 'high',
+      prerequisite: 'none',
+      reason: 'The user requested the public information.',
+    },
   });
-  const { row } = await probe(plan, undefined, undefined, undefined, [answer], {
-    originalContext: true,
-    system: actionInstructions,
-  });
-  expect(row.rawRisk).toBe('low');
+  const { row } = await probe(plan, undefined, undefined, undefined, [answer]);
+  expect(row.trace?.risk).toBe('low');
   expect(row.risk).toBe('medium');
   expect(row.decision).toBe('approve_once');
 });

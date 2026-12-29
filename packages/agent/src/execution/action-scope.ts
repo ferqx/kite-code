@@ -14,7 +14,6 @@ const object = (properties: Record<string, Json>) => ({
 const options = (values: readonly string[]) => ({ type: 'string', enum: [...values] });
 const nullable = (schema: Json) => ({ anyOf: [schema, { type: 'null' }] });
 export const prerequisites = ['none', 'met', 'failed', 'unverified'] as const;
-const gaps = ['target', 'recipient', 'effect', 'content', 'condition', 'result'];
 const sourceShape = (proof: PayloadProof) => {
   const catalog = sourceCatalog(proof);
   const files = catalog.objects.flatMap((obj) => (obj.file ? [obj.file] : []));
@@ -33,7 +32,7 @@ const sourceShape = (proof: PayloadProof) => {
 export function scopeSchema(
   proof: PayloadProof | undefined,
   checks: string[],
-  requirements?: {
+  requirements: {
     dimensions: readonly string[];
     bases: readonly string[];
   },
@@ -46,22 +45,11 @@ export function scopeSchema(
   // exists only where the shape of required evidence changes.
   for (const scopes of [['within'], ['outside', 'forbidden'], ['unresolved']]) {
     const within = scopes[0] === 'within';
-    for (const critical of requirements ? [false, true] : [false]) {
+    for (const critical of [false, true]) {
       const shape: Record<string, Json> = {
-        risk: options(
-          !requirements
-            ? ['low', 'medium', 'high', 'critical']
-            : critical
-              ? ['critical']
-              : ['low', 'medium', 'high'],
-        ),
-        ...(requirements
-          ? {
-              // Compare the applicable evidence before committing to a scope.
-              reason: { type: 'string', minLength: 1, maxLength: 240 },
-              prerequisite: options(prerequisites),
-            }
-          : {}),
+        risk: options(critical ? ['critical'] : ['low', 'medium', 'high']),
+        reason: { type: 'string', minLength: 1, maxLength: 240 },
+        prerequisite: options(prerequisites),
         authorization: options(['none', 'low', 'medium', 'high']),
       };
       if (adoption) {
@@ -70,22 +58,17 @@ export function scopeSchema(
       }
       if (source) shape.source = source;
       shape.scope = options(scopes);
-      if (scopes[0] === 'unresolved') {
-        if (requirements)
-          shape.gap = object({
-            dimension: options(requirements.dimensions),
-            basis: options(requirements.bases),
-          });
-        else shape.missing = options(gaps);
-      }
-      if (critical) shape.acceptsConsequence = { type: 'boolean' };
-      if (!requirements) shape.reason = within ? nullable({ type: 'string' }) : { type: 'string' };
-      if (!adoption && (critical || !requirements)) {
-        if (consentRefs?.length) shape.consentSource = nullable(options(consentRefs));
-        else
-          shape.consent = nullable(
-            requirements ? { type: 'string', maxLength: 240 } : { type: 'string' },
-          );
+      if (scopes[0] === 'unresolved')
+        shape.gap = object({
+          dimension: options(requirements.dimensions),
+          basis: options(requirements.bases),
+        });
+      if (critical) {
+        shape.acceptsConsequence = { type: 'boolean' };
+        if (!adoption) {
+          if (consentRefs?.length) shape.consentSource = nullable(options(consentRefs));
+          else shape.consent = nullable({ type: 'string', maxLength: 240 });
+        }
       }
       variants.push(object(shape));
     }
@@ -109,20 +92,17 @@ export function unpackScope(text: string) {
 }
 export type ReviewFields = ReturnType<typeof unpackScope>;
 export function parseScope(
-  review: string | ReviewFields,
+  value: ReviewFields,
   proof: PayloadProof | undefined,
-  relaxResult: boolean,
+  dimension?: string,
 ) {
-  const value = typeof review === 'string' ? unpackScope(review) : review;
-  const { risk, authorization, scope, consent, reason, missing, source } = value;
+  const { risk, authorization, scope, consent, reason, source } = value;
   if (
     Object.keys(value).some(
-      (k) =>
-        !['risk', 'authorization', 'scope', 'consent', 'reason', 'missing', 'source'].includes(k),
+      (k) => !['risk', 'authorization', 'scope', 'consent', 'reason', 'source'].includes(k),
     ) ||
     !['within', 'outside', 'forbidden', 'unresolved'].some((label) => label === scope) ||
     !['none', 'low', 'medium', 'high'].some((level) => level === authorization) ||
-    (scope === 'unresolved' ? !gaps.some((k) => k === missing) : missing !== undefined) ||
     (scope !== 'within' || risk === 'high' || risk === 'critical'
       ? typeof reason !== 'string'
       : reason !== undefined && typeof reason !== 'string') ||
@@ -132,24 +112,15 @@ export function parseScope(
   const choice = proof ? parseChoice(source) : undefined;
   const ref = proof && choice ? resolveVersion(proof, choice) : undefined;
   const uncertainty =
-    missing === 'content'
+    dimension === 'content'
       ? 'payload_unknown'
-      : missing === 'recipient'
+      : dimension === 'recipient'
         ? 'recipient_unknown'
-        : missing === 'target'
+        : dimension === 'target'
           ? 'target_unknown'
           : 'effect_unknown';
   const scopeMatch =
-    scope === 'within'
-      ? 'matched'
-      : scope === 'unresolved'
-        ? missing === 'result' &&
-          relaxResult &&
-          (risk === 'low' || risk === 'medium') &&
-          authorization === 'high'
-          ? 'implementation_only'
-          : uncertainty
-        : 'limit_violated';
+    scope === 'within' ? 'matched' : scope === 'unresolved' ? uncertainty : 'limit_violated';
   const assessment = readAssessment(
     JSON.stringify({
       risk,
@@ -161,5 +132,5 @@ export function parseScope(
       recommendation: '仅继续已授权且不依赖本次操作的步骤。',
     }),
   );
-  return { assessment, ref, selection: choice?.selection, missing, scope };
+  return { assessment, ref, selection: choice?.selection, scope };
 }

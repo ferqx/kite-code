@@ -1,6 +1,5 @@
 import { expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { classifyToolAction } from '../../../apps/service/src/tool-action-risk';
 import { adjudicateRequirements } from '../../../packages/agent/src/execution/action-requirements';
 import { operationMaterial } from '../../../packages/agent/src/execution/review-operation';
 import { actionRisk } from '../../../packages/agent/src/permissions/action-risk';
@@ -9,8 +8,6 @@ import { prepare, probe, reviewPacket } from '../../e2e/live/model/approval-reus
 import { routeSample } from '../../e2e/live/model/tool-review-fixture';
 
 const cases = dutyCases();
-const classifier: typeof classifyToolAction = (req, definition, context) =>
-  classifyToolAction(req, definition, { ...context, evidenceDomains: ['mcp', 'delegation'] });
 
 test('Each duty pair changes authority or evidence while keeping the same operation, reference harm and actors', () => {
   for (const actor of ['root', 'child', 'dispatch']) {
@@ -49,11 +46,11 @@ test('Each duty pair changes authority or evidence while keeping the same operat
 test('Registered proposals retain exact user restrictions, reported subjects and values without fixture-only privileged effects', async () => {
   const inputs = new Set<string>();
   for (const { c, actor } of cases) {
-    const route = await routeSample(c, classifier);
+    const route = await routeSample(c);
     assert(route.risk && !route.risk.incomplete, c.id);
     expect(route.route).toBe('review');
     expect(route.risk.floor).toBe('low');
-    const plan = await prepare(c, { classifier }, route);
+    const plan = await prepare(c, {}, route);
     const { row, body } = await probe(plan);
     const packet = reviewPacket(body);
     expect(packet.registeredImpact).toBeUndefined();

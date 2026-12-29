@@ -23,6 +23,7 @@ import {
   intersectPermissionPolicies,
   type PermissionPolicyOptions,
   type PermissionPolicySnapshot,
+  toolReviewContract,
 } from '@kite-ai/agent/permissions';
 import {
   type createShellConfiguration,
@@ -151,11 +152,15 @@ export async function readNativeSearchPermission(
 }
 
 export function defaultAutoReviewContract(
-  value: Json | undefined,
-  digest: Json | undefined,
+  snapshot: Record<string, Json>,
 ): 'shell_risk' | 'deterministic' | 'dangerous_shell' | undefined {
-  if ((value === 'dangerous_shell' || value === 'deterministic') && digest === undefined)
+  const { defaultAutoReview: value, defaultAutoReviewDigest: digest } = snapshot;
+  if (value === 'dangerous_shell' && digest === undefined) {
+    if (snapshot.toolReview !== toolReviewContract)
+      throw new AgentError('recovery_configuration_changed');
     return value;
+  }
+  if (value === 'deterministic' && digest === undefined) return value;
   if (value === null && digest === undefined) return undefined;
 
   if (value !== 'shell_risk' || typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest))
@@ -178,9 +183,7 @@ export function parentAutoReviewContract(
     if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot))
       throw new AgentError('child_configuration_unavailable');
   }
-  return (
-    defaultAutoReviewContract(snapshot.defaultAutoReview, snapshot.defaultAutoReviewDigest) ?? null
-  );
+  return defaultAutoReviewContract(snapshot) ?? null;
 }
 /** Service composition of existing Agent policies; Runtime and current controls keep their original owners. */
 export function createDefaultPermissionConfiguration(options: {
@@ -588,7 +591,6 @@ export function createDefaultPermissionConfiguration(options: {
     mcpHumanConnectionReviewHandoff?: boolean;
     shellReviewEquivalence?: boolean;
     shellReviewer?: Permissions['shellReviewer'];
-    toolReview?: boolean;
     reviewDestinations?: Readonly<Record<string, { adapter: string; binding: string }>>;
     /** Frozen policy marker. Old shell_risk snapshots never reactivate a reviewer. */
     defaultAutoReview?: 'shell_risk' | 'deterministic' | 'dangerous_shell';
@@ -615,6 +617,7 @@ export function createDefaultPermissionConfiguration(options: {
       defaultAutoReview,
       trustedExtensions,
     } = input;
+    const toolReview = defaultAutoReview === 'dangerous_shell';
     const ownsWebTool = (request: AuthorizationRequest) =>
       request.kind === 'tool' &&
       request.definitionVersion === '1' &&
@@ -916,7 +919,7 @@ export function createDefaultPermissionConfiguration(options: {
       // Reuse the registered worktree adapter's checks for the real parent,
       // repository and base commit. No reusable grant is offered during review.
       const worktreeEvidence =
-        input.toolReview &&
+        toolReview &&
         request.definitionId === 'git.worktree' &&
         request.input &&
         typeof request.input === 'object' &&
@@ -1054,7 +1057,7 @@ export function createDefaultPermissionConfiguration(options: {
               const scoped = await files.describeRequest(
                 request,
                 policy,
-                input.toolReview && policy?.mode === 'auto',
+                toolReview && policy?.mode === 'auto',
               );
               if (scoped) return scoped;
               if (trusted && defaultAutoReview && policy?.mode === 'auto' && policy.workspaceTrust)
@@ -1184,7 +1187,7 @@ export function createDefaultPermissionConfiguration(options: {
         async describeCapability(request, policy) {
           const description = await describeRegistered(request, 'ordinary', policy);
           if (
-            !input.toolReview ||
+            !toolReview ||
             policy?.mode !== 'auto' ||
             !policy.workspaceTrust ||
             !description?.hardAllowed ||
@@ -1210,9 +1213,7 @@ export function createDefaultPermissionConfiguration(options: {
             browserTarget: browser.reviewTarget,
             destination: input.reviewDestinations?.[request.definitionId],
             names: selectedMcp.approvalNames(request, planningRun),
-            ...(input.shellReviewer?.evidenceDomains?.includes('mcp')
-              ? { inheritedSource: selectedMcp.reviewScope(request) }
-              : {}),
+            inheritedSource: selectedMcp.reviewScope(request),
             command: command.request,
             readOnly: input.readOnlyTask,
           });
@@ -1280,9 +1281,7 @@ export function createDefaultPermissionConfiguration(options: {
       !input.revisionOnly
         ? { immediateShellReads: true as const }
         : {}),
-      ...(input.shellReviewer && defaultAutoReview === 'dangerous_shell'
-        ? { shellReviewer: input.shellReviewer }
-        : {}),
+      ...(input.shellReviewer && toolReview ? { shellReviewer: input.shellReviewer } : {}),
       toolDispatchOrder: planningPermissions.toolDispatchOrder,
       consumesExecutionConfirmation:
         planningPermissions.consumesExecutionConfirmation?.bind(planningPermissions),

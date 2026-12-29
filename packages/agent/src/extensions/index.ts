@@ -639,9 +639,9 @@ export interface PermissionDecision {
 }
 export interface Permissions {
   readonly shellReviewer?: {
-    /** Isolated review evaluation only. The default Service never opts in. */
+    /** Include public session history only for the selected non-Shell review. */
     actionHistory?: boolean;
-    /** Trusted host binding. Absent on default and recovered runs. Never applies to Shell. */
+    /** Additional non-Shell evidence domains. MCP and delegation always use evidence. */
     evidenceDomains?: readonly import('../permissions/action-risk').ActionRisk['domain'][];
     /** Sealed local effect observations. Unavailable except on explicitly bound non-Shell hosts. */
     actionObservations?: ReadonlyMap<string, import('../execution/action-proof').ReviewImpact>;

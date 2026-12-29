@@ -15,6 +15,7 @@ import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-r
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { routeId } from '../../src/user-configuration';
+import { assignmentReply } from '../fixtures/history-review';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 // Historical paths remain protected after retiring the Files delivery adapter.
@@ -149,8 +150,13 @@ export async function fixture(options: {
         if (decision === 'unavailable')
           return new Response('controlled unavailable reviewer', { status: 503 });
         const packet = options.verifySource ? JSON.parse(body.messages.at(-1)!.content) : undefined;
-        const answer =
-          options.verifySource && review?.purpose === 'tool_action'
+        const history = body.messages.at(-1)?.content;
+        const assignment =
+          history?.startsWith('Recorded events\n') &&
+          JSON.parse(history.split('\n').at(-1)!).domain === 'delegation';
+        const answer = assignment
+          ? assignmentReply(decision !== 'deny')
+          : options.verifySource && review?.purpose === 'tool_action'
             ? JSON.stringify({
                 review: packet.localChecks?.includes('content')
                   ? { inspect: 'content' }
@@ -391,11 +397,8 @@ export async function fixture(options: {
     ...host,
     async resolveRunConfiguration(input) {
       const binding = await host.resolveRunConfiguration!(input);
-      if (options.actionHistory !== undefined && binding.permissions?.shellReviewer) {
-        // Explicit history-only file fixtures are independent of the MCP contract.
-        binding.permissions.shellReviewer.evidenceDomains = undefined;
+      if (options.actionHistory !== undefined && binding.permissions?.shellReviewer)
         binding.permissions.shellReviewer.actionHistory = options.actionHistory;
-      }
       if (options.verifySource && binding.permissions?.shellReviewer)
         binding.permissions.shellReviewer.evidenceDomains = ['files'];
       return binding;

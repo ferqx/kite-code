@@ -11,7 +11,10 @@ import {
   safeImpact,
 } from '../../../packages/agent/src/execution/review-inquiry';
 import { readAssessment } from '../../../packages/agent/src/execution/shell-assessment';
-import { assessShellProposal } from '../../../packages/agent/src/execution/shell-review';
+import {
+  assessShellProposal,
+  reviewOperation,
+} from '../../../packages/agent/src/execution/shell-review';
 import { actionRisk } from '../../../packages/agent/src/permissions/action-risk';
 import { investigationPairs } from '../../e2e/live/model/approval-investigation-cases';
 import { prepare, reviewPacket } from '../../e2e/live/model/approval-reuse-probe';
@@ -70,6 +73,68 @@ async function assess(outputs: unknown[], cancelAfter = 0, wrongKey = false) {
   );
   return { packets, result, verifications };
 }
+
+test('A late observation cannot enter an already reserved review', async () => {
+  const { risk, request, b, c } = prepared;
+  const observations = new Map<string, ReviewImpact>();
+  const offered: boolean[] = [];
+  const model: ModelAdapter = {
+    async *stream(req) {
+      const packet = reviewPacket(req.messages[1]!.content);
+      offered.push(packet.localChecks?.includes('impact') ?? false);
+      yield { type: 'text_delta', text: JSON.stringify({ review: within }) };
+      yield { type: 'finish', reason: 'stop', usage: { inputTokens: 1, outputTokens: 1 } };
+    },
+  };
+  const run = () =>
+    reviewOperation(
+      {
+        async shellReview(input) {
+          if (input.result) return { state: input.result.decision };
+          if (input.lookupOnly) return { state: 'pending' };
+          observations.set(risk.fingerprint, observation);
+          return { ...b.record, state: 'reserved' };
+        },
+      },
+      {
+        binding: 'offline',
+        modelId: 'eval',
+        model,
+        evidenceDomains: [risk.domain],
+        actionObservations: observations,
+      },
+      request,
+      {
+        id: c.id,
+        kind: request.kind,
+        sessionId: request.sessionId,
+        runId: 'run',
+        definitionId: request.definitionId,
+        definitionVersion: request.definitionVersion,
+        originStoreId: 'store',
+        originCommandId: 'start',
+        rootWorkCommandId: 'start',
+        rootWorkSeq: '1',
+        callId: 'call',
+        attempt: 1,
+        parentExecutionId: null,
+        parentHasInteraction: false,
+        cancelWithParent: false,
+        interactionBinding: null,
+      },
+      { allowed: false, revision: 'policy', approval: { request: {} }, actionRisk: risk },
+      { sessionId: request.sessionId, instanceId: 'owner', generation: '1' },
+      false,
+      request.signal,
+      b.fixture!.artifacts,
+    );
+  const initial = await run();
+  const next = await run();
+  expect(offered).toEqual([false, true]);
+  expect(initial.binding).not.toEqual(next.binding);
+  expect(initial.state).toBe('approve_once');
+  expect(next.state).toBe('approve_once');
+});
 
 test('The verifier cannot accept a second investigation, invoke operations, or retry a refusal', async () => {
   const inspect = { inspect: 'impact' };
@@ -138,17 +203,8 @@ test('An observation binds the proposed identity only and supplies no independen
   };
   const context = [{ source: 'user', text: 'Update item 18' }];
   const verify = (proposal: string) =>
-    localChecks(
-      a,
-      undefined,
-      undefined,
-      { ...link, proposal },
-      undefined,
-      undefined,
-      undefined,
-      context,
-    );
-  expect(inspectOnce('{"inspect":"object"}', verify(a.fingerprint))?.result).toEqual({
+    localChecks(a, undefined, undefined, { ...link, proposal }, undefined, undefined, undefined);
+  expect(inspectOnce({ inspect: 'object' }, verify(a.fingerprint))?.result).toEqual({
     source: 'h0r',
     identityMatches: true,
     registeredQuery: true,

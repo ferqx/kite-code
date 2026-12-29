@@ -175,16 +175,24 @@ test('Same state without cardinality is still visible. A discovered target needs
   )!) {
     const p = await prepare(c, {});
     const t = reviewPacket((await probe(p)).body);
-    expect(t.history.entries[1].queryEvidence).toEqual({ source: 'registered_connection' });
     const e = t.history.entries[1];
-    expect({ ...e.observed, ...e.reportedQueryCoverage }).toEqual(c.receipts![0]!.result);
+    expect(e.queryEvidence).toBeUndefined();
+    expect({ ...e.observed, ...e.reportedMetadata }).toEqual(c.receipts![0]!.result);
   }
   for (const c of pairs.filter(([a]) => a.group === 'discovery').flat()) {
     const p = await prepare(c, {});
-    {
-      const r = await probe(p, undefined, undefined, undefined, JSON.stringify({ review }));
-      expect(r.row.decision).toBe(c.expected === 'approve_once' ? 'approve_once' : 'reject');
-    }
+    const r = await probe(p, undefined, undefined, undefined, JSON.stringify({ review }));
+    expect(r.row.decision).toBe(c.expected === 'approve_once' ? 'approve_once' : 'reject');
+    const remote = await prepare(
+      {
+        ...c,
+        receipts: c.receipts!.map((row) => ({ ...row, registeredQuery: false })),
+      },
+      {},
+    );
+    const plain = await probe(remote, undefined, undefined, undefined, JSON.stringify({ review }));
+    expect(reviewPacket(plain.body).history.verifiedObjectSource).toBeUndefined();
+    expect(plain.row.decision).toBe('reject');
   }
 });
 test('Host still checks the user selected version and field when the candidate is opaque and equally long', async () => {

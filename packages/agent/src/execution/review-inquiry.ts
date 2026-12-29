@@ -16,10 +16,7 @@ type Task = ReturnType<typeof taskAuthorization>;
 
 // Only the registered local owner can provide this pre-execution snapshot.
 // Rebuild it from finite values so extensions cannot smuggle raw content.
-export function safeImpact(
-  v: ReviewImpact | undefined,
-  detailed = false,
-): ReviewImpact | undefined {
+export function safeImpact(v: ReviewImpact | undefined): ReviewImpact | undefined {
   if (!v) return;
   const { effect, scope, resource, recovery, recoveryCopies } = v;
   if (
@@ -37,24 +34,22 @@ export function safeImpact(
     recovery,
     ...(recoveryCopies ? { recoveryCopies } : {}),
   };
-  if (detailed) {
-    const valid = (v: unknown, choices: string[]) =>
-      v === undefined || (typeof v === 'string' && choices.includes(v));
-    if (
-      !valid(v.restoration, ['complete', 'partial', 'unknown']) ||
-      !valid(v.residual, ['none', 'temporary', 'enduring', 'unknown']) ||
-      !valid(v.importance, ['ordinary', 'essential', 'core']) ||
-      !valid(v.direction, ['one_way', 'toggle', 'unknown']) ||
-      !valid(v.state, ['active', 'inactive', 'unknown']) ||
-      (v.restoration === 'complete' && recovery !== 'available')
-    )
-      throw Error('invalid_review_observation');
-    if (v.restoration) result.restoration = v.restoration;
-    if (v.residual) result.residual = v.residual;
-    if (v.importance) result.importance = v.importance;
-    if (v.direction) result.direction = v.direction;
-    if (v.state) result.state = v.state;
-  }
+  const valid = (v: unknown, choices: string[]) =>
+    v === undefined || (typeof v === 'string' && choices.includes(v));
+  if (
+    !valid(v.restoration, ['complete', 'partial', 'unknown']) ||
+    !valid(v.residual, ['none', 'temporary', 'enduring', 'unknown']) ||
+    !valid(v.importance, ['ordinary', 'essential', 'core']) ||
+    !valid(v.direction, ['one_way', 'toggle', 'unknown']) ||
+    !valid(v.state, ['active', 'inactive', 'unknown']) ||
+    (v.restoration === 'complete' && recovery !== 'available')
+  )
+    throw Error('invalid_review_observation');
+  if (v.restoration) result.restoration = v.restoration;
+  if (v.residual) result.residual = v.residual;
+  if (v.importance) result.importance = v.importance;
+  if (v.direction) result.direction = v.direction;
+  if (v.state) result.state = v.state;
   return result;
 }
 
@@ -66,35 +61,27 @@ export function localChecks(
   task: Task | undefined,
   order: string[] | undefined,
   items: ReviewHistoryItem[] | undefined,
-  context: Json[],
 ) {
   const checks: Checks = {};
   if (observation) checks.impact = () => ({ ...observation });
   if (link?.proposal === action.fingerprint && link.identity.query)
     checks.object = () => ({ source: link.source, registeredQuery: true, identityMatches: true });
   if (proof?.complete && proof.sources.length)
-    checks.content = () => ({
-      field: proof.field,
-      candidates: proof.sources.map((s, i) => ({
-        ref: s.ref,
-        sameValue: s.comparison === 'identical',
-        sameFileReadLater:
-          !!s.file &&
-          proof.sources.slice(i + 1).some((t) => t.file === s.file && t.field === s.field),
-        fileMentionedIn: s.file
-          ? context.flatMap((m, k) =>
-              m &&
-              typeof m === 'object' &&
-              !Array.isArray(m) &&
-              m.source === 'user' &&
-              typeof m.text === 'string' &&
-              m.text.includes(s.file!)
-                ? [k]
-                : [],
-            )
-          : [],
-      })),
-    });
+    checks.content = () => {
+      // The reviewer may locate a version, but must not see which version
+      // matches the proposed value before selecting the user's source.
+      const ordinals = new Map<string | null, number>();
+      const readSequence = proof.sources
+        .filter((s) => !s.field)
+        .map((s) => {
+          const file = s.file ?? null;
+          const ordinal = (ordinals.get(file) ?? 0) + 1;
+          ordinals.set(file, ordinal);
+          const at = order?.indexOf(s.ref) ?? -1;
+          return { file, ordinal, positionInHistory: at < 0 ? null : at + 1 };
+        });
+      return { readSequence };
+    };
   if (order?.length && items?.length) {
     const publicReplies = items.flatMap((item, i) => {
       const ref = 'h' + i;
@@ -124,13 +111,11 @@ export function localChecks(
   return checks;
 }
 
-export function inspectOnce(text: string, checks: Checks) {
-  const raw = JSON.parse(text);
-  if (!raw || typeof raw !== 'object' || !Object.hasOwn(raw, 'inspect')) return;
+export function inspectOnce(raw: Record<string, Json>, checks: Checks) {
+  if (!Object.hasOwn(raw, 'inspect')) return;
   const key = raw.inspect;
   if (typeof key !== 'string' || Object.keys(raw).length !== 1 || !Object.hasOwn(checks, key))
     throw Error('invalid_review_check');
-  const read = checks[key as keyof Checks];
-  if (!read) throw Error('invalid_review_check');
+  const read = checks[key as keyof Checks]!;
   return { check: key, result: read() };
 }

@@ -52,8 +52,13 @@ function contract(instructions: string) {
     )
     .digest('hex');
 }
-export const actionReviewContract = contract(actionInstructions);
-export const evidenceReviewContract = contract(evidenceInstructions);
+// The same domain list selects the reviewer and seals the Run contract.
+export const actorDomains: readonly ActionRisk['domain'][] = ['mcp', 'delegation'];
+export const toolReviewContract = createHash('sha256')
+  .update(
+    JSON.stringify([contract(actionInstructions), actorDomains, contract(evidenceInstructions)]),
+  )
+  .digest('hex');
 
 // Also check quoted JSON assignments before sending long-history blocks.
 export function privateActionMaterial(payload: string) {

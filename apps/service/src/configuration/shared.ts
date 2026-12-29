@@ -9,7 +9,6 @@ import {
 } from '@kite-ai/agent/config';
 import type { Json, Permissions } from '@kite-ai/agent/extensions';
 import type { McpLifecycleOptions } from '@kite-ai/agent/mcp';
-import { actionReviewContract, evidenceReviewContract } from '@kite-ai/agent/permissions';
 import type { ProfileSelection } from '@kite-ai/agent/profile';
 import { webFetchBatchLimits } from '@kite-ai/agent/web-fetch';
 import type { createWorkspaceAssembly } from '../assembly';
@@ -17,19 +16,10 @@ import { defaultAutoReviewContract } from '../permission-configuration';
 import { planningSnapshotDigest } from '../planning-configuration';
 import { type SearchRoute, savedSearchRoute } from '../web-search-route';
 
-// Bind the two domain policies together. A saved legacy Run and its children
-// must never acquire a different review policy on recovery or refresh.
-const scopedDomains = ['mcp', 'delegation'] as const;
-export const scopedReviewContract = createHash('sha256')
-  .update(JSON.stringify([actionReviewContract, scopedDomains, evidenceReviewContract]))
-  .digest('hex');
-export type ToolReview = boolean | 'scoped';
-
 // Only the public adapter goes to the reviewer. Bind the actual account
 // and endpoint locally to the original Run, including on permission refresh.
 export function reviewBindings(
   shellReviewer: NonNullable<Permissions['shellReviewer']>,
-  toolReview: ToolReview,
   search: SearchRoute,
   imageProvider?: string,
 ) {
@@ -42,47 +32,24 @@ export function reviewBindings(
       binding: shellReviewer.binding,
     };
   return {
-    shellReviewer:
-      toolReview === 'scoped'
-        ? { ...shellReviewer, evidenceDomains: scopedDomains }
-        : shellReviewer,
-    toolReview: !!toolReview,
+    shellReviewer,
     reviewDestinations,
   };
 }
 
-export function savedToolReview(digest: Json | undefined): ToolReview {
-  if (digest === scopedReviewContract) return 'scoped';
-  if (digest === undefined) return false;
-  if (digest !== actionReviewContract) throw new AgentError('recovery_configuration_changed');
-  return true;
-}
-
-// Existing Runs and their descendants retain the authorization contract at admission.
 export function reviewCapabilities(
-  enabled: boolean,
   original: boolean,
   snapshot: Record<string, Json> | null,
   recovery:
     | {
-        toolReview: ToolReview;
         mcpConnectionReviewHandoff: boolean;
         mcpHumanConnectionReviewHandoff: boolean;
         shellReviewEquivalence: boolean;
         shellReviewWorktree: boolean;
       }
     | undefined,
-  inherited?: ToolReview,
 ) {
   return {
-    toolReview:
-      enabled &&
-      (recovery
-        ? recovery.toolReview
-        : original
-          ? savedToolReview(snapshot?.toolReview)
-          : // New runs keep the admitted policy until both error gates pass.
-            (inherited ?? true)),
     mcpConnectionReviewHandoff: recovery
       ? recovery.mcpConnectionReviewHandoff
       : !original || snapshot?.mcpConnectionReviewHandoff === true,
@@ -135,10 +102,7 @@ export function readServiceRecoverySnapshot(snapshot: Json | undefined) {
     Array.isArray(snapshot.authorizationCheckPreset)
   )
     throw new AgentError('recovery_configuration_unavailable');
-  const defaultAutoReview = defaultAutoReviewContract(
-    snapshot.defaultAutoReview,
-    snapshot.defaultAutoReviewDigest,
-  );
+  const defaultAutoReview = defaultAutoReviewContract(snapshot);
   if (
     (defaultAutoReview === 'deterministic' || defaultAutoReview === 'dangerous_shell') &&
     (snapshot.authorizationCheckPreset.kind !== 'disabled' ||
@@ -153,7 +117,6 @@ export function readServiceRecoverySnapshot(snapshot: Json | undefined) {
       mcpHumanConnectionReviewHandoff: snapshot.mcpHumanConnectionReviewHandoff === 1,
       shellReviewEquivalence: snapshot.shellReviewEquivalence === 1,
       shellReviewWorktree: snapshot.shellReviewWorktree === 1,
-      toolReview: savedToolReview(snapshot.toolReview),
       // Keep configured shape separate from actually exposed capability. An old
       // read-only child may have retained the default row without exposing it.
       legacyReinspectionConfigured:

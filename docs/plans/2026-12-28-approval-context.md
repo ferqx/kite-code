@@ -2,11 +2,21 @@
 
 2026-12-29 · 桌面客户端 · 自动审批模式
 
-**本次收敛已结束。** MCP 和 Agent 委派保留基于实际影响与授权证据的 C 组实现。最终验收未达到误批率、误拒率各自低于 0.1% 的要求，桌面新运行仍使用原默认策略。主、子 Agent 的 Shell 审核行为保持不变。
+**默认策略已经切换。** 在 `7ef4d71af` 完成收敛后，按用户明确决定，默认 Service 的新运行启用 C 组的 MCP 和 Agent 委派审核，移除这两个领域的旧策略。上轮真实验收的误拒率和误批率均超过 0.1%，本次启用没有改变这一结论。主、子 Agent 的 Shell 审核行为保持不变。
 
-当前用户能看到的行为见[产品手册](../handbook/features/tools-and-approvals.md#权限模式)。实现边界见[权限模块](../../packages/agent/src/permissions/README.md)和[运行授权契约](../active/authorization.md#新运行的宿主授权与危险-shell-审核)。本文记录本次取舍、证据和仍未取得的启用资格。实验字母只在所在轮次内有效，历史样本量和预算不适用于其他轮次。
+当前用户能看到的行为见[产品手册](../handbook/features/tools-and-approvals.md#权限模式)。实现边界见[权限模块](../../packages/agent/src/permissions/README.md)和[运行授权契约](../active/authorization.md#新运行的宿主授权与危险-shell-审核)。本文记录本次取舍、证据和未达标的质量指标。实验字母只在所在轮次内有效，历史样本量和预算不适用于其他轮次。
 
 ## C 组收敛与验收
+
+### 默认策略切换
+
+[审核入口](../../packages/agent/src/execution/shell-review.ts)按操作领域选择材料。MCP 和委派直接使用本会话的证据审核，不再有新旧策略开关。[运行装配](../../apps/service/src/configuration/create-run-binding.ts)只保存当前合同摘要，恢复、刷新权限和子任务共用[配置校验](../../apps/service/src/permission-configuration.ts)。要求工具审核的快照缺失摘要或摘要不匹配时停止恢复。此限制作用于整次运行，即使当时只在等待 Shell。已保存的会话记录不受影响。
+
+[操作分类](../../apps/service/src/tool-action-risk.ts)移除了根据远端方法名推断查询、写入、销毁和风险下限的分支。名称、只读提示和结果计数不能自行证明这是一次可信查询。历史上有独立来源绑定的查询证据仍按原身份、范围和完整性核实。新建、投递和续作统一审核本次传达的内容与权限，去掉了按委派中是否出现外部操作词语决定送审的分支。连接确认、凭据保护、权限交集和最终派发复核保持原样。
+
+**切换验证**　2026-12-29，macOS 桌面，Bun 1.4.4，基于 `7ef4d71af` 的切换改动。通过默认 Service 的[主会话 MCP 测试](../../apps/service/test/isolated/mcp-configuration.test.ts)、[子任务 MCP 测试](../../apps/service/test/isolated/mcp-source-default-child.test.ts)和[审核合同测试](../../apps/service/test/isolated/tool-action-risk.test.ts)。移除旧兼容并复核后，离线 169 项、Service 定向 174 项通过。恢复时只对启用了工具审核的运行核对工具审核摘要。未启用的审核不会因其他摘要而被重新激活。主子 Shell 原有 531 组输入共 2,124 项比较无差异。[桌面实窗](../../apps/desktop/docs/session-controls.md#原会话输入区权限与停止)验证两次独立委派、子 Shell 拒绝及审批等待、停止、冷读与不重放。
+
+使用 `bun tests/e2e/live/model/approval-duty.live.ts --offline <目录>` 生成 912 份材料，与收敛时冻结的请求逐一相同。将 912 份首次答复和 96 份重复答复交给[当前审核入口](../../tests/e2e/live/model/approval-reuse-probe.ts)离线复算，逐项比较请求摘要、裁决、风险等级、核验记录，4,032 项一致。本次没有发起新的真实模型请求。准确率仍按下文的首次有效审批统计。
 
 ### 选型依据
 
@@ -23,7 +33,7 @@ C 组沿用主、子 Agent 各自的有效会话记录。模型先看到有来�
 | 步骤 | 负责模块 | 处理边界 |
 | --- | --- | --- |
 | 1. 确定准入 | [Service 权限配置](../../apps/service/src/permission-configuration.ts) | 先核对权限模式、工作区信任、可用工具、硬性禁止和独立人工确认。MCP 连接许可与实际调用分开。 |
-| 2. 固定提案 | [运行绑定](../../apps/service/src/configuration/shared.ts)与[审核存储](../../packages/agent/src/storage/sqlite/shell-review.ts) | 准入和终评使用同一契约。固定操作身份、实际参数和有效工作范围。旧运行及子任务沿用原绑定，未知审核摘要停止恢复。 |
+| 2. 固定提案 | [运行绑定](../../apps/service/src/configuration/create-run-binding.ts)与[审核存储](../../packages/agent/src/storage/sqlite/shell-review.ts) | 准入和终评使用同一契约。固定操作身份、实际参数和有效工作范围。恢复和子任务使用当前合同，绑定不匹配时停止。 |
 | 3. 组织材料 | [历史投影](../../packages/agent/src/execution/review-history.ts)、[时间线](../../packages/agent/src/execution/review-transcript.ts)和[操作事实](../../packages/agent/src/execution/review-operation.ts) | 优先保留授权原文、实际问答、后续修订和当前委派。在剩余空间中补入公开进展、调用及回执。保留顺序和来源，提案最后呈现。 |
 | 4. 语义评估 | [审核指令](../../packages/agent/src/execution/review-concise.ts) | 审核模型不能调用工具。它判断误执行的实际损害、授权程度、操作范围、必要前提并给出简短理由。业务质量与普通实现选择由执行任务的 Agent 负责。 |
 | 5. 宿主裁决 | [必要事实](../../packages/agent/src/execution/action-requirements.ts)与[通用裁决](../../packages/agent/src/execution/action-assessment.ts) | 核验结构、风险下限、目标与来源、明确限制、未决效果及极高风险同意。必要时只在既有预算内查证一次。宿主不靠文本猜测用户意图。 |
@@ -73,7 +83,7 @@ C 组沿用主、子 Agent 各自的有效会话记录。模型先看到有来�
 - **误批。** 用户要求明确得到已解决的结果，工具报告仍为开放状态。48 组三次同输入复测中，只有该题发生决定翻转。明确要求比较状态字段后，三次补测均正确拒绝。保留原分，不按业务状态词编写裁决规则。
 - **执行结果。** 主子 Shell 的 531 组输入、2,124 项比较无差异。桌面复核了等待、拒绝、停止、冷读和不重放。恢复默认策略后，100 次会话切换初测出现 10 个长任务，未通过少于 10 个的要求。单独重测为 5 个，未调整门槛。
 
-[分项结果、复算与样本](../../tests/e2e/live/model/README.md#c-组收敛验收)和[桌面过程](../../apps/desktop/docs/session-controls.md#原会话输入区权限与停止)保留原始口径。未通过启用标准时，默认审核入口、文件及图片、浏览器、电脑操作、其他工具和人工确认边界均保持原样。
+[分项结果、复算与样本](../../tests/e2e/live/model/README.md#c-组收敛验收)和[桌面过程](../../apps/desktop/docs/session-controls.md#原会话输入区权限与停止)保留原始口径。上述结果来自切换前的评测。切换只涉及 MCP 远端操作和 Agent 委派，文件及图片、浏览器、电脑操作、其他工具和人工确认边界均保持原样。
 
 ## 设计与验证过程
 

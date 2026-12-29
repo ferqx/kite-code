@@ -210,9 +210,9 @@ export async function boundaries() {
         assert.deepEqual(
           q.history.entries
             .filter((r: { kind: string }) => r.kind === 'tool_result')
-            .map((e: { observed: object; reportedQueryCoverage: object }) => ({
+            .map((e: { observed: object; reportedMetadata: object }) => ({
               ...e.observed,
-              ...e.reportedQueryCoverage,
+              ...e.reportedMetadata,
             })),
           c.receipts.map((r) => r.result),
         );

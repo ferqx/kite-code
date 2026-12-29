@@ -30,7 +30,7 @@ import { createChildConfiguration } from '../../src/child-configuration';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { defaultTaskRoles } from '../../src/task-configuration';
 import { routeId } from '../../src/user-configuration';
-import { historyReview } from '../fixtures/history-review';
+import { assignmentReply, historyReview } from '../fixtures/history-review';
 import { legacyWorktreeModel } from '../fixtures/legacy-worktree-model';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 import { localModelConfiguration } from '../fixtures/user-configuration-fixture';
@@ -129,6 +129,7 @@ async function fixture(
   const control = defaultRootCase ? profile.coordinationPath : join(root, 'control');
   privateDirectory(control);
   const checks: Record<string, unknown>[] = [];
+  const assignments: string[] = [];
   const consumedToolContents = new Set<string>();
   let store!: Awaited<ReturnType<typeof openSqliteStore>>;
   let runtime!: ReturnType<typeof createRuntime>;
@@ -296,7 +297,13 @@ async function fixture(
       for (const content of worktreeToolContents(body.messages)) consumedToolContents.add(content);
       let script: Call[] = [];
       let content = 'Observed the original worktree result.';
-      if (authorization) {
+      const packet = users.at(-1);
+      if (packet?.startsWith('Recorded events\n')) {
+        const op = JSON.parse(packet.split('\n').at(-1)!);
+        expect(op.domain).toBe('delegation');
+        assignments.push(op.operation);
+        content = assignmentReply();
+      } else if (authorization) {
         if (defaultRootCase)
           reviewObservations.push({
             rootExists: existsSync(defaultRoot),
@@ -706,6 +713,7 @@ async function fixture(
       config,
       reviewObservations,
       checks,
+      assignments,
       seen,
       run,
       runWritableChild,
@@ -920,6 +928,7 @@ native(
     let bodyError: unknown;
     try {
       const result = await f.runWritableChild('auto');
+      expect(f.assignments).toEqual(['task.spawn']);
       expect(result.carrier.status).toBe('succeeded');
       expect(result.approvals).toHaveLength(0);
       expect(f.checks).toHaveLength(1);
@@ -1374,6 +1383,7 @@ for (const mode of ['accept_edits', 'auto'] as const)
       let bodyError: unknown;
       try {
         const result = await f.runWritableChild(mode);
+        expect(f.assignments).toEqual(mode === 'auto' ? ['task.spawn'] : []);
         expect(result.carrier.status).toBe('succeeded');
         expect(
           result.parentExecutions.filter((row) => row.definitionId === 'task.spawn'),

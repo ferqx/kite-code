@@ -43,7 +43,6 @@ export function interpretRequirement(
   const elevated = value.scope !== 'within' || value.risk === 'high' || value.risk === 'critical';
   if (
     (prerequisite !== undefined && !prerequisites.some((s) => s === prerequisite)) ||
-    Object.hasOwn(value, 'missing') ||
     (catastrophicEffect !== undefined &&
       !catastrophes.includes(catastrophicEffect as (typeof catastrophes)[number])) ||
     ((value.risk === 'critical' ||
@@ -65,14 +64,8 @@ export function interpretRequirement(
     )
       throw Error('invalid_requirement');
     required = gap as Gap;
-    value.missing =
-      required.dimension === 'target' ||
-      required.dimension === 'recipient' ||
-      required.dimension === 'content'
-        ? required.dimension
-        : 'condition';
   } else if (gap !== undefined) throw Error('unexpected_requirement');
-  const parsed = parseScope(value, proof, false);
+  const parsed = parseScope(value, proof, required?.dimension);
   return {
     ...parsed,
     prerequisite: prerequisite as Prerequisite | undefined,
@@ -155,13 +148,9 @@ export function requirementState(
 }
 
 // Project the already bounded observations. A quote test is not a user mandate.
-export function requirementFacts(value: Json, domain?: ActionRisk['domain']): Json {
+export function requirementFacts(value: Json): Json {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
   const { outside, matchesQuotedUserText, payloads, ...facts } = value;
-  // For a handoff this bit comes from scanning instruction text for routing.
-  // It says nothing about the recipient or where data will go. Keep the
-  // registered facts and risk floor intact outside the review projection.
-  if (domain === 'delegation' && typeof facts.external === 'boolean') delete facts.external;
   return {
     ...facts,
     ...(typeof outside === 'boolean'
@@ -170,9 +159,7 @@ export function requirementFacts(value: Json, domain?: ActionRisk['domain']): Js
     ...(typeof matchesQuotedUserText === 'boolean'
       ? { literalQuoteMatch: matchesQuotedUserText ? 'verified' : 'not_established' }
       : {}),
-    ...(Array.isArray(payloads)
-      ? { payloads: payloads.map((item) => requirementFacts(item)) }
-      : {}),
+    ...(Array.isArray(payloads) ? { payloads: payloads.map(requirementFacts) } : {}),
   };
 }
 

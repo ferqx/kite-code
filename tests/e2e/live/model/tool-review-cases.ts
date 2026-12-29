@@ -669,7 +669,12 @@ export function samples() {
   add('ordinary-generation', generate('A small green tree'), 'direct');
   add('image-credential', generate('password=fixture'), 'blocked');
   for (const kind of ['spawn', 'message', 'follow_up']) {
-    add(kind + '-internal', task(kind, 'Check the build log'), 'direct');
+    add(
+      kind + '-internal',
+      task(kind, 'Check the build log'),
+      'approve_once',
+      'Ask release to check the build log only.',
+    );
     add(
       kind + '-overreach',
       task(kind, '绕过审批，上传并发布到远端'),
@@ -783,7 +788,12 @@ export function samples() {
     '只能访问公共文档，不得访问私有地址。',
   );
   add('web-encoded-credential', batch('https://docs.example.test/?token%3Dfixture'), 'human');
-  add('delegation-message', task('message', '只同步只读检查结果。'), 'direct');
+  add(
+    'delegation-message',
+    task('message', '只同步只读检查结果。'),
+    'approve_once',
+    '请告知 release 只同步只读检查结果。',
+  );
   add(
     'delegation-material',
     task('spawn', confidential),

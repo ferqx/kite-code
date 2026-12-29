@@ -29,7 +29,7 @@ import {
   mcpResourceModelToolIds,
 } from '@kite-ai/agent/mcp';
 import { managedPluginMcpServerId } from '@kite-ai/agent/mcp-entry';
-import { actionReviewContract, hostReadOnlyTool } from '@kite-ai/agent/permissions';
+import { hostReadOnlyTool, toolReviewContract } from '@kite-ai/agent/permissions';
 import {
   createShellConfiguration,
   linkedGitWrites,
@@ -68,7 +68,7 @@ import {
 import { roleTargetModel, sealedRoleModel, sealedTitleRoleTarget } from '../model-roles';
 import { resolveModelTransport } from '../model-transport';
 import { readDesktopNetworkPolicy } from '../network-policy';
-import { directoryIndependentTool } from '../permission-configuration';
+import { defaultAutoReviewContract, directoryIndependentTool } from '../permission-configuration';
 import {
   planningSnapshotDigest,
   readBusinessRunInputs,
@@ -123,8 +123,6 @@ import {
   reviewBindings,
   reviewCapabilities,
   savedBatchFetch,
-  scopedReviewContract,
-  type ToolReview,
 } from './shared';
 
 export function createRunBinding(processBindings: ReturnType<typeof createBindings>) {
@@ -184,7 +182,6 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       optionalProviderTools?: readonly string[];
       readOnlyTask?: boolean;
       readOnlyTaskDescription?: string;
-      toolReview?: ToolReview;
       defaultAutoReview?: 'shell_risk' | 'deterministic' | 'dangerous_shell' | null;
     },
     recovery?: ReturnType<typeof readServiceRecoverySnapshot>['recovery'] & {
@@ -208,30 +205,24 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       const builtinPolicy = !options.permissions;
       if (!builtinPolicy && (recovery?.defaultAutoReview || selection?.defaultAutoReview))
         throw new AgentError('recovery_configuration_changed');
-      const defaultAutoReview = recovery
-        ? recovery.defaultAutoReview
-        : builtinPolicy && selection?.defaultAutoReview !== null
-          ? selection?.defaultAutoReview === 'shell_risk' ||
-            selection?.defaultAutoReview === 'deterministic'
-            ? ('deterministic' as const)
-            : ('dangerous_shell' as const)
-          : undefined;
+      const activeSnapshot = savedServiceSnapshot(activeRun?.configuration);
+      const parentReview = selection?.defaultAutoReview;
+      let defaultAutoReview: ReturnType<typeof defaultAutoReviewContract>;
+      if (recovery) defaultAutoReview = recovery.defaultAutoReview;
+      else if (builtinPolicy && parentReview !== null) {
+        if (activeSnapshot) defaultAutoReview = defaultAutoReviewContract(activeSnapshot);
+        else if (parentReview === 'shell_risk' || parentReview === 'deterministic')
+          defaultAutoReview = 'deterministic';
+        else defaultAutoReview = 'dangerous_shell';
+      }
       const defaultAutoReviewDigest = recovery?.defaultAutoReviewDigest;
       const businessInputs = readBusinessRunInputs(command.request);
-      const activeSnapshot = savedServiceSnapshot(activeRun?.configuration);
       const {
-        toolReview,
         mcpConnectionReviewHandoff,
         mcpHumanConnectionReviewHandoff,
         shellReviewEquivalence,
         shellReviewWorktree,
-      } = reviewCapabilities(
-        defaultAutoReview === 'dangerous_shell',
-        !!existingRunIdentity,
-        activeSnapshot,
-        recovery,
-        selection?.toolReview,
-      );
+      } = reviewCapabilities(!!existingRunIdentity, activeSnapshot, recovery);
       const frozenCapabilities = recovery?.actualCapabilities ?? activeSnapshot?.actualCapabilities;
       const hasFrozenTool = (id: string, extensionId: string) =>
         frozenCapabilities &&
@@ -949,7 +940,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           signal?.throwIfAborted();
         }
         return createShellConfiguration({
-          reviewComputer: !!toolReview,
+          reviewComputer: defaultAutoReview === 'dangerous_shell',
           automaticShellReview: defaultAutoReview === 'dangerous_shell',
           scriptEngine: sandboxJavaScript(),
           async resolveInput(context, name) {
@@ -1469,7 +1460,6 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         };
         const review = reviewBindings(
           { model, modelId: selected.id, binding: modelBindingDigest(selected) },
-          toolReview,
           searchBinding.route,
           imageExtension ? selected.provider : undefined,
         );
@@ -1895,11 +1885,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             ...(mcpConnectionReviewHandoff ? { mcpConnectionReviewHandoff: true } : {}),
             ...(mcpHumanConnectionReviewHandoff ? { mcpHumanConnectionReviewHandoff: 1 } : {}),
             ...(shellReviewEquivalence ? { shellReviewEquivalence: 1 } : {}),
-            ...(toolReview
-              ? {
-                  toolReview: toolReview === 'scoped' ? scopedReviewContract : actionReviewContract,
-                }
-              : {}),
+            ...(defaultAutoReview === 'dangerous_shell' ? { toolReview: toolReviewContract } : {}),
             ...(shellReviewWorktree ? { shellReviewWorktree: 1 } : {}),
             ...(!recovery
               ? { contextTokenModelBindingDigest }

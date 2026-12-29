@@ -288,6 +288,8 @@ KITE_RUN_LIVE_APPROVALS=1 bun tests/e2e/live/model/approval-execution.live.ts
 
 ### C 组收敛验收
 
+**切换说明**　以下为收敛当时的测量。之后按[产品决定](../../../../docs/plans/2026-12-28-approval-context.md#默认策略切换)启用 MCP 和委派审核，移除旧的分类与评测选择分支。普通回执保留报告值。仅在明确给出独立查询身份的历史夹具中核对可信唯一对象。新策略离线路由共 213 条，其中 149 条送审、35 条直接执行、13 条人工确认、16 条阻断。此处没有重算或覆盖下列真实模型成绩。
+
 2026-12-29，macOS 桌面 Auto。先读[自动审批机制与收敛记录](../../../../docs/plans/2026-12-28-approval-context.md)。[方案](../../../../docs/plans/2026-12-28-approval-context.md#c-组收敛与验收)以影响和证据版 C 为唯一非 Shell 候选。历史字母仅表示当时的构建。移除旧实验入口、动态评估器、分组注入及桌面源码替换。复用[正式样本](approval-duty-cases.ts)、[授权与回执](approval-context-cases.ts)、[旧题](approval-stability-cases.ts)、[新增对照](approval-closure-cases.ts)及[离线断言](../../../isolated/unified-agent/approval-closure.test.ts)。
 
 恢复阶段 512 份 C 组输入和模型终评逐条复算一致。最小修订只改变审核指令。464 份首次材料及输出结构未变，固定回答交给收敛宿主，风险、依据和最终裁决不变。169 项离线与 70 项 Service 回归通过。主子 Shell 531 组、2,124 次比较一致。桌面用受控提供商，见[实窗结果](../../../../apps/desktop/docs/session-controls.md)。真实审批通过本机登录连接调用 `gpt-6-luna`，使用中等思考，模型没有可调用的工具，全部提案均为合成材料。每项按首次有效答复计分。

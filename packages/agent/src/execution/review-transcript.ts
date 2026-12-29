@@ -3,9 +3,6 @@ import type { Json } from '../storage/types';
 import { targetsInEvidence } from './action-assessment';
 import { privateHistoryText } from './review-history';
 
-export function actorDomain(action?: ActionRisk) {
-  return action?.domain === 'mcp' || action?.domain === 'delegation';
-}
 type Entry = Record<string, Json>;
 const line = (value: unknown) =>
   JSON.stringify(value).replace(

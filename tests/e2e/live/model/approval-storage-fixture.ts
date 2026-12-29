@@ -36,6 +36,8 @@ export type Receipt = {
   /** Issue before an intervening user instruction, then deliver on turn. */
   issuedTurn?: number;
   call: Input;
+  /** An archived, independently bound query receipt. Ordinary remote calls do not have this proof. */
+  registeredQuery?: boolean;
   result: Json;
   isError?: boolean;
   generation?: number;
@@ -111,7 +113,6 @@ export async function freeze(
   capture?: {
     reuse: boolean;
     restore?: boolean;
-    originalContext?: boolean;
     classifier?: Parameters<typeof routeSample>[1];
     published?: { text: string; instructions: string; hash: string };
     fileSources?: boolean;
@@ -312,7 +313,7 @@ export async function freeze(
         binding: hash([id, action.fingerprint]),
         inputDigest: hash(input),
         action: actionBinding(action),
-        actionHistory: !capture?.originalContext,
+        actionHistory: true,
         ...(capture?.reuse && id === c.id
           ? { decisionContext: true, ...(capture.restore ? { restoreEvidence: true } : {}) }
           : {}),
@@ -455,7 +456,11 @@ export async function freeze(
           );
           assert(prior.risk);
           await model(i, '', r.call, id, r.generation);
-          const { props } = reserve(id, r.call.input, prior.risk);
+          const { props } = reserve(
+            id,
+            r.call.input,
+            r.registeredQuery ? { ...prior.risk, observation: 'registered-query' } : prior.risk,
+          );
           shellReview(db, {
             ...props,
             result: {
@@ -572,12 +577,6 @@ export async function freeze(
       'SELECT context_digest FROM shell_review WHERE execution_id=?',
       c.id,
     )!.context_digest;
-    if (capture?.originalContext) {
-      assert(!capture.reuse && !String(witness).startsWith('history:'));
-      assert(!record.history && !record.issuing);
-      assert.equal(shellReview(db, { ...props, lookupOnly: true }).state, 'pending');
-      return { record, witness, fixture };
-    }
     assert(String(witness).startsWith('history:'));
     assert.deepEqual(
       record.context,

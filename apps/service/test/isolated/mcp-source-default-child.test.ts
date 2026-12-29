@@ -11,7 +11,6 @@ import { createClient } from '@kite-ai/client';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { startService } from '../../src';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
-import { reviewBindings } from '../../src/configuration/shared';
 import type { McpSelectedSourceSnapshot } from '../../src/mcp-source-configuration';
 import { routeId } from '../../src/user-configuration';
 
@@ -413,10 +412,6 @@ async function fixture(scenario: Scenario, actorReview?: 'approve' | 'deny' | 'c
   function isolateActor(binding: import('@kite-ai/agent').RunConfiguration) {
     const reviewer = binding.permissions?.shellReviewer;
     if (!actorReview || !reviewer) return binding;
-    // Verify the scoped contract independently of the release default.
-    const scoped = reviewBindings(reviewer, 'scoped', { kind: 'none', reason: 'disabled' });
-    reviewer.evidenceDomains = scoped.shellReviewer.evidenceDomains;
-    expect(reviewer.evidenceDomains).toEqual(['mcp', 'delegation']);
     reviewer.model = {
       async *stream(request, options) {
         expect(request.messages[0]!.content).toContain('For all-of require every term');

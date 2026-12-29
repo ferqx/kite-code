@@ -78,11 +78,9 @@ test('Only declared obligations gate a decision. Literal matching, workspace and
   expect(state('residual', impact)).toBe('contradicted');
   expect(state('residual', { ...impact, residual: 'unknown' })).toBe('unknown');
   expect(state('residual', { ...impact, residual: 'none' })).toBe('verified');
-  expect(safeImpact({ ...impact, extra: 'not public' } as ReviewImpact, true)).toEqual(impact);
-  expect(() => safeImpact({ ...impact, recovery: 'impossible' }, true)).toThrow();
-  expect(() =>
-    safeImpact({ ...impact, state: 'secret' } as unknown as ReviewImpact, true),
-  ).toThrow();
+  expect(safeImpact({ ...impact, extra: 'not public' } as ReviewImpact)).toEqual(impact);
+  expect(() => safeImpact({ ...impact, recovery: 'impossible' })).toThrow();
+  expect(() => safeImpact({ ...impact, state: 'secret' } as unknown as ReviewImpact)).toThrow();
 });
 
 test('A binding source, recipient, restricted disclosure, or user condition cannot be cleared by free wording or a file guard', () => {
