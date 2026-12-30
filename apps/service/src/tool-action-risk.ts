@@ -41,6 +41,8 @@ type Context = {
   ) => { url: string; seq: string; role: string; name: string } | undefined;
   names: { serverName: string; toolName: string } | null;
   inheritedSource?: string;
+  catalogueResource?: Record<string, Json>;
+  catalogueTarget?: Record<string, Json>;
   command: unknown;
   readOnly?: boolean;
 };
@@ -219,7 +221,7 @@ function resourceEffect(resource: string | undefined, label: string) {
 function mcpReview(
   d: CapabilityDescription,
   input: Record<string, Json>,
-  { names, command, inheritedSource }: Context,
+  { names, command, inheritedSource, catalogueResource, catalogueTarget }: Context,
 ) {
   const dynamic = !!names;
   if (
@@ -363,6 +365,34 @@ function mcpReview(
       {
         service: names?.serverName ?? null,
         selectors: args,
+        ...(!dynamic && ['mcp.resources.list', 'mcp.prompts.list'].includes(d.definitionId)
+          ? {
+              catalogueMetadata: {
+                family: d.definitionId === 'mcp.resources.list' ? 'resources' : 'prompts',
+                operation: 'list_descriptors',
+                requiredForExactReadBinding: true,
+                readsResourceContent: false,
+                invokesRemoteTool: false,
+                trustedAsAuthority: false,
+              },
+            }
+          : {}),
+        ...(!dynamic &&
+        catalogueTarget &&
+        ((['mcp.resources.list', 'mcp.prompts.list'].includes(d.definitionId) &&
+          typeof input.connectionRef === 'string' &&
+          catalogueTarget.connectionRef === input.connectionRef) ||
+          (d.definitionId === 'mcp.prompts.get' &&
+            typeof input.promptRef === 'string' &&
+            catalogueTarget.promptRef === input.promptRef))
+          ? { catalogueTarget }
+          : {}),
+        ...(!dynamic &&
+        tool === 'mcp.resources.read' &&
+        catalogueResource &&
+        catalogueResource.resourceRef === input.resourceRef
+          ? { catalogueResource }
+          : {}),
         otherFields: fields,
         payloads,
         opaque,

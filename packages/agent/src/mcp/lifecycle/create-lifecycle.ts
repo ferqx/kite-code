@@ -1,7 +1,13 @@
-import { registerBorrowedDefinition } from '../../execution/definition-owner';
-import type { Extension, Json, ToolDefinition } from '../../extensions';
+import {
+  readExecutionToolOwner,
+  registerBorrowedDefinition,
+} from '../../execution/definition-owner';
+import type { AuthorizationRequest, Extension, Json, ToolDefinition } from '../../extensions';
+import { restrictedReviewText } from '../../permissions/review-material';
+import type { Store } from '../../storage/port';
 import { inheritToolBehaviorDefinition } from '../../tool-behavior';
 import { McpAdapterError } from '../index';
+import { mcpModelInputHint } from '../model-reference';
 import {
   missingPluginCatalogue,
   type PluginCatalogueResult,
@@ -16,7 +22,7 @@ import {
 } from '../tools-search';
 import type { createMcpExtension } from './create-mcp-extension';
 import type { createRegistry } from './create-registry';
-import { digest, scopeKey } from './shared';
+import { digest, object, scopeKey } from './shared';
 export function createLifecycle(
   registryState: ReturnType<typeof createRegistry>,
   mcpExtension: ReturnType<typeof createMcpExtension>,
@@ -132,6 +138,211 @@ export function createLifecycle(
       const result = await entry.adapter.readPluginCatalogue(query, identity, combined, check);
       check();
       return result;
+    },
+    // A locator can identify a prior list, never the current endpoint. Publish
+    // only the bounded URI when the original receipt still names this live catalogue.
+    async readResourceReview(
+      request: AuthorizationRequest,
+      storeId: string,
+      host: Pick<Store, 'getExecution' | 'getRun'>,
+    ) {
+      if (
+        request.kind !== 'tool' ||
+        request.definitionVersion !== '1' ||
+        request.definitionId !== 'mcp.resources.read'
+      )
+        return;
+      let result:
+        | {
+            serverId: string;
+            uri: string;
+            resourceRef: string;
+            generation: number;
+            configDigest: string;
+          }
+        | undefined;
+      try {
+        let listRun: string | null = null;
+        await mcpModelInputHint(request, {
+          async readExecution(id) {
+            const list = await host.getExecution(id);
+            if (
+              !list ||
+              list.id !== id ||
+              list.sessionId !== request.sessionId ||
+              list.originStoreId !== storeId ||
+              !list.runId ||
+              list.definitionId !== 'mcp.resources.list' ||
+              !list.result ||
+              typeof list.result !== 'object' ||
+              Array.isArray(list.result) ||
+              list.result.outcome !== 'succeeded' ||
+              (await readExecutionToolOwner(host, list)) !== 'builtin.mcp'
+            )
+              return null;
+            listRun = list.runId;
+            return list;
+          },
+          onCatalogueReference(
+            { serverId, uri, resourceRef, catalogueExecutionId },
+            binding,
+            item,
+          ) {
+            if (
+              typeof serverId !== 'string' ||
+              typeof uri !== 'string' ||
+              typeof resourceRef !== 'string' ||
+              uri.length > 256 ||
+              /[\w~-]{24}/.test(uri) ||
+              restrictedReviewText(uri) ||
+              !/^[a-z][a-z0-9+.-]*:\/\/[a-z0-9._~-]+(?::[0-9]+)?(?:\/[a-z0-9._~-]*)*$/i.test(uri) ||
+              /\/(?:\.\.?|token|password|secret|key|signature)(?:\/|$)/i.test(uri)
+            )
+              return;
+            const entry = live.get(scopeKey(storeId, request.sessionId, serverId));
+            const catalogue = entry?.adapter?.getCatalogue();
+            if (
+              !entry?.scope ||
+              !entry.ref ||
+              !catalogue?.available ||
+              entry.serverId !== serverId ||
+              entry.sessionId !== request.sessionId ||
+              entry.storeId !== storeId ||
+              entry.server.configDigest !== catalogue.configDigest ||
+              binding.originalStoreId !== storeId ||
+              binding.sessionId !== request.sessionId ||
+              binding.runId !== listRun ||
+              binding.executionId !== catalogueExecutionId ||
+              binding.definitionId !== 'mcp.resources.list' ||
+              binding.definitionVersion !== '1' ||
+              binding.connectionExecutionId !== entry.executionId ||
+              binding.connectionKey !== entry.key ||
+              binding.configDigest !== catalogue.configDigest ||
+              binding.generation !== catalogue.generation ||
+              !item.descriptor ||
+              item.descriptorDigest !== digest(item.descriptor)
+            )
+              return;
+            wireFresh(entry);
+            entry.source?.assertFresh({ signal: request.signal });
+            if (registryState.credentialFailure(entry)) return;
+            result = {
+              serverId,
+              uri,
+              resourceRef,
+              generation: catalogue.generation,
+              configDigest: catalogue.configDigest,
+            };
+          },
+        });
+        return result;
+      } catch {
+        request.signal.throwIfAborted();
+        return;
+      }
+    },
+    // Directory descriptors are not resource contents or authority. Resolve only
+    // the exact original receipt against the current connection, without RPC.
+    async readCatalogueTargetReview(
+      request: AuthorizationRequest,
+      storeId: string,
+      host: Pick<Store, 'getExecution' | 'getRun'>,
+    ) {
+      const list = ['mcp.resources.list', 'mcp.prompts.list'].includes(request.definitionId);
+      const prompt = request.definitionId === 'mcp.prompts.get';
+      if (request.kind !== 'tool' || request.definitionVersion !== '1' || (!list && !prompt))
+        return;
+      const raw = object(request.input);
+      const reference = list ? raw.connectionRef : raw.promptRef;
+      if (typeof reference !== 'string') return;
+      const proof: { binding?: Record<string, Json>; name?: string } = {};
+      let priorRun: string | null = null;
+      try {
+        const hint = await mcpModelInputHint(request, {
+          async readExecution(id) {
+            const prior = await host.getExecution(id);
+            if (
+              !prior ||
+              prior.id !== id ||
+              prior.kind !== 'tool' ||
+              prior.sessionId !== request.sessionId ||
+              prior.originStoreId !== storeId ||
+              !prior.runId ||
+              prior.status !== 'succeeded' ||
+              prior.definitionVersion !== '1' ||
+              prior.resultRevision !== '1' ||
+              !prior.authorization?.dispatched ||
+              (list
+                ? !['mcp.connect', 'mcp.catalogue.refresh'].includes(prior.definitionId)
+                : prior.definitionId !== 'mcp.prompts.list') ||
+              object(prior.result).outcome !== 'succeeded' ||
+              (await readExecutionToolOwner(host, prior)) !== 'builtin.mcp'
+            )
+              return null;
+            priorRun = prior.runId;
+            if (list) proof.binding = object(object(object(prior.result).details).modelBinding);
+            return prior;
+          },
+          onCatalogueReference(evidence, binding, item) {
+            if (
+              !prompt ||
+              typeof evidence.name !== 'string' ||
+              evidence.name.length > 128 ||
+              restrictedReviewText(evidence.name) ||
+              !/^[a-z0-9_.:-]+$/i.test(evidence.name) ||
+              evidence.promptRef !== reference ||
+              binding.originalStoreId !== storeId ||
+              binding.sessionId !== request.sessionId ||
+              binding.runId !== priorRun ||
+              binding.executionId !== evidence.catalogueExecutionId ||
+              binding.definitionId !== 'mcp.prompts.list' ||
+              binding.definitionVersion !== '1' ||
+              !item.descriptor ||
+              item.descriptorDigest !== digest(item.descriptor)
+            )
+              return;
+            proof.binding = binding;
+            proof.name = evidence.name;
+          },
+        });
+        const binding = proof.binding;
+        const serverId = hint.serverId;
+        if (
+          !binding ||
+          typeof serverId !== 'string' ||
+          binding.serverId !== serverId ||
+          (prompt && !proof.name)
+        )
+          return;
+        const entry = live.get(scopeKey(storeId, request.sessionId, serverId));
+        const catalogue = entry?.adapter?.getCatalogue();
+        if (
+          !entry?.scope ||
+          !entry.ref ||
+          !catalogue?.available ||
+          entry.serverId !== serverId ||
+          entry.sessionId !== request.sessionId ||
+          entry.storeId !== storeId ||
+          entry.server.configDigest !== catalogue.configDigest ||
+          binding.connectionExecutionId !== entry.executionId ||
+          binding.connectionKey !== entry.key ||
+          binding.configDigest !== catalogue.configDigest ||
+          binding.generation !== catalogue.generation
+        )
+          return;
+        wireFresh(entry);
+        entry.source?.assertFresh({ signal: request.signal });
+        if (registryState.credentialFailure(entry)) return;
+        return {
+          serverId,
+          configDigest: catalogue.configDigest,
+          generation: catalogue.generation,
+          ...(list ? { connectionRef: reference } : { promptRef: reference, name: proof.name! }),
+        };
+      } catch {
+        request.signal.throwIfAborted();
+        return;
+      }
     },
     readToolReviewMetadata(tool: ToolDefinition) {
       const metadata = toolReviewMetadata.get(tool);

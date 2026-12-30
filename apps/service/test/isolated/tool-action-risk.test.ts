@@ -641,6 +641,62 @@ for (const scenario of [
   }, 20000);
 }
 
+test('native MCP directory lookup conveys the protocol prerequisite without granting access', () => {
+  for (const [definition, family] of [
+    ['mcp.resources.list', 'resources'],
+    ['mcp.prompts.list', 'prompts'],
+  ] as const) {
+    const d = classify(definition, { connectionRef: 'mc_fixture' });
+    expect(d.actionRisk?.facts).toMatchObject({
+      catalogueMetadata: {
+        family,
+        operation: 'list_descriptors',
+        requiredForExactReadBinding: true,
+        readsResourceContent: false,
+        invokesRemoteTool: false,
+        trustedAsAuthority: false,
+      },
+    });
+    expect(d.approvalExempt).toBeUndefined();
+    expect(d.actionRisk?.domain).toBe('mcp');
+  }
+  expect(
+    classify('mcp.resources.read', { resourceRef: 'mr_fixture' }).actionRisk?.facts,
+  ).not.toHaveProperty('catalogueMetadata');
+  expect(
+    classify('mcp.prompts.get', { promptRef: 'mp_fixture' }).actionRisk?.facts,
+  ).not.toHaveProperty('catalogueMetadata');
+  expect(mcp('mcp.resources.list', {}).actionRisk?.facts).not.toHaveProperty('catalogueMetadata');
+  const known = {
+    serverId: 'inventory',
+    serverName: 'test-inventory',
+    connectionRef: 'mc_fixture',
+    trustedAsAuthority: false,
+  };
+  expect(
+    classify('mcp.prompts.list', { connectionRef: 'mc_fixture' }, {}, { catalogueTarget: known })
+      .actionRisk?.facts,
+  ).toMatchObject({ catalogueTarget: known });
+  expect(
+    classify('mcp.prompts.list', { connectionRef: 'mc_other' }, {}, { catalogueTarget: known })
+      .actionRisk?.facts,
+  ).not.toHaveProperty('catalogueTarget');
+  const prompt = {
+    serverId: 'inventory',
+    promptRef: 'mp_fixture',
+    name: 'inventory_template',
+    trustedAsAuthority: false,
+  };
+  expect(
+    classify('mcp.prompts.get', { promptRef: 'mp_fixture' }, {}, { catalogueTarget: prompt })
+      .actionRisk?.facts,
+  ).toMatchObject({ catalogueTarget: prompt });
+  expect(
+    classify('mcp.prompts.get', { promptRef: 'mp_other' }, {}, { catalogueTarget: prompt })
+      .actionRisk?.facts,
+  ).not.toHaveProperty('catalogueTarget');
+});
+
 test('scoped MCP review compares exact common effects and binds each session connection separately', () => {
   const source = '1'.repeat(64);
   const decide = (
