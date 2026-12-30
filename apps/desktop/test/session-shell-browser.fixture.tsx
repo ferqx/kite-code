@@ -441,6 +441,57 @@ if (settingsGeometry) {
   document.documentElement.dataset.windowMaterial = 'mica';
   const request = control.bridge.request.bind(control.bridge);
   control.bridge.request = async (input) => {
+    if (input.method === 'settings.storage.trees' || input.method === 'settings.storage.inspect') {
+      const trees = ['sidebar', 'preview', 'search'].map((commandId, i) => ({
+        commandId,
+        path:
+          i === 1
+            ? `~/Kite/worktrees/worktree-${'a'.repeat(64)}/${commandId}`
+            : `~/Kite/worktrees/${commandId}`,
+        status:
+          input.method === 'settings.storage.trees'
+            ? ('checking' as const)
+            : i === 0
+              ? ('ready' as const)
+              : i === 1
+                ? ('dirty' as const)
+                : ('occupied' as const),
+        ...(i === 0 && input.method === 'settings.storage.inspect'
+          ? { fingerprint: 'a'.repeat(64) }
+          : {}),
+      }));
+      return {
+        kind: 'settings.storage.trees',
+        storeId: input.expectedStoreId,
+        rows:
+          input.method === 'settings.storage.trees'
+            ? trees
+            : trees.filter((t) => t.commandId === input.commandId),
+      };
+    }
+    if (input.method === 'settings.storage.deleteTrees')
+      return {
+        kind: 'settings.storage.deletion',
+        storeId: input.expectedStoreId,
+        phase: 'cancelled',
+        applied: [],
+      };
+    if (input.method === 'settings.storage.read') {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      return {
+        kind: 'settings.storage',
+        storeId: input.expectedStoreId,
+        capacity: 512 * 2 ** 30,
+        free: 160 * 2 ** 30,
+        available: 152 * 2 ** 30,
+        sizes: {
+          database: 240 * 2 ** 20,
+          blobs: 720 * 2 ** 20,
+          desktop: 60 * 2 ** 20,
+          other: 4 * 2 ** 20,
+        },
+      };
+    }
     if (input.method === 'settings.archive.read')
       return {
         kind: 'settings.archive',

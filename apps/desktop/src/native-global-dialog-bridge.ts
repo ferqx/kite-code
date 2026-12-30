@@ -6,6 +6,7 @@ export const nativeGlobalDialogActiveChannel = 'kite:native:global-dialog-active
 export type NativeGlobalDialogContent = { language: DialogLanguage } & (
   | { kind: 'full-permission' }
   | { kind: 'library-removal'; label: string }
+  | { kind: 'storage-chats' | 'storage-trees'; labels: string[] }
   | { kind: 'archive-deletion'; label: string }
   | { kind: 'branch-discard'; label: string }
   | { kind: 'workspace-removal'; label: string }

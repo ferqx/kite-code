@@ -24,8 +24,11 @@ import type { NativeSettingsState } from './native-settings-bridge';
 import { NativeSettingsDiscard, NativeSettingsHeading } from './native-settings-heading';
 import { NativeSettingsLayout, type NativeSettingsPage } from './native-settings-layout';
 import { NativeSkillsSettings } from './native-skills-settings';
+import { StorageTrees } from './native-storage-management';
+import { NativeStorageSettings } from './native-storage-settings';
 import type { ThemePreference } from './native-theme';
 import { NativeBoundWebSearchSettings } from './native-web-search-settings';
+import { NativeWorktreeSettings } from './native-worktree-settings';
 
 import './native-settings-workspace.css';
 
@@ -261,6 +264,31 @@ export function NativeSettingsWorkspace({
               />
             ) : page === 'network' ? (
               <NativeNetworkSettings bridge={bridge} generation={generation} storeId={storeId} />
+            ) : page === 'worktrees' ? (
+              <section
+                key={scope}
+                className="general-settings worktree-settings"
+                aria-label={copy('worktree')}
+              >
+                <NativeSettingsHeading title={copy('worktree')} />
+                {state.canConfigureWorktrees && storeId && (
+                  <NativeWorktreeSettings
+                    bridge={bridge}
+                    generation={generation}
+                    storeId={storeId}
+                  />
+                )}
+                <StorageTrees bridge={bridge} generation={generation} storeId={storeId} />
+              </section>
+            ) : page === 'storage' ? (
+              <NativeStorageSettings
+                onWorktrees={() => changePage('worktrees')}
+                revision={state.archiveRevision}
+                key={scope}
+                bridge={bridge}
+                generation={generation}
+                storeId={storeId}
+              />
             ) : page === 'archive' ? (
               <NativeArchiveSettings
                 key={scope}

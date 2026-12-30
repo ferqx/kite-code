@@ -4,6 +4,7 @@ import type { AgentClient } from '@kite-ai/client';
 import { temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { deleteArchivedChat } from '../../electron/caller/archive';
 import { SidebarPages, sidebarPages } from '../../electron/caller/sidebar-pages';
+import { manageStorage } from '../../electron/caller/storage';
 import { NativeCaller } from '../../electron/native-caller';
 import { createNativeSessionSidebar } from '../../electron/session-sidebar';
 
@@ -511,6 +512,43 @@ test('archive deletion rechecks a paged target after confirmation and cannot act
   try {
     const initial = await caller.readDirectory();
     expect(initial.sessions.some((row) => row.id === sessionId)).toBe(false);
+    const batch = {
+      method: 'settings.storage.deleteChats' as const,
+      generation: 1,
+      expectedStoreId: 'store',
+      revision: 1,
+      targets: [{ id: sessionId }],
+    };
+    expect(
+      await manageStorage(
+        caller,
+        batch,
+        () => {},
+        async (kind, labels) => {
+          expect(kind).toBe('storage-chats');
+          expect(labels).toEqual([sessionId]);
+          return false;
+        },
+      ),
+    ).toMatchObject({ phase: 'cancelled', applied: [] });
+    // The session's freshly observed title differs from the directory label.
+    expect(
+      await manageStorage(
+        caller,
+        batch,
+        () => {},
+        async () => true,
+      ),
+    ).toMatchObject({ phase: 'failed', applied: [] });
+    expect(
+      await manageStorage(
+        caller,
+        { ...batch, targets: [{ id: 'w-1-s-1' }] },
+        () => {},
+        async () => true,
+      ),
+    ).toMatchObject({ phase: 'failed', applied: [] });
+    expect(caller.sessions.submissions).toEqual([]);
     const cancelled = await deleteArchivedChat(caller, request, async (label) => {
       expect(label).toBe('Verified title');
       return false;
@@ -525,6 +563,83 @@ test('archive deletion rechecks a paged target after confirmation and cannot act
     ).rejects.toThrow('session_sidebar_changed');
     expect(caller.sessions.submissions).toEqual([]);
     expect(caller.archiveDeletion).toBeUndefined();
+  } finally {
+    await caller.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('storage deletes only confirmed archived chats through normal directory receipts', async () => {
+  const root = temporaryDirectory('kite-archive-batch-');
+  const { client } = fixture(2);
+  const ids = ['w-1-s-2', 'w-1-s-20'];
+  const sent: string[] = [];
+  const port = Object.assign(client, {
+    serverInfo: {
+      storeId: 'store',
+      capabilities: ['sessions', 'session_state', 'session_directory_activity'],
+    },
+    async getSessionState(id: string) {
+      const page = await client.listSessionDirectory({ storeId: 'store', sessionIds: id });
+      return { storeId: 'store', session: page.items[0]!.session };
+    },
+    async deleteSession(
+      id: string,
+      input: { commandId: string; expectedStoreId: string; ifRevision: string },
+    ) {
+      sent.push(id);
+      const page = await client.listSessionDirectory({ storeId: 'store', sessionIds: id });
+      return {
+        command: {
+          id: input.commandId,
+          originStoreId: input.expectedStoreId,
+          kind: 'session.delete',
+          sessionId: id,
+          status: 'applied',
+          receipt: {
+            outcome: 'delete_requested',
+            stopConfirmed: false,
+            session: {
+              ...page.items[0]!.session,
+              controlRevision: String(BigInt(input.ifRevision) + 1n),
+              deletedAt: Date.now(),
+            },
+          },
+        },
+      };
+    },
+    disposeNetwork() {},
+  });
+  const caller = new NativeCaller(port as unknown as AgentClient, () => {});
+  const sidebar = createNativeSessionSidebar(root, (storeId) => caller.sidebarChanged(storeId));
+  for (const id of ids) sidebar.change('store', id, { kind: 'archive', archived: true });
+  Object.assign(caller, { sessionSidebar: sidebar, generation: 1, directoryEnabled: true });
+  sidebarPages(caller, true);
+  try {
+    await caller.readDirectory();
+    let confirmations = 0;
+    const receipt = await manageStorage(
+      caller,
+      {
+        method: 'settings.storage.deleteChats',
+        generation: 1,
+        expectedStoreId: 'store',
+        revision: 2,
+        targets: ids.map((id) => ({ id })),
+      },
+      () => {},
+      async (kind, labels) => {
+        confirmations++;
+        expect(kind).toBe('storage-chats');
+        expect(labels).toEqual(ids);
+        expect(sent).toEqual([]);
+        return true;
+      },
+    );
+    expect(receipt).toMatchObject({ phase: 'applied', applied: ids });
+    expect(confirmations).toBe(1);
+    expect(sent).toEqual(ids);
+    await caller.directoryRefreshing;
   } finally {
     await caller.close();
     rmSync(root, { recursive: true, force: true });

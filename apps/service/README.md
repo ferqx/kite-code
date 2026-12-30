@@ -128,6 +128,8 @@ Chat Completions 保留原 HTTP 取消和重建路径。官方 OpenAI `gpt-6-lun
 
 [执行上下文](src/session-execution-root.ts)统一解析登记项目根、会话选择和目录可用性。Shell 复用切换时的 Git 登记解析。项目指令只由可用的原项目目录初始化主根快照，关联工作树独立读取。清理保留已登记的位置，即使其他项目的原目录已被替换，也按本次删除目标检查占用。继续委派给原子会话时，沿用该子会话自己的当前目录，复核原工具、Shell 安装及权限配置。已派发任务的恢复仍核对原始执行上下文。目录不可用时，权限配置从 Store 读取会话执行根版本以保持派发一致性，无需读取物理目录，也不据此授予项目文件访问权。
 
+[桌面存储管理](src/desktop-startup-worktree-coordinator.ts)沿用[首发工作树私有通道](src/desktop-startup-worktree.ts)。仅按当前 Store、主体和原创建命令分页列出已接纳记录。检查与移除都要核对来源、信任、原分配身份和占用，并运行常规 Git 删除预检。确认后再次核对检出身份、HEAD 与登记摘要，再向 Store 预约目标。移除不使用半成品清理模式，不强制删除或删除分支。服务中断后，持有租约的协调器依据原 Worker 回执收尾，不重新执行删除。结果未知保留不可选状态。见[真实工作树回归](test/isolated/desktop-startup-worktree.test.ts)。
+
 支持受管 Git 进程生命周期的 Native 配套 Service 暴露私有 `desktop_startup_worktree` 能力。收到首次发送时，预留事务创建并发布会话，同时保存该会话的用户消息。提交原输入会补齐附件引用、冻结起始提交并预留独占目标。Service 从已登记、可信的来源项目创建分离 HEAD 工作树，核对实际 Git 登记与物理目录，再将候选根交给附件准备和首轮受理。SQLite 在同一写事务裁决取消、执行根移交与首条 `run.start` 受理。Runtime 创建首轮时沿用原用户消息 ID 并将消息绑定到该轮。工作树移交后，已受理的输入或轮次沿普通停止路径处理。[首发协调器](src/desktop-startup-worktree-coordinator.ts)
 
 首发私有回执的 `gitCommands` 读取同一尝试已冻结的提交和目标路径。登记和检出参数与 [Git worker](../../packages/agent/src/tools/git-worktree/git.ts) 共用构造逻辑。已有核验目录身份时才设置 `verified`，该字段独立于会话绑定结果。原工作进程活跃时，配套 Service 只读观察原门闩中的有界输出快照，连同快照修订通过同一主体的私有回执返回。在处置原进程门闩前，配套 Service 将该次创建的输出和实际退出码保存到原尝试。[真实 Git 回归](test/isolated/desktop-startup-worktree.test.ts)

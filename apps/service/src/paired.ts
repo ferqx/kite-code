@@ -607,7 +607,13 @@ export async function launchPairedService(options: PairedServiceOptions) {
             if (input.expectedStoreId !== bootstrap.storeId)
               throw new PairedServiceError('store_identity_mismatch');
             const checked = startupWorktreeRequestSchema.parse(input);
-            const deadline = AbortSignal.timeout(20000);
+            const deadline = AbortSignal.timeout(
+              checked.operation === 'storageRemove'
+                ? 165000
+                : checked.operation === 'storageInspect'
+                  ? 40000
+                  : 20000,
+            );
             options.signal?.throwIfAborted();
             try {
               const response = await fetch(new URL(desktopStartupWorktreePath, endpoint), {
@@ -628,6 +634,12 @@ export async function launchPairedService(options: PairedServiceOptions) {
                   throw new PairedServiceError(code);
               } else {
                 const result = startupWorktreeReceiptSchema.parse(body);
+                if (
+                  result.storage &&
+                  (!checked.operation.startsWith('storage') ||
+                    result.storage.storeId !== checked.expectedStoreId)
+                )
+                  throw new PairedServiceError('store_identity_mismatch');
                 if (result.attempts.some((attempt) => attempt.storeId !== bootstrap.storeId))
                   throw new PairedServiceError('store_identity_mismatch');
                 if (
@@ -644,7 +656,10 @@ export async function launchPairedService(options: PairedServiceOptions) {
               if (error instanceof PairedServiceError) throw error;
             }
             throw new PairedServiceError(
-              checked.operation === 'lookup' || checked.operation === 'changes'
+              checked.operation === 'lookup' ||
+                checked.operation === 'changes' ||
+                checked.operation === 'storageInspect' ||
+                checked.operation === 'storageList'
                 ? 'startup_worktree_unavailable'
                 : 'startup_worktree_outcome_unknown',
             );

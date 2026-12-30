@@ -77,6 +77,8 @@ export interface AdmitStartupWorktree extends StartupWorktreeScope {
 export interface AdvanceStartupWorktree extends StartupWorktreeScope {
   expectedRevision: string;
   change: { ownerId: string; evidence?: Json } & (
+    | { kind: 'reserveRemoval'; token: string }
+    | { kind: 'finishRemoval'; token: string; removed: boolean; unknown: boolean }
     | { kind: 'creating' }
     | { kind: 'claimCleanup' }
     | { kind: 'reclaim'; priorOwnerId: string }

@@ -19,7 +19,18 @@ export const startupWorktreeGitResultsSchema = z.strictObject({
   add: gitResult.optional(),
   checkout: gitResult.optional(),
 });
+const fingerprint = z.string().regex(/^[a-f0-9]{64}$/);
+const cursor = z.string().regex(/^(0|[1-9][0-9]{0,18})$/);
+const storageTree = z.strictObject({
+  commandId: id,
+  path: z.string().min(1).max(16384),
+  status: z.enum(['checking', 'ready', 'occupied', 'dirty', 'unavailable', 'unknown']),
+  fingerprint: fingerprint.optional(),
+});
 export const startupWorktreeRequestSchema = z.discriminatedUnion('operation', [
+  z.strictObject({ operation: z.literal('storageList'), ...scope, afterSeq: cursor }),
+  z.strictObject({ operation: z.literal('storageInspect'), ...scope, ...command }),
+  z.strictObject({ operation: z.literal('storageRemove'), ...scope, ...command, fingerprint }),
   z.strictObject({
     operation: z.literal('reserve'),
     ...scope,
@@ -81,6 +92,14 @@ const startupWorktreeChangesSchema = z.strictObject({
   worktree: changeRoot,
 });
 export const startupWorktreeReceiptSchema = z.strictObject({
+  storage: z
+    .strictObject({
+      storeId: id,
+      rows: z.array(storageTree).max(50),
+      next: cursor.optional(),
+      removed: id.optional(),
+    })
+    .optional(),
   attempts: z
     .array(
       z.strictObject({

@@ -30,6 +30,7 @@ import type { SqliteOperations } from './operations';
 import {
   assertNoExecutionRootRemoval,
   bindStartupWorktreeExecutionRoot,
+  listSessionExecutionRoots,
 } from './session-execution-root';
 import { workspaceRemoval } from './workspace-removal';
 
@@ -331,7 +332,11 @@ export function listStartupWorktrees(db: SqliteOperations, input: ListStartupWor
     args.push(input.sessionId);
   }
   if (input.pendingOnly) {
-    conditions.push('origin_store_id=?', "state NOT IN ('accepted','failed','cancelled')");
+    conditions.push(
+      'origin_store_id=?',
+      `(state NOT IN ('accepted','failed','cancelled') OR
+      (state='accepted' AND json_type(evidence_json,'$.storageRemoval')='text'))`,
+    );
     args.push(input.expectedStoreId);
   }
   return db
@@ -506,6 +511,46 @@ export function advanceStartupWorktree(db: SqliteOperations, input: AdvanceStart
     const attempt = original(db, input);
     const { change } = input;
     if (!id(change.ownerId) || !sequence(input.expectedRevision)) invalid();
+
+    // Keep the accepted first-input result intact. The reservation serializes
+    // against workspace registration and execution-root changes in either order.
+    if (change.kind === 'reserveRemoval' || change.kind === 'finishRemoval') {
+      if (
+        attempt.state !== 'accepted' ||
+        !attempt.targetUri ||
+        !attempt.identity ||
+        input.expectedRevision !== attempt.revision ||
+        !/^[a-f0-9]{64}$/.test(change.token)
+      )
+        changed();
+      const saved = { ...(attempt.evidence as Record<string, Json>) };
+      if (change.kind === 'reserveRemoval') {
+        if (saved.storageRemoval || saved.storageRemoved || saved.storageUnknown) changed();
+        assertTrust(db, attempt);
+        const target = hostPath(attempt.targetUri!);
+        assertNoExecutionRootRemoval(db, attempt.targetUri!);
+        if (
+          listSessionExecutionRoots(db, {
+            expectedStoreId: attempt.storeId,
+            target,
+            storageRemoval: true,
+          }).occupiedPath
+        )
+          throw new AgentError('worktree_occupied');
+        saved.storageRemoval = change.token;
+      } else {
+        if (saved.storageRemoval !== change.token) changed();
+        delete saved.storageRemoval;
+        if (change.removed) saved.storageRemoved = true;
+        else if (change.unknown) saved.storageUnknown = true;
+      }
+      db.run(
+        'UPDATE startup_worktree SET revision=revision+1,evidence_json=? WHERE command_id=?',
+        evidenceJson(saved),
+        attempt.commandId,
+      );
+      return event(db, attempt);
+    }
     if (attempt.revision !== input.expectedRevision || terminal(attempt.state)) changed();
     let { state, identity, code } = attempt;
     let ownerId: string | null = change.ownerId;

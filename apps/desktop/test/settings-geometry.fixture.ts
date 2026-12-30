@@ -174,6 +174,53 @@ export async function verifySettingsGeometry(browser: Browser, url: string, arti
       try {
         await page.goto(`${url}?settings-geometry=1`);
         await page.getByRole('button', { name: '打开设置', exact: true }).click();
+        await openSettingsCategory(page, '存储');
+        const storage = page.locator('.settings-storage');
+        await storage.locator('dl').first().waitFor();
+        assert.equal(await storage.locator('dl').count(), 2);
+        assert.ok(await storage.evaluate((node) => node.scrollWidth <= node.clientWidth));
+        const track = storage.locator('.storage-bar');
+        assert.equal(await track.evaluate((node) => node.clientHeight), 8);
+        const segments = track.locator('span');
+        const ratios = await segments.evaluateAll((nodes) =>
+          nodes.map(
+            (node) =>
+              node.getBoundingClientRect().width /
+              (node.parentElement!.getBoundingClientRect().width - 2 * (nodes.length - 1)),
+          ),
+        );
+        assert.equal(ratios.length, 4);
+        assert.ok(Math.abs(ratios[1]! - 720 / 1024) < 0.001);
+        await storage.locator('.storage-legend dt').nth(1).hover();
+        await segments.nth(1).evaluate((node) => {
+          if (!node.hasAttribute('data-active')) throw Error('storage_hover_missing');
+        });
+        await storage.locator('[data-manage="storageTrees"]').click();
+        await page.locator('.worktree-settings .settings-worktree-controls').waitFor();
+        assert.equal(await storage.count(), 0);
+        assert.equal(
+          await page.locator('.native-settings-rail nav button[aria-pressed="true"]').textContent(),
+          '工作树',
+        );
+        const list = page.locator('.storage-management');
+        await list.getByText('正在使用', { exact: true }).waitFor();
+        assert.equal(await list.locator('input:disabled').count(), 2);
+        assert.ok(
+          await list
+            .locator('label')
+            .evaluateAll((rows) =>
+              rows.every(
+                (row) =>
+                  row.scrollWidth <= row.clientWidth &&
+                  row.querySelector('input')!.getBoundingClientRect().right <
+                    row.querySelector('bdi')!.getBoundingClientRect().left,
+              ),
+            ),
+        );
+        await list.locator('input').first().check();
+        await list.getByRole('button', { name: '删除所选' }).click();
+        assert.ok(await list.locator('input').first().isChecked());
+        assert.equal(await list.getByRole('button', { name: '存储', exact: true }).count(), 0);
         await openSettingsCategory(page, '归档');
         if (width === 1280) {
           const dialog = page.locator('.native-settings-floating');

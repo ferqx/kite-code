@@ -1150,6 +1150,8 @@ export type NativeRequest =
       sessionId: string;
       revision: number;
     }
+  | import('./storage-usage').StorageRequest
+  | { method: 'settings.storage.read'; generation: number; expectedStoreId: string }
   | { method: 'settings.general.mcpTls.read'; generation: number; expectedStoreId: string }
   | {
       method: 'settings.general.mcpTls.save';
@@ -1729,6 +1731,9 @@ export type NativeResult =
       phase: 'cancelled' | 'applied' | 'unknown';
     }
   | { kind: 'settings.archive.restored'; storeId: string; sessionId: string; revision: number }
+  | import('./storage-usage').StorageTreePage
+  | import('./storage-usage').StorageDeletion
+  | import('./storage-usage').StorageUsage
   | { kind: 'settings.general.mcpTls'; storeId: string; enabled: boolean }
   | NativeShellSettingsFacts
   | DesktopFileApplications
