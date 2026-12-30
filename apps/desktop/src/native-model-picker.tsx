@@ -1,4 +1,5 @@
 import {
+  effortForModelSwitch,
   ModelEffortSelector,
   ReadGate,
   resolveThinkingEffort,
@@ -459,7 +460,12 @@ export function NativeModelPicker({
   }, [readKey, bridge, prepared, disabled, preview]);
   function choose(modelId: string) {
     const model = models.find((entry) => entry.id === modelId);
-    if (!reading && !error && !disabled && !protocol.unavailable && model) onChange({ modelId });
+    if (reading || error || disabled || protocol.unavailable || !model) return;
+    const reasoningEffort = effortForModelSwitch(
+      choice?.reasoningEffort,
+      chatEffortChoices(model, facts),
+    );
+    onChange(reasoningEffort ? { modelId, reasoningEffort } : { modelId });
   }
   function setEffort(reasoningEffort: NativeReasoningEffort) {
     if (

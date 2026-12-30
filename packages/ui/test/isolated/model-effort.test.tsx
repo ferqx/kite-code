@@ -60,7 +60,18 @@ afterAll(() => {
   }
 });
 const { createRoot } = await import('react-dom/client');
-const { ModelEffortSelector } = await import('../../src/desktop/ModelEffortSelector');
+const { effortForModelSwitch, ModelEffortSelector } = await import(
+  '../../src/desktop/ModelEffortSelector'
+);
+
+test('model switches keep the nearest supported effort at or below the current level', () => {
+  const choices = ['max', 'low', 'high'];
+  expect(effortForModelSwitch('ultar', choices)).toBe('max');
+  expect(effortForModelSwitch('xhigh', choices)).toBe('high');
+  expect(effortForModelSwitch('high', choices)).toBe('high');
+  expect(effortForModelSwitch('low', ['medium', 'high'])).toBeUndefined();
+  expect(effortForModelSwitch(undefined, choices)).toBeUndefined();
+});
 
 async function render(element: React.ReactNode) {
   root = createRoot(document.body);

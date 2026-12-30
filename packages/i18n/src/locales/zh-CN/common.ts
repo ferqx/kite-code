@@ -66,6 +66,7 @@ export default {
   'appearanceSettings': '外观设置',
   'generalSettings': '常规设置',
   'theme': '主题',
+  'themeHint': '随系统自动切换，也可固定为浅色或深色。',
   'system': '跟随系统',
   'light': '浅色',
   'dark': '深色',

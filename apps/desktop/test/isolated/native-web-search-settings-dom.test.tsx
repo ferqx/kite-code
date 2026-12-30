@@ -83,6 +83,13 @@ test('one provider selector uses only Service choices and reconciles pending, st
           late = r;
         }),
     );
+    const hint = () => host.querySelector('.web-search-preferences small')!;
+    const description = '按会话模型自动选择，或为所有会话手动绑定一个提供商。';
+    expect(hint().textContent).toBe(description);
+    expect(host.querySelector('[role="combobox"]')?.getAttribute('aria-describedby')).toBe(
+      hint().id,
+    );
+    expect(host.querySelector('.web-search-preferences')?.getAttribute('aria-busy')).toBe('true');
     await present('configured', async () => view);
     await act(async () =>
       late({ ...view, derivedDeepSeek: { status: 'configured', label: 'STALE' } }),
@@ -109,6 +116,7 @@ test('one provider selector uses only Service choices and reconciles pending, st
     expect(host.querySelectorAll('[role="combobox"]')).toHaveLength(1);
     expect(picker().getAttribute('aria-label')).toBe('搜索提供商');
     expect(picker().textContent).toBe('自动');
+    expect(hint().textContent).toBe(description);
     expect(text()).not.toContain('STALE');
     expect(text()).not.toContain('备用搜索');
     expect(host.querySelector('input,fieldset')).toBeNull();
@@ -127,11 +135,13 @@ test('one provider selector uses only Service choices and reconciles pending, st
     };
     expect(writes).toEqual([draft]);
     expect(picker()).toBe(original);
+    expect(hint().textContent).toBe(description);
     expect(picker().disabled).toBe(true);
     expect(picker().textContent).toContain('团队 DeepSeek');
     await act(async () => pending.resolve({ ...view, revision: 'rev2', draft }));
     expect(picker().disabled).toBe(false);
     expect(picker().textContent).toContain('团队 DeepSeek');
+    expect(hint().textContent).toBe(description);
     save = async () => view;
     await choose('自动');
     expect(writes[1]).toEqual({ mode: 'auto', providers: [] });
@@ -144,6 +154,7 @@ test('one provider selector uses only Service choices and reconciles pending, st
     expect(writes).toHaveLength(3);
     expect(picker().textContent).toBe('自动');
     expect(host.querySelector('[role=alert]')?.textContent).toContain('未能保存');
+    expect(hint().textContent).toBe(description);
     let latest = view;
     await present('unknown', async () => latest);
     latest = { ...view, draft };
@@ -153,17 +164,32 @@ test('one provider selector uses only Service choices and reconciles pending, st
     expect(writes).toHaveLength(4);
     await present('stale', async () => ({ ...view, draft, bindingChoices: [] }));
     expect(picker().textContent).toBe('绑定不可用');
+    expect(hint().textContent).toBe(description);
+    expect(text()).toContain('重新绑定');
     expect(picker().disabled).toBe(false);
     expect(text()).not.toContain('团队 DeepSeek');
     await present('empty', async () => ({ ...view, bindingChoices: [] }));
-    expect(picker().disabled).toBe(true);
-    expect(text()).toContain('暂无可手动绑定');
+    expect(picker().disabled).toBe(false);
+    expect(hint().textContent).toBe(description);
+    expect(text()).not.toContain('暂无可手动绑定');
+    await press(picker(), 'ArrowDown');
+    const menu = dom.window.document.querySelector('[role="listbox"]')!;
+    expect(menu.querySelector('[data-slot="select-viewport"]')?.textContent).toBe('自动');
+    expect(picker().title).toBe('');
+    const automatic = menu.querySelectorAll<HTMLElement>('[role="option"]');
+    expect(automatic).toHaveLength(1);
+    expect(automatic[0]!.textContent).toBe('自动');
+    await press(automatic[0]!, 'Enter');
+    expect(dom.window.document.querySelector('[role="listbox"]')).toBeNull();
+    expect(picker().textContent).toBe('自动');
+    expect(writes).toHaveLength(4);
     await present('disabled', async () => ({
       ...view,
       draft: { mode: 'disabled', providers: [] },
       canWrite: false,
     }));
     expect(picker().textContent).toBe('已关闭');
+    expect(hint().textContent).toBe(description);
     expect(picker().disabled).toBe(true);
     await present('readonly', async () => ({
       ...view,
@@ -171,6 +197,7 @@ test('one provider selector uses only Service choices and reconciles pending, st
     }));
     expect(picker().disabled).toBe(true);
     expect(text()).toContain('仅支持查看');
+    expect(hint().textContent).toBe(description);
     expect(text()).not.toContain('NOT-PROOF');
     let fail = true;
     const readBefore = reads;
@@ -179,6 +206,7 @@ test('one provider selector uses only Service choices and reconciles pending, st
       return view;
     });
     expect(host.querySelector('[role=alert]')?.textContent).toContain('无法读取');
+    expect(hint().textContent).toBe(description);
     expect(text()).not.toContain('private');
     fail = false;
     await act(async () =>

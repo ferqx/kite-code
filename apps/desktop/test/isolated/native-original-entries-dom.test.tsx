@@ -177,6 +177,7 @@ test('Environment keeps the Windows Shell choice through failed preparation and 
     const afterUninstall = f.host.querySelector('[role="combobox"][aria-label="集成终端 Shell"]')!;
     expect(afterUninstall.textContent).toBe('PowerShell 5.1.26100.10066');
     expect(f.host.textContent).toContain('PowerShell 使用本机最高可用版本');
+    const shellHint = f.host.querySelector('small')!.textContent;
     await act(async () =>
       afterUninstall.dispatchEvent(
         new f.dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }),
@@ -190,6 +191,11 @@ test('Environment keeps the Windows Shell choice through failed preparation and 
       );
     });
     await act(async () => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+    await render(false);
+    settings = { ...settings, powerShellAvailable: false };
+    await render(true);
+    expect(f.host.querySelector('small')?.textContent).toBe(shellHint);
+    expect(f.host.querySelector('small + small')?.textContent).toContain('所选 Shell 当前不可用');
   } finally {
     await f.close();
   }
@@ -208,6 +214,15 @@ test('Environment shows a working-tree spinner only while saving the directory',
   const bridge = {
     async request(request: NativeRequest) {
       if (request.method === 'settings.general.worktree.read') return facts;
+      if (request.method === 'settings.general.shell.read')
+        return {
+          kind: 'settings.general.shell',
+          storeId: 'store',
+          preference: 'git-bash',
+          automatic: 'git-bash',
+          gitBashAvailable: true,
+          powerShellAvailable: false,
+        };
       if (request.method === 'settings.general.worktree.pick') {
         await picker.promise;
         return { kind: 'settings.general.worktree.picked', directoryPath: '/profile/picked' };
@@ -220,17 +235,25 @@ test('Environment shows a working-tree spinner only while saving the directory',
     },
   } as NativeBridge;
   try {
-    await act(async () =>
-      f.root.render(
-        <NativeEnvironmentSettings
-          bridge={bridge}
-          generation={1}
-          storeId="store"
-          canConfigureWorktrees
-        />,
-      ),
-    );
+    const render = (windowsShell: boolean) =>
+      act(async () =>
+        f.root.render(
+          <NativeEnvironmentSettings
+            bridge={bridge}
+            generation={1}
+            storeId="store"
+            windowsShell={windowsShell}
+            canConfigureWorktrees
+          />,
+        ),
+      );
+    await render(true);
     const row = f.host.querySelector('.settings-worktree-row')!;
+    await render(false);
+    expect(f.host.querySelector('[aria-label="集成终端 Shell"]')).toBeNull();
+    await render(true);
+    expect(f.host.querySelectorAll('[aria-label="集成终端 Shell"]')).toHaveLength(1);
+    expect(f.host.querySelector('.settings-worktree-row')).toBe(row);
     const save = row.querySelector<HTMLButtonElement>('button[type="submit"]')!;
     const browse = [...row.querySelectorAll('button')].find(
       (button) => button.textContent === '浏览',

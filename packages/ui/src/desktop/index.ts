@@ -157,6 +157,7 @@ export { MessageAttachments } from './MessageAttachments';
 export { MessageContent, WebLinkContext } from './MessageContent';
 export { MessageCopyButton, MessageEditButton, MessageForkButton } from './MessageCopyButton';
 export {
+  effortForModelSwitch,
   ModelEffortSelector,
   type ModelEffortSelectorProps,
   type ModelOption,

@@ -131,10 +131,14 @@ export function NativeShellSettings({
         <label htmlFor={id}>
           <strong>{copy('shell')}</strong>
         </label>
-        <small id={`${id}-hint`}>
-          {copy('shellHint')}
-          {selectedUnavailable && settingsCopy('selectedShellUnavailableChooseAnother')}
-        </small>
+        <span>
+          <small id={`${id}-hint`}>{copy('shellHint')}</small>{' '}
+          {selectedUnavailable && (
+            <small id={`${id}-unavailable`}>
+              {settingsCopy('selectedShellUnavailableChooseAnother')}
+            </small>
+          )}
+        </span>
         {!facts && needsRead && (
           <small role="alert">{settingsCopy('cannotLoadTerminalSettingsReload')}</small>
         )}
@@ -147,7 +151,7 @@ export function NativeShellSettings({
         <NativeSettingsSelect
           id={id}
           aria-label={copy('shell')}
-          aria-describedby={`${id}-hint`}
+          aria-describedby={selectedUnavailable ? `${id}-hint ${id}-unavailable` : `${id}-hint`}
           disabled={!facts}
           value={facts?.preference ?? 'loading'}
           options={options ?? [{ value: 'loading', label: copy('loading') }]}

@@ -64,7 +64,7 @@ export function NativeEnvironmentSettings({
         )}
         {windowsShell && (
           <NativeShellSettings
-            key={`${generation}:${storeId}`}
+            key={`shell:${generation}:${storeId}`}
             bridge={bridge}
             generation={generation}
             storeId={storeId}
@@ -72,7 +72,7 @@ export function NativeEnvironmentSettings({
         )}
         {canConfigureWorktrees && storeId && (
           <NativeWorktreeSettings
-            key={`${generation}:${storeId}`}
+            key={`worktree:${generation}:${storeId}`}
             bridge={bridge}
             generation={generation}
             storeId={storeId}

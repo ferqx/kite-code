@@ -1805,6 +1805,17 @@ export async function verifySidebarActions(browser: Browser, url: string, artifa
       const appearanceCategory = page.getByRole('button', { name: '外观', exact: true });
       const generalCategory = page.getByRole('button', { name: '常规', exact: true });
       await expect(appearanceCategory).toBeVisible();
+      const sidebarColor = await page
+        .locator('#navigation .sidebar')
+        .evaluate((node) => getComputedStyle(node).backgroundColor);
+      await expect(page.locator('.native-settings-rail')).toHaveCSS(
+        'background-color',
+        sidebarColor,
+      );
+      await expect(page.locator('.native-settings-title')).toHaveCSS(
+        'background-color',
+        sidebarColor,
+      );
       await expectNavigationColor(settingsLabels);
       await expectNavigationColor(settingsHeadings, headingColor);
       const settingsActions = page.locator('.native-settings-rail .sidebar-navigation-action');

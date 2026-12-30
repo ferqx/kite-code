@@ -75,6 +75,10 @@ export function registerChoicesTests() {
       await act(async () => f.root.render(<Host revision="three" />));
       expect(ready.at(-1)).toEqual([true, { modelId: 'b', reasoningEffort: 'medium' }]);
       expect(changes).toHaveLength(1);
+      await f.click('模型：编程助手，思考程度：中');
+      await f.click('选择模型 a');
+      expect(ready.at(-1)).toEqual([true, { modelId: 'a', reasoningEffort: 'medium' }]);
+      expect(trigger?.textContent).toContain('中');
       expect(calls).toEqual(
         Array.from({ length: 3 }, () => ({ method: 'input.models.read', generation: 1 })),
       );
@@ -418,7 +422,7 @@ export function registerChoicesTests() {
     }
   });
 
-  test('picker filters disabled routes, preserves transient effort through observer rerenders, and model change clears it', async () => {
+  test('picker filters disabled routes and preserves effort through rerenders and provider changes', async () => {
     const f = fixture(),
       calls: NativeRequest[] = [],
       ready: boolean[] = [],
@@ -487,9 +491,10 @@ export function registerChoicesTests() {
       ).toEqual(['openai', 'deepseek']);
       expect(f.element.querySelectorAll('[data-model-scroll]')).toHaveLength(1);
       await f.click('选择模型 b');
-      expect(observed).toEqual({ modelId: 'b' });
+      expect(observed).toEqual({ modelId: 'b', reasoningEffort: 'high' });
       expect(f.dom.window.localStorage.getItem(oldModelKey)).toBeNull();
-      expect(resolved.at(-1)).toEqual({ modelId: 'b', reasoningEffort: 'medium' });
+      expect(resolved.at(-1)).toEqual({ modelId: 'b', reasoningEffort: 'high' });
+      expect(f.element.querySelector('.effort-value')?.textContent).toBe('高');
       const deepseekEffort = f.element.querySelector<HTMLElement>('[role="slider"]')!;
       expect(deepseekEffort).not.toBeNull();
       expect(f.button('关闭思考')).toBeUndefined();
@@ -1117,7 +1122,7 @@ export function registerChoicesTests() {
     }
   });
 
-  test('same-provider duplicate names retain exact route IDs; sparse effort changes stay transient and model changes clear them', async () => {
+  test('same-provider duplicate names retain exact route IDs and the current sparse effort', async () => {
     const f = fixture(),
       calls: NativeRequest[] = [];
     const routes: NativeModelSettingsFacts = {
@@ -1168,7 +1173,7 @@ export function registerChoicesTests() {
       expect(entries[0]!.querySelector('[aria-label="当前模型"]')).toBeNull();
       expect(entries[1]!.querySelector('[aria-label="当前模型"]')).not.toBeNull();
       await f.click('选择模型 first');
-      expect(observed).toEqual({ modelId: 'first' });
+      expect(observed).toEqual({ modelId: 'first', reasoningEffort: 'high' });
       expect(resolved).toEqual({ modelId: 'first', reasoningEffort: 'high' });
       const slider = f.element.querySelector<HTMLElement>('[role="slider"]')!;
       expect(slider.getAttribute('aria-valuemax')).toBe('2');
@@ -1186,9 +1191,9 @@ export function registerChoicesTests() {
       expect(f.button('关闭思考')).toBeUndefined();
       expect(f.button('配置默认')).toBeUndefined();
       await f.click('选择模型 second');
-      expect(observed).toEqual({ modelId: 'second' });
-      expect(resolved).toEqual({ modelId: 'second', reasoningEffort: 'high' });
-      expect(f.element.querySelector('.effort-value')?.textContent).toBe('高');
+      expect(observed).toEqual({ modelId: 'second', reasoningEffort: 'ultar' });
+      expect(resolved).toEqual(observed);
+      expect(f.element.querySelector('.effort-value')?.textContent).toBe('Ultar');
       expect(calls).toEqual([{ method: 'input.models.read', generation: 1 }]);
     } finally {
       await f.close();

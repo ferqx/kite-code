@@ -66,6 +66,7 @@ export default {
   'appearanceSettings': '모양 설정',
   'generalSettings': '일반 설정',
   'theme': '테마',
+  'themeHint': '시스템 설정에 따라 자동으로 전환하거나 라이트 또는 다크 테마로 고정합니다.',
   'system': '시스템 설정 사용',
   'light': '라이트',
   'dark': '다크',

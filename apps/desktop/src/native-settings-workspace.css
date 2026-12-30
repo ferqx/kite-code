@@ -1,10 +1,13 @@
 .kite-client.native-settings-floating {
   --settings-inset-top: 20px;
   --settings-inset-bottom: 20px;
-  --settings-width: min(1016px, calc(100vw - 32px));
+  /* Keep the compact gutters through 850 × 560, then share growth with the backdrop.
+     The wide limit fits the 200px rail, 880px content column and page gutters. */
+  --settings-width: min(100vw - 32px, 60vw + 308px, 1140px);
   --settings-height: min(
-    732px,
-    calc(100dvh - var(--settings-inset-top) - var(--settings-inset-bottom))
+    calc(100dvh - var(--settings-inset-top) - var(--settings-inset-bottom)),
+    calc(60dvh + 184px),
+    900px
   );
   --settings-centered-top: calc(
     (100dvh - var(--settings-height) + var(--settings-inset-top) - var(--settings-inset-bottom)) /
@@ -73,38 +76,39 @@
     }
   }
 }
+.settings-row:has(> .theme-options) small {
+  text-wrap: balance;
+}
 .kite-client .desktop-settings .settings-content .theme-options {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: clamp(10px, 2cqi, 16px);
+  inline-size: min(100%, 368px);
+  gap: 16px;
   min-inline-size: 0;
   border: 0;
   background: transparent;
   padding: 0;
   margin: 0;
 }
-.kite-client .desktop-settings .settings-content .theme-options legend {
-  padding: 0;
-  margin-block-end: 14px;
-}
 .kite-client .theme-options .theme-option {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
   align-items: center;
-  column-gap: 8px;
-  padding: 5px;
+  gap: 8px;
+  padding: 0;
   margin: 0;
-  background: var(--background);
-  border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: 8px;
   cursor: pointer;
 }
 .theme-option .theme-preview {
-  grid-column: 1 / -1;
+  grid-area: 1 / 1;
   position: relative;
   aspect-ratio: 20 / 11;
-  border-radius: 9px;
+  border-radius: 8px;
+  outline: 1px solid var(--border);
+  outline-offset: -1px;
   overflow: hidden;
 }
 .theme-preview svg {
@@ -125,59 +129,68 @@
   clip-path: inset(50%);
 }
 .theme-option-label {
-  padding: 12px 0 7px 8px;
+  justify-self: center;
+  text-align: center;
+  color: var(--muted-foreground);
+  font-size: var(--select-font-size);
+  line-height: var(--select-line-height);
   overflow-wrap: anywhere;
 }
 .theme-option-check {
+  grid-area: 1 / 1;
+  place-self: start end;
+  z-index: 1;
   display: grid;
   place-items: center;
-  margin: 5px 8px 0 0;
-  width: 18px;
-  height: 18px;
+  margin-block-start: -8px;
+  width: 16px;
+  height: 16px;
+  box-shadow: 0 0 0 2px var(--background);
   border-radius: 50%;
   background: var(--primary);
   color: var(--primary-foreground);
   visibility: hidden;
 }
 .theme-option-check svg {
-  width: 13px;
-  height: 13px;
+  width: 11px;
+  height: 11px;
 }
-.kite-client .theme-option:hover {
-  background: var(--control-hover);
-  border-color: var(--ring);
+.theme-option:hover .theme-preview {
+  outline-color: var(--ring);
 }
-.kite-client .theme-option:has(:checked) {
-  border-color: var(--primary);
-  box-shadow: inset 0 0 0 1px var(--primary);
+.theme-option:has(:checked) .theme-preview {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.theme-option:is(:hover, :has(:checked)) .theme-option-label {
+  color: var(--foreground);
 }
 .theme-option:has(:checked) .theme-option-check {
   visibility: visible;
 }
-.kite-client .theme-option:has(:focus-visible) {
+.kite-client .theme-option:has(:focus-visible) .theme-option-label {
+  border-radius: 3px;
   outline: 2px solid var(--ring);
-  outline-offset: 3px;
+  outline-offset: 2px;
 }
 @container settings-content (max-width: 500px) {
   .kite-client .desktop-settings .settings-content .theme-options {
     grid-template-columns: minmax(0, 1fr);
+    inline-size: min(100%, 14rem);
   }
   .kite-client .theme-options .theme-option {
-    grid-template-columns: min(34%, 112px) minmax(0, 1fr) auto;
-  }
-  .theme-option .theme-preview {
-    grid-column: 1;
+    grid-template-columns: min(34%, 72px) minmax(0, 1fr);
+    grid-template-rows: auto;
+    gap: 14px;
   }
   .theme-option-label {
-    padding-block: 0;
-  }
-  .theme-option-check {
-    margin-top: 0;
+    justify-self: start;
+    text-align: start;
   }
 }
 @media (forced-colors: active) {
-  .kite-client .theme-option:has(:checked) {
-    border-color: Highlight;
+  .theme-option:has(:checked) .theme-preview {
+    outline-color: Highlight;
   }
   .theme-option-check {
     forced-color-adjust: none;

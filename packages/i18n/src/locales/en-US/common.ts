@@ -66,6 +66,7 @@ export default {
   'appearanceSettings': 'Appearance settings',
   'generalSettings': 'General settings',
   'theme': 'Theme',
+  'themeHint': 'Match your system or always use a light or dark theme.',
   'system': 'System',
   'light': 'Light',
   'dark': 'Dark',

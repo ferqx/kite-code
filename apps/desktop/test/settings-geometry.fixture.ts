@@ -175,6 +175,23 @@ export async function verifySettingsGeometry(browser: Browser, url: string, arti
         await page.goto(`${url}?settings-geometry=1`);
         await page.getByRole('button', { name: '打开设置', exact: true }).click();
         await openSettingsCategory(page, '归档');
+        if (width === 1280) {
+          const dialog = page.locator('.native-settings-floating');
+          const resize = async (width: number, height: number) => {
+            await page.setViewportSize({ width, height });
+            const box = (await dialog.boundingBox())!;
+            assert(box.x >= 16 && box.y >= 19);
+            assert(Math.abs(box.x * 2 + box.width - width) < 1);
+            assert(Math.abs(box.y * 2 + box.height - height) <= 1);
+            return box;
+          };
+          const normal = await resize(1100, 800);
+          const wide = await resize(1360, 800);
+          const tall = await resize(1360, 1050);
+          assert(wide.width > normal.width && wide.height === normal.height);
+          assert(tall.height > wide.height && tall.width === wide.width);
+          await resize(width, 560);
+        }
         const filters = page.locator('.archive-filters');
         await filters.waitFor();
         const fields = await filters.locator('.ui-form-control').evaluateAll((controls) =>

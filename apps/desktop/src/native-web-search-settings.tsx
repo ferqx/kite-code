@@ -50,17 +50,6 @@ function selection(facts: SearchView) {
     : 'unavailable';
 }
 
-function selectionHint(facts: SearchView, value: string) {
-  if (value === 'disabled') return displayText('settings', 'webSearchDisabled');
-  if (!facts.bindingChoices) return displayText('settings', 'searchSettingsAreReadonlyOnThis');
-  if (value === 'unavailable')
-    return displayText('settings', 'bindingUnavailableSelectAutomaticOrLink');
-  if (value !== 'auto') return displayText('settings', 'newTasksInAllChatsUse');
-  return facts.bindingChoices.length
-    ? displayText('settings', 'chooseByChatModelOrLink')
-    : displayText('settings', 'noProvidersAvailableConfigureAWeb');
-}
-
 export function NativeWebSearchSettings({
   port,
   onWritingChange,
@@ -106,10 +95,7 @@ export function NativeWebSearchSettings({
     automatic,
     ...(facts?.bindingChoices ?? []).map(({ id, name }) => ({ value: id, label: name })),
   ];
-  const editable =
-    facts?.canWrite &&
-    facts.bindingChoices !== undefined &&
-    (options.length > 1 || current !== 'auto');
+  const editable = facts?.canWrite && facts.bindingChoices !== undefined;
   useLayoutEffect(() => {
     if (saving || !facts || !restoreFocus.current) return;
     restoreFocus.current = false;
@@ -167,6 +153,13 @@ export function NativeWebSearchSettings({
     }
   }
   const busy = !!saving || (!facts && !error);
+  const notice =
+    error ||
+    (facts && !facts.bindingChoices
+      ? settingsCopy('searchSettingsAreReadonlyOnThis')
+      : value === 'unavailable'
+        ? settingsCopy('bindingUnavailableSelectAutomaticOrLink')
+        : undefined);
   const placeholder =
     value === 'disabled'
       ? settingsCopy('off')
@@ -183,14 +176,20 @@ export function NativeWebSearchSettings({
         <label htmlFor={field}>
           <strong>{displayText('common', 'searchWeb')}</strong>
         </label>
-        <small id={`${field}-hint`} role={error ? 'alert' : undefined}>
-          {error || (facts ? selectionHint(facts, value) : null)}
-        </small>
+        <span>
+          <small id={`${field}-hint`}>{settingsCopy('chooseByChatModelOrLink')}</small>{' '}
+          {notice && (
+            <small id={`${field}-notice`} role={error ? 'alert' : undefined}>
+              {notice}
+            </small>
+          )}
+        </span>
       </span>
       {!facts && error ? (
         <Button
           type="button"
           variant="outline"
+          aria-describedby={`${field}-notice`}
           onClick={() => {
             restoreFocus.current = true;
             void read();
@@ -203,7 +202,7 @@ export function NativeWebSearchSettings({
           ref={trigger}
           id={field}
           aria-label={settingsCopy('searchProvider')}
-          aria-describedby={`${field}-hint`}
+          aria-describedby={notice ? `${field}-hint ${field}-notice` : `${field}-hint`}
           className="search-provider-trigger"
           contentClassName="search-provider-menu"
           disabled={busy || !editable}

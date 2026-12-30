@@ -1,7 +1,6 @@
 /* The owner supplies the native/window overlay; this file styles only its settings content. */
 .kite-client .native-settings-layout {
   --settings-rail-width: clamp(174px, 20%, 200px);
-  --settings-rail-background: var(--sidebar);
   --settings-page-gutter: 24px;
   position: relative;
   display: grid;
@@ -22,11 +21,7 @@
   overflow-y: auto;
   padding: 8px var(--sidebar-inline-padding);
   border-inline-end: 1px solid var(--border);
-  background: var(--settings-rail-background);
-}
-[data-theme="dark"] .kite-client .native-settings-layout,
-.kite-client[data-theme="dark"] .native-settings-layout {
-  --settings-rail-background: color-mix(in srgb, var(--foreground) 4%, var(--background));
+  background: var(--sidebar);
 }
 .kite-client .native-settings-rail,
 .kite-client .native-settings-topbar .native-settings-back {
@@ -62,7 +57,7 @@
   height: 100%;
   padding-inline-start: 22px;
   border-inline-end: 1px solid var(--border);
-  background: var(--settings-rail-background);
+  background: var(--sidebar);
   font-size: var(--ui-text-size, 14px);
   font-weight: 600;
 }

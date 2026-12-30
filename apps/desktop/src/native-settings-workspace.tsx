@@ -121,6 +121,7 @@ export function NativeSettingsWorkspace({
 
   const copy = useTranslation('common');
 
+  const themeHint = useId();
   const themes = [
     ['system', copy('system')],
     ['light', copy('light')],
@@ -271,25 +272,34 @@ export function NativeSettingsWorkspace({
             ) : page === 'appearance' ? (
               <section className="general-settings" aria-label={copy('appearanceSettings')}>
                 <NativeSettingsHeading title={copy('appearance')} />
-                <fieldset className="theme-options">
-                  <legend>{copy('theme')}</legend>
-                  {themes.map(([value, label]) => (
-                    <label className="theme-option" key={value}>
-                      <ThemePreview theme={value} />
-                      <input
-                        type="radio"
-                        name="theme"
-                        value={value}
-                        checked={state.appearance === value}
-                        onChange={() => onThemeChange(value)}
-                      />
-                      <span className="theme-option-label">{label}</span>
-                      <span className="theme-option-check" aria-hidden="true">
-                        <SettingsActionIcon name="confirm" />
-                      </span>
-                    </label>
-                  ))}
-                </fieldset>
+                <div className="settings-row">
+                  <span>
+                    <strong>{copy('theme')}</strong>
+                    <small id={themeHint}>{copy('themeHint')}</small>
+                  </span>
+                  <fieldset
+                    className="theme-options"
+                    aria-label={copy('theme')}
+                    aria-describedby={themeHint}
+                  >
+                    {themes.map(([value, label]) => (
+                      <label className="theme-option" key={value}>
+                        <ThemePreview theme={value} />
+                        <input
+                          type="radio"
+                          name="theme"
+                          value={value}
+                          checked={state.appearance === value}
+                          onChange={() => onThemeChange(value)}
+                        />
+                        <span className="theme-option-label">{label}</span>
+                        <span className="theme-option-check" aria-hidden="true">
+                          <SettingsActionIcon name="confirm" />
+                        </span>
+                      </label>
+                    ))}
+                  </fieldset>
+                </div>
               </section>
             ) : page === 'tools' ? (
               <section className="general-settings" aria-label={copy('settingsTools')}>

@@ -38,6 +38,21 @@ import { useReadGate } from './ReadGate';
 
 const effortValues = ['low', 'medium', 'high', 'xhigh', 'max', 'ultar'] as const;
 export type ThinkingEffort = (typeof effortValues)[number];
+
+/** A manual model switch may lower the current effort, but never upgrade it to fill a gap. */
+export function effortForModelSwitch<T extends string>(
+  current: T | undefined,
+  choices: readonly string[] | undefined,
+): T | ThinkingEffort | undefined {
+  if (!current || !choices || choices.includes(current)) return current;
+  const index = (effortValues as readonly string[]).indexOf(current);
+  for (let i = index - 1; i >= 0; i--) {
+    const level = effortValues[i]!;
+    if (choices.includes(level)) return level;
+  }
+  return undefined;
+}
+
 /** Resolve the value displayed and submitted by desktop callers, including legacy configured values. */
 export function resolveThinkingEffort<T extends string>(
   effort: T | null | undefined,

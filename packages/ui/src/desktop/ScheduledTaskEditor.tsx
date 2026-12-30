@@ -15,6 +15,7 @@ import { ButtonSpinner } from './components/ui/spinner';
 import { TimePicker } from './components/ui/time-picker';
 import { displayText, useLanguage, useTranslation } from './i18n';
 import {
+  effortForModelSwitch,
   ModelEffortSelector,
   type ModelEffortSelectorProps,
   resolveThinkingEffort,
@@ -246,7 +247,8 @@ export function ScheduledTaskEditor({
     onModelChange: (_provider, _name, id) => {
       if (id !== undefined) {
         setModelId(id);
-        setReasoningEffort(undefined);
+        const choices = props.models?.find((model) => model.id === id)?.reasoningEffortChoices;
+        setReasoningEffort(effortForModelSwitch(effort, choices));
       }
     },
     onReasoningEffortChange: setReasoningEffort,

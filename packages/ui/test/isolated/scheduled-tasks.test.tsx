@@ -795,7 +795,14 @@ test('shared project and model-effort selectors save selected IDs and effort wit
             provider: 'Provider',
             name: 'Second model',
             reasoningEffort: 'low',
-            reasoningEffortChoices: ['low', 'high'],
+            reasoningEffortChoices: ['low', 'high', 'ultar'],
+          },
+          {
+            id: 'limited',
+            provider: 'Other',
+            name: 'Limited model',
+            reasoningEffort: 'medium',
+            reasoningEffortChoices: ['medium', 'high', 'max'],
           },
         ],
         onCreate: (value) => {
@@ -845,6 +852,26 @@ test('shared project and model-effort selectors save selected IDs and effort wit
   });
   expect(slider.getAttribute('aria-valuetext')).toBe('高');
   expect(model.getAttribute('aria-label')).toBe('模型：Second model，思考程度：高');
+  for (const name of ['Model', 'Second model']) {
+    await act(async () =>
+      [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+        .find((item) => item.textContent === name)!
+        .click(),
+    );
+    expect(model.getAttribute('aria-label')).toBe(`模型：${name}，思考程度：高`);
+    expect(slider.getAttribute('aria-valuetext')).toBe('高');
+  }
+  await act(async () => {
+    slider.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+  });
+  expect(slider.getAttribute('aria-valuetext')).toBe('Ultar');
+  await act(async () =>
+    [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+      .find((item) => item.textContent === 'Limited model')!
+      .click(),
+  );
+  expect(model.getAttribute('aria-label')).toBe('模型：Limited model，思考程度：Max');
+  expect(slider.getAttribute('aria-valuetext')).toBe('Max');
   await act(async () => {
     slider.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   });
@@ -882,8 +909,8 @@ test('shared project and model-effort selectors save selected IDs and effort wit
       name: 'Nightly checks',
       prompt: 'Inspect changes',
       workspaceId: 'w2',
-      modelId: 'm2',
-      reasoningEffort: 'high',
+      modelId: 'limited',
+      reasoningEffort: 'max',
       permissionMode: 'auto',
       environment: 'local',
       schedule: { frequency: 'weekly', weekday: 0, time: '23:45' },

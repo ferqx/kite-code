@@ -27,6 +27,13 @@ test('a provider restricts thinking for all of its models to the checked levels,
   catalogue.models[0]!.connectionId = connectionId;
   catalogue.models[1]!.connectionId = 'b'.repeat(64);
   catalogue.models.push({ ...catalogue.models[0]!, id: 'another', model: 'another' });
+  catalogue.models.push({
+    ...catalogue.models[1]!,
+    id: 'capped',
+    model: 'capped',
+    reasoningEffort: 'medium',
+    reasoningEffortChoices: ['max', 'medium', 'high'],
+  });
   catalogue.providerEfforts = [
     { connectionId, choices: ['medium', 'xhigh'] },
     { connectionId: 'b'.repeat(64), choices: null },
@@ -71,11 +78,34 @@ test('a provider restricts thinking for all of its models to the checked levels,
     expect(resolved).toEqual(chosen[0]);
     expect(f.element.querySelector('.effort-value')?.textContent).toBe('极高');
     await f.click('选择模型 another');
-    expect(resolved).toEqual({ modelId: 'another', reasoningEffort: 'medium' });
+    expect(resolved).toEqual({ modelId: 'another', reasoningEffort: 'xhigh' });
     expect(f.element.querySelector('[role="slider"]')?.getAttribute('aria-valuemax')).toBe('1');
     await f.click('选择模型 b');
-    expect(resolved).toEqual({ modelId: 'b', reasoningEffort: 'medium' });
+    expect(resolved).toEqual({ modelId: 'b', reasoningEffort: 'xhigh' });
+    const { nativeTextIntent } = await import('../../src/native-input');
+    expect(nativeTextIntent(selection, 'switch', 'next input', false, resolved)).toMatchObject({
+      modelId: 'b',
+      reasoningEffort: 'xhigh',
+    });
     expect(f.element.querySelector('[role="slider"]')?.getAttribute('aria-valuemax')).toBe('5');
+    await act(async () =>
+      slider.dispatchEvent(
+        new f.dom.window.KeyboardEvent('keydown', { key: 'End', bubbles: true }),
+      ),
+    );
+    expect(resolved).toEqual({ modelId: 'b', reasoningEffort: 'ultar' });
+    await f.click('选择模型 capped');
+    expect(resolved).toEqual({ modelId: 'capped', reasoningEffort: 'max' });
+    expect(slider.getAttribute('aria-valuetext')).toBe('Max');
+    expect(nativeTextIntent(selection, 'capped', 'next input', false, resolved)).toMatchObject({
+      modelId: 'capped',
+      reasoningEffort: 'max',
+    });
+    await f.click('选择模型 b');
+    expect(resolved).toEqual({ modelId: 'b', reasoningEffort: 'max' });
+    await f.click('选择模型 a');
+    expect(resolved).toEqual({ modelId: 'a', reasoningEffort: 'xhigh' });
+    expect(slider.getAttribute('aria-valuetext')).toBe('极高');
   } finally {
     await f.close();
   }

@@ -24,7 +24,7 @@ Kite 源码仓库通过 [项目配置](../../../kite-agent.jsonc) 登记两个�
 
 [NativeDesktop](../src/native.tsx)在内存中按连接代次、会话、工作区、执行根和信任状态复用 `@` 候选。Git 工作区的文件观察、技能及插件更新和任务结算为同一作用域提供新的读取版本。窗口重新获得焦点时更新文件引用候选的读取版本，项目目录沿用注册和选择事件更新，普通切回不重读项目列表。来源版本变化后，旧项立即失去选择资格，原菜单保留占位。目录部分读取失败时只显示本次确认的候选且不缓存，整次失败不沿用旧项；下次查询仍可重读。切换会话时，只读草稿预览与就绪后的输入框共用引用解析，内部标识保留在原草稿数据中。发送占位和历史正文沿用各自的附件名称，识别紧邻文件的技能或插件引用。点击发送时继续通过 Main 核对草稿里的技能和插件 ID。[引用菜单浏览器回归](../test/isolated/conversation-interactions-browser.test.ts)在 1280px 深色和 480px 浅色窗口核对在途重开、长时间后复用、观察到变化后就地替换及不同会话隔离。
 
-[设置导航](../src/native-settings-layout.tsx)按应用、Agent 和连接分组，搜索只筛选本地分类和字段名称，不挂载目标页。常规管理语言和默认文件打开方式。「应用 → [归档](session-controls.md#会话归档)」在同一列表中显示聊天和所属项目。列表内容仅供查看，可按项目筛选和搜索。搜索、时间和项目筛选共用单行表单样式，窄窗口下搜索框独占一行。Agent 下的执行环境管理 Windows Shell 和工作树目录，两项均不可用时显示空状态说明。工具与能力页按宿主支持显示网页搜索，沿用原写入等待边界。
+[设置导航](../src/native-settings-layout.tsx)按应用、Agent 和连接分组，搜索只筛选本地分类和字段名称，不挂载目标页。常规管理语言和默认文件打开方式。「应用 → [归档](session-controls.md#会话归档)」在同一列表中显示聊天和所属项目。列表内容仅供查看，可按项目筛选和搜索。搜索、时间和项目筛选共用单行表单样式，窄窗口下搜索框独占一行。Agent 下的执行环境管理 Windows Shell 和工作树目录，两项均不可用时显示空状态说明。工具与能力页按宿主支持显示网页搜索，沿用原写入等待边界。网页搜索和 Windows Shell 的设置说明随标题显示，读取结果与异常不改写说明。
 
 「工具与能力」的两个操控开关共享同一份技能目录与写入锁，复用 NativeSkillsSettings 的用户目录读取、版本校验、启停和回读，仅以保留 ID 和内置来源匹配电脑操控及浏览器技能。单项技能停用后引用候选按当前目录过滤，模型目录与执行资格独立。「允许操控电脑」与「允许控制浏览器」的执行限制由[服务端](../../service/src/control-settings.ts)按当前用户设置核验。窗口重新聚焦时，电脑操控页、`computer-use` 详情和含该权限要求的技能列表重读服务端核验的状态，列表保留原卡片和焦点。仅当 macOS 主动启用 computer-use 收到 computer_access_required 时，主进程优先启动随包程序的原生引导，失败时打开固定的辅助功能授权列表，保留原错误和手动路径。读取、重新聚焦及关闭技能均不跳转。
 
@@ -768,7 +768,7 @@ Windows x64／Bun 1.4.4／Electron 44.3.0，`cb2486cbe` 加工作树，通过 `r
 
 [配置原意图](../electron/configuration-journal.ts)在首次热 POST 前 FULL 保存非秘密原 input 与 safe state。[PrivateData](../electron/private-data.ts) DB15 使用 configuration_intents(command_id,state) 与 model_routes(store_id,session_id,model_id)。前者最多128行/16MiB、原 input 不可替换、终结才删除，坏行保字节并拒绝写。Provider 与模型设置共用原 Store 未决门禁。冷行只允许原 ID GET；当前Store的模型／提供商设置页可自动核对这些未决项，不持有secret、不自动POST，也不补造旧热scope或续写proof。已存未发布的 opaque reference 只留 Service/认证 SDK，Main 不投影它到 renderer。
 
-只有持久化开始或排队输入的完整意图后，才按 Store 和会话记录模型 ID。查看设置或打开新会话不会绑定模型。临时档位留在当前页面的会话状态中，换模型时重新解析，刷新后从已保存的来源恢复。
+只有持久化开始或排队输入的完整意图后，才按 Store 和会话记录模型 ID。查看设置或打开新会话不会绑定模型。临时档位留在当前页面的会话状态中，换模型时沿用当前显示的可用档位，刷新后从已保存的来源恢复。
 
 [模型选择器](../src/native-model-picker.tsx)只列出已启用、配置完整且符合会话协议的模型。用户的明确选择优先。已有会话依次读取保存的模型、分叉来源和可核实的定时任务首轮模型。新对话始终从未选择状态开始。原选择失效时需重新选择。自动标题与内置自动审批使用任务开始时绑定的模型，客户端不提供额外用途选择。详见[模型与配置](../../../docs/handbook/features/models-and-configuration.md#会话标题与自动审批的模型)。
 
@@ -788,7 +788,7 @@ Windows x64／Bun 1.4.4／Electron 44.3.0，`cb2486cbe` 加工作树，通过 `r
 
 2026-10-25 的 DOM 与隔离浏览器验证覆盖首次未选、手选零写入、旧会话恢复和深浅主题的窄宽窗口。DOM 夹具针对零尺寸裁剪值使用等价的 CSS 回退，保留关闭还原断言。真实布局由浏览器夹具核对，未涉及安装版或付费模型。
 
-正式输入区在[模型与思考浮层](../../../packages/ui/src/desktop/ModelEffortSelector.tsx)同时展示可搜索的提供商分组和玻璃方钮滑块。Native 仍负责准确目录读取、作用域与迟到隔离、路由及就绪门禁。列表按实际 Model ID 选择，同一提供商内同名模型显示 ID。Service 提供 `low/medium/high/xhigh/max/ultar`，按提供商连接的勾选范围从「轻度、中、高、极高、Max、Ultar」展示可用项。只有一档时直接显示这一档。浮层不显示配置默认／关闭思考按钮，也不把档位写成“默认”；底部档位、模型按钮摘要和滑块的无障碍值显示同一具体档位；选中模型后始终解析具体档位，不保留“未指定”：配置缺省时默认medium，稀疏目录不含medium时采用最低可选档位。档位、摘要、滑块与onReady交付的新输入使用同一最终值，未操作滑块也会显式携带配置／默认档位；松手不重复提交同一变化。已有会话按当前选择、上次实际使用值、模型配置依次解析，新会话按当前选择和模型配置解析；设置子集后跳过不可选的旧档位，未设子集时旧 none/minimal 继续可读，换模型清当前临时选择。观察事件或临时 effort 不触发重复目录读取。[隔离 DOM](../test/isolated/native-model-picker-dom.test.tsx)核 DeepSeek 滑块与 Ultar、准确同名路由、稀疏档位、旧 none 配置、两按钮缺席及迟到隔离；实际 [Model Settings 窗口](../test/isolated/native-model-settings-electron.test.ts)仍核活动绑定、原 CAS/丢回执、下一轮切换及冷读，历史输入和源码外候选结果见[进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-08原-pc-模型与思考选择器)。其他历史 Provider/Vault 窗口记录保留其原输入范围。
+正式输入区在[模型与思考浮层](../../../packages/ui/src/desktop/ModelEffortSelector.tsx)同时展示可搜索的提供商分组和玻璃方钮滑块。Native 仍负责准确目录读取、作用域与迟到隔离、路由及就绪门禁。列表按实际 Model ID 选择，同一提供商内同名模型显示 ID。Service 提供 `low/medium/high/xhigh/max/ultar`，按提供商连接的勾选范围从「轻度、中、高、极高、Max、Ultar」展示可用项。只有一档时直接显示这一档。浮层不显示配置默认／关闭思考按钮，也不把档位写成“默认”；底部档位、模型按钮摘要和滑块的无障碍值显示同一具体档位；选中模型后始终解析具体档位，不保留“未指定”：配置缺省时默认medium，稀疏目录不含medium时采用最低可选档位。档位、摘要、滑块与onReady交付的新输入使用同一最终值，未操作滑块也会显式携带配置／默认档位；松手不重复提交同一变化。已有会话按当前选择、上次实际使用值、模型配置依次解析，新会话按当前选择和模型配置解析；设置子集后跳过不可选的旧档位，未设子集时旧 none/minimal 继续可读，换模型时将当前已解析的档位与目标模型 ID 一起传给输入区，目标连接或模型不支持该档位时向下选择最接近的可用档位，无更低档位时再按目标模型解析。观察事件或临时 effort 不触发重复目录读取。[隔离 DOM](../test/isolated/native-model-picker-dom.test.tsx)核 DeepSeek 滑块与 Ultar、准确同名路由、稀疏档位、旧 none 配置、两按钮缺席及迟到隔离；实际 [Model Settings 窗口](../test/isolated/native-model-settings-electron.test.ts)仍核活动绑定、原 CAS/丢回执、下一轮切换及冷读，历史输入和源码外候选结果见[进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-08原-pc-模型与思考选择器)。其他历史 Provider/Vault 窗口记录保留其原输入范围。
 
 2026-10-20，Windows x64／Bun1.4.3，`5dba8a6b`工作树加本次会话档位恢复修改：`bun test --parallel=1 --max-concurrency=1`执行[模型选择](../test/isolated/native-model-picker-dom.test.tsx)、[主输入](../test/native-input.test.ts)及[共享浮层](../../../packages/ui/test/isolated/model-effort.test.tsx)，18项／199断言通过；Desktop `tsc --noEmit`、定向Biome与文档检查通过。Chrome155沿真实NativeModelPicker／Composer及生产样式核深浅主题、1240／360px、新旧会话的首次打开，并沿隔离Main夹具核完整NativeDesktop中A／B会话各自的“高／轻度”和新会话配置“中”，共10组通过。旧none/minimal与失效历史档位改选另由上述DOM回归覆盖；没有真实付费模型请求、安装版窗口或其他平台资格。
 

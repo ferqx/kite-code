@@ -747,7 +747,7 @@ try {
             await popover.getByRole('option').filter({ hasText: name }).click();
             assert.equal(await current.textContent(), name);
             assert.equal(await slider.getAttribute('aria-valuemax'), '5');
-            await checkEffort('中');
+            await checkEffort('高');
           }
           await slider.press('End');
           await checkEffort('Ultar');
@@ -759,7 +759,6 @@ try {
           });
           await popover.getByRole('option', { name: '选择模型 gpt-5.4', exact: true }).click();
           assert.equal(await slider.getAttribute('aria-valuemax'), '4');
-          await slider.press('End');
           await checkEffort('Max');
           assert.equal(await effort.evaluate(readColor), purple);
           await search.focus();
