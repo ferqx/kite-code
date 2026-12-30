@@ -12,6 +12,105 @@ import { promptValue } from '../../native-page-dom.fixture';
 import { chatRunConfiguration, fixture, NativeDesktop } from './fixture';
 
 export function registerSettingsTests() {
+  test('desktop update stays beside settings through download, retry and confirmation', async () => {
+    const f = fixture();
+    let notify!: (state: import('../../../src/desktop-update-bridge').UpdateState) => void;
+    let clicks = 0;
+    Object.assign(f.dom.window.kiteNative!, {
+      watchUpdate(listener: typeof notify) {
+        notify = listener;
+        return () => {};
+      },
+      async updateKite() {
+        clicks++;
+      },
+    });
+    try {
+      await act(async () => f.root.render(<NativeDesktop />));
+      await f.click('Original A');
+      await f.edit('keep draft', '当前会话私有草稿');
+      const footer = f.host.querySelector('.sidebar-settings-footer')!;
+      expect(footer.children.length).toBe(1);
+      const version = '1.2.3';
+      await act(async () => notify({ phase: 'available', version }));
+      const button = footer.lastElementChild as HTMLButtonElement;
+      const arc = () => button.querySelector('.update-arc')?.getAttribute('stroke-dashoffset');
+      const panel = () => f.dom.window.document.querySelector<HTMLElement>('.desktop-update-panel');
+      expect(button.textContent).toBe('');
+      expect(button.getAttribute('aria-label')).toBe('更新至 v1.2.3');
+      expect(panel()).toBeNull();
+      await act(async () => button.click());
+      expect(clicks).toBe(1);
+      expect(panel()).toBeNull();
+      await act(async () => button.focus());
+      expect(panel()?.querySelector('.update-heading')?.textContent).toBe('更新至 v1.2.3');
+      expect(panel()?.querySelector('.update-status')).toBeNull();
+      expect(panel()?.textContent).not.toContain('会话');
+      expect(button.hasAttribute('aria-description')).toBe(false);
+      expect(panel()?.querySelector('button')).toBeNull();
+      expect(clicks).toBe(1);
+      await act(async () =>
+        notify({ phase: 'downloading', version, bytes: 42000000, total: 100000000 }),
+      );
+      expect(arc()).toBe('79');
+      expect(button.getAttribute('aria-description')).toBe('正在下载 · 总进度 21%');
+      expect(panel()?.querySelector('progress')?.value).toBe(21);
+      expect(panel()?.querySelector('.update-amount')?.textContent).toBe('总进度 21%');
+      expect(panel()?.textContent).toContain('42.0 MB / 100.0 MB');
+      const track = panel()?.querySelector('progress');
+      await act(async () => notify({ phase: 'downloading', version, bytes: 100, total: 100 }));
+      expect(track?.value).toBe(50);
+      expect(arc()).toBe('50');
+      await act(async () => notify({ phase: 'verifying', version, bytes: 0, total: 100 }));
+      expect(panel()?.querySelector('progress')).toBe(track);
+      expect(track?.value).toBe(50);
+      expect(arc()).toBe('50');
+      await act(async () => button.blur());
+      expect(panel()).toBeNull();
+      await act(async () => notify({ phase: 'verifying', version, bytes: 72, total: 100 }));
+      expect(arc()).toBe('14');
+      expect(button.getAttribute('aria-description')).toContain('86%');
+      expect(panel()).toBeNull();
+      await act(async () => button.focus());
+      expect(panel()?.querySelector('progress')?.value).toBe(86);
+      expect(panel()?.textContent).toContain('正在校验安装包');
+      await act(async () => button.click());
+      expect(clicks).toBe(1);
+      for (const phase of ['failed', 'ready'] as const) {
+        await act(async () => notify({ phase, version }));
+        expect(arc()).toBeUndefined();
+        expect(button.textContent).toBe('');
+        expect(button.querySelector('svg path')).not.toBeNull();
+        await act(async () => button.click());
+      }
+      expect(clicks).toBe(3);
+      await act(async () => notify({ phase: 'opening', version, bytes: 55, total: 100 }));
+      await act(async () => button.blur());
+      await act(async () => button.focus());
+      expect(panel()?.querySelector('progress')?.value).toBe(55);
+      expect(arc()).toBe('45');
+      expect(panel()?.textContent).toContain('正在准备安装');
+      await act(async () => notify({ phase: 'preparing', version }));
+      expect(button.dataset.progress).toBe('waiting');
+      expect(button.getAttribute('aria-description')).not.toContain('%');
+      expect(panel()?.textContent).toContain('正在准备安装');
+      expect(panel()?.querySelector('progress')?.hasAttribute('value')).toBe(false);
+      await act(async () => notify({ phase: 'quitting', version }));
+      expect(button.dataset.progress).toBe('waiting');
+      expect(button.getAttribute('aria-description')).not.toContain('%');
+      expect(panel()?.textContent).toContain('正在退出 Kite');
+      expect(panel()?.querySelector('progress')?.hasAttribute('value')).toBe(false);
+      expect(panel()?.textContent).not.toContain('%');
+      expect(panel()?.querySelector('button')).toBeNull();
+      await act(async () => button.click());
+      expect(clicks).toBe(3);
+      expect(promptValue(f.input('当前会话私有草稿')!)).toBe('keep draft');
+      await act(async () => notify({ phase: 'idle' }));
+      expect(footer.children.length).toBe(1);
+    } finally {
+      await f.close();
+    }
+  });
   test('a late applied model enable after settings dismissal invalidates the real root picker without losing the draft', async () => {
     const f = fixture();
     const receipt: NativeModelSettingsSubmission = {

@@ -101,7 +101,7 @@ export function createMacosCodeSigner(identity: string, entitlements = jitEntitl
 
 export type MacosCodeSigner = ReturnType<typeof createMacosCodeSigner>;
 
-export function notarizeMacosImage(path: string, profile: string): string {
+function submitNotarization(path: string, profile: string): string {
   const options = ['--keychain-profile', profile, '--output-format', 'json'];
   const receipt = JSON.parse(run('/usr/bin/xcrun', ['notarytool', 'submit', path, ...options]));
   const id: unknown = receipt.id;
@@ -115,6 +115,24 @@ export function notarizeMacosImage(path: string, profile: string): string {
     process.stderr.write(`Apple notarization status for ${id}: ${String(result.status)}\n`);
     throw Error('macos_dmg_notarization_not_accepted');
   }
+  return id;
+}
+
+// Apple accepts a ZIP submission but staples the ticket to the enclosed app.
+export function notarizeMacosApp(zip: string, app: string, profile: string): string {
+  const id = submitNotarization(zip, profile);
+  run('/usr/bin/xcrun', ['stapler', 'staple', app]);
+  verifyStapledApp(app);
+  return id;
+}
+export function verifyStapledApp(app: string) {
+  run('/usr/bin/xcrun', ['stapler', 'validate', app]);
+  run(codesign, ['--verify', '--deep', '--strict', app]);
+  run('/usr/sbin/spctl', ['--assess', '--type', 'execute', app]);
+}
+
+export function notarizeMacosImage(path: string, profile: string): string {
+  const id = submitNotarization(path, profile);
   run('/usr/bin/xcrun', ['stapler', 'staple', path]);
   run('/usr/bin/xcrun', ['stapler', 'validate', path]);
   run(codesign, ['--verify', '--strict', path]);

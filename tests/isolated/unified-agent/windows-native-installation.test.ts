@@ -1,10 +1,12 @@
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
   parseWindowsNativeInstallationMarker,
   windowsNativeFrontdoorNames,
 } from '../../../apps/cli/host/windows-native-installation';
+import { setupRuntimeInventory } from '../../../scripts/release/windows-setup/runtime-inventory';
 
 const modulePath = (path: string) => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
 function subprocess(code: string) {
@@ -16,6 +18,37 @@ function subprocess(code: string) {
   expect(child.stderr).toBe('');
   expect(child.stdout).toBe('owned-close-confirmed\n');
 }
+
+test('Windows maintenance uses the two existing archive entries in tar order, rejecting drift in either manifest', () => {
+  const data = Buffer.alloc(4096);
+  const files = new Map([['native-manifest.json', data.subarray(0, 8)]]);
+  const hash = (part: Uint8Array) => createHash('sha256').update(part).digest('hex');
+  function add(path: string, offset: number, inner = false) {
+    const bytes = data.subarray(offset, offset + 8).fill(offset / 512);
+    files.set((inner ? 'terminal/' : '') + path, bytes);
+    return { path, size: bytes.length, sha256: hash(bytes) };
+  }
+  const app = add('electron/electron.exe', 512);
+  const ffi = add('electron/kite-bootstrap-ffi.node', 1024);
+  const node = add('registry-tools/node/bin/node.exe', 2048, true);
+  const read = () => setupRuntimeInventory(files, [app, ffi], [node]);
+  const { runtime, recoveryHash } = read();
+  expect(runtime.map((f) => f.path)).toEqual([
+    'runtime/kite-bootstrap-ffi.node',
+    'runtime/node.exe',
+  ]);
+  expect(recoveryHash).toBe(
+    hash(Buffer.concat([data.subarray(1024, 1032), data.subarray(2048, 2056)])),
+  );
+  for (const offset of [512, 1024, 2048]) {
+    const original = data[offset]!;
+    data[offset] = 0;
+    expect(read).toThrow();
+    data[offset] = original;
+  }
+  files.delete('terminal/' + node.path);
+  expect(read).toThrow();
+});
 
 // These isolated mocks observe actual public-owner control flow, not Windows native qualification.
 test('Windows selection namespace unknown close retains its original EX', () => {
@@ -253,9 +286,10 @@ if (mode === 'move') {
   assert.deepEqual([...regions], [prefix + '-selection']);
   assert.deepEqual(events, ['acquire:' + prefix + '-selection', 'frontdoor-close', 'coord-close:' + prefix]);
 } else if (mode === 'busy') {
-  assert.throws(() => uninstallWindowsNativeBundle('/owned-busy'), error => error.code === 'native_windows_candidate_in_use');
+  assert.throws(() => uninstallWindowsNativeBundle('/owned-busy', undefined, undefined, '/retained'), error => error.code === 'native_windows_candidate_in_use');
   assert.equal(regions.size, 0);
   assert.ok(events.includes('close:/owned-busy-use-' + a));
+  assert.ok(!events.some(event => event.includes('/retained')));
 } else {
   mode = 'ordinary';
   assert.throws(() => uninstallWindowsNativeBundle('/owned-ordinary'), error => error === primary);

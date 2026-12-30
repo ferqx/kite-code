@@ -62,6 +62,9 @@ jobs:
         if: runner.os == 'Windows'
         shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-beta-package.log "{0}"
         run: bun run release:windows-setup --directory dist/desktop-beta-candidate
+      - name: Check Mac update helper and ZIP before packaging
+        if: runner.os == 'macOS'
+        run: bun test apps/desktop/test/mac-update.test.ts tests/isolated/unified-agent/macos-desktop-update.test.ts
       - name: Build the internal DMG without Developer ID or notarization
         if: runner.os == 'macOS'
         shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-beta-package.log "{0}"

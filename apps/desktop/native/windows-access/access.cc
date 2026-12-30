@@ -431,6 +431,10 @@ struct Lease {
       closeProbe(original);
     }
     if (!profilePath.empty()) {
+      const auto upgrade = parent(lockPath) + L"\\desktop-upgrade.json";
+      if (GetFileAttributesW(nativePath(upgrade).c_str()) != INVALID_FILE_ATTRIBUTES)
+        throw std::runtime_error("desktop_upgrade_reconciliation_required");
+      need(GetLastError() == ERROR_FILE_NOT_FOUND);
       const auto journal = parent(lockPath) + L"\\restore-journal.json";
       if (GetFileAttributesW(nativePath(journal).c_str()) != INVALID_FILE_ATTRIBUTES) throw std::runtime_error("restore_reconciliation_required");
       need(GetLastError() == ERROR_FILE_NOT_FOUND);

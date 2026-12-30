@@ -12,6 +12,7 @@ interface SetupLocation {
   prefix: string;
   layout: 'desktop' | 'desktop-update';
   replacing?: string;
+  retired?: string;
 }
 
 /** Keep the durable lock namespace out of the normal Explorer view. */
@@ -109,11 +110,13 @@ export function prepareSetupLocation(
   const same = current && current.candidate.bootstrap.candidateId === desktop.candidate;
   const prefix = same ? current.prefix : current?.prefix === primary ? alternate : primary;
   const staged = installed.find((item) => item.prefix === prefix);
-  if (staged && staged.candidate.bootstrap.candidateId !== desktop.candidate)
+  const retired = staged && staged.candidate.bootstrap.candidateId !== desktop.candidate;
+  if (retired && (!current || desktop.registered !== current.prefix || current.prefix === prefix))
     throw Error('native_setup_installation_ambiguous');
   return {
     prefix,
     layout: prefix === primary ? 'desktop' : 'desktop-update',
+    ...(retired ? { retired: prefix } : {}),
     ...(current && current.prefix !== prefix ? { replacing: current.prefix } : {}),
   };
 }

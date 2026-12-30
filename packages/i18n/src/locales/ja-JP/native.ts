@@ -1,4 +1,16 @@
 export default {
+  'updateOverall': '全体 {percent}%',
+  'updateTransfer': 'ダウンロード中',
+  'updateVerify': 'ダウンロードを検証中',
+  'updateReady': 'インストールできます',
+  'updateFailed': 'ダウンロードまたは検証に失敗しました',
+  'updatePrepare': 'インストールの準備中',
+  'updateExiting': 'Kite を終了中',
+  'updateKite': 'Kite を {version} に更新',
+  'updateQuitDetail':
+    'ダウンロードと検証中もセッションは続行されます。検証が完了すると、Kite は実行中のセッションを停止し、更新を自動的にインストールして再起動します。',
+  'updateConfirm': '確認',
+  'updateOpenFailed': '自動更新を開始できませんでした。Kite を開き直して再試行してください。',
   'referenceDraft': '下書きに追加',
   'webAnnotationSnapshot': 'ウェブ注釈-{id}-スナップショット.jpg',
   'pdfSelectionImage': 'PDF 選択範囲.png',

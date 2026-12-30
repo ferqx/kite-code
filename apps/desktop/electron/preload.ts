@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron';
+import { type UpdateState, updateChannel, updateEvent } from '../src/desktop-update-bridge';
 import { inputFileReference } from '../src/input-file-reference';
 import {
   decodeNativeEvent,
@@ -249,6 +250,7 @@ function readBrowserLayoutReply(reply: BrowserLayoutReply) {
   return reply.value;
 }
 
+declare const __KITE_UPDATE_VERSION__: string | null;
 const bridge: NativeBridge &
   NativeBrowserBridge &
   NativeThemeBridge &
@@ -257,6 +259,26 @@ const bridge: NativeBridge &
   NativeWindowMenuBridge &
   NativeStartupBridge = {
   sidebarPaging: true,
+  watchUpdate(listener) {
+    if (typeof __KITE_UPDATE_VERSION__ !== 'string') return () => {};
+    let initial = true;
+    const receive = (_: Electron.IpcRendererEvent, state: UpdateState) => {
+      initial = false;
+      listener(state);
+    };
+    ipcRenderer.on(updateEvent, receive);
+    void ipcRenderer
+      .invoke(updateChannel, 'read')
+      .then((state) => {
+        if (initial) listener(state);
+      })
+      .catch(() => {});
+    return () => {
+      initial = false;
+      ipcRenderer.removeListener(updateEvent, receive);
+    };
+  },
+  updateKite: () => ipcRenderer.invoke(updateChannel, 'activate'),
   onComputerFrame(listener) {
     const receive = (
       _event: Electron.IpcRendererEvent,

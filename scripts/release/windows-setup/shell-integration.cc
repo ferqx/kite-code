@@ -87,12 +87,20 @@ struct Shortcut {
   std::wstring target;
   bool kiteDescription = false;
 
-  explicit Shortcut(const KNOWNFOLDERID& folder) : path(knownFolder(folder) + linkName) {}
+  explicit Shortcut(const KNOWNFOLDERID& folder) {
+    // Redirected shell folders can be offline. Keep each shortcut optional.
+    try {
+      path = knownFolder(folder) + linkName;
+    } catch (const std::wstring&) {
+      path.clear();
+    }
+  }
   ~Shortcut() {
     if (file) file->Release();
     if (link) link->Release();
   }
   bool open() {
+    if (path.empty()) return false;
     if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link))) ||
         FAILED(link->QueryInterface(IID_PPV_ARGS(&file)))) return false;
     const DWORD attributes = GetFileAttributesW(path.c_str());
@@ -226,14 +234,61 @@ std::wstring discoverDesktopLocation() {
   return L"";
 }
 
-bool registerDesktop(const DesktopRegistration& desktop, const wchar_t* version) {
+std::optional<BootFallback> readBootFallback(const DesktopRegistration& current, const wchar_t* candidate) {
+  RegistryKey key;
+  if (RegOpenKeyExW(HKEY_CURRENT_USER, registryPath, 0, KEY_QUERY_VALUE, &key.value) != ERROR_SUCCESS ||
+      readString(key.value, L"KiteBootCandidate") != candidate ||
+      !equals(readString(key.value, L"KiteBootSlot"), current.prefix)) return std::nullopt;
+  const auto source = readString(key.value, L"KiteFallbackSource");
+  const auto version = readString(key.value, L"KiteFallbackVersion");
+  const auto prefix = supportParent(supportParent(source));
+  if (!desktopResourcesPrefix(prefix, current.location) || equals(prefix, current.prefix) ||
+      !isRootDesktopHost(current.host, prefix) || !managed(prefix) || version.empty())
+    return std::nullopt;
+  return BootFallback{{current.location, prefix, current.host, current.desktopShortcut}, source, version};
+}
+
+bool restoreBootSlot(const BootFallback& fallback) {
+  RegistryKey key;
+  if (RegOpenKeyExW(HKEY_CURRENT_USER, registryPath, 0, KEY_SET_VALUE | KEY_QUERY_VALUE,
+                    &key.value) != ERROR_SUCCESS ||
+      !setString(key.value, L"KiteManagedPrefix", fallback.previous.prefix) ||
+      RegFlushKey(key.value) != ERROR_SUCCESS) return false;
+  // The old slot is now authoritative even if the cosmetic metadata write fails.
+  setString(key.value, L"DisplayVersion", fallback.version);
+  finishBootCheck();
+  return true;
+}
+
+bool pendingBootCheck(const DesktopRegistration& current) {
+  RegistryKey key;
+  if (RegOpenKeyExW(HKEY_CURRENT_USER, registryPath, 0, KEY_QUERY_VALUE, &key.value) != ERROR_SUCCESS)
+    throw std::wstring(L"无法核对上次更新的启动状态。");
+  return !readString(key.value, L"KiteBootCandidate").empty() &&
+    equals(readString(key.value, L"KiteBootSlot"), current.prefix);
+}
+
+bool finishBootCheck() {
+  RegistryKey key;
+  return RegOpenKeyExW(HKEY_CURRENT_USER, registryPath, 0, KEY_SET_VALUE | KEY_QUERY_VALUE,
+                       &key.value) == ERROR_SUCCESS &&
+    setString(key.value, L"KiteBootCandidate", L"") && RegFlushKey(key.value) == ERROR_SUCCESS;
+}
+
+bool registerDesktop(const DesktopRegistration& desktop, const wchar_t* version,
+                     const std::wstring& source, const wchar_t* candidate) {
   if (!isSupportHost(desktop.host, desktop.prefix) || !ordinaryFile(desktop.host) || !managed(desktop.prefix)) return false;
   RegistryKey key;
   if (RegCreateKeyExW(HKEY_CURRENT_USER, registryPath, 0, nullptr, REG_OPTION_NON_VOLATILE,
-      KEY_SET_VALUE, nullptr, &key.value, nullptr) != ERROR_SUCCESS) return false;
+      KEY_SET_VALUE | KEY_QUERY_VALUE, nullptr, &key.value, nullptr) != ERROR_SUCCESS) return false;
   const auto command = L"\"" + desktop.host + L"\" --uninstall";
-  return setString(key.value, L"KiteHost", desktop.host) &&
-    setString(key.value, L"KiteManagedPrefix", desktop.prefix) &&
+  const auto previousVersion = readString(key.value, L"DisplayVersion");
+  return setString(key.value, L"KiteBootCandidate", L"") &&
+    (source.empty() || (setString(key.value, L"KiteFallbackSource", source) &&
+      setString(key.value, L"KiteFallbackVersion", previousVersion) &&
+      setString(key.value, L"KiteBootSlot", desktop.prefix) &&
+      setString(key.value, L"KiteBootCandidate", candidate))) &&
+    setString(key.value, L"KiteHost", desktop.host) &&
     setString(key.value, L"InstallLocation", desktop.location) &&
     setString(key.value, L"DisplayVersion", version) &&
     setString(key.value, L"Publisher", L"Kite") &&
@@ -242,7 +297,10 @@ bool registerDesktop(const DesktopRegistration& desktop, const wchar_t* version)
     setString(key.value, L"QuietUninstallString", command + L" --quiet") &&
     setFlag(key.value, L"NoModify", 1) && setFlag(key.value, L"NoRepair", 1) &&
     setFlag(key.value, L"KiteDesktopShortcut", desktop.desktopShortcut ? 1 : 0) &&
-    setString(key.value, L"DisplayName", displayName);
+    setString(key.value, L"DisplayName", displayName) &&
+    // This single value selects the boot slot. Commit it last and persist the hive.
+    setString(key.value, L"KiteManagedPrefix", desktop.prefix) &&
+    RegFlushKey(key.value) == ERROR_SUCCESS;
 }
 
 bool applyDesktopShortcuts(const DesktopRegistration& desktop, bool upgrade) {

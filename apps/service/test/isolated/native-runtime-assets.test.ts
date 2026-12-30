@@ -95,7 +95,7 @@ function fixture(largeAssets = false) {
                 : path === 'electron/version'
                   ? '44.3.0'
                   : path === entries.package
-                    ? JSON.stringify({ name: 'kite-native', version: '0.1.0', main: 'main.cjs' })
+                    ? JSON.stringify({ name: 'kite-native', version: '1.0.0', main: 'main.cjs' })
                     : path,
             ),
       mode = path === '.use-terminal.lock' ? 384 : path === entries.electron ? 493 : 420;

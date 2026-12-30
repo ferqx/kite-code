@@ -1,5 +1,37 @@
 # Native 候选、安装与独立 CLI 注册
 
+## GitHub 桌面更新
+
+[构建入口](../scripts/build-native.ts)把随包 Terminal 的 productVersion 写入 Native 应用版本和 Main。开发和诊断构建不启动[更新宿主](../electron/desktop-update-host.ts)。主窗口加载后，Main 通过独立内存会话匿名读取 [GitHub 最新正式版](https://api.github.com/repos/ferqx/kite-code/releases/latest)。发布时将对应平台的 `KiteDesktopSetup.exe` 或 `KiteDesktop-arm64.zip` 作为公开 Release 更新资产上传。Mac 的 `KiteDesktop-arm64.dmg` 单独供首次安装和手动下载。标签为与包内版本一致的 `vX.Y.Z` 或 `X.Y.Z`。只上传 Actions 制品不会触发更新。
+
+[更新器](../electron/desktop-update.ts)按数字比较三段版本，核对固定下载地址、已上传状态、大小（最多 2 GiB）和 GitHub 资产的 SHA-256 digest。定时检查只读取版本元数据。主进程将本次确认绑定到所选版本和资产摘要，系统确认框默认取消，确认前不下载、不使用缓存包、不请求退出。重试和草稿保存失败后的再次安装都要重新确认。检查失败时保留当前版本。下载先写用户数据目录下 updates 中的临时文件，校验后替换缓存。Main 按下载流和校验读取的实际字节推送分阶段进度。下载与落盘校验各处理一遍安装包，侧栏圆环与提示框共用按两遍总字节数计算的连续进度，提示框关闭时圆环继续接收更新。确认后才静默核对缓存，草稿保存失败后再次安装的复核单独计量，退出等待不显示百分比。主窗口[更新按钮](../src/desktop-update-button.tsx)直接请求 Main 确认更新，悬停与聚焦仅展示只读提示框。主窗口只能读取状态或请求操作，不能指定路径或 URL。校验成功后自动请求退出，草稿保存失败撤销交接，强制退出跳过安装。正常关闭服务后再次校验，[安装交接](../electron/desktop-update-install.ts)将版本、当前进程标识和平台所需的安装身份传给独立进程。见[更新回归](../test/desktop-update.test.ts)和[侧栏回归](../test/isolated/native-new-conversation-dom/settings.cases.tsx)。
+
+### 更新中断与回退
+
+Windows x64 仅对受管的 resources/app 或 app-update 下的制品启用。[Setup](../../../scripts/release/windows-setup/setup.cc) 的 `--update-and-restart` 入口等待旧 Main 退出，在安装互斥锁内检查登记位置和 active 身份，并匹配包内产品版本。[安装脚本](../../../scripts/release/windows-setup/install.ts)在另一目录准备新版，沿用原目录的完整校验和排他使用锁，不在试启动前移除原版。首次独立冷启动验证通过之前，只允许手动切回登记中保留的准确原版，禁止为其他包回收该目录。卸载先锁定并核实活动目录，再核实并移除备用目录，最后移除活动目录。桌面或开始菜单目录不可用时，继续处理其他快捷方式和应用登记，按部分完成报告。验证通过后才可在下次复用时按已有卸载校验回收旧副本，显式受管卸载仍可进行。手动覆盖受管安装也保留原目录。两条路径都在更改登记前执行[程序与数据切换](../../../scripts/release/windows-setup/switch-data.ts)。核验两份已安装制品、选择记录与运行文件后，由较新制品的助手按随包登记的版本链处理默认 Profile。即使用户运行的是旧安装器，也不需要它预知新版数据库结构。缺失迁移、文件冲突、损失数据或无法核实对应关系时保留原登记，停止切换。
+
+[试启动](../../../scripts/release/windows-setup/update-trial.h)将新进程树置于独立 Job。试启动要求配套服务返回有效的 Core Store ID，并要求桌面私有库通过实际打开、完整结构、quick_check 和外键检查。私有库不可用时保留普通启动的降级处理，试启动拒绝发送成功回执。Main 在主窗口显示且配套服务和私有数据已打开后才发送[本次启动回执](../electron/desktop-update-readiness.ts)。Windows 使用一次性随机命名管道并核对客户端属于该 Job。先写入带回退信息的注册选择，自动更新立即试启动，手动覆盖在首次打开时验证。收到回执后继续观察两秒。未收到回执、进程异常退出或 90 秒超时时先确认试启动树退出，再验证能否保持最新工作回退。系统认可启动命令、创建进程或显示错误页都不算通过。
+
+Windows 使用独立原生维护入口和分开的版本目录。[打包程序](../../../scripts/release/windows-setup/prepare.ts)按[运行文件清单](../../../scripts/release/windows-setup/runtime-inventory.ts)绑定应用归档已有的 Node 和原生 FFI 模块的偏移、大小及摘要，完整校验 Electron 文件。安装包只分发一份应用归档，维护入口内保留迁移逻辑及摘要。
+
+首次安装不创建额外恢复文件。更新时在替换启动器前将这两个已验证文件的字节单独写入同卷私有暂存文件，刷盘并发布到应用版本目录之外的 `resources/KiteRecovery-<SHA-256>.bin`。安装进程可从完整归档独立恢复。首次冷启动回退由[原生维护入口](../../../scripts/release/windows-setup/recovery-runtime.h)验证独立副本的整体和逐项摘要，在私有目录重新生成 Node 和 FFI 模块，固定句柄后运行脚本。首次冷启动验证通过、已切回旧版本或受管卸载后按已验证句柄回收。启动前先检查 Electron、主入口和 Profile 助手是否存在。自动回退核对原版本的完整制品，故障版本的身份取自当前维护启动器，恢复不执行故障目录中的任何程序。回到更高版本时由已核验的目标助手提供完整转换链。恢复文件需要额外本地空间。未完成的更新重试前会核验同名副本。若发布副本后、注册切换前中断，普通入口在安装互斥锁内确认没有未决的首次启动，才会回收与自身摘要一致的副本。
+
+[Windows 登记](../../../scripts/release/windows-setup/shell-integration.cc)保存原位置、制品和版本。更新后的第一次独立启动再次确认健康，失败则核实原制品仍匹配，完成数据回退准备后持久切回旧目录再启动。正常关闭或第二个窗口转交激活不作为故障回退。启动器替换和注册提交之间中断仍按原登记打开。重试需用户重新确认。受管目录或来源损坏时拒绝猜测或删除，故障现场可能需要手动修复。若目标尚未获准打开数据库，保留切换日志，由重新选定的程序决定恢复或提交。获准打开后，即使试启动异常也只能用当前数据无损转换，不再还原历史快照。
+
+macOS arm64 的[签名构建](../../../scripts/release/macos-dmg/package.ts)包含 [KiteUpdate](../../../scripts/release/macos-dmg/update.m)。只读映像、不可写父目录和没有辅助程序的应用不启用自动更新。自动更新只选择同一正式 Release 的 arm64 ZIP。当前窗口和服务仍在运行时，[Main](../electron/mac-update.ts)启动一个原生助手，在安装目录旁的私有暂存目录复核 ZIP 副本的 SHA-256，解压后只接受一份顶层 Kite.app。核对应用 ID、版本、入口、签名指定要求、嵌套签名和 Gatekeeper。助手报告准备就绪后才请求保存草稿和退出。收到明确安装指令并确认交接、等待原进程退出后才允许切换。取消、进程死亡或管道关闭且没有安装指令时不执行切换。
+
+助手复核制品身份，取得 Native 和 Terminal 排他使用锁，写入[恢复标记](../../../scripts/release/macos-dmg/update-recovery.h)，通过[较新版的随包迁移助手](../../../scripts/release/macos-dmg/update-data.h)处理默认 Profile，然后同卷交换外层应用。试启动等待主窗口和服务就绪并再观察两秒。中断后由[签名启动器](../../../scripts/release/macos-dmg/launcher.c)检查未完成事务。若已发生交换，先检查能否无损回退当前数据。明确有损时保留新版并提示用户，其他结果不明时保留现场。手动拖放旧 DMG 不经过此流程。Windows 上已测[下载和交接](../test/mac-update.test.ts)，[原生测试](../../../tests/isolated/unified-agent/macos-desktop-update.test.ts)接入 macOS 内部构建，真实签名、安装和恢复仍须在 Mac 验证。
+
+正式版在 Main 和配套服务取得共享锁之前校验并调用 [Profile 助手](../electron/profile-access-helper.ts)。程序启动时由助手读取本制品清单摘要。安装阶段还会传入已验证的源和目标制品身份及版本，迁移目录随程序打包。发现未提交的数据库切换时先恢复，遇到冲突保留现场并停止打开。当前仅登记 0.1.0，不执行历史迁移。
+
+精简运行时后，Windows x64 0.1.0 本地安装包为 247,325,184 字节。隔离制品 3bbef5c3 与模拟 0.4.0 的 9d5dc44d 使用 92,072,264 字节的临时恢复文件。验证 recovery-ready 和 host 时强制中断后的冷启动、自动升级、首次独立启动后的清理。新版已写入草稿 B 后同时移走 Electron、Node、原生 FFI 模块、主入口和 Profile 助手，维护启动器恢复旧程序并保留 A、B、原 Store ID 及数据库完整性。大小仅代表这次构建，安装包不依赖系统预装 Node。
+
+补充隔离验证使用 ef1d157b（DB15）与 f15251ae（模拟 DB17）。临时移走标记文件，强制结束 data-ready 阶段的安装进程，普通启动恢复 DB15。重新切换后立即再次覆盖，安装器保留原程序并拒绝操作。分别在首次准入前、已写入新版草稿 B 后暂时移走新版 Electron、主入口和 Profile 助手，确认独立启动器可恢复到旧程序并打开主界面，已保存内容和 Store ID 一致。registered 阶段强制中断后也验证了缺文件恢复。随后写入草稿 C，完成直接覆盖旧版和自动升回新版，核对三份草稿的完整内容、Store ID 和 SQLite 完整性。将隔离目录内两份旧提交记录设为八天前，在程序尚未准入时确认副本仍在，待目标程序准入后确认两份过期副本被清理、近期副本保留。卸载验证版后再次核对 A、B、C。另由[实际 Node 私有库测试](../test/isolated/file-recovery-private.test.ts)和[数据库测试](../../../tests/isolated/unified-agent/desktop-data-upgrade.test.ts)验证健康准入、无标记库的拒绝边界与过期副本清理。
+
+此前 Windows x64 验证使用注册表与 Profile 隔离的两份安装器。0.1.0 制品 0be74c67 使用 DB15，模拟 0.4.0 制品 4b9cf7a5 使用 DB17，测试包内含两次私有库变更及一次同结构跳版。两个包共用当前 Core 0001 至 0027。首次安装新版，退出后向真实 SQLite 写入含中文和表情的草稿 A，直接用旧安装包覆盖，在旧版打开主界面并追加 B。更新模块使用本地模拟的 GitHub Releases 响应，执行真实包下载流、校验、安装交接及重启。升回 DB17 后核对 A、B 的完整内容、Store ID 和 SQLite 完整性。新增 C 后注入首次冷启动失败，自动恢复 DB15 并打开主界面，A、B、C 均保留。再次升级并写入旧版不能表示的专有数据，覆盖被拒绝，原库摘要不变。另测 data-ready 中断后由原程序恢复，registered 中断后由已选定的旧程序完成准入，再自动更新并核对 A、B、C。测试客户端进程在各次离线写入前强制退出，保留 WAL，未模拟真实断电。测试数据由隔离脚本写入，不代表所有业务对象或正式发布组合均已通过。
+
+当前 0.1.0 的兼容性和跨版本限制见[升级策略](../../../docs/plans/2026-12-30-desktop-upgrade.md)。Windows 隔离实测使用相同结构的 1f20fbf6 和 97da3c4b 两份制品。覆盖写入首个 MiB 后、暂存完成、安装到非活动目录后、试启动中、启动确认后、替换入口后、注册切换后中断。每次从普通 Kite.exe 冷启动并核对进程路径及主界面。另测模拟磁盘满、启动失败和首次冷启动失败自动回退、再次正常启动及受管卸载。中断点仅在 KITE_SETUP_FIXTURE 隔离安装器中编译，通过 KITE_SETUP_FIXTURE_FAULT 选择 partial-write、archive、staged、data-ready、recovery-ready、trial、startup-failed、healthy、host、registered 或 disk-full。普通安装器不包含这些入口。[下载中断测试](../test/desktop-update-recovery.test.ts)在实际写入部分缓存后结束下载进程。历史异构样本可触发启动拒绝，不构成支持的升级路径。早期同结构验证不覆盖真实关机断电、线上发布或跨格式数据转换。
+
 本页负责 Native 物化、归档、使用锁和安装注册。安装器只识别当前启动脚本和资源目录，遇到旧脚本或旧的 Windows client 目录会停止，保留已有文件。新候选包含 Electron、Main、preload、renderer、配套 Service 和运行资源。Service 与权限辅助进程复用外层 Electron 内置的 Node。macOS arm64 和 Windows x64 默认生成桌面专用候选，`--terminal` 可嵌入已验证的完整 Electron Node Terminal。Windows 新候选使用原生前门和 Electron Node 验证器，本机证据见 [Windows 离线安装](#windows-x64-离线安装)。安装、登记和回退只接收 Electron Node 候选。旧 Bun 候选的原清单仍供离线核验及受管卸载。整体 V1.3、签名与三平台发布仍未完成。
 
 [桌面运行依赖](../../../scripts/release/desktop-runtime.ts)为配套 Service 提供 `undici` 的 `Agent`、`ProxyAgent` 和 `WebSocket` 导出。缺少任一导出会阻止加载[模型传输](../../service/src/model-transport.ts)。[窗口回归](../test/isolated/native-auto-approval-bundle.test.ts)使用制品内服务验证启动、审核和冷读。
@@ -115,7 +147,7 @@ bun run release:native uninstall --prefix /absolute/install/native
 
 在 Mac 上用 Bun 和 Xcode 工具链执行 `bun run release:macos-dmg`。命令按 Bun 进程架构构建桌面专用 Native 候选，在 `dist/macos-dmg/` 下的时间戳目录生成 `KiteDesktop-arm64.dmg` 或 `KiteDesktop-x64.dmg` 及 SHA-256 文件。两种架构分别安装匹配的依赖、Electron 和 Rust 目标。在 Apple Silicon 上通过 Rosetta 构建 Intel 包时使用独立源码副本和 x64 Bun，先用 `bun -p process.arch` 确认返回 `x64`。Rosetta 首次翻译新副本可能超过 15 秒，macOS x64 构建的 SQLite 探针与 Native 冒烟的首次启动各等待最多 60 秒。用 `--directory <新目录>` 选择输出位置。也可用 `bun run release:build --product native --desktop-only true --directory <候选目录>` 单独构建，再用 `--native <候选目录>` 封装。该入口只接受带 Electron Node 运行时的桌面专用候选。历史 Bun DMG 可作为旧版安装介质供升级或回退验收。从源码构建时可用 `--electron <原始 Electron 分发目录>` 指定固定输入。
 
-当前 Developer ID 签名和公证入口仅支持 arm64。Mac App Store 之外的分发可以使用钥匙串中的 Developer ID Application 证书及私钥和已有 `notarytool` profile。给同一构建命令传入 `--signing-identity <证书 SHA-1>` 和 `--notary-profile <钥匙串 profile 名称>`。签名制品从源码构建，Terminal 先签署暂存 Mach-O 再生成各级清单，Electron 在应用 resize 修正后签署并重新核对 Framework 摘要。构建最后签署 `.app` 和 DMG，取得 Apple 的 `Accepted` 后附加公证票据，校验票据和 Gatekeeper，再生成最终文件摘要。最终签名制品仍需实测 Finder 生命周期。公开发行门禁见[发布边界](../../../docs/active/release-control.md)。
+当前 Developer ID 签名和公证入口仅支持 arm64。Mac App Store 之外的分发可以使用钥匙串中的 Developer ID Application 证书及私钥和已有 `notarytool` profile。给同一构建命令传入 `--signing-identity <证书 SHA-1>` 和 `--notary-profile <钥匙串 profile 名称>`。签名制品从源码构建，Terminal 先签署暂存 Mach-O 再生成各级清单，Electron 在应用 resize 修正后签署并重新核对 Framework 摘要。正式构建签署外层应用后，通过临时 ZIP 送交 Apple 公证。按[Apple 公证流程](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)把票据附加到应用，再用 ditto 保留父目录和资源分叉重建最终 ZIP。重新解压后核对签名、票据、Gatekeeper 和内层清单身份。用同一份应用生成、签署和公证 DMG。分别输出 ZIP 和 DMG 的 SHA-256 文件，返回值的 update 字段记录更新包及应用公证回执。无签名的内部构建仅生成 DMG。最终签名制品仍需实测 Finder 生命周期。公开发行门禁见[发布边界](../../../docs/active/release-control.md)。
 
 映像的 Finder 窗口并排显示 `Kite.app` 和指向 `/Applications` 的快捷方式。应用包包含桌面 Main、renderer、Electron 和配套 Service。窗口和 Service 使用同一个 Electron 可执行文件。服务的工作区代码和第三方 JS 通过 `terminal/code` 下的私有模块映射加载，目标架构的 macOS 原生绑定、SQLite、辅助程序、字体、CMap 和 WASM 随各自的消费方打包。 凭据模块通过显式 ESM 导出加载随包原生绑定；Native smoke 用包内 Electron 按 Service 的私有导入路径核对 `AsyncEntry`，不读取或修改钥匙串。启动器和随包 SQLite 显式以 macOS 13.5 为部署目标。打包时逐个检查包内 Mach-O 的目标架构切片（arm64 或 x86_64）。缺少切片时拒绝打包，部署目标超过 13.5 时报告文件和版本并停止，检查通过后将 `LSMinimumSystemVersion` 写为 13.5。启动器从 `Contents/Resources/native` 启动包内 Electron，Native 启动继续核对候选完整性和使用锁。由同一 macOS 用户安装和运行。Main 和 Service 分别以只读方式打开预置的 `.use-native.lock` 和 `.use-terminal.lock`，在原文件上取得共享锁。这样直接从只读 DMG 启动也无需写入应用包。两者同样只读打开已有的私有 `profile-use.lock`。该锁由 Service 初始化，Main 不补建。数据库和其他用户数据仍需可写。[使用锁回归](../test/isolated/native-artifact-access.test.ts)覆盖只读文件、独立持锁和排他互斥。 从旧的 `Kite Desktop.app` 升级时先退出并将旧应用在 Finder 改名为 `Kite.app`，再拖入新版并选择替换，以免保留两份。应用标识和用户资料路径不变。
 
@@ -159,7 +191,7 @@ Windows x64 桌面制品由同次构建封装 Service 和 Runner V7。包内 She
 
 2026-11-25 在 Windows x64 使用独立标识的验证安装器，从没有 `Programs` 和 `.kite-code` 的隔离用户目录完成默认安装。核对了位置页和确认页、完成页、应用登记、`Kite.exe` 文件属性及两处快捷方式。首次启动显示 Kite 窗口并创建 `.kite-code`，卸载移除了登记和快捷方式，保留了 `.kite-code`。
 
-安装器先核对内嵌归档和脚本摘要，再将清单绑定的 Electron 文件流式解出到私有暂存目录，逐一校验并固定原文件后以 Node 运行安装脚本。候选在目标盘的私有暂存目录解包和验证，通过同卷移动发布。已有相同候选时复核并复用。[Win32 安装窗口](../../../scripts/release/windows-setup/location-dialog.cc)用准备、校验、写入、移除和收尾对应的进度区间显示总进度。区间内由实际计数推进，字节、文件或条目数单独显示。等待或重试保留已达到的进度。应用登记、快捷方式及清理处理完毕后，直接切换到结果页，隐藏百分比和进度条。构建需要 MSVC x64 Build Tools、Git for Windows、Bun 和 [Zstandard 1.5.7 发布源归档](https://github.com/facebook/zstd/releases/tag/v1.5.7)。构建脚本核对解码器源归档摘要。
+安装器先核对内嵌归档和脚本摘要，再将清单绑定的 Node 和 FFI 模块流式解出到私有暂存目录，逐一校验并固定原文件后运行安装脚本。候选在目标盘的私有暂存目录解包和验证，通过同卷移动发布。已有相同候选时复核并复用。[Win32 安装窗口](../../../scripts/release/windows-setup/location-dialog.cc)用准备、校验、写入、移除和收尾对应的进度区间显示总进度。区间内由实际计数推进，字节、文件或条目数单独显示。等待或重试保留已达到的进度。应用登记、快捷方式及清理处理完毕后，直接切换到结果页，隐藏百分比和进度条。构建需要 MSVC x64 Build Tools、Git for Windows、Bun 和 [Zstandard 1.5.7 发布源归档](https://github.com/facebook/zstd/releases/tag/v1.5.7)。构建脚本核对解码器源归档摘要。
 
 Windows 解包前会按大小写不敏感的路径核对归档清单，拒绝同一个路径既声明为文件又用作另一项目的父目录。安装登记切换、清理顺序和故障诊断的后续设计见 [Windows 安装流程与恢复提案](../../../.agents/notes/proposed/architecture/2026-11-25-windows-desktop-setup-flow.md)。
 
@@ -198,7 +230,7 @@ bun run release:build --product native --desktop-only true --directory <native-d
 
 安装窗口通过当前用户的安装登记和旧开始菜单快捷方式识别已安装位置。发现已有安装时沿用所选目录。带 `client` 子目录的旧安装和桌面专用安装在核实旧程序树后准备新版，确认新版发布后移除旧树。更早直接安装在所选目录的版本先验证新归档，再清理旧文件并创建新版目录。新安装支持编辑路径或浏览磁盘。目录选择沿[原目录决定](../../../.agents/notes/implemented/feature/2026-11-11-windows-setup-location.md)，当前布局归[桌面专用包决定](../../../.agents/notes/implemented/feature/2026-11-12-windows-desktop-only-installer.md)。
 
-安装和更新完成后，安装器为当前用户登记 Kite。小型 GUI 启动器位于所选目录的 `Kite.exe`，开始菜单和可选的桌面快捷方式均指向它。启动器以无窗口方式调用已安装的前门，Electron 启动时清理继承的 Crashpad 和日志环境。卸载先将安装时绑定的 Electron 文件核对后复制到私有暂存目录，使用这里的 Node 进程检查原身份并移除安装树，退出后回收其暂存文件。候选使用锁或 Windows 文件共享冲突使卸载短暂等待。占用持续时，界面提供退出应用提示和重试／取消。子进程交付固定阶段、成功回执和错误码。仅卸载所有者可以清理旧版已识别的 Crashpad 注册日志。卸载移除快捷方式和 Windows 登记，Profile 保留在安装目录外。 [桌面专用包决定](../../../.agents/notes/implemented/feature/2026-11-12-windows-desktop-only-installer.md)
+安装和更新完成后，安装器为当前用户登记 Kite。小型 GUI 启动器位于所选目录的 `Kite.exe`，开始菜单和可选的桌面快捷方式均指向它。启动器以无窗口方式调用已安装的前门，Electron 启动时清理继承的 Crashpad 和日志环境。卸载先将安装时绑定的 Node 和 FFI 模块核对后复制到私有暂存目录，使用这里的 Node 进程检查原身份并移除安装树，退出后回收其暂存文件。候选使用锁或 Windows 文件共享冲突使卸载短暂等待。占用持续时，界面提供退出应用提示和重试／取消。子进程交付固定阶段、成功回执和错误码。仅卸载所有者可以清理旧版已识别的 Crashpad 注册日志。卸载移除快捷方式和 Windows 登记，Profile 保留在安装目录外。 [桌面专用包决定](../../../.agents/notes/implemented/feature/2026-11-12-windows-desktop-only-installer.md)
 
 显示卸载完成前，卸载器将原启动器移到同卷私有目录并启动清理进程。清理进程在卸载窗口关闭、原进程退出后移除该文件。原路径可用于下一次安装。
 

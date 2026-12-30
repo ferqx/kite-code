@@ -1,2 +1,4 @@
 * text=auto eol=lf
+# The reviewed 0.1.0 ledger hashes the exact mixed line endings of this migration.
+packages/agent/src/storage/migrations/0021-context-calibration.sql -text -eol whitespace=cr-at-eol
 tests/fixtures/password.pdf binary

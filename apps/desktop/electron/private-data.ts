@@ -192,7 +192,7 @@ const worktreeStartSchemas = [
 ] as const;
 const privateVersion = 15;
 const privateApplicationId = 1263888689;
-const privateSchemas = [
+export const privateSchemas = [
   'CREATE TABLE drafts(id TEXT PRIMARY KEY, store_id TEXT NOT NULL, workspace_id TEXT NOT NULL, root_session_id TEXT NOT NULL, revision INTEGER NOT NULL, content TEXT NOT NULL)',
   'CREATE TABLE creations(command_id TEXT PRIMARY KEY, input TEXT NOT NULL, phase TEXT NOT NULL, code TEXT)',
   'CREATE TABLE recovery_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL)',
@@ -215,7 +215,7 @@ const appliedOrdinary = `CASE WHEN json_valid(state) THEN COALESCE(
   json_extract(state,'$.phase')='applied'
     AND json_extract(state,'$.intent.request.kind') IN ('run.start','input.follow_up','input.steer'),
   0) ELSE 0 END`;
-const privateIndexes = [
+export const privateIndexes = [
   `CREATE INDEX caller_intents_pending ON caller_intents(command_id)
     WHERE NOT (${appliedOrdinary})`,
   'CREATE INDEX caller_intents_invalid ON caller_intents(command_id) WHERE NOT json_valid(state)',
@@ -297,7 +297,11 @@ function hasCurrentPrivateHeader(path: string): boolean {
 }
 
 /** Node-only UI user data, never a substitute for Service command authority. */
-export function openPrivateData(profilePath: string, access: DesktopProfileAccess): PrivateData {
+export function openPrivateData(
+  profilePath: string,
+  access: DesktopProfileAccess,
+  requireHealthy = false,
+): PrivateData {
   const releaseAccess = attachDesktopProfileAccess(access, profilePath);
   let db: DatabaseSync | undefined;
   let created = false;
@@ -384,10 +388,20 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
 
     db.exec('PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL;');
     if (process.platform === 'win32') verifyWindowsPrivateUi(access);
-  } catch {
+    if (requireHealthy) {
+      checkPrivateSchema(db, false);
+      if (
+        db.prepare('PRAGMA quick_check').get()?.quick_check !== 'ok' ||
+        db.prepare('PRAGMA foreign_key_check').get()
+      )
+        failure();
+    }
+  } catch (error) {
     db?.close();
     db = undefined;
     releaseAccess();
+    // During a trial, degraded mode must never signal successful activation.
+    if (requireHealthy) throw Error('desktop_update_private_data_unavailable', { cause: error });
   }
   const database = () => db ?? failure();
   function inputQueueRows(): NativeQueueRecord[] {

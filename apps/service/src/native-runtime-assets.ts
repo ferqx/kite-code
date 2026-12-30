@@ -543,7 +543,7 @@ function nativeRuntimeBundleContent(
     if (
       !closed(pkg, ['name', 'version', 'main']) ||
       pkg.name !== 'kite-native' ||
-      pkg.version !== '0.1.0' ||
+      pkg.version !== terminal.manifest.productVersion ||
       pkg.main !== 'main.cjs'
     )
       fail('native_app_identity_mismatch');

@@ -1,20 +1,24 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
-import { join, posix, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { parseNativeBundleManifest } from '@kite-ai/service/native-runtime-assets';
 import {
   parseTerminalBundleManifest,
   windowsDesktopRuntimeEntries,
 } from '@kite-ai/service/runtime-assets';
-import { windowsBootstrapFfi } from '../../../packages/agent/src/platform/windows-native-frontdoors';
+import { verifyDesktopCoreBaseline } from '../../../packages/agent/src/maintenance/desktop-upgrade-policy';
 import { readCandidateArchiveFiles } from '../terminal-archive';
-import { buildWindowsBootstrapScript, isWindowsBootstrapPath } from '../windows-electron-bootstrap';
+import { buildWindowsBootstrapScript } from '../windows-electron-bootstrap';
+import { setupRuntimeInventory } from './runtime-inventory';
 
 const [archive, sha256, license, work] = process.argv.slice(2);
 assert(archive?.toLowerCase().endsWith('.tar.zst') && sha256 && license && work);
 assert(process.platform === 'win32' && process.arch === 'x64');
 const files = readCandidateArchiveFiles({ archivePath: archive, sha256 });
+verifyDesktopCoreBaseline((id) =>
+  files.get(`terminal/code/@kite-ai/agent/storage/migrations/${id}.sql`),
+);
 const terminalManifestBytes = files.get('terminal/terminal-manifest.json');
 const nativeManifestBytes = files.get('native-manifest.json');
 assert(terminalManifestBytes && nativeManifestBytes);
@@ -47,35 +51,23 @@ assert.deepEqual(
 assert(nativeManifest.target.platform === 'win32' && nativeManifest.target.arch === 'x64');
 assert(terminalManifest.target.platform === 'win32' && terminalManifest.target.arch === 'x64');
 assert.equal(nativeManifest.terminalManifestSha256, hash(terminalManifestBytes));
-// The strict tar reader returns views of the decoded regular-file entries.
-// Bind their ranges to the Electron inventory carried by the candidate.
-const runtime = nativeManifest.files
-  .filter(({ path }) => path.startsWith('electron/'))
-  .map(({ path, size, sha256 }) => {
-    const bytes = files.get(path);
-    assert(bytes && bytes.buffer === nativeManifestBytes.buffer);
-    assert(bytes.byteOffset >= 512 && bytes.byteOffset % 512 === 0);
-    assert(bytes.length === size && hash(bytes) === sha256);
-    return { path, size, sha256, offset: bytes.byteOffset };
-  })
-  .sort((left, right) => left.offset - right.offset);
-assert.equal(
-  runtime.length,
-  [...files.keys()].filter((path) => path.startsWith('electron/')).length,
+const { runtime, recoveryHash } = setupRuntimeInventory(
+  files,
+  nativeManifest.files,
+  terminalManifest.files,
 );
-assert(runtime.some(({ path, size }) => path === `electron/${windowsBootstrapFfi}` && size > 0));
-const runtimeDirectories = new Set<string>(['electron', ...nativeManifest.directories]);
-for (const { path } of runtime) runtimeDirectories.add(posix.dirname(path));
-for (const path of runtimeDirectories) {
-  if (path !== 'electron') runtimeDirectories.add(posix.dirname(path));
-}
-const runtimePaths = [...runtimeDirectories, ...runtime.map(({ path }) => path)];
-assert(runtimePaths.every(isWindowsBootstrapPath));
-assert.equal(new Set(runtimePaths.map((path) => path.toLowerCase())).size, runtimePaths.length);
+const runtimeDirectories = ['runtime'];
 const nativePath = (path: string) => `L${JSON.stringify(path.replaceAll('/', '\\'))}`;
-
 const candidateId = hash(nativeManifestBytes);
-const [script, uninstall] = await Promise.all([
+const [dataSwitch, script, uninstall] = await Promise.all([
+  buildWindowsBootstrapScript(
+    join(import.meta.dir, 'switch-data.ts'),
+    join(work, 'switch-data.mjs'),
+    {
+      __KITE_SETUP_CANDIDATE__: JSON.stringify(candidateId),
+      __KITE_SETUP_VERSION__: JSON.stringify(terminalManifest.productVersion),
+    },
+  ),
   buildWindowsBootstrapScript(join(import.meta.dir, 'install.ts'), join(work, 'install.mjs'), {
     __KITE_SETUP_CANDIDATE__: JSON.stringify(candidateId),
   }),
@@ -87,17 +79,19 @@ writeFileSync(
   join(work, 'payload.h'),
   [
     '#pragma once',
+    `constexpr wchar_t recoveryHash[] = L"${recoveryHash}";`,
+    `constexpr wchar_t dataSwitchHash[] = L"${dataSwitch.sha256}";`,
     `constexpr wchar_t uninstallHash[] = L"${uninstall.sha256}";`,
     `constexpr wchar_t productVersion[] = L"${version}";`,
     `constexpr wchar_t archiveHash[] = L"${sha256}";`,
     `constexpr wchar_t scriptHash[] = L"${script.sha256}";`,
     `constexpr wchar_t expectedCandidate[] = L"${candidateId}";`,
     `constexpr uint64_t installedPayloadBytes = ${[...files.values()].reduce((size, file) => size + file.byteLength, 0)}ULL;`,
-    'struct RuntimeFile { const wchar_t* path; size_t offset; DWORD size; const wchar_t* hash; };',
+    'struct RuntimeFile { const wchar_t* path; const wchar_t* source; size_t offset; DWORD size; const wchar_t* hash; };',
     'constexpr RuntimeFile runtimeFiles[] = {',
     ...runtime.map(
-      ({ path, offset, size, sha256 }) =>
-        `  {${nativePath(path)}, ${offset}, ${size}, L"${sha256}"},`,
+      ({ path, source, offset, size, sha256 }) =>
+        `  {${nativePath(path)}, ${nativePath(source)}, ${offset}, ${size}, L"${sha256}"},`,
     ),
     '};',
     'constexpr const wchar_t* runtimeDirectories[] = {',
@@ -144,6 +138,7 @@ writeFileSync(
   [
     '#pragma code_page(65001)',
     '#include "location-dialog.rc"',
+    `106 RCDATA ${JSON.stringify(dataSwitch.path)}`,
     `1 RT_MANIFEST ${JSON.stringify(join(import.meta.dir, 'setup.manifest'))}`,
     `10 ICON ${JSON.stringify(icon)}`,
     `105 RCDATA ${JSON.stringify(uninstall.path)}`,
@@ -156,6 +151,7 @@ writeFileSync(
   [
     '#pragma code_page(65001)',
     '#include "location-dialog.rc"',
+    `106 RCDATA ${JSON.stringify(dataSwitch.path)}`,
     '104 RCDATA "maintenance.exe"',
     `1 RT_MANIFEST ${JSON.stringify(join(import.meta.dir, 'setup.manifest'))}`,
     `IDI_KITE ICON ${JSON.stringify(icon)}`,

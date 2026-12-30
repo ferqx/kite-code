@@ -109,7 +109,7 @@ const MAX_QUEUE_BYTES = 4 * 1024 * 1024,
 const subset = (requested: readonly string[], available: readonly string[]) =>
   requested.every((value) => available.includes(value));
 const increment = (value: string) => decimal64Schema.parse(String(BigInt(value) + 1n));
-const schema = `
+export const consumerSchema = `
 CREATE TABLE installation(id TEXT PRIMARY KEY,digest TEXT NOT NULL,manifest_json TEXT NOT NULL,bundle_json TEXT NOT NULL,settings_json TEXT NOT NULL,identity_key TEXT NOT NULL,status TEXT NOT NULL,generation TEXT NOT NULL,kind TEXT NOT NULL);
 CREATE TABLE trace_grant(installation_id TEXT PRIMARY KEY,revision TEXT NOT NULL,epoch TEXT NOT NULL,active INTEGER NOT NULL,grant_json TEXT NOT NULL);
 CREATE TABLE subscription(id TEXT PRIMARY KEY,installation_id TEXT NOT NULL,epoch TEXT NOT NULL,lane TEXT NOT NULL,export_id TEXT,scope_json TEXT NOT NULL,kinds_json TEXT NOT NULL,from_cursor TEXT NOT NULL,upper_cursor TEXT NOT NULL,scan_cursor TEXT NOT NULL,ack_cursor TEXT NOT NULL,status TEXT NOT NULL,integrity_json TEXT NOT NULL,content_mode TEXT NOT NULL);
@@ -151,7 +151,7 @@ export class TraceConsumerStore {
           }
         ).count;
         if (tables) throw new TraceHostError('trace_consumer_schema_unknown');
-        this.db.transaction(() => this.db.exec(schema))();
+        this.db.transaction(() => this.db.exec(consumerSchema))();
       } else if (version !== 1) throw new TraceHostError('trace_consumer_schema_unknown');
       // Previous callbacks cannot acquire ACK authority after process/service restart.
       this.db.exec('DELETE FROM delivery_lease');

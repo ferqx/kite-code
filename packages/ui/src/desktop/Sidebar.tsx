@@ -1377,6 +1377,7 @@ export interface PageActions {
   plugins?: () => void;
   outputLibrary?: () => void;
   settings?: () => void;
+  UpdateButton?: () => ReactNode;
   connection?: { label: string; run: () => void };
   openFile?: (path: string) => void;
 }
@@ -1759,6 +1760,7 @@ export function Sidebar({
           >
             {copy('settings')}
           </SidebarNavigationAction>
+          {actions.UpdateButton && <actions.UpdateButton />}
         </div>
       )}
     </>

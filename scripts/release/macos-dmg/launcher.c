@@ -15,6 +15,20 @@ int main(int argc, char **argv) {
     char *name = strrchr(executable, '/');
     if (!name) return 1;
     *name = '\0';
+    // The launch path must survive a power loss after swapping the app but
+    // before its first healthy start. Only the signed helper can restore it.
+    char bundle[PATH_MAX], pending[PATH_MAX], recovery[PATH_MAX];
+    int n = snprintf(bundle, sizeof(bundle), "%s/../..", executable);
+    char resolved[PATH_MAX];
+    if (n < 0 || n >= (int)sizeof(bundle) || !realpath(bundle, resolved)) return 1;
+    n = snprintf(pending, sizeof(pending), "%s.kite-recovery", resolved);
+    if (n < 0 || n >= (int)sizeof(pending)) return 1;
+    if (access(pending, F_OK) == 0) {
+        n = snprintf(recovery, sizeof(recovery), "%s/KiteUpdate", executable);
+        if (n < 0 || n >= (int)sizeof(recovery)) return 1;
+        execl(recovery, recovery, "--recover", (char *)NULL);
+        return 1;
+    }
     char electron[PATH_MAX];
     int electron_length = snprintf(electron, sizeof(electron),
         "%s/../Resources/native/electron/Electron.app/Contents/MacOS/Electron", executable);

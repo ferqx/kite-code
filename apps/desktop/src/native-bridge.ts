@@ -199,7 +199,8 @@ export type NativeThemePreference = 'dark' | 'light' | 'system';
 export interface NativeThemeBridge {
   setTheme(preference: NativeThemePreference): Promise<void>;
 }
-export interface NativeWindowBridge {
+export interface NativeWindowBridge
+  extends Partial<import('./desktop-update-bridge').DesktopUpdateBridge> {
   getPageZoomFactor?(): number;
   writeClipboardText(text: string): Promise<void>;
   writeClipboardImage(width: number, height: number, bgra: Uint8Array): Promise<void>;

@@ -1,4 +1,16 @@
 export default {
+  'updateOverall': '{percent}% overall',
+  'updateTransfer': 'Downloading',
+  'updateVerify': 'Verifying download',
+  'updateReady': 'Ready to install',
+  'updateFailed': 'Download or verification failed',
+  'updatePrepare': 'Preparing installation',
+  'updateExiting': 'Quitting Kite',
+  'updateKite': 'Update Kite to {version}',
+  'updateQuitDetail':
+    'Sessions continue while Kite downloads and verifies the update. After verification, Kite will stop running sessions, install the update and restart automatically.',
+  'updateConfirm': 'Confirm',
+  'updateOpenFailed': 'Could not start the automatic update. Reopen Kite and try again.',
   'referenceDraft': 'Add to draft',
   'webAnnotationSnapshot': 'Web annotation-{id}-snapshot.jpg',
   'pdfSelectionImage': 'PDF selection.png',

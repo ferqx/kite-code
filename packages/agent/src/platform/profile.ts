@@ -43,6 +43,7 @@ export function assertProfileAccess(access: ProfileAccess): void {
   const { paths, security } = original;
   assertLiveLock(access.lock, join(paths.coordinationPath, 'profile-use.lock'), 'shared');
   verifyCoordination(paths, security);
+  rejectPendingUpgrade(paths);
   if (existsSync(join(paths.coordinationPath, 'restore-journal.json')))
     throw Error('restore_reconciliation_required');
   assertNoSymlinkPath(paths.profilePath);
@@ -163,6 +164,11 @@ function verifyCoordination(selection: ProfileSelection, security?: WindowsPathS
     }
   }
 }
+export const upgradeJournalName = 'desktop-upgrade.json';
+function rejectPendingUpgrade(paths: ProfileSelection) {
+  if (lstatSync(join(paths.coordinationPath, upgradeJournalName), { throwIfNoEntry: false }))
+    throw Error('desktop_upgrade_reconciliation_required');
+}
 export function acquireProfileAccess(
   options: ProfileOptions,
   mode: FileLock['mode'] = 'shared',
@@ -174,6 +180,7 @@ export function acquireProfileAccess(
     options.windowsPathSecurity ?? defaultWindowsPathSecurity(),
   );
   try {
+    rejectPendingUpgrade(paths);
     if (existsSync(join(paths.coordinationPath, 'restore-journal.json')))
       throw new Error('restore_reconciliation_required');
     assertNoSymlinkPath(paths.profilePath);
@@ -202,6 +209,7 @@ export function acquireInheritedProfileAccess(options: {
       options.fd,
     );
     try {
+      rejectPendingUpgrade(paths);
       if (existsSync(join(paths.coordinationPath, 'restore-journal.json')))
         throw new Error('restore_reconciliation_required');
       assertNoSymlinkPath(paths.profilePath);
@@ -217,6 +225,12 @@ export function acquireInheritedProfileAccess(options: {
 }
 /** Explicit journal reconciliation only; never used by normal Store/bootstrap opening. */
 export function acquireProfileMaintenanceAccess(options: ProfileOptions): ProfileAccess {
+  return exclusiveProfile(options, 'restore');
+}
+export function acquireProfileUpgradeAccess(options: ProfileOptions): ProfileAccess {
+  return exclusiveProfile(options, 'upgrade');
+}
+function exclusiveProfile(options: ProfileOptions, purpose: 'restore' | 'upgrade'): ProfileAccess {
   const paths = resolveProfile(options);
   const lock = acquireFileLock(
     join(paths.coordinationPath, 'profile-use.lock'),
@@ -225,6 +239,11 @@ export function acquireProfileMaintenanceAccess(options: ProfileOptions): Profil
   );
   try {
     assertNoSymlinkPath(paths.profilePath);
+    if (purpose === 'restore') rejectPendingUpgrade(paths);
+    else if (
+      lstatSync(join(paths.coordinationPath, 'restore-journal.json'), { throwIfNoEntry: false })
+    )
+      throw Error('restore_reconciliation_required');
     return { ...paths, lock };
   } catch (error) {
     lock.release();
