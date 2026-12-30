@@ -176,6 +176,10 @@ FetchSession 接线后的[代理](../apps/service/test/isolated/model-transport.
 
 图片读取的严格格式／进程取消／退出证明、源码树外闭包、实际 Service／冷历史／Fork 和两协议回归分别位于 [Agent Files](../packages/agent/test/isolated/files/images.test.ts)、[退出未知](../packages/agent/test/isolated/files/image-process-unknown.test.ts)、[闭包](../packages/agent/test/isolated/files/images-packaged.test.ts)和[Service](../apps/service/test/isolated/image-reading.test.ts)。[显式性能程序](e2e/live/model/image-reading.benchmark.ts)仅合成图片／固定模型，测真实持久化与下一次输入；[真实视觉程序](e2e/live/model/image-vision.live.ts)另需 opt-in，边界和命令见[live说明](e2e/live/model/README.md#本地图片读取)。Native 工具摘要沿[真实页面回归](../apps/desktop/test/isolated/native-tool-receipt-render-dom.test.tsx)和[明确浏览器制品](../apps/desktop/test/tool-image-preview-browser-runner.fixture.ts)观察全过程；这些入口不启用普通客户端诊断或扩展发版权限。
 
+[测试运行器](../scripts/test-suite.ts)给每个 POSIX 作业分配独立的私有 HOME 和其下的 TMPDIR。macOS 使用短路径，避免 Unix socket 地址超长。成功后删除自有作业根。失败、超时或取消后保留诊断目录并打印路径。macOS 还会在子进程退出后按[回收规则](../scripts/test-scratch.ts)核对进程和打开的文件，仅回收识别出的构建副本与 Bun 编译缓存，保留日志、截图和测试数据。进程仍在使用或检查失败时保留现场。
+
+macOS 在仓库根直接执行 `bun test` 时由[测试预加载](../scripts/test-preload.ts)隔离 TMPDIR，沿用调用者的 HOME。结束钩子无法区分测试结果，非空目录按失败现场处理。强制中断可能跳过钩子。确认作业已停止后，可用 `bun scripts/test-scratch.ts <作业根绝对路径>` 重新核对并回收上述副本。命令只接受带有本轮机制创建的归属标记且身份匹配的 `kite-job-*` 目录，不扫描旧目录或工作树。验证见[运行器回归](isolated/scripts/test-suite-runner.test.ts)。
+
 Windows 每个正式测试作业使用自有私有 HOME 与其下私有 TEMP/TMP，源码外制品沿实际私有父目录准入，不读取用户应用配置或改变系统临时目录 ACL。仅成功作业清理隔离根，失败／中断保留准确路径和证据。清理仅接受当前运行器创建的规范根，在同一 PowerShell 内逐项核边界，遇 reparse 目录只解除入口，不遍历外部目标；私有只读 Artifact 通过父目录已有删除权清理，不放宽其 ACL。[运行器回归](isolated/scripts/test-suite-runner.test.ts)覆盖真实制品准入、只读文件和外部 junction 目标保全。
 
 2026-10-26 已删除仅服务旧架构的测试、fixture 和工具脚本；旧架构只保留无运行依赖闭包的 `apps/kite-cli` 源码。当前默认发现以[统一计划](../scripts/unified-test-plan.ts)为准。本文固定 revision 链接与带历史日期的旧库存、旧入口拒绝、旧 library 记录仅说明当时证据，不属于当前测试入口，也不表示删除后的库存已完整执行。安全、恢复、平台与发布门禁按原适用范围保留。

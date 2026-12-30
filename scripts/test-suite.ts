@@ -1,13 +1,14 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
 import ts from 'typescript';
 import {
   privateDirectory,
   removeTemporaryDirectory,
-  temporaryDirectory,
+  temporarySocketDirectory,
 } from '../tests/fixtures/test-filesystem';
 import { testToolchainEnvironment } from './test-environment';
+import { markTestHome, retainTestEvidence } from './test-scratch';
 
 export const TEST_FILE_PATTERN = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
 
@@ -125,8 +126,10 @@ export function shardTestFiles(files: readonly string[], requestedShards: number
   return shards.map((shard) => shard.files.sort());
 }
 
-function testEnvironment(prefix: string): { env: Record<string, string>; dispose(): void } {
-  const home = temporaryDirectory(prefix);
+function testEnvironment() {
+  const home = temporarySocketDirectory(
+    process.platform === 'darwin' ? 'kite-job-' : 'kite-test-v2-',
+  );
   // A nested CLI/inventory test must observe the ordinary local default.
   const childEnvironment = { ...process.env };
   delete childEnvironment.KITE_UNIT_SHARD;
@@ -137,7 +140,8 @@ function testEnvironment(prefix: string): { env: Record<string, string>; dispose
     childEnvironment.KITE_TEST_EXECUTION_SCOPE = 'required-agent';
   const codeRoot = join(home, '.kite-code');
   const temporary = join(home, 'tmp');
-  if (process.platform === 'win32') privateDirectory(temporary);
+  privateDirectory(temporary);
+  if (process.platform === 'darwin') markTestHome(home);
   return {
     env: {
       ...childEnvironment,
@@ -147,7 +151,7 @@ function testEnvironment(prefix: string): { env: Record<string, string>; dispose
       KITE_CODE_HOME: codeRoot,
       ...(process.platform === 'win32'
         ? { USERPROFILE: home, TEMP: temporary, TMP: temporary }
-        : { TMPDIR: dirname(home) }),
+        : { TMPDIR: temporary }),
     } as Record<string, string>,
     dispose: () => removeTemporaryDirectory(home),
   };
@@ -160,7 +164,7 @@ export async function runTestJob(
 ): Promise<number> {
   if (job.files.length === 0 && !job.command) return 0;
   if (options.signal?.aborted) return 130;
-  const environment = testEnvironment('kite-test-v2-');
+  const environment = testEnvironment();
   const startedAt = performance.now();
   let succeeded = false;
   const displayFiles = job.files.map((file) => relative(repositoryRoot, file).split(sep).join('/'));
@@ -190,18 +194,43 @@ export async function runTestJob(
       stdout: 'inherit',
       stderr: 'inherit',
     });
-    const abort = (): void => {
+    let cancelled = false;
+    let escalation: ReturnType<typeof setTimeout> | undefined;
+    const stopChild = (signal: 'SIGTERM' | 'SIGKILL') => {
       try {
-        child.kill();
-      } catch {
-        // The process may have exited between the abort signal and this callback.
+        child.kill(signal);
+      } catch (error) {
+        // Exit can race both the initial cancellation and its escalation.
+        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') {
+          console.error(`[test:${job.label}] failed to send ${signal}`, error);
+        }
       }
     };
+    const abort = (): void => {
+      if (cancelled || child.exitCode !== null) return;
+      cancelled = true;
+      stopChild('SIGTERM');
+      escalation = setTimeout(() => {
+        if (child.exitCode === null) stopChild('SIGKILL');
+      }, 2000);
+    };
     options.signal?.addEventListener('abort', abort, { once: true });
-    if (options.signal?.aborted) abort();
-    const exitCode = await child.exited;
-    succeeded = exitCode === 0;
-    options.signal?.removeEventListener('abort', abort);
+    if (process.platform !== 'win32') {
+      process.on('SIGINT', abort);
+      process.on('SIGTERM', abort);
+    }
+    let exitCode: number;
+    try {
+      if (options.signal?.aborted) abort();
+      exitCode = await child.exited;
+      if (cancelled && exitCode === 0) exitCode = 130;
+      succeeded = exitCode === 0;
+    } finally {
+      clearTimeout(escalation);
+      options.signal?.removeEventListener('abort', abort);
+      process.off('SIGINT', abort);
+      process.off('SIGTERM', abort);
+    }
     console.log(
       '[test:' +
         job.label +
@@ -213,7 +242,11 @@ export async function runTestJob(
     return exitCode;
   } finally {
     if (succeeded) environment.dispose();
-    else console.error(`[test:${job.label}] retained failed environment: ${environment.env.HOME}`);
+    else {
+      const home = environment.env.HOME!;
+      if (process.platform === 'darwin') retainTestEvidence(home);
+      else console.error(`[test:${job.label}] retained failed environment: ${home}`);
+    }
   }
 }
 

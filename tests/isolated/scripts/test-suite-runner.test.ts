@@ -1,14 +1,26 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { testToolchainEnvironment } from '../../../scripts/test-environment';
 import { runTestPlan } from '../../../scripts/test-plan';
+import { trimFailedTestHome } from '../../../scripts/test-scratch';
 import { runTestJob, runTestJobs } from '../../../scripts/test-suite';
+import { removeTemporaryDirectory } from '../../fixtures/test-filesystem';
 
 const roots: string[] = [];
+const jobHomes: string[] = [];
 
 function fixture(): string {
   const root = mkdtempSync(join(tmpdir(), 'kite-runner-fixture-'));
@@ -18,6 +30,7 @@ function fixture(): string {
 }
 
 afterEach(() => {
+  for (const home of jobHomes.splice(0)) removeTemporaryDirectory(home);
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
@@ -47,6 +60,145 @@ describe('layered test runner', () => {
     expect(readFileSync(join(outside, 'original.txt'), 'utf8')).toBe('keep original');
     expect(existsSync(JSON.parse(readFileSync(output, 'utf8')).home)).toBe(false);
   });
+  test('two successful jobs dispose nested tmpdir files independently', async () => {
+    const root = fixture();
+    const output = join(root, 'scratch.txt');
+    const dirs = new Set<string>();
+    for (let iteration = 0; iteration < 2; iteration++) {
+      const program = `
+        import {tmpdir} from 'node:os';
+        import {writeFileSync,mkdtempSync} from 'node:fs';
+        import {join} from 'node:path';
+        import assert from 'node:assert/strict';
+        assert.equal(tmpdir(),join(process.env.HOME,'tmp'));
+        const path=mkdtempSync(join(tmpdir(),'kite-tui-question-'));
+        writeFileSync(join(path,'data'),Buffer.alloc(1024*1024));
+        writeFileSync(${JSON.stringify(output)},tmpdir());`;
+      expect(
+        await runTestJob(root, {
+          label: 'scratch',
+          files: [],
+          command: [process.execPath, '-e', program],
+        }),
+      ).toBe(0);
+      const dir = readFileSync(output, 'utf8');
+      expect(existsSync(dir)).toBe(false);
+      dirs.add(dir);
+    }
+    expect(dirs.size).toBe(2);
+  });
+
+  test.skipIf(process.platform !== 'darwin')(
+    'failed jobs keep diagnostics and reject external targets',
+    async () => {
+      const root = fixture();
+      const output = join(root, 'home.txt');
+      writeFileSync(join(root, 'terminal-manifest.json'), 'keep');
+      const program = `
+      import {tmpdir} from 'node:os';
+      import {writeFileSync,mkdirSync,symlinkSync} from 'node:fs';
+      import {join} from 'node:path';
+      const fixture=join(tmpdir(),'kite-tui-question-ABC123');
+      mkdirSync(join(fixture,'candidate'),{recursive:true});
+      writeFileSync(join(fixture,'candidate','terminal-manifest.json'),'generated');
+      writeFileSync(join(fixture,'failure.log'),'evidence');
+      mkdirSync(join(fixture,'build'));symlinkSync(${JSON.stringify(root)},join(fixture,'build','candidate'));
+      writeFileSync(${JSON.stringify(output)},process.env.HOME);
+      process.exit(23);`;
+      expect(
+        await runTestJob(root, {
+          label: 'failed-scratch',
+          files: [],
+          command: [process.execPath, '-e', program],
+        }),
+      ).toBe(23);
+      const home = readFileSync(output, 'utf8');
+      jobHomes.push(home);
+      const dir = join(home, 'tmp', 'kite-tui-question-ABC123');
+      expect(readFileSync(join(dir, 'failure.log'), 'utf8')).toBe('evidence');
+      expect(existsSync(join(dir, 'candidate'))).toBe(false);
+      expect(readFileSync(join(root, 'terminal-manifest.json'), 'utf8')).toBe('keep');
+      expect(() => trimFailedTestHome(root)).toThrow('invalid test home');
+      expect(() => removeTemporaryDirectory(root)).toThrow('temporary_cleanup_scope_changed');
+      expect(readFileSync(output, 'utf8')).toBe(home);
+    },
+  );
+
+  test.skipIf(process.platform !== 'darwin')(
+    'cancellation waits for exit and keeps a live fixture until retry',
+    async () => {
+      const root = fixture();
+      const ready = join(root, 'ready');
+      const controller = new AbortController();
+      const program = `
+      import {mkdirSync,writeFileSync} from 'node:fs';
+      import {join} from 'node:path';
+      const path=join(process.env.TMPDIR,'kite-sdk-file-recovery-xyz123','artifacts','candidate');
+      mkdirSync(path,{recursive:true});
+      writeFileSync(join(path,'terminal-manifest.json'),'candidate');
+      process.on('SIGTERM',()=>{writeFileSync(join(process.env.HOME,'stopped'),'stopped');process.exit(0)});
+      writeFileSync(${JSON.stringify(ready)},process.env.HOME);
+      setInterval(()=>{},1000);`;
+      const job = runTestJob(
+        root,
+        { label: 'cancel', files: [], command: [process.execPath, '-e', program] },
+        { signal: controller.signal },
+      );
+      const deadline = performance.now() + 3000;
+      try {
+        while (!existsSync(ready) && performance.now() < deadline) await Bun.sleep(10);
+        const home = readFileSync(ready, 'utf8');
+        jobHomes.push(home);
+        const candidate = join(home, 'tmp/kite-sdk-file-recovery-xyz123/artifacts/candidate');
+        const fd = openSync(join(candidate, 'terminal-manifest.json'), 'r');
+        try {
+          controller.abort();
+          expect(await job).not.toBe(0);
+          expect(existsSync(join(home, 'stopped'))).toBe(true);
+          expect(existsSync(candidate)).toBe(true);
+        } finally {
+          closeSync(fd);
+        }
+        trimFailedTestHome(home);
+        expect(existsSync(candidate)).toBe(false);
+      } finally {
+        controller.abort();
+        await job;
+      }
+    },
+    15000,
+  );
+
+  test.skipIf(process.platform !== 'darwin')(
+    'Bun timeout preserves diagnostics without the candidate',
+    async () => {
+      const root = fixture();
+      const file = join(root, 'tests/timeout.test.ts');
+      const output = join(root, 'home');
+      writeFileSync(
+        file,
+        `
+      import {test} from 'bun:test';
+      import {mkdirSync,writeFileSync} from 'node:fs';
+      import {join} from 'node:path';
+      test('timeout',async()=>{
+        const dir=join(process.env.TMPDIR,'kite-tui-question-123abc');
+        for(const pkg of ['agent','trajectory']) mkdirSync(join(dir,'candidate/node_modules/@kite-ai',pkg),{recursive:true});
+        writeFileSync(join(dir,'trace.log'),'trace');
+        writeFileSync(${JSON.stringify(output)},process.env.HOME);
+        await Bun.sleep(5000);
+      },100);`,
+      );
+      expect(await runTestJob(root, { label: 'timeout', files: [file] })).not.toBe(0);
+      const home = readFileSync(output, 'utf8');
+      jobHomes.push(home);
+      const dir = join(home, 'tmp/kite-tui-question-123abc');
+      expect(readFileSync(join(dir, 'trace.log'), 'utf8')).toBe('trace');
+      expect(existsSync(join(dir, 'candidate'))).toBe(false);
+    },
+    15000,
+  );
+
   test('Windows child TEMP has an owned private parent for real artifact admission', async () => {
     const root = fixture();
     const output = join(root, 'temporary.json');

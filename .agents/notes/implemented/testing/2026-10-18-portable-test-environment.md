@@ -8,6 +8,8 @@ Windows 全仓验收遇到夹具先于业务断言失败：mkdtemp 继承的 ACL
 
 ## Decision
 
+2026-12-30，macOS 的临时目录盘点发现，正式作业虽然隔离 HOME，POSIX 的 TMPDIR 却指向其父目录。一次失败或中断可留下数份接近 1 GB 的安装候选，成功删除 HOME 也覆盖不到这些副本。POSIX 作业把 TMPDIR 纳入自有根，macOS 复用短根以保留 Unix socket 地址预算。仓库根直接运行 Bun 测试时没有外层运行器，结束钩子也拿不到完整结果，因此只回收可识别的制品，保留诊断数据。失败与强制中断后的重试依据私有根身份、进程与打开文件判断，避免按全局前缀或年龄误删并行任务。检查不确定会占用更多空间，原证据仍可用。现行范围见[测试说明](../../../../tests/README.md#当前测试范围)。
+
 [运行器](../../../../scripts/test-suite.ts)在设置隔离 HOME 前固定 [Cargo/Rustup缓存](../../../../scripts/test-environment.ts)，TUI受控子进程沿相同两个显式路径传递。保留实际固定 Rust 版本、locked 依赖和完整四workspace构建，不读取用户的应用配置。官方 [Rustup环境变量](https://rust-lang.github.io/rustup/environment-variables.html)与[Cargo Home](https://doc.rust-lang.org/cargo/guide/cargo-home.html)定义这些工具链路径；应用HOME继续由测试独立持有。
 
 Windows 本轮验收按用户最新要求限定为 Agent 核心流程，不再继续全仓测试。默认测试库存和 CI 规则保持，不按平台静默裁剪发现，也不新增 availability skip。Windows Shell、MSVC 安装和完整客户端资格不属于这次流程验收。

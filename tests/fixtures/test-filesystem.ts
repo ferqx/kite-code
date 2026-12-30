@@ -107,7 +107,9 @@ Clear-OwnedDirectory $taskRoot
 /** macOS's per-user temp path can exceed the Unix socket address limit with owned IDs. */
 export function temporarySocketDirectory(prefix: string): string {
   if (process.platform !== 'darwin') return temporaryDirectory(prefix);
-  return mkdtempSync(join(realpathSync.native('/tmp'), prefix));
+  const root = mkdtempSync(join(realpathSync.native('/tmp'), prefix));
+  ownedTemporaryRoots.add(root);
+  return root;
 }
 
 /** Real directory traversal aliases without requiring Windows symlink privileges. */

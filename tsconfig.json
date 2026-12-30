@@ -34,6 +34,7 @@
     "scripts/ci/windows-startup-package.ts",
     "scripts/generate-unified-api.ts",
     "scripts/run-default-tests.ts",
+    "scripts/test-preload.ts",
     "scripts/run-unified-tests.ts",
     "scripts/run-runtime-workspace-script.ts",
     "scripts/run-owned-tests.ts",
