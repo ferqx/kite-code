@@ -29,6 +29,7 @@ import {
   parseNativePreviewLayout,
 } from '../src/native-preview-layout-bridge';
 import { deleteArchivedChat } from './caller/archive';
+import { type ConfirmStorage, manageStorage } from './caller/storage';
 import { decodeNativeRequest, exact, record } from './decode-native-request';
 import type { DesktopFileApplicationHost } from './desktop-file-applications';
 import {
@@ -294,6 +295,7 @@ export function registerNativeIpc(options: {
   writeSessionMarkdown?: (text: string) => void;
   assertRequestAllowed?: (request: NativeRequest) => void;
   confirmLibraryRemoval?: (label: string) => Promise<boolean>;
+  confirmStorage?: ConfirmStorage;
   confirmArchiveDeletion?: (label: string) => Promise<boolean>;
   confirmWorkspaceRemoval?: (label: string) => Promise<boolean>;
   confirmProviderRemoval?: (summary: { label: string; modelCount: number }) => Promise<boolean>;
@@ -1042,6 +1044,13 @@ export function registerNativeIpc(options: {
             return confirmed;
           },
         );
+      } else if (
+        request.method === 'settings.storage.trees' ||
+        request.method === 'settings.storage.inspect' ||
+        request.method === 'settings.storage.deleteTrees' ||
+        request.method === 'settings.storage.deleteChats'
+      ) {
+        value = await manageStorage(caller, request, checkSender, options.confirmStorage);
       } else if (request.method === 'settings.archive.delete') {
         if (!options.confirmArchiveDeletion) throw Error('native_host_operation_unavailable');
         value = await deleteArchivedChat(caller, request, async (label) => {

@@ -16,6 +16,7 @@ import {
   isNativeRegistryPackageConfiguration,
   type NativePluginProgress,
 } from './plugin-bridge';
+import { storageGroups, treeStates } from './storage-usage';
 
 export const nativeSettingsPresentChannel = 'kite:native:settings-present';
 export const nativeSettingsPrewarmChannel = 'kite:native:settings-prewarm';
@@ -110,6 +111,11 @@ const methodNames = [
   'settings.archive.restore',
   'settings.archive.delete',
   'settings.general.fileApplications.read',
+  'settings.storage.trees',
+  'settings.storage.inspect',
+  'settings.storage.deleteChats',
+  'settings.storage.deleteTrees',
+  'settings.storage.read',
   'settings.general.mcpTls.read',
   'settings.general.mcpTls.save',
   'settings.general.shell.read',
@@ -197,6 +203,9 @@ const resultKinds: ReadonlySet<string> = new Set([
   'settings.archive.restored',
   'settings.archive.deletion',
   'settings.general.fileApplications',
+  'settings.storage.trees',
+  'settings.storage.deletion',
+  'settings.storage',
   'settings.general.mcpTls',
   'settings.general.shell',
   'settings.general.worktree',
@@ -406,6 +415,76 @@ export function isNativeSettingsState(v: unknown): v is NativeSettingsState {
   );
 }
 
+const treeCursor = (value: unknown) =>
+  typeof value === 'string' && /^(0|[1-9][0-9]{0,18})$/.test(value);
+const treeFingerprint = (value: unknown) =>
+  typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+function storageRequest(value: Record<string, unknown>) {
+  const common = ['method', 'generation', 'expectedStoreId'];
+  if (!scopeId(value.expectedStoreId)) return false;
+  switch (value.method) {
+    case 'settings.storage.read':
+      return keys(value, common);
+    case 'settings.storage.trees':
+      return keys(value, [...common, 'afterSeq']) && treeCursor(value.afterSeq);
+    case 'settings.storage.inspect':
+      return keys(value, [...common, 'commandId']) && scopeId(value.commandId);
+    case 'settings.storage.deleteChats':
+    case 'settings.storage.deleteTrees': {
+      const chats = value.method === 'settings.storage.deleteChats';
+      const targets = value.targets;
+      return (
+        keys(value, [...common, 'targets', ...(chats ? ['revision'] : [])]) &&
+        (!chats || count(value.revision)) &&
+        Array.isArray(targets) &&
+        targets.length > 0 &&
+        targets.length <= 50 &&
+        targets.every(
+          (t) =>
+            record(t) &&
+            scopeId(t.id) &&
+            (chats
+              ? keys(t, ['id'])
+              : keys(t, ['id', 'fingerprint']) && treeFingerprint(t.fingerprint)),
+        ) &&
+        new Set(targets.map((t) => t.id)).size === targets.length
+      );
+    }
+    default:
+      return false;
+  }
+}
+function storageTrees(value: Record<string, unknown>) {
+  return (
+    keys(value, ['kind', 'storeId', 'rows', 'next']) &&
+    scopeId(value.storeId) &&
+    (value.next === undefined || treeCursor(value.next)) &&
+    Array.isArray(value.rows) &&
+    value.rows.length <= 50 &&
+    value.rows.every(
+      (r) =>
+        record(r) &&
+        keys(r, ['commandId', 'path', 'status', 'fingerprint']) &&
+        scopeId(r.commandId) &&
+        typeof r.path === 'string' &&
+        r.path.length > 0 &&
+        r.path.length <= 16384 &&
+        treeStates.some((s) => s === r.status) &&
+        (r.status === 'ready' ? treeFingerprint(r.fingerprint) : r.fingerprint === undefined),
+    )
+  );
+}
+function storageDeletion(value: Record<string, unknown>) {
+  return (
+    keys(value, ['kind', 'storeId', 'applied', 'phase']) &&
+    scopeId(value.storeId) &&
+    Array.isArray(value.applied) &&
+    value.applied.length <= 50 &&
+    value.applied.every(scopeId) &&
+    ['applied', 'failed', 'unknown', 'cancelled'].some((p) => p === value.phase)
+  );
+}
+
 export function isNativeSettingsRequest(value: unknown): value is NativeSettingsRequest {
   return (
     record(value) &&
@@ -427,6 +506,7 @@ export function isNativeSettingsRequest(value: unknown): value is NativeSettings
       value.method !== 'settings.general.worktree.pick' &&
       value.method !== 'settings.general.fileApplications.read') ||
       keys(value, ['method', 'generation'])) &&
+    (!value.method.startsWith('settings.storage.') || storageRequest(value)) &&
     (value.method !== 'settings.general.mcpTls.read' ||
       (keys(value, ['method', 'generation', 'expectedStoreId']) &&
         scopeId(value.expectedStoreId))) &&
@@ -524,6 +604,9 @@ export function isNativeSettingsReply(v: unknown): v is NativeReply {
   if (!record(v.value)) return false;
   return typeof v.value.kind === 'string'
     ? resultKinds.has(v.value.kind) &&
+        (v.value.kind !== 'settings.storage.trees' || storageTrees(v.value)) &&
+        (v.value.kind !== 'settings.storage.deletion' || storageDeletion(v.value)) &&
+        (v.value.kind !== 'settings.storage' || storageReply(v.value)) &&
         (v.value.kind !== 'settings.archive' || archivePage(v.value)) &&
         (v.value.kind !== 'settings.archive.deletion' ||
           (keys(v.value, ['kind', 'storeId', 'sessionId', 'phase']) &&
@@ -557,6 +640,23 @@ export function isNativeSettingsReply(v: unknown): v is NativeReply {
             isNativePluginPythonPreparation(v.value.python))) &&
         (v.value.kind !== 'settings.userMcp.submission' || isMcpDisplaySubmission(v.value))
     : recovery(v.value);
+}
+
+function storageReply(value: Record<string, unknown>) {
+  const { capacity, free, available, sizes } = value;
+  return (
+    keys(value, ['kind', 'storeId', 'capacity', 'free', 'available', 'sizes']) &&
+    scopeId(value.storeId) &&
+    count(capacity) &&
+    capacity > 0 &&
+    count(free) &&
+    free <= capacity &&
+    count(available) &&
+    available <= free &&
+    record(sizes) &&
+    keys(sizes, [...storageGroups]) &&
+    storageGroups.every((key) => count(sizes[key]))
+  );
 }
 
 function archivePage(value: Record<string, unknown>) {

@@ -16,6 +16,8 @@ import './native-settings-layout.css';
 export type NativeSettingsPage =
   | 'general'
   | 'appearance'
+  | 'storage'
+  | 'worktrees'
   | 'archive'
   | 'network'
   | 'providers'
@@ -48,6 +50,8 @@ export function NativeSettingsLayout({
     general: { label: copy('general'), icon: 'preferences' },
     network: { label: copy('network'), icon: 'network' },
     appearance: { label: copy('appearance'), icon: 'appearance' },
+    storage: { label: copy('storage'), icon: 'storage' },
+    worktrees: { label: copy('worktree'), icon: 'worktrees' },
     archive: { label: copy('archiveChat'), icon: 'archive' },
     providers: { label: copy('providers'), icon: 'providers' },
     tools: { label: copy('settingsTools'), icon: 'tools' },
@@ -55,17 +59,27 @@ export function NativeSettingsLayout({
   } as const;
 
   const groups = [
-    { label: copy('app'), pages: ['general', 'appearance', 'archive'] },
-    { label: copy('settingsAgent'), pages: ['tools', 'environment'] },
+    { label: copy('app'), pages: ['general', 'appearance', 'archive', 'storage'] },
+    { label: copy('settingsAgent'), pages: ['tools', 'environment', 'worktrees'] },
     { label: copy('settingsConnections'), pages: ['providers', 'network'] },
   ] as const;
   const [search, setSearch] = useState('');
+  useLayoutEffect(() => {
+    if (page === 'worktrees') setSearch('');
+  }, [page]);
   const settings = useTranslation('settings');
   const language = useTranslation('language');
   const keywords = {
     general: [language('language'), copy('openWith')],
     appearance: [copy('theme')],
+    storage: [
+      copy('volumeCapacity'),
+      copy('storageDatabase'),
+      copy('storageBlobs'),
+      copy('storageAvailable'),
+    ],
     archive: [copy('searchArchive'), copy('archivedChats'), copy('findChat')],
+    worktrees: [copy('defaultTree'), copy('storageTrees')],
     environment: [copy('shell'), copy('defaultTree')],
     tools: [
       copy('computerControl'),

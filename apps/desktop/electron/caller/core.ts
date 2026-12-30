@@ -207,6 +207,7 @@ export class NativeCaller {
   outputLibraryRefreshDeadline?: number;
   readonly outputLibraryThumbnails = new OutputLibraryThumbnails();
   readonly outputDisplayVersions = new NativeOutputDisplayVersions();
+  readonly readStorage?: ReturnType<typeof import('../storage-usage').createStorageReader>;
   readonly readReplyPreview?: Awaited<
     ReturnType<typeof import('@kite-ai/service/paired').launchPairedService>
   >['readReplyPreview'];
@@ -327,7 +328,9 @@ export class NativeCaller {
     projectlessRoot?: string,
     trashProjectSkill?: NativeCaller['trashProjectSkill'],
     readReplyPreview?: NativeCaller['readReplyPreview'],
+    readStorage?: NativeCaller['readStorage'],
   ) {
+    this.readStorage = readStorage;
     this.readReplyPreview = readReplyPreview;
     this.trashProjectSkill = trashProjectSkill;
     this.projectlessRoot = projectlessRoot;

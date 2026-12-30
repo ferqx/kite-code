@@ -110,7 +110,8 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     method === 'webSearch.settings.save' ||
     method === 'webSearch.settings.test';
   if (
-    (method === 'settings.archive.read' ||
+    ((typeof method === 'string' && method.startsWith('settings.storage.')) ||
+      method === 'settings.archive.read' ||
       method === 'settings.archive.restore' ||
       method === 'settings.archive.delete') &&
     !isNativeSettingsRequest(value)
@@ -355,7 +356,9 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
   const resourceId = (value: unknown) =>
     typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
   if (
-    (method === 'settings.general.mcpTls.save' || method === 'settings.general.mcpTls.read') &&
+    (method === 'settings.storage.read' ||
+      method === 'settings.general.mcpTls.save' ||
+      method === 'settings.general.mcpTls.read') &&
     (!resourceId(input.expectedStoreId) ||
       (method === 'settings.general.mcpTls.save' && typeof input.enabled !== 'boolean'))
   )

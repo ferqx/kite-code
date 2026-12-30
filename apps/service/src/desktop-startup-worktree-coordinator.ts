@@ -57,6 +57,9 @@ interface Mutation {
   plan: WorktreePlan;
 }
 interface Evidence {
+  storageRemoval?: string;
+  storageRemoved?: boolean;
+  storageUnknown?: boolean;
   anchor?: ReturnType<typeof inspectWorktreeSource>;
   parent?: { path: string; identity: ReturnType<typeof worktreePathIdentity> };
   trustRevision?: string;
@@ -812,7 +815,8 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
       });
       for (const record of page) {
         if (record.storeId !== expectedStoreId) continue;
-        if (terminal(record)) settled.push(record);
+        if (terminal(record) && !(pendingOnly && facts(record).storageRemoval))
+          settled.push(record);
         else active.push(record);
       }
       if (settled.length > 512) settled.splice(0, settled.length - 512);
@@ -844,16 +848,18 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
     for (const record of pending) {
       if (service.signal.aborted) return;
       const { commandId, state } = record;
-      const lane = state === 'cleaning' ? 'cleanup' : 'preparation';
+      const recovering = state === 'accepted' && !!facts(record).storageRemoval;
+      const lane = state === 'cleaning' || recovering ? 'cleanup' : 'preparation';
       if (
         state === 'reserved' ||
+        removals.has(commandId) ||
         occupied.has(lane) ||
         drives.has(commandId) ||
         (retry.get(commandId)?.due ?? 0) > Date.now()
       )
         continue;
       occupied.add(lane);
-      const task = drive(record)
+      const task = (recovering ? settleRemoval(record) : drive(record))
         .then(
           () => {
             retry.delete(commandId);
@@ -995,11 +1001,194 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
     };
   }
 
+  // A storage deletion never reuses the partial-checkout recovery mode. Only
+  // the ordinary, fully checked Git removal may run after user confirmation.
+  type StorageRequest = Extract<
+    Parameters<StartupWorktreePort>[0],
+    { operation: 'storageList' | 'storageInspect' | 'storageRemove' }
+  >;
+  type StorageResult = NonNullable<Awaited<ReturnType<StartupWorktreePort>>['storage']>;
+  const removals = new Map<string, Promise<StorageResult>>();
+  function storageRow(record: StartupWorktreeAttempt): StorageResult['rows'][number] {
+    return {
+      commandId: record.commandId,
+      path: fileURLToPath(record.targetUri!),
+      status: 'checking',
+    };
+  }
+
+  async function prepareStorageRemoval(record: StartupWorktreeAttempt) {
+    const target = fileURLToPath(record.targetUri!);
+    const { anchor, allocation, customRoot } = facts(record);
+    if (!anchor || !allocation || !record.identity || !record.source)
+      throw new AgentError('worktree_target_changed');
+    const { source } = await inspectSource(record);
+    await trust(record);
+    const observed = worktreePathIdentity(target);
+    if (
+      !sameWorktreePathIdentity(allocation, observed, false) ||
+      record.identity.dev !== observed.dev ||
+      record.identity.ino !== observed.ino
+    )
+      throw new AgentError('worktree_target_changed');
+    const occupied = await runtime.listSessionExecutionRoots({
+      expectedStoreId: record.storeId,
+      target,
+      storageRemoval: true,
+    });
+    if (occupied.occupiedPath) throw new AgentError('worktree_occupied');
+    const signal = service.signal;
+    const worker = await options.worker({
+      source: source.root,
+      sessionId: record.sessionId,
+      signal,
+      customRoot,
+    });
+    const input = parseGitWorktreeInput({
+      action: 'remove',
+      key: worktreeDigest(record.commandId),
+      path: target,
+    });
+    if (!input) throw new AgentError('worktree_protocol_error');
+    const plan = planFrom(
+      gitResult(
+        await worker.execute(
+          { phase: 'prepare_remove', operationToken: token(record, 'storageInspect'), input },
+          { signal },
+        ),
+      ),
+      target,
+    );
+    const proof = (plan.evidence as { target?: { identity: typeof observed } }).target;
+    if (
+      plan.action !== 'remove' ||
+      !proof ||
+      !sameWorktreePathIdentity(allocation, proof.identity, false) ||
+      !sameDirectoryPath(plan.commonDir, anchor.commonDir)
+    )
+      throw new AgentError('worktree_target_changed');
+    const fingerprint = worktreeDigest([
+      record.storeId,
+      record.commandId,
+      record.revision,
+      plan.targetPath,
+      proof,
+    ]);
+    return { worker, plan, fingerprint };
+  }
+
+  // A lost reply can only be reconciled from the original gate. Never re-run Git.
+  async function settleRemoval(record: StartupWorktreeAttempt) {
+    const saved = facts(record);
+    const key = saved.storageRemoval;
+    if (!key || !record.targetUri || !record.source || !/^[a-f0-9]{64}$/.test(key))
+      throw new AgentError('worktree_protocol_error');
+    const gate = {
+      directory: join(dirname(fileURLToPath(record.targetUri)), '.kite-startup', key),
+      token: key,
+    };
+    const state = fenceStartupWorktreeGate(gate);
+    if (state.state === 'busy') throw new AgentError('worktree_busy');
+    const journal = state.journal;
+    if (journal?.repositoryLock) {
+      const anchor = inspectWorktreeSource(fileURLToPath(record.source.rootUri));
+      if (!saved.anchor || !sameWorktreeRepositoryAnchor(saved.anchor, anchor))
+        throw new AgentError('worktree_root_changed');
+      releaseRecordedWorktreeLock(anchor.commonDir, journal.repositoryLock);
+    }
+    const removed =
+      journal?.frame?.businessOutcome === 'succeeded' && journal.frame.details.removed === true;
+    const unknown =
+      !!journal?.repositoryLockStarted &&
+      !removed &&
+      journal.frame?.details.mutation !== 'not_started';
+    await change(record, { kind: 'finishRemoval', token: key, removed, unknown });
+    disposeStartupWorktreeGate(gate);
+    return removed;
+  }
+
+  async function manageStorage(input: StorageRequest): Promise<StorageResult> {
+    const { expectedStoreId: storeId } = input;
+    if (input.operation === 'storageList') {
+      const page = await runtime.listStartupWorktrees({
+        expectedStoreId: storeId,
+        subjectId,
+        afterSeq: input.afterSeq,
+        limit: 50,
+      });
+      const rows = page
+        .filter(
+          (r) =>
+            r.storeId === storeId &&
+            r.state === 'accepted' &&
+            r.targetUri &&
+            !facts(r).storageRemoved,
+        )
+        .map(storageRow);
+      return { storeId, rows, ...(page.length === 50 ? { next: page.at(-1)!.seq } : {}) };
+    }
+    const { commandId } = input;
+    const record = await runtime.getStartupWorktree(scope(storeId, commandId));
+    if (
+      !record ||
+      record.storeId !== storeId ||
+      record.subjectId !== subjectId ||
+      record.state !== 'accepted' ||
+      !record.targetUri ||
+      facts(record).storageRemoved
+    )
+      throw new AgentError('startup_worktree_missing');
+    const row = storageRow(record);
+    if (facts(record).storageRemoval || facts(record).storageUnknown) {
+      return { storeId, rows: [{ ...row, status: 'unknown' }] };
+    }
+    let prepared: Awaited<ReturnType<typeof prepareStorageRemoval>>;
+    try {
+      prepared = await prepareStorageRemoval(record);
+    } catch (error) {
+      const reason = code(error, '');
+      row.status =
+        reason === 'worktree_occupied'
+          ? 'occupied'
+          : reason === 'worktree_dirty'
+            ? 'dirty'
+            : 'unavailable';
+      return { storeId, rows: [row] };
+    }
+    if (input.operation === 'storageInspect')
+      return { storeId, rows: [{ ...row, status: 'ready', fingerprint: prepared.fingerprint }] };
+    if (!lease || input.fingerprint !== prepared.fingerprint)
+      throw new AgentError('worktree_target_changed');
+    const mutation = { token: token(record, 'storageRemove'), plan: prepared.plan };
+    const reserved = await change(record, { kind: 'reserveRemoval', token: mutation.token });
+    try {
+      await trust(reserved);
+      await runMutation(prepared.worker, 'remove', mutation, service.signal);
+    } catch (error) {
+      await settleRemoval(reserved);
+      throw error;
+    }
+    if (!(await settleRemoval(reserved))) throw new AgentError('worktree_removal_unconfirmed');
+    return { storeId, rows: [], removed: commandId };
+  }
+
   const port: StartupWorktreePort = async (input) => {
     if (service.signal.aborted) throw new AgentError('service_draining');
     const { expectedStoreId } = input;
     if ((await runtime.getMetadata()).storeId !== expectedStoreId)
       throw new AgentError('store_identity_mismatch');
+    if (input.operation === 'storageList' || input.operation === 'storageInspect')
+      return { attempts: [], storage: await manageStorage(input) };
+    if (input.operation === 'storageRemove') {
+      if (removals.has(input.commandId)) throw new AgentError('worktree_busy');
+      const task = manageStorage(input);
+      removals.set(input.commandId, task);
+      try {
+        return { attempts: [], storage: await task };
+      } finally {
+        removals.delete(input.commandId);
+      }
+    }
     if (input.operation === 'reserve') {
       const { operation: _operation, ...reservation } = input;
       const record = await runtime.reserveStartupWorktree(
@@ -1131,6 +1320,7 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
       service.abort();
       clearTimeout(timer);
       await running;
+      await Promise.allSettled(removals.values());
       await Promise.all([...drives.values()].map(({ task }) => task));
       lease?.release();
       lease = undefined;

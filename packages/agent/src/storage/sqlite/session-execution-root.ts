@@ -188,9 +188,11 @@ export function listSessionExecutionRoots(
   db: SqliteOperations,
   input: Parameters<Store['listSessionExecutionRoots']>[0],
 ) {
-  if (!exact(input, ['expectedStoreId', 'target', 'startupReservation'])) fail();
+  if (!exact(input, ['expectedStoreId', 'target', 'startupReservation', 'storageRemoval'])) fail();
   db.identity(input.expectedStoreId);
   const { target, startupReservation: own } = input;
+  if (input.storageRemoval !== undefined && (input.storageRemoval !== true || !target || own))
+    fail();
   if (target !== undefined && (!isAbsolute(target) || resolve(target) !== target)) fail();
   if (
     own &&
@@ -208,7 +210,8 @@ export function listSessionExecutionRoots(
     if (!uri(rootUri)) fail();
     const path = fileURLToPath(rootUri);
     if (path.includes('\0')) fail();
-    const overlaps = (p: string) => contains(target, p) || (!!own && contains(p, target));
+    const overlaps = (p: string) =>
+      contains(target, p) || ((!!own || !!input.storageRemoval) && contains(p, target));
     const match = overlaps(path) ? path : physical(path);
     if (!overlaps(match)) return false;
     result.occupiedPath = match;
@@ -239,6 +242,14 @@ export function listSessionExecutionRoots(
         .prepare<{ id: string }, [string]>(
           `SELECT MIN(e.scope_id) AS id FROM extension_record e
            WHERE e.extension_id=? AND e.scope_kind='host' AND e.key='current'
+           ${
+             input.storageRemoval
+               ? `AND NOT EXISTS (
+             SELECT 1 FROM session s WHERE s.id=e.scope_id AND s.delete_requested=1
+             AND NOT EXISTS (SELECT 1 FROM run r WHERE r.session_id=s.id AND r.is_active=1)
+           )`
+               : ''
+}
            GROUP BY json_extract(e.json,'$.effectiveRootUri')`,
         )
         .iterate(namespace)
@@ -318,7 +329,8 @@ export function assertNoExecutionRootRemoval(db: SqliteOperations, rootUri: stri
   );
   if (db.hasStartupWorktrees) {
     for (const row of db.rows(
-      "SELECT target_uri FROM startup_worktree WHERE state='cleaning' AND origin_store_id=? AND target_uri IS NOT NULL",
+      `SELECT target_uri FROM startup_worktree WHERE origin_store_id=? AND target_uri IS NOT NULL
+       AND (state='cleaning' OR (state='accepted' AND json_type(evidence_json,'$.storageRemoval')='text'))`,
       db.metadata().storeId,
     ))
       pending.push({ target: fileURLToPath(String(row.target_uri)), startup: 1 });

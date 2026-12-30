@@ -22,6 +22,17 @@ function validState(input: unknown): input is NativeGlobalDialogState {
   switch (value.kind) {
     case 'full-permission':
       return Object.keys(value).length === 4;
+    case 'storage-chats':
+    case 'storage-trees':
+      return (
+        Object.keys(value).length === 5 &&
+        Array.isArray(value.labels) &&
+        value.labels.length > 0 &&
+        value.labels.length <= 50 &&
+        value.labels.every(
+          (label) => typeof label === 'string' && label.length > 0 && label.length <= 16384,
+        )
+      );
     case 'library-removal':
     case 'archive-deletion':
     case 'workspace-removal':

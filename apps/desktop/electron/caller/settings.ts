@@ -617,6 +617,16 @@ export async function invokeSettings(
     case 'state':
       result = this.state();
       break;
+    case 'settings.storage.read': {
+      const storeId = request.expectedStoreId;
+      if (!this.readStorage || this.client.serverInfo?.storeId !== storeId)
+        throw new ClientError('native_host_operation_unavailable');
+      const usage = await this.readStorage();
+      if (this.client.serverInfo?.storeId !== storeId)
+        throw new ClientError('native_host_operation_unavailable');
+      result = { kind: 'settings.storage', storeId, ...usage };
+      break;
+    }
     case 'settings.general.mcpTls.read':
     case 'settings.general.mcpTls.save':
       if (!this.agentPlugins) throw new ClientError('native_host_operation_unavailable');
@@ -705,6 +715,10 @@ export async function invokeSettings(
       this.providers.cancelDiscovery(request.readId);
       result = null;
       break;
+    case 'settings.storage.trees':
+    case 'settings.storage.inspect':
+    case 'settings.storage.deleteTrees':
+    case 'settings.storage.deleteChats':
     case 'settings.archive.delete':
     case 'settings.providers.remove.confirm':
       throw new ClientError('native_host_operation_unavailable');

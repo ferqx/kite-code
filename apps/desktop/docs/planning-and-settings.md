@@ -2,6 +2,18 @@
 
 [Desktop 开发入口](../README.md) · [历史验证记录](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/apps/desktop/README.md#L2791-L3632)
 
+## Native 存储统计
+
+分段图只统计当前配置，卷容量另在折叠明细展示。刷新保留图例与展开状态。[浏览器几何回归](../test/settings-geometry.fixture.ts)按已知字节数核对色段宽度。
+
+「本地工作树 → 管理」通过[设置工作区](../src/native-settings-workspace.tsx)直接切换到 Agent 下的「工作树」页面，与侧栏入口共用页面和导航选中状态。该页复用执行环境的[默认工作树目录表单](../src/native-worktree-settings.tsx)，在下方显示受管工作树列表。存储页仅保留归档聊天的二级列表。
+
+[管理列表](../src/native-storage-management.tsx)只发归档会话 ID 与版本，或工作树创建命令 ID 与核验摘要。[Main](../electron/caller/storage.ts)从当前归档目录与配套服务重新解析目标，经[独立确认窗口](../../../packages/ui/src/desktop/FullPermissionConfirmationDialog.tsx)列出名称或路径。取消不提交，确认后按顺序复用[归档删除](../electron/caller/archive.ts)或[工作树移除](../../service/src/desktop-startup-worktree-coordinator.ts)。每项重新校验窗口、代际和 Store，出现失败或未知即停止，返回已完成的 ID。工作树路径只用于展示，界面不能指定文件系统路径或请求删除某类存储文件。
+
+[设置页](../src/native-storage-settings.tsx)按需请求 `settings.storage.read`。[Main](../electron/main.ts) 将当前配置目录绑定到[只读统计](../electron/storage-usage.ts)，同一 Caller 的并发请求共用一次扫描。[请求处理](../electron/caller/settings.ts)核对 Store 与 generation，[设置桥](../src/native-settings-bridge.ts)仅传递容量和分类字节数，不接受自定义路径。目录遍历与卷统计是采样，文件并发变化时不保证同一时刻的快照。
+
+卷的已用、可用、保留字节分别由 `statfs` 的 `blocks - bfree`、`bavail`、`bfree - bavail` 乘以 `bsize` 得到。配置目录按顶层名称归类，`core.db` 及其 WAL、SHM 和回滚日志归入核心数据库，`blobs` 归入对象存储，`desktop-private` 归入桌面私有数据，其余归入其他文件。每个普通文件目录项按逻辑长度计一次。见[文件与请求回归](../test/storage-usage.test.ts)和[设置交互回归](../test/isolated/native-storage-settings-dom.test.tsx)。
+
 ## Native Skills 只读目录
 
 输入框的 `@` 技能候选由 [NativeCaller](../electron/native-caller.ts) 读取完整技能目录，按可用性和筛选词返回候选。未选项目的新对话通过既有用户目录按同一 revision 读取各页，仅返回可用的内置和用户级技能。选择项目后使用该工作区的候选查询，候选缓存随作用域切换，发送时仍按目标项目核验技能 ID。[Main 回归](../test/native-caller.test.ts)核对两类目录、筛选和分页，[新对话 DOM 回归](../test/isolated/native-new-conversation-dom.test.tsx)核对未选项目时等待、失败重试、选中技能、焦点和切换项目后的草稿与候选。

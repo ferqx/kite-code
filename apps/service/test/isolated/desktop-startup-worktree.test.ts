@@ -929,6 +929,74 @@ async function holdWindowsRemoval(
       expect(git('rev-parse', 'HEAD')).toBe(sourceHead);
       expect(readFileSync(join(source, 'tracked.txt'), 'utf8')).toBe('source-local\n');
 
+      const inventory = async () =>
+        (await coordinator.port({ operation: 'storageList', expectedStoreId, afterSeq: '0' }))
+          .storage!.rows;
+      const tree = { expectedStoreId, commandId: 'independent-input' };
+      const inspect = async () =>
+        (await coordinator.port({ operation: 'storageInspect', ...tree })).storage!.rows[0]!;
+      expect((await inventory()).map((r) => r.path)).toContain(independentTarget);
+      expect((await inspect()).status).toBe('occupied');
+      await runtime.deleteSession({
+        expectedStoreId,
+        subjectId,
+        commandId: 'retire-independent',
+        sessionId: 'independent',
+        ifRevision: (await runtime.getSession('independent'))!.controlRevision,
+      });
+      // An interrupted reservation before launch must be retired without dispatching Git.
+      await coordinator.close();
+      const pendingRemoval = await runtime.advanceStartupWorktree({
+        ...tree,
+        subjectId,
+        expectedRevision: (await attempt(tree.commandId))!.revision,
+        change: { kind: 'reserveRemoval', token: 'a'.repeat(64), ownerId: 'prior-service' },
+      });
+      coordinator = createDesktopStartupWorktreeCoordinator(coordinatorOptions);
+      coordinator.start();
+      const recoveryDeadline = Date.now() + fixtureTimeout;
+      while (
+        (await attempt(tree.commandId))!.revision === pendingRemoval.revision &&
+        Date.now() < recoveryDeadline
+      )
+        await Bun.sleep(30);
+      expect(existsSync(independentTarget)).toBe(true);
+      const checked = await inspect();
+      expect(checked, JSON.stringify(workerFailures)).toMatchObject({
+        status: 'ready',
+        path: independentTarget,
+      });
+      const remove = {
+        operation: 'storageRemove' as const,
+        ...tree,
+        fingerprint: checked.fingerprint!,
+      };
+      const localFile = join(independentTarget, 'keep.txt');
+      writeFileSync(localFile, 'keep');
+      expect((await coordinator.port(remove)).storage?.rows[0]?.status).toBe('dirty');
+      expect(readFileSync(localFile, 'utf8')).toBe('keep');
+      unlinkSync(localFile);
+      expect(
+        await coordinator.port({ ...remove, fingerprint: '0'.repeat(64) }).then(
+          () => '',
+          (e) => e.code,
+        ),
+      ).toBe('worktree_target_changed');
+      expect(existsSync(independentTarget)).toBe(true);
+      expect(
+        (await coordinator.port({ ...remove, fingerprint: (await inspect()).fingerprint! })).storage
+          ?.removed,
+      ).toBe(tree.commandId);
+      expect(existsSync(independentTarget)).toBe(false);
+      expect((await inventory()).map((r) => r.path)).not.toContain(independentTarget);
+      expect(git('rev-parse', 'main')).toBe(sourceHead);
+      expect(
+        await coordinator.port(remove).then(
+          () => '',
+          (e) => e.code,
+        ),
+      ).toBe('startup_worktree_missing');
+
       await start('legacy-input', 'legacy');
       const legacyDeadline = Date.now() + fixtureTimeout;
       while (!stoppingAfterLegacyCreate && Date.now() < legacyDeadline) await Bun.sleep(50);

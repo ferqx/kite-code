@@ -857,6 +857,7 @@ export interface Store {
   listSessionExecutionRoots(
     input: WriteContext & {
       target?: string;
+      storageRemoval?: true;
       startupReservation?: { sessionId: string; targetUri: string };
     },
   ): Promise<{

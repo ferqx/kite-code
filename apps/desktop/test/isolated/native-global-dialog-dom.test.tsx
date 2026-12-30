@@ -326,3 +326,21 @@ test('workspace removal uses the shared warning, fixed copy and explicit Cancel/
     await f.close();
   }
 });
+
+test('storage confirmations display only selected targets and default to keeping them', async () => {
+  const f = await fixture();
+  try {
+    for (const kind of ['storage-trees', 'storage-chats'] as const) {
+      await f.show({ ...state(kind), kind, labels: ['one', 'two'] });
+      await f.frame();
+      expect(
+        [...document.querySelectorAll('.dialog-description bdi')].map((n) => n.textContent),
+      ).toEqual(['one', 'two']);
+      expect(document.activeElement).toBe(f.button('取消'));
+      await act(async () => f.button('取消').click());
+      expect(f.events.at(-1)).toEqual(['decision', kind, false]);
+    }
+  } finally {
+    await f.close();
+  }
+});

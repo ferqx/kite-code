@@ -31,6 +31,7 @@ export type ApplicationConfirmationDialogProps = ConfirmationProps & {
 } & (
     | { kind: 'full-permission'; language: DialogLanguage }
     | { kind: 'library-removal'; label: string }
+    | { kind: 'storage-chats' | 'storage-trees'; labels: string[] }
     | { kind: 'archive-deletion'; label: string }
     | { kind: 'workspace-removal'; label: string }
     | { kind: 'provider-removal'; label: string; modelCount: number }
@@ -111,6 +112,37 @@ function confirmationCopy(props: ApplicationConfirmationDialogProps, language: L
       description: translate(language, 'permissions', 'fullDescription'),
       cancel: translate(language, 'permissions', 'cancel'),
       confirm: translate(language, 'permissions', 'fullConfirm'),
+    };
+  if ('labels' in props)
+    return {
+      title: translate(
+        language,
+        'common',
+        props.kind === 'storage-chats' ? 'storageConfirmChats' : 'storageConfirmTrees',
+      ),
+      description: (
+        <>
+          <span
+            style={{
+              display: 'block',
+              maxHeight: '28vh',
+              overflow: 'auto',
+              overflowWrap: 'anywhere',
+            }}
+          >
+            {props.labels.map((label, index) => (
+              <bdi key={String(index) + label} style={{ display: 'block' }}>
+                {label}
+              </bdi>
+            ))}
+          </span>
+          {props.kind === 'storage-chats'
+            ? translate(language, 'activity', 'theChatAndItsHistoryWillBe')
+            : translate(language, 'common', 'storageTreeWarning')}
+        </>
+      ),
+      cancel: translate(language, 'permissions', 'cancel'),
+      confirm: translate(language, 'native', 'delete'),
     };
   const name = props.label;
   if (props.kind === 'library-removal') {
