@@ -22,6 +22,8 @@ import {
 import {
   assertStableDialogOpening,
   expectNavigationAlignment,
+  expectSettingsClear,
+  expectSettingsInsets,
   sampleDialogOpening,
 } from './sidebar-navigation.fixture';
 
@@ -1808,21 +1810,17 @@ export async function verifySidebarActions(browser: Browser, url: string, artifa
       const sidebarColor = await page
         .locator('#navigation .sidebar')
         .evaluate((node) => getComputedStyle(node).backgroundColor);
-      await expect(page.locator('.native-settings-rail')).toHaveCSS(
-        'background-color',
-        sidebarColor,
-      );
-      await expect(page.locator('.native-settings-title')).toHaveCSS(
-        'background-color',
-        sidebarColor,
-      );
+      const settingsRail = page.locator('.native-settings-rail');
+      await expect(settingsRail).toHaveCSS('background-color', sidebarColor);
+      const settingsTitle = page.locator('.native-settings-title');
+      await expect(settingsTitle).toHaveCSS('background-color', sidebarColor);
       await expectNavigationColor(settingsLabels);
       await expectNavigationColor(settingsHeadings, headingColor);
-      const settingsActions = page.locator('.native-settings-rail .sidebar-navigation-action');
+      const settingsActions = settingsRail.locator('.sidebar-navigation-action');
       await expectNavigationAlignment(settingsActions);
-      await page.locator('html').evaluate((node) => {
-        node.dataset.platform = 'windows';
-      });
+      await expectSettingsInsets(primaryActions.first(), generalCategory);
+      await page.setViewportSize({ width: 900, height: 851 });
+      await expect(settingsRail).toHaveCSS('width', '200px');
       await page.setViewportSize({ width: 1280, height: 851 });
       const dialogPixelTop = await page
         .getByRole('dialog', { name: '设置', exact: true })
@@ -1831,20 +1829,24 @@ export async function verifySidebarActions(browser: Browser, url: string, artifa
       await expectNavigationAlignment(settingsActions);
       assert.deepEqual(await rowStyle(appearanceCategory), primaryRow);
       assert.deepEqual(
-        await headingStyle(
-          page.locator('.native-settings-rail .sidebar-navigation-heading').first(),
-        ),
+        await headingStyle(settingsRail.locator('.sidebar-navigation-heading').first()),
         primaryHeading,
       );
-      const settingsGroup = page
-        .locator('.native-settings-rail section.sidebar-navigation-list')
-        .first();
+      const settingsGroup = settingsRail.locator('section.sidebar-navigation-list').first();
       await expect(settingsGroup).toHaveCSS('row-gap', '2px');
       await expectNavigationBackground(generalCategory, selectedBackground);
       await expectPressBackground(generalCategory, selectedBackground, selectedBackground);
       await expectPressBackground(appearanceCategory, highlightBackground, transparent);
       await expectNavigationBackground(generalCategory, selectedBackground);
       const settingsSearch = page.getByRole('searchbox', { name: '搜索设置' });
+      await expect(settingsSearch).toHaveCSS('background-color', transparent);
+      await expect(settingsSearch).toHaveCSS('box-shadow', /1px inset/);
+      const radius = await settingsSearch.evaluate((el) => getComputedStyle(el).borderRadius);
+      const bounds = await settingsSearch.boundingBox();
+      assert.ok(bounds && Number.parseFloat(radius) >= bounds.height / 2);
+      assert.equal(bounds.width, (await generalCategory.boundingBox())?.width);
+      assert.equal((await settingsGroup.boundingBox())!.y - bounds.y - bounds.height, 16);
+      await expectSettingsClear(settingsRail, settingsSearch);
       await settingsSearch.fill('浏览器');
       await expect(settingsActions).toHaveText(['工具与能力']);
       await settingsSearch.press('Escape');
@@ -1897,7 +1899,7 @@ export async function verifySidebarActions(browser: Browser, url: string, artifa
       await expect(system).toBeChecked();
       await expect(themeRoot).toHaveAttribute('data-theme', theme);
       assert.equal(await page.evaluate(() => localStorage.getItem('kite.desktop.theme')), 'system');
-      await page.locator('.native-settings-rail').screenshot({
+      await settingsRail.screenshot({
         path: path.join(artifact, `sidebar-${theme}-settings-color.png`),
       });
       await page.setViewportSize({ width: 420, height: 740 });

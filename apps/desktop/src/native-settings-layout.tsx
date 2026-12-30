@@ -1,6 +1,7 @@
 import {
   Button,
   Input,
+  NAVIGATION_MIN_WIDTH,
   SettingsActionIcon,
   SettingsNavigationIcon,
   SidebarNavigationAction,
@@ -8,7 +9,15 @@ import {
   SidebarNavigationList,
 } from '@kite-ai/ui/desktop';
 import { useTranslation } from '@kite-ai/ui/desktop/messages';
-import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from 'react';
+import {
+  type CSSProperties,
+  type KeyboardEvent,
+  type ReactNode,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { flushSync } from 'react-dom';
 import { NativeSettingsDetailNavigation } from './native-settings-heading';
 import './native-settings-layout.css';
@@ -60,6 +69,17 @@ export function NativeSettingsLayout({
     { label: copy('settingsConnections'), pages: ['providers', 'network'] },
   ] as const;
   const [search, setSearch] = useState('');
+  const searchInput = useRef<HTMLInputElement>(null);
+  const clearSearch = () => {
+    setSearch('');
+    searchInput.current?.focus({ preventScroll: true });
+  };
+  const handleSearchKey = (event: KeyboardEvent) => {
+    if (event.key !== 'Escape' || !search) return;
+    event.preventDefault();
+    event.stopPropagation();
+    clearSearch();
+  };
   const settings = useTranslation('settings');
   const language = useTranslation('language');
   const keywords = {
@@ -140,6 +160,7 @@ export function NativeSettingsLayout({
   return (
     <div
       className="settings desktop-settings native-settings-layout"
+      style={{ '--settings-rail-width': `${NAVIGATION_MIN_WIDTH}px` } as CSSProperties}
       data-narrow-screen={showCategories ? 'categories' : 'page'}
     >
       <header className="native-settings-titlebar">
@@ -175,21 +196,33 @@ export function NativeSettingsLayout({
         </Button>
       </header>
       <aside className="native-settings-rail">
-        <Input
-          data-settings-search=""
-          type="search"
-          aria-label={copy('searchSettings')}
-          placeholder={copy('searchSettings')}
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Escape' && search) {
-              event.preventDefault();
-              event.stopPropagation();
-              setSearch('');
-            }
-          }}
-        />
+        <div className="relative mb-[16px] flex items-center">
+          <Input
+            ref={searchInput}
+            variant="outline"
+            className="rounded-full pe-8 [&::-webkit-search-cancel-button]:hidden"
+            data-settings-search=""
+            type="search"
+            aria-label={copy('searchSettings')}
+            placeholder={copy('searchSettings')}
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            onKeyDown={handleSearchKey}
+          />
+          {search && (
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              className="absolute end-1 rounded-full text-muted-foreground"
+              data-settings-search-clear=""
+              aria-label={settings('clearSearch')}
+              onClick={clearSearch}
+              onKeyDown={handleSearchKey}
+            >
+              <SettingsActionIcon name="clear" />
+            </Button>
+          )}
+        </div>
         {!visibleGroups.length && <p role="status">{copy('noSettingsFound')}</p>}
         <SidebarNavigationList aria-label={copy('categories')} ref={categoriesNav}>
           {visibleGroups.map((group) => (

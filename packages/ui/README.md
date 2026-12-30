@@ -186,7 +186,11 @@ Shell 工具行与当前工具的思维链摘要使用原命令或已核实的�
 
 桌面会话搜索通过 `@kite-ai/ui/desktop/session-search` [专用入口](src/desktop/SessionSearch.tsx) 复用搜索面板，桌面 bundle 同步产出 `SessionSearch.js`，不依赖桌面总出口或会话 Markdown。普通 Web 使用本地对话框；Native 的窗口层序和当前目录准入由 [Desktop owner](../../apps/desktop/docs/window-and-navigation.md#侧栏会话搜索) 负责。
 
-公共 Input、Textarea 和 SelectTrigger 通过 [form-control](src/desktop/components/ui/form-control.ts) 共用 `ui-form-control` 标记、字体和 8px 圆角。默认 Button、单行 Input 和 SelectTrigger 的高度统一为 2rem（32px）。删除、移除、卸载、放弃修改和完全访问确认框与单字段命名弹窗共用 `compact-dialog`，最大宽度为 420px，标题下展示操作说明，右上角提供关闭按钮。输入框用占位提示和无障碍名称标明字段，保留必填校验，省略单独的标签和星号。其他居中表单用 `dialog-field` 将可见标签与控件关联，标签为 13px，距控件 7px。必填字段用红色星号标识并设置 `required`，选填字段不加星号。单行输入框圆角为 10px。底部操作按钮靠右排列，取消使用描边，提交使用实色，危险操作保留危险样式。按钮默认高 32px，长文案换行时按内容增高。独立字段与原生文本框沿用[桌面样式](src/desktop/style.css)的 `--field-background`，不画边框和阴影。键盘聚焦时使用 `--field-focus-background`，无效字段优先显示 `--error-background`。嵌入式编辑器由外层绘制底色，选择菜单顶部的搜索框保持透明。强制颜色模式下使用系统轮廓。公共Select的浮层选项直接消费同一圆角token。右栏表单与底栏沿用RightSidebar背景，容器只提供布局和表单内选择器形态变量，PillSelectTrigger在表单内使用常规圆角。
+公共 Input、Textarea 和 SelectTrigger 通过 [form-control](src/desktop/components/ui/form-control.ts) 共用 `ui-form-control` 标记、字体和 8px 圆角。默认 Button、单行 Input 和 SelectTrigger 的高度统一为 2rem（32px）。删除、移除、卸载、放弃修改和完全访问确认框与单字段命名弹窗共用 `compact-dialog`，最大宽度为 420px，标题下展示操作说明，右上角提供关闭按钮。输入框用占位提示和无障碍名称标明字段，保留必填校验，省略单独的标签和星号。其他居中表单用 `dialog-field` 将可见标签与控件关联，标签为 13px，距控件 7px。必填字段用红色星号标识并设置 `required`，选填字段不加星号。单行输入框圆角为 10px。底部操作按钮靠右排列，取消使用描边，提交使用实色，危险操作保留危险样式。按钮默认高 32px，长文案换行时按内容增高。默认情况下，独立字段与原生文本框沿用[桌面样式](src/desktop/style.css)的 `--field-background`，不画边框和阴影。键盘聚焦时使用 `--field-focus-background`，无效字段优先显示 `--error-background`。
+
+[Input](src/desktop/components/ui/input.tsx) 的 `variant="outline"` 适用于透明描边输入框。常态、聚焦和输入时背景均保持透明，始终使用 `--border` 绘制 1px 内描边，聚焦时不改变描边颜色或粗细。无效字段仍优先显示错误背景。设置侧栏搜索框使用该变体，胶囊圆角与清除按钮的布局由调用方负责。未指定 `variant` 时沿用默认填充样式。
+
+嵌入式编辑器由外层绘制底色，选择菜单顶部的搜索框保持透明。强制颜色模式下使用系统轮廓。公共Select的浮层选项直接消费同一圆角token。右栏表单与底栏沿用RightSidebar背景，容器只提供布局和表单内选择器形态变量，PillSelectTrigger在表单内使用常规圆角。
 
 公共控件自行负责图文对齐：[Select](src/desktop/components/ui/select.tsx)的箭头保持块级、不可收缩的14px图标，选项勾选由Radix `ItemIndicator asChild`直接挂到SVG；[DropdownMenu](src/desktop/components/ui/dropdown-menu.tsx)的单选与复选标记同样消费 `--ui-icon-size` 并在固定图标位中居中，消除行内SVG基线产生的额外高度。胶囊选择器的 `.pill-select-label` 使用 `text-align: start`，在宽控件与长名称截断时仍紧随前置图标；[TabsTrigger](src/desktop/components/ui/tabs.tsx)与[Badge](src/desktop/components/ui/badge.tsx)分别提供6px、4px图文间距。其他按钮、输入与控件行高继续由原组件维护。
 

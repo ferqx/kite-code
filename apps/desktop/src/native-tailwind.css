@@ -1262,8 +1262,9 @@ html[data-native-window]:is([data-platform="macos"], [data-platform="windows"])
   padding-inline: 0;
 }
 
-html:is([data-platform="macos"], [data-platform="windows"]) .kite-client .sidebar,
-html[data-platform="windows"] .kite-client .native-settings-rail {
+html:is([data-platform="macos"], [data-platform="windows"])
+  .kite-client
+  :is(.sidebar, .native-settings-layout) {
   --sidebar-inline-padding: 6px;
 }
 
