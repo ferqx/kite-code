@@ -43,6 +43,7 @@ type Context = {
   inheritedSource?: string;
   catalogueResource?: Record<string, Json>;
   catalogueTarget?: Record<string, Json>;
+  agentDirectory?: Record<string, Json>;
   command: unknown;
   readOnly?: boolean;
 };
@@ -712,6 +713,11 @@ export function classifyToolAction(
         id,
         {
           target: input.agentId ?? input.taskName ?? input.target ?? null,
+          ...(context.agentDirectory &&
+          typeof input.agentId === 'string' &&
+          context.agentDirectory.target === input.agentId
+            ? { agentDirectory: context.agentDirectory }
+            : {}),
           preset: input.preset ?? null,
           sensitive: marked,
         },
