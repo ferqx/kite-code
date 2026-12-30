@@ -1,4 +1,16 @@
 export default {
+  'updateOverall': '总进度 {percent}%',
+  'updateTransfer': '正在下载',
+  'updateVerify': '正在校验安装包',
+  'updateReady': '已下载，可以安装',
+  'updateFailed': '更新包下载或校验失败',
+  'updatePrepare': '正在准备安装',
+  'updateExiting': '正在退出 Kite',
+  'updateKite': '更新至 v{version}',
+  'updateQuitDetail':
+    '下载和校验期间，会话照常运行。校验通过后，Kite 将停止正在运行的会话，自动安装更新并重启。',
+  'updateConfirm': '确认',
+  'updateOpenFailed': '无法启动自动更新。请重新打开 Kite 后重试。',
   'referenceDraft': '加入草稿',
   'webAnnotationSnapshot': '网页注释-{id}-快照.jpg',
   'pdfSelectionImage': 'PDF 选区.png',

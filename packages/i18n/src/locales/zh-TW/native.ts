@@ -1,4 +1,16 @@
 export default {
+  'updateOverall': '總進度 {percent}%',
+  'updateTransfer': '正在下載',
+  'updateVerify': '正在驗證安裝套件',
+  'updateReady': '已下載，可以安裝',
+  'updateFailed': '更新套件下載或驗證失敗',
+  'updatePrepare': '正在準備安裝',
+  'updateExiting': '正在結束 Kite',
+  'updateKite': '將 Kite 更新至 {version}',
+  'updateQuitDetail':
+    '下載和驗證期間，工作階段會繼續執行。驗證通過後，Kite 會停止執行中的工作階段，自動安裝更新並重新啟動。',
+  'updateConfirm': '確認',
+  'updateOpenFailed': '無法啟動自動更新。請重新開啟 Kite 後再試。',
   'referenceDraft': '加入草稿',
   'webAnnotationSnapshot': '網頁註解-{id}-快照.jpg',
   'pdfSelectionImage': 'PDF 選取範圍.png',

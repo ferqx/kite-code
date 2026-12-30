@@ -10,7 +10,8 @@ import {
 import { openPrivateData } from '../electron/private-data';
 import { acquireDesktopProfileAccess } from '../electron/profile-access';
 
-const [profileJson, bunExecutable, bunSha256, helperPath, helperSha256] = process.argv.slice(2);
+const [profileJson, bunExecutable, bunSha256, helperPath, helperSha256, windowsAsset] =
+  process.argv.slice(2);
 const profile = JSON.parse(profileJson!),
   path = selectProfile(profile).profilePath;
 const acquire = () =>
@@ -20,9 +21,10 @@ const acquire = () =>
     bunSha256: bunSha256!,
     helperPath: helperPath!,
     helperSha256: helperSha256!,
+    ...(windowsAsset ? { windowsAsset: JSON.parse(windowsAsset) } : {}),
   });
 let access = await acquire(),
-  data = openPrivateData(path, access);
+  data = openPrivateData(path, access, true);
 const identity = {
   storeId: 'store-A',
   sessionId: 's',
@@ -206,5 +208,8 @@ data = openPrivateData(path, access);
 await assert.rejects(data.fileRecoveries(), /draft_storage_unavailable/);
 assert.throws(() => data.creations(), /draft_storage_unavailable/);
 data.close();
+access.close();
+access = await acquire();
+assert.throws(() => openPrivateData(path, access, true), /desktop_update_private_data_unavailable/);
 access.close();
 console.log('file-recovery-private-node-qualified');

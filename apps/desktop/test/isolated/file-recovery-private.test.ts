@@ -4,9 +4,11 @@ import { readFileSync, realpathSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { acquireProfileAccess } from '@kite-ai/agent/profile-access';
+import { initializeDesktopBuildEnvironment } from '../../../../scripts/development/windows-desktop-environment';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { buildWindowsAccess } from '../../scripts/build-windows-access';
 
-test('actual Node DB7 validates all leg digests, original PK/UTF8, monotone CAS, capacity and cold unknown without reissuing', async () => {
+test('Node validates private storage, recovery intents and strict trial admission on cold open', async () => {
   const root = realpathSync(temporaryDirectory('kite-native-files-private-'));
   try {
     const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'owned' });
@@ -34,6 +36,13 @@ test('actual Node DB7 validates all leg digests, original PK/UTF8, monotone CAS,
     const sha = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex'),
       bun = realpathSync(process.execPath),
       helperPath = join(root, 'helper.js');
+    let windowsAsset: string | undefined;
+    if (process.platform === 'win32') {
+      const env = { ...process.env };
+      initializeDesktopBuildEnvironment({ env });
+      const asset = await buildWindowsAccess(root, env.KITE_WINDOWS_MSVC, false, env);
+      windowsAsset = JSON.stringify({ path: join(root, asset.relativePath), sha256: asset.sha256 });
+    }
     const child = Bun.spawn(
         [
           realpathSync(Bun.which('node')!),
@@ -43,6 +52,7 @@ test('actual Node DB7 validates all leg digests, original PK/UTF8, monotone CAS,
           sha(bun),
           helperPath,
           sha(helperPath),
+          ...(windowsAsset ? [windowsAsset] : []),
         ],
         { stdout: 'pipe', stderr: 'pipe' },
       ),
@@ -61,4 +71,4 @@ test('actual Node DB7 validates all leg digests, original PK/UTF8, monotone CAS,
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-}, 20000);
+}, 60000);

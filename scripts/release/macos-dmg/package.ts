@@ -5,6 +5,8 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
+  readFileSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -16,6 +18,7 @@ import { acquireArtifactAccess } from '@kite-ai/agent/artifact-access';
 import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-assets';
 import { macosDesktopRuntimeEntries } from '@kite-ai/service/runtime-assets';
 import { verifyPackagedGoogleOAuth } from '../../../apps/desktop/scripts/google-oauth-package';
+import { verifyDesktopCoreBaseline } from '../../../packages/agent/src/maintenance/desktop-upgrade-policy';
 import { verifyDesktopUndici } from '../desktop-runtime';
 import { runNativeRelease } from '../native';
 import { rejectBundleOutput } from '../terminal-paths';
@@ -23,7 +26,9 @@ import {
   assertDeveloperIdIdentity,
   createMacosCodeSigner,
   type MacosCodeSigner,
+  notarizeMacosApp,
   notarizeMacosImage,
+  verifyStapledApp,
 } from './code-signing';
 import { launcherDeploymentTarget, macosMinimumSystemVersion } from './mach-o';
 import { verifyMacosRendererPages } from './renderer-pages';
@@ -53,6 +58,13 @@ function bundlePlist(version: string, minimumSystemVersion: string) {
 `;
 }
 
+export function archiveApplication(app: string, zip: string) {
+  return run(
+    ['/usr/bin/ditto', '-c', '-k', '--sequesterRsrc', '--keepParent', app, zip],
+    'macos_update_zip_build_failed',
+  );
+}
+
 async function imageDigest(image: string) {
   const checksum = createHash('sha256');
   for await (const bytes of createReadStream(image)) checksum.update(bytes);
@@ -80,13 +92,18 @@ export async function buildMacosDmg(
   return buildMacosDmgCandidate(root, values, {
     code: createMacosCodeSigner(identity),
     notarize: (image) => notarizeMacosImage(image, profile),
+    notarizeApp: (zip, app) => notarizeMacosApp(zip, app, profile),
   });
 }
 
 export async function buildMacosDmgCandidate(
   root: string,
   values: MacosDmgInputs,
-  signing?: { code: MacosCodeSigner; notarize?: (image: string) => string },
+  signing?: {
+    code: MacosCodeSigner;
+    notarize?: (image: string) => string;
+    notarizeApp?: (zip: string, app: string) => string;
+  },
 ) {
   if (process.platform !== 'darwin' || !['arm64', 'x64'].includes(process.arch))
     throw Error('macos_dmg_target_unsupported');
@@ -149,6 +166,27 @@ export async function buildMacosDmgCandidate(
         ],
         'macos_dmg_launcher_build_failed',
       );
+      const updateHelper = join(contents, 'MacOS/KiteUpdate');
+      await run(
+        [
+          '/usr/bin/xcrun',
+          'clang',
+          '-arch',
+          'arm64',
+          `-mmacosx-version-min=${launcherDeploymentTarget}`,
+          '-O2',
+          '-fobjc-arc',
+          '-framework',
+          'AppKit',
+          '-framework',
+          'Security',
+          join(import.meta.dir, 'update.m'),
+          '-o',
+          updateHelper,
+        ],
+        'macos_dmg_update_helper_build_failed',
+      );
+      signing.code.sign(updateHelper, 'code');
     } else writeFileSync(executable, launcher, { mode: 0o755 });
     writeFileSync(join(resources, '.use-native.lock'), '', { mode: 0o600 });
     symlinkSync('/Applications', join(volume, 'Applications'));
@@ -202,6 +240,11 @@ export async function buildMacosDmgCandidate(
       'macos_dmg_finder_layout_failed',
     );
     if (signing) {
+      verifyDesktopCoreBaseline((id) =>
+        readFileSync(
+          join(stagedNative, 'terminal/code/@kite-ai/agent/storage/migrations', id + '.sql'),
+        ),
+      );
       signing.code.sign(app, 'code');
       signing.code.verifyApp(app);
       if (verifyNativeRuntimeBundle(stagedNative).digest !== bundle.digest)
@@ -210,6 +253,38 @@ export async function buildMacosDmgCandidate(
 
     const published = join(work, 'output');
     mkdirSync(published);
+    // Build both distribution formats from the same stapled outer Kite.app.
+    // Unsigned internal builds must never produce a public update asset.
+    let update:
+      | { archive: string; checksum: string; sha256: string; notarizationId: string }
+      | undefined;
+    if (signing?.notarizeApp && signing.notarize) {
+      const submission = join(work, 'submission.zip');
+      await archiveApplication(app, submission);
+      const id = signing.notarizeApp(submission, app);
+      const filename = 'KiteDesktop-arm64.zip';
+      const zip = join(published, filename);
+      await archiveApplication(app, zip);
+      const expanded = join(work, 'expanded');
+      mkdirSync(expanded, { mode: 0o700 });
+      await run(
+        ['/usr/bin/ditto', '-x', '-k', zip, expanded],
+        'macos_update_zip_extraction_failed',
+      );
+      if (readdirSync(expanded).join(',') !== 'Kite.app')
+        throw Error('macos_update_zip_layout_invalid');
+      const extracted = join(expanded, 'Kite.app');
+      verifyStapledApp(extracted);
+      if (
+        verifyNativeRuntimeBundle(join(extracted, 'Contents/Resources/native')).digest !==
+        bundle.digest
+      )
+        throw Error('macos_update_zip_identity_mismatch');
+      const sha256 = await imageDigest(zip);
+      writeFileSync(zip + '.sha256', `${sha256}  ${filename}\n`);
+      const archive = join(output, filename);
+      update = { archive, checksum: archive + '.sha256', sha256, notarizationId: id };
+    }
     const filename = `KiteDesktop-${process.arch}.dmg`;
     const image = join(published, filename);
     await run(
@@ -243,6 +318,7 @@ export async function buildMacosDmgCandidate(
       candidateId: bundle.digest,
       source: bundle.terminal.manifest.source,
       ...(notarizationId ? { notarizationId } : {}),
+      ...(update ? { update } : {}),
     };
   } finally {
     rmSync(work, { recursive: true, force: true });

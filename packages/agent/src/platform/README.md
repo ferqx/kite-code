@@ -1,5 +1,7 @@
 # Profile 使用权与平台锁
 
+[桌面离线转换](../maintenance/desktop-upgrade-journal.ts)与恢复共用 Profile 排他锁，互相拒绝对方的未决日志。发现 desktop-upgrade.json 时，普通访问、继承描述符、Windows 原生桌面访问和备份恢复都必须停止，待可信助手完成核对和恢复。
+
 完整候选 pin 的[原 opaque owner](windows-artifact-scope.ts)可向可信消费层提供已核的类型、大小、FileID 和原 HANDLE 完整读取/SHA；WeakMap 只认原 live 对象，部分关闭即失效，复制或释放对象不授读取权。每次 verifier 仍核实际准确库存、全字节 SHA、原 HANDLE 及当前命名对象的 stamp/ACL。重开探针只请求 metadata 权限，使用期保护仍来自未关闭的 GENERIC_READ/FILE_TRAVERSE 原对象；原 sharing、单链接和 ACL 策略保持。安全描述符与私有批量复制归[私有路径 owner](windows-path-security.README.md)，长期取舍与反例见[闭包成本决定](../../../../.agents/notes/implemented/bug-fix/2026-10-17-windows-bundle-admission-cost.md)。
 
 macOS 的[原 Worker leaf](process/worker-thread.darwin.ts)在可信 preload 中自捕原 Mach send-right，以 pthread／Mach thread ID 独立核身份；父[唯一 owner](process/owned-worker.ts)保原权到 DEAD_NAME，再分别核 thread/task 权准确释放。SEND、thread_info 错误或运行时 close 事件不授死亡，释放未知保原权和原失败，五秒收尾期限不放宽业务执行预算。库只在显式调用时从固定 libSystem lazy-load，import无原生 I/O；不添加全局资源登记或停止其他线程的权。取舍及固定上游依据见[原 Worker Note](../../../../.agents/notes/implemented/bug-fix/2026-10-13-owned-worker-termination.md)。这项本机收尾不解除 Win/Linux、全 Runtime census、VM/RSS 或阶段门禁。

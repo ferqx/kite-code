@@ -118,6 +118,7 @@ async function buildNativeApp(
   macosResize: MacosElectronResize | null = null,
   nodeService = false,
   macosSignCode?: (file: string) => void,
+  productVersion?: string,
 ) {
   const googleClient = await loadGoogleOAuthForDesktopPackage(
     process.env,
@@ -201,6 +202,7 @@ async function buildNativeApp(
           ...(await buildMacosMenuIcons()),
           __KITE_GOOGLE_DESKTOP_OAUTH__: JSON.stringify(googleClient),
         }),
+        __KITE_UPDATE_VERSION__: JSON.stringify(testDiagnostics ? null : (productVersion ?? null)),
         __KITE_DESKTOP_NATIVE_ASSETS__: JSON.stringify(runtimeAssets),
         __KITE_DESKTOP_IMAGE_DISPLAY__: JSON.stringify(imageDisplayAsset),
         __KITE_DESKTOP_DEVELOPMENT__: JSON.stringify(development),
@@ -223,7 +225,7 @@ async function buildNativeApp(
   }
   await writeFile(
     join(outdir, 'package.json'),
-    JSON.stringify({ name: 'kite-native', version: '0.1.0', main: 'main.cjs' }),
+    JSON.stringify({ name: 'kite-native', version: productVersion ?? '0.1.0', main: 'main.cjs' }),
   );
   return windowsAccessAsset;
 }
@@ -407,6 +409,7 @@ export async function buildNativeCandidate(input: {
       macosResize,
       !!terminal.manifest.electronRuntime,
       input.macosSignCode,
+      terminal.manifest.productVersion,
     );
     if (process.platform === 'win32') {
       await input.windowsBuildPort!.buildFrontdoors(root, terminal, resources);

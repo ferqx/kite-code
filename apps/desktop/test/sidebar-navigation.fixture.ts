@@ -5,6 +5,47 @@ import type {} from './session-shell-browser.fixture';
 import { measureControlAlignment } from './session-shell-geometry.fixture';
 import { openSessionTool } from './session-tool-tab.fixture';
 
+export async function expectSettingsClear(rail: Locator, input: Locator) {
+  const clear = rail.getByRole('button', { name: '清除搜索' });
+  const idleBorder = await input.evaluate((node) => getComputedStyle(node).boxShadow);
+  const expectTransparentFocus = async () => {
+    await expect(input).toBeFocused();
+    await expect(input).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(input).toHaveCSS('box-shadow', idleBorder);
+  };
+  await expect(clear).toHaveCount(0);
+  await input.click();
+  await expectTransparentFocus();
+  await input.pressSequentially('213213');
+  await expectTransparentFocus();
+  await expect(clear.locator('svg')).toBeVisible();
+  await clear.click();
+  await expect(input).toHaveValue('');
+  await expectTransparentFocus();
+  await expect(clear).toHaveCount(0);
+  await input.fill('外观');
+  await input.press('Tab');
+  await expect(clear).toBeFocused();
+  await clear.press('Escape');
+  await expect(input).toHaveValue('');
+  await expectTransparentFocus();
+}
+
+export async function expectSettingsInsets(primary: Locator, category: Locator) {
+  const insets = (row: Locator) =>
+    row.evaluate((node) => {
+      const rail = node.closest('.sidebar, .native-settings-rail')!.getBoundingClientRect();
+      const rect = node.getBoundingClientRect();
+      return [rect.left - rail.left, rail.right - rect.right];
+    });
+  for (const platform of ['macos', 'windows']) {
+    await primary.page().evaluate((value) => {
+      document.documentElement.dataset.platform = value;
+    }, platform);
+    assert.deepEqual(await insets(category), await insets(primary));
+  }
+}
+
 export async function expectNavigationAlignment(buttons: Locator) {
   const rows = await measureControlAlignment(buttons);
   assert.ok(rows.length > 0);

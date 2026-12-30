@@ -1,5 +1,7 @@
 # 通用 Agent
 
+桌面程序通过独立的 `@kite-ai/agent/desktop-upgrade` 入口在普通 Profile 准入前处理[离线迁移和未完成的文件切换](src/maintenance/README.md)。在线 Store 继续严格校验当前结构。
+
 [危险 Shell 的按需审核](src/permissions/README.md)由实际 Job 准入和 SQLite 派发复核。受信任 Auto 下，macOS 沙箱失败后的[单次恢复](src/execution-runtime/policy.ts)独立核对权限与重复执行的影响。原生执行及 local_ip 监听另需单次人工确认。旧通用审批模型保持退役。资源边界见 [Jobs](src/jobs/README.md)。
 
 [Execution Runtime](src/execution-runtime/README.md)统一装配执行计划与后端，协调启动、观察、取消、端口和单次恢复。原 Job 继续持有持久身份，内核不引入宿主 I/O。

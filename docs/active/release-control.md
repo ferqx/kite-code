@@ -10,6 +10,10 @@
 
 ## 本轮发行范围
 
+从当前 0.1.0 完整数据结构建立兼容基线，早期同版本号制品不取得升级资格。后续跨版本发布按[升级和降级策略](../plans/2026-12-30-desktop-upgrade.md)独立核对程序与各数据格式。Windows 受管安装在覆盖或自动更新前核验两个程序目录，由较新版的助手处理默认 Profile。首次独立冷启动验证前保留上一可用目录并阻止连续覆盖。回退时从安装器的完整归档或切换前单独保存的 Node 和 FFI 副本准备运行时，核验回退目标，不依赖故障程序目录。其他平台、未采用此机制的安装器及未经跨结构验证的发布，只能向格式及写入语义相容的目标提供自动更新。主动降级必须保持最新数据，不能用自动恢复旧快照代替。[迁移目录](../../packages/agent/src/maintenance/desktop-upgrade.ts)目前仅登记基线。Windows Setup 从归档、Mac 签名构建从应用内读取 0001 至 0027 的实际字节并重算基线摘要，缺失或漂移即中止打包。0021 保留基线的混合换行。桌面 app/package.json 版本须与配套 Terminal 清单一致。首个变更格式的版本必须同时携带完整正反向脚本、校验和和实库往返验证，模拟后续结构的测试不授予发布资格。
+
+桌面端从 ferqx/kite-code 的公开 GitHub Releases 获取较新正式版，发布标签、平台安装包和摘要要求见 [Native 更新规则](../../apps/desktop/docs/native-release.md#github-桌面更新)。发布者须保证标签与安装包产品版本一致。用于自动更新的 Windows Setup 必须支持原目录更新及重启入口。macOS arm64 自动更新要求公开的 `KiteDesktop-arm64.zip`，其中包含已签名、公证并附加票据的外层 `Kite.app`。首次安装保留 DMG。更新包须满足当前应用的代码签名指定要求，签名、公证、更新前后清单和恢复流程均需在 Mac 实测。GitHub 同源摘要用于核对下载完整性，不能证明签名或原机安装资格。内部候选工作流不会自动发布正式版。
+
 本轮暂不发行 TUI。桌面分发使用桌面专用制品，macOS arm64 和 x64 分别对应 `KiteDesktop-arm64.dmg` 和 `KiteDesktop-x64.dmg`（最低系统目标均为 macOS 13.5，x64 仅限本地候选），Windows x64 对应 `KiteDesktopSetup.exe`。含 TUI 的独立 Terminal 和组合 Native 继续用于开发及 CI 工程验证。 [桌面安装包](../../apps/desktop/docs/native-release.md#构建与安装)
 
 本轮桌面验收覆盖安装、启动、配套 Service、更新、退出与用户数据保护。TUI 交互及 PTY 结果继续记录在工程验证中。正式分发仍需取得所发安装包的原机验证和适用的签名资格。[平台验证](execution-platform-support.md)的 formal 结果仅覆盖对应平台的候选包和原生进程测试，不能替代桌面安装、签名或公证验收。
@@ -170,7 +174,7 @@ Windows managed Native 的 format=2 marker 绑定原生前门和固定验证脚�
 
 新建 Windows x64 Native 只包含外层一份 Electron。独立 Terminal 包含自己的 Electron。完整 Native 的内层库存由所选 Terminal 去除独立启动资产后生成，保留原业务模块和运行版本。旧 Windows Bun 清单及其前门可按原格式作受管卸载核验。 [Native owner](../../apps/desktop/docs/native-release.md#windows-managed-native-当前实现)
 
-Windows x64 离线 EXE 消费桌面专用 Native 归档。Setup 从已校验的归档提取 Electron 并启动 Node 安装脚本，维护启动器将相同来源的已安装 Electron 复制到私有暂存目录后运行卸载脚本。当前用户登记、目录选择、原目录更新、暂存占用重试和 Profile 保留沿用原安装流程。新链的实际向导和退出过程仍待原机验证。 [Native owner](../../apps/desktop/docs/native-release.md#构建与安装)
+Windows x64 离线 EXE 消费桌面专用 Native 归档。Setup 从已校验的应用归档提取已有 Node 和 FFI 模块运行安装脚本，原生维护入口从已安装制品复制同一组文件到私有暂存目录执行卸载。不得在维护入口另行嵌入整套 Electron。当前用户登记、目录选择、原目录更新、暂存占用重试和 Profile 保留沿用原安装流程。新链的实际向导和退出过程仍待原机验证。 [Native owner](../../apps/desktop/docs/native-release.md#构建与安装)
 
 正常卸载独立 Terminal 不阻止 Native 自带入口及后续升级。隐式历史登记目标已不存在时，升级仅锁 Native，并保留历史反向登记；不重建前门或自动重新登记。显式目标与仍存在的隐式目标保持原完整验证、双 prefix 锁和 nonce CAS。
 

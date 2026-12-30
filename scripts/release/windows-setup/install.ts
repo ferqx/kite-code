@@ -4,6 +4,7 @@ import { createWindowsNativeArchiveScratch } from '../native-archive';
 import {
   installWindowsNativeBundle,
   replaceWindowsNativeBundle,
+  stageWindowsNativeUpdate,
   uninstallWindowsNativeBundle,
 } from '../windows-native-install';
 import { reportSetupFailure } from './failure';
@@ -13,8 +14,14 @@ import { waitForSetupFiles } from './wait-for-files';
 
 declare const __KITE_SETUP_CANDIDATE__: string;
 
-const [archivePath, sha256, location, registered] = process.argv.slice(2);
-if (!archivePath || !sha256 || !location || process.argv.length > 6) {
+const [archivePath, sha256, location, registered, mode] = process.argv.slice(2);
+if (
+  !archivePath ||
+  !sha256 ||
+  !location ||
+  process.argv.length > 7 ||
+  (mode !== undefined && ((mode !== 'trial' && mode !== 'return') || !registered))
+) {
   reportSetupFailure(Error('native_setup_arguments_invalid'));
   process.exit(1);
 }
@@ -60,13 +67,25 @@ const removalProgress = {
   onEntryRemoved: (completed: number, total: number) => progress.count('replace', completed, total),
 };
 try {
-  const { replacing } = destination;
+  const { replacing, retired } = destination;
+  if (mode && (replacing !== registered || replacing === location))
+    throw Error('native_update_source_changed');
+  if (mode === 'return' && retired) throw Error('native_update_source_changed');
+  if (retired) {
+    await waitForSetupFiles(
+      () => uninstallWindowsNativeBundle(retired, removing, removalProgress),
+      waiting,
+    );
+  }
   const result =
     replacing === location
       ? await replaceDirectInstallation()
       : replacing
         ? await waitForSetupFiles(
-            () => replaceWindowsNativeBundle(replacing, install, removing, removalProgress),
+            () =>
+              mode || registered === replacing
+                ? stageWindowsNativeUpdate(replacing, install, removalProgress)
+                : replaceWindowsNativeBundle(replacing, install, removing, removalProgress),
             waiting,
           )
         : install();

@@ -1,6 +1,7 @@
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { closeSync, fstatSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { openMacosSharedLock, runtimeEnvironment } from '@kite-ai/agent/platform-runtime';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { verifyNativeAsset } from './native-assets';
@@ -42,6 +43,29 @@ export function windowsOfficeStorage(lease: DesktopProfileAccess): WindowsOffice
   return Object.freeze({
     access: (relative: string) => native().officeAccess(relative),
   });
+}
+// Run before either Main or the Service takes shared access, including on macOS.
+export async function prepareDesktopProfile(
+  profile: ReturnType<typeof selectProfile>,
+  assets: { bunExecutable: string; bunSha256: string },
+  helperPath: string,
+  sha256: string,
+) {
+  verifyNativeAsset(assets.bunExecutable, assets.bunSha256);
+  verifyNativeAsset(helperPath, sha256);
+  const { stdout } = await promisify(execFile)(
+    assets.bunExecutable,
+    [
+      helperPath,
+      JSON.stringify({ dataRoot: profile.dataRoot, profile: profile.profile }),
+      '--prepare-desktop-data',
+    ],
+    {
+      windowsHide: true,
+      env: runtimeEnvironment(assets.bunExecutable, { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' }),
+    },
+  );
+  if (stdout.trim() !== 'desktop-data-ready') throw Error('desktop_upgrade_failed');
 }
 /** A one-shot trusted Bun helper obtains flock on Node's original open file description. */
 export async function acquireDesktopProfileAccess(input: {

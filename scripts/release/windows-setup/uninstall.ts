@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { uninstallWindowsNativeBundle } from '../windows-native-install';
 import { reportSetupFailure } from './failure';
 import { setupProgress } from './progress';
@@ -9,13 +11,26 @@ try {
   const progress = setupProgress();
   progress.phase('verify');
   let hashed = 0;
+  let retainedSlot: string | undefined;
+  const slot = basename(prefix);
+  if (basename(dirname(prefix)) === 'resources' && (slot === 'app' || slot === 'app-update')) {
+    const other = join(dirname(prefix), slot === 'app' ? 'app-update' : 'app');
+    retainedSlot = other;
+  }
   await waitForSetupFiles(
     () =>
-      uninstallWindowsNativeBundle(prefix, () => progress.phase('remove'), {
-        onVerify: () => progress.phase('verify'),
-        onFileHashed: () => progress.count('verify', ++hashed),
-        onEntryRemoved: (completed, total) => progress.count('remove', completed, total),
-      }),
+      uninstallWindowsNativeBundle(
+        prefix,
+        () => progress.phase('remove'),
+        {
+          onVerify: () => progress.phase('verify'),
+          onFileHashed: () => progress.count('verify', ++hashed),
+          onEntryRemoved: (completed, total) => progress.count('remove', completed, total),
+        },
+        retainedSlot && existsSync(join(retainedSlot, '.kite-native-install.json'))
+          ? retainedSlot
+          : undefined,
+      ),
     () => progress.phase('wait'),
   );
   console.log('KITE_DESKTOP_UNINSTALL_OK');

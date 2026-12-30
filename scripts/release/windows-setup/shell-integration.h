@@ -28,7 +28,17 @@ bool isSupportHost(const std::wstring& path, const std::wstring& prefix);
 bool isRootDesktopHost(const std::wstring& path, const std::wstring& prefix);
 std::optional<DesktopRegistration> readDesktopRegistration();
 std::wstring discoverDesktopLocation();
-bool registerDesktop(const DesktopRegistration& desktop, const wchar_t* version);
+struct BootFallback {
+  DesktopRegistration previous;
+  std::wstring source;
+  std::wstring version;
+};
+std::optional<BootFallback> readBootFallback(const DesktopRegistration& current, const wchar_t* candidate);
+bool finishBootCheck();
+bool pendingBootCheck(const DesktopRegistration& current);
+bool restoreBootSlot(const BootFallback& fallback);
+bool registerDesktop(const DesktopRegistration& desktop, const wchar_t* version,
+                     const std::wstring& source = {}, const wchar_t* candidate = L"");
 bool applyDesktopShortcuts(const DesktopRegistration& desktop, bool upgrade);
 bool unregisterDesktop(const DesktopRegistration& desktop);
 bool removeDesktopShortcuts(const DesktopRegistration& desktop);

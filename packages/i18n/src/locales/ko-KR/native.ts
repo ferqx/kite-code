@@ -1,4 +1,16 @@
 export default {
+  'updateOverall': '전체 {percent}%',
+  'updateTransfer': '다운로드 중',
+  'updateVerify': '설치 파일 확인 중',
+  'updateReady': '설치 준비 완료',
+  'updateFailed': '다운로드 또는 확인 실패',
+  'updatePrepare': '설치 준비 중',
+  'updateExiting': 'Kite 종료 중',
+  'updateKite': 'Kite {version}(으)로 업데이트',
+  'updateQuitDetail':
+    '다운로드 및 검증 중에는 세션이 계속 실행됩니다. 검증이 완료되면 Kite에서 실행 중인 세션을 중지하고 업데이트를 자동으로 설치한 후 다시 시작합니다.',
+  'updateConfirm': '확인',
+  'updateOpenFailed': '자동 업데이트를 시작할 수 없습니다. Kite를 다시 열고 재시도하세요.',
   'referenceDraft': '초안에 추가',
   'webAnnotationSnapshot': '웹 주석-{id}-스냅샷.jpg',
   'pdfSelectionImage': 'PDF 선택 영역.png',

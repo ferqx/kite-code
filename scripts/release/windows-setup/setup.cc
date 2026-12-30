@@ -136,7 +136,7 @@ struct Stage {
       }
     };
     for (const wchar_t* file : {L"bundle.tar.zst", L"install.mjs", L"uninstall.mjs",
-                              L"install.log", desktopExecutableName}) {
+                              L"install.log", L"recovery.bin", desktopExecutableName}) {
       removed(DeleteFileW((path + L"\\" + file).c_str()));
     }
     while (!runtimeDirectoryPins.empty()) {
@@ -148,7 +148,7 @@ struct Stage {
         const auto target = path + L"\\" + file.path;
         // The image section can outlive the signalled installer process briefly.
         BOOL deleted = DeleteFileW(target.c_str());
-        for (int attempt = 0; !deleted && attempt < 10 && relative == L"electron\\electron.exe"; ++attempt) {
+        for (int attempt = 0; !deleted && attempt < 10 && relative == L"runtime\\node.exe"; ++attempt) {
           const auto error = GetLastError();
           if (error != ERROR_ACCESS_DENIED && error != ERROR_SHARING_VIOLATION) break;
           Sleep(50);
@@ -196,6 +196,10 @@ void createStage(Stage& stage, const std::wstring& parent,
   stage.owned = true;
 }
 
+#ifdef KITE_SETUP_FIXTURE
+void checkpoint(const wchar_t* phase);
+bool fixtureFault(const wchar_t* phase);
+#endif
 void writeFile(const std::wstring& path, Bytes bytes, SetupProgress* progress = nullptr) {
   const Handle file(CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
                                FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
@@ -209,6 +213,13 @@ void writeFile(const std::wstring& path, Bytes bytes, SetupProgress* progress = 
     require(WriteFile(file.value, bytes.data + offset, amount, &count, nullptr) && count == amount,
             L"无法写入完整安装暂存文件，请检查磁盘空间。");
     offset += count;
+#ifdef KITE_SETUP_FIXTURE
+    if (progress && offset < bytes.size && path.size() >= 14 &&
+        path.compare(path.size() - 14, 14, L"bundle.tar.zst") == 0) {
+      checkpoint(L"partial-write");
+      if (fixtureFault(L"disk-full")) throw std::wstring(L"安装暂存磁盘空间不足。");
+    }
+#endif
     if (offset < bytes.size) reportBytes(progress, previous, offset, bytes.size);
   }
   require(FlushFileBuffers(file.value), L"无法保存安装暂存文件。");
@@ -244,6 +255,8 @@ void readVerifiedFile(const std::wstring& path, const Handle& file, DWORD size,
   require(matchesHash({contents.data(), size}, hash), L"安装文件校验失败。");
 }
 
+#include "recovery-runtime.h"
+
 void extractRuntime(Bytes archive, Stage& stage, SetupProgress& progress) {
   stage.createRuntimeDirectories();
   std::unique_ptr<ZSTD_DCtx, decltype(&ZSTD_freeDCtx)> decoder(ZSTD_createDCtx(), ZSTD_freeDCtx);
@@ -266,14 +279,16 @@ void extractRuntime(Bytes archive, Stage& stage, SetupProgress& progress) {
     require(!ZSTD_isError(result) && (input.pos != before || output.pos != 0),
             L"无法解压包内运行时。");
     const size_t blockEnd = offset + output.pos;
-    while (current < count && runtimeFiles[current].offset <= blockEnd) {
+    while (current < count) {
       const auto& file = runtimeFiles[current];
-      const size_t fileEnd = file.offset + file.size;
-      const size_t first = (std::max)(offset, file.offset);
+      const auto fileStart = file.offset;
+      if (fileStart > blockEnd) break;
+      const size_t fileEnd = fileStart + file.size;
+      const size_t first = (std::max)(offset, fileStart);
       const size_t last = (std::min)(blockEnd, fileEnd);
       if (last > first) {
         std::copy_n(block.data() + (first - offset), last - first,
-            contents.data() + (first - file.offset));
+            contents.data() + (first - fileStart));
       }
       if (blockEnd < fileEnd) break;
       const Bytes bytes{contents.data(), file.size};
@@ -341,7 +356,7 @@ std::vector<wchar_t> installEnvironment(const std::wstring& stage) {
   require(count >= 3 && count < MAX_PATH, L"无法定位 Windows 系统目录。");
   const std::wstring system(windows);
   const std::wstring entries[] = {
-    L"APPDATA=" + stage, L"ELECTRON_RUN_AS_NODE=1",
+    L"APPDATA=" + stage,
     L"HOME=" + stage, L"LOCALAPPDATA=" + stage,
     L"PATH=" + system + L"\\System32;" + system,
     L"SystemDrive=" + system.substr(0, 2), L"SystemRoot=" + system,
@@ -484,6 +499,23 @@ struct SetupInstallFailed {
 
 void reportFailure(const std::wstring& message);
 
+#ifdef KITE_SETUP_FIXTURE
+// Only isolated verification installers have interruption points.
+bool fixtureFault(const wchar_t* phase) {
+  wchar_t requested[64]{};
+  const auto length = GetEnvironmentVariableW(L"KITE_SETUP_FIXTURE_FAULT", requested, 64);
+  return length && length < 64 && wcscmp(requested, phase) == 0;
+}
+void checkpoint(const wchar_t* phase) {
+  if (fixtureFault(phase)) {
+    reportFailure(std::wstring(L"fixture interruption: ") + phase);
+    TerminateProcess(GetCurrentProcess(), 73);
+  }
+}
+#else
+#define checkpoint(phase) ((void)0)
+#endif
+
 struct ScriptResult {
   DWORD code;
   std::wstring output;
@@ -491,8 +523,8 @@ struct ScriptResult {
 
 ScriptResult runScript(const std::wstring& stage, const wchar_t* scriptName, DWORD scriptSize,
                        const wchar_t* hash, const std::wstring& parameters, SetupProgress& progress) {
-  const auto electronRoot = stage + L"\\electron";
-  const auto electron = electronRoot + L"\\electron.exe";
+  const auto runtimeRoot = stage + L"\\runtime";
+  const auto node = runtimeRoot + L"\\node.exe";
   const auto script = stage + L"\\" + scriptName;
   const auto scriptPin = pin(script);
   std::vector<Handle> runtimePins;
@@ -512,7 +544,7 @@ ScriptResult runScript(const std::wstring& stage, const wchar_t* scriptName, DWO
     }
     readVerifiedFile(script, scriptPin, scriptSize, hash, contents);
   }
-  const std::wstring command = quote(electron) + L" --no-global-search-paths " + quote(script) + L" " + parameters;
+  const std::wstring command = quote(node) + L" --no-global-search-paths " + quote(script) + L" " + parameters;
   std::vector<wchar_t> arguments(command.begin(), command.end());
   arguments.push_back(L'\0');
   auto env = installEnvironment(stage);
@@ -555,9 +587,9 @@ ScriptResult runScript(const std::wstring& stage, const wchar_t* scriptName, DWO
   require(job && SetInformationJobObject(job.value, JobObjectExtendedLimitInformation, &limits,
           sizeof(limits)), L"无法建立安装进程的回收范围。");
   PROCESS_INFORMATION child{};
-  require(CreateProcessW(electron.c_str(), arguments.data(), nullptr, nullptr, TRUE,
+  require(CreateProcessW(node.c_str(), arguments.data(), nullptr, nullptr, TRUE,
           CREATE_SUSPENDED | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
-          env.data(), electronRoot.c_str(), &startup.StartupInfo, &child), L"无法启动包内安装程序。");
+          env.data(), runtimeRoot.c_str(), &startup.StartupInfo, &child), L"无法启动包内安装程序。");
   const Handle process(child.hProcess);
   const Handle thread(child.hThread);
   if (!AssignProcessToJobObject(job.value, process.value) || ResumeThread(thread.value) == DWORD(-1)) {
@@ -651,7 +683,7 @@ std::wstring filesInUseHint(const std::wstring& prefix) {
 }
 
 Installed install(const std::wstring& location, SetupProgress& progress,
-                  const std::wstring& previousPrefix) {
+                  const std::wstring& previousPrefix, bool trial, bool returning) {
   const auto parent = temporaryDirectory();
   const auto parentPin = pinDirectory(parent);
   require(static_cast<bool>(parentPin), L"无法访问当前用户的安装暂存位置。");
@@ -673,6 +705,7 @@ Installed install(const std::wstring& location, SetupProgress& progress,
   const auto archivePath = stage.path + L"\\bundle.tar.zst";
   progress.stage(L"正在暂存安装文件", {15, 25});
   writeFile(archivePath, archive, &progress);
+  checkpoint(L"archive");
   writeFile(stage.path + L"\\install.mjs", script);
   progress.step(2, L"安装应用");
   progress.stage(L"正在检查安装目录", {25, 25});
@@ -682,7 +715,7 @@ Installed install(const std::wstring& location, SetupProgress& progress,
     const auto archivePin = pin(archivePath);
     require(static_cast<bool>(archivePin), L"无法锁定已验证的安装包。");
     const auto parameters = quote(archivePath) + L" " + archiveHash + L" " + quote(location) +
-      (previousPrefix.empty() ? L"" : L" " + quote(previousPrefix));
+      (previousPrefix.empty() ? L"" : L" " + quote(previousPrefix)) + (trial ? L" trial" : returning ? L" return" : L"");
     result = runScript(stage.path, L"install.mjs", script.size, scriptHash, parameters, progress);
   }
   if (result.code == 3) throw LocationUnavailable{L"错误代码：" + scriptFailureCode(result.output)};
@@ -732,10 +765,14 @@ struct IntegrationLock {
     require(state == WAIT_OBJECT_0 || state == WAIT_ABANDONED,
             L"Kite 的安装或卸载正在进行。");
   }
-  ~IntegrationLock() { ReleaseMutex(mutex.value); }
+  void release() { if (mutex) { ReleaseMutex(mutex.value); mutex.close(); } }
+  ~IntegrationLock() { release(); }
 };
 
-bool startHidden(const std::wstring& executable, const std::wstring& args, const std::wstring& cwd) {
+#include "update-trial.h"
+
+bool startHidden(const std::wstring& executable, const std::wstring& args, const std::wstring& cwd,
+                 UpdateTrial* trial = nullptr, SetupProgress* progress = nullptr) {
   SECURITY_ATTRIBUTES inherited{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
   const Handle nullFile(CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE,
       FILE_SHARE_READ | FILE_SHARE_WRITE, &inherited, OPEN_EXISTING, 0, nullptr));
@@ -762,11 +799,10 @@ bool startHidden(const std::wstring& executable, const std::wstring& args, const
   if (!args.empty()) command += L" " + args;
   PROCESS_INFORMATION child{};
   if (!CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, TRUE,
-      CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT, nullptr,
+      CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT | (trial ? CREATE_SUSPENDED : 0), nullptr,
       cwd.empty() ? nullptr : cwd.c_str(), &startup.StartupInfo, &child)) return false;
-  CloseHandle(child.hThread);
-  CloseHandle(child.hProcess);
-  return true;
+  const Handle process(child.hProcess), thread(child.hThread);
+  return !trial || trial->wait(process.value, thread.value, *progress);
 }
 
 std::wstring openDesktop(const std::wstring& prefix) {
@@ -867,7 +903,8 @@ bool rootDesktopHostAvailable(const std::wstring& host,
 }
 
 DesktopRegistration publishDesktop(const SetupSelection& selection, const Installed& installed,
-                                   const std::optional<DesktopRegistration>& previous) {
+                                   const std::optional<DesktopRegistration>& previous,
+                                   const std::wstring& updateSource) {
   const auto& parent = selection.location;
   require(!parent.empty(), L"Windows 安装记录目录无效。");
   const auto parentPin = pinDirectory(parent);
@@ -887,12 +924,16 @@ DesktopRegistration publishDesktop(const SetupSelection& selection, const Instal
   const bool present = GetFileAttributesW(host.c_str()) != INVALID_FILE_ATTRIBUTES;
   require(rootDesktopHostAvailable(host, previous, payload),
           L"安装目录已有同名文件，请保留原文件并选择 Kite 的安装目录。");
+  if (!updateSource.empty()) stageRecovery(parent, installed.prefix, support);
+  checkpoint(L"recovery-ready");
   require(MoveFileExW(stagedHost.c_str(), host.c_str(), MOVEFILE_WRITE_THROUGH |
             (present ? MOVEFILE_REPLACE_EXISTING : 0)), L"无法发布桌面启动程序，请退出 Kite 后重试。");
+  checkpoint(L"host");
   DesktopRegistration record{selection.location, installed.prefix, host, selection.desktopShortcut};
   // The receipt can be retried with the same managed prefix if Windows registration is interrupted.
-  require(registerDesktop(record, productVersion),
+  require(registerDesktop(record, productVersion, updateSource, expectedCandidate),
           L"桌面文件已安装。Windows 应用登记未完成，请重新运行安装器。");
+  checkpoint(L"registered");
   const auto saved = readDesktopRegistration();
   require(saved && saved->host == host && saved->prefix == installed.prefix,
           L"桌面文件已安装。Windows 应用登记未确认，请重新运行安装器。");
@@ -912,7 +953,7 @@ void copyInstalledRuntime(const std::wstring& prefix, Stage& stage, SetupProgres
   ULONGLONG previous = 0;
   reportBytes(&progress, previous, 0, total);
   for (const auto& file : runtimeFiles) {
-    const auto path = root + L"\\" + file.path;
+    const auto path = root + L"\\" + file.source;
     readVerifiedFile(path, pin(path), file.size, file.hash, contents);
     writeFile(stage.path + L"\\" + file.path, {contents.data(), file.size});
     completed += file.size;
@@ -939,7 +980,16 @@ void uninstallFiles(const std::wstring& prefix, SetupProgress& progress) {
   progress.pump();
   const auto script = resource(105);
   require(matchesHash(script, uninstallHash), L"卸载程序校验失败。");
-  copyInstalledRuntime(prefix, stage, progress);
+  // A restored selector can point to the older slot while this host carries
+  // the new runtime inventory. Only copy the exact embedded runtime hashes.
+  auto runtime = prefix;
+  if (GetFileAttributesW((prefix + L"\\releases\\" + expectedCandidate).c_str()) ==
+        INVALID_FILE_ATTRIBUTES && isRootDesktopHost(executablePath(), prefix)) {
+    const auto resources = supportParent(prefix);
+    runtime = resources + (_wcsicmp(prefix.c_str(), (resources + L"\\app").c_str()) == 0
+      ? L"\\app-update" : L"\\app");
+  }
+  copyInstalledRuntime(runtime, stage, progress);
   writeFile(stage.path + L"\\uninstall.mjs", script);
   progress.stage(L"正在检查已安装的文件", {10, 10});
   progress.pump();
@@ -956,6 +1006,75 @@ void uninstallFiles(const std::wstring& prefix, SetupProgress& progress) {
   require(stage.clean(), L"应用文件已移除。暂存文件清理未完成，请重新运行卸载。");
 }
 
+void verifyUpdateSource(const DesktopRegistration& installed, const std::wstring& source);
+
+// The helper runs in the installer sandbox. Pass the actual profile explicitly,
+// since installEnvironment deliberately redirects USERPROFILE to the temporary stage.
+void switchDesktopData(const std::wstring& runtime, const std::wstring& from,
+                       const std::wstring& to, SetupProgress& progress, bool rollback = false) {
+  const auto parent = temporaryDirectory();
+  const auto parentPin = pinDirectory(parent);
+  require(static_cast<bool>(parentPin), L"无法访问暂存目录。");
+  verifyPhysicalPath(parent, parentPin.value, true);
+  Stage stage;
+  createStage(stage, parent);
+  auto directory = pinDirectory(stage.path);
+  require(static_cast<bool>(directory), L"无法锁定暂存目录。");
+  verifyPhysicalPath(stage.path, directory.value, true);
+  const auto script = resource(106);
+  require(matchesHash(script, dataSwitchHash), L"数据切换程序校验失败。");
+  if (rollback) {
+    if (FindResourceW(nullptr, MAKEINTRESOURCEW(101), RT_RCDATA)) {
+      const auto archive = resource(101);
+      require(matchesHash(archive, archiveHash), L"恢复运行时校验失败。");
+      extractRuntime(archive, stage, progress);
+    } else loadRecovery(supportParent(supportParent(runtime)), stage);
+  } else copyInstalledRuntime(runtime, stage, progress);
+  writeFile(stage.path + L"\\uninstall.mjs", script);
+#ifdef KITE_SETUP_FIXTURE
+  wchar_t path[32768]{};
+  const auto length = GetEnvironmentVariableW(L"USERPROFILE", path, 32768);
+  require(length && length < 32768, L"缺少隔离测试目录。");
+  const std::wstring home(path);
+#else
+  const auto home = knownFolder(FOLDERID_Profile);
+  wchar_t path[32768]{};
+  const auto length = GetEnvironmentVariableW(L"USERPROFILE", path, 32768);
+  require(length && length < 32768 && !_wcsicmp(path, home.c_str()), L"当前用户目录与 Kite 数据目录不一致。");
+#endif
+  const auto result = runScript(stage.path, L"uninstall.mjs", script.size, dataSwitchHash,
+      quote(from) + L" " + quote(to) + L" " + quote(home) + (rollback ? L" rollback" : L""), progress);
+  require(!result.code && lastScriptLine(result.output) == L"KITE_DESKTOP_DATA_OK",
+          L"无法确认此版本可以完整保留最新数据，已停止切换。请关闭所有 Kite 进程后重试，或使用原版本。");
+  directory.close();
+  stage.clean();
+}
+
+enum class BootResult { ready, closed, failed, unknown };
+
+BootResult tryDesktop(const std::wstring& prefix, SetupProgress& progress) {
+  // Missing entrypoints would otherwise leave the launcher's modal error open
+  // until the trial watchdog kills the job. Full verification still runs on launch.
+  const auto root = prefix + L"\\releases\\" + expectedCandidate;
+  for (const auto* name : {L"\\electron\\electron.exe", L"\\app\\main.cjs", L"\\app\\profile-access.js"}) {
+    const auto path = root + name;
+    const auto entry = pin(path);
+    if (!entry) return BootResult::failed;
+    verifyPhysicalPath(path, entry.value, false);
+  }
+  const auto launcher = prefix + L"\\bin\\kite-desktop.exe";
+  const auto file = pin(launcher);
+  if (!file) return BootResult::failed;
+  verifyPhysicalPath(launcher, file.value, false);
+  UpdateTrial trial;
+  if (!trial.prepare()) return BootResult::unknown;
+  const bool healthy = startHidden(launcher, L"", prefix, &trial, &progress);
+  SetEnvironmentVariableW(L"KITE_DESKTOP_UPDATE_TRIAL", nullptr);
+  if (healthy) return BootResult::ready;
+  if (!trial.stop()) return BootResult::unknown;
+  return trial.cleanExit ? BootResult::closed : BootResult::failed;
+}
+
 int runMaintenance(bool uninstall, bool quiet, bool fixtureRun) {
   const auto self = executablePath();
   const auto current = [&] {
@@ -965,7 +1084,44 @@ int runMaintenance(bool uninstall, bool quiet, bool fixtureRun) {
     return *record;
   };
   if (!uninstall) {
-    const auto failure = openDesktop(current().prefix);
+    auto record = current();
+    if (readBootFallback(record, expectedCandidate)) {
+      // A crash after installation but before the next normal launch must
+      // leave a usable fallback even if the new launcher cannot be loaded.
+      const IntegrationLock lock;
+      record = current();
+      const auto fallback = readBootFallback(record, expectedCandidate);
+      if (fallback) {
+        SetupProgress progress(false, L"启动 Kite", L"");
+        const auto result = tryDesktop(record.prefix, progress);
+        if (result == BootResult::ready) {
+          if (finishBootCheck()) releaseRecovery(record.location);
+          return 0;
+        }
+        // A second instance forwarding activation or a deliberate close is
+        // not evidence of a broken release. Keep the check for the next start.
+        if (result == BootResult::closed) return 0;
+        require(result == BootResult::failed, L"无法确认新版启动状态，请重新打开 Kite。");
+        verifyUpdateSource(fallback->previous, fallback->source);
+        switchDesktopData(record.prefix, record.prefix + L"\\releases\\" + expectedCandidate,
+                          fallback->source, progress, true);
+        require(restoreBootSlot(*fallback),
+                L"无法恢复原版本的启动记录。");
+        releaseRecovery(record.location);
+        const auto failure = openDesktop(fallback->previous.prefix);
+        require(failure.empty(), failure.c_str());
+        MessageBoxW(nullptr, L"新版未能正常启动，已恢复原版本。", title, MB_OK | MB_ICONWARNING);
+        return 0;
+      }
+    }
+    // A shutdown between sidecar publication and slot selection can leave a
+    // duplicate behind. Recheck under the setup mutex before retiring it.
+    if (GetFileAttributesW(recoveryPath(record.location).c_str()) != INVALID_FILE_ATTRIBUTES) {
+      const IntegrationLock lock;
+      record = current();
+      if (!pendingBootCheck(record)) releaseRecovery(record.location);
+    }
+    const auto failure = openDesktop(record.prefix);
     require(failure.empty(), failure.c_str());
     return 0;
   }
@@ -991,6 +1147,7 @@ int runMaintenance(bool uninstall, bool quiet, bool fixtureRun) {
   progress.step(3, L"完成卸载");
   progress.stage(L"正在移除快捷方式和已安装应用条目", {95, 95});
   progress.pump();
+  releaseRecovery(record.location);
   const bool shortcuts = removeDesktopShortcuts(record);
   require(unregisterDesktop(record), L"应用文件已移除。Windows 应用登记清理未完成。");
   progress.stage(L"正在安排清理卸载程序", {98, 98});
@@ -1005,11 +1162,63 @@ int runMaintenance(bool uninstall, bool quiet, bool fixtureRun) {
   return shortcuts ? 0 : 2;
 }
 
-int runSetup(std::wstring location, bool quiet, bool requestedShortcut, bool fixtureRun) {
-  const IntegrationLock lock;
+// The updater is launched only after Main has drained Service and saved drafts.
+// Wait for the image and its use locks to disappear before touching the installation.
+void waitForDesktop(const wchar_t* pidText) {
+  wchar_t* end = nullptr;
+  const auto pid = wcstoul(pidText, &end, 10);
+  require(pid && end && !*end && pid != MAXDWORD && pid != GetCurrentProcessId(),
+          L"无法识别正在退出的 Kite 进程。");
+  const Handle process(OpenProcess(SYNCHRONIZE, FALSE, pid));
+  if (!process) {
+    require(GetLastError() == ERROR_INVALID_PARAMETER, L"无法确认 Kite 已退出。");
+    return;
+  }
+  require(WaitForSingleObject(process.value, 60000) == WAIT_OBJECT_0,
+          L"Kite 尚未退出。请稍后重新启动 Kite 并重试更新。");
+}
+
+std::wstring activeDesktopSource(const DesktopRegistration& installed) {
+  const auto active = installed.prefix + L"\\active";
+  const auto file = pin(active);
+  require(static_cast<bool>(file), L"无法读取当前安装版本。");
+  verifyPhysicalPath(active, file.value, false);
+  char id[65]{};
+  DWORD count = 0;
+  require(ReadFile(file.value, id, sizeof(id), &count, nullptr) && count == sizeof(id) &&
+            id[64] == '\n' && std::all_of(id, id + 64, [](char c) {
+              return (c >= 'a' && c <= 'f') || (c >= '0' && c <= '9');
+            }), L"当前安装版本无效。");
+  const auto current = installed.prefix + L"\\releases\\" + std::wstring(id, id + 64);
+  return current;
+}
+void verifyUpdateSource(const DesktopRegistration& installed, const std::wstring& source) {
+  require(_wcsicmp(activeDesktopSource(installed).c_str(), source.c_str()) == 0,
+          L"当前安装版本已变化，请重新打开 Kite 后检查更新。");
+}
+
+int runSetup(std::wstring location, bool quiet, bool requestedShortcut, bool fixtureRun,
+             const std::wstring& updateSource) {
+  IntegrationLock lock;
   const auto previous = readDesktopRegistration();
+  // The other slot is the last known good installation until a cold start succeeds.
+  const bool returning = previous && pendingBootCheck(*previous);
+  if (returning) {
+    const auto active = activeDesktopSource(*previous);
+    const auto fallback = readBootFallback(*previous, active.substr(active.rfind(L'\\') + 1).c_str());
+    require(updateSource.empty() && fallback &&
+            fallback->source == fallback->previous.prefix + L"\\releases\\" + expectedCandidate,
+            L"请先打开 Kite 完成上次更新验证，或重新安装保留的原版本。");
+    verifyUpdateSource(fallback->previous, fallback->source);
+  }
   const auto discovered = discoverDesktopLocation();
   const bool upgrade = !discovered.empty();
+  const bool automatic = !updateSource.empty();
+  if (automatic) {
+    require(upgrade && previous && _wcsicmp(previous->location.c_str(), discovered.c_str()) == 0,
+            L"找不到启动更新的 Kite 安装目录。");
+    verifyUpdateSource(*previous, updateSource);
+  }
   if (!location.empty()) {
     location = installationLocation(std::move(location));
     if (upgrade && _wcsicmp(location.c_str(), discovered.c_str()) != 0)
@@ -1025,7 +1234,7 @@ int runSetup(std::wstring location, bool quiet, bool requestedShortcut, bool fix
       return ERROR_CANCELLED;
     SetupProgress progress(!quiet, upgrade ? L"更新 Kite" : L"安装 Kite",
                            upgrade ? L"更新范围：当前 Windows 用户" : L"安装范围：当前 Windows 用户");
-    if (!quiet && !fixtureRun && upgrade && !progress.choose(L"更新 Kite",
+    if (!automatic && !quiet && !fixtureRun && upgrade && !progress.choose(L"更新 Kite",
         L"安装程序将在下方的目录中更新 Kite。会话和设置将保留。\n\n单击「更新」继续。",
         L"更新", L"取消", selection.location.c_str()))
       return ERROR_CANCELLED;
@@ -1048,7 +1257,7 @@ int runSetup(std::wstring location, bool quiet, bool requestedShortcut, bool fix
         try {
           installed = install(selection.location, progress,
             previous && _wcsicmp(previous->location.c_str(), selection.location.c_str()) == 0
-              ? previous->prefix : L"");
+              ? previous->prefix : L"", automatic, returning);
           break;
         } catch (const SetupFilesInUse& error) {
           if (quiet) return failInstall(error.detail);
@@ -1080,12 +1289,44 @@ int runSetup(std::wstring location, bool quiet, bool requestedShortcut, bool fix
     } catch (const std::wstring& message) {
       return failInstall(message);
     }
+    checkpoint(L"staged");
     progress.step(3, upgrade ? L"完成更新" : L"完成安装");
+    const bool switching = upgrade && previous &&
+      _wcsicmp(previous->location.c_str(), selection.location.c_str()) == 0 &&
+      _wcsicmp(previous->prefix.c_str(), installed.prefix.c_str()) != 0 &&
+      _wcsicmp(previous->prefix.c_str(), selection.location.c_str()) != 0;
+    const auto source = switching ? activeDesktopSource(*previous) : std::wstring();
+    const auto target = installed.prefix + L"\\releases\\" + expectedCandidate;
+    if (switching) {
+      progress.stage(L"正在检查数据兼容性", {93, 95});
+      try {
+        if (automatic) verifyUpdateSource(*previous, updateSource);
+        switchDesktopData(installed.prefix, source, target, progress);
+        checkpoint(L"data-ready");
+      } catch (const std::wstring& message) {
+        return failInstall(message);
+      }
+    }
     progress.stage(L"正在注册应用并配置快捷方式", {95, 95});
     progress.pump();
     DesktopRegistration record;
     try {
-      record = publishDesktop(selection, installed, previous);
+      record = publishDesktop(selection, installed, previous, source);
+      if (automatic) {
+        progress.stage(L"正在确认新版 Kite 能正常启动", {95, 96});
+        const auto result = tryDesktop(installed.prefix, progress);
+        if (result != BootResult::ready) {
+          if (result != BootResult::failed) return failInstall(L"未能确认启动状态，请重新打开 Kite。");
+          const auto fallback = readBootFallback(record, expectedCandidate);
+          require(fallback.has_value(), L"无法核对回退版本。请重新打开 Kite。");
+          verifyUpdateSource(fallback->previous, fallback->source);
+          switchDesktopData(record.prefix, target, fallback->source, progress, true);
+          require(restoreBootSlot(*fallback), L"无法恢复原版本的启动记录。");
+          releaseRecovery(record.location);
+          return failInstall(std::wstring(L"新版未能完成启动，已恢复原版本。") + openDesktop(fallback->previous.prefix));
+        }
+        checkpoint(L"healthy");
+      }
     } catch (const std::wstring& message) {
       return failInstall(message);
     }
@@ -1093,7 +1334,11 @@ int runSetup(std::wstring location, bool quiet, bool requestedShortcut, bool fix
     const bool previousHostCleaned = !shortcuts || !previous || previous->host == record.host ||
       deleteSupportHost(previous->host, previous->prefix);
     const bool finished = installed.cleaned && shortcuts && previousHostCleaned;
-    if (!quiet) {
+    if (automatic) {
+      if (!finished)
+        MessageBoxW(progress.owner(), L"Kite 已更新并重新启动，但快捷方式或临时文件未能全部处理。",
+                    title, MB_OK | MB_ICONWARNING);
+    } else if (!quiet) {
       std::wstring message = upgrade ? L"Kite 已更新。" : L"Kite 已安装到此计算机。";
       if (!shortcuts) message += L"\n快捷方式设置未完成。可从安装目录运行 Kite.exe。";
       if (!installed.cleaned) message += L"\n部分临时安装文件未能清理。";
@@ -1101,7 +1346,9 @@ int runSetup(std::wstring location, bool quiet, bool requestedShortcut, bool fix
       message += L"\n\n单击「完成」关闭向导。";
       if (progress.choose(upgrade ? L"完成 Kite\n更新向导" : L"完成 Kite\n安装向导",
                           message.c_str(), L"完成", nullptr, nullptr, true)) {
-        const auto failure = openDesktop(installed.prefix);
+        lock.release();
+        const auto failure = switching ? (startHidden(record.host, L"", record.location)
+          ? std::wstring() : std::wstring(L"请重新打开 Kite。")) : openDesktop(installed.prefix);
         if (!failure.empty())
           MessageBoxW(progress.owner(), failure.c_str(), L"Kite 无法启动", MB_OK | MB_ICONERROR);
       }
@@ -1138,7 +1385,15 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     std::wstring location;
     bool desktopShortcut = false;
     bool fixtureRun = false;
-    for (int i = 1; i < argc; ++i) {
+    std::wstring updateSource;
+    if (argc == 5 && wcscmp(argv.get()[1], L"--update-and-restart") == 0) {
+      require(!FindResourceW(nullptr, MAKEINTRESOURCEW(105), RT_RCDATA) &&
+                wcscmp(argv.get()[3], productVersion) == 0 && *argv.get()[4],
+              L"更新包版本与已确认的版本不符。");
+      updateSource = argv.get()[4];
+      waitForDesktop(argv.get()[2]);
+    }
+    for (int i = 1; updateSource.empty() && i < argc; ++i) {
       if (wcscmp(argv.get()[i], L"--quiet") == 0 && !quiet) quiet = true;
       else if (wcscmp(argv.get()[i], L"--uninstall") == 0 && !uninstall) uninstall = true;
       else if (wcscmp(argv.get()[i], L"--desktop-shortcut") == 0 && !desktopShortcut) desktopShortcut = true;
@@ -1156,7 +1411,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     } else {
       require(!uninstall, L"请从 Windows 的「已安装的应用」卸载 Kite。");
       require(!fixtureRun || (!quiet && !location.empty()), L"验证模式需要明确的安装目录。");
-      status = runSetup(location, quiet, desktopShortcut, fixtureRun);
+      status = runSetup(location, quiet, desktopShortcut, fixtureRun, updateSource);
     }
   } catch (const std::wstring& message) {
     if (!quiet) MessageBoxW(nullptr, message.c_str(), uninstall ? L"卸载 Kite" : title,

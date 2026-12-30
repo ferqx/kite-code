@@ -540,9 +540,20 @@ export function uninstallWindowsNativeBundle(
   prefix: string,
   removing?: () => void,
   progress?: RemovalProgress,
+  retainedSlot?: string,
 ): void {
   withPhysicalRuntimeFiles(() =>
-    withWindowsNativeRemoval(prefix, (remove) => remove(), removing, progress),
+    withWindowsNativeRemoval(
+      prefix,
+      (remove) => {
+        // Pin and verify the active slot before touching its fallback.
+        if (retainedSlot)
+          withWindowsNativeRemoval(retainedSlot, (removeRetained) => removeRetained());
+        remove();
+      },
+      removing,
+      progress,
+    ),
   );
 }
 
@@ -554,6 +565,18 @@ export class WindowsNativeCandidateInUseError extends Error {
 }
 
 /** Keep the old application admitted and locked while a separate destination is verified. */
+export function stageWindowsNativeUpdate(
+  prefix: string,
+  install: () => InstalledNativeBundle,
+  progress?: RemovalProgress,
+): InstalledNativeBundle {
+  // Reuse the complete selection, use-lock and inventory checks, but do not
+  // consume the removal capability. This is still the bootable installation.
+  return withPhysicalRuntimeFiles(() =>
+    withWindowsNativeRemoval(prefix, () => install(), undefined, progress),
+  );
+}
+
 export function replaceWindowsNativeBundle(
   prefix: string,
   install: () => InstalledNativeBundle,

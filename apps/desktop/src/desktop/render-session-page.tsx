@@ -12,6 +12,7 @@ import {
 import { displayText } from '@kite-ai/ui/desktop/messages';
 import { createContext, Fragment } from 'react';
 import { BrowserAnnotationCards } from '../browser-annotation-cards';
+import { DesktopUpdateButton } from '../desktop-update-button';
 import { inputImageCount } from '../input-images-bridge';
 import { editableUserMessage } from '../message-edit';
 import { NativeApprovalFeedback } from '../native-approval-feedback';
@@ -934,6 +935,7 @@ export function renderSessionPage(
             displayText('activity', 'checkRemovalResult'),
           ),
         settings: () => openSettings(),
+        UpdateButton: DesktopUpdateButton,
         scheduledTasks: openScheduledTasks,
         plugins: openPlugins,
         outputLibrary: openOutputLibrary,

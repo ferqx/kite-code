@@ -25,6 +25,7 @@ export async function buildWindowsAccess(
   outdir: string,
   compiler = process.env.KITE_WINDOWS_MSVC,
   testOfficeDiagnostics = false,
+  buildEnvironment: NodeJS.ProcessEnv = process.env,
 ) {
   if (process.platform !== 'win32' || process.arch !== 'x64')
     throw Error('windows_access_build_platform_unsupported');
@@ -60,7 +61,7 @@ export async function buildWindowsAccess(
     ],
     {
       cwd: outdir,
-      env: { ...process.env, NODE_OPTIONS: '', NODE_PATH: '', BUN_OPTIONS: '' },
+      env: { ...buildEnvironment, NODE_OPTIONS: '', NODE_PATH: '', BUN_OPTIONS: '' },
       stdout: 'pipe',
       stderr: 'pipe',
     },

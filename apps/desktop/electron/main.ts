@@ -30,8 +30,9 @@ import {
   Tray,
   WebContentsView,
 } from 'electron';
-import type { ComputerFrame } from '../src/native-bridge';
+import { updateChannel } from '../src/desktop-update-bridge';
 import {
+  type ComputerFrame,
   type NativeResult,
   nativeChannel,
   nativeEventChannel,
@@ -45,6 +46,8 @@ import { listenBrowserPageHost } from './browser-page-channel';
 import { NativeBrowserPageHost } from './browser-page-host';
 import { computerAccessOpener, withComputerAccessSettings } from './computer-access-settings';
 import { ComputerPreview } from './computer-preview';
+import { createUpdateHost } from './desktop-update-host';
+import { nativeUpdateReadiness } from './desktop-update-readiness';
 import {
   type DevelopmentServiceReload,
   desktopContentSecurityPolicy,
@@ -111,7 +114,11 @@ import { ignoreOfficePreviewMenuShortcut } from './office-preview-zoom';
 import { registerOutputPreviewScheme } from './output-preview';
 import { desktopApplicationIcon, readPreviewApplicationIcons } from './preview-application-icons';
 import { openPrivateData, type PrivateData } from './private-data';
-import { acquireDesktopProfileAccess, type DesktopProfileAccess } from './profile-access';
+import {
+  acquireDesktopProfileAccess,
+  type DesktopProfileAccess,
+  prepareDesktopProfile,
+} from './profile-access';
 import { ensureDesktopProfilePermissions } from './profile-permissions';
 import { canonicalProtectedPath } from './protected-path';
 import { settleDesktopQuit } from './quit-settlement';
@@ -353,6 +360,9 @@ let artifactAccess: { close(): void }[] = windowsHandoff ? [acquireFormalWindows
 let startupDiagnostic: ServiceStartupDiagnostic | undefined;
 let quitting = false,
   exitAllowed = false;
+declare const __KITE_UPDATE_VERSION__: string | null;
+let updater: ReturnType<typeof createUpdateHost>;
+const updateReady = nativeUpdateReadiness();
 let mainWindowReady = false,
   windowsActivationPending = false;
 let developmentReload: Promise<false | undefined> | undefined;
@@ -415,10 +425,9 @@ function makeNativeCaller({
       const window = currentWindow();
       if (!window || window.isDestroyed() || window.webContents.isDestroyed()) return;
       window.webContents.send(nativeEventChannel, event);
-      if (event.kind === 'settings.storage.removing')
-        rootSettings.get(window)?.treeRemovalStarted(event);
-      if (event.kind === 'settings.plugins.progress')
-        rootSettings.get(window)?.pluginProgress(event);
+      const overlay = rootSettings.get(window);
+      if (event.kind === 'settings.storage.removing') overlay?.treeRemovalStarted(event);
+      if (event.kind === 'settings.plugins.progress') overlay?.pluginProgress(event);
     },
     privateData,
     [
@@ -614,12 +623,14 @@ async function openCaller(): Promise<NativeCaller> {
     const helper = __KITE_DESKTOP_PROFILE_ACCESS__;
     if (helper.relativePath !== 'profile-access.js' || !/^[0-9a-f]{64}$/.test(helper.sha256))
       throw Error('native_profile_helper_invalid');
+    const helperPath = join(app.getAppPath(), helper.relativePath);
+    if (formalAssets) await prepareDesktopProfile(profile, assets, helperPath, helper.sha256);
     const acquirePrivateAccess = () =>
       acquireDesktopProfileAccess({
         profile,
         bunExecutable: assets.bunExecutable,
         bunSha256: assets.bunSha256,
-        helperPath: join(app.getAppPath(), helper.relativePath),
+        helperPath,
         helperSha256: helper.sha256,
         ...(windowsAsset ? { windowsAsset } : {}),
       });
@@ -672,7 +683,7 @@ async function openCaller(): Promise<NativeCaller> {
       await paired.close();
       throw Error('native_draining');
     }
-    if (process.platform === 'win32' && !paired.bootstrap.storeId)
+    if ((process.platform === 'win32' || updateReady.trial) && !paired.bootstrap.storeId)
       throw Error('native_profile_store_unavailable');
     privateAccess ??= await acquirePrivateAccess();
     if (quitting || switchingService) {
@@ -685,7 +696,7 @@ async function openCaller(): Promise<NativeCaller> {
       if (paired === previewOwner) computerPreview.close();
     };
     void previewOwner.exited.then(closePreview, closePreview);
-    privateData = openPrivateData(profile.profilePath, privateAccess);
+    privateData = openPrivateData(profile.profilePath, privateAccess, updateReady.trial);
     caller = makeNativeCaller({
       admittedService: paired,
       client: paired.client,
@@ -699,6 +710,7 @@ async function openCaller(): Promise<NativeCaller> {
     });
     caller.setScheduledTasks(scheduledTasks);
     scheduledTasks.start();
+    updateReady('service');
     return caller;
   })().catch(async (error) => {
     if (error instanceof PairedServiceError) startupDiagnostic = error.startupDiagnostic;
@@ -776,24 +788,15 @@ function stopNativeProcess(code = 0): void {
   // The renderer is temporarily inert; normal execution requests are fenced at IPC.
   preparingQuit = Promise.resolve()
     .then(async () => (await Promise.all(drafts.map((flush) => flush.flush()))).every(Boolean))
-    .then(
-      (saved) => {
-        preparingQuit = undefined;
-        if (exitAllowed || stoppingNativeProcess) return;
-        if (saved) {
-          finishNativeProcess(code);
-          return;
-        }
-        for (const flush of drafts) flush.release();
-        dialog.showErrorBox(nativeText('draftSaveNotConfirmed'), nativeText('quitCancelled'));
-      },
-      () => {
-        preparingQuit = undefined;
-        if (exitAllowed || stoppingNativeProcess) return;
-        for (const flush of drafts) flush.release();
-        dialog.showErrorBox(nativeText('draftSaveNotConfirmed'), nativeText('quitCancelled'));
-      },
-    );
+    .catch(() => false)
+    .then((saved) => {
+      preparingQuit = undefined;
+      if (exitAllowed || stoppingNativeProcess) return;
+      if (saved) return finishNativeProcess(code);
+      updater?.cancel();
+      for (const flush of drafts) flush.release();
+      dialog.showErrorBox(nativeText('draftSaveNotConfirmed'), nativeText('quitCancelled'));
+    });
 }
 function finishNativeProcess(code = 0): void {
   if (exitAllowed || stoppingNativeProcess) return;
@@ -817,7 +820,7 @@ function finishNativeProcess(code = 0): void {
   const closingTray = tray;
   tray = undefined;
   stoppingNativeProcess = settlement
-    .then((outcome) => {
+    .then(async (outcome) => {
       if (exitAllowed) return;
       if (outcome === 'force') {
         forceExit();
@@ -825,6 +828,13 @@ function finishNativeProcess(code = 0): void {
       }
       if (closingWindow && !closingWindow.isDestroyed()) closingWindow.destroy();
       exitAllowed = true;
+      if (code === 0 && updater) {
+        try {
+          await updater.launch();
+        } catch {
+          dialog.showErrorBox('Kite', nativeText('updateOpenFailed'));
+        }
+      }
       app.exit(code);
     })
     .catch(() => {
@@ -1650,6 +1660,13 @@ function createDesktopRoot(
         return (await app.getApplicationInfoForProtocol('vscode://')).path;
       },
     };
+    const updatesEnabled = !!formalAssets && typeof __KITE_UPDATE_VERSION__ === 'string';
+    if (updatesEnabled)
+      ipcMain.handle(updateChannel, (event, action: unknown) => {
+        assertNativeSender(event, currentWindow(), rendererUrl);
+        if (secondary || !updater || preparingQuit) return { phase: 'idle' };
+        return updater.handle(action);
+      });
     const disposeNativeIpc = registerNativeIpc({
       ipcMain,
       window: currentWindow,
@@ -1811,6 +1828,7 @@ function createDesktopRoot(
     });
     disposeRootIpc = () => {
       try {
+        if (updatesEnabled) ipcMain.removeHandler(updateChannel);
         disposeNativeIpc();
       } finally {
         rootDraftFlush.close();
@@ -1889,9 +1907,20 @@ void app
       if (windowsActivationPending) activateExistingWindowsInstance();
       else if (!stoppingNativeProcess && !exitAllowed && window && !window.isDestroyed())
         window.show();
+      if (!quitting && !stoppingNativeProcess && !exitAllowed) updateReady('window');
     };
     onNativeRootReady(window, showReadyWindow);
     await root.load();
+    if (formalAssets && typeof __KITE_UPDATE_VERSION__ === 'string' && !quitting) {
+      updater = createUpdateHost(
+        __KITE_UPDATE_VERSION__,
+        () => (quitting ? undefined : window),
+        () => {
+          if (preparingQuit || quitting) throw Error('native_draining');
+          stopNativeProcess();
+        },
+      );
+    }
     if (development) {
       try {
         await openCaller();

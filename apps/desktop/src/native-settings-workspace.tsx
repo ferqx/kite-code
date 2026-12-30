@@ -228,6 +228,7 @@ export function NativeSettingsWorkspace({
             if (
               event.target instanceof Element &&
               (event.target.hasAttribute('data-model-window-input') ||
+                event.target.hasAttribute('data-settings-search-clear') ||
                 (event.target instanceof HTMLInputElement &&
                   event.target.hasAttribute('data-settings-search') &&
                   event.target.value))
