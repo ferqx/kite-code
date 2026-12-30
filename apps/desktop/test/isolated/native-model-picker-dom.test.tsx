@@ -494,17 +494,40 @@ test.each([
       });
       rail.dispatchEvent(event);
     };
+    let rebounds = 0;
+    let cancellations = 0;
+    Object.assign(slider, {
+      animate() {
+        rebounds++;
+        return { cancel: () => cancellations++ };
+      },
+    });
     for (const stop of ['pointercancel', 'lostpointercapture']) {
+      const before = rebounds;
       await act(async () => pointer('pointerdown', 24));
+      for (const x of [22, 26]) {
+        await act(async () => pointer('pointermove', x));
+        expect(rail.style.getPropertyValue('--gem-drag')).toBe('0.2');
+      }
+      await act(async () => pointer('pointermove', 28));
+      const eased = Number(rail.style.getPropertyValue('--gem-drag'));
+      expect(eased).toBeGreaterThan(0.2);
+      expect(eased).toBeLessThan(28 / 120);
       await act(async () => pointer('pointermove', 30));
       expect(rail.style.getPropertyValue('--gem-drag')).toBe('0.25');
-      await act(async () => pointer(stop, 30));
+      expect(rebounds).toBe(before);
+      for (const x of [25, 27, 24, 22]) await act(async () => pointer('pointermove', x));
+      expect(rebounds).toBe(before + 1);
+      const cancelled = cancellations;
+      await act(async () => pointer(stop, 22));
+      expect(cancellations).toBe(cancelled + 1);
       expect(rail.style.getPropertyValue('--gem-drag')).toBe('');
     }
     expect(changes).toEqual([]);
     expect(label()).toBe('中');
     await act(async () => pointer('pointerdown', 0));
     await act(async () => pointer('pointerup', 0));
+    expect(rebounds).toBe(3);
     expect(changes).toEqual([{ modelId: 'a', reasoningEffort: 'low' }]);
     expect(resolved).toEqual({ modelId: 'a', reasoningEffort: 'low' });
     expect(label()).toBe('轻度');

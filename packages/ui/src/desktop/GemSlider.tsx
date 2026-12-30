@@ -14,6 +14,13 @@ export const effortNames = () => [
 const allPositions = [0, 1, 2, 3, 4, 5];
 const particleCount = 10;
 
+// Hold near the tick, then blend back to the pointer before the next midpoint.
+function magnetize(fraction: number, tick: number, distance: number) {
+  if (distance >= 1) return fraction;
+  const t = Math.max(0, (distance - 0.4) / 0.6);
+  return tick + (fraction - tick) * t * t * (3 - 2 * t);
+}
+
 // Keep the same star positions and animation phases as the Kite design across renders.
 const glints = (
   <span className="gem-glints" aria-hidden="true">
@@ -52,15 +59,41 @@ export function GemSlider({
   const displayValue = hasSelection ? value : allowedValues[0]!;
   const position = allowedValues.indexOf(displayValue);
   const steps = allowedValues.length - 1;
-  const drag = useRef<{ id: number; origin: number; travel: number; index?: number } | null>(null);
+  const drag = useRef<{
+    id: number;
+    origin: number;
+    travel: number;
+    index?: number;
+    snapped?: number;
+    thumb: HTMLElement;
+  } | null>(null);
+  const rebound = useRef<Animation | undefined>(undefined);
   const [release, setRelease] = useState(0);
   useEffect(() => {
     const motion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
     if (!motion) return;
-    const stopRelease = () => setRelease(0);
+    const stopRelease = () => {
+      rebound.current?.cancel();
+      setRelease(0);
+    };
     motion.addEventListener('change', stopRelease);
     return () => motion.removeEventListener('change', stopRelease);
   }, []);
+
+  function playRebound(thumb: HTMLElement) {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    rebound.current?.cancel();
+    // Scale independently of hover and drag transforms, keeping the center on the tick.
+    rebound.current = thumb.animate?.(
+      [
+        { scale: '1', easing: 'ease-out' },
+        { scale: '0.89 1.065', offset: 0.32, easing: 'ease-in-out' },
+        { scale: '1.085 0.95', offset: 0.65, easing: 'ease-in-out' },
+        { scale: '1' },
+      ],
+      { duration: 180 },
+    );
+  }
 
   function followPointer(event: PointerEvent<HTMLSpanElement>) {
     // Radix rounds pointer input across the full rail. Use the distance between
@@ -68,9 +101,20 @@ export function GemSlider({
     event.preventDefault();
     const active = drag.current;
     if (active?.id !== event.pointerId || disabled) return;
-    const fraction = Math.max(0, Math.min(1, (event.clientX - active.origin) / active.travel));
-    event.currentTarget.style.setProperty('--gem-drag', String(fraction));
+    const offset = Math.max(0, Math.min(active.travel, event.clientX - active.origin));
+    const fraction = offset / active.travel;
     const next = Math.round(fraction * steps);
+    const tick = next / Math.max(1, steps);
+    const radius = Math.min(10, active.travel / steps / 4);
+    const distance = Math.abs(offset - tick * active.travel) / radius;
+    const visual = magnetize(fraction, tick, distance);
+    event.currentTarget.style.setProperty('--gem-drag', String(visual));
+    // Re-arm only after leaving the attraction zone, not on small movements at its center.
+    if (distance >= 1 || active.snapped !== next) active.snapped = undefined;
+    if ((visual === tick || event.type === 'pointerup') && active.snapped !== next) {
+      active.snapped = next;
+      playRebound(active.thumb);
+    }
     if (next !== (active.index ?? 0)) {
       active.index = next;
       onValueChange(allowedValues[next]!);
@@ -79,6 +123,7 @@ export function GemSlider({
 
   function endDrag(event: PointerEvent<HTMLSpanElement>) {
     if (drag.current?.id !== event.pointerId) return;
+    if (event.type !== 'pointerup') rebound.current?.cancel();
     drag.current = null;
     event.currentTarget.style.removeProperty('--gem-drag');
   }
@@ -125,8 +170,11 @@ export function GemSlider({
           const bounds = thumb.getBoundingClientRect();
           origin += event.clientX - (bounds.left + bounds.width / 2);
         }
+        rebound.current?.cancel();
         drag.current = {
           id: event.pointerId,
+          thumb,
+          snapped: hasSelection ? position : undefined,
           origin,
           travel,
           index: hasSelection ? position : undefined,

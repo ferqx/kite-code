@@ -132,8 +132,10 @@
   margin: 0;
   text-align: center;
 }
-.model-effort-panel {
+.model-effort-reveal {
   flex: none;
+}
+.model-effort-panel {
   border-block-start: 1px solid var(--border);
   padding: 6px 10px 2px;
 }
@@ -382,9 +384,38 @@
     black calc(var(--center) + 12px)
   );
 }
+@keyframes model-picker-open {
+  from {
+    opacity: 0;
+    transform: translateY(var(--model-picker-offset)) scale(0.97);
+  }
+}
 @media (prefers-reduced-motion: no-preference) {
+  .model-effort-popover[data-state="open"] {
+    --model-picker-offset: 6px;
+    transform-origin: var(--radix-popover-content-transform-origin);
+    animation: model-picker-open 160ms cubic-bezier(0.2, 0.8, 0.3, 1);
+  }
+  .model-effort-popover[data-side="bottom"] {
+    --model-picker-offset: -6px;
+  }
+  /* Keep the slot mounted so an existing selection opens with the popover. */
+  .model-effort-reveal {
+    display: grid;
+    grid-template-rows: minmax(0, 1fr);
+    transition:
+      grid-template-rows 200ms cubic-bezier(0.2, 0.8, 0.3, 1),
+      opacity 160ms ease-out;
+  }
+  .model-effort-reveal:empty {
+    grid-template-rows: minmax(0, 0fr);
+    opacity: 0;
+  }
   .gem-slider:has(.gem-release) {
     transition: --gem-position 130ms ease-out;
+  }
+  .gem-slider:active {
+    transition: --gem-position 90ms cubic-bezier(0.2, 0.65, 0.35, 1);
   }
   .gem-glints i {
     animation:

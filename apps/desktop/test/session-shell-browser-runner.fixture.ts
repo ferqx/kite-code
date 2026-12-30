@@ -621,6 +621,17 @@ try {
             const box = (await slider.boundingBox())!;
             return box.x + box.width / 2;
           };
+          const waitForDrag = () =>
+            rail.evaluate(async (node) => {
+              const motion = node
+                .getAnimations()
+                .find(
+                  (animation) =>
+                    animation instanceof CSSTransition &&
+                    animation.transitionProperty === '--gem-position',
+                );
+              await motion?.finished;
+            });
           const markBox = (await mark.boundingBox())!;
           assert.equal(markBox.width, 15);
           assert.equal(markBox.height, 15);
@@ -727,6 +738,7 @@ try {
           await page.mouse.down();
           await page.mouse.move(midpoint + 16, y);
           await checkEffort('高');
+          await waitForDrag();
           assert(Math.abs((await thumbCenter()) - midpoint - 10) < 1);
           assert.equal(await tickOpacity(), unfilled);
           await page.mouse.up();
@@ -819,13 +831,17 @@ try {
           await page.mouse.move(start, y);
           await page.mouse.down();
           // Move within one interval, cross the midpoint, then reverse before releasing.
-          for (const dx of [4, 12, 20, 24, 36, 16]) {
+          assert.match(
+            await rail.evaluate((node) => getComputedStyle(node).transitionProperty),
+            /--gem-position/,
+          );
+          for (const dx of [3, 12, 20, 24, halfStep * 2 - 3, halfStep * 2 + 3, 16]) {
             await page.mouse.move(start + dx, y);
             await checkEffort(dx < halfStep ? '中' : '高');
-            assert(
-              Math.abs((await thumbCenter()) - start - dx) < 1,
-              `thumb should follow a ${dx}px drag`,
-            );
+            await waitForDrag();
+            const tick = dx < halfStep ? 0 : halfStep * 2;
+            const expected = Math.abs(dx - tick) <= 4 ? tick : dx;
+            assert(Math.abs((await thumbCenter()) - start - expected) < 1, `drag by ${dx}px`);
           }
           await page.mouse.up();
           await rail.locator('.gem-release').waitFor({ state: 'detached' });

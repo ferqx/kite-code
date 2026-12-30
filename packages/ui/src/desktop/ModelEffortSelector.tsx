@@ -563,30 +563,32 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
             if (mode === 'model' || keyboard) setOpen(false);
           }}
         />
-        {combined && (
-          <div className="model-effort-panel" style={gemTone}>
-            <div className="model-effort-heading">
-              <HugeiconsIcon {...effortIcon} />
-              <span>{copy('effort')}</span>
-              <output className="effort-value" aria-live="polite">
-                {effortLabel}
-              </output>
+        <div className="model-effort-reveal">
+          {combined && (
+            <div className="model-effort-panel" style={gemTone}>
+              <div className="model-effort-heading">
+                <HugeiconsIcon {...effortIcon} />
+                <span>{copy('effort')}</span>
+                <output className="effort-value" aria-live="polite">
+                  {effortLabel}
+                </output>
+              </div>
+              {choices.length > 1 ? (
+                <GemSlider
+                  disabled={blocked}
+                  value={position >= 0 ? effortIndex : undefined}
+                  valueText={effortLabel}
+                  allowedValues={allowedPositions}
+                  onValueChange={(value) => chooseEffort(effortValues[value]!)}
+                />
+              ) : choices.length === 1 && choices[0] !== configuredEffort ? (
+                <Button type="button" variant="ghost" onClick={() => chooseEffort(choices[0]!)}>
+                  {names[allowedPositions[0]!]}
+                </Button>
+              ) : null}
             </div>
-            {choices.length > 1 ? (
-              <GemSlider
-                disabled={blocked}
-                value={position >= 0 ? effortIndex : undefined}
-                valueText={effortLabel}
-                allowedValues={allowedPositions}
-                onValueChange={(value) => chooseEffort(effortValues[value]!)}
-              />
-            ) : choices.length === 1 && choices[0] !== configuredEffort ? (
-              <Button type="button" variant="ghost" onClick={() => chooseEffort(choices[0]!)}>
-                {names[allowedPositions[0]!]}
-              </Button>
-            ) : null}
-          </div>
-        )}
+          )}
+        </div>
       </PopoverContent>
     </Popover>
   );
