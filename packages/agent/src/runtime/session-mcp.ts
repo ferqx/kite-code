@@ -33,7 +33,7 @@ function makeSearch(skills: boolean): ModelTool {
       (skills
         ? 'Use type=skill only for SKILL.md workflow guides. Copy the user’s exact keyword or guide name into query without describing the task. It accepts query, limit and cursor. Pass a returned skill_id to load_skill for instructions. '
         : '') +
-      'Use type=source to list MCP servers. For type=resource or prompt use server_id from that list, then connection_ref from the first lookup. Never guess IDs or combine server_id with server_name.',
+      'Use type=source to list MCP servers. For type=resource or prompt, first use server_id from that list to connect; then search the catalogue using only type, connection_ref and optional query. Omit server_id, server_name, source and name when using connection_ref. Never guess IDs.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -99,6 +99,8 @@ function makeSearch(skills: boolean): ModelTool {
           type: 'string',
           pattern: '^mc_[A-Za-z0-9_-]+$',
           maxLength: 4096,
+          description:
+            'For resource or prompt catalogue lookup only. Use with type and optional query, without other selectors.',
         },
         cursor: {
           type: 'string',

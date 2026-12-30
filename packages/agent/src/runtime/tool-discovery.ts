@@ -171,6 +171,8 @@ export function rankTools(rows: Candidate[], filter: ToolFilter) {
 export function searchArgumentError(input: Json) {
   if (!input || typeof input !== 'object' || Array.isArray(input))
     return 'Expected a search object.';
+  if (input.type === 'resource' || input.type === 'prompt')
+    return 'For resource or prompt search, use type, connection_ref and optional query. If not connected, use type, server_id and optional query instead. Do not combine connection_ref with server_id, server_name, source or name.';
   if (input.server_id !== undefined && input.server_name !== undefined)
     return 'Use either server_name or server_id, never both.';
   if (
