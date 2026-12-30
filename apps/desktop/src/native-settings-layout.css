@@ -305,3 +305,10 @@
   color: var(--muted-foreground);
   padding-inline: 8px;
 }
+
+.kite-client :is(.settings-archive, .storage-management) > p[role="status"] {
+  margin: 0;
+  color: var(--muted-foreground);
+  text-align: center;
+  padding-block: 40px;
+}

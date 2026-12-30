@@ -621,10 +621,10 @@ export async function invokeSettings(
       const storeId = request.expectedStoreId;
       if (!this.readStorage || this.client.serverInfo?.storeId !== storeId)
         throw new ClientError('native_host_operation_unavailable');
-      const usage = await this.readStorage();
+      const usage = await this.readStorage(storeId);
       if (this.client.serverInfo?.storeId !== storeId)
         throw new ClientError('native_host_operation_unavailable');
-      result = { kind: 'settings.storage', storeId, ...usage };
+      result = { kind: 'settings.storage', ...usage };
       break;
     }
     case 'settings.general.mcpTls.read':

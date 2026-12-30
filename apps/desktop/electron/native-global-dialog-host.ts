@@ -20,11 +20,12 @@ export function createNativeGlobalDialogHost(options: {
   theme: () => 'light' | 'dark';
 }) {
   let disposed = false;
+  let linkedTreeScope: string | undefined;
   let pending:
     | {
         state: NonNullable<NativeGlobalDialogState>;
         presented: boolean;
-        finish(confirmed: boolean, error?: Error): void;
+        finish(confirmed: boolean, error?: Error, skipReminder?: boolean): void;
       }
     | undefined;
   const cancel = () => pending?.finish(false);
@@ -54,14 +55,22 @@ export function createNativeGlobalDialogHost(options: {
         pending.presented = true;
         surface.present();
       } else if (
-        keys === 'confirmed,requestId,type' &&
+        (keys === 'confirmed,requestId,type' ||
+          (keys === 'confirmed,requestId,skipReminder,type' &&
+            input.skipReminder === true &&
+            input.confirmed === true &&
+            pending?.state.kind === 'storage-linked-tree')) &&
         input.type === 'decision' &&
         typeof input.confirmed === 'boolean' &&
         pending &&
         (!input.confirmed || pending.presented) &&
         pending.state.requestId === input.requestId
       )
-        pending.finish(input.confirmed);
+        pending.finish(
+          input.confirmed,
+          undefined,
+          keys === 'confirmed,requestId,skipReminder,type',
+        );
     } catch {
       /* Foreign or retired messages cannot resolve a confirmation. */
     }
@@ -88,16 +97,22 @@ export function createNativeGlobalDialogHost(options: {
         send();
       }
     },
-    confirm(content: NativeGlobalDialogContent, signal: AbortSignal): Promise<boolean> {
+    confirm(
+      content: NativeGlobalDialogContent,
+      signal: AbortSignal,
+      treeScope?: string,
+    ): Promise<boolean> {
       if (signal.aborted) return Promise.resolve(false);
       if (disposed || !surface.available())
         return Promise.reject(Error('native_global_dialog_unavailable'));
       if (pending) return Promise.reject(Error('native_global_dialog_busy'));
+      const linked = content.kind === 'storage-linked-tree' && !!treeScope;
+      if (linked && linkedTreeScope === treeScope) return Promise.resolve(true);
       return new Promise<boolean>((resolve, reject) => {
         let timer: ReturnType<typeof setTimeout>;
         const state = { ...content, requestId: randomUUID(), theme: options.theme() };
         const abort = () => finish(false);
-        const finish = (confirmed: boolean, error?: Error) => {
+        const finish = (confirmed: boolean, error?: Error, skipReminder?: boolean) => {
           if (pending?.state.requestId !== state.requestId) return;
           pending = undefined;
           clearTimeout(timer);
@@ -105,7 +120,10 @@ export function createNativeGlobalDialogHost(options: {
           surface.setActive(false);
           send();
           if (error) reject(error);
-          else resolve(confirmed && !signal.aborted);
+          else {
+            if (confirmed && !signal.aborted && linked && skipReminder) linkedTreeScope = treeScope;
+            resolve(confirmed && !signal.aborted);
+          }
         };
         pending = { state, presented: false, finish };
         try {

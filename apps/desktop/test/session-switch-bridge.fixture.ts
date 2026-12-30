@@ -916,6 +916,15 @@ export function sessionSwitchBridge(
       revision++;
       send();
     },
+    notifyTreeRemoval(commandId: string) {
+      for (const listener of listeners)
+        listener({
+          kind: 'settings.storage.removing',
+          generation: 1,
+          expectedStoreId: 'store',
+          commandId,
+        });
+    },
     notifyPermissions() {
       send();
     },

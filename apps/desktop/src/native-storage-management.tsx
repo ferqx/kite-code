@@ -1,85 +1,95 @@
-import {
-  Button,
-  ButtonSpinner,
-  SettingsActionIcon,
-  SettingsNavigationIcon,
-  Spinner,
-  useToastFeedback,
-} from '@kite-ai/ui/desktop';
-import { useLanguage, useTranslation } from '@kite-ai/ui/desktop/messages';
+import { SettingsActionIcon, SettingsIconButton, useToastFeedback } from '@kite-ai/ui/desktop';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useEffect, useRef, useState } from 'react';
+import type { NativeSettingsRequestPort } from './native-bridge';
+import { isProjectlessWorkspace } from './native-projectless';
+import { NativeSettingsListRow } from './native-settings-list-row';
 import type { StorageTree } from './storage-usage';
-import { type ArchiveScope, useNativeArchive } from './use-native-archive';
 
-type Props = ArchiveScope & { onBack?: () => void; onChange?: () => void };
+type Props = { bridge: NativeSettingsRequestPort; generation: number; storeId?: string };
 type Item = {
   id: string;
   title: string;
+  path: string;
+  project: string;
+  workspaceId: string;
   detail?: string;
-  blocked?: boolean;
-  checking?: boolean;
-  fingerprint?: string;
+  source: StorageTree;
+  removing: boolean;
 };
 type ListProps = Props & {
-  kind: 'trees' | 'chats';
+  onRemoved: (id: string) => void;
   items?: Item[];
+  loading: boolean;
   failed: boolean;
   reload: () => void;
-  archiveRevision?: number;
 };
 
 function StorageList({
-  kind,
   bridge,
   generation,
   storeId,
   items,
+  loading,
   failed,
   reload,
-  onBack,
-  onChange,
-  archiveRevision,
+  onRemoved,
 }: ListProps) {
   const copy = useTranslation('common');
   const toast = useToastFeedback();
-  const [selected, setSelected] = useState(new Set<string>());
-  const [pending, setPending] = useState(false);
+  const inFlight = useRef(new Set<string>());
+  const [pendingIds, setPendingIds] = useState<Set<string>>(() => new Set());
+  const pending = pendingIds.size > 0 || !!items?.some((item) => item.removing);
   const [problem, setProblem] = useState<'storageUnknown' | 'storageFailedDelete'>();
   const active = useRef(true);
-  const back = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     active.current = true;
-    back.current?.focus({ preventScroll: true });
     return () => {
       active.current = false;
     };
   }, []);
-  const chosen =
-    items?.filter((item) => selected.has(item.id) && !item.blocked && !item.checking) ?? [];
+  useEffect(
+    () =>
+      bridge.watch?.((event) => {
+        if (
+          event.kind !== 'settings.storage.removing' ||
+          event.generation !== generation ||
+          event.expectedStoreId !== storeId ||
+          !inFlight.current.has(event.commandId)
+        )
+          return;
+        setPendingIds((ids) => new Set(ids).add(event.commandId));
+      }),
+    [bridge, generation, storeId],
+  );
   const refresh = () => {
-    setSelected(new Set());
     setProblem(undefined);
     reload();
   };
-  async function remove() {
-    if (!storeId || !chosen.length || pending || failed || problem) return;
-    setPending(true);
+  async function remove(tree: Item) {
+    if (!storeId || inFlight.current.has(tree.id) || tree.removing) return;
+    setProblem(undefined);
+    inFlight.current.add(tree.id);
     try {
-      const scope = { generation, expectedStoreId: storeId };
-      const result = await bridge.request(
-        kind === 'trees'
-          ? {
-              ...scope,
-              method: 'settings.storage.deleteTrees',
-              targets: chosen.map(({ id, fingerprint }) => ({ id, fingerprint: fingerprint! })),
-            }
-          : {
-              ...scope,
-              method: 'settings.storage.deleteChats',
-              revision: archiveRevision!,
-              targets: chosen.map(({ id }) => ({ id })),
-            },
+      const verified = await inspectTree(
+        bridge,
+        { generation, expectedStoreId: storeId },
+        tree.source,
       );
+      if (!active.current) return;
+      if (!verified) return onRemoved(tree.id);
+      if (verified.status === 'occupied') return toast?.(copy('storageRunning'));
+      if (verified.status !== 'ready' || !verified.fingerprint) {
+        setProblem(verified.status === 'unknown' ? 'storageUnknown' : 'storageFailedDelete');
+        return;
+      }
+      const fingerprint = verified.fingerprint;
+      const result = await bridge.request({
+        generation,
+        expectedStoreId: storeId,
+        method: 'settings.storage.deleteTrees',
+        targets: [{ id: tree.id, fingerprint }],
+      });
       if (!active.current) return;
       if (
         !result ||
@@ -87,134 +97,137 @@ function StorageList({
         result.kind !== 'settings.storage.deletion' ||
         !('applied' in result) ||
         result.storeId !== storeId ||
-        result.applied.some((id, index) => id !== chosen[index]?.id)
+        result.applied.some((id, index) => index !== 0 || id !== tree.id)
       )
         throw Error('storage_unknown');
       if (result.phase === 'cancelled') return;
-      if (result.phase !== 'applied' || result.applied.length !== chosen.length) {
+      if (result.phase === 'running') return toast?.(copy('storageRunning'));
+      if (result.phase !== 'applied' || result.applied.length !== 1) {
         setProblem(result.phase === 'failed' ? 'storageFailedDelete' : 'storageUnknown');
-        if (result.applied.length) {
-          setSelected(new Set());
-          onChange?.();
-          reload();
-        }
+        if (result.applied.length) reload();
         return;
       }
-      toast?.(copy('storageDeleted', { count: result.applied.length }));
-      onChange?.();
-      refresh();
+      onRemoved(tree.id);
     } catch {
       if (active.current) setProblem('storageUnknown');
     } finally {
-      if (active.current) setPending(false);
+      inFlight.current.delete(tree.id);
+      if (active.current)
+        setPendingIds((ids) => {
+          const next = new Set(ids);
+          next.delete(tree.id);
+          return next;
+        });
     }
   }
-  const title = copy(kind === 'trees' ? 'storageTrees' : 'storageChats');
+  const title = copy('storageTrees');
+  const groups = new Map<string, Item[]>();
+  for (const item of items ?? []) {
+    const group = groups.get(item.workspaceId);
+    if (group) group.push(item);
+    else groups.set(item.workspaceId, [item]);
+  }
+  const unknown = groups.get('');
+  if (unknown) {
+    groups.delete('');
+    groups.set('', unknown);
+  }
   return (
-    <section className="storage-management" aria-label={title} aria-busy={pending}>
+    <section
+      className="storage-management catalogue-settings"
+      aria-label={title}
+      aria-busy={loading || pending}
+    >
       <div className="storage-actions">
-        {onBack && (
-          <Button ref={back} variant="ghost" size="sm" onClick={onBack} disabled={pending}>
-            <SettingsNavigationIcon name="back" />
-            {copy('storage')}
-          </Button>
-        )}
         <h3>{title}</h3>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label={copy('storageRefresh')}
+        <SettingsIconButton
+          icon="refresh"
+          label={copy('storageRefresh')}
           onClick={refresh}
+          busy={loading}
           disabled={pending}
-        >
-          <SettingsActionIcon name="refresh" />
-        </Button>
+        />
       </div>
       {(failed || problem) && <p role="alert">{copy(problem ?? 'storageLoadFailed')}</p>}
-      {!items && !failed && <Spinner />}
-      {items?.length === 0 && !failed && (
-        <p role="status">{copy(kind === 'trees' ? 'storageNoTrees' : 'noArchivedChats')}</p>
-      )}
-      {items?.map(({ id, title, detail, blocked, checking }) => (
-        <label key={id}>
-          <input
-            type="checkbox"
-            checked={selected.has(id)}
-            disabled={
-              pending ||
-              failed ||
-              !!problem ||
-              blocked ||
-              checking ||
-              (!selected.has(id) && chosen.length >= 50)
-            }
-            onChange={(e) => {
-              const next = new Set(selected);
-              if (e.target.checked) next.add(id);
-              else next.delete(id);
-              setSelected(next);
-            }}
-          />
-          <span>
-            <bdi>{title}</bdi>
-            {detail && <small>{detail}</small>}
-          </span>
-          {checking && <Spinner />}
-        </label>
+      {items?.length === 0 && !failed && <p role="status">{copy('storageNoTrees')}</p>}
+      {[...groups].map(([id, entries]) => (
+        <details key={id} className="tree-project" open>
+          <summary>
+            <span>{entries[0]!.project}</span>
+            <span>{copy('storageTreeCount', { count: entries.length })}</span>
+            <SettingsActionIcon name="expand" />
+          </summary>
+          <ul className="provider-instance-list" aria-label={entries[0]!.project}>
+            {entries.map((item) => (
+              <NativeSettingsListRow
+                key={item.id}
+                label={item.title}
+                title={item.title}
+                selected={false}
+                metadata={
+                  <>
+                    <bdi className="tree-path" title={item.path}>
+                      {item.path}
+                    </bdi>
+                    {item.detail && <span>{item.detail}</span>}
+                  </>
+                }
+                status={null}
+                actions={
+                  <SettingsIconButton
+                    icon="remove"
+                    title={copy('delete')}
+                    label={`${copy('delete')} · ${item.path}`}
+                    busy={item.removing || pendingIds.has(item.id)}
+                    onClick={() => void remove(item)}
+                  />
+                }
+              />
+            ))}
+          </ul>
+        </details>
       ))}
-      {!!items?.length && (
-        <div className="storage-actions storage-footer">
-          <span aria-live="polite">
-            {chosen.length >= 50
-              ? copy('storageLimit')
-              : copy('storageSelected', { count: chosen.length })}
-          </span>
-          <Button
-            variant="destructive"
-            size="sm"
-            disabled={pending || failed || !!problem || !chosen.length}
-            onClick={remove}
-          >
-            <ButtonSpinner active={pending} />
-            {copy('storageDelete')}
-          </Button>
-        </div>
-      )}
     </section>
   );
 }
 
-export function StorageChats(props: Props) {
-  const { snapshot, failed, reload } = useNativeArchive(props);
-  const locale = useLanguage();
-  const date = new Intl.DateTimeFormat(locale, { dateStyle: 'medium' });
-  return (
-    <StorageList
-      {...props}
-      key={snapshot?.revision}
-      kind="chats"
-      failed={failed}
-      archiveRevision={snapshot?.revision}
-      reload={reload}
-      items={snapshot?.rows.map(({ id, title, project, updatedAt }) => ({
-        id,
-        title: title || id,
-        detail: updatedAt ? `${project} · ${date.format(updatedAt)}` : project,
-        blocked:
-          !snapshot.canDelete ||
-          (props.revision !== undefined && snapshot.revision < props.revision),
-      }))}
-    />
-  );
+async function inspectTree(
+  bridge: NativeSettingsRequestPort,
+  scope: { generation: number; expectedStoreId: string },
+  row: StorageTree,
+): Promise<StorageTree | undefined> {
+  try {
+    const result = await bridge.request({
+      method: 'settings.storage.inspect',
+      ...scope,
+      commandId: row.commandId,
+    });
+    if (
+      !result ||
+      !('kind' in result) ||
+      result.kind !== 'settings.storage.trees' ||
+      !('rows' in result) ||
+      result.storeId !== scope.expectedStoreId
+    )
+      throw Error('storage_unavailable');
+    const checked = result.rows[0];
+    if (!checked) return;
+    if (checked.commandId !== row.commandId || checked.path !== row.path)
+      throw Error('storage_changed');
+    return { ...row, status: checked.status, fingerprint: checked.fingerprint };
+  } catch {
+    return { ...row, status: row.status === 'removing' ? 'unknown' : 'unavailable' };
+  }
 }
 
-export function StorageTrees(props: Omit<ArchiveScope, 'revision'>) {
+export function StorageTrees(props: Props) {
   const { bridge, generation, storeId } = props;
   const copy = useTranslation('common');
   const [rows, setRows] = useState<StorageTree[]>();
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: retry explicitly reopens the same list.
+  const [loading, setLoading] = useState(true);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: retry explicitly reloads the inventory.
   useEffect(() => {
     let active = true;
     async function load() {
@@ -232,48 +245,62 @@ export function StorageTrees(props: Omit<ArchiveScope, 'revision'>) {
           page.storeId !== storeId
         )
           throw Error('storage_unavailable');
-        for (const row of page.rows) byId.set(row.commandId, { ...row, status: 'checking' });
+        for (const row of page.rows) byId.set(row.commandId, row);
         if (!page.next) break;
-        if (BigInt(page.next) <= BigInt(afterSeq)) throw Error('storage_unavailable');
+        const disk = afterSeq.startsWith('disk-');
+        if (
+          page.next.startsWith('disk-')
+            ? disk && Number(page.next.slice(5)) <= Number(afterSeq.slice(5))
+            : disk || BigInt(page.next) <= BigInt(afterSeq)
+        )
+          throw Error('storage_unavailable');
         afterSeq = page.next;
       }
       if (!active) return;
       setRows([...byId.values()]);
-      for (const [commandId, row] of byId) {
-        if (!active) return;
-        try {
-          const result = await bridge.request({
-            method: 'settings.storage.inspect',
-            ...scope,
-            commandId,
-          });
-          if (
-            !result ||
-            !('kind' in result) ||
-            result.kind !== 'settings.storage.trees' ||
-            !('rows' in result) ||
-            result.storeId !== storeId
-          )
-            throw Error('storage_unavailable');
-          const checked = result.rows[0];
-          if (!checked) byId.delete(commandId);
-          else if (checked.commandId !== commandId || checked.path !== row.path)
-            throw Error('storage_changed');
-          else byId.set(commandId, checked);
-        } catch {
-          byId.set(commandId, { ...row, status: 'unavailable' });
-        }
-        if (active) setRows([...byId.values()]);
-      }
+      setLoading(false);
     }
     void load().catch(() => {
-      if (active) setFailed(true);
+      if (active) {
+        setFailed(true);
+        setLoading(false);
+      }
     });
     return () => {
       active = false;
     };
   }, [bridge, generation, storeId, retry]);
+  // Observe existing operations only. Closing settings never cancels or resubmits a removal.
+  useEffect(() => {
+    const pending = rows?.filter((row) => row.status === 'removing');
+    if (!storeId || !pending?.length) return;
+    let active = true;
+    const timer = setTimeout(async () => {
+      const updates = new Map<string, StorageTree | undefined>();
+      for (const row of pending) {
+        if (!active) return;
+        updates.set(
+          row.commandId,
+          await inspectTree(bridge, { generation, expectedStoreId: storeId }, row),
+        );
+      }
+      if (active)
+        setRows((current) =>
+          current?.flatMap((row) =>
+            row.status === 'removing' && updates.has(row.commandId)
+              ? (updates.get(row.commandId) ?? [])
+              : row,
+          ),
+        );
+    }, 750);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [bridge, generation, storeId, rows]);
   const reasons = {
+    unmanaged: undefined,
+    removing: undefined,
     occupied: copy('storageOccupied'),
     dirty: copy('storageDirty'),
     unavailable: copy('storageUnavailable'),
@@ -284,21 +311,28 @@ export function StorageTrees(props: Omit<ArchiveScope, 'revision'>) {
   return (
     <StorageList
       {...props}
-      kind="trees"
+      onRemoved={(id) => setRows((current) => current?.filter((row) => row.commandId !== id))}
       failed={failed}
+      loading={loading}
       reload={() => {
-        setRows(undefined);
+        setLoading(true);
         setFailed(false);
         setRetry((n) => n + 1);
       }}
-      items={rows?.map((r) => ({
-        id: r.commandId,
-        title: r.path,
-        detail: reasons[r.status],
-        blocked: r.status !== 'ready' || !r.fingerprint,
-        checking: r.status === 'checking',
-        fingerprint: r.fingerprint,
-      }))}
+      items={rows?.map((r) => {
+        const project =
+          r.workspaceId && !isProjectlessWorkspace(r.workspaceId) ? r.project?.trim() : undefined;
+        return {
+          id: r.commandId,
+          path: r.path,
+          workspaceId: project ? r.workspaceId! : '',
+          project: project || copy('storageUnknownProject'),
+          title: r.title?.trim() || r.path.split(/[\\/]/).filter(Boolean).at(-1) || r.path,
+          detail: reasons[r.status],
+          source: r,
+          removing: r.status === 'removing',
+        };
+      })}
     />
   );
 }

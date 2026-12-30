@@ -2,6 +2,7 @@ import { AgentError, type AgentRuntime } from '@kite-ai/agent';
 import { Hono } from 'hono';
 import type { z } from 'zod';
 import { replyPreviewPath } from '../../desktop-reply-preview';
+import { storageUsagePath } from '../../desktop-storage-usage';
 import { createEventFeed, EventFeedFailure } from '../../event-feed';
 import { createHttpLifecycle } from '../../lifecycle';
 import { supportsFileRecovery } from '../../native-file-checkpoint-response';
@@ -261,6 +262,7 @@ export function createServer(options: ServiceOptions) {
     const mutation =
       context.req.method !== 'GET' &&
       context.req.path !== replyPreviewPath &&
+      context.req.path !== storageUsagePath &&
       !isTrajectoryRead(context.req.method, context.req.path);
     const finish = independent
       ? () => {}

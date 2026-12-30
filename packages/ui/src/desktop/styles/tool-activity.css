@@ -865,12 +865,6 @@
   .kite-client .collapsible-motion-content[data-state="open"] > .collapsible-motion-reveal {
     grid-template-rows: 0fr;
   }
-  .kite-client
-    .worktree-preparation
-    > .collapsible-motion-content[data-state="open"]
-    > .collapsible-motion-reveal {
-    grid-template-rows: 1fr;
-  }
 }
 .kite-client
   :is(

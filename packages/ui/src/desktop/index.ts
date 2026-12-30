@@ -240,7 +240,7 @@ export {
   type SessionTrajectoryPageProps,
   useSessionTabs,
 } from './SessionTabs';
-export { SettingsActionIcon } from './SettingsActionIcon';
+export { SettingsActionIcon, SettingsIconButton } from './SettingsActionIcon';
 export { SettingsNavigationIcon } from './SettingsNavigationIcon';
 export { type DirectoryProps, type PageActions, Sidebar } from './Sidebar';
 export {

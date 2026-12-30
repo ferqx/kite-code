@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { IpcMainEvent, IpcMainInvokeEvent, WebContentsView } from 'electron';
-import { type NativeReply, nativeEventChannel } from '../src/native-bridge';
+import {
+  type NativeReply,
+  type NativeTreeRemovalStarted,
+  nativeEventChannel,
+} from '../src/native-bridge';
 import { isNativeMarketRepositoryUrl } from '../src/native-market-repository-url';
 import {
   isNativeSettingsIntent,
@@ -50,6 +54,7 @@ export function createNativeSettingsHost(options: {
   let disposed = false;
   let closing = false;
   const pending = new Map<string, (result: NativeReply) => void>();
+  const treeRequests = new Map<string, string[]>();
   const progressIds = new Map<string, string>();
   const send = () => {
     if (surface.isReady()) surface.send(nativeSettingsStateChannel, state);
@@ -66,6 +71,7 @@ export function createNativeSettingsHost(options: {
     for (const settle of pending.values()) settle(unavailable);
     pending.clear();
     progressIds.clear();
+    treeRequests.clear();
     surface.setActive(false);
     send();
     action({ instanceId, type });
@@ -143,6 +149,7 @@ export function createNativeSettingsHost(options: {
     if (!settle) return;
     pending.delete(requestId);
     progressIds.delete(requestId);
+    treeRequests.delete(requestId);
     settle(
       isNativeSettingsReply(value) ? value : { ok: false, code: 'invalid_native_settings_reply' },
     );
@@ -215,6 +222,11 @@ export function createNativeSettingsHost(options: {
     const requestId = randomUUID();
     return new Promise((resolve) => {
       pending.set(requestId, resolve);
+      if (request.method === 'settings.storage.deleteTrees')
+        treeRequests.set(
+          requestId,
+          request.targets.map((t) => t.id),
+        );
       if ('progressId' in request && typeof request.progressId === 'string')
         progressIds.set(requestId, request.progressId);
       try {
@@ -222,6 +234,7 @@ export function createNativeSettingsHost(options: {
       } catch {
         pending.delete(requestId);
         progressIds.delete(requestId);
+        treeRequests.delete(requestId);
         resolve(unavailable);
       }
     });
@@ -250,6 +263,17 @@ export function createNativeSettingsHost(options: {
     active: () => !!state,
     dispose,
     dismiss: () => finish(),
+    treeRemovalStarted(event: NativeTreeRemovalStarted) {
+      if (
+        state &&
+        !closing &&
+        surface.isReady() &&
+        event.generation === state.generation &&
+        event.expectedStoreId === state.storeId &&
+        [...treeRequests.values()].some((ids) => ids.includes(event.commandId))
+      )
+        surface.send(nativeEventChannel, event);
+    },
     pluginProgress(event: NativePluginProgress) {
       if (
         !state ||

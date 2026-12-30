@@ -1,30 +1,27 @@
 .kite-client .settings-storage {
-  --storage-database: light-dark(#10acb3, #39c9c7);
-  --storage-blobs: light-dark(#3975e8, #558efa);
-  --storage-desktop: light-dark(#8863dc, #ae8df6);
+  --storage-sessions: light-dark(#10acb3, #39c9c7);
+  --storage-library: light-dark(#3975e8, #558efa);
+  --storage-worktrees: light-dark(#8863dc, #ae8df6);
   --storage-other: light-dark(#929eae, #a6adbc);
-  padding-block: 16px;
-  font-size: 14px;
+  font-size: var(--ui-text-size);
   font-variant-numeric: tabular-nums;
 }
 .kite-client .storage-total {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  min-height: 32px;
 }
 .kite-client .desktop-settings .settings-content .storage-total h3 {
-  margin: 0 auto 0 0;
-  font-size: 16px;
-  font-weight: 500;
+  margin: 0;
+  font: inherit;
 }
 .kite-client .storage-total strong {
-  font-size: 16px;
   font-weight: 500;
   white-space: nowrap;
 }
 .kite-client .storage-total button {
-  width: 30px;
-  padding: 0;
+  margin-inline-start: auto;
   color: var(--muted-foreground);
 }
 .kite-client .settings-storage [role="alert"] {
@@ -36,42 +33,56 @@
   height: 8px;
   gap: 2px;
   border-radius: 4px;
-  margin-block: 14px 18px;
+  margin-block: 8px 12px;
   background: transparent;
 }
-.kite-client .settings-storage dl {
-  margin: 12px 0 18px;
-}
-.kite-client .settings-storage dl > div {
+.kite-client .storage-legend {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto 5em;
-  gap: 10px;
-  align-items: center;
-  padding-block: 9px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0 0 20px;
 }
-.kite-client .storage-legend dt {
+.kite-client .storage-legend dt,
+.kite-client .storage-legend dd {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 7px;
+  line-height: 20px;
+}
+.kite-client .storage-legend dt {
+  font-size: 13px;
 }
 .kite-client .storage-legend i {
   flex: none;
-  width: 9px;
-  height: 9px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
 }
-.kite-client .settings-storage dd {
-  margin: 0;
-  text-align: end;
-}
-.kite-client .settings-storage dd:last-child,
-.kite-client .storage-volume summary {
+.kite-client .storage-legend dd {
+  margin: 2px 0 0 14px;
+  font-size: 12px;
   color: var(--muted-foreground);
-  font-size: 13px;
+  white-space: nowrap;
 }
-.kite-client .storage-volume summary {
-  padding-block: 0 18px;
-  cursor: pointer;
+.kite-client .storage-legend span::before {
+  content: "·";
+  margin-inline-end: 7px;
+}
+@container settings-content (width < 640px) {
+  .kite-client .storage-legend {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container settings-content (width < 320px) {
+  .kite-client .storage-legend {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .kite-client .storage-legend > div {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+  }
 }
 .kite-client .storage-bar[data-empty] {
   background: var(--muted);
@@ -107,80 +118,53 @@
 .kite-client .storage-bar span:nth-child(even)::before {
   transform: rotate(180deg);
 }
-@media (hover: hover) {
-  .kite-client .storage-bar:has([data-active]) span:not([data-active]) {
-    opacity: 0.45;
-  }
-  .kite-client .storage-legend [data-active] dt {
-    font-weight: 550;
-  }
-}
-@media (prefers-reduced-motion: no-preference) {
-  .kite-client .storage-bar span {
-    transition: opacity 0.16s ease;
-  }
-}
-.kite-client .storage-entry,
-.kite-client .storage-actions,
-.kite-client .storage-management label {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding-block: 14px;
-}
-.kite-client .storage-entry,
-.kite-client .storage-management label,
-.kite-client .storage-footer {
+.kite-client .storage-entries {
   border-top: 1px solid var(--border);
 }
-.kite-client .storage-entry,
 .kite-client .storage-actions {
+  display: flex;
+  align-items: center;
   justify-content: space-between;
-}
-.kite-client .storage-management {
-  font-size: 14px;
+  gap: 12px;
+  padding-block: 14px 12px;
 }
 .kite-client .desktop-settings .settings-content .storage-actions h3 {
   margin: 0;
-  font-weight: 500;
-  font-size: 16px;
-}
-.kite-client .desktop-settings .storage-management label {
-  flex-direction: row;
-  margin: 0;
-  cursor: pointer;
-}
-.kite-client .desktop-settings .storage-management label:has(:disabled) {
-  cursor: default;
-}
-.kite-client .storage-management label > span {
-  overflow-wrap: anywhere;
-  min-width: 0;
-}
-.kite-client .storage-management label input {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  accent-color: var(--foreground);
-}
-.kite-client .storage-management small,
-.kite-client .desktop-settings .storage-management label:has(:disabled),
-.kite-client .storage-footer > span {
-  color: var(--muted-foreground);
-}
-.kite-client .storage-management small {
-  display: block;
-  font-size: 13px;
-  margin-top: 3px;
 }
 .kite-client .storage-management [role="alert"] {
   color: var(--destructive);
 }
-.kite-client .storage-footer {
-  position: sticky;
-  bottom: 0;
-  background: var(--background);
+
+.kite-client .storage-actions + .tree-project,
+.kite-client .tree-project:not([open]) + .tree-project,
+.kite-client .storage-management > [role="alert"] + .tree-project {
+  border-top: 1px solid var(--border);
 }
-.kite-client .storage-placeholder {
-  min-height: 275px;
+.kite-client .tree-project > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  font-weight: 400;
+  cursor: pointer;
+  font-size: var(--ui-text-size);
+  list-style: none;
+}
+.kite-client .tree-project > summary span:first-child {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.kite-client .tree-project > summary span:last-of-type {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.kite-client .tree-project:not([open]) > summary svg {
+  transform: rotate(-90deg);
+}
+.kite-client .tree-path {
+  display: block;
+  font:
+    12px / 18px ui-monospace,
+    monospace;
+  overflow-wrap: anywhere;
 }

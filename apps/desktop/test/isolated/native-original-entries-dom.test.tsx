@@ -5,6 +5,7 @@ import { act } from 'react';
 import type {
   NativeBridge,
   NativeRequest,
+  NativeResult,
   NativeShellSettingsFacts,
 } from '../../src/native-bridge';
 import { prepareDesktopDom } from '../native-page-dom.fixture';
@@ -268,6 +269,60 @@ test('Environment shows a working-tree spinner only while saving the directory',
     await act(async () => saving.resolve());
     expect(loading()).toBeNull();
     expect(row.querySelector('input')?.value).toBe('/profile/picked');
+  } finally {
+    await f.close();
+  }
+});
+
+test('General retains the file application across openings without flashing the fallback', async () => {
+  const f = fixture();
+  const port = {};
+  const trigger = () =>
+    f.host.querySelector<HTMLButtonElement>('.settings-file-application-trigger')!;
+  const show = async (generation: number) => {
+    const read = Promise.withResolvers<NativeResult>();
+    const bridge = { watch: () => () => {}, request: () => read.promise };
+    await act(async () =>
+      f.root.render(
+        <NativeGeneralSettings
+          retentionKey={port}
+          generation={generation}
+          bridge={bridge}
+          editor="auto"
+          onEditorChange={() => {}}
+        />,
+      ),
+    );
+    return read;
+  };
+  const close = () => act(async () => f.root.render(null));
+  try {
+    const first = await show(1);
+    expect(trigger().textContent).toBe('');
+    expect(trigger().disabled).toBe(true);
+    const catalog = {
+      kind: 'settings.general.fileApplications' as const,
+      preferred: 'vscode' as const,
+      incomplete: false,
+      applications: [
+        { id: 'vscode' as const, label: 'VS Code', icon: 'data:image/png;base64,AA==' },
+        { id: 'system-default' as const, label: '系统默认应用' },
+      ],
+    };
+    await act(async () => first.resolve(catalog));
+    await close();
+    const second = await show(1);
+    expect(trigger().textContent).toBe('VS Code');
+    expect(trigger().querySelector('img')).not.toBeNull();
+    expect(trigger().disabled).toBe(false);
+    await act(async () => second.resolve({ ...catalog, preferred: 'system-default' }));
+    expect(trigger().textContent).toBe('系统默认应用');
+    await close();
+    const third = await show(2);
+    expect(trigger().textContent).toBe('');
+    await act(async () => third.reject(Error('unavailable')));
+    expect(trigger().textContent).toBe('系统默认应用');
+    expect(trigger().disabled).toBe(false);
   } finally {
     await f.close();
   }

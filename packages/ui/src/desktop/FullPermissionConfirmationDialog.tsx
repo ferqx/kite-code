@@ -21,6 +21,7 @@ type ConfirmationProps = {
   open: boolean;
   onOpenChange(open: boolean): void;
   onConfirm(): void;
+  onSkipReminderChange?: (checked: boolean) => void;
   confirmDisabled?: boolean;
   confirmPending?: boolean;
   onCloseAutoFocus?: ComponentProps<typeof AlertDialogContent>['onCloseAutoFocus'];
@@ -31,7 +32,7 @@ export type ApplicationConfirmationDialogProps = ConfirmationProps & {
 } & (
     | { kind: 'full-permission'; language: DialogLanguage }
     | { kind: 'library-removal'; label: string }
-    | { kind: 'storage-chats' | 'storage-trees'; labels: string[] }
+    | { kind: 'storage-chats' | 'storage-trees' | 'storage-linked-tree'; labels: string[] }
     | { kind: 'archive-deletion'; label: string }
     | { kind: 'branch-discard'; label: string }
     | { kind: 'workspace-removal'; label: string }
@@ -74,6 +75,15 @@ export function ApplicationConfirmationDialog(props: ApplicationConfirmationDial
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
+          {props.kind === 'storage-linked-tree' && props.onSkipReminderChange && (
+            <label className="tree-delete-reminder">
+              <input
+                type="checkbox"
+                onChange={(event) => props.onSkipReminderChange?.(event.currentTarget.checked)}
+              />
+              {translate(language, 'common', 'storageSkipReminder')}
+            </label>
+          )}
           <AlertDialogCancel disabled={confirmPending}>{text.cancel}</AlertDialogCancel>
           <AlertDialogAction
             variant="destructive"
@@ -113,6 +123,20 @@ function confirmationCopy(props: ApplicationConfirmationDialogProps, language: L
       description: translate(language, 'permissions', 'fullDescription'),
       cancel: translate(language, 'permissions', 'cancel'),
       confirm: translate(language, 'permissions', 'fullConfirm'),
+    };
+  if (props.kind === 'storage-linked-tree')
+    return {
+      title: translate(language, 'common', 'storageConfirmLinkedTree'),
+      description: (
+        <>
+          <span className="tree-delete-target">
+            <bdi>{props.labels[0]}</bdi>
+          </span>
+          {translate(language, 'common', 'storageLinkedTreeWarning')}
+        </>
+      ),
+      cancel: translate(language, 'permissions', 'cancel'),
+      confirm: translate(language, 'native', 'delete'),
     };
   if ('labels' in props)
     return {

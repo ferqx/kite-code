@@ -65,7 +65,7 @@ export function NativeSettingsLayout({
   ] as const;
   const [search, setSearch] = useState('');
   useLayoutEffect(() => {
-    if (page === 'worktrees') setSearch('');
+    if (page === 'worktrees' || page === 'archive') setSearch('');
   }, [page]);
   const settings = useTranslation('settings');
   const language = useTranslation('language');
@@ -73,10 +73,10 @@ export function NativeSettingsLayout({
     general: [language('language'), copy('openWith')],
     appearance: [copy('theme')],
     storage: [
-      copy('volumeCapacity'),
-      copy('storageDatabase'),
-      copy('storageBlobs'),
-      copy('storageAvailable'),
+      copy('storageSessions'),
+      copy('storageLibrary'),
+      copy('storageWorktrees'),
+      copy('storageOther'),
     ],
     archive: [copy('searchArchive'), copy('archivedChats'), copy('findChat')],
     worktrees: [copy('defaultTree'), copy('storageTrees')],

@@ -6,7 +6,7 @@ import {
   RefreshIcon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { useLayoutEffect, useRef } from 'react';
+import { memo, type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from './components/ui/button';
 import { CodeBlock, CodeBlockContent } from './components/ui/code-block';
 import { ScrollArea } from './components/ui/scroll-area';
@@ -103,6 +103,14 @@ function gitFailureReason(step: string, result: WorktreeGitResult | undefined) {
     .join(' · ');
 }
 
+// Keep the previous log and action height until Radix finishes the closing animation.
+const WorktreeDetails = memo(
+  function WorktreeDetails({ children }: { open: boolean; children: ReactNode }) {
+    return <>{children}</>;
+  },
+  (_, next) => !next.open,
+);
+
 export function WorktreePreparationActivity({
   worktree,
   cancel,
@@ -125,6 +133,10 @@ export function WorktreePreparationActivity({
     worktree,
   );
   const running = status === 'creating' || status === 'cancelling';
+  const created = worktree.status === 'created';
+  const [choice, setChoice] = useState<{ commandId: string; created: boolean; open: boolean }>();
+  const manual = choice?.commandId === worktree.commandId && choice.created === created;
+  const open = manual ? choice.open : !created;
   const activeStatus = worktree.status;
   const active = activeStatus === 'creating' || activeStatus === 'cancelling';
   const retryAction = activeStatus === 'failed' ? retry : undefined;
@@ -168,8 +180,16 @@ export function WorktreePreparationActivity({
       ? uiText('preparingFirstMessage')
       : uiText('stoppingWorktreeCreation');
   return (
-    <TraceCollapsible asChild defaultOpen>
-      <article aria-label={uiText('createWorktree')} className="tool-activity worktree-preparation">
+    <TraceCollapsible
+      asChild
+      open={open}
+      onOpenChange={(next) => setChoice({ commandId: worktree.commandId, created, open: next })}
+    >
+      <article
+        data-restored-expanded={(!manual && open) || undefined}
+        aria-label={uiText('createWorktree')}
+        className="tool-activity worktree-preparation"
+      >
         <div className="tool-activity-heading-row">
           <TraceCollapsibleTrigger asChild>
             <TraceLine
@@ -196,115 +216,117 @@ export function WorktreePreparationActivity({
           </TraceCollapsibleTrigger>
         </div>
         <TraceCollapsibleContent className="tool-activity-content">
-          <CodeBlock ref={terminal} className="shell-output worktree-preparation-details">
-            {(failureReason || failureCode) && (
-              <div className="worktree-failure-summary">
-                {failureReason && <p>{failureReason}</p>}
-                {failureCode && (
-                  <p>
-                    {uiText('errorCode')}
-                    <code>{failureCode}</code>
-                  </p>
-                )}
-              </div>
-            )}
-            {(gitCommands || !failureCode) && (
-              <ScrollArea
-                className="shell-output-scroll"
-                fade="y"
-                chainScroll
-                viewportRef={viewport}
-                viewportClassName="shell-output-viewport"
-                viewportProps={{
-                  role: 'region',
-                  tabIndex: 0,
-                  'aria-label': uiText('gitLog'),
-                  onKeyDown: (event) => {
-                    if (
-                      event.target === event.currentTarget &&
-                      !event.ctrlKey &&
-                      !event.metaKey &&
-                      !event.altKey &&
-                      !event.shiftKey &&
-                      (event.key === 'Home' || event.key === 'End')
-                    ) {
-                      // ScrollArea reveals the edge; a second native scroll can move it again.
-                      event.preventDefault();
-                    }
-                  },
-                }}
-              >
-                <CodeBlockContent wrap tabIndex={-1}>
-                  {gitCommands ? (
-                    <>
-                      <GitCommandStep
-                        args={gitCommands.add}
-                        result={gitCommands.results?.add}
-                        waiting={unavailableResult}
-                        running={running}
-                      />
-                      {checkoutSkipped ? (
-                        <span className="worktree-log-line">{uiText('checkoutNotRun')}</span>
-                      ) : (
+          <WorktreeDetails open={open}>
+            <CodeBlock ref={terminal} className="shell-output worktree-preparation-details">
+              {(failureReason || failureCode) && (
+                <div className="worktree-failure-summary">
+                  {failureReason && <p>{failureReason}</p>}
+                  {failureCode && (
+                    <p>
+                      {uiText('errorCode')}
+                      <code>{failureCode}</code>
+                    </p>
+                  )}
+                </div>
+              )}
+              {(gitCommands || !failureCode) && (
+                <ScrollArea
+                  className="shell-output-scroll"
+                  fade="y"
+                  chainScroll
+                  viewportRef={viewport}
+                  viewportClassName="shell-output-viewport"
+                  viewportProps={{
+                    role: 'region',
+                    tabIndex: 0,
+                    'aria-label': uiText('gitLog'),
+                    onKeyDown: (event) => {
+                      if (
+                        event.target === event.currentTarget &&
+                        !event.ctrlKey &&
+                        !event.metaKey &&
+                        !event.altKey &&
+                        !event.shiftKey &&
+                        (event.key === 'Home' || event.key === 'End')
+                      ) {
+                        // ScrollArea reveals the edge; a second native scroll can move it again.
+                        event.preventDefault();
+                      }
+                    },
+                  }}
+                >
+                  <CodeBlockContent wrap tabIndex={-1}>
+                    {gitCommands ? (
+                      <>
                         <GitCommandStep
-                          args={gitCommands.checkout}
-                          result={gitCommands.results?.checkout}
+                          args={gitCommands.add}
+                          result={gitCommands.results?.add}
                           waiting={unavailableResult}
                           running={running}
                         />
-                      )}
-                    </>
-                  ) : (
-                    emptyLog
-                  )}
-                </CodeBlockContent>
-              </ScrollArea>
+                        {checkoutSkipped ? (
+                          <span className="worktree-log-line">{uiText('checkoutNotRun')}</span>
+                        ) : (
+                          <GitCommandStep
+                            args={gitCommands.checkout}
+                            result={gitCommands.results?.checkout}
+                            waiting={unavailableResult}
+                            running={running}
+                          />
+                        )}
+                      </>
+                    ) : (
+                      emptyLog
+                    )}
+                  </CodeBlockContent>
+                </ScrollArea>
+              )}
+            </CodeBlock>
+            {(cancel || retryAction || continueAction) && (
+              <div className="worktree-preparation-actions">
+                {cancel && (
+                  <Button
+                    variant="secondary"
+                    disabled={cancel.disabled}
+                    onClick={cancel.onClick}
+                    aria-label={uiText('cancelWorktreeCreation')}
+                  >
+                    <HugeiconsIcon icon={Cancel01Icon} aria-hidden="true" />
+                    {uiText('cancel')}
+                  </Button>
+                )}
+                {retryAction && (
+                  <Button
+                    type="submit"
+                    variant="secondary"
+                    form={retryAction.formId}
+                    disabled={retryAction.disabled}
+                    aria-label={uiText('retryWorktreeCreation')}
+                  >
+                    <HugeiconsIcon icon={RefreshIcon} aria-hidden="true" />
+                    {uiText('retry')}
+                  </Button>
+                )}
+                {continueAction && (
+                  <Button
+                    variant="secondary"
+                    disabled={continueAction.disabled}
+                    {...('formId' in continueAction
+                      ? {
+                          type: 'submit',
+                          form: continueAction.formId,
+                          name: 'composer-action',
+                          value: continueAction.value,
+                        }
+                      : { type: 'button', onClick: continueAction.onClick })}
+                  >
+                    <HugeiconsIcon icon={ArrowRight02Icon} aria-hidden="true" />
+                    {uiText('createWithoutWorktree')}
+                  </Button>
+                )}
+              </div>
             )}
-          </CodeBlock>
-          {(cancel || retryAction || continueAction) && (
-            <div className="worktree-preparation-actions">
-              {cancel && (
-                <Button
-                  variant="secondary"
-                  disabled={cancel.disabled}
-                  onClick={cancel.onClick}
-                  aria-label={uiText('cancelWorktreeCreation')}
-                >
-                  <HugeiconsIcon icon={Cancel01Icon} aria-hidden="true" />
-                  {uiText('cancel')}
-                </Button>
-              )}
-              {retryAction && (
-                <Button
-                  type="submit"
-                  variant="secondary"
-                  form={retryAction.formId}
-                  disabled={retryAction.disabled}
-                  aria-label={uiText('retryWorktreeCreation')}
-                >
-                  <HugeiconsIcon icon={RefreshIcon} aria-hidden="true" />
-                  {uiText('retry')}
-                </Button>
-              )}
-              {continueAction && (
-                <Button
-                  variant="secondary"
-                  disabled={continueAction.disabled}
-                  {...('formId' in continueAction
-                    ? {
-                        type: 'submit',
-                        form: continueAction.formId,
-                        name: 'composer-action',
-                        value: continueAction.value,
-                      }
-                    : { type: 'button', onClick: continueAction.onClick })}
-                >
-                  <HugeiconsIcon icon={ArrowRight02Icon} aria-hidden="true" />
-                  {uiText('createWithoutWorktree')}
-                </Button>
-              )}
-            </div>
-          )}
+          </WorktreeDetails>
         </TraceCollapsibleContent>
       </article>
     </TraceCollapsible>

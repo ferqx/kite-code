@@ -44,11 +44,10 @@ export interface StartupWorktreeGate {
   directory: string;
   token: string;
 }
-export interface StartupWorktreeCleanup {
-  allocation: PathIdentity;
-  baseOid: string;
-  partial: boolean;
-}
+export type StartupWorktreeCleanup = { allocation: PathIdentity } & (
+  | { desktopRemoval?: never; baseOid: string; partial: boolean }
+  | { desktopRemoval: true; notAfter?: number; baseOid?: never; partial?: never }
+);
 
 export const startupWorktreeGitOutputLimit = 2048;
 
@@ -559,8 +558,13 @@ export function readStartupWorktreeCleanup(
     throw Error('worktree_protocol_error');
   const input = JSON.parse(value) as StartupWorktreeCleanup;
   if (
-    !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(input.baseOid) ||
-    typeof input.partial !== 'boolean' ||
+    (input.desktopRemoval === true
+      ? input.partial !== undefined ||
+        input.baseOid !== undefined ||
+        (input.notAfter !== undefined && !Number.isSafeInteger(input.notAfter))
+      : input.desktopRemoval !== undefined ||
+        !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(input.baseOid) ||
+        typeof input.partial !== 'boolean') ||
     !input.allocation ||
     Object.keys(input.allocation).sort().join() !== 'birthtimeNs,ctimeNs,dev,ino' ||
     Object.values(input.allocation).some(

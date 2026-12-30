@@ -20,17 +20,36 @@ export const startupWorktreeGitResultsSchema = z.strictObject({
   checkout: gitResult.optional(),
 });
 const fingerprint = z.string().regex(/^[a-f0-9]{64}$/);
-const cursor = z.string().regex(/^(0|[1-9][0-9]{0,18})$/);
+const cursor = z.string().regex(/^(0|[1-9][0-9]{0,18}|disk-[1-9][0-9]{0,9})$/);
 const storageTree = z.strictObject({
+  workspaceId: id.optional(),
+  project: z.string().max(4096).optional(),
+  title: z.string().max(4096).optional(),
   commandId: id,
   path: z.string().min(1).max(16384),
-  status: z.enum(['checking', 'ready', 'occupied', 'dirty', 'unavailable', 'unknown']),
+  status: z.enum([
+    'checking',
+    'unmanaged',
+    'removing',
+    'ready',
+    'occupied',
+    'dirty',
+    'unavailable',
+    'unknown',
+  ]),
   fingerprint: fingerprint.optional(),
 });
 export const startupWorktreeRequestSchema = z.discriminatedUnion('operation', [
   z.strictObject({ operation: z.literal('storageList'), ...scope, afterSeq: cursor }),
   z.strictObject({ operation: z.literal('storageInspect'), ...scope, ...command }),
-  z.strictObject({ operation: z.literal('storageRemove'), ...scope, ...command, fingerprint }),
+  z.strictObject({
+    operation: z.literal('storageRemove'),
+    notAfter: z.number().int().positive().safe().optional(),
+    deleteLinkedSession: z.literal(true).optional(),
+    ...scope,
+    ...command,
+    fingerprint,
+  }),
   z.strictObject({
     operation: z.literal('reserve'),
     ...scope,
@@ -98,6 +117,7 @@ export const startupWorktreeReceiptSchema = z.strictObject({
       rows: z.array(storageTree).max(50),
       next: cursor.optional(),
       removed: id.optional(),
+      deletedSession: z.strictObject({ id, workspaceId: id }).optional(),
     })
     .optional(),
   attempts: z

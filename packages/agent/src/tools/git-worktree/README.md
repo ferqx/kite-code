@@ -76,7 +76,9 @@ status 为空不单独证明 tracked 内容安全。每个普通 stage-0 文件�
 
 prepare 结束后、首次 remove ensure 之前，工具要求 `readRunExecutionSafety` 精确排除当前 Tool 且无未确认执行，以及 Service 提供的同 Store 针对当前目标的占用结果。目标等于或包含任何登记根、当前会话执行根、未终态执行的封存历史根或正在提交的使用目标即拒绝。项目登记和使用准备只与当前 Store 下会删除该路径的操作互斥，包含桌面首发的清理阶段，准备在先时目标预留也计入删除占用；这不迁移根或替代原 Git 锁。缺少可信 Host 回调的 SDK 装配没有删除能力。
 
-所有 worker 变更用 commonDir 内原子目录锁协调，owner 含 operationToken 和随机 nonce；未知锁不按 PID/TTL 抢占。锁覆盖变更、失败残留观察和后置核验，仅 owner 定点 unlink 普通元数据和 rmdir 空锁。清理完成后才输出唯一终帧。业务成功但锁清理失败返回 failed/mutation completed，保留锁事实，不重跑 Git。不传 force、不 prune、不递归删除、不删除分支/tag。
+所有 worker 变更用 commonDir 内原子目录锁协调，owner 含 operationToken 和随机 nonce；未知锁不按 PID/TTL 抢占。锁覆盖变更、失败残留观察和后置核验，仅 owner 定点 unlink 普通元数据和 rmdir 空锁。清理完成后才输出唯一终帧。业务成功但锁清理失败返回 failed/mutation completed，保留锁事实，不重跑 Git。普通工具和启动补偿不传 force，不 prune，不递归删除，不删除分支或 tag。
+
+桌面设置页删除由[配套服务](../../../../../apps/service/src/desktop-startup-worktree-coordinator.ts)经私有启动通道传入目录身份和丢弃本地改动的意图。仅此路径允许放弃普通文件与未受其他引用保护的检出历史。工作树双向登记、目录身份、挂载点、文件类型和嵌套仓库检查仍生效。用户确认后才准备移除计划。依据 Main 在弹窗前记录的时间检查普通文件的修改时间、状态变更时间和目录变更时间，晚于该时间则停止。把目录和文件代际摘要绑定到登记证据，持锁后重新扫描并比对，最终检查通过后才允许 Git 强制移除该检出，保留分支。普通工具请求没有此选项。
 
 这不是跨 Run 全局占用租约，也不检测外部进程、未登记目录或其他 Run 经 Shell 临时 cd 的占用。用户需先停止使用目标；检测到的变化一律拒绝。工作树共享对象和 refs，不是安全沙箱。
 

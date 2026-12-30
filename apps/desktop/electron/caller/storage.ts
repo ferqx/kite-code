@@ -4,9 +4,22 @@ import { deleteArchivedChat, readArchive } from './archive';
 import type { NativeCaller } from './core';
 
 export type ConfirmStorage = (
-  kind: 'storage-chats' | 'storage-trees',
+  kind: 'storage-chats' | 'storage-trees' | 'storage-linked-tree',
   labels: string[],
+  treeScope?: string,
 ) => Promise<boolean>;
+const previews = new WeakMap<
+  NativeCaller,
+  Map<
+    string,
+    {
+      generation: number;
+      storeId: string;
+      row: StorageTreePage['rows'][number];
+      notAfter: number;
+    }
+  >
+>();
 const deleting = new WeakSet<NativeCaller>();
 const unavailable = () => new ClientError('storage_selection_changed');
 
@@ -53,11 +66,20 @@ export async function manageStorage(
     };
   }
   if (request.method === 'settings.storage.inspect') {
+    const notAfter = Date.now();
     const tree = await inspect(request.commandId);
+    const cache = previews.get(caller) ?? new Map();
+    cache.delete(request.commandId);
+    if (tree?.status === 'ready' && tree.fingerprint) {
+      if (cache.size >= 64) cache.delete(cache.keys().next().value!);
+      cache.set(request.commandId, { generation, storeId, row: tree, notAfter });
+      previews.set(caller, cache);
+    }
     return { kind: 'settings.storage.trees', storeId, rows: tree ? [tree] : [] };
   }
   if (!confirm || deleting.has(caller)) throw unavailable();
   deleting.add(caller);
+  let holdsConfirmation = true;
   const applied: string[] = [];
   const reply = (phase: StorageDeletion['phase']): StorageDeletion => ({
     kind: 'settings.storage.deletion',
@@ -115,18 +137,66 @@ export async function manageStorage(
       }
     } else {
       const labels: string[] = [];
-      for (const { id, fingerprint } of request.targets) {
-        const tree = await inspect(id);
-        if (tree?.status !== 'ready' || tree.fingerprint !== fingerprint) throw unavailable();
-        labels.push(tree.path);
-      }
-      if (!(await confirm('storage-trees', labels))) return reply('cancelled');
-      for (const { id, fingerprint } of request.targets) {
+      const deadlines = new Map<string, number>();
+      let linked = false;
+      const checkPermission = () => {
         check();
+        if (!caller.client.serverInfo?.capabilities.includes('sessions')) throw unavailable();
+      };
+      for (const { id, fingerprint } of request.targets) {
+        const saved = previews.get(caller)?.get(id);
+        previews.get(caller)?.delete(id);
+        const preview =
+          saved &&
+          saved.generation === generation &&
+          saved.storeId === storeId &&
+          saved.row.fingerprint === fingerprint &&
+          Date.now() - saved.notAfter < 5000
+            ? saved
+            : undefined;
+        deadlines.set(id, preview?.notAfter ?? Date.now());
+        const tree = preview?.row ?? (await inspect(id));
+        if (tree?.status === 'occupied') return reply('running');
+        if (tree?.status !== 'ready' || tree.fingerprint !== fingerprint) throw unavailable();
+        if (tree.title !== undefined) {
+          if (request.targets.length !== 1 || !tree.title.trim()) throw unavailable();
+          checkPermission();
+          linked = true;
+          labels.push(tree.title);
+        } else {
+          const name = tree.path.split(/[\\/]/).filter(Boolean).at(-1);
+          if (!name) throw unavailable();
+          labels.push(name);
+        }
+      }
+      if (
+        !(await confirm(
+          linked ? 'storage-linked-tree' : 'storage-trees',
+          labels,
+          linked ? JSON.stringify([storeId, generation]) : undefined,
+        ))
+      )
+        return reply('cancelled');
+      // The modal is gone. The service now owns per-worktree exclusion.
+      if (request.targets.length === 1) {
+        deleting.delete(caller);
+        holdsConfirmation = false;
+      }
+      for (const { id, fingerprint } of request.targets) {
+        if (linked) checkPermission();
+        else check();
+        caller.emit({
+          kind: 'settings.storage.removing',
+          generation,
+          expectedStoreId: storeId,
+          commandId: id,
+        });
         submitted = true;
         const result = (
           await worktree?.({
             operation: 'storageRemove',
+            notAfter: deadlines.get(id),
+            ...(linked ? { deleteLinkedSession: true as const } : {}),
             expectedStoreId: storeId,
             commandId: id,
             fingerprint,
@@ -134,8 +204,17 @@ export async function manageStorage(
         )?.storage;
         check();
         if (!result || result.storeId !== storeId) return reply('unknown');
+        if (result.rows[0]?.status === 'occupied') return reply('running');
         if (result.removed !== id)
           return reply(result.rows[0]?.status === 'unknown' ? 'unknown' : 'failed');
+        if (linked) {
+          if (!result.deletedSession) return reply('unknown');
+          caller.acceptSessionDeletion(
+            storeId,
+            result.deletedSession.id,
+            result.deletedSession.workspaceId,
+          );
+        }
         applied.push(id);
         submitted = false;
       }
@@ -144,6 +223,6 @@ export async function manageStorage(
   } catch {
     return reply(submitted ? 'unknown' : 'failed');
   } finally {
-    deleting.delete(caller);
+    if (holdsConfirmation) deleting.delete(caller);
   }
 }

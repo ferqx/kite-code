@@ -599,6 +599,41 @@ async function protectedCommits(
   await verifyProtectionEvidence(protection, git, repository);
   return protection;
 }
+// Only the private desktop confirmation flow can approve discarding ordinary files.
+// Bind the complete scan to the plan so later edits invalidate that confirmation.
+function desktopSnapshot(
+  path: string,
+  target: NonNullable<Evidence['target']>,
+  cleanup: StartupWorktreeCleanup,
+) {
+  if (!sameIdentity(cleanup.allocation, target.identity, false))
+    fail('target_identity_changed', 'Worktree changed.');
+  const files: CheckedFile[] = [];
+  const tree = scanTrackedTree(path, new Set(), limits.scanEntries, (file) => {
+    files.push({ path: file, stat: lstatSync(file, { bigint: true }) });
+  });
+  if (cleanup.desktopRemoval && cleanup.notAfter !== undefined) {
+    const cutoff = BigInt(cleanup.notAfter) * 1_000_000n;
+    if (
+      files.some(({ stat }) => stat.ctimeNs > cutoff || stat.mtimeNs > cutoff) ||
+      tree.directories.some((d) => BigInt(d.identity.ctimeNs) > cutoff)
+    )
+      fail('target_identity_changed', 'The worktree changed while awaiting confirmation.');
+  }
+  const registrationDigest = digest([
+    target.registrationDigest,
+    tree.directories.map((d) => [d.path, d.entriesDigest, d.identity]),
+    files.map(({ path, stat }) => [
+      path,
+      String(stat.dev),
+      String(stat.ino),
+      String(stat.ctimeNs),
+      String(stat.size),
+    ]),
+  ]);
+  return { target: { ...target, registrationDigest }, checked: { files, tree } };
+}
+
 async function prepareRemove(
   request: WorktreeRequest,
   git: Git,
@@ -611,26 +646,28 @@ async function prepareRemove(
   const target = targetPath(request.input.path),
     worktrees = await git.list(repository);
   const targetEvidence = await linkedTarget(git, repository, target, worktrees);
+  const snapshot = startupCleanup?.desktopRemoval
+    ? desktopSnapshot(target, targetEvidence, startupCleanup)
+    : undefined;
   const base = ownedStartupBase(targetEvidence, startupCleanup);
-  const checked = await checkFiles(
-    git,
-    repository,
-    target,
-    startupCleanup?.partial ? base : undefined,
-  );
-  const protection = await protectedCommits(
-    git,
-    repository,
-    target,
-    targetEvidence.head,
-    targetEvidence.adminGitDir,
-    base,
-  );
+  const checked =
+    snapshot?.checked ??
+    (await checkFiles(git, repository, target, startupCleanup?.partial ? base : undefined));
+  const protection = snapshot
+    ? undefined
+    : await protectedCommits(
+        git,
+        repository,
+        target,
+        targetEvidence.head,
+        targetEvidence.adminGitDir,
+        base,
+      );
   const refreshed = await linkedTarget(git, repository, target, await git.list(repository));
   if (digest(refreshed) !== digest(targetEvidence))
     fail('target_identity_changed', 'The target changed during preparation.');
   verifyCheckedContent(checked);
-  await verifyProtectionEvidence(protection, git, repository);
+  if (protection) await verifyProtectionEvidence(protection, git, repository);
   return {
     action: 'remove',
     sourceCwd: request.sourceCwd,
@@ -640,7 +677,7 @@ async function prepareRemove(
     evidence: {
       repository,
       parent: { path: dirname(target), identity: identity(dirname(target)) },
-      target: targetEvidence,
+      target: snapshot?.target ?? targetEvidence,
     } as unknown as Json,
   };
 }
@@ -648,7 +685,7 @@ function ownedStartupBase(
   current: NonNullable<Evidence['target']>,
   startupCleanup?: StartupWorktreeCleanup,
 ) {
-  if (!startupCleanup) return;
+  if (!startupCleanup || startupCleanup.desktopRemoval) return;
   if (
     current.branch !== null ||
     current.head !== startupCleanup.baseOid ||
@@ -813,33 +850,39 @@ async function remove(
   if (!sameIdentity(saved.parent.identity, identity(saved.parent.path)))
     fail('target_identity_changed', 'The target parent changed since preparation.');
   const current = await linkedTarget(git, repository, plan.targetPath, await git.list(repository));
-  if (!saved.target || digest(current) !== digest(saved.target))
+  const snapshot = startupCleanup?.desktopRemoval
+    ? desktopSnapshot(plan.targetPath, current, startupCleanup)
+    : undefined;
+  if (!saved.target || digest(snapshot?.target ?? current) !== digest(saved.target))
     fail(
       'target_identity_changed',
       'The target generation changed since preparation; preserve the replacement.',
     );
   const startupBase = ownedStartupBase(current, startupCleanup);
   const partialBase = startupCleanup?.partial ? startupBase : undefined;
-  const checked = await checkFiles(git, repository, plan.targetPath, partialBase);
-  const protection = await protectedCommits(
-    git,
-    repository,
-    plan.targetPath,
-    current.head,
-    current.adminGitDir,
-    startupBase,
-  );
+  const checked =
+    snapshot?.checked ?? (await checkFiles(git, repository, plan.targetPath, partialBase));
+  const protection = snapshot
+    ? undefined
+    : await protectedCommits(
+        git,
+        repository,
+        plan.targetPath,
+        current.head,
+        current.adminGitDir,
+        startupBase,
+      );
   const finalInspection = await linkedTarget(
     git,
     repository,
     plan.targetPath,
     await git.list(repository),
   );
-  if (digest(finalInspection) !== digest(saved.target))
+  if (digest(finalInspection) !== digest(current))
     fail('target_identity_changed', 'The target changed during final inspection.');
   const targetConfiguration = await git.checkSupported(await git.repository(plan.targetPath));
   verifyCheckedContent(checked);
-  await verifyProtectionEvidence(protection, git, repository);
+  if (protection) await verifyProtectionEvidence(protection, git, repository);
   setMutation('partial');
   if (partialBase) {
     const status = await git.run(
@@ -869,11 +912,15 @@ async function remove(
       refreshed.branch !== current.branch
     )
       fail('target_identity_changed', 'The startup worktree registration changed during recovery.');
-    await verifyProtectionEvidence(protection, git, repository);
+    if (protection) await verifyProtectionEvidence(protection, git, repository);
   }
-  await git.run(repository.root, ['worktree', 'remove', '--', plan.targetPath], {
-    config: targetConfiguration,
-  });
+  await git.run(
+    repository.root,
+    ['worktree', 'remove', ...(snapshot ? ['--force'] : []), '--', plan.targetPath],
+    {
+      config: targetConfiguration,
+    },
+  );
   const observed = await observe(git, repository, plan);
   if (observed.pathExists !== false || observed.registered !== false)
     fail(

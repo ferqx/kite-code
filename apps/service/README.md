@@ -122,13 +122,17 @@ Chat Completions 保留原 HTTP 取消和重建路径。官方 OpenAI `gpt-6-lun
 
 ## 会话执行工作树
 
+[工作树列表](src/desktop-startup-worktree-coordinator.ts)按已接纳的创建记录关联项目 ID 和名称，仅返回同项目、未删除的创建会话标题。展示字段不参与删除授权。
+
 一次授权内，权限模式、信任和计划检查共享同一 Runtime、会话和执行对应的身份读取。权限策略、Shell 描述和风险审核共用该执行的目录核对结果。授权返回时释放本次读取，即使异步任务仍在继续，也不能复用旧决定。不同执行、不同 Runtime 及下一次授权各自读取。默认权限策略可为无等待的只读 Shell 启用直接派发。Tool 和 Job 分别授权，SQLite 在派发事务内复核执行根代次、权限模式及信任版本。外部权限策略和计划约束仍保留分阶段复核。图像和 PDF 依赖的安装路径清单在 Service 首次使用时生成，文件访问仍按当次路径解析保护范围。
 
 [模型请求装配](src/configuration/create-run-binding.ts)从登记 Workspace 取得项目路径，[工作区装配](src/assembly.ts)按当前会话执行根和已确认的操作目录核对 Git 工作树。模型与桌面共用[同仓检出及 HEAD 核验](../../packages/agent/src/tools/git-worktree/execution-root.ts)。Shell 信息取自当前装配，权限模式由会话已有的只读入口提供。外部权限接管或查询失败时省略模式。环境快照不替代任何授权检查。子目录向上定位最近的 Git 检出，其他检出需与项目共用 Git 元数据且指针双向一致。没有有效候选时使用默认执行目录所属检出，非 Git 目录的内部核验结果为 null，模型上下文省略工作树字段。见[同轮真实 Git 与请求回归](test/isolated/session-execution-root.test.ts)。
 
 [执行上下文](src/session-execution-root.ts)统一解析登记项目根、会话选择和目录可用性。Shell 复用切换时的 Git 登记解析。项目指令只由可用的原项目目录初始化主根快照，关联工作树独立读取。清理保留已登记的位置，即使其他项目的原目录已被替换，也按本次删除目标检查占用。继续委派给原子会话时，沿用该子会话自己的当前目录，复核原工具、Shell 安装及权限配置。已派发任务的恢复仍核对原始执行上下文。目录不可用时，权限配置从 Store 读取会话执行根版本以保持派发一致性，无需读取物理目录，也不据此授予项目文件访问权。
 
-[桌面存储管理](src/desktop-startup-worktree-coordinator.ts)沿用[首发工作树私有通道](src/desktop-startup-worktree.ts)。仅按当前 Store、主体和原创建命令分页列出已接纳记录。检查与移除都要核对来源、信任、原分配身份和占用，并运行常规 Git 删除预检。确认后再次核对检出身份、HEAD 与登记摘要，再向 Store 预约目标。移除不使用半成品清理模式，不强制删除或删除分支。服务中断后，持有租约的协调器依据原 Worker 回执收尾，不重新执行删除。结果未知保留不可选状态。见[真实工作树回归](test/isolated/desktop-startup-worktree.test.ts)。
+[桌面存储统计](src/desktop-storage-usage.ts)由配套服务按当前 Store 和主体合并并发读取。配置目录内的核心库和日志计入会话，按当前[资料空间索引](../../packages/agent/src/storage/sqlite/output-collection.ts)的内容哈希区分资料与其他会话原件，其余计入设置与其他。工作树按受管首发登记逐页读取，扫描前后核对原分配和 Git 登记身份，跳过 Git 元数据、符号链接与跨设备子目录，硬链接去重。未核实或扫描失败的工作树不纳入合计并标记不完整。结果是读取期间的采样。见[分类测试](test/desktop-storage-usage.test.ts)、[资料空间回归](test/isolated/output-files.test.ts)和[真实工作树回归](test/isolated/desktop-startup-worktree.test.ts)。
+
+[桌面存储管理](src/desktop-startup-worktree-coordinator.ts)沿用[首发工作树私有通道](src/desktop-startup-worktree.ts)。按当前 Store、主体和原创建命令分页列出已接纳记录。[目录发现](src/desktop-worktree-discovery.ts)只读检查当前配置的工作树目录，跳过已登记路径、普通文件夹和链接，核对 Git 双向登记后补充发现项。确认前可以使用列表中的发现项定位目标，只检查目标身份与占用。确认后按目录身份摘要重新发现目标，核对对应主树和占用，不接受界面路径。原创建记录另核来源和分配身份，项目仍在时核验信任。关联会话尚在时，核验摘要绑定创建会话、标题、控制修订及消息序号，必须显式请求联动删除。确认后才启动 Git Worker 复核检出身份、HEAD、登记摘要和文件树，检测到等候确认期间的文件改动即停止。受管目标通过复核后向 Store 预约。仅原 Worker 确认成功后才同时登记移除并删除对应会话。桌面删除使用独立的本地改动丢弃模式，工作树内容变化会使原确认失效，保留 Git 分支。列表和单项查询从在途任务或 Store 预约返回删除中状态，已移除的目标在单项查询中返回移除回执。服务中断后，有首发记录的工作树由持有租约的协调器依据原 Worker 回执收尾。发现项重新扫描磁盘。未知结果不重放。见[真实工作树回归](test/isolated/desktop-startup-worktree.test.ts)。
 
 支持受管 Git 进程生命周期的 Native 配套 Service 暴露私有 `desktop_startup_worktree` 能力。收到首次发送时，预留事务创建并发布会话，同时保存该会话的用户消息。提交原输入会补齐附件引用、冻结起始提交并预留独占目标。Service 从已登记、可信的来源项目创建分离 HEAD 工作树，核对实际 Git 登记与物理目录，再将候选根交给附件准备和首轮受理。SQLite 在同一写事务裁决取消、执行根移交与首条 `run.start` 受理。Runtime 创建首轮时沿用原用户消息 ID 并将消息绑定到该轮。工作树移交后，已受理的输入或轮次沿普通停止路径处理。[首发协调器](src/desktop-startup-worktree-coordinator.ts)
 

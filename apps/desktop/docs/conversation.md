@@ -172,7 +172,7 @@ Cookie导入仍未实现，也没有假可用菜单。本轮未读取、解密�
 
 ## 原文件变更面板与编辑器
 
-常规设置的[文件打开位置选择器](../src/native-file-application-settings.tsx)通过 Native 设置浮层读取有界的应用信息。Main 的 [应用发现](../electron/desktop-application-discovery.ts)使用 macOS 的系统应用查询及标准应用目录中的源码编辑声明，Windows 使用 Shell 为源码及项目配置类型推荐的关联。候选以应用身份去重，macOS 从应用包图标资源生成缩略图，Windows 使用系统图标。缺失图标时由菜单提供通用图标。菜单打开期间保留可见候选和焦点，下次展开时采用更新的候选。 [产品行为](../../../docs/handbook/clients/desktop/README.md#默认文件打开位置)
+常规设置的[文件打开位置选择器](../src/native-file-application-settings.tsx)通过 Native 设置浮层读取有界的应用信息。Main 的 [应用发现](../electron/desktop-application-discovery.ts)使用 macOS 的系统应用查询及标准应用目录中的源码编辑声明，Windows 使用 Shell 为源码及项目配置类型推荐的关联。候选以应用身份去重，macOS 从应用包图标资源生成缩略图，Windows 使用系统图标。缺失图标时由菜单提供通用图标。在同一窗口和连接代次内重新进入常规设置时沿用已读取的应用列表，后台更新。首次读取完成前不显示临时选项。菜单打开期间保留可见候选和焦点，下次展开时采用更新的候选。 [产品行为](../../../docs/handbook/clients/desktop/README.md#默认文件打开位置)
 
 [Native 文件打开](../electron/desktop-file-applications.ts)由 Caller 所属的进程管理器运行平台助手。设置只收发应用 ID、名称和有界 PNG。Main 依据本机发现结果解析应用，启动前再次检查应用身份、原文件范围和发送窗口。系统默认应用沿用预览的文件类型限制。按指定应用打开文件、文件管理器定位及终端目录交接使用各自的系统入口。 [设置 DOM 回归](../test/isolated/native-original-entries-dom.test.tsx) · [文件打开回归](../test/native-file-changes.test.ts) · [候选范围取舍](../../../.agents/notes/implemented/feature/2026-12-10-desktop-file-application-discovery.md)
 

@@ -1,44 +1,21 @@
 import { expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { decodeNativeRequest } from '../electron/decode-native-request';
-import { createStorageReader } from '../electron/storage-usage';
 import { isNativeSettingsReply, isNativeSettingsRequest } from '../src/native-settings-bridge';
 
-test('profile sizes include journals, ignore directory links and rescan after completion', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'kite-storage-'));
-  try {
-    const read = createStorageReader(root);
-    expect((await read()).sizes).toEqual({ database: 0, blobs: 0, desktop: 0, other: 0 });
-    await mkdir(join(root, 'blobs', 'aa'), { recursive: true });
-    await mkdir(join(root, 'desktop-private'));
-    await symlink(join(root, 'desktop-private'), join(root, 'alias'), 'junction');
-    for (const [name, size] of Object.entries({
-      'core.db': 8,
-      'core.db-wal': 3,
-      'blobs/aa/object': 6,
-      'desktop-private/data.sqlite': 4,
-      'profile.json': 2,
-    }))
-      await writeFile(join(root, name), Buffer.alloc(size));
-    const pending = read();
-    expect(read()).toBe(pending);
-    const stats = await pending;
-    expect(stats.sizes).toEqual({ database: 11, blobs: 6, desktop: 4, other: 2 });
-    expect(stats.capacity).toBeGreaterThan(0);
-    const value = { kind: 'settings.storage', storeId: 'store', ...stats };
-    expect(isNativeSettingsReply({ ok: true, value })).toBe(true);
-    for (const invalid of [
-      { path: root },
-      { available: stats.free + 1 },
-      { sizes: { ...stats.sizes, other: -1 } },
-      { sizes: { ...stats.sizes, path: root } },
-    ])
-      expect(isNativeSettingsReply({ ok: true, value: { ...value, ...invalid } })).toBe(false);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
+test('only usage totals reach the display', () => {
+  const stats = {
+    sizes: { sessions: 11, library: 6, worktrees: 4, other: 2 },
+  };
+  const root = '/private/profile';
+  const value = { kind: 'settings.storage', storeId: 'store', ...stats };
+  expect(isNativeSettingsReply({ ok: true, value })).toBe(true);
+  for (const invalid of [
+    { path: root },
+    { capacity: 100 },
+    { sizes: { ...stats.sizes, other: -1 } },
+    { sizes: { ...stats.sizes, path: root } },
+  ])
+    expect(isNativeSettingsReply({ ok: true, value: { ...value, ...invalid } })).toBe(false);
 });
 
 test('storage reads require a store and do not accept a path', () => {
@@ -72,6 +49,7 @@ test('storage management accepts only typed identities and verified receipts', (
     trees,
     chats,
     { ...scope, method: 'settings.storage.trees', afterSeq: '0' },
+    { ...scope, method: 'settings.storage.trees', afterSeq: 'disk-12' },
     { ...scope, method: 'settings.storage.inspect', commandId: 'tree' },
   ]) {
     expect(isNativeSettingsRequest(value)).toBe(true);
@@ -103,7 +81,7 @@ test('storage management accepts only typed identities and verified receipts', (
   ).toBe(false);
 });
 
-test('worktree batch confirms checked paths once, rechecks sender and stops at an unknown outcome', async () => {
+test('worktree batch confirms checked names once, rechecks sender and stops at an unknown outcome', async () => {
   const { manageStorage } = await import('../electron/caller/storage');
   const fingerprint = '1'.repeat(64);
   const scope = { generation: 1, expectedStoreId: 'store' };
@@ -114,6 +92,7 @@ test('worktree batch confirms checked paths once, rechecks sender and stops at a
   };
   const removed: string[] = [];
   const caller = {
+    emit() {},
     assertGeneration: () => {},
     client: { serverInfo: { storeId: 'store' } },
     startupWorktree: async ({ operation, commandId }: { operation: string; commandId: string }) => {
@@ -153,9 +132,98 @@ test('worktree batch confirms checked paths once, rechecks sender and stops at a
   expect(
     await manageStorage(caller, request, check, async (kind, labels) => {
       expect(kind).toBe('storage-trees');
-      expect(labels).toEqual(['/worktrees/a', '/worktrees/b', '/worktrees/c']);
+      expect(labels).toEqual(['a', 'b', 'c']);
       return true;
     }),
   ).toMatchObject({ phase: 'unknown', applied: ['a'] });
   expect(removed).toEqual(['a', 'b']);
+});
+
+test('linked removal binds confirmation to the inspected title and path before retiring the session', async () => {
+  const { manageStorage } = await import('../electron/caller/storage');
+  const fingerprint = 'd'.repeat(64);
+  const request = {
+    generation: 1,
+    expectedStoreId: 'store',
+    method: 'settings.storage.deleteTrees' as const,
+    targets: [{ id: 'tree', fingerprint }],
+  };
+  const events: unknown[] = [];
+  let inspections = 0;
+  const caller = {
+    emit(event: unknown) {
+      events.push(event);
+    },
+    assertGeneration() {},
+    client: { serverInfo: { storeId: 'store', capabilities: ['sessions'] } },
+    startupWorktree: async (input: { operation: string; deleteLinkedSession?: boolean }) => {
+      if (input.operation === 'storageInspect') {
+        inspections++;
+        return {
+          storage: {
+            storeId: 'store',
+            rows: [
+              {
+                commandId: 'tree',
+                title: 'First chat',
+                path: '/trees/first',
+                status: 'ready',
+                fingerprint,
+              },
+            ],
+          },
+        };
+      }
+      events.push([input.operation, input.deleteLinkedSession]);
+      return {
+        storage: {
+          storeId: 'store',
+          removed: 'tree',
+          rows: [],
+          deletedSession: { id: 'chat', workspaceId: 'project' },
+        },
+      };
+    },
+    acceptSessionDeletion(...args: string[]) {
+      events.push(args);
+    },
+  } as unknown as Parameters<typeof manageStorage>[0];
+  const run = (decision: boolean) =>
+    manageStorage(
+      caller,
+      request,
+      () => {},
+      async (kind, labels) => {
+        events.push([kind, ...labels]);
+        return decision;
+      },
+    );
+  const prompt = ['storage-linked-tree', 'First chat'];
+  await manageStorage(
+    caller,
+    {
+      generation: 1,
+      expectedStoreId: 'store',
+      method: 'settings.storage.inspect',
+      commandId: 'tree',
+    },
+    () => {},
+  );
+  expect(await run(false)).toMatchObject({ phase: 'cancelled', applied: [] });
+  expect(inspections).toBe(1);
+  expect(events).toEqual([prompt]);
+  expect(await run(true)).toMatchObject({ phase: 'applied', applied: ['tree'] });
+  expect(inspections).toBe(2);
+  expect(events).toEqual([
+    prompt,
+    prompt,
+    {
+      kind: 'settings.storage.removing',
+      generation: 1,
+      expectedStoreId: 'store',
+      commandId: 'tree',
+    },
+    ['storageRemove', true],
+    ['store', 'chat', 'project'],
+  ]);
 });

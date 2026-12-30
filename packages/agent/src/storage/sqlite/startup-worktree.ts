@@ -32,6 +32,7 @@ import {
   bindStartupWorktreeExecutionRoot,
   listSessionExecutionRoots,
 } from './session-execution-root';
+import { manageSessionInTransaction } from './session-management-operations';
 import { workspaceRemoval } from './workspace-removal';
 
 type Row = NonNullable<ReturnType<SqliteOperations['row']>>;
@@ -526,7 +527,22 @@ export function advanceStartupWorktree(db: SqliteOperations, input: AdvanceStart
       const saved = { ...(attempt.evidence as Record<string, Json>) };
       if (change.kind === 'reserveRemoval') {
         if (saved.storageRemoval || saved.storageRemoved || saved.storageUnknown) changed();
-        assertTrust(db, attempt);
+        const snapshot = change.sessionSnapshot;
+        const workspace = db.row(
+          'SELECT metadata_json FROM workspace WHERE id=?',
+          attempt.workspaceId,
+        );
+        if (!workspace || snapshot || !workspaceRemoval(workspace.metadata_json))
+          assertTrust(db, attempt);
+        if (snapshot) {
+          if (!sequence(snapshot.revision) || !sequence(snapshot.nextSeq)) invalid();
+          activeSession(db, attempt);
+          saved.storageSessionRevision = snapshot.revision;
+        } else {
+          delete saved.storageSessionRevision;
+          if (!db.row('SELECT 1 FROM session WHERE id=? AND delete_requested=1', attempt.sessionId))
+            changed();
+        }
         const target = hostPath(attempt.targetUri!);
         assertNoExecutionRootRemoval(db, attempt.targetUri!);
         if (
@@ -534,21 +550,49 @@ export function advanceStartupWorktree(db: SqliteOperations, input: AdvanceStart
             expectedStoreId: attempt.storeId,
             target,
             storageRemoval: true,
+            ...(snapshot
+              ? {
+                  removalOwner: {
+                    sessionId: attempt.sessionId,
+                    commandId: attempt.commandId,
+                    revision: snapshot.revision,
+                    nextSeq: snapshot.nextSeq,
+                  },
+                }
+              : {}),
           }).occupiedPath
         )
           throw new AgentError('worktree_occupied');
         saved.storageRemoval = change.token;
       } else {
-        if (saved.storageRemoval !== change.token) changed();
+        if (saved.storageRemoval !== change.token || (change.removed && change.unknown)) changed();
         delete saved.storageRemoval;
         if (change.removed) saved.storageRemoved = true;
         else if (change.unknown) saved.storageUnknown = true;
       }
+      const revision = saved.storageSessionRevision;
+      if (change.kind === 'finishRemoval') delete saved.storageSessionRevision;
       db.run(
         'UPDATE startup_worktree SET revision=revision+1,evidence_json=? WHERE command_id=?',
         evidenceJson(saved),
         attempt.commandId,
       );
+      // Old reservations have no session consent. Only a proven Git success can consume it.
+      if (
+        change.kind === 'finishRemoval' &&
+        change.removed &&
+        !change.unknown &&
+        typeof revision === 'string'
+      ) {
+        if (!db.row('SELECT 1 FROM session WHERE id=? AND delete_requested=1', attempt.sessionId))
+          manageSessionInTransaction(db, 'deleteSession', {
+            expectedStoreId: attempt.storeId,
+            subjectId: attempt.subjectId,
+            sessionId: attempt.sessionId,
+            commandId: `tree-delete-${change.token}`,
+            ifRevision: revision,
+          });
+      }
       return event(db, attempt);
     }
     if (attempt.revision !== input.expectedRevision || terminal(attempt.state)) changed();

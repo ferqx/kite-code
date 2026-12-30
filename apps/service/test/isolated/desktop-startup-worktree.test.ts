@@ -44,6 +44,7 @@ import type {
   StartupWorktreeRequest,
 } from '../../src/desktop-startup-worktree';
 import { createDesktopStartupWorktreeCoordinator } from '../../src/desktop-startup-worktree-coordinator';
+import { createStorageReader } from '../../src/desktop-storage-usage';
 import { createDesktopWorktreeSettings } from '../../src/desktop-worktree-settings';
 import { createDefaultFileCheckpointConfiguration } from '../../src/file-checkpoint-configuration';
 import { messageResponses } from '../../src/message-response';
@@ -315,6 +316,7 @@ async function holdWindowsRemoval(
     let stoppingAfterLegacyCreate: Promise<void> | undefined;
     let legacyCleanupUnavailable = true;
     const workerFailures: string[] = [];
+    let storageChecks = 0;
     const coordinatorOptions: Parameters<typeof createDesktopStartupWorktreeCoordinator>[0] = {
       runtime,
       subjectId,
@@ -363,6 +365,8 @@ async function holdWindowsRemoval(
           ...worker,
           defaultRoot: oldRoot ? oldWindowsRoot : worker.defaultRoot,
           async execute(command, context) {
+            if (command.phase === 'prepare_remove' && context.cleanup?.desktopRemoval)
+              storageChecks++;
             const verification = heldWorkingVerification;
             if (
               verification?.sessionId === input.sessionId &&
@@ -623,6 +627,7 @@ async function holdWindowsRemoval(
       for (let i = 0; i < 100 && (await runtime.getRun(firstExecution.runId!))?.isActive; i++)
         await Bun.sleep(30);
       expect((await runtime.getRun(firstExecution.runId!))?.status).toBe('completed');
+      const measure = createStorageReader(profile.profilePath, runtime, subjectId);
       const parked = join(dirname(acceptedTarget), 'parked-worktree');
       renameSync(acceptedTarget, parked);
       try {
@@ -632,6 +637,7 @@ async function holdWindowsRemoval(
         });
         mkdirSync(acceptedTarget);
         try {
+          expect((await measure(expectedStoreId)).incompleteWorktrees).toBe(true);
           expect((await related('first')).changes?.worktree.state).toBe('changed');
         } finally {
           rmdirSync(acceptedTarget);
@@ -935,24 +941,54 @@ async function holdWindowsRemoval(
       const tree = { expectedStoreId, commandId: 'independent-input' };
       const inspect = async () =>
         (await coordinator.port({ operation: 'storageInspect', ...tree })).storage!.rows[0]!;
-      expect((await inventory()).map((r) => r.path)).toContain(independentTarget);
-      expect((await inspect()).status).toBe('occupied');
-      await runtime.deleteSession({
-        expectedStoreId,
-        subjectId,
-        commandId: 'retire-independent',
-        sessionId: 'independent',
-        ifRevision: (await runtime.getSession('independent'))!.controlRevision,
+      const owner = (await runtime.getSession('independent'))!;
+      expect((await inventory()).find((r) => r.path === independentTarget)).toMatchObject({
+        workspaceId: owner.workspaceId,
+        project: (await runtime.getWorkspace(owner.workspaceId))!.name,
+        title: owner.title,
       });
+      expect(await inspect()).toMatchObject({
+        status: 'ready',
+        title: owner.title.trim() || owner.id,
+      });
+      expect(storageChecks).toBe(0);
+      const initialUsage = await measure(expectedStoreId);
+      expect(initialUsage.incompleteWorktrees).toBeUndefined();
+      expect(initialUsage.sizes.worktrees).toBeGreaterThanOrEqual(5);
+
       // An interrupted reservation before launch must be retired without dispatching Git.
       await coordinator.close();
       const pendingRemoval = await runtime.advanceStartupWorktree({
         ...tree,
         subjectId,
         expectedRevision: (await attempt(tree.commandId))!.revision,
-        change: { kind: 'reserveRemoval', token: 'a'.repeat(64), ownerId: 'prior-service' },
+        change: {
+          kind: 'reserveRemoval',
+          token: 'a'.repeat(64),
+          ownerId: 'prior-service',
+          sessionSnapshot: { revision: owner.controlRevision, nextSeq: owner.nextSeq },
+        },
       });
+      expect(
+        await runtime
+          .renameSession({
+            expectedStoreId,
+            subjectId,
+            commandId: 'rename-during-removal',
+            sessionId: owner.id,
+            title: 'Changed',
+            ifRevision: owner.controlRevision,
+          })
+          .then(
+            () => '',
+            (e) => e.code,
+          ),
+      ).toBe('execution_root_remove_pending');
       coordinator = createDesktopStartupWorktreeCoordinator(coordinatorOptions);
+      expect((await inventory()).find((r) => r.commandId === tree.commandId)?.status).toBe(
+        'removing',
+      );
+      expect((await inspect()).status).toBe('removing');
       coordinator.start();
       const recoveryDeadline = Date.now() + fixtureTimeout;
       while (
@@ -968,14 +1004,58 @@ async function holdWindowsRemoval(
       });
       const remove = {
         operation: 'storageRemove' as const,
+        deleteLinkedSession: true as const,
         ...tree,
         fingerprint: checked.fingerprint!,
       };
+      expect(
+        await coordinator.port({ ...remove, deleteLinkedSession: undefined }).then(
+          () => '',
+          (e) => e.code,
+        ),
+      ).toBe('worktree_target_changed');
+      expect((await runtime.getSession('independent'))!.deletedAt).toBeNull();
+      await runtime.renameSession({
+        expectedStoreId,
+        subjectId,
+        commandId: 'rename-after-recovery',
+        sessionId: owner.id,
+        title: 'Changed',
+        ifRevision: owner.controlRevision,
+      });
+      expect(
+        await coordinator.port(remove).then(
+          () => '',
+          (e) => e.code,
+        ),
+      ).toBe('worktree_target_changed');
+      remove.fingerprint = (await inspect()).fingerprint!;
       const localFile = join(independentTarget, 'keep.txt');
       writeFileSync(localFile, 'keep');
-      expect((await coordinator.port(remove)).storage?.rows[0]?.status).toBe('dirty');
+      expect((await measure(expectedStoreId)).sizes.worktrees).toBe(
+        initialUsage.sizes.worktrees + 4,
+      );
+      expect(
+        await coordinator.port(remove).then(
+          () => '',
+          (e) => e.code,
+        ),
+      ).toBe('worktree_target_changed');
       expect(readFileSync(localFile, 'utf8')).toBe('keep');
-      unlinkSync(localFile);
+      expect((await runtime.getSession('independent'))!.deletedAt).toBeNull();
+      const filePreview = (await inspect()).fingerprint!;
+      const notAfter = Date.now();
+      await Bun.sleep(15);
+      writeFileSync(join(independentTarget, 'tracked.txt'), 'edited');
+      expect(
+        await coordinator.port({ ...remove, fingerprint: filePreview, notAfter }).then(
+          () => '',
+          (e) => e.code,
+        ),
+      ).toBe('target_identity_changed');
+      expect(existsSync(independentTarget)).toBe(true);
+      expect((await runtime.getSession('independent'))!.deletedAt).toBeNull();
+      expect(storageChecks).toBe(1);
       expect(
         await coordinator.port({ ...remove, fingerprint: '0'.repeat(64) }).then(
           () => '',
@@ -988,6 +1068,12 @@ async function holdWindowsRemoval(
           ?.removed,
       ).toBe(tree.commandId);
       expect(existsSync(independentTarget)).toBe(false);
+      expect(await inspect()).toBeUndefined();
+      expect((await runtime.getSession('independent'))!.deletedAt).not.toBeNull();
+      expect(await runtime.getCommand('independent-input')).toMatchObject({ status: 'applied' });
+      expect((await measure(expectedStoreId)).sizes.worktrees).toBeLessThan(
+        initialUsage.sizes.worktrees,
+      );
       expect((await inventory()).map((r) => r.path)).not.toContain(independentTarget);
       expect(git('rev-parse', 'main')).toBe(sourceHead);
       expect(
@@ -1294,6 +1380,50 @@ async function holdWindowsRemoval(
         'same file content\n',
       );
       await modelCalls(7);
+
+      const discoveryRoot = (await settings.readCustomRoot(expectedStoreId)) ?? worktreeRoot;
+      const external = join(discoveryRoot, 'unregistered');
+      git('worktree', 'add', '--detach', external, 'HEAD');
+      mkdirSync(join(discoveryRoot, 'ordinary-folder'));
+      const listed = await inventory();
+      expect(listed.filter((row) => row.status === 'unmanaged').map((row) => row.path)).toEqual([
+        external,
+      ]);
+      expect(new Set(listed.map((row) => row.path)).size).toBe(listed.length);
+      const found = listed.find((row) => row.path === external)!;
+      expect(found.fingerprint).toBeUndefined();
+      expect(
+        await coordinator
+          .port({
+            operation: 'storageRemove',
+            expectedStoreId,
+            commandId: found.commandId,
+            fingerprint: 'a'.repeat(64),
+          })
+          .then(
+            () => '',
+            (e) => e.code,
+          ),
+      ).toBe('worktree_target_changed');
+      expect(existsSync(external)).toBe(true);
+      writeFileSync(join(external, 'local.txt'), 'change');
+      const externalScope = { expectedStoreId, commandId: found.commandId };
+      const previousChecks = storageChecks;
+      const proof = (await coordinator.port({ ...externalScope, operation: 'storageInspect' }))
+        .storage!.rows[0]!;
+      expect(proof.status).toBe('ready');
+      expect(storageChecks).toBe(previousChecks);
+      expect(
+        (
+          await coordinator.port({
+            ...externalScope,
+            operation: 'storageRemove',
+            fingerprint: proof.fingerprint!,
+          })
+        ).storage?.removed,
+      ).toBe(found.commandId);
+      expect(existsSync(external)).toBe(false);
+      expect(readFileSync(join(source, 'tracked.txt'), 'utf8')).toBe('source-local\n');
     } finally {
       serviceRemovalBarrier?.release.resolve();
       heldWorkingVerification?.release.resolve();

@@ -799,7 +799,14 @@ export type NativeHistoryChecked = Omit<NativeHistoryChange, 'kind'> & {
   readonly contextSelectionId: string;
   readonly upperSeq: string;
 };
+export type NativeTreeRemovalStarted = {
+  readonly kind: 'settings.storage.removing';
+  readonly generation: number;
+  readonly expectedStoreId: string;
+  readonly commandId: string;
+};
 export type NativeEvent =
+  | NativeTreeRemovalStarted
   | NativeHistoryChecked
   | { readonly kind: 'environment.changed'; readonly generation: number; readonly revision: number }
   | NativeWorkspaceChangeEvent
@@ -841,6 +848,25 @@ export function decodeNativeEvent(value: unknown): NativeEvent | undefined {
     )
       return { kind: value.kind, generation: event.generation!, revision: event.revision! };
     return;
+  }
+  if ('kind' in value && value.kind === 'settings.storage.removing') {
+    const event = value as Partial<NativeTreeRemovalStarted>;
+    if (
+      Object.keys(value).length !== 4 ||
+      !Number.isSafeInteger(event.generation) ||
+      event.generation! < 1 ||
+      typeof event.expectedStoreId !== 'string' ||
+      !/^[A-Za-z0-9_-]{1,128}$/.test(event.expectedStoreId) ||
+      typeof event.commandId !== 'string' ||
+      !/^[A-Za-z0-9_-]{1,128}$/.test(event.commandId)
+    )
+      return;
+    return {
+      kind: value.kind,
+      generation: event.generation!,
+      expectedStoreId: event.expectedStoreId,
+      commandId: event.commandId,
+    };
   }
   if ('kind' in value && value.kind === 'settings.plugins.progress')
     return decodePluginProgress(value);

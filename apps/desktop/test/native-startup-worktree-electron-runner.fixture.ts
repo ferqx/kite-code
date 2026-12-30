@@ -28,6 +28,7 @@ import {
 } from '../../../tests/fixtures/worktree-filesystem';
 import { userConfigurationPath } from '../../service/test/fixtures/user-configuration-fixture';
 import { selectNativeFixtureModel } from './native-model-selection.fixture';
+import { settingsAnchored, verifyTruncatedBranch } from './native-worktree-geometry.fixture';
 
 const projectName = 'First Worktree';
 const ordinaryProjectName = 'Ordinary directory';
@@ -790,26 +791,11 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     };
     if (!(await projectSelector.getByText(projectName, { exact: true }).count()))
       await chooseProject(projectName);
-    const verifyTruncatedBranch = async (item: Locator) => {
-      assert.equal(await item.getAttribute('title'), currentBranch);
-      assert.ok(
-        await item.locator('.context-menu-option-name').evaluate((label) => {
-          const { whiteSpace, textOverflow, lineHeight } = getComputedStyle(label);
-          return (
-            whiteSpace === 'nowrap' &&
-            textOverflow === 'ellipsis' &&
-            label.clientWidth > 0 &&
-            label.scrollWidth > label.clientWidth &&
-            Math.abs(label.getBoundingClientRect().height - Number.parseFloat(lineHeight)) < 1
-          );
-        }),
-        'the long branch name overflows a single line with an ellipsis',
-      );
-    };
     const branchMenu = page.getByRole('menu', { name: '分支', exact: true });
     await page.getByRole('button', { name: '分支', exact: true }).press('Enter');
     await verifyTruncatedBranch(
       branchMenu.getByRole('menuitemradio', { name: currentBranch, exact: true }),
+      currentBranch,
     );
     await branchMenu.getByRole('menuitemradio', { name: 'topic', exact: true }).click();
     await branchMenu.waitFor({ state: 'hidden' });
@@ -828,6 +814,10 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     assert.equal(readFileSync(join(project, 'test.txt'), 'utf8'), 'local edit\n');
     await settings.click();
     const settingsPopover = page.getByRole('dialog', { name: '更多设置', exact: true });
+    await waitFor(
+      () => settingsAnchored(settings, settingsPopover),
+      'settings follow the more button',
+    );
     const branch = settingsPopover.getByRole('button', { name: '分支', exact: true });
     const chooseBranch = async (trigger: Locator, menu: Locator, name: string | RegExp) => {
       await trigger.click();
@@ -860,6 +850,10 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     writeFileSync(join(project, 'test.txt'), 'local edit\n');
     if (process.argv.includes('--branch-selection')) return;
     await enabled.click();
+    await waitFor(
+      () => settingsAnchored(settings, settingsPopover),
+      'settings follow the more button',
+    );
     const startBranch = settingsPopover.getByRole('button', { name: '起始分支', exact: true });
     const startBranchMenu = page.getByRole('menu', { name: '起始分支', exact: true });
     const defaultStart = startBranchMenu.getByRole('menuitemradio', {
@@ -887,7 +881,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
       `${currentBranch}（当前分支）`,
       'topic',
     ]);
-    await verifyTruncatedBranch(defaultStart);
+    await verifyTruncatedBranch(defaultStart, currentBranch);
     assert.ok(await defaultStart.getByText('（当前分支）', { exact: true }).isVisible());
     assert.ok(await defaultStart.locator('.selection-option-indicator svg').isVisible());
     assert.equal(await defaultStart.getAttribute('aria-checked'), 'true');

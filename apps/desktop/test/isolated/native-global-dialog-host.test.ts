@@ -480,3 +480,43 @@ test('a failed cold view creation does not permanently poison later fixed confir
     f.host.dispose();
   }
 });
+
+test('only a presented linked-tree confirmation can suppress reminders in the same store generation', async () => {
+  const f = fixture();
+  const signal = new AbortController().signal;
+  const content = {
+    kind: 'storage-linked-tree' as const,
+    language: 'zh' as const,
+    labels: ['Chat'],
+  };
+  try {
+    f.host.prewarm();
+    await f.ready();
+    const first = f.host.confirm(content, signal, 'one');
+    await f.tick();
+    const decide = () =>
+      f.send({
+        type: 'decision',
+        requestId: f.current().requestId,
+        confirmed: true,
+        skipReminder: true,
+      });
+    decide();
+    expect(f.host.active()).toBe(true);
+    f.present();
+    decide();
+    expect(await first).toBe(true);
+    expect(await f.host.confirm(content, signal, 'one')).toBe(true);
+    expect(f.host.active()).toBe(false);
+    const next = f.host.confirm(content, signal, 'two');
+    expect(f.host.active()).toBe(true);
+    f.host.dismiss();
+    expect(await next).toBe(false);
+    const other = f.host.confirm({ ...content, kind: 'storage-trees' }, signal, 'one');
+    expect(f.host.active()).toBe(true);
+    f.host.dismiss();
+    expect(await other).toBe(false);
+  } finally {
+    f.host.dispose();
+  }
+});

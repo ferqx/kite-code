@@ -188,7 +188,16 @@ export function listSessionExecutionRoots(
   db: SqliteOperations,
   input: Parameters<Store['listSessionExecutionRoots']>[0],
 ) {
-  if (!exact(input, ['expectedStoreId', 'target', 'startupReservation', 'storageRemoval'])) fail();
+  if (
+    !exact(input, [
+      'expectedStoreId',
+      'target',
+      'startupReservation',
+      'storageRemoval',
+      'removalOwner',
+    ])
+  )
+    fail();
   db.identity(input.expectedStoreId);
   const { target, startupReservation: own } = input;
   if (input.storageRemoval !== undefined && (input.storageRemoval !== true || !target || own))
@@ -199,6 +208,39 @@ export function listSessionExecutionRoots(
     (!target || !own.sessionId || !uri(own.targetUri) || fileURLToPath(own.targetUri) !== target)
   )
     fail();
+  const owner = input.removalOwner;
+  if (owner) {
+    if (!input.storageRemoval || !target) fail();
+    const source = db.row(
+      `SELECT a.target_uri, s.control_revision, s.next_seq FROM startup_worktree a
+       JOIN session s ON s.id=a.session_id AND s.workspace_id=a.workspace_id
+       JOIN command c ON c.id=a.creation_command_id AND c.session_id=s.id AND c.subject_id=a.subject_id
+       WHERE a.command_id=? AND a.origin_store_id=? AND a.session_id=? AND a.state='accepted'
+       AND s.parent_id IS NULL AND s.delete_requested=0`,
+      owner.commandId,
+      input.expectedStoreId,
+      owner.sessionId,
+    );
+    if (!source || fileURLToPath(String(source.target_uri)) !== target) fail();
+    if (
+      db.row(
+        `SELECT 1 FROM session s WHERE s.root_id=? AND (
+       EXISTS (SELECT 1 FROM run WHERE session_id=s.id AND is_active=1)
+       OR EXISTS (SELECT 1 FROM command WHERE session_id=s.id AND status='accepted')
+       OR EXISTS (SELECT 1 FROM execution WHERE session_id=s.id AND state IN ('planned','dispatching','running','outcome_unknown'))
+       OR EXISTS (SELECT 1 FROM interaction WHERE session_id=s.id AND state='pending')) LIMIT 1`,
+        owner.sessionId,
+      )
+    )
+      throw new AgentError('worktree_occupied');
+    if (
+      String(source.control_revision) !== owner.revision ||
+      String(source.next_seq) !== owner.nextSeq ||
+      BigInt(owner.nextSeq) >= 9223372036854775807n ||
+      BigInt(owner.revision) >= 9223372036854775807n
+    )
+      fail();
+  }
   const result: Awaited<ReturnType<Store['listSessionExecutionRoots']>> = {
     roots: [],
     snapshotCursor: db.metadata().lastChangeCursor,
@@ -239,20 +281,22 @@ export function listSessionExecutionRoots(
   // Epoch zero without an explicit selection is covered by workspace registration.
   const sessions = target
     ? db.db
-        .prepare<{ id: string }, [string]>(
+        .prepare<{ id: string }, [string, string]>(
           `SELECT MIN(e.scope_id) AS id FROM extension_record e
-           WHERE e.extension_id=? AND e.scope_kind='host' AND e.key='current'
+           WHERE e.extension_id=? AND e.scope_kind='host' AND e.key='current' AND e.scope_id<>?
            ${
              input.storageRemoval
                ? `AND NOT EXISTS (
-             SELECT 1 FROM session s WHERE s.id=e.scope_id AND s.delete_requested=1
+             SELECT 1 FROM session s WHERE s.id=e.scope_id
              AND NOT EXISTS (SELECT 1 FROM run r WHERE r.session_id=s.id AND r.is_active=1)
+             AND NOT EXISTS (SELECT 1 FROM command c WHERE c.session_id=s.id AND c.status='accepted')
+             AND NOT EXISTS (SELECT 1 FROM interaction i WHERE i.session_id=s.id AND i.state='pending')
            )`
                : ''
 }
            GROUP BY json_extract(e.json,'$.effectiveRootUri')`,
         )
-        .iterate(namespace)
+        .iterate(namespace, owner?.sessionId ?? '')
     : db.db.prepare<{ id: string }, []>(`SELECT id FROM session`).iterate();
   for (const row of sessions)
     if (include(getSessionExecutionRoot(db, { sessionId: row.id }))) return result;

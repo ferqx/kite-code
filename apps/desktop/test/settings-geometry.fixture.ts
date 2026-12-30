@@ -174,10 +174,26 @@ export async function verifySettingsGeometry(browser: Browser, url: string, arti
       try {
         await page.goto(`${url}?settings-geometry=1`);
         await page.getByRole('button', { name: '打开设置', exact: true }).click();
+        await openSettingsCategory(page, '常规');
+        const rowHeight = await page
+          .locator('.kite-language-picker')
+          .evaluate((row) => row.getBoundingClientRect().height);
         await openSettingsCategory(page, '存储');
         const storage = page.locator('.settings-storage');
-        await storage.locator('dl').first().waitFor();
-        assert.equal(await storage.locator('dl').count(), 2);
+        const positions = await storage.evaluate(async (section) => {
+          const frames = new Set<string>();
+          const deadline = performance.now() + 5000;
+          do {
+            await new Promise(requestAnimationFrame);
+            const controls = [...section.querySelectorAll('.storage-total, .storage-entry button')];
+            frames.add(controls.map((node) => node.getBoundingClientRect().top).join(','));
+          } while (section.ariaBusy === 'true' && performance.now() < deadline);
+          return [...frames];
+        });
+        assert.equal(positions.length, 1, JSON.stringify(positions));
+        assert.equal(await storage.getAttribute('aria-busy'), 'false');
+        assert.equal(await storage.locator('dl').count(), 1);
+        assert.equal(await storage.locator('details').count(), 0);
         assert.ok(await storage.evaluate((node) => node.scrollWidth <= node.clientWidth));
         const track = storage.locator('.storage-bar');
         assert.equal(await track.evaluate((node) => node.clientHeight), 8);
@@ -191,10 +207,44 @@ export async function verifySettingsGeometry(browser: Browser, url: string, arti
         );
         assert.equal(ratios.length, 4);
         assert.ok(Math.abs(ratios[1]! - 720 / 1024) < 0.001);
-        await storage.locator('.storage-legend dt').nth(1).hover();
-        await segments.nth(1).evaluate((node) => {
-          if (!node.hasAttribute('data-active')) throw Error('storage_hover_missing');
-        });
+        const labels = storage.locator('.storage-legend dt');
+        const layout = await storage.evaluate((section, expectedHeight) => {
+          const legend = section.querySelector('.storage-legend')!;
+          const columns = getComputedStyle(legend).gridTemplateColumns.split(' ').length;
+          const fits = [...legend.querySelectorAll('dt,dd')].every(
+            (el) => el.scrollWidth <= el.clientWidth,
+          );
+          const entries = [...section.querySelectorAll('.storage-entry')];
+          const aligned =
+            entries.length === 2 &&
+            entries.every((row) => {
+              const button = row.querySelector('button')!.getBoundingClientRect();
+              const label = row.querySelector('span')!.getBoundingClientRect();
+              return (
+                row.getBoundingClientRect().height === expectedHeight &&
+                button.left > label.right &&
+                button.right === row.getBoundingClientRect().right
+              );
+            });
+          return { columns, fits, aligned, width: legend.clientWidth };
+        }, rowHeight);
+        assert.equal(layout.columns, layout.width >= 640 ? 4 : layout.width >= 320 ? 2 : 1);
+        assert.ok(layout.fits && layout.aligned, JSON.stringify(layout));
+        const appearance = () =>
+          storage.locator('.storage-bar span, .storage-legend dt').evaluateAll((nodes) =>
+            nodes.map((node) => {
+              const style = getComputedStyle(node);
+              return [style.opacity, style.fontWeight, style.color, style.backgroundColor];
+            }),
+          );
+        await storage.locator('.storage-total').hover();
+        const baseline = await appearance();
+        for (const target of [labels.nth(1), segments.first()]) {
+          await target.hover();
+          await page.evaluate(() => new Promise(requestAnimationFrame));
+          assert.deepEqual(await appearance(), baseline);
+          assert.equal(await storage.locator('[data-active]').count(), 0);
+        }
         await storage.locator('[data-manage="storageTrees"]').click();
         await page.locator('.worktree-settings .settings-worktree-controls').waitFor();
         assert.equal(await storage.count(), 0);
@@ -203,23 +253,38 @@ export async function verifySettingsGeometry(browser: Browser, url: string, arti
           '工作树',
         );
         const list = page.locator('.storage-management');
-        await list.getByText('正在使用', { exact: true }).waitFor();
-        assert.equal(await list.locator('input:disabled').count(), 2);
-        assert.ok(
-          await list
-            .locator('label')
-            .evaluateAll((rows) =>
-              rows.every(
-                (row) =>
-                  row.scrollWidth <= row.clientWidth &&
-                  row.querySelector('input')!.getBoundingClientRect().right <
-                    row.querySelector('bdi')!.getBoundingClientRect().left,
-              ),
-            ),
+        await list.locator('.settings-list-row').first().waitFor();
+        const typography = (element: Element) => {
+          const style = getComputedStyle(element);
+          return [style.fontSize, style.fontWeight];
+        };
+        assert.deepEqual(
+          await list.locator('h3').evaluate(typography),
+          await page.locator('.settings-worktree-row label strong').evaluate(typography),
         );
-        await list.locator('input').first().check();
-        await list.getByRole('button', { name: '删除所选' }).click();
-        assert.ok(await list.locator('input').first().isChecked());
+        const rows = list.locator('.settings-list-row');
+        const deletes = rows.locator('.settings-list-row-actions button');
+        assert.equal(await deletes.count(), 3);
+        assert.equal(await list.locator('input, .storage-footer').count(), 0);
+        assert.equal(await list.locator('.settings-list-row-actions button:disabled').count(), 0);
+        assert.ok(
+          await rows.evaluateAll((nodes) =>
+            nodes.every((node) => {
+              const text = node
+                .querySelector('.settings-list-row-content')!
+                .getBoundingClientRect();
+              const action = node.querySelector('button')!.getBoundingClientRect();
+              return (
+                node.scrollWidth <= node.clientWidth &&
+                text.right <= action.left &&
+                action.right <= node.getBoundingClientRect().right
+              );
+            }),
+          ),
+        );
+        await deletes.first().click();
+        await deletes.first().waitFor();
+        assert.equal(await rows.count(), 3);
         assert.equal(await list.getByRole('button', { name: '存储', exact: true }).count(), 0);
         await openSettingsCategory(page, '归档');
         if (width === 1280) {

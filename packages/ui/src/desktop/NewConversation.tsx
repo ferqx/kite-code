@@ -23,7 +23,7 @@ import {
 } from './components/ui/dropdown-menu';
 import { Input } from './components/ui/input';
 import { PillSelectTrigger } from './components/ui/pill-select-trigger';
-import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from './components/ui/popover';
+import { Popover, PopoverContent, PopoverTrigger } from './components/ui/popover';
 import { Separator } from './components/ui/separator';
 import { Switch } from './components/ui/switch';
 import { useTranslation } from './i18n';
@@ -383,7 +383,7 @@ export function ProjectSettings({
         </Button>
       </PopoverTrigger>
       <PopoverContent
-        align={schedule ? 'end' : 'start'}
+        align={schedule ? 'end' : 'center'}
         aria-label={copy('moreSettings')}
         className="new-conversation-settings-popover"
         collisionPadding={16}
@@ -455,63 +455,61 @@ export function NewConversationContext(props: NewConversationProps) {
     : undefined;
   return (
     <Popover>
-      <PopoverAnchor asChild>
-        <div className="new-conversation-context">
-          <div className="new-conversation-target">
-            <ProjectSelector
-              projects={props.projects.map((project) => ({
-                id: project.path,
-                label: project.label,
-              }))}
-              value={props.workspace}
-              disabled={props.busy}
-              onChange={props.onProject}
-              onAddProject={props.onAddProject}
-              projectless={props.projectless}
+      <div className="new-conversation-context">
+        <div className="new-conversation-target">
+          <ProjectSelector
+            projects={props.projects.map((project) => ({
+              id: project.path,
+              label: project.label,
+            }))}
+            value={props.workspace}
+            disabled={props.busy}
+            onChange={props.onProject}
+            onAddProject={props.onAddProject}
+            projectless={props.projectless}
+          />
+          {worktreeLabel ? (
+            <WorktreeSummary label={worktreeLabel} />
+          ) : props.workspace && props.branch?.repository === true ? (
+            <BranchSelector
+              branch={props.branch}
+              busy={props.busy || !!props.branchBusy}
+              onBranch={props.onBranch}
+              onRefresh={props.onRefreshBranch}
             />
-            {worktreeLabel ? (
-              <WorktreeSummary label={worktreeLabel} />
-            ) : props.workspace && props.branch?.repository === true ? (
-              <BranchSelector
-                branch={props.branch}
-                busy={props.busy || !!props.branchBusy}
-                onBranch={props.onBranch}
-                onRefresh={props.onRefreshBranch}
-              />
-            ) : null}
-            <ProjectSettings {...props} />
-          </div>
-          {notice && (
-            <div className="new-conversation-sandbox">
-              <span id={hintId} title={settings('sandboxGuardNotice')}>
-                {settings('sandboxGuardNotice')}
-              </span>
-              <span className="sandbox-notice-short" title={settings('sandboxGuardNotice')}>
-                {settings('sandboxGuardNoticeShort')}
-              </span>
-              <Button
-                size="xs"
-                variant="secondary"
-                aria-describedby={hintId}
-                aria-busy={notice.busy || undefined}
-                disabled={notice.busy || props.busy}
-                onClick={notice.enable}
-              >
-                {activity('allow')}
-              </Button>
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                aria-label={activity('dismiss')}
-                aria-describedby={hintId}
-                onClick={notice.dismiss}
-              >
-                <HugeiconsIcon icon={Cancel01Icon} size={13} aria-hidden="true" />
-              </Button>
-            </div>
-          )}
+          ) : null}
+          <ProjectSettings {...props} />
         </div>
-      </PopoverAnchor>
+        {notice && (
+          <div className="new-conversation-sandbox">
+            <span id={hintId} title={settings('sandboxGuardNotice')}>
+              {settings('sandboxGuardNotice')}
+            </span>
+            <span className="sandbox-notice-short" title={settings('sandboxGuardNotice')}>
+              {settings('sandboxGuardNoticeShort')}
+            </span>
+            <Button
+              size="xs"
+              variant="secondary"
+              aria-describedby={hintId}
+              aria-busy={notice.busy || undefined}
+              disabled={notice.busy || props.busy}
+              onClick={notice.enable}
+            >
+              {activity('allow')}
+            </Button>
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label={activity('dismiss')}
+              aria-describedby={hintId}
+              onClick={notice.dismiss}
+            >
+              <HugeiconsIcon icon={Cancel01Icon} size={13} aria-hidden="true" />
+            </Button>
+          </div>
+        )}
+      </div>
     </Popover>
   );
 }

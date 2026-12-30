@@ -57,6 +57,7 @@ test('the isolated dialog preload exposes only its fixed decision bridge and rej
   const state = { requestId: 'one', kind: 'full-permission', language: 'zh', theme: 'light' };
   const library = { ...state, kind: 'library-removal', label: 'report.pdf' };
   const storage = { ...state, kind: 'storage-trees', labels: ['Local checkout'] };
+  const linked = { ...state, kind: 'storage-linked-tree', labels: ['Chat'] };
   const archive = { ...state, kind: 'archive-deletion', label: 'Chat' };
   const workspace = { ...state, kind: 'workspace-removal', label: '<img src=x> My space' };
   const provider = { ...state, kind: 'provider-removal', label: 'Fixture', modelCount: 2 };
@@ -67,6 +68,7 @@ test('the isolated dialog preload exposes only its fixed decision bridge and rej
     { ...state, theme: 'system' },
     { ...library, label: '' },
     { ...library, path: 'unexpected' },
+    { ...linked, labels: ['Chat', '/tree'] },
     { ...storage, labels: [] },
     { ...storage, labels: [''] },
     { ...storage, path: '/other' },
@@ -90,11 +92,12 @@ test('the isolated dialog preload exposes only its fixed decision bridge and rej
   ipcRenderer.emit(nativeGlobalDialogStateChannel, {}, state);
   ipcRenderer.emit(nativeGlobalDialogStateChannel, {}, library);
   ipcRenderer.emit(nativeGlobalDialogStateChannel, {}, storage);
+  ipcRenderer.emit(nativeGlobalDialogStateChannel, {}, linked);
   ipcRenderer.emit(nativeGlobalDialogStateChannel, {}, archive);
   ipcRenderer.emit(nativeGlobalDialogStateChannel, {}, workspace);
   ipcRenderer.emit(nativeGlobalDialogStateChannel, {}, provider);
   ipcRenderer.emit(nativeGlobalDialogStateChannel, {}, null);
-  expect(values).toEqual([state, library, storage, archive, workspace, provider, null]);
+  expect(values).toEqual([state, library, storage, linked, archive, workspace, provider, null]);
   stop();
   expect(ipcRenderer.listenerCount(nativeGlobalDialogStateChannel)).toBe(0);
 });

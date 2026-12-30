@@ -186,6 +186,8 @@ export type OutputLibraryCategory =
   | 'images'
   | 'other';
 export interface OutputLibraryQuery {
+  /** Private storage accounting only. Public library listings omit hashes. */
+  includeContentHash?: boolean;
   expectedStoreId: string;
   subjectId: string;
   search?: string;

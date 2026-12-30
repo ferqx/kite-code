@@ -6,7 +6,7 @@ export const nativeGlobalDialogActiveChannel = 'kite:native:global-dialog-active
 export type NativeGlobalDialogContent = { language: DialogLanguage } & (
   | { kind: 'full-permission' }
   | { kind: 'library-removal'; label: string }
-  | { kind: 'storage-chats' | 'storage-trees'; labels: string[] }
+  | { kind: 'storage-chats' | 'storage-trees' | 'storage-linked-tree'; labels: string[] }
   | { kind: 'archive-deletion'; label: string }
   | { kind: 'branch-discard'; label: string }
   | { kind: 'workspace-removal'; label: string }
@@ -25,7 +25,7 @@ export interface NativeGlobalDialogBridge {
   watch(listener: (state: NativeGlobalDialogState) => void): () => void;
   ready(): void;
   presented(requestId: string): void;
-  decide(requestId: string, confirmed: boolean): void;
+  decide(requestId: string, confirmed: boolean, skipReminder?: true): void;
 }
 
 declare global {

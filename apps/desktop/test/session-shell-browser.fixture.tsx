@@ -444,6 +444,9 @@ if (settingsGeometry) {
     if (input.method === 'settings.storage.trees' || input.method === 'settings.storage.inspect') {
       const trees = ['sidebar', 'preview', 'search'].map((commandId, i) => ({
         commandId,
+        workspaceId: i === 2 ? 'web' : 'kite',
+        project: i === 2 ? 'kite-web' : 'kite-code',
+        title: ['优化侧边栏交互', '调整文件预览布局', '改进项目搜索'][i],
         path:
           i === 1
             ? `~/Kite/worktrees/worktree-${'a'.repeat(64)}/${commandId}`
@@ -451,12 +454,10 @@ if (settingsGeometry) {
         status:
           input.method === 'settings.storage.trees'
             ? ('checking' as const)
-            : i === 0
-              ? ('ready' as const)
-              : i === 1
-                ? ('dirty' as const)
-                : ('occupied' as const),
-        ...(i === 0 && input.method === 'settings.storage.inspect'
+            : i === 2
+              ? ('occupied' as const)
+              : ('ready' as const),
+        ...(i !== 2 && input.method === 'settings.storage.inspect'
           ? { fingerprint: 'a'.repeat(64) }
           : {}),
       }));
@@ -481,13 +482,10 @@ if (settingsGeometry) {
       return {
         kind: 'settings.storage',
         storeId: input.expectedStoreId,
-        capacity: 512 * 2 ** 30,
-        free: 160 * 2 ** 30,
-        available: 152 * 2 ** 30,
         sizes: {
-          database: 240 * 2 ** 20,
-          blobs: 720 * 2 ** 20,
-          desktop: 60 * 2 ** 20,
+          sessions: 240 * 2 ** 20,
+          library: 720 * 2 ** 20,
+          worktrees: 60 * 2 ** 20,
           other: 4 * 2 ** 20,
         },
       };

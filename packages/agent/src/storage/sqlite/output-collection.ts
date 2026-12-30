@@ -108,6 +108,9 @@ export function listOutputLibrary(
       storeId: input.expectedStoreId,
       sessionId,
       rootSessionId: String(row.root_id),
+      ...(input.includeContentHash && record.reference?.hash
+        ? { contentHash: record.reference.hash }
+        : {}),
       sessionTitle: String(row.title),
       fileId: record.fileId,
       locator: { kind: 'delivery', key },

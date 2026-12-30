@@ -119,7 +119,6 @@ import { ScheduledTaskRunner } from './scheduled-task-runner';
 import { createNativeSessionSidebar } from './session-sidebar';
 import { createSkillMarketplace } from './skill-marketplace';
 import { assertNativeSqliteEngine } from './sqlite-engine';
-import { createStorageReader } from './storage-usage';
 import { registerNativeTrajectoryFileIpc } from './trajectory-file-ipc';
 import { NativeTrajectoryFiles } from './trajectory-files';
 import { createTrajectoryOfflineWindow } from './trajectory-offline-window';
@@ -416,6 +415,8 @@ function makeNativeCaller({
       const window = currentWindow();
       if (!window || window.isDestroyed() || window.webContents.isDestroyed()) return;
       window.webContents.send(nativeEventChannel, event);
+      if (event.kind === 'settings.storage.removing')
+        rootSettings.get(window)?.treeRemovalStarted(event);
       if (event.kind === 'settings.plugins.progress')
         rootSettings.get(window)?.pluginProgress(event);
     },
@@ -568,7 +569,7 @@ function makeNativeCaller({
     join(app.getPath('userData'), 'projectless'),
     (path) => shell.trashItem(path),
     admittedService.readReplyPreview,
-    createStorageReader(profilePath),
+    admittedService.readStorage,
   );
 }
 async function openCaller(): Promise<NativeCaller> {
@@ -1757,11 +1758,12 @@ function createDesktopRoot(
           new AbortController().signal,
         );
       },
-      async confirmStorage(kind, labels) {
+      async confirmStorage(kind, labels, treeScope) {
         if (quitting || stoppingNativeProcess || exitAllowed) return false;
         return globalDialog.confirm(
           { kind, labels, language: nativeDialogLanguage() },
           new AbortController().signal,
+          treeScope,
         );
       },
       async confirmArchiveDeletion(label) {

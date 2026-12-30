@@ -56,7 +56,7 @@ Host 发送队列分别为普通和控制任务保留 128／32 条等待容量�
 
 ## 当前会话执行根
 
-[桌面存储删除](sqlite/startup-worktree.ts)保留已接纳的首发状态，在原创建记录的 evidence 中以 revision 比对写入删除令牌。预约事务检查注册工作区和[会话执行根占用](sqlite/session-execution-root.ts)，阻止并发登记与执行根切换。仅此管理检查忽略已请求删除且无活动 Run 的会话当前根，仍核对未结束或结果未知的执行与候选根。完成后按同一令牌登记已移除或未知，不改写首发回执和历史根。中断预约由后台扫描交还配套服务核对原 Worker。见[配套服务回归](../../../../apps/service/test/isolated/desktop-startup-worktree.test.ts)。
+[桌面存储删除](sqlite/startup-worktree.ts)保留已接纳的首发状态，在原创建记录的 evidence 中以 revision 比对写入删除令牌。预约事务检查注册工作区和[会话执行根占用](sqlite/session-execution-root.ts)，阻止并发登记与执行根切换。桌面删除忽略空闲会话当前根，检查创建会话的版本和运行状态。仍核对运行中的共享根、预约核对会话修订和序号，期间阻止该组分配新序号。只有携带会话授权的预约在 Git 移除成功时才在同一事务内调用[会话删除](sqlite/session-management-operations.ts)，旧预约、失败和未知结果均保留会话。完成后按同一令牌登记已移除或未知，不改写首发回执和历史根。中断预约由后台扫描交还配套服务核对原 Worker。见[配套服务回归](../../../../apps/service/test/isolated/desktop-startup-worktree.test.ts)。
 
 [工作树创建记录](sqlite/worktree-ownership.ts)对 macOS Shell 只读检查单独核实原 Store、会话和根任务。成功且已派发的创建 Job 在监管结束后记录检出身份摘要。查询须匹配原人工审批、实际派发的批准版本、目标路径和当前登记身份。缺少摘要的旧记录按普通权限处理。此分支不参与受管工作树归属和删除判断。
 
@@ -377,7 +377,7 @@ Run 的可选 `carrierExecutionId` 只来自原 Command、准确 child/report �
 
 Workspace 沿用原 profile 范围，核对 expectedStoreId；现有 Workspace 没有主体创建字段，不从 Session 推造所有权，合法空 Workspace 仍可列出。Session 仅列 root、未请求删除的记录，先核当前 Store 准入，再核对真实 `session.create` Command 的宿主主体；恢复保留的旧创建出处不要求等于当前 Store，并在 SQL 分页前执行 workspace 过滤。child 入口保持 Task/父视图的独立权限，不因目录分页扩大。旧 `listWorkspaces/listSessions` 是明确当前页内部接口，不能用它们的默认 100 项证明目录已经读完。
 
-[资料空间存储查询](sqlite/output-collection.ts)从主体的根会话沿原 carrier 查找可读的产物来源，扫描当前 delivery 和 Fork 只读来源，按发布时间及稳定记录键分页。每会话输出索引的版本折叠面向会话摘要，资料空间保留仍登记的历史交付。目录移除在既有 `extension_record` 内以独立命名空间记录，按当前主体、原会话及交付记录键寻址。只在首个成功事务发出目录变化事件，查询在分页前过滤移除项。会话交付、原件引用及 Fork 来源仍沿原读取路径。
+[资料空间存储查询](sqlite/output-collection.ts)从主体的根会话沿原 carrier 查找可读的产物来源，扫描当前 delivery 和 Fork 只读来源，按发布时间及稳定记录键分页。每会话输出索引的版本折叠面向会话摘要，资料空间保留仍登记的历史交付。目录移除在既有 `extension_record` 内以独立命名空间记录，按当前主体、原会话及交付记录键寻址。配套服务内部统计可请求交付内容哈希，将同一份原件只归类一次。公开资料列表不请求该字段。只在首个成功事务发出目录变化事件，查询在分页前过滤移除项。会话交付、原件引用及 Fork 来源仍沿原读取路径。
 
 可写启动的输出投影只对存在交付或集合的会话，按会话游标索引倒查最近一个产物来源事件；不再按整个 `change_event` 聚合。产物水位落后时仍在原写事务复读准确水位并重建对应投影，旧生产者写入、同会话无关事件和无会话事件不能让过期索引变成可用。可读契约和真实文件不变。
 

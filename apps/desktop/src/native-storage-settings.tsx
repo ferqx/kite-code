@@ -3,7 +3,6 @@ import { useLanguage, useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { NativeSettingsRequestPort } from './native-bridge';
 import { NativeSettingsHeading } from './native-settings-heading';
-import { StorageChats } from './native-storage-management';
 import { type StorageUsage, storageGroups } from './storage-usage';
 import './native-storage-settings.css';
 
@@ -34,28 +33,20 @@ export function NativeStorageSettings({
   bridge,
   generation,
   storeId,
-  revision,
+  onArchive,
   onWorktrees,
+  usage,
+  onUsage,
 }: {
+  usage?: StorageUsage;
+  onUsage: (usage: StorageUsage) => void;
   onWorktrees: () => void;
   bridge: NativeSettingsRequestPort;
   generation: number;
   storeId?: string;
-  revision?: number;
+  onArchive: () => void;
 }) {
   const copy = useTranslation('common');
-  const [showChats, setShowChats] = useState(false);
-  const [highlight, setHighlight] = useState<string>();
-  const chatButton = useRef<HTMLButtonElement>(null);
-  const returning = useRef(false);
-  useEffect(() => {
-    if (!showChats && returning.current) {
-      returning.current = false;
-      chatButton.current?.focus({ preventScroll: true });
-    }
-  }, [showChats]);
-
-  const [usage, setUsage] = useState<StorageUsage>();
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const current = useRef(0);
   const refresh = useCallback(async () => {
@@ -80,12 +71,12 @@ export function NativeStorageSettings({
         result.storeId !== storeId
       )
         throw Error('storage_unavailable');
-      setUsage(result);
+      onUsage(result);
       setStatus('ready');
     } catch {
       if (id === current.current) setStatus('error');
     }
-  }, [bridge, generation, storeId]);
+  }, [bridge, generation, storeId, onUsage]);
   useEffect(() => {
     void refresh();
     return () => {
@@ -93,50 +84,23 @@ export function NativeStorageSettings({
     };
   }, [refresh]);
   const labels = {
-    database: copy('storageDatabase'),
-    blobs: copy('storageBlobs'),
-    desktop: copy('storageDesktop'),
+    sessions: copy('storageSessions'),
+    library: copy('storageLibrary'),
+    worktrees: copy('storageWorktrees'),
     other: copy('storageOther'),
   };
   const { size, share } = useStorageFormat();
   const total = usage ? storageGroups.reduce((sum, key) => sum + usage.sizes[key], 0) : 0;
-  const volume = usage
-    ? [
-        { label: copy('storageUsed'), bytes: usage.capacity - usage.free },
-        ...(usage.free > usage.available
-          ? [{ label: copy('storageReserved'), bytes: usage.free - usage.available }]
-          : []),
-        { label: copy('storageAvailable'), bytes: usage.available },
-      ]
-    : [];
-  if (showChats)
-    return (
-      <StorageChats
-        bridge={bridge}
-        generation={generation}
-        storeId={storeId}
-        revision={revision}
-        onBack={() => {
-          returning.current = true;
-          setShowChats(false);
-        }}
-        onChange={refresh}
-      />
-    );
-  const hover = (key: string) => ({
-    'data-active': highlight === key || undefined,
-    onMouseEnter: () => setHighlight(key),
-    onMouseLeave: () => setHighlight(undefined),
-  });
   return (
     <section className="settings-storage" aria-busy={status === 'loading'}>
       <NativeSettingsHeading title={copy('storage')} />
       <div className="storage-total">
         <h3>{copy('storageLocal')}</h3>
+        {status === 'error' && <span role="alert">{copy('storageFailed')}</span>}
         <strong>{usage ? size(total) : '—'}</strong>
         <Button
           variant="ghost"
-          size="sm"
+          size="icon-sm"
           disabled={status === 'loading'}
           onClick={refresh}
           aria-label={copy('storageRefresh')}
@@ -145,70 +109,51 @@ export function NativeStorageSettings({
           {status === 'loading' ? <ButtonSpinner active /> : <SettingsActionIcon name="refresh" />}
         </Button>
       </div>
-      {status === 'error' && <p role="alert">{copy('storageFailed')}</p>}
-      {!usage && status === 'loading' && <div className="storage-placeholder" aria-hidden="true" />}
-      {usage && (
-        <>
-          <div className="storage-bar" data-empty={!total || undefined} aria-hidden="true">
-            {storageGroups.map((key) => (
-              <span
-                key={key}
-                {...hover(key)}
-                style={{
-                  flex: usage.sizes[key],
-                  display: usage.sizes[key] ? 'block' : 'none',
-                  color: `var(--storage-${key})`,
-                }}
-              />
-            ))}
-          </div>
-          <dl className="storage-legend">
-            {storageGroups.map((key) => (
-              <div key={key} {...hover(key)}>
-                <dt>
-                  <i aria-hidden="true" style={{ backgroundColor: `var(--storage-${key})` }} />
-                  {labels[key]}
-                </dt>
-                <dd>{size(usage.sizes[key])}</dd>
-                <dd>{share(usage.sizes[key], total)}</dd>
-              </div>
-            ))}
-          </dl>
-          <details className="storage-volume">
-            <summary>
-              {copy('volumeCapacity')} · {size(usage.capacity)}
-            </summary>
-            <dl>
-              {volume.map(({ label, bytes }) => (
-                <div key={label}>
-                  <dt>{label}</dt>
-                  <dd>{size(bytes)}</dd>
-                  <dd>{share(bytes, usage.capacity)}</dd>
-                </div>
-              ))}
-            </dl>
-          </details>
-        </>
-      )}
-      {(['storageChats', 'storageTrees'] as const).map((kind) => (
-        <div key={kind} className="storage-entry">
-          {copy(kind)}
-          <Button
-            variant="secondary"
-            size="sm"
-            aria-label={`${copy('storageManage')} · ${copy(kind)}`}
-            ref={kind === 'storageChats' ? chatButton : undefined}
-            data-manage={kind}
-            onClick={() => {
-              if (kind === 'storageTrees') return onWorktrees();
-              setHighlight(undefined);
-              setShowChats(true);
+      <div className="storage-bar" data-empty={!total || undefined} aria-hidden="true">
+        {storageGroups.map((key) => (
+          <span
+            key={key}
+            style={{
+              flex: usage?.sizes[key] ?? 0,
+              display: usage?.sizes[key] ? 'block' : 'none',
+              color: `var(--storage-${key})`,
             }}
-          >
-            {copy('storageManage')}
-          </Button>
-        </div>
-      ))}
+          />
+        ))}
+      </div>
+      <dl className="storage-legend">
+        {storageGroups.map((key) => (
+          <div key={key}>
+            <dt>
+              <i aria-hidden="true" style={{ backgroundColor: `var(--storage-${key})` }} />
+              {labels[key]}
+            </dt>
+            <dd>
+              {usage ? size(usage.sizes[key]) : '—'}
+              <span>{usage ? share(usage.sizes[key], total) : '—'}</span>
+            </dd>
+          </div>
+        ))}
+      </dl>
+      {usage?.incompleteWorktrees && <p role="status">{copy('storageIncomplete')}</p>}
+      <div className="general-settings storage-entries">
+        {(['storageChats', 'storageTrees'] as const).map((kind) => (
+          <div key={kind} className="settings-row storage-entry">
+            <span>
+              <strong>{copy(kind)}</strong>
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              aria-label={`${copy('storageManage')} · ${copy(kind)}`}
+              data-manage={kind}
+              onClick={kind === 'storageChats' ? onArchive : onWorktrees}
+            >
+              {copy('storageManage')}
+            </Button>
+          </div>
+        ))}
+      </div>
     </section>
   );
 }

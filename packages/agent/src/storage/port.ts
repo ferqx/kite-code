@@ -847,6 +847,7 @@ export interface Store {
     input: WriteContext & {
       target?: string;
       storageRemoval?: true;
+      removalOwner?: { commandId: string; sessionId: string; revision: string; nextSeq: string };
       startupReservation?: { sessionId: string; targetUri: string };
     },
   ): Promise<{

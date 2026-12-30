@@ -236,3 +236,29 @@
   color: var(--muted-foreground);
   font-size: 10px;
 }
+
+.dialog-prompt .tree-delete-target {
+  display: grid;
+  gap: 2px;
+  max-height: 28vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  margin-bottom: 10px;
+}
+.dialog-prompt .tree-delete-target bdi:first-child {
+  color: var(--foreground);
+}
+.dialog-prompt .tree-delete-reminder {
+  display: inline-flex;
+  align-items: center;
+  margin-inline-end: auto;
+  gap: 6px;
+  cursor: pointer;
+  color: var(--muted-foreground);
+}
+.dialog-prompt .tree-delete-reminder input {
+  margin: 0;
+  width: 14px;
+  height: 14px;
+  accent-color: var(--foreground);
+}

@@ -24,9 +24,11 @@ function validState(input: unknown): input is NativeGlobalDialogState {
       return Object.keys(value).length === 4;
     case 'storage-chats':
     case 'storage-trees':
+    case 'storage-linked-tree':
       return (
         Object.keys(value).length === 5 &&
         Array.isArray(value.labels) &&
+        (value.kind !== 'storage-linked-tree' || value.labels.length === 1) &&
         value.labels.length > 0 &&
         value.labels.length <= 50 &&
         value.labels.every(
@@ -67,10 +69,17 @@ const bridge: NativeGlobalDialogBridge = {
     if (!validId(requestId)) throw Error('invalid_global_dialog_request');
     ipcRenderer.send(nativeGlobalDialogEventChannel, { type: 'presented', requestId });
   },
-  decide(requestId, confirmed) {
+  decide(requestId, confirmed, skipReminder) {
+    if (skipReminder !== undefined && (skipReminder !== true || !confirmed))
+      throw Error('invalid_global_dialog_request');
     if (!validId(requestId) || typeof confirmed !== 'boolean')
       throw Error('invalid_global_dialog_request');
-    ipcRenderer.send(nativeGlobalDialogEventChannel, { type: 'decision', requestId, confirmed });
+    ipcRenderer.send(nativeGlobalDialogEventChannel, {
+      type: 'decision',
+      requestId,
+      confirmed,
+      ...(skipReminder ? { skipReminder: true } : {}),
+    });
   },
 };
 contextBridge.exposeInMainWorld('kiteGlobalDialog', bridge);

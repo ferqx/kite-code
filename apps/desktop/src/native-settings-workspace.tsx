@@ -29,6 +29,7 @@ import { NativeStorageSettings } from './native-storage-settings';
 import type { ThemePreference } from './native-theme';
 import { NativeBoundWebSearchSettings } from './native-web-search-settings';
 import { NativeWorktreeSettings } from './native-worktree-settings';
+import type { StorageUsage } from './storage-usage';
 
 import './native-settings-workspace.css';
 
@@ -138,6 +139,14 @@ export function NativeSettingsWorkspace({
   const editorControl = useRef<NativeSettingsEditorControl | null>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const { generation, storeId, selection } = state;
+  const storageScope = JSON.stringify([state.instanceId, generation, storeId]);
+  const [storage, setStorage] = useState<{ scope: string; usage: StorageUsage }>();
+  const rememberStorage = useCallback(
+    (usage: StorageUsage) => {
+      setStorage({ scope: storageScope, usage });
+    },
+    [storageScope],
+  );
   const feedback = useNativeErrorFeedback(
     JSON.stringify([state.instanceId, generation, storeId, page]),
   );
@@ -249,6 +258,7 @@ export function NativeSettingsWorkspace({
           >
             {page === 'general' ? (
               <NativeGeneralSettings
+                retentionKey={retentionKey}
                 bridge={bridge}
                 generation={generation}
                 editor={state.editor}
@@ -282,8 +292,10 @@ export function NativeSettingsWorkspace({
               </section>
             ) : page === 'storage' ? (
               <NativeStorageSettings
+                usage={storage?.scope === storageScope ? storage.usage : undefined}
+                onUsage={rememberStorage}
+                onArchive={() => changePage('archive')}
                 onWorktrees={() => changePage('worktrees')}
-                revision={state.archiveRevision}
                 key={scope}
                 bridge={bridge}
                 generation={generation}

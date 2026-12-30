@@ -34,6 +34,7 @@ import {
   startupWorktreeReceiptSchema,
   startupWorktreeRequestSchema,
 } from './desktop-startup-worktree';
+import { storageUsagePath, storageUsageResponse } from './desktop-storage-usage';
 import {
   desktopWorktreeSettingsPath,
   desktopWorktreeSettingsSchema,
@@ -967,6 +968,25 @@ export async function launchPairedService(options: PairedServiceOptions) {
     return {
       client,
       bootstrap,
+      readStorage:
+        isDesktopPairedStartup(startup) && bootstrap.storeId
+          ? async (expectedStoreId: string) => {
+              if (closing || expectedStoreId !== bootstrap.storeId)
+                throw new PairedServiceError('storage_unavailable');
+              const response = await fetch(new URL(storageUsagePath, endpoint), {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ expectedStoreId }),
+                redirect: 'error',
+                signal: AbortSignal.timeout(120_000),
+              });
+              if (!response.ok) throw new PairedServiceError('storage_unavailable');
+              const usage = storageUsageResponse.parse(await response.json());
+              if (usage.storeId !== expectedStoreId)
+                throw new PairedServiceError('store_identity_mismatch');
+              return usage;
+            }
+          : undefined,
       readReplyPreview:
         isDesktopPairedStartup(startup) && bootstrap.storeId
           ? async (input: z.infer<typeof replyPreviewRequest>) => {

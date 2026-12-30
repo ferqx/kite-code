@@ -13,11 +13,13 @@ export function NativeGeneralSettings({
   bridge,
   generation,
   editor,
+  retentionKey,
   onEditorChange,
 }: {
   bridge: NativeSettingsRequestPort;
   generation: number;
   editor: DesktopEditor;
+  retentionKey?: object;
   onEditorChange: (editor: DesktopEditor) => void;
 }) {
   const fieldId = useId();
@@ -29,6 +31,7 @@ export function NativeGeneralSettings({
         <LanguageSetting />
         <NativeFileApplicationSettings
           key={generation}
+          retentionKey={retentionKey}
           id={fieldId}
           bridge={bridge}
           generation={generation}

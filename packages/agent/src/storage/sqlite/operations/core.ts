@@ -1578,10 +1578,16 @@ export class SqliteOperations {
     return this.command(this.row('SELECT * FROM command WHERE id=?', input.commandId)!);
   }
   allocateSessionSequence(id: string): void {
-    if (
-      BigInt(this.row('SELECT next_seq FROM session WHERE id=?', id)!.next_seq!) >=
-      9223372036854775807n
-    )
+    // Do not admit new work or a rename between the idle check and Git settlement.
+    const session = this.row(
+      `SELECT next_seq, EXISTS(SELECT 1 FROM startup_worktree a WHERE a.session_id=s.root_id
+        AND a.state='accepted' AND json_type(a.evidence_json,'$.storageRemoval')='text'
+        AND json_type(a.evidence_json,'$.storageSessionRevision')='text') AS removing
+        FROM session s WHERE s.id=?`,
+      id,
+    )!;
+    if (session.removing) throw new AgentError('execution_root_remove_pending');
+    if (BigInt(session.next_seq!) >= 9223372036854775807n)
       throw new AgentError('sequence_exhausted');
     this.run('UPDATE session SET next_seq=next_seq+1 WHERE id=?', id);
   }

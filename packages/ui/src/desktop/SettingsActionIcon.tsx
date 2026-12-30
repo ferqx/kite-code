@@ -24,6 +24,9 @@ import {
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 
+import { Button } from './components/ui/button';
+import { ButtonSpinner } from './components/ui/spinner';
+
 const icons = {
   refresh: RefreshIcon,
   more: MoreHorizontalIcon,
@@ -58,5 +61,37 @@ export function SettingsActionIcon({
 }) {
   return (
     <HugeiconsIcon icon={icons[name]} strokeWidth={1.75} className={className} aria-hidden="true" />
+  );
+}
+
+export function SettingsIconButton({
+  icon,
+  label,
+  title = label,
+  busy,
+  disabled,
+  onClick,
+}: {
+  icon: keyof typeof icons;
+  label: string;
+  title?: string;
+  busy?: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <span className="settings-icon-action" title={busy ? undefined : title}>
+      <Button
+        variant="ghost"
+        size="icon"
+        data-action={icon}
+        aria-label={label}
+        aria-busy={!!busy}
+        disabled={disabled || busy}
+        onClick={onClick}
+      >
+        {busy ? <ButtonSpinner active /> : <SettingsActionIcon name={icon} />}
+      </Button>
+    </span>
   );
 }

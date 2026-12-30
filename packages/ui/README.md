@@ -174,7 +174,7 @@ Shell 工具行与当前工具的思维链摘要使用原命令或已核实的�
 
 `SessionSummary.worktreePreparation` 使用同一会话行的旋转图标反馈创建或正在取消，并提供对应无障碍描述。已有待输入和运行状态优先，整行仍可打开。[Native 首发工作树](../../apps/desktop/docs/session-controls.md#native-新对话准备与首次发送)
 
-[工作树准备工具行](src/desktop/WorktreePreparationActivity.tsx)沿用会话工具详情的展开控件。失败摘要和错误代码在同一个日志框顶部依次显示，随详情一起展开和收起。已保存的 Git 命令、纯文本输出和退出码在框内可滚动查看，标明截断或缺少退出结果。宿主提供操作时，32px 高的胶囊按钮在展开内容底部靠右对齐，并排时留 8px 间距。创建中的按钮操作当前尝试，失败后的「重试」和「不在工作树上创建」提交当前输入表单，由提交按钮区分操作。[Native 首发工作树](../../apps/desktop/docs/session-controls.md#native-新对话准备与首次发送)
+[工作树准备工具行](src/desktop/WorktreePreparationActivity.tsx)沿用会话工具详情的展开控件和动效。创建成功时自动收起，收起动画结束前保留日志和操作区的高度。失败摘要和错误代码在同一个日志框顶部依次显示，随详情一起展开和收起。已保存的 Git 命令、纯文本输出和退出码在框内可滚动查看，标明截断或缺少退出结果。宿主提供操作时，32px 高的胶囊按钮在展开内容底部靠右对齐，并排时留 8px 间距。创建中的按钮操作当前尝试，失败后的「重试」和「不在工作树上创建」提交当前输入表单，由提交按钮区分操作。[Native 首发工作树](../../apps/desktop/docs/session-controls.md#native-新对话准备与首次发送)
 
 会话的全选快捷键在焦点或选区位于终端时选择该终端文本。工作树日志及内联 Shell 使用 [useTerminalText](src/desktop/use-terminal-text.ts) 保留选区内的文本，取消选择后呈现最新快照。Desktop 的后台 Shell 详情沿用同一行为。
 

@@ -889,3 +889,57 @@ test('an owned preflight failure stays durable, with no provisional input or wor
     await f.close();
   }
 });
+
+test('linked removal fences concurrent input and keeps the original chat on an unknown outcome', async () => {
+  const f = await fixture();
+  try {
+    const { store, attempt, scope } = f;
+    await store.reserveStartupWorktree(attempt);
+    const ready = await f.ready(attempt.commandId);
+    const accepted = await store.commitStartupWorktree({
+      ...attempt,
+      expectedRevision: ready.revision,
+      ownerId,
+    });
+    const snapshot = async () => {
+      const s = (await store.getSession(scope.sessionId))!;
+      return { revision: s.controlRevision, nextSeq: s.nextSeq };
+    };
+    const token = 'c'.repeat(64);
+    const reserve = async (expectedRevision: string) =>
+      store.advanceStartupWorktree({
+        ...scope,
+        commandId: attempt.commandId,
+        expectedRevision,
+        change: { kind: 'reserveRemoval', token, ownerId, sessionSnapshot: await snapshot() },
+      });
+    expect(
+      await reserve(accepted.revision).then(
+        () => '',
+        (e) => e.code,
+      ),
+    ).toBe('worktree_occupied');
+    const stopped = await store.cancelStartupWorktree({
+      ...attempt,
+      cancellationCommandId: 'stop-before-remove',
+    });
+    const pending = await reserve(stopped.revision);
+    const input = { ...scope, commandId: 'new-message', request };
+    expect(
+      await store.acceptCommand(input).then(
+        () => '',
+        (e) => e.code,
+      ),
+    ).toBe('execution_root_remove_pending');
+    expect(await store.getCommand('new-message')).toBeNull();
+    await store.advanceStartupWorktree({
+      ...scope,
+      commandId: attempt.commandId,
+      expectedRevision: pending.revision,
+      change: { kind: 'finishRemoval', token, ownerId, removed: false, unknown: true },
+    });
+    expect((await store.getSession(scope.sessionId))!.deletedAt).toBeNull();
+  } finally {
+    await f.close();
+  }
+});

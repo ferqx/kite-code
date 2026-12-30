@@ -382,6 +382,40 @@ test('settings can open after a failed prewarm, and opening joins a pending prew
   }
 });
 
+test('worktree progress only reaches the overlay for a matching in-flight deletion', async () => {
+  const f = fixture();
+  try {
+    f.open();
+    f.ready();
+    const event = {
+      kind: 'settings.storage.removing',
+      generation: 12,
+      expectedStoreId: 'store',
+      commandId: 'tree',
+    } as const;
+    f.host.treeRemovalStarted(event);
+    const pending = f.request({
+      method: 'settings.storage.deleteTrees',
+      generation: 12,
+      expectedStoreId: 'store',
+      targets: [{ id: 'tree', fingerprint: 'a'.repeat(64) }],
+    });
+    const request = f.actions().at(-1) as { requestId: string };
+    f.host.treeRemovalStarted({ ...event, commandId: 'other' });
+    f.host.treeRemovalStarted({ ...event, generation: 13 });
+    f.host.treeRemovalStarted({ ...event, expectedStoreId: 'other' });
+    expect(f.layer.webContents.sent(nativeEventChannel)).toEqual([]);
+    f.host.treeRemovalStarted(event);
+    expect(f.layer.webContents.sent(nativeEventChannel)).toEqual([event]);
+    f.reply(request, { ok: true, value: null });
+    await pending;
+    f.host.treeRemovalStarted(event);
+    expect(f.layer.webContents.sent(nativeEventChannel)).toEqual([event]);
+  } finally {
+    f.host.dispose();
+  }
+});
+
 test('settings forwards progress only for its matching outstanding request', async () => {
   const f = fixture();
   try {

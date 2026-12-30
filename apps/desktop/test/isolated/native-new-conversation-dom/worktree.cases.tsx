@@ -1117,7 +1117,13 @@ export function registerWorktreeTests() {
         expect(
           f.host.querySelectorAll('.worktree-preparation')[1]?.querySelector('button')?.textContent,
         ).toBe('已创建工作树');
-        const retryLog = f.host.querySelectorAll('.worktree-preparation-details')[1]!;
+        const completed = f.host.querySelectorAll('.worktree-preparation')[1]!;
+        const createdToggle = completed.querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+        expect(createdToggle.getAttribute('aria-expanded')).toBe('false');
+        await act(async () => createdToggle.click());
+        await f.refreshFacts();
+        expect(createdToggle.getAttribute('aria-expanded')).toBe('true');
+        const retryLog = completed.querySelector('.worktree-preparation-details')!;
         expect(retryLog.textContent).not.toContain('工作树已绑定到当前会话。');
         expect(retryLog.querySelectorAll('[data-worktree-command]')).toHaveLength(2);
         expect(retryLog.querySelectorAll('pre')).toHaveLength(1);

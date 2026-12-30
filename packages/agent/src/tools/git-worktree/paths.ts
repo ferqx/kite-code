@@ -305,6 +305,7 @@ export function scanTrackedTree(
   root: string,
   files: Set<string>,
   limit: number = limits.scanEntries,
+  localFile?: (path: string) => void,
 ): TrackedTreeEvidence {
   const mounts = mountSnapshot();
   if (mounts.targets.some((mount) => containsPath(root, mount)))
@@ -330,11 +331,13 @@ export function scanTrackedTree(
         path = join(directory, name);
       inspectPath(path);
       const stat = lstatSync(path);
+      if (localFile && prefix && name.toLowerCase() === '.git')
+        fail('local_content_present', 'A nested repository prevents removal.');
       if (local === '.git') {
         if (!stat.isFile())
           fail('not_linked_worktree', 'The linked worktree pointer must be an ordinary file.');
       } else if (stat.isDirectory()) {
-        if (!directories.has(local))
+        if (!localFile && !directories.has(local))
           fail(
             'local_content_present',
             'An extra directory contains local content, even when it is empty.',
@@ -345,6 +348,7 @@ export function scanTrackedTree(
         fail('local_content_present', 'A symbolic link or special file prevents deletion.', {
           path,
         });
+      else if (localFile) localFile(path);
       else if (!files.has(local))
         fail('local_content_present', 'An untracked or ignored file prevents deletion.', { path });
     }

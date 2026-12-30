@@ -182,7 +182,11 @@ export function useDesktopWorkspace(
     let alive = true;
     const startupEpoch = readLifecycle.current.epoch;
     const unwatch = bridge.watch((event) => {
-      if (event.kind === 'workspaceChanges.changed' || event.kind === 'settings.plugins.progress')
+      if (
+        event.kind === 'workspaceChanges.changed' ||
+        event.kind === 'settings.plugins.progress' ||
+        event.kind === 'settings.storage.removing'
+      )
         return;
       if (!alive) return;
       if (event.kind === 'lifecycle') {

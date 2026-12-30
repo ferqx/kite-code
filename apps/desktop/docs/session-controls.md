@@ -342,7 +342,7 @@ Main 按原尝试发布图片。组合上传 ID 超过接口的 100 字符上限
 
 [目录投影](../src/native-presentation.ts)按当前 Store、项目与会话归属显示 Main 已观察到的工作树创建和取消进度，独立于正文选择。创建确认、失败或取消后撤下准备状态。首轮的运行状态沿用原会话目录。连接不可用时暂停创建指示，恢复后按当时的准备记录显示。[窗口回归](../test/native-startup-worktree-electron-runner.fixture.ts) · [客户端 DOM 回归](../test/isolated/native-new-conversation-dom.test.tsx)
 
-[工作树详情投影](../src/native-worktree-preparation.ts)在同一 Command 的工具行内更新创建状态和 Git 日志。失败摘要沿原尝试的 Git 退出记录或已核实的错误代码生成，在日志框顶部与错误代码一起显示。Main 沿原回执刷新读取实时快照和已保存输出。同一尝试修订内，较旧的输出快照不覆盖较新的日志。Renderer 在同一框内提供可滚动的纯文本 Git 日志，停在末尾时跟随更新，向上阅读时保持位置。详情默认展开，收起时一并隐藏失败摘要、错误代码和日志，原行更新保留展开状态。
+[工作树详情投影](../src/native-worktree-preparation.ts)在同一 Command 的工具行内更新创建状态和 Git 日志。失败摘要沿原尝试的 Git 退出记录或已核实的错误代码生成，在日志框顶部与错误代码一起显示。Main 沿原回执刷新读取实时快照和已保存输出。同一尝试修订内，较旧的输出快照不覆盖较新的日志。Renderer 在同一框内提供可滚动的纯文本 Git 日志，停在末尾时跟随更新，向上阅读时保持位置。创建期间详情默认展开，成功后自动收起，已成功的历史记录初始收起。相同命令成功后的日志刷新保留手动展开状态。收起时一并隐藏失败摘要、错误代码和日志。
 
 原会话仍处于首发工作树准备且当前尝试已确认失败时，详情底部的「重试」提交该失败命令对应的输入表单。按钮沿用正文、附件、模型和连接等发送准入。Renderer 保存当前草稿后以新 Command 在原 Session 重新准备，旧失败行保留原原因和 Git 结果。[客户端 DOM 回归](../test/isolated/native-new-conversation-dom.test.tsx) · [实窗回归](../test/native-startup-worktree-electron-runner.fixture.ts)
 

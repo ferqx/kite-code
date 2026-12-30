@@ -1461,3 +1461,17 @@ body {
   inline-size: 82%;
   block-size: 82%;
 }
+
+.kite-client .settings-icon-action {
+  display: inline-flex;
+  --button-radius: 50%;
+}
+.kite-client .settings-icon-action > button {
+  border-radius: var(--button-radius);
+}
+.kite-client .settings-icon-action:hover > button:not([aria-busy="true"]) {
+  background-color: var(--control-hover);
+}
+.kite-client .settings-icon-action > button[data-action="remove"]:enabled:hover {
+  color: var(--destructive);
+}

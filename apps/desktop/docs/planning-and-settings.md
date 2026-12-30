@@ -4,15 +4,13 @@
 
 ## Native 存储统计
 
-分段图只统计当前配置，卷容量另在折叠明细展示。刷新保留图例与展开状态。[浏览器几何回归](../test/settings-geometry.fixture.ts)按已知字节数核对色段宽度。
+分段图与分类行静态展示当前配置的用量，首次读取按实际分类行预留空间。同一设置窗口、连接代次与 Store 下重返页面时，保留上次成功的统计并重新读取。刷新保留图例。[浏览器几何回归](../test/settings-geometry.fixture.ts)按已知字节数核对色段宽度和悬停时的样式稳定性。
 
-「本地工作树 → 管理」通过[设置工作区](../src/native-settings-workspace.tsx)直接切换到 Agent 下的「工作树」页面，与侧栏入口共用页面和导航选中状态。该页复用执行环境的[默认工作树目录表单](../src/native-worktree-settings.tsx)，在下方显示受管工作树列表。存储页仅保留归档聊天的二级列表。
+图例将每类名称、大小和占比放在一起，随可用宽度换列。「已归档聊天」和「本地工作树」仅右侧的「管理」按钮可点击。两者通过[设置工作区](../src/native-settings-workspace.tsx)分别进入「应用 → 归档」和「Agent → 工作树」，与侧栏入口共用页面和导航选中状态。工作树页复用执行环境的[默认工作树目录表单](../src/native-worktree-settings.tsx)，下方复用归档页的[列表行](../src/native-settings-list-row.tsx)，按项目 ID 分组，以创建会话名和工作树目录作为标题和副行。「未知项目」合并无法匹配项目的记录和目录中发现的未登记工作树，显示在已有项目之后。刷新按钮只反映列表读取状态。[公共设置图标按钮](../../../packages/ui/src/desktop/SettingsActionIcon.tsx)用于刷新和删除。点击垃圾桶后只读取目标标识、会话信息和占用状态。Main 按窗口、连接代次、Store、目标和摘要一次性复用刚读取的结果，不在弹窗前启动 Git Worker 或遍历文件树。等待确认时保留原图标并拦截重复点击。Main 确认通过并准备提交删除时发送 `settings.storage.removing`，设置窗口按 Store、连接代次和进行中的目标匹配，仅对应按钮显示忙碌状态。会话运行中使用设置 Toast 提示，不打开确认框。离开页面后不再提交等待核验的请求。删除操作只提交原创建命令 ID 或发现项 ID 与核验摘要。取消保留原行。成功后移除对应行，按服务回执更新会话侧栏和当前选择。
 
-[管理列表](../src/native-storage-management.tsx)只发归档会话 ID 与版本，或工作树创建命令 ID 与核验摘要。[Main](../electron/caller/storage.ts)从当前归档目录与配套服务重新解析目标，经[独立确认窗口](../../../packages/ui/src/desktop/FullPermissionConfirmationDialog.tsx)列出名称或路径。取消不提交，确认后按顺序复用[归档删除](../electron/caller/archive.ts)或[工作树移除](../../service/src/desktop-startup-worktree-coordinator.ts)。每项重新校验窗口、代际和 Store，出现失败或未知即停止，返回已完成的 ID。工作树路径只用于展示，界面不能指定文件系统路径或请求删除某类存储文件。
+[归档页](../src/native-archive-settings.tsx)沿用原有的单条[归档删除](../electron/caller/archive.ts)。[工作树列表](../src/native-storage-management.tsx)经 [Main](../electron/caller/storage.ts) 核验目标，用户在[独立确认窗口](../../../packages/ui/src/desktop/FullPermissionConfirmationDialog.tsx)确认后执行[工作树移除](../../service/src/desktop-startup-worktree-coordinator.ts)。关联会话存在时，弹窗仅列出会话名和风险，默认焦点为取消。仅已展示并明确确认的联动删除可记住「不再提醒」，作用域为当前窗口的 Store 和连接代次。跳过提示仍需重新核验。离开设置不取消已提交的删除。重新进入时按服务端在途任务和持久预约恢复行内忙碌状态，只轮询相关工作树，不重发删除请求。工作树路径只用于展示，界面不能指定文件系统路径或请求删除某类存储文件。
 
-[设置页](../src/native-storage-settings.tsx)按需请求 `settings.storage.read`。[Main](../electron/main.ts) 将当前配置目录绑定到[只读统计](../electron/storage-usage.ts)，同一 Caller 的并发请求共用一次扫描。[请求处理](../electron/caller/settings.ts)核对 Store 与 generation，[设置桥](../src/native-settings-bridge.ts)仅传递容量和分类字节数，不接受自定义路径。目录遍历与卷统计是采样，文件并发变化时不保证同一时刻的快照。
-
-卷的已用、可用、保留字节分别由 `statfs` 的 `blocks - bfree`、`bavail`、`bfree - bavail` 乘以 `bsize` 得到。配置目录按顶层名称归类，`core.db` 及其 WAL、SHM 和回滚日志归入核心数据库，`blobs` 归入对象存储，`desktop-private` 归入桌面私有数据，其余归入其他文件。每个普通文件目录项按逻辑长度计一次。见[文件与请求回归](../test/storage-usage.test.ts)和[设置交互回归](../test/isolated/native-storage-settings-dom.test.tsx)。
+[设置页](../src/native-storage-settings.tsx)按需请求 `settings.storage.read`。[Main](../electron/caller/settings.ts)核对 Store 与 generation，通过[配套服务](../../service/src/desktop-storage-usage.ts)只读汇总会话、资料、工作树、设置与其他数据。[设置桥](../src/native-settings-bridge.ts)仅传递分类字节数和工作树统计不完整标记，不接受路径。分段比例按分类字节数合计计算。见[桥接回归](../test/storage-usage.test.ts)和[设置交互回归](../test/isolated/native-storage-settings-dom.test.tsx)。
 
 ## Native Skills 只读目录
 

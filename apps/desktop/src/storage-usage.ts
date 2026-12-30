@@ -1,10 +1,8 @@
-export const storageGroups = ['database', 'blobs', 'desktop', 'other'] as const;
+export const storageGroups = ['sessions', 'library', 'worktrees', 'other'] as const;
 export type StorageUsage = {
   kind: 'settings.storage';
   storeId: string;
-  capacity: number;
-  free: number;
-  available: number;
+  incompleteWorktrees?: boolean;
   sizes: Record<(typeof storageGroups)[number], number>;
 };
 
@@ -18,6 +16,8 @@ export type StorageRequest = Scope &
   );
 export const treeStates = [
   'checking',
+  'unmanaged',
+  'removing',
   'ready',
   'occupied',
   'dirty',
@@ -25,6 +25,9 @@ export const treeStates = [
   'unknown',
 ] as const;
 export type StorageTree = {
+  workspaceId?: string;
+  project?: string;
+  title?: string;
   commandId: string;
   path: string;
   status: (typeof treeStates)[number];
@@ -40,5 +43,5 @@ export type StorageDeletion = {
   kind: 'settings.storage.deletion';
   storeId: string;
   applied: string[];
-  phase: 'applied' | 'unknown' | 'cancelled' | 'failed';
+  phase: 'running' | 'applied' | 'unknown' | 'cancelled' | 'failed';
 };

@@ -27,6 +27,11 @@ import { prepareShellOutputCollection } from '../../../../packages/agent/src/job
 import { simplePdf } from '../../../../tests/fixtures/pdf';
 import { startService } from '../../src';
 import { documentOrigin } from '../../src/configuration/document-origin';
+import {
+  createStorageReader,
+  storageUsagePath,
+  storageUsageResponse,
+} from '../../src/desktop-storage-usage';
 import { createOutputPreviews } from '../../src/output-previews';
 
 test(
@@ -346,6 +351,21 @@ async function verifyOutputFiles(
     expect(JSON.stringify(linkedFiles)).not.toContain(outputDirectory!);
     expect((await client.queryOutputFiles(runQuery)).items[0]?.stagingKey).toBeUndefined();
     if (withOrigin) {
+      const usageRequest = await fetch(new URL(storageUsagePath, service.endpoint), {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${service.bootstrap.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ expectedStoreId: storeId }),
+      });
+      if (paired) {
+        expect(usageRequest.status).toBe(200);
+        const measured = storageUsageResponse.parse(await usageRequest.json());
+        expect(measured.storeId).toBe(storeId);
+        expect(measured.sizes.library).toBe(source.bytes.length);
+        expect(measured.sizes.worktrees).toBe(0);
+      } else expect(usageRequest.ok).toBe(false);
       const normal = await client.resolveOutputFile(target);
       let proof: string | undefined;
       const linked = await client.resolveOutputFile(target, {
@@ -589,7 +609,10 @@ async function verifyOutputFiles(
       client.removeOutputLibraryFile({ ...exact, fileId: '0'.repeat(64) }),
     ).rejects.toMatchObject({ code: 'output_target_invalid' });
     expect((await client.listOutputLibrary({ storeId })).items).toHaveLength(1);
+    const measure = createStorageReader(paths.profilePath, runtime, 'owner');
+    expect((await measure(storeId)).sizes.library).toBe(source.bytes.length);
     expect(await client.removeOutputLibraryFile(exact)).toEqual(exact);
+    expect((await measure(storeId)).sizes.library).toBe(0);
     expect(await client.removeOutputLibraryFile(exact)).toEqual(exact);
     expect(
       (await client.listOutputLibrary({ storeId, search: source.name, category })).items,

@@ -48,6 +48,7 @@ import {
   type StartupWorktreePort,
   startupWorktreeGitResultsSchema,
 } from './desktop-startup-worktree';
+import { discoverDesktopWorktrees, worktreePathKey } from './desktop-worktree-discovery';
 import type { PermissionManagementPort } from './permission-management';
 import { inspectExecutionRoot } from './session-execution-root';
 import { createWorktreeHost } from './worktree-host';
@@ -1014,13 +1015,53 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
     };
   }
 
-  async function prepareStorageRemoval(record: StartupWorktreeAttempt) {
+  // The dialog only needs the current session and target identity. Defer Git and the
+  // recursive file proof to the confirmed operation.
+  async function storagePreview(record: StartupWorktreeAttempt) {
+    const target = fileURLToPath(record.targetUri!);
+    const session = await runtime.getSession(record.sessionId);
+    if (!session || session.parentSessionId !== null || session.workspaceId !== record.workspaceId)
+      throw new AgentError('worktree_target_changed');
+    const owner = session.deletedAt === null ? session : undefined;
+    const occupied = await runtime.listSessionExecutionRoots({
+      expectedStoreId: record.storeId,
+      target,
+      storageRemoval: true,
+      ...(owner
+        ? {
+            removalOwner: {
+              commandId: record.commandId,
+              sessionId: record.sessionId,
+              revision: owner.controlRevision,
+              nextSeq: owner.nextSeq,
+            },
+          }
+        : {}),
+    });
+    if (occupied.occupiedPath) throw new AgentError('worktree_occupied');
+    const fingerprint = worktreeDigest([
+      record.storeId,
+      record.commandId,
+      record.revision,
+      target,
+      worktreePathIdentity(target),
+      owner ? [record.sessionId, owner.controlRevision, owner.nextSeq, owner.title] : null,
+    ]);
+    return { fingerprint, owner };
+  }
+
+  async function prepareStorageRemoval(record: StartupWorktreeAttempt, notAfter: number) {
     const target = fileURLToPath(record.targetUri!);
     const { anchor, allocation, customRoot } = facts(record);
     if (!anchor || !allocation || !record.identity || !record.source)
       throw new AgentError('worktree_target_changed');
-    const { source } = await inspectSource(record);
-    await trust(record);
+    const workspace = await runtime.getWorkspace(record.workspaceId);
+    const source = workspace
+      ? (await inspectSource(record)).source
+      : await inspectExecutionRoot(record.source.rootUri);
+    if (workspace) await trust(record);
+    if (!sameWorktreeRepositoryAnchor(anchor, inspectWorktreeSource(source.root)))
+      throw new AgentError('worktree_root_changed');
     const observed = worktreePathIdentity(target);
     if (
       !sameWorktreePathIdentity(allocation, observed, false) ||
@@ -1028,12 +1069,6 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
       record.identity.ino !== observed.ino
     )
       throw new AgentError('worktree_target_changed');
-    const occupied = await runtime.listSessionExecutionRoots({
-      expectedStoreId: record.storeId,
-      target,
-      storageRemoval: true,
-    });
-    if (occupied.occupiedPath) throw new AgentError('worktree_occupied');
     const signal = service.signal;
     const worker = await options.worker({
       source: source.root,
@@ -1051,7 +1086,7 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
       gitResult(
         await worker.execute(
           { phase: 'prepare_remove', operationToken: token(record, 'storageInspect'), input },
-          { signal },
+          { signal, cleanup: { desktopRemoval: true, allocation, notAfter } },
         ),
       ),
       target,
@@ -1064,14 +1099,7 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
       !sameDirectoryPath(plan.commonDir, anchor.commonDir)
     )
       throw new AgentError('worktree_target_changed');
-    const fingerprint = worktreeDigest([
-      record.storeId,
-      record.commandId,
-      record.revision,
-      plan.targetPath,
-      proof,
-    ]);
-    return { worker, plan, fingerprint };
+    return { worker, plan, allocation, workspace };
   }
 
   // A lost reply can only be reconciled from the original gate. Never re-run Git.
@@ -1104,44 +1132,218 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
     return removed;
   }
 
+  async function discover(storeId: string, initial?: StartupWorktreeAttempt[]) {
+    // Include pending and retired allocations when filtering disk entries. A late Git
+    // registration must not create a duplicate while an operation is in progress.
+    const registered = new Set<string>();
+    let batch = initial;
+    let afterSeq = '0';
+    for (;;) {
+      batch ??= await runtime.listStartupWorktrees({
+        expectedStoreId: storeId,
+        subjectId,
+        afterSeq,
+        limit: 512,
+      });
+      for (const record of batch) {
+        if (record.targetUri) registered.add(worktreePathKey(fileURLToPath(record.targetUri)));
+      }
+      if (batch.length < 512) break;
+      afterSeq = batch.at(-1)!.seq;
+      batch = undefined;
+    }
+    let root: string | undefined;
+    try {
+      root = await options.readCustomRoot?.(storeId);
+    } catch {
+      return [];
+    }
+    return discoverDesktopWorktrees(root, registered);
+  }
+
+  // A cached list row is only a display hint. Removal always rediscovers the checkout.
+  const listedDiscoveries = new Map<string, Awaited<ReturnType<typeof discover>>[number]>();
+  const removedDiscoveries = new Set<string>();
+  async function manageDiscoveredTree(
+    input: Exclude<StorageRequest, { operation: 'storageList' }>,
+  ): Promise<StorageResult> {
+    const { expectedStoreId: storeId, commandId } = input;
+    const hint =
+      input.operation === 'storageInspect' && !removals.has(commandId)
+        ? listedDiscoveries.get(commandId)
+        : undefined;
+    const row = hint ?? (await discover(storeId)).find((item) => item.commandId === commandId);
+    if (!row) {
+      if (input.operation === 'storageInspect' && removedDiscoveries.has(commandId))
+        return { storeId, rows: [], removed: commandId };
+      throw new AgentError('startup_worktree_missing');
+    }
+    removedDiscoveries.delete(commandId);
+    const target = row.path;
+    if (input.operation === 'storageInspect' && removals.has(commandId))
+      return { storeId, rows: [{ ...row, status: 'removing' }] };
+    const occupied = async () =>
+      (
+        await runtime.listSessionExecutionRoots({
+          expectedStoreId: storeId,
+          target,
+          storageRemoval: true,
+        })
+      ).occupiedPath;
+    if (await occupied()) return { storeId, rows: [{ ...row, status: 'occupied' }] };
+    const fingerprint = worktreeDigest([storeId, commandId, target, worktreePathIdentity(target)]);
+    if (input.operation === 'storageInspect')
+      return { storeId, rows: [{ ...row, status: 'ready', fingerprint }] };
+    if (!lease || input.deleteLinkedSession || input.fingerprint !== fingerprint)
+      throw new AgentError('worktree_target_changed');
+    const anchor = inspectWorktreeSource(target);
+    const source = dirname(anchor.commonDir);
+    const main = inspectWorktreeSource(source);
+    if (
+      anchor.kind !== 'linked' ||
+      main.kind !== 'main' ||
+      !sameDirectoryPath(main.commonDir, anchor.commonDir)
+    )
+      throw new AgentError('worktree_target_changed');
+    const signal = service.signal;
+    const worker = await options.worker({
+      source,
+      sessionId: commandId,
+      signal,
+      customRoot: dirname(target),
+    });
+    const cleanup: StartupWorktreeCleanup = {
+      desktopRemoval: true,
+      notAfter: input.notAfter ?? Date.now(),
+      allocation: worktreePathIdentity(target),
+    };
+    const request = parseGitWorktreeInput({
+      action: 'remove',
+      key: worktreeDigest(commandId),
+      path: target,
+    });
+    if (!request) throw new AgentError('worktree_protocol_error');
+    const plan = planFrom(
+      gitResult(
+        await worker.execute(
+          {
+            phase: 'prepare_remove',
+            operationToken: worktreeDigest([storeId, commandId, ownerId]),
+            input: request,
+          },
+          { signal, cleanup },
+        ),
+      ),
+      target,
+    );
+    if (plan.action !== 'remove' || !sameDirectoryPath(plan.commonDir, anchor.commonDir))
+      throw new AgentError('worktree_target_changed');
+    if (await occupied()) return { storeId, rows: [{ ...row, status: 'occupied' }] };
+    const mutation = { plan, token: worktreeDigest([ownerId, randomUUID(), fingerprint]) };
+    await runMutation(worker, 'remove', mutation, signal, cleanup);
+    const journal = fenced(mutation);
+    if (journal?.repositoryLock)
+      releaseRecordedWorktreeLock(anchor.commonDir, journal.repositoryLock);
+    disposeStartupWorktreeGate(gateFor(mutation));
+    if (journal?.frame?.businessOutcome !== 'succeeded' || journal.frame.details.removed !== true)
+      throw new AgentError('worktree_removal_unconfirmed');
+    if (removedDiscoveries.size >= 512)
+      removedDiscoveries.delete(removedDiscoveries.values().next().value!);
+    listedDiscoveries.delete(commandId);
+    removedDiscoveries.add(commandId);
+    return { storeId, rows: [], removed: commandId };
+  }
+
   async function manageStorage(input: StorageRequest): Promise<StorageResult> {
     const { expectedStoreId: storeId } = input;
     if (input.operation === 'storageList') {
-      const page = await runtime.listStartupWorktrees({
-        expectedStoreId: storeId,
-        subjectId,
-        afterSeq: input.afterSeq,
-        limit: 50,
-      });
-      const rows = page
-        .filter(
-          (r) =>
-            r.storeId === storeId &&
-            r.state === 'accepted' &&
-            r.targetUri &&
-            !facts(r).storageRemoved,
-        )
-        .map(storageRow);
-      return { storeId, rows, ...(page.length === 50 ? { next: page.at(-1)!.seq } : {}) };
+      const disk = input.afterSeq.startsWith('disk-');
+      const page = disk
+        ? []
+        : await runtime.listStartupWorktrees({
+            expectedStoreId: storeId,
+            subjectId,
+            afterSeq: input.afterSeq,
+            limit: 50,
+          });
+      const visible = page.filter(
+        (r) =>
+          r.storeId === storeId &&
+          r.state === 'accepted' &&
+          r.targetUri &&
+          !facts(r).storageRemoved,
+      );
+      const projects = new Map<string, string>();
+      const rows: StorageResult['rows'] = [];
+      for (const record of visible) {
+        const { workspaceId, sessionId } = record;
+        if (!projects.has(workspaceId)) {
+          const workspace = await runtime.getWorkspace(workspaceId);
+          projects.set(workspaceId, workspace?.name.slice(0, 4096) ?? '');
+        }
+        const session = await runtime.getSession(sessionId);
+        rows.push({
+          ...storageRow(record),
+          ...(removals.has(record.commandId) || facts(record).storageRemoval
+            ? { status: 'removing' as const }
+            : {}),
+          workspaceId,
+          project: projects.get(workspaceId),
+          ...(!projects.get(workspaceId)?.trim() &&
+          !removals.has(record.commandId) &&
+          !facts(record).storageRemoval
+            ? { status: 'unmanaged' as const }
+            : {}),
+          ...(session && session.deletedAt === null && session.workspaceId === workspaceId
+            ? { title: session.title.slice(0, 4096) }
+            : {}),
+        });
+      }
+      if (page.length === 50) return { storeId, rows, next: page.at(-1)!.seq };
+      const discovered = await discover(storeId, input.afterSeq === '0' ? page : undefined);
+      const offset = disk ? Number(input.afterSeq.slice(5)) : 0;
+      const end = offset + 50 - rows.length;
+      for (const entry of discovered.slice(offset, end)) {
+        if (listedDiscoveries.size >= 512)
+          listedDiscoveries.delete(listedDiscoveries.keys().next().value!);
+        listedDiscoveries.set(entry.commandId, entry);
+      }
+      rows.push(
+        ...discovered
+          .slice(offset, end)
+          .map((row) =>
+            removals.has(row.commandId) ? { ...row, status: 'removing' as const } : row,
+          ),
+      );
+      return { storeId, rows, ...(end < discovered.length ? { next: `disk-${end}` } : {}) };
     }
     const { commandId } = input;
     const record = await runtime.getStartupWorktree(scope(storeId, commandId));
+    if (!record && /^disk-[a-f0-9]{64}$/.test(commandId)) return manageDiscoveredTree(input);
     if (
       !record ||
       record.storeId !== storeId ||
       record.subjectId !== subjectId ||
       record.state !== 'accepted' ||
-      !record.targetUri ||
-      facts(record).storageRemoved
+      !record.targetUri
     )
       throw new AgentError('startup_worktree_missing');
+    if (facts(record).storageRemoved) {
+      if (input.operation === 'storageInspect') return { storeId, rows: [], removed: commandId };
+      throw new AgentError('startup_worktree_missing');
+    }
     const row = storageRow(record);
+    if (
+      input.operation === 'storageInspect' &&
+      (removals.has(commandId) || facts(record).storageRemoval)
+    )
+      return { storeId, rows: [{ ...row, status: 'removing' }] };
     if (facts(record).storageRemoval || facts(record).storageUnknown) {
       return { storeId, rows: [{ ...row, status: 'unknown' }] };
     }
-    let prepared: Awaited<ReturnType<typeof prepareStorageRemoval>>;
+    let preview: Awaited<ReturnType<typeof storagePreview>>;
     try {
-      prepared = await prepareStorageRemoval(record);
+      preview = await storagePreview(record);
     } catch (error) {
       const reason = code(error, '');
       row.status =
@@ -1152,21 +1354,52 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
             : 'unavailable';
       return { storeId, rows: [row] };
     }
+    const owner = preview.owner;
     if (input.operation === 'storageInspect')
-      return { storeId, rows: [{ ...row, status: 'ready', fingerprint: prepared.fingerprint }] };
-    if (!lease || input.fingerprint !== prepared.fingerprint)
+      return {
+        storeId,
+        rows: [
+          {
+            ...row,
+            status: 'ready',
+            fingerprint: preview.fingerprint,
+            ...(owner ? { title: owner.title.trim() || owner.id } : {}),
+          },
+        ],
+      };
+    if (!!input.deleteLinkedSession !== !!owner) throw new AgentError('worktree_target_changed');
+    if (!lease || input.fingerprint !== preview.fingerprint)
       throw new AgentError('worktree_target_changed');
+    const prepared = await prepareStorageRemoval(record, input.notAfter ?? Date.now());
     const mutation = { token: token(record, 'storageRemove'), plan: prepared.plan };
-    const reserved = await change(record, { kind: 'reserveRemoval', token: mutation.token });
+    const reserved = await change(record, {
+      kind: 'reserveRemoval',
+      token: mutation.token,
+      ...(owner
+        ? { sessionSnapshot: { revision: owner.controlRevision, nextSeq: owner.nextSeq } }
+        : {}),
+    }).catch((error) => {
+      if (code(error, '') === 'worktree_occupied') return undefined;
+      throw error;
+    });
+    if (!reserved) return { storeId, rows: [{ ...row, status: 'occupied' }] };
     try {
-      await trust(reserved);
-      await runMutation(prepared.worker, 'remove', mutation, service.signal);
+      if (prepared.workspace) await trust(reserved);
+      await runMutation(prepared.worker, 'remove', mutation, service.signal, {
+        desktopRemoval: true,
+        allocation: prepared.allocation,
+      });
     } catch (error) {
       await settleRemoval(reserved);
       throw error;
     }
     if (!(await settleRemoval(reserved))) throw new AgentError('worktree_removal_unconfirmed');
-    return { storeId, rows: [], removed: commandId };
+    return {
+      storeId,
+      rows: [],
+      removed: commandId,
+      ...(owner ? { deletedSession: { id: owner.id, workspaceId: owner.workspaceId } } : {}),
+    };
   }
 
   const port: StartupWorktreePort = async (input) => {

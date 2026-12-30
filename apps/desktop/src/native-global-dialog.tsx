@@ -15,6 +15,7 @@ function CurrentDialog({
 }) {
   const active = useRef(false);
   const decided = useRef(false);
+  const skipReminder = useRef(false);
   const [presented, setPresented] = useState(false);
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = state.theme;
@@ -36,13 +37,18 @@ function CurrentDialog({
   const decide = (confirmed: boolean) => {
     if (!active.current || decided.current || (confirmed && !presented)) return;
     decided.current = true;
-    bridge.decide(state.requestId, confirmed);
+    if (confirmed && state.kind === 'storage-linked-tree' && skipReminder.current)
+      bridge.decide(state.requestId, true, true);
+    else bridge.decide(state.requestId, confirmed);
   };
   return (
     <ApplicationConfirmationDialog
       {...state}
       open
       confirmDisabled={!presented}
+      onSkipReminderChange={(checked) => {
+        skipReminder.current = checked;
+      }}
       onConfirm={() => decide(true)}
       onOpenChange={(open) => {
         if (!open) decide(false);

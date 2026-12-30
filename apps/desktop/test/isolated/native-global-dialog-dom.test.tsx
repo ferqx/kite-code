@@ -51,8 +51,8 @@ async function fixture() {
     presented(id) {
       events.push(['presented', id]);
     },
-    decide(id, value) {
-      events.push(['decision', id, value]);
+    decide(id, value, skipReminder) {
+      events.push(['decision', id, value, ...(skipReminder ? [true] : [])]);
     },
   };
   const root = createRoot(document.getElementById('root')!);
@@ -330,15 +330,40 @@ test('workspace removal uses the shared warning, fixed copy and explicit Cancel/
 test('storage confirmations display only selected targets and default to keeping them', async () => {
   const f = await fixture();
   try {
-    for (const kind of ['storage-trees', 'storage-chats'] as const) {
+    for (const kind of ['storage-trees', 'storage-chats', 'storage-linked-tree'] as const) {
       await f.show({ ...state(kind), kind, labels: ['one', 'two'] });
       await f.frame();
       expect(
         [...document.querySelectorAll('.dialog-description bdi')].map((n) => n.textContent),
-      ).toEqual(['one', 'two']);
+      ).toEqual(kind === 'storage-linked-tree' ? ['one'] : ['one', 'two']);
+      if (kind === 'storage-linked-tree') {
+        expect(document.body.textContent).toContain('删除工作树及关联会话？');
+        expect(document.body.textContent).toContain('会话记录将永久删除');
+        expect(document.body.textContent).toContain('Git 分支保留');
+      }
       expect(document.activeElement).toBe(f.button('取消'));
       await act(async () => f.button('取消').click());
       expect(f.events.at(-1)).toEqual(['decision', kind, false]);
+    }
+  } finally {
+    await f.close();
+  }
+});
+
+test('the reminder checkbox resets on cancellation and travels only with explicit confirmation', async () => {
+  const f = await fixture();
+  try {
+    for (const id of ['cancel', 'confirm']) {
+      await f.show({ ...state(id), kind: 'storage-linked-tree', labels: ['Chat', '/tree'] });
+      await f.frame();
+      expect(document.body.textContent).not.toContain('/tree');
+      const box = document.querySelector<HTMLInputElement>('.dialog-footer input[type=checkbox]')!;
+      expect(box.checked).toBe(false);
+      await act(async () => box.click());
+      await act(async () => f.button(id === 'cancel' ? '取消' : '删除').click());
+      expect(f.events.at(-1)).toEqual(
+        id === 'cancel' ? ['decision', id, false] : ['decision', id, true, true],
+      );
     }
   } finally {
     await f.close();

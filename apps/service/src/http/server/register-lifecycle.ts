@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { AgentError } from '@kite-ai/agent';
 import { saveWindowsSandboxEnabled } from '@kite-ai/agent/config';
 import { windowsGuardStatus } from '@kite-ai/agent/jobs/shell';
@@ -14,6 +15,11 @@ import {
   startupWorktreeReceiptSchema,
   startupWorktreeRequestSchema,
 } from '../../desktop-startup-worktree';
+import {
+  createStorageReader,
+  storageUsagePath,
+  storageUsageRequest,
+} from '../../desktop-storage-usage';
 import {
   desktopWorktreeSaveSchema,
   desktopWorktreeSettingsPath,
@@ -107,6 +113,27 @@ export function registerLifecycle(
   } = serviceHost;
   const { management, permissionScopeId } = resources;
 
+  if (options.desktopPaired && runtime) {
+    const readStorage = createStorageReader(
+      join(options.profile.dataRoot, options.profile.name),
+      runtime,
+      subjectId,
+    );
+    app.post(storageUsagePath, async (context) => {
+      context.header('cache-control', 'no-store');
+      context.header('x-content-type-options', 'nosniff');
+      if (context.req.header('origin') !== undefined) throw new HttpFailure('invalid_origin', 403);
+      if (Object.keys(context.req.queries()).length) throw new HttpFailure('invalid_request', 400);
+      const { expectedStoreId } = await readBusinessBody(
+        context.req.raw,
+        storageUsageRequest,
+        4096,
+      );
+      if (expectedStoreId !== (await runtime.getMetadata()).storeId)
+        throw new HttpFailure('store_identity_mismatch', 409);
+      return context.json(await readStorage(expectedStoreId));
+    });
+  }
   if (options.desktopPaired && options.replyPreviews && runtime) {
     const previews = options.replyPreviews;
     app.post(replyPreviewPath, async (context) => {

@@ -91,7 +91,11 @@ export interface NativeSettingsBridge {
 }
 export interface NativeSettingsOverlayBridge {
   watch(listener: (state: NativeSettingsState | null) => void): () => void;
-  watchPluginProgress(listener: (event: NativePluginProgress) => void): () => void;
+  watchProgress(
+    listener: (
+      event: NativePluginProgress | import('./native-bridge').NativeTreeRemovalStarted,
+    ) => void,
+  ): () => void;
   ready(): void;
   presented(instanceId: string): void;
   request(instanceId: string, request: NativeRequest): Promise<NativeResult>;
@@ -414,7 +418,7 @@ export function isNativeSettingsState(v: unknown): v is NativeSettingsState {
 }
 
 const treeCursor = (value: unknown) =>
-  typeof value === 'string' && /^(0|[1-9][0-9]{0,18})$/.test(value);
+  typeof value === 'string' && /^(0|[1-9][0-9]{0,18}|disk-[1-9][0-9]{0,9})$/.test(value);
 const treeFingerprint = (value: unknown) =>
   typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 function storageRequest(value: Record<string, unknown>) {
@@ -462,7 +466,18 @@ function storageTrees(value: Record<string, unknown>) {
     value.rows.every(
       (r) =>
         record(r) &&
-        keys(r, ['commandId', 'path', 'status', 'fingerprint']) &&
+        keys(r, [
+          'commandId',
+          'path',
+          'status',
+          'fingerprint',
+          'workspaceId',
+          'project',
+          'title',
+        ]) &&
+        (r.workspaceId === undefined || scopeId(r.workspaceId)) &&
+        (r.project === undefined || (typeof r.project === 'string' && r.project.length <= 4096)) &&
+        (r.title === undefined || (typeof r.title === 'string' && r.title.length <= 4096)) &&
         scopeId(r.commandId) &&
         typeof r.path === 'string' &&
         r.path.length > 0 &&
@@ -479,7 +494,7 @@ function storageDeletion(value: Record<string, unknown>) {
     Array.isArray(value.applied) &&
     value.applied.length <= 50 &&
     value.applied.every(scopeId) &&
-    ['applied', 'failed', 'unknown', 'cancelled'].some((p) => p === value.phase)
+    ['applied', 'failed', 'unknown', 'cancelled', 'running'].some((p) => p === value.phase)
   );
 }
 
@@ -641,16 +656,11 @@ export function isNativeSettingsReply(v: unknown): v is NativeReply {
 }
 
 function storageReply(value: Record<string, unknown>) {
-  const { capacity, free, available, sizes } = value;
+  const { sizes } = value;
   return (
-    keys(value, ['kind', 'storeId', 'capacity', 'free', 'available', 'sizes']) &&
+    keys(value, ['kind', 'storeId', 'sizes', 'incompleteWorktrees']) &&
+    (value.incompleteWorktrees === undefined || typeof value.incompleteWorktrees === 'boolean') &&
     scopeId(value.storeId) &&
-    count(capacity) &&
-    capacity > 0 &&
-    count(free) &&
-    free <= capacity &&
-    count(available) &&
-    available <= free &&
     record(sizes) &&
     keys(sizes, [...storageGroups]) &&
     storageGroups.every((key) => count(sizes[key]))

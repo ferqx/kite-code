@@ -23,11 +23,6 @@
   width: 100%;
   padding-inline-start: 32px;
 }
-.kite-client .settings-archive [role="status"] {
-  color: var(--muted-foreground);
-  text-align: center;
-  padding-block: 40px;
-}
 .kite-client .settings-archive [role="alert"] {
   display: flex;
   gap: 12px;
