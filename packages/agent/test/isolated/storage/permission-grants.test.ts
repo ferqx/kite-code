@@ -1,5 +1,7 @@
+import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { rmSync } from 'node:fs';
+import { join } from 'node:path';
 import { temporaryDirectory } from '../../../../../tests/fixtures/test-filesystem';
 import { semanticDigest } from '../../../src/json';
 import { approvalOptions, grantDigest, grantScopeDigest } from '../../../src/permission-grants';
@@ -158,6 +160,47 @@ test('grant directory has frozen keyset upper, preserves over 200 accepted facts
       .clearPermissionGrants({ ...query, commandId: 'cold-clear', ifRevision: cold.revision })
       .catch((error) => error);
     expect(rejected.code).toBe('read_only');
+    await store.close();
+    // Model a pre-upgrade wildcard in the disposable ledger, alongside active grants.
+    const database = join(dataRoot, 'new', 'core.db');
+    const old = {
+      contractId: 'builtin.browser.session',
+      ruleId: 'builtin.browser.session',
+      scope: { origin: '*' },
+      bindings: ['browser.open', 'browser.navigate'].map((definitionId) => ({
+        kind: 'tool' as const,
+        definitionId,
+        definitionVersion: '1',
+      })),
+      presentation: { label: '允许所有网站', details: [] },
+    };
+    const legacy = {
+      ...old,
+      scopeDigest: grantScopeDigest(old),
+      policyBindings: old.bindings.map((capability) => ({
+        capability,
+        reuseRevision: grantDigest('old'),
+      })),
+    };
+    {
+      using db = new Database(database);
+      expect(
+        db.run(
+          "UPDATE permission_grant SET payload_json=?,scope_digest=? WHERE id='interaction-0'",
+          [JSON.stringify(legacy), legacy.scopeDigest],
+        ).changes,
+      ).toBe(1);
+    }
+    store = await openSqliteStore({ ...profile, mode: 'readonly' });
+    const active = await store.listPermissionGrants(query);
+    expect(active.items).toHaveLength(200);
+    expect(active.items[0]?.grant.id).toBe('interaction-1');
+    expect(active.items.some((item) => item.grant.id === 'interaction-0')).toBe(false);
+    expect((await store.getMetadata()).lastChangeCursor).toBe(watermark);
+    using history = new Database(database, { readonly: true });
+    expect(
+      history.query('SELECT id FROM permission_grant WHERE scope_digest=?').get(legacy.scopeDigest),
+    ).toEqual({ id: 'interaction-0' });
   } finally {
     await store.close();
     rmSync(dataRoot, { recursive: true, force: true });

@@ -1249,6 +1249,17 @@ export function createDefaultFileCheckpointConfiguration(options: {
         configurationDigest: createHash('sha256')
           .update('private-external-read-before-auto-review')
           .digest('hex'),
+        async grantOffers(request, mode) {
+          if (
+            mode !== 'accept_edits' ||
+            skillFiles?.matches(request.input) ||
+            (await images.describeRequest(request)) ||
+            (await planFiles.describeRequest(request)) ||
+            (await inputFiles.describeRequest(request))
+          )
+            return [];
+          return fullAccessFiles.readGrantOffers(request);
+        },
         async workspaceRead(request) {
           const input = object(request.input);
           if (
@@ -1431,7 +1442,11 @@ export function createDefaultFileCheckpointConfiguration(options: {
         }
       }
       const special =
-        (await images.describeRequest(request, false, reviewExternal)) ??
+        (await images.describeRequest(
+          request,
+          false,
+          policy?.mode === 'accept_edits' ? 'manual' : reviewExternal,
+        )) ??
         (await planFiles.describeRequest(request)) ??
         (await inputFiles.describeRequest(request));
       if (special)

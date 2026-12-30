@@ -120,7 +120,7 @@ function PlainInteractionCard({
       : questionForm(request)
     : undefined;
   const structuredQuestion = askUser || !!form;
-  const approvalOptions = readApprovalOptions(request);
+  const approvalOptions = readApprovalOptions(request, interaction);
   return (
     <article
       className={structuredQuestion ? 'answer-interaction question-interaction' : undefined}

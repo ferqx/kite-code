@@ -4,6 +4,8 @@ Status: implemented
 
 ## Problem
 
+[子 Agent MCP 权限提案](../../proposed/architecture/2026-12-30-subagent-mcp-permissions.md)已在受限范围实施。保留单项拒绝不取消整轮。阻止同一效果通过更换执行者反复申请。
+
 同一模型回复可以包含多个独立授权的工具。拒绝一项审批曾取消同批未开始的工具，并打断已经运行的工具。用户也可能在模型调用已保存、对应工具还未登记时停止整轮，造成后续模型输入保留调用却缺少配对结果。
 
 ## Decision

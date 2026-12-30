@@ -5,6 +5,7 @@ import type {
   ResourceRequest,
 } from '../../extensions';
 import { canonicalJson, semanticDigest } from '../../json';
+import { adapterGrantScope } from '../../permission-grants';
 import { InputSchemaCompiler } from '../../schema-cache';
 import type { ExecutionAdmission, Store } from '../../storage/port';
 import {
@@ -30,6 +31,11 @@ import {
 import * as jobOps from './job';
 import * as modelOps from './model';
 import * as toolOps from './tool';
+
+function workIdentity(scope: ToolScope) {
+  const owner = 'run' in scope ? scope.run : scope.command;
+  return { rootWorkCommandId: owner.rootWorkCommandId, rootWorkSeq: owner.rootWorkSeq };
+}
 
 export class UnifiedExecution {
   readonly validator = new InputSchemaCompiler();
@@ -606,9 +612,7 @@ export class UnifiedExecution {
           : undefined;
       const request = {
         kind,
-        ...(kind === 'job' && 'command' in scope
-          ? { rootWorkCommandId: scope.command.rootWorkCommandId }
-          : {}),
+        ...workIdentity(scope),
         sessionId: work.sessionId,
         runId: work.runId,
         executionId,
@@ -780,9 +784,7 @@ export class UnifiedExecution {
     scope.signal.throwIfAborted();
     const request: AuthorizationRequest = {
       kind,
-      ...(kind === 'job' && 'command' in scope
-        ? { rootWorkCommandId: scope.command.rootWorkCommandId }
-        : {}),
+      ...workIdentity(scope),
       sessionId: work.sessionId,
       runId: work.runId,
       executionId,
@@ -858,6 +860,7 @@ export class UnifiedExecution {
         throw new InputProcessingDecidedAdmission();
       throw error;
     }
+    const adapterScope = decision.grant?.offer ?? decision.adapterScope;
     let directApproval: 'human' | undefined;
     if (
       kind === 'job' &&
@@ -874,12 +877,12 @@ export class UnifiedExecution {
       ...(decision.snapshot === undefined ? {} : { snapshot: structuredClone(decision.snapshot) }),
       ...(kind === 'tool' ||
       decision.grant?.offer.contractId === 'builtin.shell.desktop-application' ||
-      decision.grant?.offer.contractId === 'builtin.gui.session'
+      adapterScope?.contractId === 'builtin.gui.session'
         ? {
-            acceptedGrant: decision.grant
+            acceptedGrant: adapterScope
               ? {
-                  contractId: decision.grant.offer.contractId,
-                  scope: structuredClone(decision.grant.offer.scope),
+                  contractId: adapterScope.contractId,
+                  scope: adapterGrantScope(adapterScope),
                 }
               : null,
           }

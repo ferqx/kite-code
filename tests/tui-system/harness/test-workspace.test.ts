@@ -320,8 +320,9 @@ describe('TUI persisted Runtime observers', () => {
     expect(project.models).toBeUndefined();
     expect(project.modelId).toBeUndefined();
     expect(project.agent.tools.include.length).toBeGreaterThan(0);
-    expect(JSON.parse(readFileSync(workspace.configPath, 'utf8'))).toMatchObject({
-      agent: { model: 'fixture:fixture' },
+    const user = JSON.parse(readFileSync(workspace.configPath, 'utf8'));
+    expect(user.agent).not.toHaveProperty('model');
+    expect(user).toMatchObject({
       providers: {
         fixture: {
           type: 'openai-compatible',

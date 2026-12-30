@@ -10,6 +10,7 @@ import {
 } from '@kite-ai/agent/mcp';
 import { type CapabilityDescription, createUntrustedMcpTool } from '@kite-ai/agent/permissions';
 import { mcpConnectionReviewTransport } from './mcp-connection-review-facts';
+import { bindReadOperation, type McpReadAccess } from './mcp-read-bindings';
 import { createMcpSkills } from './mcp-skills';
 
 const key = (kind: string, id: string, version: string) => JSON.stringify([kind, id, version]);
@@ -153,6 +154,7 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
     connections?: ReturnType<
       typeof import('./plugin-authorization-handler').createPluginAuthorization
     >['connections'],
+    reads?: McpReadAccess,
   ) {
     const skills = lifecycle ? createMcpSkills(lifecycle.invokeSkillAction) : undefined;
     let skillSources = new Map<string, McpSkillSource>();
@@ -200,6 +202,8 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
       servers: [...selected].map(([id, server]) => ({ id, configDigest: server.configDigest })),
     };
     const dynamic = new Map<string, CapabilityDescription>();
+    let projectedBorrowed = new Set<string>();
+    const constrained = new Map<string, NonNullable<ReturnType<typeof bindReadOperation>>>();
     // Display is bounded and sanitized before admission; raw identity remains the exact
     // ToolDefinition and descriptor from the selected catalogue.
     const displayName = (name: unknown): string | undefined => {
@@ -234,12 +238,80 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
                     object(raw).configDigest === server.configDigest,
                 ),
             );
-      const selectedServerIds = servers.map((server) => server.id);
+      const permits = new Map<string, Awaited<ReturnType<McpReadAccess['readBindings']>>>();
+      if (reads)
+        for (const { id } of servers) {
+          if (!selectedSources.has(id) || pluginIds.has(id) || clientApps.has(id)) continue;
+          try {
+            const bindings = await reads.readBindings(id);
+            if (bindings.length) permits.set(id, structuredClone(bindings));
+          } catch {
+            // An unrelated stale source cannot prevent ordinary work or admit a reader.
+            input.signal.throwIfAborted();
+          }
+        }
+      const selectedServerIds = servers
+        .map((server) => server.id)
+        .filter((id) => !reads?.readOnly || permits.has(id));
+      const readBinding = (
+        serverId: string,
+        label: string,
+        id: string,
+        version: string,
+        descriptor: Parameters<typeof bindReadOperation>[2],
+        generation?: string,
+      ) => {
+        const source = selectedSources.get(serverId);
+        const bindings = permits.get(serverId);
+        if (!source || !bindings || !reads?.allowed(serverId, id, version)) return;
+        return bindReadOperation(bindings, label, descriptor, [
+          input.command.originStoreId,
+          input.command.subjectId,
+          input.session.workspaceId,
+          reads.recipient,
+          serverId,
+          source.rawEntryDigest,
+          source.configDigest,
+          id,
+          version,
+          generation ?? null,
+        ]);
+      };
       const nextSkills = new Map<string, McpSkillSource>();
       const cached = lifecycle
         ? await lifecycle.readStepCapabilities({
             ...input,
             selectedServerIds,
+            ...(input.revalidateOnly ? { existingBorrowed: projectedBorrowed } : {}),
+            ...(reads?.readOnly
+              ? {
+                  admitReadTool(
+                    serverId: string,
+                    label: string,
+                    id: string,
+                    version: string,
+                    descriptor: Json,
+                  ) {
+                    const raw = object(descriptor);
+                    if (
+                      typeof raw.name !== 'string' ||
+                      !raw.inputSchema ||
+                      raw.execution ||
+                      Object.keys(raw).some(
+                        (k) => !['name', 'annotations', 'description', 'inputSchema'].includes(k),
+                      )
+                    )
+                      return false;
+                    return !!readBinding(
+                      serverId,
+                      label,
+                      id,
+                      version,
+                      raw as Parameters<typeof bindReadOperation>[2],
+                    );
+                  },
+                }
+              : {}),
             collectSkillSource: (source) => {
               if (selected.get(source.serverId)?.configDigest === source.configDigest)
                 nextSkills.set(source.serverId, source);
@@ -249,19 +321,30 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
               toolIds.includes('mcp.sources.list') ||
               (toolIds.includes('mcp.connect') && !!options?.scopedSources),
             selectedSources,
-            profileApps: await connections?.selected(
-              input.command.originStoreId,
-              [...selectedSources.keys()].filter(
-                (id) => selectedServerIds.includes(id) && clientApps.has(id),
-              ),
-              clientApps,
-              input.revalidateOnly,
-            ),
+            profileApps: reads?.readOnly
+              ? []
+              : await connections?.selected(
+                  input.command.originStoreId,
+                  [...selectedSources.keys()].filter(
+                    (id) => selectedServerIds.includes(id) && clientApps.has(id),
+                  ),
+                  clientApps,
+                  input.revalidateOnly,
+                ),
           })
         : { extensions: [], toolIds: [], snapshot: { mcp: [] } };
       skillSources = nextSkills;
       const facts = cached.snapshot as { mcp: Json[] };
+      if (!input.revalidateOnly)
+        projectedBorrowed = new Set(
+          facts.mcp.flatMap((item) => {
+            const fact = object(item);
+            return fact.mcpBorrowProof && typeof fact.serverId === 'string' ? [fact.serverId] : [];
+          }),
+        );
       const registrations = new Map<string, string>();
+      const borrowed = new Map<string, NonNullable<CapabilityDescription['mcpBorrowProof']>>();
+      constrained.clear();
       const toolMetadata = new Map<string, ReturnType<typeof createUntrustedMcpTool>>();
       registeredNames.clear();
       reviewScopes.clear();
@@ -301,6 +384,36 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
           const exact = key('tool', tool.id, tool.version);
           const fact = object(servers[0]!);
           const connection = fact.connectionExecutionId ?? fact.profileConnectionId;
+          if (fact.mcpBorrowProof !== undefined) {
+            const proof = object(fact.mcpBorrowProof);
+            if (
+              proof.serverId !== serverId ||
+              proof.connectionExecutionId !== connection ||
+              proof.sessionId !== fact.connectionSessionId ||
+              typeof proof.identity !== 'string' ||
+              typeof proof.grantId !== 'string'
+            )
+              return false;
+            borrowed.set(exact, proof as NonNullable<CapabilityDescription['mcpBorrowProof']>);
+          }
+          const raw = permits.has(serverId) && lifecycle?.readToolReviewMetadata(tool);
+          if (raw && typeof connection === 'string' && connection && !fact.profileConnectionId) {
+            const bound = readBinding(
+              serverId,
+              serverName,
+              tool.id,
+              tool.version,
+              raw,
+              extension.version,
+            );
+            if (bound) constrained.set(exact, bound);
+          }
+          if (reads?.readOnly && !constrained.has(exact)) return false;
+          const readScope = constrained.get(exact);
+          if (readScope) {
+            if (Array.isArray(fact.readScopes)) fact.readScopes.push(readScope.revision);
+            else fact.readScopes = [readScope.revision];
+          }
           if (typeof connection === 'string' && connection)
             registrations.set(
               exact,
@@ -332,14 +445,16 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
               createHash('sha256')
                 .update(
                   JSON.stringify([
+                    // A refusal follows this principal, service and operation.
+                    // The local registration and read proof above still bind
+                    // catalogue generation, descriptor and reviewer separately.
                     input.command.originStoreId,
+                    input.command.subjectId,
+                    input.session.workspaceId,
                     serverId,
                     source.rawEntryDigest,
                     source.configDigest,
-                    extension.version,
                     tool.id,
-                    tool.version,
-                    metadata,
                   ]),
                 )
                 .digest('hex'),
@@ -365,6 +480,13 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
                 ...(kind === 'tool' &&
                 toolMetadata.has(key(kind, definition.id, definition.version))
                   ? {
+                      ...(borrowed.has(key(kind, definition.id, definition.version))
+                        ? {
+                            mcpBorrowProof: borrowed.get(
+                              key(kind, definition.id, definition.version),
+                            )!,
+                          }
+                        : {}),
                       mcpRegistration: registrations.get(
                         key(kind, definition.id, definition.version),
                       ),
@@ -397,12 +519,17 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
         extensions,
         toolIds: extensions.flatMap((extension) => (extension.tools ?? []).map((tool) => tool.id)),
         snapshot: {
-          selected: servers.map((server) => {
-            const name = sourceNames.get(server.id);
-            return name
-              ? { ...server, name, ...(pluginIds.has(server.id) ? { plugin: true } : {}) }
-              : server;
-          }),
+          selected: servers
+            .filter(
+              (server) =>
+                !reads?.readOnly || facts.mcp.some((f) => object(f).serverId === server.id),
+            )
+            .map((server) => {
+              const name = sourceNames.get(server.id);
+              return name
+                ? { ...server, name, ...(pluginIds.has(server.id) ? { plugin: true } : {}) }
+                : server;
+            }),
           cached: facts.mcp.filter((fact) => selected.has((fact as { serverId: string }).serverId)),
         },
       };
@@ -576,14 +703,19 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
         return null;
       },
       readStepCapabilities,
-      describe: (request: AuthorizationRequest) =>
-        describe(request) ??
-        dynamic.get(key(request.kind, request.definitionId, request.definitionVersion)) ??
-        null,
+      describe: (request: AuthorizationRequest) => {
+        const exact = key(request.kind, request.definitionId, request.definitionVersion);
+        const value = describe(request) ?? dynamic.get(exact) ?? null;
+        const permitted = constrained.get(exact);
+        if (value?.mcpRegistration && permitted?.matches(request.input))
+          return { ...value, mcpReadScope: permitted.revision };
+        return value;
+      },
     };
   }
   return {
     extension: lifecycle?.extension,
+    borrowSearch: lifecycle?.borrowSearch,
     verifyConnectionReviewJob: lifecycle?.verifyConnectionReviewJob,
     reserveManagedPublication: lifecycle?.reserveManagedPublication,
     pluginCatalogue: lifecycle?.readPluginCatalogue,

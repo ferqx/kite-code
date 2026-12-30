@@ -4,6 +4,7 @@ import { runtimeEnvironment } from '../platform/runtime';
 import { inspectWorktreeSource } from '../tools/git-worktree/execution-root';
 import { canonicalDirectory, readOrdinaryFile, utf8 } from '../tools/git-worktree/paths';
 import { limits } from '../tools/git-worktree/protocol';
+import { protectedReadPath as sensitive } from './file-path-hazards';
 import { gitQuery, gitVerbOffset } from './git-read';
 import type { createShellCommandPolicy, LiteralRead } from './shell-command-policy';
 import {
@@ -12,6 +13,7 @@ import {
   readOnlySearchLeaf,
   textOptions,
   windowsBashRead,
+  workspaceRipgrepArguments,
 } from './shell-search';
 
 interface ReadContext {
@@ -32,8 +34,7 @@ function within(root: string, path: string) {
   return !isAbsolute(delta) && delta !== '..' && !delta.startsWith('..' + sep);
 }
 
-export const sensitive =
-  /(?:^|[\\/])(?:\.env(?:\..*)?|\.ssh|\.aws|\.gnupg|\.npmrc|\.netrc|\.git-credentials|id_(?:rsa|ed25519|ecdsa)|[^/\\]+\.(?:pem|key|p12|pfx)|\.git[\\/](?:config|credentials))(?:[\\/]|$)/i;
+export { sensitive };
 
 // Unmatched or inaccessible operands keep ordinary Shell semantics through review.
 function local(ctx: ReadContext, arg: string, fileOnly = false, allowMissing = false): boolean {
@@ -56,7 +57,7 @@ function local(ctx: ReadContext, arg: string, fileOnly = false, allowMissing = f
   const physical = realpathSync.native(path);
   const stat = lstatSync(physical);
   return (
-    (stat.isFile() || (!fileOnly && stat.isDirectory())) &&
+    ((stat.isFile() && stat.nlink === 1) || (!fileOnly && stat.isDirectory())) &&
     within(ctx.root, physical) &&
     !sensitive.test(relative(ctx.root, physical)) &&
     !ctx.protectedPaths.some((root) => within(root, physical))
@@ -238,7 +239,7 @@ function operands(name: string, args: string[]): string[] | undefined {
         explicitPattern = true;
         continue;
       }
-      if (name === 'grep' && ['-f', '-R'].includes(a)) return;
+      if (name === 'grep' && (a === '-f' || /^-[^-]*[rR]/u.test(a))) return;
       if (name === 'cut' && ['-d', '-f', '-c', '-b'].includes(a)) {
         if (args[++i] === undefined) return;
         continue;
@@ -526,6 +527,11 @@ function leaf(ctx: ReadContext, argv: readonly string[]) {
       .map(quote)
       .join(' ');
   }
+  if (name === 'rg') {
+    const filtered = workspaceRipgrepArguments(args);
+    if (!filtered) return;
+    argv = [name, ...filtered];
+  }
   if (process.platform === 'win32')
     return windowsBashRead({ argv }, ctx.shell, ctx.git, ctx.rgPath)?.command;
   if (!programs.has(name))
@@ -673,9 +679,10 @@ export function windowsQuery(
     return { command: "[Console]::Write('" + output.replaceAll("'", "''") + "')" };
   }
   const search = program === 'rg' || program === 'rg.exe';
+  const filtered = search && rg && workspaceRipgrepArguments(args);
   const query =
-    search && rg && readOnlyRipgrepPaths(args)
-      ? [rg, '--no-config', ...args]
+    filtered && rg
+      ? [rg, '--no-config', ...filtered]
       : (program === 'git' || program === 'git.exe') && git && !discard
         ? gitQuery(args)
         : undefined;

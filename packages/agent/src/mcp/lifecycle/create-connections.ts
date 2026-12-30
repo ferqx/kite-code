@@ -8,6 +8,7 @@ import type {
   ToolContext,
   ToolResult,
 } from '../../extensions';
+import { dispatchScopeLeaves } from '../../permissions/dispatch-scope';
 import { McpHttpPreWireError } from '../errors';
 import { createMcpAdapter, McpAdapterError } from '../index';
 import { mcpReferenceResult } from '../model-reference';
@@ -621,6 +622,80 @@ export function createConnections(registryState: ReturnType<typeof createRegistr
         content: 'operation_unverifiable',
         details: { adapterAttempted: false },
       };
+    // A connect routed before the root's approval may now be a purely local
+    // catalogue search. Never fall through to transport setup on this path.
+    const auth = (context as ToolContext).dispatchAuthorization?.snapshot;
+    if (auth && JSON.stringify(auth).includes('"mcpBorrowProof"')) {
+      const proofs = [...dispatchScopeLeaves(auth, 'permission_grant_changed')]
+        .map((l) => object(l.data.capability).mcpBorrowProof)
+        .filter(Boolean);
+      const proof = object(proofs[0]);
+      const search = (context as ToolContext).mcpSearch;
+      const scope = scopeKey(own.originStoreId, String(proof.sessionId), request.serverId);
+      const member = scopeKey(own.originStoreId, context.sessionId, request.serverId);
+      const entry = live.get(scope);
+      if (
+        !search ||
+        (search.type && search.type !== 'tool') ||
+        !entry?.scope ||
+        !entry.adapter ||
+        !entry.source?.borrow ||
+        entry.executionId !== proof.connectionExecutionId ||
+        proof.serverId !== request.serverId ||
+        object(input).key !== undefined ||
+        proofs.some((p) => digest(p!) !== digest(proof))
+      )
+        throw new McpAdapterError('mcp_source_scope_invalid');
+      const metadata = entry.adapter.getToolsMetadata();
+      const assertFresh = async () => {
+        context.signal.throwIfAborted();
+        await confirmPublication(entry);
+        wireFresh(entry);
+        entry.source!.assertFresh({ signal: context.signal });
+        if (
+          live.get(scope) !== entry ||
+          live.has(member) ||
+          tickets.has(scope) ||
+          tickets.has(member) ||
+          entry.terminal ||
+          entry.stopRequested ||
+          credentialFailure(entry) ||
+          entry.adapter?.getCatalogue().generation !== metadata.generation
+        )
+          throw new McpAdapterError('mcp_source_scope_invalid');
+      };
+      await assertFresh();
+      const titles = new Map<string, string>();
+      for (const item of metadata.tools) {
+        const title = mcpToolTitle(item.descriptor);
+        if (title) titles.set(item.definitionId, title);
+      }
+      const found = await searchMcpCatalogue(
+        [
+          {
+            serverId: entry.serverId,
+            label: entry.source.label ?? entry.serverId,
+            tools: entry.scope.getCachedTools(),
+            titles,
+            names: new Map(metadata.tools.map((t) => [t.definitionId, t.descriptor.name])),
+            assertFresh,
+          },
+        ],
+        {
+          query: search.query,
+          limit: search.limit,
+          name: search.name,
+          source: search.source,
+          serverId: request.serverId,
+        },
+        context.signal,
+        [],
+        (context as ToolContext).discovery,
+        context.sessionId,
+      );
+      await assertFresh();
+      return { ...found, details: { discovery: found.details! } };
+    }
     let renewal: Renewal | undefined;
     if (object(input).key === undefined) {
       const intentKey = `connection-intent/${request.serverId}`;
@@ -668,8 +743,7 @@ export function createConnections(registryState: ReturnType<typeof createRegistr
         const original = await context.getExecution(value.executionId);
         const entry = live.get(scopeKey(own.originStoreId, context.sessionId, request.serverId));
         if (
-          !original ||
-          original.kind !== 'tool' ||
+          original?.kind !== 'tool' ||
           original.extensionId !== mcpLifecycleExtensionId ||
           original.definitionId !== 'mcp.connect' ||
           original.definitionVersion !== '1' ||
@@ -1050,6 +1124,7 @@ export function createConnections(registryState: ReturnType<typeof createRegistr
       const bootstrapId = randomUUID();
       assertTicket(ticket);
       ticket.bootstrapId = bootstrapId;
+      if (source?.awaitOpening) ticket.openingSource = source;
       admitted.set(bootstrapId, {
         ticket,
         storeId: own.originStoreId,
@@ -1702,7 +1777,7 @@ export function createConnections(registryState: ReturnType<typeof createRegistr
       !admission?.source ||
       !admission.server ||
       admission.withdrawn ||
-      admission.server.transport.type !== 'stdio'
+      !['stdio', 'http'].includes(admission.server.transport.type)
     )
       return false;
     const ticket = admission.ticket;

@@ -4,6 +4,7 @@ import { createMockModelServer } from '../harness/fixtures';
 import {
   activateSessionSearch,
   submitCommand,
+  submitCurrentInput,
   submitUserMessage,
   typeText,
 } from '../harness/input-helpers';
@@ -370,7 +371,7 @@ describe('TUI PTY System — late reasoning after visible content', () => {
         'the persisted late-reasoning session row to become selected',
         5_000,
       );
-      resumedTui.write('\r');
+      await submitCurrentInput(resumedTui);
       await waitForText(() => resumedTui!.viewport(), 'LATE_REASONING_ANSWER_ONCE', 15_000);
 
       const replay = stripAnsi(resumedTui.scrollback());

@@ -93,18 +93,18 @@ describe('TUI PTY System — Tool Approve', () => {
 
       // Wait for approval block to render
       await waitForText(() => tui.viewport(), '工具授权', 15000);
-      await waitForText(() => tui.viewport(), '仅此次', 15000);
+      await waitForText(() => tui.viewport(), '允许一次', 15000);
 
       const beforeOutput = tui.viewport();
       expect(screenContains(beforeOutput, '工具授权')).toBe(true);
-      expect(screenContains(beforeOutput, '仅此次')).toBe(true);
+      expect(screenContains(beforeOutput, '允许一次')).toBe(true);
       expect(screenContains(beforeOutput, '拒绝')).toBe(true);
       expect(screenContains(beforeOutput, 'files.write')).toBe(true);
       expect(screenContains(beforeOutput, approvalMarkerPath)).toBe(true);
       expect(existsSync(approvalMarkerPath)).toBe(false);
       expect(server.getWorkRequestCount()).toBe(1);
 
-      // Approve the tool ("仅此次" is default selected at index 0, press Enter)
+      // Approve the tool ("允许一次" is default selected at index 0, press Enter)
       const executionFrames = tui.markScreen();
       tui.write('\r');
       // The fixture serves the follow-up only after seeing the marker in the

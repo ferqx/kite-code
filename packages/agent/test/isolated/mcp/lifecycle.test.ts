@@ -1633,3 +1633,65 @@ test('real dynamic MCP result sends original PNG natively, bounds long output, a
     await f.close();
   }
 });
+
+test('cancelling one child waiting for a root opening never cancels the owner or starts another Job', async () => {
+  const opening = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const published = Promise.withResolvers<void>();
+  let waiters = 0;
+  const f = await fixture(
+    true,
+    async () => {
+      opening.resolve();
+      await release.promise;
+    },
+    false,
+    {
+      scopedSource: true,
+      async awaitOpening(signal) {
+        waiters++;
+        await Promise.race([
+          published.promise,
+          new Promise<void>((_, reject) =>
+            signal.addEventListener('abort', () => reject(signal.reason), { once: true }),
+          ),
+        ]);
+      },
+    },
+  );
+  const owner = f.run('a', 'connect-a');
+  try {
+    await opening.promise;
+    const observe = (signal: AbortSignal) =>
+      f.lifecycle.readStepCapabilities({
+        command: { originStoreId: f.expectedStoreId },
+        session: { id: 'b', parentSessionId: 'a', workspaceId: 'w' },
+        run: { id: 'unverified-child' },
+        selectedServerIds: ['local'],
+        selectedSources: f.selectedSources,
+        signal,
+      });
+    const cancelled = new AbortController();
+    const first = observe(cancelled.signal);
+    const second = observe(new AbortController().signal);
+    expect(waiters).toBe(2);
+    cancelled.abort(Error('cancel-child'));
+    await expect(first).rejects.toThrow('cancel-child');
+    expect(f.opens).toBe(1);
+    expect(f.stops).toHaveLength(0);
+    release.resolve();
+    await owner;
+    published.resolve();
+    const projection = await second;
+    // Waiting for publication is not itself authority to borrow.
+    expect(projection.toolIds).toEqual([]);
+    expect(f.opens).toBe(1);
+    expect(f.calls).toBe(1);
+    expect(f.stops).toHaveLength(0);
+  } finally {
+    release.resolve();
+    published.resolve();
+    await f.close();
+    await owner.catch(() => {});
+  }
+}, 15000);

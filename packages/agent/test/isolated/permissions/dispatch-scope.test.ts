@@ -196,8 +196,20 @@ test('full-user Windows Bash cannot inherit historical or narrower Store authori
       },
     },
   });
-  const verify = (snapshot: Snapshot) =>
-    hostExecutionScope(context(snapshot), 'shell.command', true);
+  const verify = (snapshot: Snapshot) => {
+    const job = context(snapshot);
+    return hostExecutionScope(
+      {
+        ...job,
+        dispatchAuthorization: { ...job.dispatchAuthorization!, directApproval: 'human' },
+      },
+      'shell.command',
+      true,
+    );
+  };
+  expect(() => hostExecutionScope(context(native()), 'shell.command', true)).toThrow(
+    'windows_native_shell_authority_missing',
+  );
   expect(verify(native())).toEqual({ filesystem: 'full_access', network: 'internet' });
   for (const old of [
     leaf('job', 'full'),

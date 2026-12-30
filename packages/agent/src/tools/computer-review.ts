@@ -5,6 +5,7 @@ import { semanticDigest } from '../json';
 import type { CapabilityDescription } from '../permissions';
 import { actionRisk } from '../permissions/action-risk';
 import { dispatchScopeLeaves } from '../permissions/dispatch-scope';
+import { credential } from '../permissions/review-material';
 
 const jobId = 'computer.action';
 type ObservedAction = {
@@ -18,10 +19,16 @@ type ObservedAction = {
   identity?: Json;
 };
 
-const transaction = /\b(?:pay|buy|transfer|checkout|purchase|refund)\b|支付|付款|转账|购买/i;
+const transaction =
+  /(?:^|[^a-z])(?:pay|buy|charge|transfer|checkout|purchase|refund|place[ _-]?order)(?:[^a-z]|$)|支付|付款|转账|购买|下单/i;
 const authentication = /password|verification code|验证码|密码|sign in|登录|授权登录/i;
-const publication = /send|publish|post|upload|invite|share|submit|发送|发布|分享|提交|上传/i;
+const publication =
+  /send|publish|post|upload|invite|share|submit|deploy|grant|发送|发布|分享|提交|上传|部署|授权|邀请/i;
 const loss = /delete|erase|remove|reset|overwrite|清空|删除|移除|覆盖|重置/i;
+function finalAction(label: string) {
+  const normalized = label.normalize('NFKC').replace(/([a-z])([A-Z])/g, '$1 $2');
+  return transaction.test(normalized) || publication.test(normalized) || loss.test(normalized);
+}
 const capture =
   /^(?:search|find|next|previous|back|more|close|expand|collapse|搜索|查找|下一页|上一页|返回|关闭|展开|收起)$/i;
 
@@ -30,17 +37,24 @@ const capture =
 export async function reviewComputerAction(context: ToolContext, action: ObservedAction) {
   const snapshot = context.dispatchAuthorization?.snapshot;
   if (!snapshot) throw Error('computer_permission_unavailable');
-  if (
-    ![...dispatchScopeLeaves(snapshot, 'computer_permission_unavailable')].some(
-      (l) => l.namespace === 'builtin.permissions' && l.data.mode === 'auto',
-    )
-  )
-    return;
+  const policies = [...dispatchScopeLeaves(snapshot, 'computer_permission_unavailable')];
   const { app, method, window, state, visual, value } = action;
   const target = action.target ?? '';
-  if (privateValue.test(value ?? '') || privateValue.test(target) || authentication.test(target))
+  if (
+    privateValue.test(value ?? '') ||
+    credential.test(value ?? '') ||
+    privateValue.test(target) ||
+    credential.test(target) ||
+    authentication.test(target.normalize('NFKC')) ||
+    (target.length > 160 && finalAction(target))
+  )
     throw Error('computer_user_action_required');
   if (!visual && capture.test(target) && !value) return;
+  if (
+    !finalAction(target) &&
+    policies.every((l) => l.namespace === 'builtin.permissions' && l.data.mode === 'full')
+  )
+    return;
   const input = {
     parent: context.executionId,
     app,
@@ -86,9 +100,14 @@ export function computerActionCapability(input: Json): Partial<CapabilityDescrip
   )
     return { hardAllowed: false, denialReason: 'computer_target_unavailable' };
   const { app, method, target, window, visual, characters } = input;
-  if (transaction.test(target)) return { requiresApproval: true };
-  const external = publication.test(target);
-  const destructive = loss.test(target);
+  if (
+    authentication.test(target.normalize('NFKC')) ||
+    credential.test(target) ||
+    (target.length > 160 && finalAction(target))
+  )
+    return { hardAllowed: false, denialReason: 'computer_user_action_required' };
+  if (finalAction(target)) return { requiresApproval: true };
+
   return {
     actionRisk: actionRisk(
       'computer',
@@ -102,11 +121,10 @@ export function computerActionCapability(input: Json): Partial<CapabilityDescrip
           ? { effect: 'save current document to the specified file' }
           : { characters: characters ?? 0 }),
       },
-      [destructive ? 'data_loss' : external ? 'remote_change' : 'scope_change'],
+      ['scope_change'],
       {
         identity: input,
-        explicit: external,
-        floor: external || destructive || visual ? 'high' : 'medium',
+        floor: visual ? 'high' : 'medium',
         incomplete: !!visual || !target || /send|share|invite|发送|分享|邀请/i.test(target),
         effect: { app, method, target, identity: input.identity },
       },

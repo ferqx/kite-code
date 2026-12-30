@@ -298,6 +298,13 @@ export function worktreeAuthorizationBoundary(
       : undefined;
   if (configuration && digest(configuration) !== identity)
     throw new AgentError('worktree_authorization_changed');
+  if (
+    !usesDefaultTarget &&
+    [...dispatchScopeLeaves(original.snapshot, 'worktree_scope_changed')].some(
+      ({ data }) => data.managedCreate === true,
+    )
+  )
+    throw new AgentError('worktree_scope_changed');
   if (usesDefaultTarget) {
     // Original assets remain sealed; only the trusted original Step can select its execution root.
     if (

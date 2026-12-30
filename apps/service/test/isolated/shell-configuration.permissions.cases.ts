@@ -809,7 +809,7 @@ int main(void) {
     30000,
   );
   nativeTest(
-    'default delegated Shell preserves accepted parent/child policy snapshots for Full and unattended Auto',
+    'default delegated Shell caps Full at workspace and retains unattended Auto',
     async () => {
       const f = await fixture({
         hostBoundary: true,
@@ -864,7 +864,7 @@ int main(void) {
           status: 'succeeded',
           result: { details: { processTreeStopped: true } },
         });
-        expect(readFileSync(outside, 'utf8')).toBe('full');
+        expect(existsSync(outside)).toBe(false);
         expect(readFileSync(join(f.workspace, 'effect'), 'utf8')).toBe('full');
         await setMode('auto', 'child-auto');
         f.a.command(`printf denied > '${outside}'; printf auto >> effect`);
@@ -904,7 +904,7 @@ int main(void) {
           }),
         ]);
         expect(f.a.reviews).toHaveLength(0);
-        expect(readFileSync(outside, 'utf8')).toBe('full');
+        expect(existsSync(outside)).toBe(false);
         expect(readFileSync(join(f.workspace, 'effect'), 'utf8')).toBe('fullauto');
         expect(snapshots.map(permissionSnapshot)).toEqual(
           ['full', 'auto'].map((mode) => {
@@ -931,7 +931,15 @@ int main(void) {
                 ],
               },
             });
-            return intersection(intersection(leaf, leaf), leaf);
+            const child = expect.objectContaining({
+              namespace: 'builtin.permissions',
+              version: '1',
+              data: expect.objectContaining({
+                mode: mode === 'full' ? 'accept_edits' : mode,
+                workspaceTrust: true,
+              }),
+            });
+            return intersection(intersection(leaf, child), child);
           }),
         );
         await until(async () => {

@@ -110,8 +110,8 @@ export interface BrowserPagePort {
   changed(): void;
 }
 type Page = {
+  verifiedRootSessionId?: string;
   allowedOrigin?: string;
-  openingUrl?: string;
   blockedNavigation?: 'browser_page_site_permission_revoked' | 'browser_page_cross_origin_blocked';
   port: BrowserPagePort;
   control: BrowserPageLease;
@@ -155,6 +155,7 @@ type Grant = {
   sessionId: string;
   executionId: string;
   taskRunId?: string;
+  verifiedRootSessionId?: string;
   browserId: string;
   url: string;
   requireExisting?: true;
@@ -169,7 +170,7 @@ type Grant = {
   creating?: boolean;
   creation?: Promise<void>;
   initializing?: { page: Page; epoch: number };
-  receipt?: { executionId: string; authorizationDigest: string; allSites?: true };
+  receipt?: { executionId: string; authorizationDigest: string };
   timer?: ReturnType<typeof setTimeout>;
 };
 const uuid = (value: unknown): value is string =>
@@ -378,6 +379,10 @@ export class NativeBrowserPageHost {
     if (input.op === 'prepareGrant') {
       if (
         (input.taskRunId !== undefined && !id(input.taskRunId)) ||
+        (input.verifiedRootSessionId !== undefined &&
+          (!id(input.verifiedRootSessionId) ||
+            !input.taskRunId ||
+            input.verifiedRootSessionId === input.sessionId)) ||
         !['storeId', 'sessionId', 'executionId', 'browserId'].every((key) => id(input[key])) ||
         !http(input.url) ||
         (input.requireExisting !== undefined && input.requireExisting !== true) ||
@@ -400,6 +405,7 @@ export class NativeBrowserPageHost {
             (key) => grant![key as 'url'] !== input[key],
           ) ||
           grant.taskRunId !== input.taskRunId ||
+          grant.verifiedRootSessionId !== input.verifiedRootSessionId ||
           grant.requireExisting !== input.requireExisting ||
           grant.newPage !== input.newPage ||
           grant.existingPage?.pageId !==
@@ -453,11 +459,15 @@ export class NativeBrowserPageHost {
       if (owned.some((page) => page.control.retained && !armed.includes(page)))
         throw hostError('browser_session_page_already_bound');
       const selected = this.grantContext.selectedScope();
+      // A verified parent can present the child request. Pages and leases still belong to the child.
       const existingPage = input.existingPage as Grant['existingPage'];
       if (
         !existingPage &&
         !armed.length &&
-        (!selected || selected.storeId !== input.storeId || selected.sessionId !== input.sessionId)
+        (!selected ||
+          selected.storeId !== input.storeId ||
+          (selected.sessionId !== input.sessionId &&
+            selected.sessionId !== input.verifiedRootSessionId))
       )
         throw hostError('browser_page_scope_denied');
       const matches = owned.filter((page) =>
@@ -507,6 +517,9 @@ export class NativeBrowserPageHost {
         sessionId: String(input.sessionId),
         executionId: String(input.executionId),
         ...(input.taskRunId ? { taskRunId: String(input.taskRunId) } : {}),
+        ...(input.verifiedRootSessionId
+          ? { verifiedRootSessionId: String(input.verifiedRootSessionId) }
+          : {}),
         browserId: String(input.browserId),
         url: String(input.url),
         ...(input.newPage === true ? { newPage: true as const } : {}),
@@ -556,7 +569,6 @@ export class NativeBrowserPageHost {
     const receipt = {
       executionId: input.executionId as string,
       authorizationDigest: input.authorizationDigest as string,
-      ...(input.allSites === true ? { allSites: true as const } : {}),
     };
     if (grant.receipt && JSON.stringify(grant.receipt) !== JSON.stringify(receipt))
       throw hostError('browser_page_grant_receipt_conflict');
@@ -739,13 +751,7 @@ export class NativeBrowserPageHost {
   }
   allowsNavigation(id: string, url: string) {
     const page = this.pages.get(id);
-    if (
-      !page?.lease ||
-      page.control.phase === 'human' ||
-      !page.allowedOrigin ||
-      page.allowedOrigin === '*'
-    )
-      return true;
+    if (!page?.lease || page.control.phase === 'human' || !page.allowedOrigin) return true;
     return http(url) && new URL(url).origin === page.allowedOrigin;
   }
   state(id: string) {
@@ -1137,6 +1143,7 @@ export class NativeBrowserPageHost {
       prepareGrant: [
         'requestId',
         'taskRunId',
+        'verifiedRootSessionId',
         'storeId',
         'sessionId',
         'executionId',
@@ -1180,7 +1187,7 @@ export class NativeBrowserPageHost {
         if (
           !grant.consumed &&
           grant.storeId === input.storeId &&
-          grant.sessionId === input.sessionId
+          (grant.sessionId === input.sessionId || grant.verifiedRootSessionId === input.sessionId)
         )
           this.endGrant(grant, 'cancelled');
       }
@@ -1188,7 +1195,8 @@ export class NativeBrowserPageHost {
         if (
           page.allowedOrigin &&
           page.port.scope.storeId === input.storeId &&
-          page.port.scope.sessionId === input.sessionId
+          (page.port.scope.sessionId === input.sessionId ||
+            page.verifiedRootSessionId === input.sessionId)
         )
           page.allowedOrigin = 'revoked';
       }
@@ -1260,17 +1268,9 @@ export class NativeBrowserPageHost {
         input.executionId as string,
       );
       page.blockedNavigation = undefined;
-      page.allowedOrigin = grant
-        ? grant.receipt && 'allSites' in grant.receipt && grant.receipt.allSites === true
-          ? '*'
-          : new URL(grant.url).origin
-        : undefined;
-      // The controller issues the initial Page.navigate separately from acquire.
-      // Preserve the opening grant only for that exact first destination.
-      page.openingUrl =
-        grant && !grant.requireExisting && page.allowedOrigin === '*'
-          ? new URL(grant.url).href
-          : undefined;
+      page.verifiedRootSessionId = grant?.verifiedRootSessionId;
+      // Old peers may still include allSites. Only the approved origin is active.
+      page.allowedOrigin = grant ? new URL(grant.url).origin : undefined;
       page.acquiredBefore = true;
       this.leases.set(page.lease.id, page);
       const acquired = page.lease;
@@ -1359,11 +1359,8 @@ export class NativeBrowserPageHost {
           const raw = page.port.captureMeta() as { metadata?: { captureId?: string } } | null;
           if (raw?.metadata?.captureId) page.invalidCapture = raw.metadata.captureId;
           const destination = new URL(String(input.url));
-          const opening = page.allowedOrigin === '*' && page.openingUrl === destination.href;
           page.blockedNavigation = undefined;
-          page.openingUrl = undefined;
-          if (page.allowedOrigin)
-            page.allowedOrigin = input.allSites === true || opening ? '*' : destination.origin;
+          if (page.allowedOrigin) page.allowedOrigin = destination.origin;
           // This callback and the one actual Page.navigate are in the same turn.
           dispatched = true;
           boundary.kind = 'effect_unknown';

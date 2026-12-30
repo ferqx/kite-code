@@ -1,14 +1,5 @@
 import { expect, test } from 'bun:test';
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRuntime, prepareOutputDirectory } from '@kite-ai/agent';
@@ -21,9 +12,17 @@ import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import type { ModelAdapter, ModelEvent } from '@kite-ai/ai';
 import { windowsShellFixture } from '../../../../packages/agent/test/fixtures/windows-shell-runtime';
-import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { historicalShellTool } from '../../../../tests/fixtures/historical-shell-tool';
+import {
+  createPrivateText,
+  privateDirectory,
+  removeTemporaryDirectory,
+  temporaryDirectory,
+} from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
+import { routeId } from '../../src/user-configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
+import { localModelConfiguration } from '../fixtures/user-configuration-fixture';
 
 const native = process.platform === 'win32' ? test : test.skip;
 const call = (name: string, input: object): ModelEvent[] => [
@@ -37,30 +36,20 @@ const finish: ModelEvent = {
 };
 
 native(
-  'Service permits Shell searches before plan review and children inherit ordinary workspace Shell permissions',
+  'Service permits Shell searches before plan review and explore can only dispatch confined reads',
   async () => {
-    const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'kite-service-shell-search-')));
+    const root = temporaryDirectory('kite-service-shell-search-');
     const workspace = join(root, 'workspace'),
       control = join(root, 'control');
-    mkdirSync(workspace);
-    mkdirSync(control);
-    writeFileSync(join(workspace, '中文 source.txt'), 'search-needle\n');
+    privateDirectory(workspace);
+    privateDirectory(control);
+    createPrivateText(join(workspace, '中文 source.txt'), 'search-needle\n');
     const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'search' });
     privateDirectory(profile.profilePath);
     const user = join(profile.profilePath, 'config.jsonc');
-    writeFileSync(
+    createPrivateText(
       user,
-      JSON.stringify({
-        modelId: 'fixed',
-        models: [
-          {
-            id: 'fixed',
-            provider: 'compatible',
-            model: 'unused',
-            baseURL: 'http://127.0.0.1:9/v1',
-          },
-        ],
-      }),
+      JSON.stringify(localModelConfiguration('http://127.0.0.1:9/v1', { id: 'fixed' })),
     );
     const assets = await windowsShellFixture();
     const host = createDefaultProcessConfiguration({
@@ -117,8 +106,8 @@ native(
     const externalModel: ModelAdapter = {
       async *stream() {
         if (externalStep++ === 0)
-          yield* call('shell_execute', {
-            command: 'printf approved-external >> ../approved.txt',
+          yield* call('exec_command', {
+            cmd: 'printf approved-external >> ../approved.txt',
             filesystem: 'full_access',
             network: 'none',
           });
@@ -131,21 +120,21 @@ native(
           const system = request.messages.find(
             ({ role, sourceIds }) => role === 'system' && sourceIds?.includes('agent:contract'),
           );
-          expect(system?.content).toContain('prefer rg for text and rg --files for file discovery');
-          const shell = request.tools?.find(({ id }) => id === 'shell_execute');
+          expect(system?.content).toContain('Each Shell call starts a fresh process');
+          const shell = request.tools?.find(({ id }) => id === 'exec_command');
           expect(shell).toBeDefined();
           expect(shell?.description).not.toContain('rg --files');
-          yield* call('shell_execute', { command: 'rg --files' });
-        } else if (childStep === 2) yield* call('shell_execute', { command: 'ls' });
+          yield* call('exec_command', { cmd: 'rg --files' });
+        } else if (childStep === 2) yield* call('exec_command', { cmd: 'ls' });
         else if (childStep === 3)
-          yield* call('shell_execute', {
-            command: "rg search-needle '中文 source.txt'",
+          yield* call('exec_command', {
+            cmd: "rg search-needle '中文 source.txt'",
           });
-        // Deliberately violate the assignment to observe ordinary workspace
-        // permissions; this controlled adapter does not test model compliance.
+        // Deliberately violate the assignment to verify the execution boundary
+        // before dispatch; this controlled adapter does not test model compliance.
         else if (childStep === 4)
-          yield* call('shell_execute', {
-            command: 'printf role-effect > role-write.txt',
+          yield* call('exec_command', {
+            cmd: 'printf role-effect > role-write.txt',
           });
         else yield finish;
       },
@@ -153,22 +142,19 @@ native(
     const rootModel: ModelAdapter = {
       async *stream() {
         if (rootStep++ === 0)
-          yield* call('spawn_agent', { prompt: 'Inspect source read-only.', preset: 'explore' });
-        else {
-          const carrier = (await store.listExecutions('child-root')).find(
-            (e) => e.definitionId === 'agent/explore',
-          );
-          const view = carrier?.childSessionId ? await store.getView(carrier.childSessionId) : null;
-          if (view?.runs.some((run) => !run.isActive)) yield finish;
-          else yield* call('wait_agent_events', { wait_ms: 100 });
-        }
+          yield* call('spawn_agent', {
+            task_name: 'Search',
+            message: 'Inspect source read-only.',
+            agent_type: 'explore',
+          });
+        else yield finish;
       },
     };
     const planningModel: ModelAdapter = {
       async *stream() {
         if (planningStep++ === 0)
-          yield* call('shell_execute', {
-            command: "rg search-needle '中文 source.txt'",
+          yield* call('exec_command', {
+            cmd: "rg search-needle '中文 source.txt'",
           });
         else if (planningStep === 2)
           yield* call('write_plan', {
@@ -193,15 +179,31 @@ native(
       outputCollections: {
         prepare: (context, identity) => prepareOutputDirectory(runtime, context, identity),
       },
-      resolveRunConfiguration: async (input) => ({
-        ...(await host.resolveRunConfiguration!(input)),
-        model:
-          input.session.id === 'plan-root'
-            ? planningModel
-            : input.session.id === 'outside-root'
-              ? externalModel
-              : rootModel,
-      }),
+      async resolveRunConfiguration(input) {
+        const selected = await host.resolveRunConfiguration!(input);
+        if (input.session.id !== 'outside-root')
+          return {
+            ...selected,
+            model: input.session.id === 'plan-root' ? planningModel : rootModel,
+          };
+        // Only the old external write probe needs the scope-bearing declaration.
+        const read = selected.readStepCapabilities!;
+        return {
+          ...selected,
+          model: externalModel,
+          async readStepCapabilities(step) {
+            const current = await read(step);
+            return {
+              ...current,
+              extensions: current.extensions?.map((extension) =>
+                extension.id === 'builtin.shell'
+                  ? { ...extension, tools: extension.tools!.map(historicalShellTool) }
+                  : extension,
+              ),
+            };
+          },
+        };
+      },
       resolveChildRunConfiguration: async (input) => ({
         ...(await host.resolveChildRunConfiguration!(input)),
         model: childModel,
@@ -243,7 +245,7 @@ native(
           commandId: `start-${sessionId}`,
           request: {
             kind: 'run.start',
-            modelId: 'fixed',
+            modelId: routeId('fixed', 'fixed'),
             content: 'Search the source',
             ...(sessionId === 'plan-root'
               ? {
@@ -259,7 +261,8 @@ native(
           },
         });
         if (sessionId === 'outside-root') {
-          for (const definitionId of ['shell.execute', 'shell.command']) {
+          {
+            const definitionId = 'shell.command';
             let card:
               | Awaited<ReturnType<typeof store.listInteractions>>['interactions'][number]
               | undefined;
@@ -284,6 +287,9 @@ native(
             (await store.getView(sessionId)).runs.some((run) => !run.isActive),
           );
           expect(await Bun.file(join(root, 'approved.txt')).text()).toBe('approved-external');
+          expect(
+            (await store.listInteractions({ expectedStoreId, sessionId })).interactions,
+          ).toHaveLength(1);
           const native = (await store.listExecutions(sessionId)).find(
             (item) => item.definitionId === 'shell.command',
           )!;
@@ -296,13 +302,20 @@ native(
           await runtime.submitCommand({
             ...identity,
             commandId: `start-${sessionId}`,
-            request: { kind: 'run.start', modelId: 'fixed', content: 'Search the source' },
+            request: {
+              kind: 'run.start',
+              modelId: routeId('fixed', 'fixed'),
+              content: 'Search the source',
+            },
           });
           expect(externalStep).toBe(before);
           expect(await Bun.file(join(root, 'approved.txt')).text()).toBe('approved-external');
         } else if (sessionId === 'child-root') {
           await until(
-            async () => (await store.getView(sessionId)).runs.some((run) => !run.isActive),
+            async () =>
+              (await store.listExecutions(sessionId)).some(
+                (row) => row.definitionId === 'agent/explore' && row.status === 'succeeded',
+              ),
             30000,
           );
           const carrier = (await store.listExecutions(sessionId)).find(
@@ -310,7 +323,7 @@ native(
           )!;
           expect(carrier.childSessionId).toBeTruthy();
           const executions = await store.listExecutions(carrier.childSessionId!);
-          expect(executions.filter((e) => e.definitionId === 'shell.command')).toHaveLength(4);
+          expect(executions.filter((e) => e.definitionId === 'shell.command')).toHaveLength(3);
           const search = executions.find((e) => e.definitionId === 'shell.command');
           expect(search?.status, JSON.stringify(search?.result)).toBe('succeeded');
           const tools = executions.filter((e) => e.definitionId === 'shell.execute');
@@ -318,9 +331,13 @@ native(
             'succeeded',
             'succeeded',
             'succeeded',
-            'succeeded',
+            'failed',
           ]);
-          expect(readFileSync(join(workspace, 'role-write.txt'), 'utf8')).toBe('role-effect');
+          expect(tools[3]).toMatchObject({
+            authorization: { dispatched: false },
+            result: { details: { reason: 'readonly_scope_unavailable' } },
+          });
+          expect(existsSync(join(workspace, 'role-write.txt'))).toBe(false);
         } else {
           await until(async () =>
             (
@@ -363,7 +380,7 @@ native(
         await store.close();
       }
       await workspaceSerialLocks.close();
-      rmSync(root, { recursive: true, force: true });
+      removeTemporaryDirectory(root);
     }
   },
   65000,

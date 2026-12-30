@@ -10,10 +10,14 @@ import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { buildDevelopmentService } from '../../../scripts/development/desktop-reload';
 import { directoryLink, temporaryDirectory } from '../../../tests/fixtures/test-filesystem';
 import { initializeLivePermissionFixture } from '../../service/test/fixtures/live-permission-fixture';
-import { ownedUserConfiguration } from '../../service/test/fixtures/user-configuration-fixture';
+import {
+  localModelConfiguration,
+  ownedUserConfiguration,
+} from '../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeDesktop } from '../scripts/build-native';
 import { prepareMacosElectronRuntime } from '../scripts/macos-electron-runtime';
 import { NativeOwnedProcesses } from './native-owned-processes.fixture';
+import { buildNativePermissionFixture } from './native-permission-build.fixture';
 
 export type LiveBrowserProvider = {
   codexHome: string;
@@ -22,6 +26,7 @@ export type LiveBrowserProvider = {
 
 export async function runBrowserHarness(options: {
   live?: LiveBrowserProvider;
+  openAIModelId?: string;
   driver: string;
   sessions: readonly (readonly [string, string])[];
   timeoutMs?: number;
@@ -39,10 +44,12 @@ export async function runBrowserHarness(options: {
   console.log('browser_background_evidence_root', root);
   const ownerPackage = resolve(import.meta.dir, '../package.json');
   const require = createRequire(ownerPackage);
-  const runtime = prepareMacosElectronRuntime({
-    sourceDist: join(dirname(realpathSync(require.resolve('electron/package.json'))), 'dist'),
-    outdir: join(root, 'electron-runtime'),
-  });
+  const runtime = options.openAIModelId
+    ? undefined
+    : prepareMacosElectronRuntime({
+        sourceDist: join(dirname(realpathSync(require.resolve('electron/package.json'))), 'dist'),
+        outdir: join(root, 'electron-runtime'),
+      });
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'desktop' });
   const config = ownedUserConfiguration(root);
   const workspace = join(root, 'workspace');
@@ -68,8 +75,8 @@ export async function runBrowserHarness(options: {
         sessionId: id,
         title,
       });
-    if (options.fixtureModes?.size) {
-      assert.ok(!live, 'fixture_modes_require_fixed_model');
+    if (options.fixtureModes?.size || options.openAIModelId) {
+      assert.ok(!live || !options.fixtureModes, 'fixture_modes_require_fixed_model');
       // Prepare only disposable sessions. No model or effect-capable tools
       // are installed in this bootstrap Runtime.
       seed = createRuntime({
@@ -80,7 +87,8 @@ export async function runBrowserHarness(options: {
           },
         },
       });
-      for (const [sessionId, mode] of options.fixtureModes)
+      for (const [sessionId, mode] of options.fixtureModes ??
+        options.sessions.map(([id]) => [id, 'accept_edits'] as const))
         await initializeLivePermissionFixture({
           runtime: seed,
           profile,
@@ -88,6 +96,7 @@ export async function runBrowserHarness(options: {
           subjectId: 'local-user',
           workspaceId: 'workspace',
           sessionId,
+          ...(options.openAIModelId ? { trusted: true } : {}),
           mode,
         });
     }
@@ -102,47 +111,45 @@ export async function runBrowserHarness(options: {
   let completed = false,
     failure: unknown;
   try {
-    writeFileSync(
-      config.path,
-      JSON.stringify(
-        live?.configuration ?? {
-          modelId: 'fixture',
-          models: [
-            {
-              id: 'fixture',
-              provider: 'compatible',
-              model: 'fixture',
-              baseURL: `${site.origin}/v1`,
-              modelCapabilities: { contextWindowTokens: 1_000_000 },
-            },
-          ],
-        },
-      ),
-      { mode: 0o600, flag: 'wx' },
-    );
+    if (!options.openAIModelId)
+      writeFileSync(
+        config.path,
+        JSON.stringify(
+          live?.configuration ?? localModelConfiguration(`${site.origin}/v1`, { id: 'fixture' }),
+        ),
+        { mode: 0o600, flag: 'wx' },
+      );
     const repository = resolve(import.meta.dir, '../../..');
     directoryLink(join(repository, 'node_modules'), join(root, 'node_modules'));
-    const service = await buildDevelopmentService(repository, root);
-    const serviceEntrypoint = join(root, 'services', service.id, 'main.js');
     const outdir = join(root, 'app');
-    const bunExecutable = realpathSync(process.execPath);
-    const bunSha256 = new Bun.CryptoHasher('sha256')
-      .update(await Bun.file(bunExecutable).bytes())
-      .digest('hex');
-    await buildNativeDesktop(
-      {
-        serviceEntrypoint,
-        bunExecutable,
-        serviceSha256: service.sha256,
-        bunSha256,
-        buildId: 'native-browser-script',
-        apiMajor: 1,
-        requiredCapabilities: ['sessions', 'history', 'commands', 'permission_controls'],
-        profile: { dataRoot: profile.dataRoot, profile: profile.profile },
-      },
-      outdir,
-      { macosResize: runtime.resize },
-    );
+    let executable: string;
+    if (!runtime) {
+      executable = (await buildNativePermissionFixture(root, profile)).electron;
+      directoryLink(join(repository, 'node_modules'), join(root, 'services', 'node_modules'));
+    } else {
+      executable = runtime.executable;
+      const service = await buildDevelopmentService(repository, root);
+      const serviceEntrypoint = join(root, 'services', service.id, 'main.js');
+
+      const bunExecutable = realpathSync(process.execPath);
+      const bunSha256 = new Bun.CryptoHasher('sha256')
+        .update(await Bun.file(bunExecutable).bytes())
+        .digest('hex');
+      await buildNativeDesktop(
+        {
+          serviceEntrypoint,
+          bunExecutable,
+          serviceSha256: service.sha256,
+          bunSha256,
+          buildId: 'native-browser-script',
+          apiMajor: 1,
+          requiredCapabilities: ['sessions', 'history', 'commands', 'permission_controls'],
+          profile: { dataRoot: profile.dataRoot, profile: profile.profile },
+        },
+        outdir,
+        { macosResize: runtime.resize },
+      );
+    }
     const driverPath = join(root, 'driver.mjs');
     const built = await Bun.build({
       entrypoints: [join(import.meta.dir, options.driver)],
@@ -159,10 +166,10 @@ export async function runBrowserHarness(options: {
         driverPath,
         root,
         outdir,
-        runtime.executable,
+        executable,
         ownerPackage,
         site.origin,
-        ...(live ? ['codex'] : ['fixture']),
+        ...(options.openAIModelId ? [options.openAIModelId] : live ? ['codex'] : ['fixture']),
         ...(site.args ?? []),
       ],
       {
@@ -172,7 +179,11 @@ export async function runBrowserHarness(options: {
         env: {
           PATH: '/usr/bin:/bin',
           LANG: 'C.UTF-8',
-          ...(live ? { CODEX_HOME: live.codexHome } : {}),
+          ...(options.openAIModelId
+            ? { HOME: process.env.HOME! }
+            : live
+              ? { CODEX_HOME: live.codexHome }
+              : {}),
         },
       },
     );
@@ -233,4 +244,5 @@ export async function runBrowserHarness(options: {
       'browser_background_cleanup_unconfirmed',
     );
   if (failure !== undefined) throw failure;
+  return root;
 }

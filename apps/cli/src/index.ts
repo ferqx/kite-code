@@ -18,6 +18,7 @@ import {
   type SetPermissionModeRequest,
   type SetWorkspaceTrustRequest,
   type StartCommandRequest,
+  visibleApprovalCards,
 } from '@kite-ai/client';
 import { getContext, includeHistoricalResult, rewindContext } from './context';
 
@@ -563,7 +564,7 @@ async function execute(
               throw Error('interaction_parent_identity_mismatch');
           }
         }
-        pending = scoped;
+        pending = visibleApprovalCards(scoped);
         if (pending.length) {
           const interaction = structuredClone(pending[0]!);
           if (!options.answerInteraction) return waiting(pending);

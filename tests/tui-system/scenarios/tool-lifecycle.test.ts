@@ -303,7 +303,7 @@ describe('TUI PTY System — Tool Lifecycle: approval', () => {
             },
             {
               toolCallId: 'call_search_sibling',
-              contentIncludes: ['Exit code: 0.', 'README.md'],
+              contentIncludes: ['"exit_code":0', '"status":"succeeded"', 'README.md'],
             },
           ],
         },
@@ -333,7 +333,7 @@ describe('TUI PTY System — Tool Lifecycle: approval', () => {
           const viewport = tui.viewport();
           return (
             screenContains(viewport, '工具授权') &&
-            screenContains(viewport, '❯ 仅此次') &&
+            screenContains(viewport, '❯ 允许一次') &&
             screenContains(viewport, '拒绝') &&
             screenContains(viewport, '↑↓ 导航  Enter 确认  Esc 取消')
           );
@@ -345,7 +345,7 @@ describe('TUI PTY System — Tool Lifecycle: approval', () => {
       // ── 2. 验证中断显示 / Verify interrupt display ──
       let output = tui.viewport();
       expect(screenContains(output, '工具授权')).toBe(true);
-      expect(screenContains(output, '仅此次')).toBe(true);
+      expect(screenContains(output, '允许一次')).toBe(true);
       expect(screenContains(output, '拒绝')).toBe(true);
       expect(screenContains(output, '[接受编辑]')).toBe(false);
 
@@ -366,6 +366,8 @@ describe('TUI PTY System — Tool Lifecycle: approval', () => {
       }
 
       // ── 4. 拒绝：导航到 Deny 确认 / Deny: navigate to Deny and confirm ──
+      tui.write('\x1b[B');
+      await waitForText(() => tui.viewport(), '❯ 允许后续执行', 5000);
       tui.write('\x1b[B');
       await waitForText(() => tui.viewport(), '❯ 拒绝', 5000);
       const rejectionFrames = tui.markScreen();
@@ -403,7 +405,9 @@ describe('TUI PTY System — Tool Lifecycle: approval', () => {
       expect(screenContains(afterRejection, 'Tool approval rejected by user.')).toBe(true);
       expect(screenContains(afterRejection, 'Tool execution rejected.')).toBe(false);
       expect(screenContains(afterRejection, 'Command not run: approval rejected.')).toBe(false);
-      expect(screenContains(afterRejection, 'ran 1 shell command')).toBe(true);
+      expect(screenContains(afterRejection, 'Bash Ran: rg --files')).toBe(true);
+      expect(screenContains(afterRejection, 'README.md')).toBe(true);
+      expect(screenContains(afterRejection, 'exit: 0')).toBe(true);
       expect(screenContains(tui.viewport(), '❯')).toBe(true);
       expect(existsSync(externalFile)).toBe(false);
 

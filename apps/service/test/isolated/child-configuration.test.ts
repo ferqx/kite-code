@@ -1,6 +1,5 @@
 import { expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
@@ -13,7 +12,11 @@ import type { Extension, OperationRef, Permissions } from '@kite-ai/agent/extens
 import type { PermissionPolicyOptions } from '@kite-ai/agent/permissions';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
-import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
+import {
+  privateDirectory,
+  removeTemporaryDirectory,
+  temporaryDirectory,
+} from '../../../../tests/fixtures/test-filesystem';
 import { type ChildRole, createChildConfiguration } from '../../src/child-configuration';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { routeId } from '../../src/user-configuration';
@@ -125,7 +128,7 @@ async function fixture(
     compressor?: ContextCompressor;
   } = {},
 ) {
-  const root = mkdtempSync(join(tmpdir(), 'kite-service-child-'));
+  const root = temporaryDirectory('kite-service-child-');
   const workspace = join(root, 'workspace');
   mkdirSync(workspace);
   writeFileSync(join(workspace, 'input.txt'), 'full private input');
@@ -347,7 +350,7 @@ async function fixture(
       await runtime.close();
       a.close();
       b.close();
-      rmSync(root, { recursive: true, force: true });
+      removeTemporaryDirectory(root);
     },
   };
 }

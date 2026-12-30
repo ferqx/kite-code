@@ -2,7 +2,9 @@
 
 会话内原卡选择、精准 scope、单次批准区别与清除线性化由 [permission-grants owner](../permission-grants.README.md) 维护；计划审核和问题仍只提供信息，不建立工具 grant。
 
-`requestInteraction` 在真实 Execution/attempt 上保存唯一权威请求。Session/Run、原主体、展示根和 ancestry 从实际执行组关系派生，调用者不能声明父会话或内部权限。定义、完整最终 inputDigest、policyRevision、原 source 与完整必要 refs 封存；仅 approval 是 planned 阶段的派发批准或可信 owner 的单次执行确认；question 与 plan_review 是真实 dispatching/running 执行发起的信息请求，不能由尚未派发的 Tool 冒充已运行请求。请求 JSON 单份最多 32 KiB、2048 节点/16 层；一个展示根最多 64 pending 请求。Run 可在同事务进入 waiting_interaction。
+`requestInteraction` 在真实 Execution/attempt 上保存唯一权威请求。Session/Run、原主体、展示根和 ancestry 从实际执行组关系派生，调用者不能声明父会话或内部权限。定义、完整最终 inputDigest、policyRevision、原 source 与完整必要 refs 封存；approval 通常是 planned 阶段的派发批准或可信 owner 的单次执行确认；question 与 plan_review 是真实 dispatching/running 执行发起的信息请求，不能由尚未派发的 Tool 冒充已运行请求。请求 JSON 单份最多 32 KiB、2048 节点/16 层；一个展示根最多 64 pending 请求。Run 可在同事务进入 waiting_interaction。
+
+唯一允许 running 阶段申请 approval 的路径是[原 Shell Job 的恢复](../../../execution-runtime/recovery-approval.ts)。[交互事务](../interaction-operations.ts)核准当前 Job、活动恢复记录、绑定摘要、原命令、输出序号和完整单次选项。首次派发保持不变。[恢复事务](../shell-review.ts)再核同一批准和原授权，从 pending 单次进入 approve_once。拒绝、取消和过期均不重跑。无可复用 grant，历史记录不提供启动权。
 
 `answerInteraction` 仅接受准确 presentation 根、interactionId/revision 与原主体。公共 child 入口拒绝；一张子审批卡就是原 Interaction 的投影，没有第二个批准状态。expectedStoreId 在查重前核实。答案与 applied Command 回执和父/子事件同事务提交，同 ID/答案幂等，不同答案冲突。取消先提交时，迟到答案可保存为历史 cancelled 决定，但不能接纳或派发。答案回执仅表示 answer_saved。
 

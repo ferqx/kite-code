@@ -40,9 +40,9 @@ if (process.argv[2] === '--fixture') {
         expect(card.request).toMatchObject({
           policy: { guiTarget: { requestedApp: 'Calculator', app: 'CalculatorApp' } },
           options: [
-            { kind: 'once' },
             {
               kind: 'scope',
+              presentation: { label: '允许操作此应用' },
               contractId: 'builtin.gui.session',
               scope: { tool: 'computer.execute', app: 'CalculatorApp' },
             },

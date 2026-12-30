@@ -199,6 +199,14 @@ export function createConfiguration(
               return hidden as string[];
             })(),
             inheritDynamicMcp: selection.inheritDynamicMcp,
+            inheritReadMcp:
+              selection.role.id === 'explore' &&
+              selection.role.toolPolicy === 'read_only' &&
+              childRoles.some(
+                (role) => role.id === 'explore' && role.toolPolicy === 'read_only' && !role.toolIds,
+              ) &&
+              !!parentSnapshot &&
+              !!input.parentRun,
             optionalProviderTools: selection.optionalProviderTools,
             mcpParent: {
               parentExecution: input.parentExecution,

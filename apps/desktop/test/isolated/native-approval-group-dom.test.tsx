@@ -374,6 +374,43 @@ test('a current approval takes the default position while an explicit older sele
     await act(async () => render([older, current]));
     expect(dom.window.document.activeElement).toBe(earlierButton);
     expect(host.textContent).not.toContain('current-job');
+    const readers = Array.from({ length: 10 }, (_, i) => {
+      const binding = { kind: 'tool', definitionId: 'files.read', definitionVersion: '5' };
+      return {
+        ...approval('reader-' + i, 'child-' + i),
+        definitionId: binding.definitionId,
+        definitionVersion: binding.definitionVersion,
+        request: {
+          ...binding,
+          options: [
+            {
+              kind: 'once',
+              optionId: 'once',
+              presentation: { label: 'Only this time', details: [] },
+            },
+            {
+              kind: 'scope',
+              optionId: 'family-' + i,
+              contractId: 'builtin.files.read-slot',
+              ruleId: 'builtin.files.read',
+              scope: { path: 'notes' },
+              scopeDigest: 'a'.repeat(64),
+              bindings: [binding],
+              presentation: { label: 'Future reads', details: [] },
+            },
+          ],
+        },
+      } as unknown as Interaction;
+    });
+    await act(async () => render([readers[0]!]));
+    const first = host.querySelector('button')!;
+    await act(async () => first.focus());
+    await act(async () => render([...readers].reverse()));
+    expect(host.textContent).toContain('reader-0');
+    expect(host.querySelector('[aria-label="下一项审批"]')).toBeNull();
+    expect(dom.window.document.activeElement).toBe(first);
+    await act(async () => render(readers.slice(1)));
+    expect(host.textContent).toContain('reader-1');
   } finally {
     await act(async () => root.unmount());
     dom.window.close();

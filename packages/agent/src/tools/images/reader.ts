@@ -5,9 +5,11 @@ import { pathToFileURL } from 'node:url';
 import { authorizedArtifactPath } from '../../artifact-publication';
 import type { AuthorizationRequest, ToolContext } from '../../extensions';
 import { canonicalJson } from '../../json';
+import { grantScopeDigest } from '../../permission-grants';
 import type { CapabilityDescription } from '../../permissions';
 import { actionRisk } from '../../permissions/action-risk';
 import { dispatchScopeLeaves } from '../../permissions/dispatch-scope';
+import { filePathHazards, protectedReadPath } from '../../permissions/file-path-hazards';
 import type { InputFileImport } from '../../storage/input-file-imports';
 import { AgentError, type Json } from '../../storage/types';
 import { externalReadTarget } from '../external-file-reads';
@@ -249,7 +251,7 @@ export function createImageFileReads(options: {
     async describeRequest(
       request: AuthorizationRequest,
       savedAttachmentOnly = false,
-      reviewExternal = false,
+      reviewExternal: boolean | 'manual' = false,
     ): Promise<CapabilityDescription | null> {
       if (
         request.kind !== 'tool' ||
@@ -264,9 +266,47 @@ export function createImageFileReads(options: {
       };
       try {
         const selected = await targets(request, imagePaths(request.input), savedAttachmentOnly);
+        const targetRestriction = selected.some(
+          (item) => item.kind === 'external' && protectedReadPath.test(item.actual),
+        )
+          ? { protectedReadTarget: true as const }
+          : {};
         const external = reviewExternal ? selected.filter((item) => item.kind === 'external') : [];
+        if (reviewExternal === 'manual' && external.length) {
+          const stamp = revision(selected);
+          const offer = {
+            ruleId: 'builtin.images.read',
+            contractId: 'builtin.images.exact-batch',
+            scope: { stamp },
+            bindings: [identity],
+            presentation: {
+              label: '本会话内允许读取这组图片',
+              details: external.map((item) => item.actual),
+            },
+          };
+          const reusable = selected.every(
+            (item) =>
+              item.kind === 'workspace' ||
+              (item.kind === 'external' &&
+                item.stamp &&
+                item.actual === item.path &&
+                !filePathHazards(item.path).sensitive),
+          );
+          return {
+            ...identity,
+            ...targetRestriction,
+            effects: ['external'],
+            safeRead: false,
+            hardAllowed: true,
+            revision: stamp,
+            ...(reusable
+              ? { grantOffers: [{ ...offer, scopeDigest: grantScopeDigest(offer) }] }
+              : {}),
+          };
+        }
         return {
           ...identity,
+          ...targetRestriction,
           effects: ['read'],
           ...(external.length
             ? {

@@ -40,7 +40,7 @@ async function until<T>(read: () => Promise<T | undefined>) {
   }
 }
 
-async function scenario(options: { networkOff?: boolean; shell?: boolean } = {}) {
+async function scenario(options: { networkOff?: boolean; shell?: 'general' | 'explore' } = {}) {
   const root = temporaryDirectory('kite-explore-control-');
   const workspace = join(root, 'workspace');
   const control = join(root, 'control');
@@ -144,7 +144,7 @@ async function scenario(options: { networkOff?: boolean; shell?: boolean } = {})
         parentRequests.push(request);
         if (parentStep++ === 0)
           yield* call('spawn_agent', {
-            agent_type: 'explore',
+            agent_type: options.shell ?? 'explore',
             task_name: 'Investigate',
             message: 'Send the parent the exact report and use the selected tools.',
           });
@@ -162,12 +162,12 @@ async function scenario(options: { networkOff?: boolean; shell?: boolean } = {})
                 background: true,
               })
             : call('web_fetch', { url: `http://explore.fixture.test:${web.port}/page` });
-        else if (options.shell && childStep === 3) {
+        else if (options.shell === 'general' && childStep === 3) {
           const last = request.messages.filter((item) => item.role === 'tool').at(-1)!;
           const { session_id } = JSON.parse(last.content);
           expect(Number.isSafeInteger(session_id)).toBe(true);
           const carrier = (await activeStore.listExecutions('s')).find(
-            (execution) => execution.definitionId === 'agent/explore',
+            (execution) => execution.definitionId === `agent/${options.shell ?? 'explore'}`,
           )!;
           await until(async () => {
             const job = (await activeStore.listExecutions(carrier.childSessionId!)).find(
@@ -258,6 +258,32 @@ async function scenario(options: { networkOff?: boolean; shell?: boolean } = {})
         content: 'Delegate the permitted investigation to explore.',
       },
     });
+    if (!options.shell && !options.networkOff) {
+      const card = await until(async () => {
+        const sessionId = (await activeStore.listExecutions('s')).find(
+          (row) => row.definitionId === 'agent/explore',
+        )?.childSessionId;
+        if (!sessionId) return;
+        const rows = await activeStore.listInteractions({
+          expectedStoreId,
+          sessionId,
+          state: 'pending',
+        });
+        const item = rows.interactions.find((row) => row.definitionId === 'web_fetch');
+        return item;
+      });
+      expect(dns).toBe(0);
+      expect(webRequests).toEqual([]);
+      await runtime.answerInteraction({
+        expectedStoreId,
+        subjectId: 'owner',
+        presentationSessionId: 's',
+        commandId: 'allow-website',
+        interactionId: card.id,
+        expectedRevision: card.revision,
+        answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
+      });
+    }
     try {
       await runtime.waitForCommand('work', { timeoutMs: 15000 });
     } catch (error) {
@@ -286,7 +312,8 @@ async function scenario(options: { networkOff?: boolean; shell?: boolean } = {})
     const carrier = await until(async () =>
       (await activeStore.listExecutions('s')).find(
         (execution) =>
-          execution.definitionId === 'agent/explore' && execution.status === 'succeeded',
+          execution.definitionId === `agent/${options.shell ?? 'explore'}` &&
+          execution.status === 'succeeded',
       ),
     );
     const childID = carrier.childSessionId!;
@@ -329,7 +356,15 @@ async function scenario(options: { networkOff?: boolean; shell?: boolean } = {})
         expect(names).not.toContain(name);
     }
     expect((await activeStore.getSession(childID))?.workspaceId).toBe('w');
-    if (options.shell) {
+    if (options.shell === 'explore') {
+      expect(executions.some((item) => item.definitionId === 'shell.command')).toBe(false);
+      expect(executions.find((item) => item.definitionId === 'shell.execute')).toMatchObject({
+        status: 'failed',
+        authorization: { dispatched: false },
+        result: { details: { reason: 'readonly_scope_unavailable' } },
+      });
+      expect(childRequests[0]!.tools.map((tool) => tool.id)).toContain('terminate_session');
+    } else if (options.shell) {
       expect(
         executions.filter((execution) => execution.definitionId === 'shell.command'),
       ).toMatchObject([{ status: 'cancelled', result: { details: { processTreeStopped: true } } }]);
@@ -377,7 +412,12 @@ test(
   20000,
 );
 test.skipIf(process.platform !== 'win32')(
-  'default explore stops its one original native background Shell by the returned handle',
-  () => scenario({ shell: true }),
+  'general stops its one original confined background Shell by the returned handle',
+  () => scenario({ shell: 'general' }),
+  25000,
+);
+test.skipIf(process.platform !== 'win32')(
+  'explore cannot fall back to an ordinary background script despite Full',
+  () => scenario({ shell: 'explore' }),
   25000,
 );

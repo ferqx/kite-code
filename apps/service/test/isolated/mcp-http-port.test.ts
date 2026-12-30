@@ -972,3 +972,47 @@ test('an app address allows explicit HTTP loopback without opening LAN or DNS lo
     await peer.stop(true);
   }
 });
+
+test('isolated MCP POST rejects cross-reader ids and reverse calls before SDK delivery', async () => {
+  const observed: unknown[] = [];
+  const peer = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch(req) {
+      const call = (await req.json()) as { id: number };
+      if (call.id === 13)
+        return Response.json({ jsonrpc: '2.0', id: 13, method: 'elicitation/create', params: {} });
+      return Response.json({
+        jsonrpc: '2.0',
+        id: call.id === 11 ? 12 : call.id === 12 ? 11 : call.id,
+        result: { owner: call.id },
+      });
+    },
+  });
+  try {
+    const url = peer.url.href;
+    const port = createMcpHttpTransportPort({
+      servers: [{ id: 'local', url }],
+      allowLoopbackForTests: true,
+      isolatedRequests: true,
+      admit: async () => {},
+    });
+    const owned = await port.open(binding(url), { signal: new AbortController().signal });
+    try {
+      const transport = owned.transport;
+      transport.onmessage = (m) => observed.push(m);
+      await transport.start();
+      const send = (id: number) =>
+        transport.send({ jsonrpc: '2.0', id, method: 'tools/list', params: {} });
+      const rejected = await Promise.allSettled([send(11), send(12), send(13)]);
+      expect(rejected.map((v) => v.status)).toEqual(['rejected', 'rejected', 'rejected']);
+      expect(observed).toEqual([]);
+      await send(14);
+      expect(observed).toEqual([{ jsonrpc: '2.0', id: 14, result: { owner: 14 } }]);
+    } finally {
+      await owned.stop();
+    }
+  } finally {
+    peer.stop(true);
+  }
+});

@@ -321,6 +321,11 @@ export function inkStandaloneJobAnchor(
       BigInt(message.seq) > BigInt(execution.rootWorkSeq!),
   )?.id;
 }
+// Keep navigation URLs out of the inline preview even before the execution arrives.
+function siteNavigation(id: string) {
+  return id === 'browser.open' || id === 'browser.navigate';
+}
+
 export function inkToolArguments(
   execution: Execution,
   snapshot: TuiSnapshot,
@@ -646,7 +651,7 @@ export function projectInkTool(
       ? 'shell_execute'
       : terminalText(inkToolName(execution.definitionId, execution, snapshot));
   const args = displayArguments(
-    proxy || resource
+    proxy || resource || siteNavigation(execution.definitionId)
       ? {}
       : (shellArgs ?? inkToolArguments(execution, snapshot, loadedOutputs) ?? {}),
   );
@@ -991,6 +996,7 @@ export function InkExecution({
     !child &&
     !mcpProxy(execution.definitionId) &&
     !mcpResourceTool(execution.definitionId) &&
+    !siteNavigation(execution.definitionId) &&
     tool.name === execution.definitionId
   ) {
     const args = inkToolArguments(execution, snapshot, loadedOutputs);
@@ -1049,7 +1055,10 @@ export function projectInkThought(
       name:
         card?.name ??
         terminalText(inkToolName(source?.definitionId ?? call.name, source, snapshot)),
-      args: proxy ? {} : displayArguments(parsed(call.arguments) ?? {}),
+      args:
+        proxy || siteNavigation(source?.definitionId ?? call.name)
+          ? {}
+          : displayArguments(parsed(call.arguments) ?? {}),
       ok: source?.status === 'succeeded',
       summary: proxy ? (card?.summary ?? '') : source ? inkResultSummary(source.result) : '',
       ...(source && inkMissingFileRead(source, snapshot) ? { fileMissing: true as const } : {}),

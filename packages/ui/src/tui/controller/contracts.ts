@@ -418,7 +418,7 @@ export function interactionAnswer(
   if (card.state !== 'pending') return undefined;
   if (card.kind === 'approval') {
     if (text === 'deny') return { kind: 'approval', decision: 'deny' };
-    const options = readApprovalOptions(card.request);
+    const options = readApprovalOptions(card.request, card);
     const option =
       text === 'approve'
         ? options.find((candidate) => candidate.kind === 'once')

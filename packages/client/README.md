@@ -1,5 +1,11 @@
 # Client
 
+Desktop、TUI 和 CLI 按工具绑定和范围识别单一的网站或应用选项，提交原范围 ID。网站的打开和导航按同一来源的授权摘要合并，应用按同一应用授权摘要合并。不同路径或操作参数不拆卡，独立操作确认不参与。旧卡同时带单次和已核实范围时也只展示授权目标及拒绝。网站选项必须同时绑定打开与导航。无论原顺序如何，旧全站选项都不会显示或提交。
+
+三端传入原交互校验 MCP 选项。服务或工具身份冲突时不提供批准；活动连接的签发执行、根会话或查询注册不符时不能选择该复用项。显示名称的缩短和空白规整不参与身份比较。
+
+[审批选项](src/approval-options.ts)从已冻结的宿主策略读取 MCP 服务和操作名。解析父子交集时要求各方名称一致。工具参数、远端描述和模型文本不能提供审批身份。连接与查询使用服务冻结的原选项。根会话查看直接子任务签发的共享查询时，[目录校验](src/child-task-read-grant.ts)核对可选字段 `familyRootSessionId`、操作绑定和共同只读证明。客户端按原选项身份和绑定识别后续执行，不依赖显示语言。visibleApprovalCards 只合并确实可共享的待办，优先保留已选中的原卡。不同写入和没有共享范围的请求仍独立显示。授权目录保留原目标。普通工具同样核对根会话、规则、工具与版本绑定。该字段仅用于展示和清除。
+
 [resolveOutputFile](src/client/session-input.ts) 的可选 `slideOrigin` 回调仅供配对桌面请求 PPTX 来源提示。`outputOrigin` 用于打开、定位各格式的交付原件。两者在连接、目标与响应核实后才交付来源提示。回调缺失时沿用普通交付查询，不改变返回对象。来源提示须由宿主结合执行根、会话和文件版本核实。
 
 [文件恢复查回](src/file-recovery-intent.ts)在原命令明确失败或取消、原恢复日志及其执行记录均为空时，可只读核对该命令对应的原 Job。仅当原 Store、会话、根命令、执行、定义、终态与未派发证明全部吻合时结算为失败。没有未派发证据仍按未知处理，不重新申请，也不授权后续会话分支。
@@ -157,7 +163,9 @@ Native 权限管理使用可选 `permission_controls`：`getPermissionMode(sessi
 
 桌面与 TUI 共用 `approvalPolicy` 从宿主审批请求和父子策略交集读取权限范围，不从工具参数推断授权。仅显示与原执行范围一致的宿主 shellAccess 目标和网络类型，交集冲突时显示范围未确认。
 
-可选 Native `permission_grants` 提供 `listPermissionGrants(sessionId,{storeId,afterSeq?,upperSeq?,limit?})` 和 `listAllPermissionGrants(sessionId,{storeId},{signal?})`。常规授权属于实际来源 Session，只有验证过的同用户同工作区 Shell 持久前缀可跨会话显示；每页最多 200 项，完整读取固定 upper 与原 epoch，只在全部成功后返回。目录投影保存 ruleId/contractId、scope/scopeDigest、真实消费 bindings 和原 presentation，连同原 Interaction、decision revision、来源 definition/version、inputDigest 与执行身份只读返回；私有主体与完整策略绑定不进入目录。`clearPermissionGrants(sessionId,{expectedStoreId,commandId,ifRevision})` 按原 epoch 清除该 Session 的局部授权及当前工作区共享前缀；未知仍只调用 `getPermissionMutation`，不重发。成功回执明确原 Session 与新 epoch，授权新增也推进 epoch，不以目录条数推导版本。[SDK 反例](test/isolated/permission-grants.test.ts)验证 202 项两页、晚新增隔离、epoch 漂移不返回前缀、坏范围与游标、提交后坏回执及原查询唯一 POST；[真实默认 Shell](../../apps/service/test/isolated/shell-configuration.test.ts)核对独立 Tool/Job 授权、两次新 key 的真实效果和物理丢失 clear 响应。BrowserClient 不提供授权目录或写入。
+可选 Native `permission_grants` 提供 `listPermissionGrants(sessionId,{storeId,afterSeq?,upperSeq?,limit?})` 和 `listAllPermissionGrants(sessionId,{storeId},{signal?})`。常规授权属于实际来源 Session，跨会话只接受[已验证的工作区 Shell 规则](src/approval-options.ts)或[绑定当前根会话的子任务只读组合](src/child-task-read-grant.ts)。两者都要核对实际工作区，显示名称不能扩大范围。新的长期 Shell 规则仅限 `git ls-remote` 分支查询。任务许可使用 `scope.task` 标记真实工作命令与序号，组合许可保留两个来源会话及其准确工具身份，父会话可查看与清除但不能消费。
+
+每页最多 200 项，完整读取固定 upper 与原 epoch，只在全部成功后返回。目录投影保存 ruleId/contractId、scope/scopeDigest、真实消费 bindings 和原 presentation，连同原 Interaction、decision revision、来源 definition/version、inputDigest 与执行身份只读返回；私有主体与完整策略绑定不进入目录。`clearPermissionGrants(sessionId,{expectedStoreId,commandId,ifRevision})` 按原 epoch 清除该 Session 的局部授权、该根下的只读组合授权及当前工作区共享前缀；未知仍只调用 `getPermissionMutation`，不重发。成功回执明确原 Session 与新 epoch，授权新增也推进 epoch，不以目录条数推导版本。[SDK 反例](test/isolated/permission-grants.test.ts)验证 202 项两页、晚新增隔离、epoch 漂移不返回前缀、坏范围与游标、提交后坏回执及原查询唯一 POST；[真实默认 Shell](../../apps/service/test/isolated/shell-configuration.test.ts)核对独立 Tool/Job 授权、两次新 key 的真实效果和物理丢失 clear 响应。BrowserClient 不提供授权目录或写入。
 
 SDK 提供 workspace/session 创建及列表、`startRun`、`cancelCommand`、`cancelRun`、`cancelExecution`、`cancelSession`、`listExecutionOutput`、`getView`、`getCommand`、`getRun`、`getExecution`、`listMessages` 和 `observe`；`listExtensions`、`queryExtension`、`invokeExtension` 使用通用扩展目录、只读查询与动作命令。查询输入按生成的 JSON 定义验证并限制 encoded JSON 为 8192 字节，扩展能力缺失时在本地准确拒绝对应调用。写入参数直接采用生成 request 类型：调用者为明确的新意图创建 command ID，并固定 `expectedStoreId`。SDK 不自动重试 mutation、生成新 ID 或重新绑定 Store；网络结果不明时应使用原 command ID 查询。响应允许保留未来新增字段，请求继续按生成的 closed schema 校验。取消域由调用者显式给出 run ID、execution ID 或 session 的 `includeBackground`，SDK 不猜当前 Run。取消命令回执仅代表请求已接收，实际停止须继续读取 Run/Execution 状态。`listExecutionOutput` 使用严格 Decimal64 的 `afterSeq`/`upperSeq` 和最多 200 条的分页；区间 `seq`/`throughSeq`、`droppedBytes` 字符串及裁剪区间的 null 原样保留，读取不推进 SSE 游标。Token 仅通过 Authorization header 发送。
 

@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import { temporaryDirectory } from '../../../../../tests/fixtures/test-filesystem';
 import { type JobDefinition, JobStartError } from '../../../src/extensions';
 import { createShellCommandPolicy } from '../../../src/permissions/shell-command-policy';
+import { workspaceRipgrepArguments } from '../../../src/permissions/shell-search';
 import { windowsReadSequence } from '../../../src/permissions/windows-read-pair';
 import {
   createReadPlanner,
@@ -237,6 +238,7 @@ git status --short --branch && printf '\n--- worktrees ---\n' && git worktree li
         'rg --pre helper marker .',
         'rg -L marker .',
         'rg --hidden marker .',
+        'grep -rn marker .',
         'rg --files ../',
         'rg --files | head -1 > b.txt',
         'sort -o b.txt a.txt',
@@ -541,9 +543,12 @@ test('Windows installed Git and bundled rg receive only the approved literal arg
   );
   expect(status).toContain("'core.fsmonitor=false'");
   expect(status).toEndWith("'status' '--short'\nexit $LASTEXITCODE");
-  expect(windowsQuery(['rg', "it's $HOME", 'input.txt'], git, rg, true)?.command).toBe(
-    "& 'C:/Kite/rg.exe' '--no-config' 'it''s $HOME' 'input.txt' > $null\nexit $LASTEXITCODE",
+  const query = windowsQuery(['rg', "it's $HOME", 'input.txt'], git, rg, true)?.command;
+  expect(query).toStartWith(
+    "& 'C:/Kite/rg.exe' '--no-config' 'it''s $HOME' 'input.txt' '--iglob=!",
   );
+  expect(query).toContain('credentials.*');
+  expect(query).toEndWith("' > $null\nexit $LASTEXITCODE");
   for (const args of [
     ['git', 'push'],
     ['git', '-c', 'alias.a=foo'],
@@ -555,6 +560,17 @@ test('Windows installed Git and bundled rg receive only the approved literal arg
     expect(windowsQuery(args, git, rg)).toBeUndefined();
   expect(windowsQuery(['git', 'status'], undefined, rg)).toBeUndefined();
   expect(windowsQuery(['rg', 'x'], git, undefined)).toBeUndefined();
+});
+
+test('workspace search appends exclusions after user globs and before a real option terminator', () => {
+  const flags = ['-e', '--', '-g', '*.json'];
+  const operands = ['--', 'folder'];
+  expect(workspaceRipgrepArguments([...flags, ...operands])).toEqual([
+    ...flags,
+    expect.stringContaining('--iglob=!{.env,'),
+    ...operands,
+  ]);
+  expect(workspaceRipgrepArguments(['--pre', 'helper'])).toBeUndefined();
 });
 
 test('read-only Windows output preserves the literal Bash subset and exact line endings', () => {

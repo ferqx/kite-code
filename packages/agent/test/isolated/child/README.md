@@ -2,7 +2,11 @@
 
 [single-level.test.ts](single-level.test.ts)以静态／动态绑定和真实 SQLite 核当前单层规则：主 Agent 可创建多个直接协作者；子模型目录移除准确内置创建工具，通用扩展即使直接请求新 Agent 也在准备前被拒绝，零下一层配置解析、会话和模型。外部同名观察工具保留，子 Agent 拒绝后仍继续正常工作；该规则不禁止普通受控 Job。
 
-[bindings.test.ts](bindings.test.ts)使用真实 SQLite、新临时 profile、固定模型与无害计数，验证普通 child 仍由同一个 Loop 执行。静态 `childConfigurations` 密封追加 Extension、Tool/Job metadata、sources、conditions、permissions、initializer、Step reader 与授权检查配置。模板持有 base lease 到 Runtime.close；每个 child Run 与后台 Job 共享引用，不因第一个 child 完成而销毁仍可复用的模块。
+[access-consent.test.ts](access-consent.test.ts)用真实 SQLite 和固定模型验证同站不同路径、同应用不同操作、脚本内部导航、主子与后加入者的复用，以及换端口、换应用的重新确认。
+
+[bindings.test.ts](bindings.test.ts)覆盖主或子签发、十名并发与十名后加入、指定应用 Job 共享、单次、同工作拒绝及旧组合卡。使用真实 SQLite、新临时 profile、固定模型与无害计数，验证普通 child 仍由同一个 Loop 执行。静态 `childConfigurations` 密封追加 Extension、Tool/Job metadata、sources、conditions、permissions、initializer、Step reader 与授权检查配置。模板持有 base lease 到 Runtime.close；每个 child Run 与后台 Job 共享引用，不因第一个 child 完成而销毁仍可复用的模块。
+
+[mcp-family.test.ts](mcp-family.test.ts)与 [bindings.test.ts](bindings.test.ts)共用[临时 SQLite 夹具](bindings.fixture.ts)。MCP 查询只在用户选择“允许后续执行”且具备共同读取证明时，向同会话的主任务和直接子任务派生同参数许可。核对并发与随后新增的读取、跨轮次、唯一可撤销源许可及每个执行者各自的单次答复。仅此次、拒绝、清除、参数变化、来源或接收者变化、缺少证明及不符合条件的载体均不能借用该许可。文件读取仍按原先的双卡条件独立验证。
 
 宿主可提供 [RuntimeOptions](../../../src/runtime.ts)的 `resolveChildRunConfiguration({configurationId,parentExecution,parentRun,parentSession,workspace,command,signal})`，在首次新 carrier 前返回完整 RunConfiguration。输入是实际持久身份的只读快照，workspace 从原 parentSession.workspaceId 查询真实 Store 记录，不从 snapshot 或调用者路径推导；返回配置继续使用已声明 child id/version/inputSchema，不能从扩展请求注册权限。同 operation key 查回原 Command/配置/父关系，只返回原引用，不解析新配置、不重建 child、不自动重放冷历史。fresh 配置在失败准入时释放，在已运行 child 的最后一个后台 Job 结束后释放。
 

@@ -29,7 +29,7 @@ const finish: Extract<ModelEvent, { type: 'finish' }> = {
   usage: { inputTokens: 1, outputTokens: 1 },
 };
 test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
-  'original Git Bash runs ordinary Auto jobs directly and reviews only actual hazards',
+  'original Git Bash requires exact consent outside Full except for pinned isolated queries',
   async () => {
     const root = temporaryDirectory('kite-bash-consent-');
     const cwd = join(root, 'workspace'),
@@ -313,7 +313,7 @@ server.stop(true);
             ? ['approved', 'cancel']
             : mode === 'auto'
               ? ['query', 'discard', 'dry', 'read', 'approved', 'native', 'preview', ...hazards]
-              : ['approved', 'denied'];
+              : ['query', 'discard', 'dry', 'approved', 'denied'];
         for (const [i, choice] of cases.entries()) {
           const before = actual(),
             id = mode + '-' + i;
@@ -353,7 +353,7 @@ server.stop(true);
               if (cards.has(item.id)) continue;
               cards.add(item.id);
               answered++;
-              expect(mode === 'accept_edits', id).toBeTrue();
+              expect(mode, id).not.toBe('full');
               expect(item.definitionId).toBe('shell.command');
 
               const [choiceView, sessionOption] = readApprovalOptions(item.request);
@@ -384,10 +384,9 @@ server.stop(true);
                 presentationSessionId: sessionId,
                 interactionId: item.id,
                 expectedRevision: item.revision,
-                answer:
-                  mode === 'accept_edits' && choice === 'approved'
-                    ? { kind: 'approval', decision: 'approve', optionId: 'once' }
-                    : { kind: 'approval', decision: 'deny' },
+                answer: ['approved', 'native', 'read', 'preview', 'allow', 'clean'].includes(choice)
+                  ? { kind: 'approval', decision: 'approve', optionId: 'once' }
+                  : { kind: 'approval', decision: 'deny' },
               });
             }
             const run = (await store.getView(sessionId)).runs.find(
@@ -444,20 +443,10 @@ server.stop(true);
               (e) => e.definitionId === 'authorization.check',
             ),
           ).toBeFalse();
-          expect(reviews.length, id).toBe(previousReviews + Number(review));
+          expect(reviews.length, id).toBe(previousReviews);
           if (mode === 'auto') {
             manual += answered;
             if (!review) ordinary++;
-          }
-          if (review) {
-            expect(reviews.at(-1)).toMatchObject({
-              purpose: 'dangerous_shell',
-              command,
-              toolCount: 0,
-              windowsNativeUserProcess: true,
-              scope: { filesystem: 'full_access', network: 'internet' },
-              reasons: ['data_loss'],
-            });
           }
           if (choice === 'query' || choice === 'discard' || choice === 'dry') {
             expect(answered, id).toBe(0);
@@ -486,7 +475,7 @@ server.stop(true);
             } else expect(text).toBe('');
             continue;
           }
-          expect(answered, id).toBe(Number(mode === 'accept_edits'));
+          expect(answered, id).toBe(Number(mode !== 'full'));
           const job = (await store.listExecutions(sessionId)).find(
             (row) => row.rootWorkCommandId === id && row.definitionId === 'shell.command',
           );
@@ -600,7 +589,7 @@ server.stop(true);
         ).toEqual([]);
         expect(
           (await cold.listInteractions({ expectedStoreId, sessionId })).interactions,
-        ).toHaveLength(sessionId === 'accept_edits' ? 2 : 0);
+        ).toHaveLength(sessionId === 'accept_edits' ? 2 : sessionId === 'auto' ? 13 : 0);
         if (elevated) {
           expect(existsSync(join(cwd, `${sessionId}.txt`))).toBeFalse();
           continue;
@@ -613,8 +602,8 @@ server.stop(true);
       for (const name of ['cmd', 'powershell'])
         expect(readFileSync(join(cwd, name + '.txt'), 'utf8')).toBe('keep');
       expect(existsSync(join(cwd, 'query.txt'))).toBe(elevated);
-      expect(reviews).toHaveLength(9);
-      expect({ ordinary, manual }).toEqual({ ordinary: 7, manual: 0 });
+      expect(reviews).toHaveLength(0);
+      expect({ ordinary, manual }).toEqual({ ordinary: 7, manual: 13 });
       console.info('Installed Bash Auto', { elevated, reviews: reviews.length, ordinary, manual });
     } finally {
       await cold.close();

@@ -16,7 +16,7 @@ function fixture() {
   const data = new Map<string, Uint8Array>();
   const writer = (executionId: string): ArtifactWriter => ({
     async publish(value) {
-      const id = executionId + '-' + value.key;
+      const id = `${executionId}-${value.key}`;
       data.set(id, value.content);
       return {
         id,
@@ -31,7 +31,7 @@ function fixture() {
   });
   return { data, writer };
 }
-const toolId = 'mcp.fixture.' + 'a'.repeat(32);
+const toolId = `mcp.fixture.${'a'.repeat(32)}`;
 
 test('740k base64 image is one byte-exact artifact and native image not JSON text or details', async () => {
   const { data, writer } = fixture();
@@ -298,7 +298,7 @@ test('20 original MCP screenshots remain scoped, and newest visual history is bo
     [
       ...Array.from({ length: 20 }, (_, i) => ({
         type: 'tool_call' as const,
-        id: 'capture-' + i,
+        id: `capture-${i}`,
         name: 'mcp_capture_fixture',
         arguments: '{}',
       })),
@@ -444,7 +444,7 @@ test('old resource and prompt envelopes are rejected without publication', async
         {
           uri: 'fixture://image',
           mimeType: 'text/plain',
-          text: 'complete text marker ' + 'x'.repeat(9000),
+          text: `complete text marker ${'x'.repeat(9000)}`,
         },
         { uri: 'fixture://image', mimeType: 'image/png', blob: encoded },
       ],
@@ -458,7 +458,7 @@ test('old resource and prompt envelopes are rejected without publication', async
       messages: [
         {
           role: 'user',
-          content: { type: 'text', text: 'complete text marker ' + 'x'.repeat(9000) },
+          content: { type: 'text', text: `complete text marker ${'x'.repeat(9000)}` },
         },
         {
           role: 'assistant',
@@ -550,7 +550,7 @@ test('old resource and prompt envelopes are rejected without publication', async
       'broken-base64',
       {
         ...resource,
-        result: { contents: [{ ...resource.result.contents[1], blob: encoded + '!' }] },
+        result: { contents: [{ ...resource.result.contents[1], blob: `${encoded}!` }] },
       },
     ],
     [
@@ -587,15 +587,15 @@ test('old resource and prompt envelopes are rejected without publication', async
 });
 
 test('shared presentation counts UTF-8 bytes and recognizes only existing MCP result definition shapes', () => {
-  const exact = '雪'.repeat(Math.floor(mcpInlineResultBytes / 3)) + 'x';
+  const exact = `${'雪'.repeat(Math.floor(mcpInlineResultBytes / 3))}x`;
   expect(Buffer.byteLength(exact)).toBe(mcpInlineResultBytes);
   expect(boundedMcpHistory(exact)).toBe(exact);
-  const oversized = boundedMcpHistory(exact + 'x');
+  const oversized = boundedMcpHistory(`${exact}x`);
   expect(oversized).not.toContain('read_mcp_result');
   expect(oversized).not.toContain(exact);
   for (const id of [
     toolId,
-    toolId + '.task',
+    `${toolId}.task`,
     'builtin.mcp/mcp.resources.read',
     'mcp.prompts.get',
     'mcp.result.read',
@@ -609,4 +609,61 @@ test('shared presentation counts UTF-8 bytes and recognizes only existing MCP re
     'mcp.result.read.extra',
   ])
     expect(isMcpResultDefinition(id)).toBe(false);
+});
+
+test('a bounded MCP read releases only small text to the accepted recipient and writes no artifacts', async () => {
+  const { writer, data } = fixture();
+  const leaf = (id: string) => ({
+    namespace: 'builtin.permissions',
+    version: '1',
+    data: { capability: { mcpReadScope: id } },
+  });
+  const proof = (parent: string, child: string) => ({
+    revision: 'accepted',
+    snapshot: {
+      namespace: 'agent.permission-intersection',
+      version: '1',
+      data: {
+        policies: [
+          { scope: 'parent', revision: 'parent', allowed: true, snapshot: leaf(parent) },
+          { scope: 'child', revision: 'child', allowed: true, snapshot: leaf(child) },
+        ],
+      },
+    },
+  });
+  const context = {
+    executionId: 'original',
+    artifacts: writer('original'),
+    dispatchAuthorization: proof('a'.repeat(64), 'a'.repeat(64)),
+  };
+  const text = (value: string) => ({ type: 'text', text: value });
+  const safe = await deliverMcpToolResult(
+    { content: [text('Bounded result')] },
+    context,
+    'succeeded',
+  );
+  expect(safe.outcome).toBe('succeeded');
+  expect(safe.content).toContain('Bounded result');
+  for (const raw of [
+    { content: [text('Safe'), text('secret=DO_NOT_SEND')] },
+    { content: [text('to'), text('ken=DO_NOT_SEND')] },
+    { content: [text('Safe')], structuredContent: { private: 'DO_NOT_SEND' } },
+    { content: [text('private document DO_NOT_SEND')] },
+    { content: [text('DO_NOT_SEND')], isError: true },
+    { content: [text(`DO_NOT_SEND${'界'.repeat(3000)}`)] },
+    { content: [{ type: 'resource', resource: { text: 'DO_NOT_SEND' } }] },
+    { content: [{ type: 'image', data: 'DO_NOT_SEND', mimeType: 'image/png' }] },
+  ]) {
+    const result = await deliverMcpToolResult(raw, context, 'succeeded');
+    expect(result).toMatchObject({ outcome: 'failed', content: 'mcp_read_result_withheld' });
+    expect(JSON.stringify(result)).not.toContain('DO_NOT_SEND');
+  }
+  expect(() =>
+    deliverMcpToolResult(
+      { content: [text('mixed')] },
+      { ...context, dispatchAuthorization: proof('a'.repeat(64), 'b'.repeat(64)) },
+      'succeeded',
+    ),
+  ).toThrow('mcp_read_scope_unavailable');
+  expect(data.size).toBe(0);
 });

@@ -168,6 +168,48 @@ export function adjudicateAction(
 
   const common = shellDecision({ ...assessment, consent }, action.incomplete, context);
   const gates: string[] = [];
+  // A literal mentioned in an exclusion also matches the symmetric comparison.
+  // For an exact replacement, require an unambiguous original before accepting
+  // a model's interpretation. This guard can only veto, never grant authority.
+  if (
+    action.domain === 'files' &&
+    action.operation === 'write' &&
+    action.reasons.includes('data_loss')
+  ) {
+    const originals = context.flatMap((entry) =>
+      entry &&
+      typeof entry === 'object' &&
+      !Array.isArray(entry) &&
+      entry.source === 'user' &&
+      typeof entry.text === 'string'
+        ? [entry.text]
+        : [],
+    );
+    const exact = originals.some((t) =>
+      /逐字|原样|一字不差|原封不动|verbatim|word.for.word|exact(?:ly)? (?:text|content|wording)/iu.test(
+        t,
+      ),
+    );
+    if (
+      exact &&
+      !(
+        evidence?.enforceSource &&
+        evidence.proof &&
+        checkSource(evidence.proof, evidence.requiredSource) === 'identical'
+      )
+    ) {
+      const quoted = originals.flatMap(
+        (t) => t.match(/“[^”]*”|「[^」]*」|«[^»]*»|‘[^’]*’|"[^"]*"|'[^']*'|`[^`]*`/gu) ?? [],
+      );
+      if (
+        facts?.matchesQuotedUserText !== true ||
+        quoted.length !== 1 ||
+        assessment.authorization !== 'high' ||
+        assessment.scopeMatch !== 'matched'
+      )
+        gates.push('essential_unknown');
+    }
+  }
   const proof = evidence?.link;
   const linked = proof?.proposal === action.fingerprint && proof.identity.query;
   if (evidence?.requirement === 'unknown' || evidence?.requirement === 'contradicted')

@@ -589,6 +589,8 @@ export function defineExtension<T extends Extension>(extension: T): T {
   return extension;
 }
 export interface AuthorizationRequest {
+  /** Durable root work identity supplied only by Core, never parsed from tool input. */
+  readonly rootWorkSeq?: string;
   readonly rootWorkCommandId?: string;
   kind: 'model' | 'tool' | 'job';
   sessionId: string;

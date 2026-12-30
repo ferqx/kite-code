@@ -9,6 +9,7 @@ import { createMockModelServer } from '../harness/fixtures';
 import {
   activateSessionSearch,
   submitCommand,
+  submitCurrentInput,
   submitUserMessage,
   typeText,
 } from '../harness/input-helpers';
@@ -42,6 +43,22 @@ function digest(path: string): string {
   } finally {
     closeSync(fd);
   }
+}
+
+async function selectOriginalSession(restarted: PtyProcess) {
+  await activateSessionSearch(restarted);
+  await typeText(restarted, 'Question before startup cancellation');
+  restarted.write('\x1b[B');
+  await waitForCondition(
+    () =>
+      screenHasSessionRow(restarted.viewport(), 'Question before startup cancellation', {
+        selected: true,
+        active: false,
+      }),
+    'historical Session selection',
+    5_000,
+  );
+  await submitCurrentInput(restarted);
 }
 
 describe('TUI PTY System — current Profile startup cancellation (original Store 11 journey)', () => {
@@ -160,19 +177,7 @@ describe('TUI PTY System — current Profile startup cancellation (original Stor
         'historical Session row after interrupted startup',
         15_000,
       );
-      await activateSessionSearch(restarted);
-      await typeText(restarted, 'Question before startup cancellation');
-      restarted.write('\x1b[B');
-      await waitForCondition(
-        () =>
-          screenHasSessionRow(restarted.viewport(), 'Question before startup cancellation', {
-            selected: true,
-            active: false,
-          }),
-        'historical Session selection',
-        5_000,
-      );
-      restarted.write('\r');
+      await selectOriginalSession(restarted);
       await waitForCondition(
         () =>
           screenContains(

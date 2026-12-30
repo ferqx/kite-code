@@ -26,6 +26,7 @@ import { createMockModelServer } from '../harness/fixtures';
 import {
   activateSessionSearch,
   submitCommand,
+  submitCurrentInput,
   submitUserMessage,
   typeText,
 } from '../harness/input-helpers';
@@ -181,7 +182,7 @@ describe('TUI PTY System — Interrupt Resume', () => {
         'persisted session row to become selected',
         5_000,
       );
-      tui2.write('\r');
+      await submitCurrentInput(tui2);
       await waitForCondition(
         () => {
           const viewport = tui2.viewport();
@@ -262,7 +263,7 @@ describe('TUI PTY System — Interrupt Resume', () => {
         'interrupted session row to become selected after restart recovery',
         5_000,
       );
-      tui3.write('\r');
+      await submitCurrentInput(tui3);
       await waitForCondition(
         () =>
           screenContains(tui3.viewport(), 'Interrupted model turn before restart') &&

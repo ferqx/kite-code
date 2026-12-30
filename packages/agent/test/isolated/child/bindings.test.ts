@@ -1,11 +1,6 @@
-import { expect, test } from 'bun:test';
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { createFixedModel, type ModelAdapter, type ModelEvent } from '@kite-ai/ai';
+import { expect, spyOn, test } from 'bun:test';
+import { createFixedModel } from '@kite-ai/ai';
 import { fixtureGrant, fixtureScopeOption } from '../../../../../tests/fixtures/permission-grant';
-import { type ChildAgentConfiguration, createRuntime, type RuntimeOptions } from '../../../src';
 import type {
   AuthorizationRequest,
   Extension,
@@ -13,164 +8,23 @@ import type {
   OperationRef,
   PermissionDecision,
   Permissions,
-  ToolDefinition,
 } from '../../../src/extensions';
-import { approvalOptions, grantDigest } from '../../../src/permission-grants';
+import * as grants from '../../../src/permission-grants';
+import { approvalOptions, grantDigest, grantScopeDigest } from '../../../src/permission-grants';
 import { createPermissionPolicy } from '../../../src/permissions';
-import { openSqliteStore } from '../../../src/sqlite';
 import { AgentError } from '../../../src/storage';
 import type { InteractionRecord } from '../../../src/storage/types';
-
-const finish: Extract<ModelEvent, { type: 'finish' }> = {
-  type: 'finish',
-  reason: 'stop',
-  usage: { inputTokens: 1, outputTokens: 1 },
-};
-const call = (name: string): ModelEvent[] => [
-  { type: 'tool_call', id: crypto.randomUUID(), name, arguments: '{}' },
-  { ...finish, reason: 'tool_calls' },
-];
-const allow: Permissions = {
-  async authorize() {
-    return { allowed: true, revision: 'full' };
-  },
-};
-function gate() {
-  let release!: () => void;
-  const promise = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  return { promise, release };
-}
-async function fact<T>(read: () => Promise<T | undefined>): Promise<T> {
-  const end = Date.now() + 5000;
-  for (;;) {
-    const value = await read();
-    if (value !== undefined) return value;
-    if (Date.now() >= end) throw new Error('missing_child_binding_fact');
-    await Bun.sleep(5);
-  }
-}
-const tool = (id: string, execute: ToolDefinition['execute'], version = '1'): ToolDefinition => ({
-  id,
-  version,
-  description: `exact ${id} ${version}`,
-  inputSchema: { type: 'object', additionalProperties: false },
-  execute,
-});
-const module = (tools: ToolDefinition[], version = '1'): Extension => ({
-  id: 'extra',
-  version,
-  apiMajor: 1,
-  tools,
-  records: [
-    { contentType: 'fixture.child', contentVersion: 1, schema: { type: 'object' } },
-    { contentType: 'fixture.v2', contentVersion: 1, schema: { type: 'object' } },
-  ],
-});
-async function fixture(
-  child: ChildAgentConfiguration,
-  extra: Extension,
-  options: Partial<RuntimeOptions> = {},
-) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-child-binding-')));
-  const store = await openSqliteStore({ dataRoot: join(root, 'data'), profile: 'new' });
-  const refs: OperationRef[] = [];
-  const parent = createFixedModel([
-    call('fixture.delegate'),
-    [finish],
-    call('fixture.delegate'),
-    [finish],
-  ]);
-  const delegate = tool('fixture.delegate', async (_input, context) => {
-    let ref: OperationRef;
-    try {
-      ref = await context.operations.ensure({
-        key: `child-${context.executionId}`,
-        request: { kind: 'agent', configurationId: 'child', input: { content: 'bounded child' } },
-      });
-    } catch (error) {
-      if (!(error instanceof AgentError) || error.code !== 'child_tool_scope_exceeds_parent')
-        throw error;
-      return { outcome: 'failed', content: error.code };
-    }
-    const same = await context.operations.ensure({
-      key: `child-${context.executionId}`,
-      request: { kind: 'agent', configurationId: 'child', input: { content: 'bounded child' } },
-    });
-    expect(same).toEqual(ref);
-    refs.push(ref);
-    const result = await context.operations.wait(ref, { signal: context.signal, timeoutMs: 5000 });
-    return { outcome: 'succeeded', content: JSON.stringify(result.result) };
-  });
-  const runtime = createRuntime({
-    store,
-    model: parent,
-    modelId: 'parent',
-    modelConcurrency: 1,
-    permissions: allow,
-    extensions: [{ id: 'fixture', version: '1', apiMajor: 1, tools: [delegate] }],
-    resolveRunConfiguration: async () => ({
-      model: parent,
-      modelId: 'parent',
-      extensions: [extra],
-      snapshot: { selected: extra.version },
-    }),
-    childConfigurations: [child],
-    ...options,
-  });
-  const expectedStoreId = (await store.getMetadata()).storeId;
-  await runtime.createWorkspace({
-    expectedStoreId,
-    id: 'w',
-    name: 'w',
-    rootUri: pathToFileURL(root).href,
-  });
-  await runtime.createSession({
-    expectedStoreId,
-    commandId: 'create',
-    sessionId: 's',
-    workspaceId: 'w',
-    subjectId: 'owner',
-    title: 's',
-  });
-  return {
-    store,
-    runtime,
-    refs,
-    expectedStoreId,
-    parent,
-    submit: () =>
-      runtime.submitCommand({
-        expectedStoreId,
-        commandId: 'work',
-        sessionId: 's',
-        subjectId: 'owner',
-        request: { kind: 'run.start', content: 'delegate' },
-      }),
-    done: () => runtime.waitForCommand('work', { timeoutMs: 7000 }),
-    async close() {
-      await runtime.close();
-      rmSync(root, { recursive: true, force: true });
-    },
-  };
-}
-function configuration(
-  model: ModelAdapter,
-  extra: Extension,
-  additions: Partial<ChildAgentConfiguration> = {},
-): ChildAgentConfiguration {
-  return {
-    id: 'child',
-    version: '1',
-    model,
-    modelId: 'child',
-    extensions: [extra],
-    toolIds: extra.tools!.map((t) => t.id),
-    snapshot: { child: true },
-    ...additions,
-  };
-}
+import {
+  allow,
+  call,
+  configuration,
+  fact,
+  finish,
+  fixture,
+  gate,
+  module,
+  tool,
+} from './bindings.fixture';
 
 const commandDigest = 'a'.repeat(64);
 const commandApproval = (
@@ -1377,3 +1231,690 @@ test('a child Step policy refresh remains intersected with the captured parent d
     await f.close();
   }
 });
+
+function legacyIssuer() {
+  const current = grants.approvalOptions;
+  return spyOn(grants, 'approvalOptions').mockImplementation((offers = []) => {
+    const old = offers.find(
+      (o) => o.contractId === 'builtin.files.read-slot' && grants.grantTask(o),
+    );
+    return old
+      ? [...current(), { ...old, kind: 'scope' as const, optionId: 'scope-' + old.scopeDigest }]
+      : current(offers);
+  });
+}
+function childReadPolicy(): Permissions {
+  const candidate = {
+    ruleId: 'builtin.files.read',
+    contractId: 'builtin.files.read-slot',
+    scope: { path: '/fixture', parent: 'direct', workspace: 'fixture' },
+    bindings: [{ kind: 'tool' as const, definitionId: 'files.read', definitionVersion: '5' }],
+    presentation: { label: '本会话内允许读取此文件', details: ['fixture'] },
+  };
+  const check = createPermissionPolicy({
+    readPolicy: () => ({
+      mode: 'accept_edits',
+      workspaceTrust: true,
+      revision: 'fixture',
+      controlReads: [{ kind: 'permission.mode', scope: 'session:s', revision: '0' }],
+      allowed: candidate.bindings,
+    }),
+    describeCapability: () => ({
+      ...candidate.bindings[0]!,
+      revision: 'fixture',
+      hardAllowed: true,
+      safeRead: false,
+      effects: ['external'],
+      grantOffers: [{ ...candidate, scopeDigest: grantScopeDigest(candidate) }],
+    }),
+  });
+  return {
+    ...check,
+    authorize: async (request) =>
+      request.definitionId === 'files.read'
+        ? check.authorize(request)
+        : { allowed: true, revision: 'allowed' },
+  };
+}
+
+const lookupId = `mcp.fixture.${'a'.repeat(32)}`;
+const lookupVersion = 'b'.repeat(64);
+for (const issuer of ['parent', 'child', 'once'] as const)
+  test(`file consent for concurrent and later direct readers: ${issuer}`, async () => {
+    const count = issuer === 'once' ? 3 : 10;
+    const effects: string[] = [];
+    const extra = module([
+      tool('task.spawn', async (_, context) => {
+        await Promise.all(
+          Array.from({ length: count }, async (_, index) => {
+            const ref = await context.operations.ensure({
+              key: 'reader-' + context.executionId + '-' + index,
+              request: { kind: 'agent', configurationId: 'general', input: { content: 'read' } },
+            });
+            await context.operations.wait(ref, { signal: context.signal, timeoutMs: 12000 });
+          }),
+        );
+        return { outcome: 'succeeded', content: 'done' };
+      }),
+      {
+        ...tool(
+          'files.read',
+          async (_, context) => {
+            effects.push(context.sessionId);
+            return { outcome: 'succeeded', content: 'read' };
+          },
+          '5',
+        ),
+        inputSchema: {
+          type: 'object',
+          properties: { offset: { type: 'integer' } },
+          additionalProperties: false,
+        },
+      },
+    ]);
+    const readAt = (offset: number) =>
+      call('files.read').map((event) =>
+        event.type === 'tool_call'
+          ? { ...event, arguments: JSON.stringify({ offset: issuer === 'once' ? 0 : offset }) }
+          : event,
+      );
+    const child = createFixedModel(
+      Array.from({ length: 2 }, (_, batch) => [
+        ...Array.from({ length: count }, (_, i) => readAt(batch * count + i + 1)),
+        ...Array.from({ length: count }, () => [finish]),
+      ]).flat(),
+    );
+    const reads = readAt(0);
+    const spawn = call('task.spawn');
+    const parent = createFixedModel(
+      issuer === 'parent'
+        ? [reads, spawn, call('task.spawn'), [finish]]
+        : [spawn, call('task.spawn'), reads, [finish]],
+    );
+    const f = await fixture(
+      configuration(child, extra, { id: 'general', toolIds: ['files.read'] }),
+      extra,
+      {
+        maxConcurrentSubagents: count,
+        permissions: childReadPolicy(),
+        resolveRunConfiguration: async () => ({
+          model: parent,
+          modelId: 'parent',
+          extensions: [extra],
+          snapshot: {},
+        }),
+      },
+    );
+    try {
+      await f.submit();
+      const principal = { expectedStoreId: f.expectedStoreId, sessionId: 's', subjectId: 'owner' };
+      const card = await fact(async () => {
+        const { interactions } = await f.runtime.listInteractions({
+          ...principal,
+          state: 'pending',
+        });
+        return interactions.length === (issuer === 'parent' ? 1 : count)
+          ? interactions[0]
+          : undefined;
+      });
+      const choices = (
+        card.request as { options: { optionId: string; presentation: { label: string } }[] }
+      ).options;
+      expect(choices.map((o) => o.presentation.label)).toEqual(['允许一次', '允许后续执行']);
+      expect(choices[1]!.optionId).toMatch(/^family-/);
+      if (issuer === 'once') {
+        const answer = {
+          ...principal,
+          commandId: 'single',
+          presentationSessionId: 's',
+          interactionId: card.id,
+          expectedRevision: card.revision,
+          answer: { kind: 'approval' as const, decision: 'approve' as const, optionId: 'once' },
+        };
+        await f.runtime.answerInteraction(answer);
+        await fact(async () => (effects.length === 1 ? true : undefined));
+        const remaining = (await f.runtime.listInteractions({ ...principal, state: 'pending' }))
+          .interactions;
+        expect(remaining).toHaveLength(2);
+        await f.runtime.answerInteraction({
+          ...answer,
+          commandId: 'deny',
+          interactionId: remaining[0]!.id,
+          expectedRevision: remaining[0]!.revision,
+          answer: { kind: 'approval', decision: 'deny' },
+        });
+        await f.done();
+        expect(effects).toHaveLength(1);
+        expect((await f.store.listPermissionGrants(principal)).items).toHaveLength(0);
+        return;
+      }
+      await f.runtime.answerInteraction({
+        ...principal,
+        commandId: 'answer',
+        presentationSessionId: 's',
+        interactionId: card.id,
+        expectedRevision: card.revision,
+        answer: { kind: 'approval', decision: 'approve', optionId: choices[1]!.optionId },
+      });
+      await f.runtime.waitForCommand('work', { timeoutMs: 15000 });
+      expect(new Set(effects).size).toBe(2 * count + 1);
+      expect(effects).toHaveLength(2 * count + 1);
+      expect((await f.store.listPermissionGrants(principal)).items).toHaveLength(1);
+      const rows = (await f.runtime.listInteractions({ ...principal, state: 'answered' }))
+        .interactions;
+      expect(rows).toHaveLength(2 * count + 1);
+      expect(new Set(rows.map((row) => row.inputDigest)).size).toBe(2 * count + 1);
+      expect(rows.every((row) => row.acceptedDecisionRevision)).toBe(true);
+    } finally {
+      await f.close();
+    }
+  }, 20000);
+
+test('a named application Job inherits an approved Tool owner session across direct agents', async () => {
+  const cap = { kind: 'job' as const, definitionId: 'shell.command', definitionVersion: '1' };
+  const app = 'Calculator';
+  const check = createPermissionPolicy({
+    readPolicy: () => ({
+      workspaceTrust: true,
+      mode: 'accept_edits',
+      revision: 'gui',
+      allowed: [cap],
+    }),
+    describeCapability: () => ({
+      ...cap,
+      revision: 'gui',
+      hardAllowed: true,
+      safeRead: false,
+      effects: ['process', 'external'],
+      requiresApproval: true,
+      guiSession: 'computer.execute',
+      guiTarget: { app, identity: 'a'.repeat(64) },
+      desktopApplication: 'b'.repeat(64),
+      macosGuiShell: true,
+      executionScope: { filesystem: 'full_access', network: 'internet' },
+    }),
+  });
+  const permissions: Permissions = {
+    ...check,
+    authorize: async (r) =>
+      r.kind === 'job' && r.definitionId === cap.definitionId
+        ? check.authorize(r)
+        : { allowed: true, revision: 'allowed' },
+  };
+  const sessions: string[] = [];
+  const extra: Extension = {
+    ...module([
+      tool('task.spawn', async (_, context) => {
+        const ref = await context.operations.ensure({
+          key: 'gui-agent',
+          request: { kind: 'agent', configurationId: 'general', input: { content: 'status' } },
+        });
+        await context.operations.wait(ref, { signal: context.signal, timeoutMs: 8000 });
+        return { outcome: 'succeeded', content: 'done' };
+      }),
+      tool('computer.execute', async (_, context) => {
+        const ref = await context.operations.ensure({
+          key: 'status-' + context.executionId,
+          request: { ...cap, input: { gui: app, command: 'status' } },
+        });
+        await context.operations.wait(ref, { signal: context.signal, timeoutMs: 8000 });
+        return { outcome: 'succeeded', content: 'done' };
+      }),
+    ]),
+    jobs: [
+      {
+        id: 'shell.command',
+        version: '1',
+        description: 'application status fixture',
+        inputSchema: { type: 'object' },
+        async start(_, context) {
+          expect(context.dispatchAuthorization?.acceptedGrant?.scope).toMatchObject({ app });
+          sessions.push(context.sessionId);
+          return { reference: { started: true } };
+        },
+        async *observe(): AsyncIterable<JobEvent> {
+          yield {
+            type: 'terminal',
+            result: { outcome: 'succeeded', content: 'ok' },
+            supervision: 'ended',
+          };
+        },
+        async cancel() {
+          return { status: 'stopped' };
+        },
+        async dispose() {},
+      },
+    ],
+  };
+  const parent = createFixedModel([call('task.spawn'), call('computer.execute'), [finish]]);
+  const f = await fixture(
+    configuration(createFixedModel([call('computer.execute'), [finish]]), extra, {
+      id: 'general',
+      toolIds: ['computer.execute'],
+    }),
+    extra,
+    {
+      permissions,
+      resolveRunConfiguration: async () => ({
+        model: parent,
+        modelId: 'parent',
+        extensions: [extra],
+        snapshot: {},
+      }),
+    },
+  );
+  try {
+    await f.submit();
+    const principal = { expectedStoreId: f.expectedStoreId, sessionId: 's', subjectId: 'owner' };
+    const card = await fact(
+      async () =>
+        (await f.runtime.listInteractions({ ...principal, state: 'pending' })).interactions[0],
+    );
+    expect(card.sessionId).not.toBe('s');
+    const optionId = fixtureScopeOption(card.request);
+    expect(optionId).toMatch(/^family-/);
+    await f.runtime.answerInteraction({
+      ...principal,
+      commandId: 'allow-gui',
+      presentationSessionId: 's',
+      interactionId: card.id,
+      expectedRevision: card.revision,
+      answer: { kind: 'approval', decision: 'approve', optionId },
+    });
+    await f.done();
+    expect(sessions).toEqual([card.sessionId, 's']);
+    expect((await f.store.listPermissionGrants(principal)).items).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+}, 20000);
+
+async function groupRead() {
+  const readId = 'files.read';
+  const readVersion = '5';
+  const hold = gate();
+  const effects: string[] = [];
+  const extra = module([
+    tool('extra.ensure', async (_input, context) => {
+      const refs = await Promise.all(
+        ['child-a', 'child-b', 'child-c'].map((key) =>
+          context.operations.ensure({
+            key,
+            request: { kind: 'agent', configurationId: 'child', input: { content: key } },
+          }),
+        ),
+      );
+      await Promise.all(
+        refs.map((ref) =>
+          context.operations.wait(ref, { signal: context.signal, timeoutMs: 12000 }),
+        ),
+      );
+      return { outcome: 'succeeded', content: 'finished' };
+    }),
+    tool(
+      readId,
+      async (_input, context) => {
+        effects.push(context.sessionId);
+        await hold.promise;
+        return { outcome: 'succeeded', content: 'read' };
+      },
+      readVersion,
+    ),
+  ]);
+  const child = createFixedModel([
+    call(readId),
+    call(readId),
+    call(readId),
+    [finish],
+    [finish],
+    [finish],
+  ]);
+  const parent = createFixedModel([call('extra.ensure'), [finish]]);
+  const f = await fixture(configuration(child, extra, { toolIds: [readId] }), extra, {
+    permissions: childReadPolicy(),
+    resolveRunConfiguration: async () => ({
+      model: parent,
+      modelId: 'parent',
+      extensions: [extra],
+      snapshot: {},
+    }),
+  });
+  // Simulate the persisted options of the previous issuer. Production no longer creates pairs.
+  const save = f.store.requestInteraction.bind(f.store);
+  let first: Promise<InteractionRecord> | undefined;
+  f.store.requestInteraction = async (input) => {
+    if (input.definitionId !== readId) return save(input);
+    if (!first) {
+      first = save(input);
+      return first;
+    }
+    const peer = await first;
+    const request = input.request as { options: { kind: string; optionId: string }[] };
+    const option = request.options.find((o) => o.kind === 'scope')!;
+    const group = {
+      root: 's',
+      self: { executionId: input.executionId },
+      member: { executionId: peer.executionId, sessionId: peer.sessionId },
+      interactionId: peer.id,
+      expectedRevision: peer.revision,
+      optionId: option.optionId,
+    };
+    return save({
+      ...input,
+      request: {
+        ...request,
+        options: [
+          ...request.options,
+          { ...option, group, optionId: 'group-' + grantDigest(group) },
+        ],
+      },
+    });
+  };
+  const issuer = legacyIssuer();
+  try {
+    await f.submit();
+    const principal = { expectedStoreId: f.expectedStoreId, sessionId: 's', subjectId: 'owner' };
+    const cards = await fact(async () => {
+      const list = (await f.runtime.listInteractions({ ...principal, state: 'pending' }))
+        .interactions;
+      return list.length === 3 ? list : undefined;
+    });
+    const choices = cards.flatMap((card) =>
+      (card.request as { options: { optionId: string }[] }).options
+        .filter((o) => o.optionId.startsWith('group-'))
+        .map((option) => ({ card, option })),
+    );
+    expect(choices).toHaveLength(2);
+    // Select a pair that includes the original request with no group option.
+    const original = cards.find((c) => !choices.some((choice) => choice.card.id === c.id))!;
+    const { card, option } = choices.find(
+      ({ option }) =>
+        (option as unknown as { group: { interactionId: string } }).group.interactionId ===
+        original.id,
+    )!;
+    const answer = {
+      ...principal,
+      commandId: 'answer-pair',
+      presentationSessionId: 's',
+      interactionId: card.id,
+      expectedRevision: card.revision,
+      answer: {
+        kind: 'approval' as const,
+        decision: 'approve' as const,
+        optionId: option.optionId,
+      },
+    };
+    await f.runtime.answerInteraction(answer);
+    await f.runtime.answerInteraction(answer);
+    await fact(async () => (effects.length === 2 ? true : undefined));
+    expect(new Set(effects).size).toBe(2);
+    const directory = await f.store.listPermissionGrants(principal);
+    expect(directory.items.map((x) => x.grant.sessionId).sort()).toEqual([...effects].sort());
+    const remaining = (await f.runtime.listInteractions({ ...principal, state: 'pending' }))
+      .interactions;
+    expect(remaining).toHaveLength(1);
+    expect(effects).not.toContain(remaining[0]!.sessionId);
+    const stale = choices.find((choice) => choice.card.id === remaining[0]!.id)!;
+    const rejected = await f.runtime
+      .answerInteraction({
+        ...answer,
+        commandId: 'stale-pair',
+        interactionId: stale.card.id,
+        expectedRevision: stale.card.revision,
+        answer: { ...answer.answer, optionId: stale.option.optionId },
+      })
+      .then(
+        () => null,
+        (error: unknown) => error,
+      );
+    expect(rejected).toMatchObject({ code: 'interaction_revision_conflict' });
+    expect(
+      (await f.runtime.listInteractions({ ...principal, state: 'pending' })).interactions,
+    ).toHaveLength(1);
+    await f.store.clearPermissionGrants({
+      ...principal,
+      commandId: 'clear-group',
+      ifRevision: directory.revision,
+    });
+    for (const sessionId of effects)
+      expect((await f.store.listPermissionGrants({ ...principal, sessionId })).items).toHaveLength(
+        0,
+      );
+    await f.runtime.answerInteraction({
+      ...principal,
+      commandId: 'deny-third',
+      presentationSessionId: 's',
+      interactionId: remaining[0]!.id,
+      expectedRevision: remaining[0]!.revision,
+      answer: { kind: 'approval', decision: 'deny' },
+    });
+    hold.release();
+    await f.done();
+    expect(effects).toHaveLength(2);
+  } finally {
+    issuer.mockRestore();
+    hold.release();
+    await f.close();
+  }
+}
+test(
+  'legacy cards: two direct children can share only their concurrent read by explicit selection, with separate revocable permissions',
+  groupRead,
+  20000,
+);
+
+for (const [mode, childTool, same] of [
+  ['accept_edits', lookupId, true],
+  ['full', lookupId, true],
+  ['full', 'browser.click', true],
+  ['full', 'browser.control', true],
+  ['full', 'browser.click', false],
+  ['full', 'browser.control', false],
+] as const) {
+  test(`MCP parent denial, child ${childTool} under ${mode}, same effect ${same}`, async () => {
+    const effects: string[] = [];
+    const extra = module([
+      tool('extra.start', async (_input, context) => {
+        const ref = await context.operations.ensure({
+          key: 'after-denial',
+          request: { kind: 'agent', configurationId: 'child', input: { content: 'read' } },
+        });
+        await context.operations.wait(ref, { signal: context.signal, timeoutMs: 5000 });
+        return { outcome: 'succeeded', content: 'settled' };
+      }),
+      tool(
+        lookupId,
+        async (_input, context) => {
+          effects.push(context.sessionId);
+          return { outcome: 'succeeded', content: 'result' };
+        },
+        lookupVersion,
+      ),
+      ...(childTool === lookupId
+        ? []
+        : [
+            tool(
+              childTool,
+              async (_input, context) => {
+                effects.push(context.sessionId);
+                return { outcome: 'succeeded', content: 'action' };
+              },
+              '1',
+            ),
+          ]),
+      tool('extra.independent', async () => {
+        effects.push('independent');
+        return { outcome: 'succeeded', content: 'ok' };
+      }),
+    ]);
+    const identity = {
+      kind: 'tool' as const,
+      definitionId: lookupId,
+      definitionVersion: lookupVersion,
+    };
+    const browser = { kind: 'tool' as const, definitionId: childTool, definitionVersion: '1' };
+    const policy = createPermissionPolicy({
+      readPolicy: (request) => ({
+        mode: request.sessionId === 's' ? 'accept_edits' : mode,
+        workspaceTrust: true,
+        revision: 'fixture',
+        allowed: childTool === lookupId ? [identity] : [identity, browser],
+      }),
+      describeCapability: (request) => ({
+        ...(request.definitionId === lookupId
+          ? { ...identity, mcpRegistration: grantDigest(request.sessionId) }
+          : { ...browser, approvalExempt: 'builtin.browser' as const }),
+        hardAllowed: true,
+        safeRead: false,
+        effects: ['external'],
+        revision: 'fixture',
+        mcpEffectProof: grantDigest(
+          request.definitionId !== lookupId && !same
+            ? 'other-resource'
+            : 'same-target-and-arguments',
+        ),
+      }),
+    });
+    const parent = createFixedModel([
+      call(lookupId),
+      call('extra.start'),
+      call('extra.independent'),
+      [finish],
+    ]);
+    const child = createFixedModel([call(childTool), [finish]]);
+    const f = await fixture(configuration(child, extra, { toolIds: [childTool] }), extra, {
+      permissions: {
+        ...policy,
+        authorize: async (request) =>
+          request.definitionId === lookupId || request.definitionId === childTool
+            ? policy.authorize(request)
+            : { allowed: true, revision: 'allowed' },
+      },
+      resolveRunConfiguration: async () => ({
+        model: parent,
+        modelId: 'parent',
+        extensions: [extra],
+        snapshot: {},
+      }),
+    });
+    try {
+      await f.submit();
+      const principal = { expectedStoreId: f.expectedStoreId, sessionId: 's', subjectId: 'owner' };
+      const card = await fact(
+        async () =>
+          (await f.runtime.listInteractions({ ...principal, state: 'pending' })).interactions[0],
+      );
+      expect(card.definitionId).toBe(lookupId);
+      await f.runtime.answerInteraction({
+        ...principal,
+        commandId: 'deny',
+        presentationSessionId: 's',
+        interactionId: card.id,
+        expectedRevision: card.revision,
+        answer: { kind: 'approval', decision: 'deny' },
+      });
+      await f.done();
+      expect((await f.runtime.listInteractions(principal)).interactions).toHaveLength(1);
+      const childId = (await f.store.listExecutions('s')).find((e) => e.childSessionId)!
+        .childSessionId!;
+      expect(effects).toEqual(same ? ['independent'] : [childId, 'independent']);
+      const denied = (await f.store.listExecutions(childId)).filter(
+        (e) => e.definitionId === childTool,
+      );
+      expect(denied).toHaveLength(1);
+      expect(denied[0]!.status).toBe(same ? 'failed' : 'succeeded');
+      expect(denied[0]!.authorization?.dispatched === true).toBe(!same);
+    } finally {
+      await f.close();
+    }
+  }, 15000);
+}
+
+test('a new turn of the same child in the same root work cannot revive the settled turn’s task grant', async () => {
+  const effects: string[] = [];
+  let ref: OperationRef;
+  const extra = module([
+    tool('extra.start', async (_input, context) => {
+      ref = await context.operations.ensure({
+        key: 'child-a',
+        request: { kind: 'agent', configurationId: 'child', input: { content: 'read' } },
+        continuation: { kind: 'agent_completion' },
+      });
+      await context.operations.wait(ref, { signal: context.signal, timeoutMs: 8000 });
+      return { outcome: 'succeeded', content: 'finished' };
+    }),
+    tool('extra.continue', async (_input, context) => {
+      const next = await context.operations.applyAgentCommand!({
+        kind: 'follow_up',
+        agentId: ref.childSessionId!,
+        content: 'read again',
+      });
+      await context.operations.wait(next.ref, { signal: context.signal, timeoutMs: 8000 });
+      return { outcome: 'succeeded', content: 'finished' };
+    }),
+    tool(
+      'files.read',
+      async (_input, context) => {
+        effects.push(context.sessionId);
+        return { outcome: 'succeeded', content: 'read' };
+      },
+      '5',
+    ),
+  ]);
+  const child = createFixedModel([call('files.read'), [finish], call('files.read'), [finish]]);
+  const parent = createFixedModel([call('extra.start'), call('extra.continue'), [finish]]);
+  const f = await fixture(configuration(child, extra, { toolIds: ['files.read'] }), extra, {
+    permissions: childReadPolicy(),
+    resolveRunConfiguration: async () => ({
+      model: parent,
+      modelId: 'parent',
+      extensions: [extra],
+      snapshot: {},
+    }),
+  });
+  const issuer = legacyIssuer();
+  try {
+    await f.submit();
+    const principal = { expectedStoreId: f.expectedStoreId, sessionId: 's', subjectId: 'owner' };
+    const pending = () =>
+      fact(
+        async () =>
+          (await f.runtime.listInteractions({ ...principal, state: 'pending' })).interactions[0],
+      );
+    const first = await pending();
+    const selected = (
+      first.request as { options: { optionId: string; scope?: { task?: unknown } }[] }
+    ).options.find((o) => o.scope?.task)!;
+    await f.runtime.answerInteraction({
+      ...principal,
+      commandId: 'allow-first',
+      presentationSessionId: 's',
+      interactionId: first.id,
+      expectedRevision: first.revision,
+      answer: { kind: 'approval', decision: 'approve', optionId: selected.optionId },
+    });
+    const second = await pending();
+    expect(second.sessionId).toBe(first.sessionId);
+    expect(second.runId).not.toBe(first.runId);
+    const original = await f.store.getExecution(first.executionId);
+    const later = await f.store.getExecution(second.executionId);
+    expect(later!.rootWorkCommandId).toBe(original!.rootWorkCommandId);
+    expect(later!.rootWorkSeq).toBe(original!.rootWorkSeq);
+    expect(
+      (await f.store.listPermissionGrants({ ...principal, sessionId: second.sessionId })).items,
+    ).toHaveLength(0);
+    await f.runtime.answerInteraction({
+      ...principal,
+      commandId: 'deny-second',
+      presentationSessionId: 's',
+      interactionId: second.id,
+      expectedRevision: second.revision,
+      answer: { kind: 'approval', decision: 'deny' },
+    });
+    await f.done();
+    expect(effects).toEqual([first.sessionId]);
+  } finally {
+    issuer.mockRestore();
+    await f.close();
+  }
+}, 20000);

@@ -366,6 +366,14 @@ export async function performJob(
               rootWorkCommandId: scope.command.rootWorkCommandId,
               resourcesHeldByAncestor: scope.resourcesHeldByAncestor,
               checkFreshness: scope.checkFreshness,
+              confirmRecovery: (binding, request, verify) =>
+                this.interactions.confirmShellRecovery(
+                  this.interactionScope(scope, existing.id),
+                  existing,
+                  binding,
+                  request,
+                  verify,
+                ),
               admit: async () => {
                 await this.requirements(scope, 'dispatch', existing.id);
                 await this.options.dispatchAdmission?.(scope.signal);

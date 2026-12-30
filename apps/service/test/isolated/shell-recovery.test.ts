@@ -40,6 +40,14 @@ os.chmod(name,0o700)
 subprocess.run([name],check=True)
 print('ran-helper')`;
 type Fixture = Awaited<ReturnType<typeof fixture>>;
+async function confirmRecovery(f: Fixture, recovery: string) {
+  const card = await f.approve('shell.command', 'confirm-recovery');
+  expect(card.id).toStartWith('shell-recovery-');
+  expect(card.request).toMatchObject({
+    policy: { reason: 'shell_recovery', recovery },
+    options: [{ kind: 'once', optionId: 'once' }],
+  });
+}
 async function state(f: Fixture) {
   const jobs = await until(async () => {
     const all = (await f.store.listExecutions('s')).filter(
@@ -97,6 +105,8 @@ for (const [name, program, expected] of [
       try {
         writeFileSync(join(f.workspace, 'probe.py'), prelude + program);
         await f.submit();
+        if (expected.network !== 'none')
+          await confirmRecovery(f, expected.kind === 'native' ? 'native_retry' : 'local_ip_retry');
         await f.done();
         const { jobs, rows, output } = await state(f);
         expect(jobs.length).toBe(1);
@@ -151,7 +161,9 @@ for (const [name, program, expected] of [
           },
         });
         expect(JSON.stringify(f.a.reviews)).not.toContain('local-only-private-diagnostic');
-        expect((await f.runtime.listInteractions(f.base)).interactions).toHaveLength(0);
+        expect((await f.runtime.listInteractions(f.base)).interactions).toHaveLength(
+          expected.network === 'none' ? 0 : 1,
+        );
 
         expect(output.match(/first-or-second/g)).toHaveLength(2);
         expect(JSON.parse(record.reference_json!)).toMatchObject({
@@ -255,6 +267,7 @@ for (const [label, answer] of [
           `${prelude + listen}\nraise Exception('listen EPERM')`,
         );
         await f.submit();
+        if (label === 'second failure') await confirmRecovery(f, 'local_ip_retry');
         await f.done();
         const { jobs, rows, output } = await state(f);
         expect(jobs).toHaveLength(1);
@@ -274,7 +287,9 @@ for (const [label, answer] of [
             },
           },
         });
-        expect((await f.runtime.listInteractions(f.base)).interactions).toHaveLength(0);
+        expect((await f.runtime.listInteractions(f.base)).interactions).toHaveLength(
+          repeated ? 1 : 0,
+        );
         const message = feedback(f);
         expect(message).toContain(repeated ? 'No further automatic repeat' : 'No second process');
         if (label === 'repeat unsafe') {
@@ -364,6 +379,7 @@ test('isolated OS process',()=>{
 });`,
         );
         await f.submit();
+        await confirmRecovery(f, 'native_retry');
         await f.done();
         const { jobs, rows, output } = await state(f);
         expect(jobs).toHaveLength(1);
@@ -540,6 +556,7 @@ test('serve',()=>{
 });`,
       );
       await f.submit();
+      await confirmRecovery(f, 'local_ip_retry');
       await f.done();
       const { jobs, rows, output } = await state(f);
       expect(jobs[0]!.status, output.slice(-400)).toBe('succeeded');
@@ -581,6 +598,7 @@ except PermissionError:
             nested,
         );
         await f.submit();
+        if (runtimeAssets === 'bundled') await confirmRecovery(f, 'native_retry');
         await f.done();
         const { jobs, rows, output } = await state(f);
         expect(output).toContain('seatbelt-read-only');
@@ -615,13 +633,17 @@ except PermissionError:
 nativeTest(
   'a silent background listener wakes its original poll after local recovery',
   async () => {
+    const review = Promise.withResolvers<void>();
     const f = await fixture({
       mode: 'auto',
       persistentPermissions: true,
       hostBoundary: true,
       command: '/usr/bin/python3 probe.py',
       stop: 'after-ready',
-      review: async () => JSON.stringify(approve),
+      review: async () => {
+        await review.promise;
+        return JSON.stringify(approve);
+      },
     });
     try {
       writeFileSync(
@@ -635,6 +657,19 @@ with socket.socket() as server:
       );
       f.a.permissions({ background: true });
       await f.submit();
+      // Force the recovery request to arrive during the first poll, not before it.
+      const first = await until(async () =>
+        (await f.store.listExecutions('s')).find(
+          (row) =>
+            row.definitionId === 'shell.read' && ['running', 'dispatching'].includes(row.status),
+        ),
+      );
+      review.resolve();
+      const pending = await f.card('shell.command');
+      expect(pending.id).toStartWith('shell-recovery-');
+      const poll = await f.store.getExecution(first.id);
+      expect(poll?.status === 'dispatching' || poll?.status === 'running').toBeTrue();
+      await confirmRecovery(f, 'local_ip_retry');
       await f.runtime.waitForCommand('work', { timeoutMs: 15000 });
       const { jobs, rows } = await state(f);
       expect(jobs).toHaveLength(1);
@@ -652,8 +687,13 @@ with socket.socket() as server:
           },
         });
       }
+      expect(polls[0]?.id).toBe(first.id);
       expect(polls.length).toBeGreaterThanOrEqual(2);
+      expect(
+        (await f.runtime.listInteractions(f.base)).interactions.map((card) => card.id),
+      ).toEqual([pending.id]);
     } finally {
+      review.resolve();
       await f.close();
     }
   },
@@ -675,6 +715,7 @@ nativeTest(
       mkdirSync(join(f.workspace, 'nested'));
       f.a.workdir('nested');
       await f.submit();
+      await confirmRecovery(f, 'local_ip_retry');
       await f.done();
       const { jobs, rows } = await state(f);
       expect(
@@ -715,6 +756,7 @@ nativeTest(
       f.a.workdir(f.workspace);
       for (let i = 0; i < 4100; i++) writeFileSync(join(f.workspace, 'file-' + i), '');
       await f.submit();
+      await confirmRecovery(f, 'native_start');
       await f.runtime.waitForCommand('work', { timeoutMs: 30000 });
       const { jobs, rows } = await state(f);
       expect(jobs[0]?.status, feedback(f)).toBe('succeeded');
@@ -755,6 +797,7 @@ nativeTest(
       mkdirSync(join(f.workspace, 'nested'));
       f.a.workdir('nested');
       await f.submit();
+      await confirmRecovery(f, 'native_retry');
       await f.done();
       const { jobs, rows } = await state(f);
       expect(
@@ -812,6 +855,75 @@ for (const effect of ['append', 'remove', 'create during review'] as const)
         expect(f.a.reviews.length).toBe(effect === 'create during review' ? 1 : 0);
         if (effect === 'remove') expect(existsSync(file)).toBe(false);
         else expect(readFileSync(file, 'utf8')).toBe(effect === 'append' ? 'oldnew' : 'old');
+      } finally {
+        await f.close();
+      }
+    },
+    20000,
+  );
+
+for (const intervention of ['deny', 'cancel', 'narrow', 'replace'] as const)
+  nativeTest(
+    'human approval remains bound to one stopped process on ' + intervention,
+    async () => {
+      const f = await fixture({
+        ...options,
+        commands: [options.command],
+        review: async () => JSON.stringify(approve),
+      });
+      try {
+        const path = join(f.workspace, 'probe.py');
+        writeFileSync(path, prelude + nested);
+        await f.submit();
+        const card = await f.card('shell.command');
+        expect(card.request).toMatchObject({
+          policy: { recovery: 'native_retry' },
+          options: [{ kind: 'once' }],
+        });
+        const job = await f.store.getExecution(card.executionId);
+        expect(job?.status).toBe('running');
+        const before = await f.store.listExecutionOutput({
+          executionId: card.executionId,
+          afterSeq: '0',
+          limit: 30,
+        });
+        expect(before.items.map((i) => i.content).join('')).not.toContain('sandbox-applied');
+        if (intervention === 'cancel')
+          await f.runtime.cancelCommand({ ...f.base, commandId: 'stop', targetCommandId: 'work' });
+        else if (intervention === 'narrow') {
+          const current = await f.permissionManagement.readMode(f.base);
+          await f.permissionManagement.setMode({
+            ...f.base,
+            mode: 'accept_edits',
+            commandId: 'narrow',
+            ifRevision: current.revision,
+            ifDefaultRevision: current.defaultRevision,
+            makeDefault: false,
+          });
+        } else {
+          if (intervention === 'replace') writeFileSync(path, prelude + 'print("replacement")');
+          await f.runtime.answerInteraction({
+            ...f.base,
+            presentationSessionId: 's',
+            commandId: 'answer',
+            interactionId: card.id,
+            expectedRevision: card.revision,
+            answer:
+              intervention === 'deny'
+                ? { kind: 'approval', decision: 'deny' }
+                : { kind: 'approval', decision: 'approve', optionId: 'once' },
+          });
+        }
+        await f.done();
+        const { jobs, rows, output } = await state(f);
+        expect(jobs).toHaveLength(1);
+        expect(rows).toHaveLength(1);
+        expect(rows[0]?.state).toBe(intervention === 'deny' ? 'reject' : 'failed');
+        expect(rows[0]?.reference_json).toBeNull();
+        expect(output.match(/first-or-second/g)).toHaveLength(1);
+        expect(
+          (await f.runtime.listInteractions({ ...f.base, state: 'pending' })).interactions,
+        ).toHaveLength(0);
       } finally {
         await f.close();
       }

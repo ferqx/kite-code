@@ -814,6 +814,8 @@ export interface HostMutationRecord {
   receipt: Json;
 }
 export interface PermissionGrant {
+  /** Root inspecting a shared MCP grant. This directory marker cannot authorize a call. */
+  familyRootSessionId?: string;
   ruleId: string;
   contractId: string;
   scope: Json;

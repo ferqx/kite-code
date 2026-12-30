@@ -8,11 +8,13 @@ Probe，或 Windows Full/fallback UI 状态时。
 
 验证：`bun run check:pre-release-architecture`、`bun test packages/agent/test/isolated/windows-path-security/default.test.ts packages/agent/test/isolated/config/mcp-selection-windows.test.ts tests/isolated/unified-agent/unified-platform.test.ts`、`bun run typecheck`、`bun run check:docs`；Windows native必须在实际win32执行，macOS types/POSIX结果不替代。
 
-Auto 对已识别的危险 Shell Job 和额外作用范围执行[分级审批](authorization.md#新运行的宿主授权与危险-shell-审核)，不再把审核不确定或失败转给用户。原装 Git Bash 的进程身份决定实际权限。Auto 的危险分类决定是否请求一次模型审核。只读、受限与原装进程沿用各自的边界。macOS 的受控出站和副本写回不覆盖 Windows。验证入口为 [Shell Auto](../../apps/service/test/isolated/windows-shell-auto.test.ts) 与 [Git Bash](../../apps/service/test/isolated/windows-original-bash-consent.test.ts)，需要 Windows 主机。
+Auto 对已识别的危险 Shell Job 和额外作用范围执行[分级审批](authorization.md#新运行的宿主授权与危险-shell-审核)，不再把审核不确定或失败转给用户。两档受限模式均可将验证过的只读查询交给绑定的断网查询进程。缺少对应执行能力时，原装用户进程仍需独立批准。工作区内修改和 Auto 运行原装 Git Bash 用户进程前，真实 Job 逐次申请一次人工批准，不得用模型审批或会话授权替换。Full 保留真实危险动作的独立人工要求。只读、受限与原装进程沿用各自的边界。macOS 的受控出站和副本写回不覆盖 Windows。验证入口为 [Shell Auto](../../apps/service/test/isolated/windows-shell-auto.test.ts) 与 [Git Bash](../../apps/service/test/isolated/windows-original-bash-consent.test.ts)，需要 Windows 主机。
 
 ## 默认 Shell 与 macOS 的能力差距
 
 [普通权限宿主验证](../../native/windows-sandbox-runner/tests/installed_shell.rs)只在托管测试机上显式运行，使用 Windows 受限用户令牌和中等完整性级别，启动前与实际派发时均要求系统报告未提升。安装路径与依赖、拒绝提升权限、一次授权、取消与恢复由[原装 Job](../../packages/agent/test/isolated/jobs/windows-native-bash.test.ts)和[实际 Service](../../apps/service/test/isolated/windows-original-bash-consent.test.ts)核对。
+
+以下已记录的原装 Bash 免审或模型审批次数均为历史基线。新策略尚待真实 Windows 复验。
 
 分级审批提交 `13add2a97` 在 [Windows Server 2022](https://github.com/ferqx/kite-code/actions/runs/51642712073/job/159629078456) 和 [Windows Server 2025](https://github.com/ferqx/kite-code/actions/runs/51642712073/job/159629078875) 上通过原生诊断。每台普通用户宿主的原装 Git Bash 用例中，7 条普通命令免审，9 条危险命令各审核一次，人工审批 0 次。含糊答复和无效答复均未启动命令。提升权限的宿主仍无法启动原装进程。受限 PowerShell 与受限 Git Bash 各有 8 次预期审核，每组 3 条被拒脚本均未写入目标。首轮测试只替换运行开始时的审批器，未覆盖逐步绑定。复测改由回环提供方返回受控分级，实际模型准确性另见[真实模型测试](../../tests/e2e/live/model/README.md#危险-shell-自动审批)。
 
@@ -20,7 +22,7 @@ Auto 对已识别的危险 Shell Job 和额外作用范围执行[分级审批](a
 
 此前提交 `5bc4d89a9` 在 [Windows Server 2022](https://github.com/ferqx/kite-code/actions/runs/51628118925/job/159580405015) 和 [Windows Server 2025](https://github.com/ferqx/kite-code/actions/runs/51628118925/job/159580405429) 增验了同一路径的清理预览和删除。普通用户下，`git -C . clean -nd -- query.txt` 在只读任务中返回预览并保留文件，换成 `-fd` 后经一次审批由原装 Bash 执行，重开仍确认文件已删除。每台 7 条普通命令零审核，9 条危险命令各审核一次，只有一次转人工。两台均通过功能、目录、诊断和临时服务清理步骤，仅独立的正式资格检查返回 `default_effectful_platform_not_qualified`。Windows 使用受控审批响应，真实 OpenAI 模型结果见[本机验证](../plans/2026-12-24-rust-sandbox-shell-review.md#六实施结果与验证范围)。
 
-此前提交 `1c69e51a3` 在 [Windows Server 2022](https://github.com/ferqx/kite-code/actions/runs/51619555372/job/159551703459) 和 [Windows Server 2025](https://github.com/ferqx/kite-code/actions/runs/51619555372/job/159551703426) 验证了当前 Auto。每台普通用户宿主的 6 条普通命令均未请求模型审批或人工确认。其中 2 条由只读工作进程完成，另外 4 条使用原装 Bash，覆盖日期输出、追加文本、原安装内的管道和 PowerShell 删除预演。预演在两台主机上各续读一次，核实同一会话只有一个 Job、输出包含目标文件名、退出码为零且文件保留。
+此前提交 `1c69e51a3` 在 [Windows Server 2022](https://github.com/ferqx/kite-code/actions/runs/51619555372/job/159551703459) 和 [Windows Server 2025](https://github.com/ferqx/kite-code/actions/runs/51619555372/job/159551703426) 验证了当时的 Auto。每台普通用户宿主的 6 条普通命令均未请求模型审批或人工确认。其中 2 条由只读工作进程完成，另外 4 条使用原装 Bash，覆盖日期输出、追加文本、原安装内的管道和 PowerShell 删除预演。预演在两台主机上各续读一次，核实同一会话只有一个 Job、输出包含目标文件名、退出码为零且文件保留。
 
 上述历史验证中，每台的 8 条危险命令各请求一次审核。真实 Service 通过回环地址调用测试提供方，审批响应由夹具预设，审批记录落入 SQLite。批准的删除只执行一次，拒绝的复合命令、cmd 和 PowerShell 删除、越界写入与追加均未派发。一次无效答复终止执行，只有一次明确请求本人判断，人工拒绝后文件保留。提升权限宿主不能启动原装 Bash。此组用例验证审批路径和实际副作用，不衡量线上模型的判断准确率。
 
@@ -50,7 +52,7 @@ Windows 10 22H2 x64 是最低目标。当前 Windows Auto 未达到 macOS Auto �
 
 无资源等待、无审批且当前策略直接允许的内置只读 Shell 可在各自的 Tool 和 Job 授权后直接提交。提交事务仍核对权限版本，Job 独立判定运行范围，进程启动仍由 Windows Runner 执行。
 
-Windows Git Shell 的 Auto 隔离入口只执行已核定、无需启动 Bash 的操作。可证明的工作区 Git 和 rg 查询及无重定向的字面 echo 和 printf 复用已有的受限 PowerShell 工作进程，仅对已绑定的程序和字面参数生成调用，不传入用户的 Bash 源码。需要 Bash 解释器时，实际 Job 固定本机 Git for Windows 的原装 Bash。受信任工作区的有效 Auto 模式允许普通命令直接运行，包括 `date +%A` 和工作区内普通文件追加。命中危险效果时只审核实际 Job，审核材料注明当前用户的完整文件及联网能力。模型拒绝或审核失败时零派发，授权不明时保留带真实范围的单次人答。工作区内修改模式仍逐次确认。旧窄授权不能换算成原装进程权限，宿主已提升时拒绝启动。原装用户进程由 Job Object 管理生命周期，无法强制限制到工作区或离线网络，分类器也不能穷举任意代码的效果。下列旧审核和副本试验只记录当时的行为。
+Windows Git Shell 的 Auto 隔离入口只执行已核定、无需启动 Bash 的操作。可证明的工作区 Git 和 rg 查询及无重定向的字面 echo 和 printf 复用已有的受限 PowerShell 工作进程，仅对已绑定的程序和字面参数生成调用，不传入用户的 Bash 源码。需要 Bash 解释器时，实际 Job 固定本机 Git for Windows 的原装 Bash。受信任工作区的工作区内修改和 Auto 对真实原装进程均由用户逐次批准，包括 `date +%A` 和工作区内普通文件追加。卡片展示当前 Windows 用户的实际文件与联网能力。拒绝时零派发。[运行时](../../packages/agent/src/execution-runtime/authority.ts)对任一非 Full 的原装权限来源复核直接批准。旧窄授权不能换算成原装进程权限，宿主已提升时拒绝启动。原装用户进程由 Job Object 管理生命周期，无法强制限制到工作区或离线网络，分类器也不能穷举任意代码的效果。下列旧审核和副本试验只记录当时的行为。
 
 2026-12-07，Windows x64／Bun 1.4.4，以受控审核模型和真实 Service／SQLite／Shell 串行运行 [原装 Git Shell](../../apps/service/test/isolated/windows-original-bash-consent.test.ts)与[受限 Git Bash 和 PowerShell](../../apps/service/test/isolated/windows-shell-auto.test.ts)，四例通过。原装完整范围在等待审核时零派发，批准后向隔离目录准确写入一次，确认清理。高风险、严重风险和超时均无人工卡及未授权效果。受限只读查询、工作区范围和请求批准模式按原回归观察。本轮未重建正式安装制品。
 

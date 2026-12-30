@@ -69,7 +69,9 @@ for (const mode of ['auto', 'full', 'accept_edits'] as const)
     for (const d of decisions) {
       expect(d.allowed).toBe(false);
       expect(d.check).toBeUndefined();
-      expect(d.approval?.options?.[1]).toMatchObject({
+      expect(d.approval?.options).toHaveLength(1);
+      expect(d.approval?.options?.[0]).toMatchObject({
+        presentation: { label: '允许操作此应用' },
         kind: 'scope',
         contractId: 'builtin.gui.session',
       });

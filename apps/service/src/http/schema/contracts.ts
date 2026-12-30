@@ -601,6 +601,7 @@ export const schemas = {
         z.object({
           seq: sequence,
           grant: z.object({
+            familyRootSessionId: id.optional(),
             id,
             originStoreId: id,
             sessionId: id,

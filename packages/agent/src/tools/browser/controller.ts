@@ -1191,7 +1191,6 @@ export function createBrowserController(options: {
             ? {
                 action: 'navigate',
                 url: command.url,
-                ...(command.allSites ? { allSites: true } : {}),
                 waitUntil: 'domcontentloaded',
                 ...(command.expectedPage ? { expectedPage: { ...command.expectedPage } } : {}),
               }

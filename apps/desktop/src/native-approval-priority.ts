@@ -35,8 +35,12 @@ export function nativeApprovalPriority({
   const pendingExecutions = executions.filter(
     (execution) =>
       execution.kind !== 'model' &&
-      execution.status === 'planned' &&
-      execution.authorization?.dispatched !== true &&
+      ((execution.status === 'planned' && execution.authorization?.dispatched !== true) ||
+        (execution.status === 'running' &&
+          execution.kind === 'job' &&
+          execution.definitionId === 'shell.command' &&
+          execution.authorization?.human?.state === 'pending' &&
+          execution.authorization.human.interactionId.startsWith('shell-recovery-'))) &&
       execution.cancelRequestedAt === null &&
       execution.originStoreId === storeId &&
       execution.sessionId === session.id,

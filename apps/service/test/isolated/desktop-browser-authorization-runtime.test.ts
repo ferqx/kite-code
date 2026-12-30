@@ -39,7 +39,7 @@ type Scenario = {
   mode: PermissionMode;
   nested?: boolean;
   windowsGuest?: boolean;
-  siteChoice?: 'once' | 'site' | 'all' | 'deny';
+  siteChoice?: 'site' | 'deny' | 'deny-navigation';
   review?: 'approve' | 'reject' | 'invalid';
   hardDenied?: boolean;
   ackLost?: boolean;
@@ -227,9 +227,21 @@ async function runScenario(options: Scenario) {
                 description: '观察测试网页',
                 code:
                   "var page = await browser.open('https://example.test/'); await page.snapshot();" +
-                  (options.siteChoice && options.siteChoice !== 'deny'
-                    ? "await page.navigate('https://example.test/again');await page.navigate('https://other.test/next');"
-                    : ''),
+                  (options.siteChoice === 'deny-navigation'
+                    ? "await page.navigate('https://other.test/declined'); await page.navigate('https://example.test/not-run');"
+                    : options.siteChoice === 'site'
+                      ? [
+                          'https://EXAMPLE.test:443/again?x=1',
+                          'https://other.test/next',
+                          'https://example.test/return',
+                          'https://other.test/second',
+                          'https://example.test:8443/form',
+                          'https://example.test:8443/done',
+                          'https://example.test/back',
+                        ]
+                          .map((url) => `await page.navigate(${JSON.stringify(url)});`)
+                          .join('')
+                      : ''),
               }
             : { url: 'https://example.test/' },
         ),
@@ -362,9 +374,11 @@ async function runScenario(options: Scenario) {
       expect(card.definitionId).toBe('browser.open');
       expect(card.request).toMatchObject({
         options: [
-          { kind: 'once' },
-          { scope: { origin: 'https://example.test' } },
-          { scope: { origin: '*' } },
+          {
+            kind: 'scope',
+            presentation: { label: '允许访问此网站' },
+            scope: { origin: 'https://example.test' },
+          },
         ],
       });
       expect(starts).toBe(0);
@@ -380,33 +394,33 @@ async function runScenario(options: Scenario) {
           interactionId: card.id,
           expectedRevision: card.revision,
           answer:
-            options.siteChoice === 'deny'
+            options.siteChoice === 'deny' ||
+            (options.siteChoice === 'deny-navigation' && ordinal === 1)
               ? { kind: 'approval', decision: 'deny' }
               : {
                   kind: 'approval',
                   decision: 'approve',
-                  optionId:
-                    options.siteChoice === 'once'
-                      ? 'once'
-                      : options.siteChoice === 'all'
-                        ? (card.request as { options: { optionId: string }[] }).options[2]!.optionId
-                        : fixtureScopeOption(card.request),
+                  optionId: fixtureScopeOption(card.request),
                 },
         });
       };
       await choose(card, 0);
       const expected =
-        options.siteChoice === 'once'
-          ? ['https://example.test', 'https://other.test']
-          : options.siteChoice === 'site'
+        options.siteChoice === 'site'
+          ? ['https://other.test', 'https://example.test:8443']
+          : options.siteChoice === 'deny-navigation'
             ? ['https://other.test']
             : [];
+      let previous = card.id;
       for (const [i, origin] of expected.entries()) {
-        await until(async () => (await pending()).some((c) => c.id !== card.id));
+        await until(async () => (await pending()).some((c) => c.id !== previous));
         const next = (await pending())[0]!;
+        previous = next.id;
         expect(next.definitionId).toBe('browser.navigate');
         expect(next.request).toMatchObject({
-          options: [{ kind: 'once' }, { scope: { origin } }, { scope: { origin: '*' } }],
+          options: [
+            { kind: 'scope', presentation: { label: '允许访问此网站' }, scope: { origin } },
+          ],
         });
         await choose(next, i + 1);
       }
@@ -422,7 +436,7 @@ async function runScenario(options: Scenario) {
     expect(interactions.filter((interaction) => interaction.kind === 'question')).toEqual([]);
     if (options.windowsGuest)
       expect(interactions).toHaveLength(
-        options.siteChoice === 'once' ? 3 : options.siteChoice === 'site' ? 2 : 1,
+        options.siteChoice === 'site' ? 3 : options.siteChoice === 'deny-navigation' ? 2 : 1,
       );
     else expect(interactions).toEqual([]);
     if (options.siteChoice === 'deny') {
@@ -446,8 +460,18 @@ async function runScenario(options: Scenario) {
       const executions = await store.listExecutions('session');
       if (options.windowsGuest) {
         expect(pageOperations).toBeGreaterThan(0);
+        if (options.siteChoice === 'site') {
+          const navigation = executions.filter((e) => e.definitionId === 'browser.navigate');
+          expect(navigation).toHaveLength(7);
+          expect(navigation.every((e) => e.status === 'succeeded')).toBe(true);
+        }
+        if (options.siteChoice === 'deny-navigation') {
+          const navigation = executions.filter((e) => e.definitionId === 'browser.navigate');
+          expect(navigation).toHaveLength(1);
+          expect(navigation[0]?.authorization?.dispatched).not.toBe(true);
+        }
         expect(executions.find((e) => e.definitionId === 'browser.execute')?.status).toBe(
-          'succeeded',
+          options.siteChoice === 'deny-navigation' ? 'failed' : 'succeeded',
         );
       }
       const open = executions.find((execution) => execution.definitionId === 'browser.open')!;
@@ -586,7 +610,13 @@ for (const existingFailure of ['missing', 'mismatch'] as const)
 test('Windows browser_execute runs a WASM cell through the authorized desktop page job', () =>
   runScenario({ mode: 'auto', nested: true, windowsGuest: true }));
 
-for (const siteChoice of ['once', 'site', 'all', 'deny'] as const)
+for (const mode of ['auto', 'full', 'accept_edits'] as const)
+  test(
+    'browser consent site ' + mode,
+    () => runScenario({ mode, nested: true, windowsGuest: true, siteChoice: 'site' }),
+    20000,
+  );
+for (const siteChoice of ['deny', 'deny-navigation'] as const)
   test(
     'browser consent ' + siteChoice,
     () => runScenario({ mode: 'auto', nested: true, windowsGuest: true, siteChoice }),

@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
+import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
@@ -38,6 +39,16 @@ test('a durable exact file grant covers a later batch after reopening; once stay
   const calls: Record<string, readonly Call[]> = {
     create: [{ name: 'write_file', input: { path, content: 'first\nmarker\n' } }],
     read: [{ name: 'read_file', input: { path } }],
+    reread: [{ name: 'read_file', input: { path } }],
+    export: ['one.txt', 'two.csv'].map((name) => ({
+      name: 'write_file',
+      input: { path: join(external, name), content: name },
+    })),
+    'next-export': [
+      { name: 'write_file', input: { path: join(external, 'three.txt'), content: 'next' } },
+    ],
+    blank: [{ name: 'write_file', input: { path, content: '   ' } }],
+    truncate: [{ name: 'write_file', input: { path, content: '' } }],
     edit: [edit('first', 'second'), edit('marker', 'checked')],
     sibling: [{ name: 'write_file', input: { path: other, content: 'must not be written' } }],
     'second-session': [edit('second', 'wrong')],
@@ -101,6 +112,7 @@ test('a durable exact file grant covers a later batch after reopening; once stay
     const host = createDefaultProcessConfiguration({ profile, userConfigurationPath: settings });
     const runtime = createRuntime({
       store,
+      artifacts: createArtifactStore({ profile, store }),
       workspaceSerialLocks,
       extensions: host.extensions,
       permissions: host.permissions!,
@@ -184,7 +196,7 @@ test('a durable exact file grant covers a later batch after reopening; once stay
     expect(create.definitionId).toBe('files.write');
     expect(existsSync(path)).toBe(false);
     const scope = readApprovalOptions(create.request).find((option) => option.kind === 'scope');
-    expect(scope?.presentation.label).toBe('允许后续编辑');
+    expect(scope?.presentation.label).toBe('允许后续执行');
     await answer(create, scope!.optionId);
     await settled('create');
     expect((await runtime.getExecution(create.executionId))?.status).toBe('succeeded');
@@ -193,13 +205,19 @@ test('a durable exact file grant covers a later batch after reopening; once stay
     await run('read');
     const read = await pending();
     expect(read.definitionId).toBe('files.read');
-    expect(readApprovalOptions(read.request).map(({ kind }) => kind)).toEqual(['once']);
-    await answer(read, 'once');
+    const readOptions = readApprovalOptions(read.request);
+    expect(readOptions.map(({ kind }) => kind)).toEqual(['once', 'scope']);
+    expect(readOptions[1]!.presentation).toEqual({ label: '允许后续执行', details: [] });
+    await answer(read, readOptions[1]!.optionId);
     await settled('read');
 
     const owner = { expectedStoreId, subjectId, sessionId: 'a' };
     const saved = await store.listPermissionGrants(owner);
-    expect(saved.items).toHaveLength(1);
+    expect(saved.items).toHaveLength(2);
+    expect(
+      saved.items.find((item) => item.grant.definitionId === 'files.read')?.grant.presentation
+        .details,
+    ).toContain(path);
     await runtime.close();
     await workspaceSerialLocks.close();
     await store.close();
@@ -208,8 +226,34 @@ test('a durable exact file grant covers a later batch after reopening; once stay
     runtime = openRuntime();
     expect((await store.listPermissionGrants(owner)).items).toEqual(saved.items);
 
+    // First read before restart plus eleven turns of nine independent reads.
+    for (let i = 1; i <= 11; i++) {
+      const id = i === 1 ? 'reread' : 'reread-' + i;
+      calls[id] = Array.from({ length: 9 }, () => ({ name: 'read_file', input: { path } }));
+      await run(id);
+      await settled(id);
+      const reads = (await store.listExecutions('a', 200)).filter(
+        (e) => e.originCommandId === id && e.definitionId === 'files.read',
+      );
+      expect(reads).toHaveLength(9);
+      expect(reads.every((e) => e.status === 'succeeded')).toBe(true);
+    }
+    expect((await store.listPermissionGrants(owner)).items).toEqual(saved.items);
+    expect(
+      (await store.listExecutions('a', 200)).find(
+        (e) => e.originCommandId === 'reread' && e.definitionId === 'files.read',
+      )?.status,
+    ).toBe('succeeded');
+    for (const operation of ['truncate', 'blank']) {
+      await run(operation);
+      const truncation = await pending();
+      expect(readApprovalOptions(truncation.request).map((o) => o.kind)).toEqual(['once']);
+      await answer(truncation);
+      await settled(operation);
+      expect(readFileSync(path, 'utf8')).toBe('first\nmarker\n');
+    }
     const verifyBatch = async (originCommandId: string, grantId: string | null) => {
-      const edits = (await store.listExecutions('a')).filter(
+      const edits = (await store.listExecutions('a', 200)).filter(
         (e) => e.definitionId === 'files.edit' && e.originCommandId === originCommandId,
       );
       expect(edits).toHaveLength(2);
@@ -239,7 +283,10 @@ test('a durable exact file grant covers a later batch after reopening; once stay
     };
     await run('edit');
     await settled('edit');
-    await verifyBatch('edit', saved.items[0]!.grant.id);
+    await verifyBatch(
+      'edit',
+      saved.items.find((i) => i.grant.definitionId === 'files.write')!.grant.id,
+    );
     expect(readFileSync(path, 'utf8')).toBe('second\nchecked\n');
 
     await run('sibling');
@@ -279,6 +326,22 @@ test('a durable exact file grant covers a later batch after reopening; once stay
     expect(readFileSync(path, 'utf8')).toBe('third\nonce-marker\n');
     expect((await store.listPermissionGrants(owner)).items).toHaveLength(0);
 
+    await run('export');
+    const exporting = await pending();
+    // A single-file card never silently grants its entire directory.
+    const exportOptions = readApprovalOptions(exporting.request);
+    expect(exportOptions.map((o) => o.presentation.label)).toEqual(['允许一次', '允许后续执行']);
+    await answer(exporting, exportOptions[1]!.optionId);
+    const secondExport = await pending();
+    expect(secondExport.id).not.toBe(exporting.id);
+    await answer(secondExport, 'once');
+    await settled('export');
+    expect(readFileSync(join(external, 'one.txt'), 'utf8')).toBe('one.txt');
+    expect(readFileSync(join(external, 'two.csv'), 'utf8')).toBe('two.csv');
+    await run('next-export');
+    await answer(await pending());
+    await settled('next-export');
+    expect(existsSync(join(external, 'three.txt'))).toBe(false);
     await run('later-edit');
     const laterEdit = await pending();
     expect(laterEdit.definitionId).toBe('files.edit');
@@ -293,4 +356,4 @@ test('a durable exact file grant covers a later batch after reopening; once stay
     provider.stop(true);
     rmSync(root, { recursive: true, force: true });
   }
-}, 20000);
+}, 180000);

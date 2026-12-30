@@ -1,5 +1,7 @@
 # 独立终端消费者
 
+[审批面板](approval-panel.tsx)按原卡核对父子 MCP 身份。只展示宿主登记的服务和操作，不将远端输入中的路径或命令作为目标。核实网站来源或应用后，审批卡只提供「允许访问此网站」或「允许操作此应用」和拒绝。授权在当前会话内有效，切换来源或应用时单独确认。恢复旧卡使用共享客户端核实的单站范围，忽略已退役的全站选项。网站审批展示来源，排队中的导航预览不展开完整网址。新普通卡显示允许一次、可选的允许后续执行及拒绝，待办选择器合并相同授权申请并使用文件目标或 MCP 名称，不展示子会话 ID。授权目录保留可核实的 MCP 服务和操作名称。[真实 PTY](../../test/isolated/tui/approval-presentation.test.ts)核对选项、翻页、草稿和取消。MCP 选项不重复渲染选中标签。卡片草稿未清空时 Enter 不隐式签发许可，明确答复后使用原数据库重新启动 PTY 核对历史和零重放。
+
 [生成图片的工具卡](execution-projection.tsx)只对准确内置绑定的成功回执显示原文件名和 `/export image` 命令。[导出控制](controller/commands.ts)按原会话和选择代次申请[宿主保存](../../../../apps/cli/host/image-export.ts)，切换后丢弃旧回执，普通 `/export` 仍只使用已加载的文本。[导出回归](../../test/tui/export.test.ts)
 
 直接引导和明确恢复在提交时读取当前会话选择的模型及推理档位，校对所选会话与草稿归属后将选择封存进原命令。[共享模型规则](../../../../docs/handbook/features/models-and-configuration.md#生效与限制) · [控制器回归](../../test/tui/controller.test.tsx)
@@ -22,7 +24,7 @@
 
 Host 从同 Scope 的公开 SessionView 取得原 owner，并提供当前已认证连接实例；[活动资格](controller.ts)只在有未终结记录时比较它们。不同实例显示当前连接无法核实、仍可能在另一执行者运行，停止 Working／Thinking 及工具／子任务活动动画，保完整正文与原状态；不声明 owner 死亡、任务已中断或取消已完成，不自动恢复。缺少这些可选事实的旧 Port 保原观察行为，已经完成的历史不因此标未知。
 
-[子卡投影](execution-projection.tsx)识别准确注册的 `task.spawn`／`task.follow_up` v1 carrier，保留旧 `task`／`task.execute` 历史。无 preset 的新协作者不要求 role 参数；名称只作展示。稳定 child Session 的多轮历史分别通过 `child-start-${carrier.id}` 的唯一原 Run 关联，只显示同 Store／Session／Run／rootWork 的工具与审批，不将另一轮待审批展示在旧卡上；正在取消和已终态 carrier 不显示活动批准提示。准确人工 pending 优先显示“等待你的批准”。当前根会话准确活动 Run 的交互自动聚焦；child 卡通过 Ctrl+B 明确选择，Ctrl+B 后 Esc 返回父输入，原批准／问题答复仍绑定原卡和 revision。公开 Run 的 `carrierExecutionId` 沿准确启动／续接和封存报告父 Run 证明 report 后续轮；只把同 carrier／Store／rootWork 的步骤归入原卡，人工状态还须来自唯一活动 Run 的准确 authorization。旧 DTO 缺证明时保守不归入后续轮，不猜最新 Run；子完整日志仍按原只读入口可读。
+[子卡投影](execution-projection.tsx)识别准确注册的 `task.spawn`／`task.follow_up` v1 carrier，保留旧 `task`／`task.execute` 历史。无 preset 的新协作者不要求 role 参数；名称只作展示。稳定 child Session 的多轮历史分别通过 `child-start-${carrier.id}` 的唯一原 Run 关联，只显示同 Store／Session／Run／rootWork 的工具与审批，不将另一轮待审批展示在旧卡上；正在取消和已终态 carrier 不显示活动批准提示。准确人工 pending 优先显示“等待你的批准”。当前根会话准确活动 Run 的交互自动聚焦；child 卡通过 Ctrl+B 明确选择，审批列表只展示工具标识与子卡原会话 ID，不读取参数、标题或描述，Ctrl+B 后 Esc 返回父输入，原批准／问题答复仍绑定原卡和 revision。公开 Run 的 `carrierExecutionId` 沿准确启动／续接和封存报告父 Run 证明 report 后续轮；只把同 carrier／Store／rootWork 的步骤归入原卡，人工状态还须来自唯一活动 Run 的准确 authorization。旧 DTO 缺证明时保守不归入后续轮，不猜最新 Run；子完整日志仍按原只读入口可读。
 
 [Ink 回归](../../test/tui/execution-ink-projection.test.tsx)实际验证新建／追问卡、同 Session 两轮步骤与审批隔离及等待文案；[80×24 PTY](../../test/isolated/tui/executions.test.ts)实际验证原准确 Job 停止、完整分页输出和父普通结束后的 child 日志。新增[六工具80×24 PTY](../../test/isolated/tui/collaboration.test.ts)在真实 Service/Runtime/SQLite 上通过正式按键核双 child 独立待批、父输入保持、准确批准 A、稳定 A Session 新 Run、旧卡停止不改投 A2、准确批准 A2 与停止 B。原8秒单等待预算保留；与原完整日志门禁组合2项通过。迟到旧答案的真实桥接与冷重开零重放归 Desktop 窗口门禁，不由投影单测替代。
 

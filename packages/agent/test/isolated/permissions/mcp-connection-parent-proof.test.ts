@@ -8,7 +8,7 @@ import type { Json } from '../../../src/storage/types';
 
 const sha = (data: Json) => createHash('sha256').update(canonicalJson(data)).digest('hex');
 const source = { serverId: 'mcp-workspace', serverName: 'owned', sourceKind: 'workspace' };
-const approvalRequest = { mcpConnectionApproval: source };
+const approvalRequest = { reason: 'approval_required', mcpConnectionApproval: source };
 const digest = 'd'.repeat(64);
 const oldInput = { serverId: source.serverId };
 const newInput = {

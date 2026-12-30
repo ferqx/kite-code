@@ -771,26 +771,31 @@ async function setManaged(
   return identity;
 }
 
-test('ordinary Web Search sends once without default Auto review and retains Ask and Full', async () => {
-  for (const mode of ['auto', 'accept_edits', 'full'] as const) {
-    const f = await fixture(null, true, false, undefined, undefined, undefined, {
-      ordinarySearch: true,
-    });
-    try {
-      await setManaged(f, mode);
-      await f.run('search', 'Find sources for the owned public query');
-      if (mode === 'accept_edits') {
-        const card = await f.pending();
-        expect(card.definitionId).toBe('web.search');
-        expect(f.searchQueries).toEqual([]);
-        await f.approve(card);
-      }
-      await f.runtime.waitForCommand('search', { timeoutMs: 5000 });
-      expect(f.authReviews).toHaveLength(0);
-      expect(f.searchQueries).toEqual(['owned public query']);
-    } finally {
-      await f.close();
+test.each([
+  'auto',
+  'accept_edits',
+  'full',
+] as const)('ordinary Web Search sends once without default Auto review in %s', async (mode) => {
+  const f = await fixture(null, true, false, undefined, undefined, undefined, {
+    ordinarySearch: true,
+  });
+  try {
+    await setManaged(f, mode);
+    await f.run('search', 'Find sources for the owned public query');
+    if (mode === 'accept_edits') {
+      const card = await f.pending();
+      expect(card.definitionId).toBe('web.search');
+      expect(card.request).toMatchObject({
+        options: [{ kind: 'once' }, { contractId: 'builtin.web.search-provider' }],
+      });
+      expect(f.searchQueries).toEqual([]);
+      await f.approve(card);
     }
+    await f.runtime.waitForCommand('search', { timeoutMs: 5000 });
+    expect(f.authReviews).toHaveLength(0);
+    expect(f.searchQueries).toEqual(['owned public query']);
+  } finally {
+    await f.close();
   }
 }, 20000);
 
@@ -799,7 +804,7 @@ test.each([
   ['{"api_key":"synthetic-fixture-only"}', 0],
   ['100% complete token%3Dsynthetic-fixture-only', 0],
 ] as const)(
-  'Auto holds sensitive search before dispatch: %s',
+  'Auto rejects sensitive search before dispatch: %s',
   async (query, reviews) => {
     const f = await fixture(null, true, false, undefined, undefined, undefined, {
       ordinarySearch: true,
@@ -809,14 +814,15 @@ test.each([
     try {
       await setManaged(f, 'auto');
       await f.run('search', 'Find sources');
-      const card = await f.pending();
-      expect(card.definitionId).toBe('web.search');
+      await f.runtime.waitForCommand('search', { timeoutMs: 5000 });
       expect(f.searchQueries).toEqual([]);
       expect(f.authReviews).toHaveLength(reviews);
-
-      await f.approve(card);
-      await f.runtime.waitForCommand('search', { timeoutMs: 5000 });
-      expect(f.searchQueries).toEqual([query]);
+      const executions = await f.store.listExecutions('s');
+      expect(executions.find((e) => e.definitionId === 'web.search')).toMatchObject({
+        status: 'failed',
+        authorization: { dispatched: false },
+        result: { details: { reason: 'action_review_private_target', adapterAttempted: false } },
+      });
     } finally {
       await f.close();
     }

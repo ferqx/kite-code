@@ -185,6 +185,30 @@ export type McpPublicationReservation = {
   ): Promise<'ended' | 'unknown'>;
 };
 export interface McpScopedSourceResolution {
+  /** A waiter only observes the original Tool. It can never cancel its owner. */
+  awaitOpening?(signal: AbortSignal): Promise<void>;
+  /** Match one active, approved root connection to an actual direct child Run. */
+  borrow?(
+    consumer: {
+      sessionId: string;
+      runId: string;
+      workspaceId: string;
+      rawEntryDigest: string;
+      connectionExecutionId: string;
+      catalogueGeneration?: number;
+      onSameStep?: (spawnId: string) => void;
+    },
+    signal?: AbortSignal,
+  ): Promise<
+    | {
+        grantId: string;
+        sessionId: string;
+        connectionExecutionId: string;
+        identity: string;
+        serverId: string;
+      }
+    | undefined
+  >;
   /** Actual source display name only; never authorization evidence. */
   label?: string;
   loginAfterToolFailure?: (context: ToolContext) => Promise<Json>;
@@ -298,6 +322,7 @@ export type Ticket = {
   holderEpoch?: number;
   holderRef?: string;
   newEntry?: Entry;
+  openingSource?: McpScopedSourceResolution;
   mode: 'opening' | 'replacing' | 'publishing' | 'quarantined';
   bootstrapId?: string;
   bootstrapExecutionId?: string;

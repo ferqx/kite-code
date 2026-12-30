@@ -16,7 +16,10 @@ import type {
   ToolResult,
 } from '@kite-ai/agent/extensions';
 
-type Host = Pick<AgentRuntime, 'getExecution' | 'getRun' | 'getCommand' | 'readRunExtensionRecord'>;
+type Host = Pick<
+  AgentRuntime,
+  'getExecution' | 'getRun' | 'getCommand' | 'getSession' | 'readRunExtensionRecord'
+>;
 type Intent = BrowserOpenIntent;
 type Proposal = {
   requestId: string;
@@ -340,7 +343,20 @@ export function createDesktopBrowserAuthorization(options: {
       root.subjectId !== origin.subjectId
     )
       throw Error('browser_page_grant_scope_invalid');
-    return { ...own, taskRunId: run.id, subjectId: origin.subjectId };
+    // Only the selected root can stand in for a direct child at page creation.
+    // The page, grant, work records and all subsequent operations stay child-owned.
+    const child =
+      root.sessionId && root.sessionId !== own.sessionId
+        ? await host.getSession(own.sessionId)
+        : null;
+    const verifiedRootSessionId =
+      child?.id === own.sessionId &&
+      origin.sessionId === own.sessionId &&
+      child.parentSessionId === root.sessionId &&
+      child.rootSessionId === root.sessionId
+        ? root.sessionId
+        : undefined;
+    return { ...own, taskRunId: run.id, subjectId: origin.subjectId, verifiedRootSessionId };
   }
   async function dispatchProof(
     context: ToolContext,
@@ -738,6 +754,9 @@ export function createDesktopBrowserAuthorization(options: {
                 requestId: saved.requestId,
                 storeId: saved.storeId,
                 sessionId: saved.sessionId,
+                ...(own.verifiedRootSessionId
+                  ? { verifiedRootSessionId: own.verifiedRootSessionId }
+                  : {}),
                 executionId: saved.executionId,
                 taskRunId: own.taskRunId,
                 browserId: saved.key,
@@ -799,12 +818,6 @@ export function createDesktopBrowserAuthorization(options: {
               requestId: saved.requestId,
               executionId: own.id,
               authorizationDigest: authorized.digest,
-              ...(context.dispatchAuthorization?.acceptedGrant?.contractId ===
-                'builtin.browser.session' &&
-              object(context.dispatchAuthorization.acceptedGrant.scope) &&
-              context.dispatchAuthorization.acceptedGrant.scope.origin === '*'
-                ? { allSites: true }
-                : {}),
             },
             context.signal,
           ),

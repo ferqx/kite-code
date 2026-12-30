@@ -187,6 +187,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         NonNullable<RuntimeOptions['resolveChildRunConfiguration']>
       >[0]['parentTools'];
       inheritDynamicMcp?: boolean;
+      inheritReadMcp?: boolean;
       optionalProviderTools?: readonly string[];
       readOnlyTask?: boolean;
       readOnlyTaskDescription?: string;
@@ -226,6 +227,10 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         activeSnapshot?.mcpHumanConnectionReviewHandoff,
         recovery?.mcpHumanConnectionReviewHandoff,
       );
+      // Existing Runs keep their original connection consent boundary.
+      const mcpHttpHandoff =
+        recovery?.mcpHttpHandoff ??
+        (!existingRunIdentity || activeSnapshot?.mcpHttpHandoff === true);
       const shellReviewEquivalence = true;
       const frozenCapabilities = recovery?.actualCapabilities ?? activeSnapshot?.actualCapabilities;
       const hasFrozenTool = (id: string, extensionId: string) =>
@@ -771,6 +776,23 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               .map((entry) => managedPluginMcpServerId(entry.pluginId, entry.name))
           : [],
       );
+      const readOnlyMcp = selection?.readOnlyTask === true;
+      const parentCatalogue =
+        readOnlyMcp &&
+        selection?.inheritReadMcp &&
+        builtinPolicy &&
+        savedServiceSnapshot(selection.mcpParent?.parentRun?.configuration)?.modelBindingDigest ===
+          contextTokenModelBindingDigest &&
+        selection.parentTools?.some(
+          (tool) =>
+            tool.extensionId === 'builtin.mcp.discovery' &&
+            tool.id === 'mcp.tools.search' &&
+            tool.version === '1',
+        ) &&
+        allowedTool('mcp.tools.search') &&
+        !effective.tools?.some((t) => t.id === 'mcp.tools.search' && t.enabled === false)
+          ? selection.parentTools
+          : [];
       const selectedMcp = mcp.select(
         workspaceUnavailable ? [] : settings.programmaticMcp(mcpRegistry.servers),
         toolIds,
@@ -780,9 +802,27 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         })),
         appIds,
         mcpSources.pluginAuthorization.connections,
+        {
+          readOnly: readOnlyMcp,
+          recipient: contextTokenModelBindingDigest,
+          readBindings: selectedSources.readBindings,
+          allowed(serverId, id, version) {
+            return (
+              !readOnlyMcp ||
+              (allowedTool(id) &&
+                !effective.tools?.some((t) => t.id === id && t.enabled === false) &&
+                parentCatalogue.some(
+                  (tool) =>
+                    tool.id === id &&
+                    tool.version === version &&
+                    tool.extensionId === 'builtin.mcp.remote.' + serverId,
+                ))
+            );
+          },
+        },
       );
       const toolLabels =
-        recovery || !appIds.size
+        readOnlyMcp || recovery || !appIds.size
           ? []
           : await mcpSources.pluginAuthorization.connections.displayNames(
               command.originStoreId,
@@ -1286,8 +1326,10 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           recoveryRunIdentity: existingRunIdentity,
           mcpConnectionReviewHandoff,
           mcpHumanConnectionReviewHandoff,
+          mcpHttpHandoff,
           shellReviewEquivalence,
           ...(defaultAutoReview ? { defaultAutoReview } : {}),
+          childTask: !!selection?.parentTools || !!session.parentSessionId,
           trustedExtensions: runExtensions,
           readOnlyTask: selection?.readOnlyTask === true,
           workspaceUnavailable: withoutWorkspace,
@@ -1417,8 +1459,10 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
                 recoveryRunIdentity: { runId: input.run.id, sessionId: input.session.id },
                 mcpConnectionReviewHandoff,
                 mcpHumanConnectionReviewHandoff,
+                mcpHttpHandoff,
                 shellReviewEquivalence,
                 ...(defaultAutoReview ? { defaultAutoReview } : {}),
+                childTask: !!selection?.parentTools || !!session.parentSessionId,
                 trustedExtensions: extensions,
                 readOnlyTask: selection?.readOnlyTask === true,
               });
@@ -1638,7 +1682,8 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
                     allowedTool(id) &&
                     (!selection?.toolIds ||
                       selection.toolIds.includes(id) ||
-                      selection.inheritDynamicMcp === true) &&
+                      selection.inheritDynamicMcp === true ||
+                      (readOnlyMcp && parentCatalogue.some((tool) => tool.id === id))) &&
                     !effective.tools?.some((tool) => tool.id === id && tool.enabled === false),
                 ),
               ],
@@ -1717,6 +1762,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             ...(rootSelection ? { executionRoot: rootSelection.binding as unknown as Json } : {}),
             modelBindingDigest: modelBindingDigest(selected),
             mcpConnectionReviewHandoff: true,
+            ...(mcpHttpHandoff ? { mcpHttpHandoff: true } : {}),
             ...(mcpHumanConnectionReviewHandoff ? { mcpHumanConnectionReviewHandoff: 1 } : {}),
             shellReviewEquivalence: 1,
             shellReviewWorktree: 1,

@@ -916,7 +916,8 @@ export function webRecoveryPermissions(
               : [],
           )
         : [];
-      const scopeWithPolicy = (offer: GrantOffer) =>
+      // Labels can change independently of the approved operation.
+      const scopeWithPolicy = ({ presentation: _presentation, ...offer }: GrantOffer) =>
         canonicalJson({
           ...offer,
           policyBindings: offer.policyBindings.map(

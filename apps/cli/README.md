@@ -1,5 +1,7 @@
 # CLI 与 TUI
 
+[标准输入审批](src/stdio-interactions.ts)只接受当前交互提供并通过绑定校验的选项。approve 表示单次，只有唯一的后续选项时才提示 approve future，提交仍使用原 ID。网站和应用分别用 `approve site` 和 `approve app`，也可用 `deny`。这两类卡不接受裸 `approve`。恢复旧网站卡时只接受原单站选项，旧全站选项不能再提交。交互终端优先显示可核实的操作和目标。无法简化的特殊确认及管道保留原始结构化详情。空行或 EOF 保持等待。无法核对 MCP 目标时可拒绝或保持等待，不提示批准。见[授权回归](test/stdio-grants.test.ts)。
+
 新执行按[权限契约](../../docs/active/authorization.md)处理。默认 Auto 会审核危险 Shell Job 和已接入的非 Shell 风险操作。等待、拒绝和执行结果归属原操作。普通操作沿用本地权限。需要本人决定时仍显示原单次权限卡。旧模型审批状态仅供历史回放。快速模型的用途不再包含审批。
 
 [CLI](host/index.ts) 与 [TUI](host/tui.tsx) 在本地显式选择项目的新会话中使用 Service 的 projectCommandId。显式重新添加已移除的项目时使用新 ID，已登记的同一目录复用现有项目。共享服务固定的工作区、无参数当前目录、恢复和状态读取均不据此授信。显式 --trust-workspace 保留权限控制回执和原范围。

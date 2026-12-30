@@ -1880,7 +1880,7 @@ test('a later Run rechecks blank-page renderer initialization instead of reusing
 });
 
 for (const allSites of [false, true])
-  test('agent page top-level navigation follows site grant allSites=' + allSites, async () => {
+  test('agent page navigation remains site-only with legacy allSites=' + allSites, async () => {
     const f = fixture();
     try {
       const requestId = await f.prepare();
@@ -1929,19 +1929,17 @@ for (const allSites of [false, true])
           },
         };
         contents.emit('will-frame-navigate', e);
-        expect(blocked).toBe(!allSites && new URL(url).origin !== 'https://example.test');
+        expect(blocked).toBe(new URL(url).origin !== 'https://example.test');
         blocked = false;
         contents.emit('will-redirect', e, url, false, true);
-        expect(blocked).toBe(!allSites && new URL(url).origin !== 'https://example.test');
+        expect(blocked).toBe(new URL(url).origin !== 'https://example.test');
       }
       f.ports[0]!.waitForDocument = async () => false;
       const read = () =>
         f.host
           .request({ op: 'cdp', leaseId: lease.leaseId, method: 'Page.getFrameTree' })
           .catch((e: Error) => e.message);
-      expect(await read()).toBe(
-        allSites ? 'browser_page_document_not_ready' : 'browser_page_cross_origin_blocked',
-      );
+      expect(await read()).toBe('browser_page_cross_origin_blocked');
       expect(await read()).toBe('browser_page_document_not_ready');
       const cleared = {
         op: 'clearSiteGrants',
@@ -1964,7 +1962,7 @@ for (const allSites of [false, true])
         );
         return blocked;
       };
-      expect(redirect()).toBe(!allSites);
+      expect(redirect()).toBe(true);
       await f.host.request(cleared);
       expect(redirect()).toBe(true);
       expect(await read()).toBe('browser_page_site_permission_revoked');

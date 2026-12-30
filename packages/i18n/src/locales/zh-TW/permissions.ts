@@ -15,7 +15,7 @@ export default {
   'name': '權限',
   'projectAccessRevoked': '專案存取權已撤銷，訊息未傳送。',
   'fullTitle': '啟用完整存取？',
-  'fullDescription': '執行命令、存取檔案與連線至網際網路將不再逐項要求核准。',
+  'fullDescription': '命令可在沙箱外以你的身分執行，存取工作區外的檔案和網路。部分操作仍需確認。',
   'fileRisk': '檔案可能被覆寫或刪除',
   'privacyRisk': '敏感資料可能外洩，後果難以復原',
   'fullConfirm': '啟用完整存取',

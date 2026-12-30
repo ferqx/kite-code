@@ -132,7 +132,7 @@ try {
   await key('\x1b');
   await wait('New Run >');
   await send('owned-1');
-  await wait('❯ 仅此次');
+  await wait('❯ 允许一次');
   await pump();
   assert.equal(
     (
@@ -144,7 +144,7 @@ try {
   );
   assert.equal(existsSync(join(input.workspace, 'effects')), false);
   await key('\x1b[B');
-  await wait('本会话内相同命令');
+  await wait('允许后续执行');
   await key('\r');
   await wait('interaction.answer: applied');
   await pump();
@@ -168,14 +168,14 @@ try {
   await key('\x1b');
   await wait('New Run >');
   await send('New task: owned-3');
-  await wait('本会话内相同命令');
+  await wait('允许后续执行');
   await key('\x03');
   await pump();
   await wait('Session a · Idle');
   await wait('Current task · Cancelled');
   await wait('New Run >');
   await send('New task: owned-4');
-  await wait('本会话内相同命令');
+  await wait('允许后续执行');
   const pendingBeforeMode = rows(
     "select id,run_id from interaction where definition_id='shell.execute' and state='pending'",
   ) as { id: string; run_id: string }[];

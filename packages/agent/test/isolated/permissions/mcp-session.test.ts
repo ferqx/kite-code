@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { type CapabilityDescription, createUntrustedMcpTool } from '../../../src/permissions';
+import { mcpQueryEvidence } from '../../../src/permissions/mcp-evidence';
 import { mcpQueryOffer, mcpSessionOffer } from '../../../src/permissions/mcp-session';
 import type { Json } from '../../../src/storage';
 
@@ -26,10 +27,18 @@ const tool = (name = 'lookup', destructiveHint = false): CapabilityDescription =
   }),
 });
 test('MCP grants pin the registration, definition and operation without storing private arguments', () => {
-  const input = { projectId: 'private-project', operation: 'find', query: 'private-query' };
+  const input = { projectId: 'private-project', query: 'alpha' };
+  // Generic operations and private search terms cannot acquire a reusable permission.
+  expect(
+    mcpSessionOffer(tool(), { ...input, operation: 'find', query: 'private-query' }),
+  ).toBeUndefined();
+  expect(mcpSessionOffer(tool(), { ...input, operation: 'find' })).toBeUndefined();
+  expect(mcpSessionOffer(tool(), { ...input, query: 'private-query' })).toBeUndefined();
+  expect(mcpSessionOffer(tool(), { ...input, pageSize: 5 })).toBeUndefined();
   const grant = mcpSessionOffer(tool(), input)!;
   expect(grant.bindings).toHaveLength(1);
   expect(JSON.stringify(grant)).not.toContain('private-');
+  expect(JSON.stringify(grant)).not.toContain('alpha');
   expect(mcpSessionOffer(tool(), { ...input, query: 'other' })).toEqual(grant);
   for (const change of [
     { definitionId: 'mcp.other.' + 'a'.repeat(32) },
@@ -106,3 +115,92 @@ test('Auto MCP queries pin target and reject ambiguous or sensitive calls', () =
   ] as Json[])
     expect(mcpQueryOffer(tool(), args)).toBeUndefined();
 });
+
+// Exercise the persisted AND path with independent registration proofs. Each
+// counterexample starts with an intact scope digest for the actual local offer.
+const queryFingerprint = '2'.repeat(64);
+function policyLeaf(scope: 'parent' | 'child', change = '') {
+  const mcpRegistration = (scope === 'parent' ? '3' : '4').repeat(64);
+  const mcpReadScope = (change === 'recipient' ? '5' : '6').repeat(64);
+  const local = {
+    ...tool(),
+    mcpRegistration,
+    ...(change === 'missing proof' ? {} : { mcpReadScope }),
+  };
+  const candidate = mcpQueryOffer(local, {
+    query: 'alpha',
+    projectId: change === 'resource' ? 'other' : 'one',
+  })!;
+  const mcpQueryReview = {
+    ...candidate,
+    policyBindings: [
+      {
+        capability: candidate.bindings[0]!,
+        reuseRevision: '7'.repeat(64),
+        ...(change === 'independent checker' ? {} : { satisfiesCheck: true }),
+        requireApproval: change === 'manual ceiling',
+      },
+    ],
+  };
+  return {
+    scope,
+    revision: 'permission',
+    allowed: false,
+    snapshot: {
+      namespace: change === 'custom policy' ? 'custom' : 'builtin.permissions',
+      version: '1',
+      data: {
+        mode: change === 'mode' ? 'full' : 'auto',
+        workspaceTrust: change !== 'trust',
+        capability: {
+          definitionId: change === 'different tool' ? 'mcp.another' : local.definitionId,
+          definitionVersion: change === 'version' ? 'other' : local.definitionVersion,
+          hardAllowed: change !== 'role denial',
+          actionDomain: change === 'different domain' ? 'browser' : 'mcp',
+          actionRiskFingerprint: change === 'different action' ? '8'.repeat(64) : queryFingerprint,
+          mcpReadScope: change === 'stale host proof' ? '9'.repeat(64) : mcpReadScope,
+          mcpRegistration: change === 'stale registration' ? '0'.repeat(64) : mcpRegistration,
+        },
+        mcpQueryReview: change === 'no offer' ? null : (mcpQueryReview as unknown as Json),
+      },
+    },
+  };
+}
+function intersectionEvidence(change?: string) {
+  return mcpQueryEvidence(
+    {
+      namespace: 'agent.permission-intersection',
+      version: '1',
+      data: {
+        policies: [policyLeaf('parent'), policyLeaf('child', change)],
+      },
+    },
+    queryFingerprint,
+  );
+}
+test('MCP review evidence keeps both local registrations with one verified common scope', () => {
+  const evidence = intersectionEvidence();
+  expect(evidence?.common).toMatchObject({ registration: null, mcpReadProof: '6'.repeat(64) });
+  expect(evidence?.local).toHaveLength(2);
+});
+for (const change of [
+  'recipient',
+  'resource',
+  'missing proof',
+  'stale host proof',
+  'stale registration',
+  'different tool',
+  'version',
+  'different action',
+  'different domain',
+  'role denial',
+  'manual ceiling',
+  'independent checker',
+  'mode',
+  'trust',
+  'custom policy',
+  'no offer',
+])
+  test('MCP review evidence refuses a nonqualifying policy contribution: ' + change, () => {
+    expect(intersectionEvidence(change)).toBeUndefined();
+  });

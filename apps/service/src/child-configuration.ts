@@ -190,28 +190,26 @@ export function createChildConfiguration(options: {
         throw new AgentError('child_configuration_unavailable');
       // Preserve the original task's read-only ceiling independently of current
       // catalogue shape. A fresh assignment cannot resurrect older privileges.
-      if (
-        input.originalConfigurationPurpose === 'follow_up' &&
-        marker &&
-        typeof marker === 'object' &&
-        !Array.isArray(marker)
-      ) {
+      if (input.originalConfigurationPurpose === 'follow_up') {
+        if (!marker || typeof marker !== 'object' || Array.isArray(marker))
+          throw new AgentError('child_configuration_unavailable');
         const service = marker.configuration;
-        const planning =
-          service && typeof service === 'object' && !Array.isArray(service)
-            ? service.planning
-            : undefined;
+        if (!service || typeof service !== 'object' || Array.isArray(service))
+          throw new AgentError('child_configuration_unavailable');
+        const planning = service.planning;
         const binding =
           planning && typeof planning === 'object' && !Array.isArray(planning)
             ? planning.binding
             : undefined;
         if (
-          binding &&
-          typeof binding === 'object' &&
-          !Array.isArray(binding) &&
-          binding.readOnlyTask === true
+          !binding ||
+          typeof binding !== 'object' ||
+          Array.isArray(binding) ||
+          typeof binding.readOnlyTask !== 'boolean' ||
+          binding.readOnlyTask !== Object.hasOwn(service, 'readOnlyTaskSource')
         )
-          role = { ...role, toolPolicy: 'read_only' };
+          throw new AgentError('child_configuration_unavailable');
+        if (binding.readOnlyTask) role = { ...role, toolPolicy: 'read_only' };
       }
       const modelId =
         restoring && saved && typeof saved === 'object' && !Array.isArray(saved)

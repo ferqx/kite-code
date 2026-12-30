@@ -91,6 +91,7 @@ export function readServiceRecoverySnapshot(snapshot: Json | undefined) {
     snapshot.mcpConnectionReviewHandoff !== true ||
     snapshot.shellReviewEquivalence !== 1 ||
     snapshot.shellReviewWorktree !== 1 ||
+    (snapshot.mcpHttpHandoff !== undefined && snapshot.mcpHttpHandoff !== true) ||
     (snapshot.mcpHumanConnectionReviewHandoff !== undefined &&
       snapshot.mcpHumanConnectionReviewHandoff !== 1) ||
     snapshot.authorizationCheckPreset.kind !== 'disabled' ||
@@ -108,6 +109,7 @@ export function readServiceRecoverySnapshot(snapshot: Json | undefined) {
     snapshot,
     recovery: {
       digest: snapshot.digest,
+      mcpHttpHandoff: snapshot.mcpHttpHandoff === true,
       mcpHumanConnectionReviewHandoff: snapshot.mcpHumanConnectionReviewHandoff === 1,
       workspaceUnavailable: snapshot.workspaceUnavailable === true,
       contextTokenModelBindingDigest: snapshot.contextTokenModelBindingDigest,

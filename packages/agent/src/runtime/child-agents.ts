@@ -1,7 +1,7 @@
 import type { ModelMessage } from '@kite-ai/ai';
 import { sealCompressor } from '../context';
 import type { ScopedBindings, StandaloneScope, ToolScope } from '../execution';
-import { readExecutionToolOwner } from '../execution/definition-owner';
+import { readExecutionToolOwner, sameStepParentTool } from '../execution/definition-owner';
 import { resolveExecutionRun } from '../execution/task-origin';
 import { consumesExecutionConfirmation } from '../execution-confirmation';
 import type {
@@ -534,6 +534,33 @@ export function childDefinition(
   ) => {
     for (const tool of tools.values()) {
       const permitted = capturedParent!.tools.get(tool.id);
+      if (
+        !permitted &&
+        configurationId === 'general' &&
+        capturedParent!.tools.has('mcp.connect') &&
+        parent.command.sessionId === parent.owner.sessionId &&
+        tool.id.startsWith('mcp.')
+      ) {
+        const original = sameStepParentTool(
+          tool,
+          parentExecutionId,
+          parent.command.originStoreId,
+          parent.command.sessionId,
+          toolIdentity(tool, extensions).extensionId ?? undefined,
+          capturedParent!.capabilitySnapshot,
+        );
+        if (
+          original &&
+          capturedParent!.extensions.some(
+            (ext) =>
+              ext.id === 'builtin.mcp' &&
+              ext.tools?.some((t) => t.id === 'mcp.connect' && t.version === '1'),
+          ) &&
+          canonicalJson(toolIdentity(tool, extensions)) ===
+            canonicalJson(toolIdentity(original, extensions))
+        )
+          continue;
+      }
       if (
         !permitted ||
         canonicalJson(toolIdentity(tool, extensions)) !==

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { mcpCanonical, registryApplicationStageVariable } from '@kite-ai/agent/config';
 import type { AuthorizationRequest, Json } from '@kite-ai/agent/extensions';
 import {
@@ -30,6 +31,7 @@ import {
   object,
   type Replacement,
   seal,
+  selectedSourceSnapshot,
 } from './shared';
 
 export function createResolver(
@@ -54,8 +56,15 @@ export function createResolver(
     registryEnvironment,
     replacements,
   } = sourceContext;
-  const { select, original, verifyReplacementParent, assertSnapshot, acceptedMetadata } =
-    selectionContext;
+  const {
+    select,
+    original,
+    verifyReplacementParent,
+    assertSnapshot,
+    acceptedMetadata,
+    isolatedHttp,
+    anonymousHttp,
+  } = selectionContext;
 
   async function resolveSource(
     input: { serverId: string; sessionId: string; executionId: string },
@@ -209,6 +218,7 @@ export function createResolver(
         };
       };
     }
+    let statefulPeer = false;
     let port: McpLifecycleTransportPort;
     if (transport.type === 'http') {
       const savedBinding = entry.userCredentialBinding ?? entry.credentialBinding;
@@ -235,6 +245,10 @@ export function createResolver(
           : null;
       port = createMcpHttpTransportPort({
         ...options.http,
+        isolatedRequests: !!isolatedHttp(entry),
+        onSessionState() {
+          statefulPeer = true;
+        },
         servers: [
           {
             id: input.serverId,
@@ -532,7 +546,239 @@ export function createResolver(
         throw new McpAdapterError('mcp_scope_limit');
       replacements.set(own.id, Object.freeze(binding));
     }
+    const borrowIdentity =
+      !replacement &&
+      own.kind === 'tool' &&
+      source.session.id === source.session.rootSessionId &&
+      !expected.inheritance &&
+      isolatedHttp(entry)
+        ? hash([
+            input.serverId,
+            entry.server.rawEntryDigest,
+            configDigest,
+            source.identity,
+            'anonymous',
+            'isolated-http',
+          ])
+        : undefined;
+    // A child can enter capability preparation before dispatch finishes
+    // recording the parent Tool's result. Only wait for an actual dispatch.
+    async function settledTool(id: string, signal?: AbortSignal) {
+      const deadline = Date.now() + 15000;
+      while (true) {
+        signal?.throwIfAborted();
+        const current = await source.host.getExecution(id);
+        if (
+          !signal ||
+          !current?.authorization?.dispatched ||
+          current.cancelRequestedAt !== null ||
+          !['running', 'dispatching'].includes(current.status) ||
+          Date.now() >= deadline
+        )
+          return current;
+        await delay(40, undefined, { signal });
+      }
+    }
+    let opening =
+      own.authorization?.human?.optionKind === 'scope' && own.authorization.human.accepted;
     return Object.freeze({
+      ...(borrowIdentity
+        ? {
+            async awaitOpening(signal: AbortSignal) {
+              if (!opening) return;
+              const owner = await settledTool(own.id, signal);
+              if (!owner || !['running', 'dispatching'].includes(owner.status)) opening = false;
+            },
+            async borrow(
+              consumer: {
+                sessionId: string;
+                runId: string;
+                workspaceId: string;
+                rawEntryDigest: string;
+                connectionExecutionId: string;
+                catalogueGeneration?: number;
+                onSameStep?: (spawnId: string) => void;
+              },
+              signal?: AbortSignal,
+            ) {
+              if (
+                statefulPeer ||
+                consumer.workspaceId !== source.workspace.id ||
+                consumer.rawEntryDigest !== entry.server.rawEntryDigest ||
+                !isolatedHttp(entry)
+              )
+                return;
+              const host = source.host;
+              const [child, run, tool, job, command] = await Promise.all([
+                host.getSession(consumer.sessionId),
+                host.getRun(consumer.runId),
+                host.getExecution(own.id),
+                host.getExecution(consumer.connectionExecutionId),
+                host.getCommand(own.originCommandId),
+              ]);
+              if (
+                !child ||
+                child.deletedAt !== null ||
+                child.parentSessionId !== source.session.id ||
+                child.rootSessionId !== source.session.id ||
+                child.workspaceId !== source.workspace.id ||
+                !run?.isActive ||
+                run.sessionId !== child.id ||
+                run.originStoreId !== own.originStoreId ||
+                BigInt(run.rootWorkSeq) < BigInt(own.rootWorkSeq) ||
+                !tool ||
+                tool.status !== 'succeeded' ||
+                !tool.authorization?.dispatched ||
+                tool.cancelRequestedAt !== null ||
+                !tool.authorization.human?.accepted ||
+                tool.authorization.human.optionKind !== 'scope' ||
+                !job ||
+                job.parentExecutionId !== own.id ||
+                job.originStoreId !== own.originStoreId ||
+                job.sessionId !== own.sessionId ||
+                job.rootWorkCommandId !== own.rootWorkCommandId ||
+                job.rootWorkSeq !== own.rootWorkSeq ||
+                job.status !== 'running' ||
+                !job.authorization?.dispatched ||
+                job.definitionId !== mcpSourceConnectionJobId ||
+                job.cancelRequestedAt !== null ||
+                !command ||
+                command.cancelRequestedAt !== null
+              )
+                return;
+              const actor = await host.getCommand(run.originCommandId);
+              const request = object(actor?.request);
+              if (
+                actor?.kind !== 'child.start' ||
+                request.kind !== 'child.start' ||
+                typeof request.parentExecutionId !== 'string' ||
+                actor.cancelRequestedAt !== null ||
+                actor.subjectId !== command.subjectId ||
+                actor.sessionId !== child.id
+              )
+                return;
+              const carrier = await host.getExecution(request.parentExecutionId);
+              if (
+                !carrier?.parentExecutionId ||
+                carrier.childSessionId !== child.id ||
+                carrier.sessionId !== source.session.id ||
+                carrier.status !== 'running' ||
+                carrier.cancelRequestedAt !== null ||
+                !carrier.authorization?.dispatched ||
+                !carrier.childConfiguration ||
+                carrier.definitionId !== 'agent/' + carrier.childConfiguration.id ||
+                carrier.definitionVersion !== carrier.childConfiguration.version ||
+                request.configurationId !== carrier.childConfiguration.id ||
+                request.configurationVersion !== carrier.childConfiguration.version ||
+                !['agent/general', 'agent/explore'].includes(carrier.definitionId)
+              )
+                return;
+              const spawn = await settledTool(carrier.parentExecutionId, signal);
+              if (
+                !own.runId ||
+                !spawn?.runId ||
+                spawn.originStoreId !== own.originStoreId ||
+                spawn.rootWorkCommandId !== run.rootWorkCommandId ||
+                spawn.rootWorkSeq !== run.rootWorkSeq ||
+                spawn.definitionId !== 'task.spawn' ||
+                spawn.sessionId !== source.session.id ||
+                spawn.cancelRequestedAt !== null ||
+                spawn.status !== 'succeeded' ||
+                !spawn.authorization?.dispatched
+              )
+                return;
+              const [delegatingRun, delegator] = await Promise.all([
+                host.getRun(spawn.runId),
+                host.getCommand(spawn.originCommandId),
+              ]);
+              if (
+                !delegatingRun ||
+                (!delegatingRun.isActive && delegatingRun.status !== 'completed') ||
+                delegatingRun.sessionId !== source.session.id ||
+                delegatingRun.rootWorkCommandId !== run.rootWorkCommandId ||
+                delegatingRun.rootWorkSeq !== run.rootWorkSeq ||
+                !delegator ||
+                delegator.cancelRequestedAt !== null ||
+                delegator.subjectId !== command.subjectId ||
+                delegator.sessionId !== source.session.id
+              )
+                return;
+              const selected = selectedSourceSnapshot(run.configuration);
+              if (
+                selected?.inheritance?.parentSessionId !== source.session.id ||
+                selected.inheritance.parentRunId !== spawn.runId ||
+                selected.inheritance.parentExecutionId !== spawn.id ||
+                selected.inheritance.parentExecutionDigest !== hash(spawn.input) ||
+                selected.inheritance.rootSessionId !== source.session.id ||
+                selected.inheritance.rootWorkCommandId !== run.rootWorkCommandId ||
+                selected.inheritance.rootWorkSeq !== run.rootWorkSeq ||
+                !selected.selection.serverIds.includes(input.serverId)
+              )
+                return;
+              const query = {
+                expectedStoreId: own.originStoreId,
+                sessionId: source.session.id,
+                subjectId: command.subjectId,
+              };
+              let page = await host.listPermissionGrants(query);
+              while (true) {
+                for (const { grant } of page.items) {
+                  const scope = object(grant.scope),
+                    task = object(scope.task);
+                  if (
+                    grant.id === tool.authorization.human.interactionId &&
+                    grant.executionId === own.id &&
+                    grant.contractId === 'builtin.mcp.task-connection' &&
+                    grant.ruleId === 'builtin.mcp.connection' &&
+                    grant.sessionId === source.session.id &&
+                    grant.workspaceId === source.workspace.id &&
+                    scope.serverId === input.serverId &&
+                    scope.identity === borrowIdentity &&
+                    task.rootSessionId === source.session.id &&
+                    task.rootWorkCommandId === own.rootWorkCommandId &&
+                    task.rootWorkSeq === own.rootWorkSeq &&
+                    (scope.liveOwnerExecutionId === own.id ||
+                      (scope.liveOwnerExecutionId === undefined &&
+                        spawn.runId === own.runId &&
+                        run.rootWorkCommandId === own.rootWorkCommandId &&
+                        run.rootWorkSeq === own.rootWorkSeq))
+                  ) {
+                    if (statefulPeer) return;
+                    fresh({ signal: signal ?? new AbortController().signal });
+                    if (
+                      spawn.runId === own.runId &&
+                      spawn.stepId === own.stepId &&
+                      carrier.definitionId === 'agent/general'
+                    ) {
+                      // The late projection is limited to the directory approved
+                      // in this Step, never a refresh under the same server id.
+                      if (
+                        consumer.catalogueGeneration === undefined ||
+                        object(object(tool.result).details).generation !==
+                          consumer.catalogueGeneration
+                      )
+                        return;
+                      consumer.onSameStep?.(spawn.id);
+                    }
+                    return {
+                      grantId: grant.id,
+                      sessionId: source.session.id,
+                      connectionExecutionId: job.id,
+                      identity: borrowIdentity,
+                      serverId: input.serverId,
+                    };
+                  }
+                }
+                if (!page.nextAfterSeq) return;
+                page = await host.listPermissionGrants({
+                  ...query,
+                  afterSeq: page.nextAfterSeq,
+                  upperSeq: page.upperSeq,
+                });
+              }
+            },
+          }
+        : {}),
       label: entry.server.name,
       ...(entry.managedPlugin
         ? {
@@ -808,7 +1054,100 @@ export function createResolver(
         request.signal,
         'derivations' in state ? (state.derivations ?? []) : [],
       );
+      const shareIdentity =
+        parent.kind === 'tool' &&
+        own.sessionId === source.session.rootSessionId &&
+        !expected.inheritance &&
+        isolatedHttp(entry)
+          ? hash([
+              input.serverId,
+              entry.server.rawEntryDigest,
+              configDigest,
+              source.identity,
+              'anonymous',
+              'isolated-http',
+            ])
+          : undefined;
+      // Only a child already asking for this exact isolated catalogue can
+      // wait for the root. No model step or unrelated service is held here.
+      let discovery:
+        | {
+            parentId: string;
+            sessionId: string;
+            runId: string;
+            storeId: string;
+            workspaceId: string;
+            rawEntryDigest: string;
+            serverId: string;
+            configDigest: string;
+          }
+        | undefined;
+      let openingTimeout = false;
+      const inheritance =
+        own.runId && own.parentExecutionId && request.kind === 'tool' && isolatedHttp(entry)
+          ? selectedSourceSnapshot((await source.host.getRun(own.runId))?.configuration)
+              ?.inheritance
+          : undefined;
+      if (
+        request.kind === 'tool' &&
+        own.runId &&
+        own.parentExecutionId &&
+        inheritance &&
+        Object.keys(input).length === 1
+      ) {
+        const host = source.host;
+        const parentId = inheritance.parentSessionId;
+        const carrier = await host.getExecution(own.parentExecutionId);
+        if (
+          carrier?.definitionId === 'agent/general' &&
+          carrier.childSessionId === own.sessionId &&
+          carrier.sessionId === parentId &&
+          carrier.parentExecutionId === inheritance.parentExecutionId
+        ) {
+          const view = await host.getView(parentId, { includeMessages: false });
+          const opening = view.executions.find(
+            (e) =>
+              e.runId === inheritance.parentRunId &&
+              e.kind === 'tool' &&
+              e.definitionId === 'mcp.connect' &&
+              e.definitionVersion === '1' &&
+              e.interactionBinding &&
+              object(e.input).serverId === input.serverId &&
+              e.cancelRequestedAt === null &&
+              ['planned', 'dispatching', 'running'].includes(e.status),
+          );
+          if (opening) {
+            const deadline = Date.now() + 30000;
+            for (;;) {
+              request.signal.throwIfAborted();
+              const current = await host.getExecution(opening.id);
+              if (
+                !current ||
+                current.cancelRequestedAt !== null ||
+                !['planned', 'dispatching', 'running'].includes(current.status)
+              )
+                break;
+              if (Date.now() >= deadline) {
+                openingTimeout = true;
+                break;
+              }
+              await delay(80, undefined, { signal: request.signal });
+            }
+          }
+          discovery = {
+            parentId,
+            sessionId: own.sessionId,
+            runId: own.runId,
+            storeId: own.originStoreId,
+            workspaceId: source.workspace.id,
+            rawEntryDigest: entry.server.rawEntryDigest,
+            serverId: input.serverId,
+            configDigest,
+          };
+        }
+      }
       const facts: Record<string, Json> = {
+        ...(anonymousHttp(entry) ? { directHttp: true } : {}),
         kind: 'verified_selected_source',
         selectionOrigin: entry.managedPlugin ? 'managed_plugin' : entry.server.source.kind,
         sourceAdmitted: true,
@@ -821,6 +1160,10 @@ export function createResolver(
       // reuse to one admitted connection, never another connect of this source.
       return {
         facts,
+        serverId: input.serverId,
+        shareIdentity,
+        discovery,
+        openingTimeout,
         parentExecutionId: parent.id,
         parentInputDigest: hash(parent.input),
         operationDigest: hash({

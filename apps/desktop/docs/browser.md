@@ -4,6 +4,10 @@
 
 ## 后台网页与会话卡片
 
+macOS arm64 可用 `KITE_RUN_LIVE_ACCESS=1 bun apps/desktop/test/native-access-live.fixture.ts` 重跑[完整窗口验收](../test/native-access-live.fixture.ts)。使用本机已配置的 OpenAI Responses 路由、`gpt-6-luna` 和中等思考，会产生真实模型用量。测试使用独立数据目录和工作区，通过[窗口驱动](../test/native-access-driver.fixture.ts)提交本机页面读取及只读 `computer.status()`。关闭后[核对原始模型输入和执行记录](../test/native-access-evidence.fixture.ts)。状态查询返回系统辅助功能未授权时，不能由此推断可点击或输入。模型未调用预期工具标为 `not_covered`，执行与审批不符标为 `product_failure`，环境限制标为 `environment_limited`。执行未结束或证据不全时保持未完成。需要单独复核拒绝后恢复时，在上述测试命令末尾加 `--site-recovery`，仅验证同站两次请求与拒绝后的新授权。
+
+[页面授权](../electron/browser-page-host.ts)接收配套 Service 核实的直接子会话归属。选中根会话时，子 Agent 可以在自己的会话建页，不能借用根会话或其他子会话的标签和租约。切换选中会话会使尚未领取的关联申请过期。清空根会话网站授权时也取消对应子会话的待领许可并收回活动页面导航许可。[主进程回归](../test/isolated/native-browser-grant.test.ts)覆盖不同会话、父页面隔离、请求重放和清空授权。
+
 普通 Native 的入口和交互见[桌面手册](../../../docs/handbook/clients/desktop/README.md#agent-浏览器)。自 2026-12-12 起，以下历史阶段中的自动展开、独占人工输入、蓝色内阴影、控制菜单和指向注释已由[后台网页决定](../../../.agents/notes/implemented/feature/2026-12-12-background-browser-tabs.md)替代。独立旧面板的回执和已有注释草稿仍可读取。
 
 [Service 授权适配器](../../service/src/desktop-browser-authorization.ts)在原私有申请中附带核实的任务 Run 身份。[Main 页面宿主](../electron/browser-page-host.ts)仅在准确页面成功绑定时记录该任务及本宿主内递增的序号。解除控制后，同一存活页面保留最近一次关联，后续绑定更新关联，销毁后随页移除。[当前会话](../src/desktop/use-desktop-workspace.tsx)观察到 Job 或页面变化时只重读标签清单。即使通知合并到交还之后，仍能发现对应页。切换会话和收起面板不替后台任务选择标签。显式点击卡片由[共享 UI](../../../packages/ui/src/desktop/BrowserTaskCard.tsx)选中本轮最近绑定的存活页并展开原面板。
@@ -834,7 +838,7 @@ Main-owned driver的开发Main71309／新Session`c7fa13c2-07a3-4527-b950-236873b
 
 Service重启验证已换为隔离driver在本进程观察原正式认证父通道，原peer仅一次发送新immutable Service请求并核exact ACK；未知不重发。私有21项214断言及编译通过，不修改Service源来触发用户Main17972的watcher。此路径不授文件保存watcher资格。Native新viewport另找到固定Electron44.3的明确hidden-but-painting API路径，前两次默认hidden／stayHidden实验未启用它；一次新的私有首帧检查已准备、未运行，不能据官方支持或代码准备宣称实际新尺寸绘制成功。
 
-当前产品合同已按用户最新要求收敛：三种模式均在打开或导航前按来源核对用户许可。允许一次只限当前调用，允许此网站与允许所有网站仅在当前会话有效。Main 在自动化期间拒绝超出当前站点授权的主框架重定向和链接跳转；自动化结束或需用户处理时释放控制并正常final，保留网页，不创建人工交还、等待或Continue。用户下一条新消息在新Run重新绑定同页并获取新快照；首轮读取／脚本失败也必须允许准确收口后的第二轮继续，旧元素、图像和控制引用不可沿用。此前人工交接各轮证据仅保历史事实，不再是当前Native默认交付目标。
+当前产品合同已按用户最新要求收敛：三种模式均在打开或导航前按来源核对用户许可。“允许访问此网站”仅对当前会话的当前来源有效。历史单次决定仅限原调用，旧全站标记不再扩大页面导航范围。Main 在自动化期间拒绝超出当前站点授权的主框架重定向和链接跳转；自动化结束或需用户处理时释放控制并正常final，保留网页，不创建人工交还、等待或Continue。用户下一条新消息在新Run重新绑定同页并获取新快照；首轮读取／脚本失败也必须允许准确收口后的第二轮继续，旧元素、图像和控制引用不可沿用。此前人工交接各轮证据仅保历史事实，不再是当前Native默认交付目标。
 
 当前候选将代码环境和Browser Job分开收口，Controller.prepareRun在VM准入前等待旧Job真实stop／dispose，原unknown不替换。新Run候选没有旧控制权，browser.page工厂无I/O，首次snapshot才经原open重新绑定；Service保存从真实acquire保留的pageId／incarnation及requireExisting，Main精确选择原页再核URL，attach后与Controller启动读取时分别复核，缺页／替换／变址零fallback、零导航。普通fresh仅复用唯一准确URL或唯一未导航／未acquire初始空白页，不同URL新建，同URL多匹配不猜测。UI scope／unmount和Main renderer重载只隐藏网页，restore以同scope多页清单和独立activeId恢复；原Job目标与用户当前选看页分别保存，明确X的活动／unknown页同Job不抢回，真实新任务租约可重新呈现。菜单及同步量测保持原修复，最后真实模型／连续画面仍须按重新生成的两配置新制品验收。
 

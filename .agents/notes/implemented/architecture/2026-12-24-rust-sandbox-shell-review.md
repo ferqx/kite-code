@@ -8,6 +8,8 @@ Status: implemented
 
 ## Decision
 
+[工具权限提案](../../proposed/architecture/2026-12-30-tool-permissions.md)已在默认 Service 局部实施。保留危险命令由真实 Job 单次审核的决定，在两种受限模式下将原生执行交由用户批准。
+
 [非 Shell 按需审核](../../proposed/architecture/2026-12-27-tool-risk-review.md)局部取代其他工具均不调用审核模型的约束，沿用了任务证据和单次派发。Shell 首次准入沿用本决定。仅在 macOS 受信任 Auto 的原进程确定停止后，运行时补权按[独立恢复决定](./2026-12-25-shell-runtime-recovery.md)核对第二次启动。原授权不复用。
 
 按[确认的实施方案](../../../../docs/plans/2026-12-24-rust-sandbox-shell-review.md)局部替代[零模型审批](./2026-12-22-deterministic-authorization.md)。只在已注册的危险 Shell Job 上进行一次无工具裁决，保留其他工具的确定性权限和必须本人作出的决定。使用同一 Run 的连接，单次决定绑定执行身份与权限修订。原生进程只获得已核定范围，审核不能授予额外能力。旧审核不能重新激活。

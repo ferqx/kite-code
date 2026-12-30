@@ -38,6 +38,7 @@ import {
   runnableCommandPredicate,
   verifyJobReportRecovery,
 } from '../job-report-operations';
+import { verifyMcpBorrow } from '../mcp-borrow';
 import { verifyModelBody } from '../model-body';
 import {
   assertMutationIntent,
@@ -782,6 +783,8 @@ export function callCommands(this: SqliteOperations, method: string, args: unkno
         )
           throw new AgentError('input_pending');
         assertMutationIntent(this, execution);
+        if (execution.kind === 'tool' && String(execution.adapter_id).startsWith('mcp.'))
+          verifyMcpBorrow(this, input);
         verifyPermissionGrantDispatch(this, input);
         verifyInteractionDispatch(this, execution, input);
         verifyHostControlDispatch(this, execution, input);

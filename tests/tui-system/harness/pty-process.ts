@@ -53,6 +53,7 @@ export interface PtyProcessOptions {
   args?: readonly string[];
 }
 const modelWorkspaces = new WeakMap<MockModelServer, string>();
+const selectedMockModels = new WeakSet<PtyProcess>();
 
 export interface TuiReadinessProbe {
   readonly description: string;
@@ -727,7 +728,12 @@ export async function spawnReadyTui(
   const tui = spawnTui(opts);
   tui.setRawMode(true);
   try {
-    await waitForTuiReady(tui, readiness, opts.workspace);
+    await waitForTuiReady(
+      tui,
+      readiness,
+      opts.workspace,
+      !!(opts.mockServer && !opts.noPreConfig && opts.workspace),
+    );
     return tui;
   } catch (error) {
     await tui.killAndWait().catch(() => {});
@@ -774,9 +780,10 @@ export async function spawnPreInkTui(
 export async function awaitPreInkTuiReady(
   tui: PtyProcess,
   workspace?: TestWorkspace,
+  chooseMock = false,
 ): Promise<void> {
   tui.setRawMode(true);
-  await waitForTuiReady(tui, 'main', workspace);
+  await waitForTuiReady(tui, 'main', workspace, chooseMock);
 }
 
 /** Wait for one already-running TUI to expose a complete, stable semantic surface. */
@@ -784,6 +791,7 @@ export async function waitForTuiReady(
   tui: PtyProcess,
   readiness: TuiReadiness = 'main',
   workspace?: TestWorkspace,
+  chooseMock = false,
 ): Promise<void> {
   const workspacePath = workspace ? realpathSync(workspace.workspace) : undefined;
   // The original banner belongs to terminal scrollback after a long journey;
@@ -794,6 +802,21 @@ export async function waitForTuiReady(
       if (typeof readiness !== 'string') return readiness.isReady(tui);
       const viewport = tui.viewport();
       if (readiness === 'main') {
+        // A fresh workspace has no default model. Only confirm the focused
+        // test provider in the initial chooser, never an approval or retry.
+        if (chooseMock && !selectedMockModels.has(tui)) {
+          if (tui.exited || screenContains(viewport, 'Model configuration is unavailable.'))
+            throw Error('mock_tui_configuration_unavailable');
+          if (
+            screenContains(viewport, 'Choose an existing model or configure a provider') &&
+            screenContains(viewport, '› mock-model') &&
+            !screenContains(viewport, '(needs configuration)')
+          ) {
+            tui.write('\r');
+            selectedMockModels.add(tui);
+            return false;
+          }
+        }
         bannerObserved ||= screenContains(viewport, 'Kite Code');
         const input = activeInput(tui.inputViewport());
         return (
@@ -801,7 +824,10 @@ export async function waitForTuiReady(
           input.value === '' &&
           screenContains(viewport, '❯') &&
           bannerObserved &&
-          screenContains(viewport, 'mock-model') &&
+          // Empty sessions have no recorded Run model. The mock selection
+          // must have taken place in this very PTY before accepting its footer.
+          (screenContains(viewport, 'mock-model') ||
+            (selectedMockModels.has(tui) && /· \[.+?\]/.test(viewport))) &&
           !screenContains(viewport, 'Loading...') &&
           !screenContains(viewport, 'Open this workspace?') &&
           !screenContains(viewport, 'Setup 1 of 2')

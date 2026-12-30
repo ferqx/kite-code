@@ -158,8 +158,11 @@ export {
   type ApprovalOptionView,
   approvalPolicy,
   isWorkspaceShellPrefixGrant,
+  mcpApprovalIdentity,
   readApprovalOptions,
+  visibleApprovalCards,
 } from './approval-options';
+export { isChildTaskReadGrant } from './child-task-read-grant';
 export { ClientError } from './client-error';
 export { type CallerCommandRequest, canonicalCallerCommandRequest } from './command-request';
 export { validateRequest } from './decode';

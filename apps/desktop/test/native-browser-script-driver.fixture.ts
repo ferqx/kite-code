@@ -113,6 +113,11 @@ try {
     await page.getByRole('textbox', { name: '当前会话私有草稿', exact: true }).fill(text);
     await page.getByRole('button', { name: '发送明确的新轮次', exact: true }).click();
   };
+  const allowSite = async () => {
+    const card = page.locator('.browser-site-consent:visible');
+    await card.getByText(origin, { exact: true }).waitFor({ timeout: live ? 90000 : 15000 });
+    await card.getByRole('button', { name: '允许访问此网站', exact: true }).click();
+  };
   const done = async (count: number, answer: string) => {
     await page.getByText(answer, { exact: true }).waitFor();
     return until(
@@ -154,8 +159,7 @@ try {
       return facts;
     }, origin);
     await send('SCRIPT_NAV_RECOVERY 核对跳转后的新文档');
-    await page.getByText(origin, { exact: true }).waitFor();
-    await page.getByRole('button', { name: '允许一次', exact: true }).click();
+    if (navigationOnly) await allowSite();
     const navigation = await done(runCount, '新文档结果已核实。');
     assert.deepEqual(await navigationAudit.jsonValue(), { raced: 1, clicks: 1 });
     assert.deepEqual(
@@ -191,6 +195,7 @@ try {
 第一条 ${origin}/page
 第二条 ${origin}/park`);
     phase('sent_a');
+    await allowSite();
     const answer = page.locator('.agent-turn-final').last();
     await answer.waitFor({ timeout: 180000 });
     const completed = await until(facts, (v) => !!v.runs[0]?.completedCursor, 'missing_terminal');
@@ -269,6 +274,7 @@ try {
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await send('SCRIPT_FORM 在内置浏览器核对杭州路线');
     phase('sent_a');
+    await allowSite();
     await until(facts, (v) => v.effects.length === 1, 'no_query');
     await cards.getByText('Agent 正在操作', { exact: true }).waitFor();
     await cards.locator('img').waitFor();

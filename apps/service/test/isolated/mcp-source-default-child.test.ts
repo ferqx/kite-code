@@ -14,7 +14,7 @@ import { createDefaultProcessConfiguration } from '../../src/configuration';
 import type { McpSelectedSourceSnapshot } from '../../src/mcp-source-configuration';
 import { routeId } from '../../src/user-configuration';
 
-type Scenario = 'allowed' | 'deny' | 'drift' | 'completion' | 'followup' | 'unconnected';
+type Scenario = 'late' | 'allowed' | 'deny' | 'drift' | 'completion' | 'followup' | 'unconnected';
 
 test(
   'a failed child retains successful MCP metadata receipts without claiming a remote business effect',
@@ -161,7 +161,12 @@ for (const bound of [true, false])
     process.platform === 'win32' ? 150000 : 30000,
   );
 
-async function fixture(scenario: Scenario, actorReview?: 'approve' | 'deny' | 'cancel') {
+async function fixture(
+  scenario: Scenario,
+  actorReview?: 'approve' | 'deny' | 'cancel',
+  sharing?: 'allow' | 'once' | 'clear' | 'cookie' | 'session' | 'header' | 'query',
+  full = false,
+) {
   const reviewed: string[] = [];
   const args = actorReview ? { record_id: 'exact' } : { value: 'exact' };
   const field = actorReview ? 'record_id' : 'value';
@@ -222,13 +227,26 @@ async function fixture(scenario: Scenario, actorReview?: 'approve' | 'deny' | 'c
         effects++;
         result = { content: [{ type: 'text', text: 'DEFAULT_CHILD_EFFECT_ONCE' }] };
       }
-      return Response.json({
-        jsonrpc: '2.0',
-        id: body.id,
-        result: { resultType: 'complete', ttlMs: 0, cacheScope: 'private', ...(result as object) },
-      });
+      return Response.json(
+        {
+          jsonrpc: '2.0',
+          id: body.id,
+          result: {
+            resultType: 'complete',
+            ttlMs: 0,
+            cacheScope: 'private',
+            ...(result as object),
+          },
+        },
+        sharing === 'cookie'
+          ? { headers: { 'set-cookie': 'private=not-shared' } }
+          : sharing === 'session'
+            ? { headers: { 'mcp-session-id': 'not-shared' } }
+            : undefined,
+      );
     },
   });
+  const endpoint = remote.url.href + (sharing === 'query' ? '?workspace=fixture-only' : '');
   const sourcePath = join(profile.profilePath, 'mcp.json');
   writeFileSync(
     sourcePath,
@@ -236,7 +254,8 @@ async function fixture(scenario: Scenario, actorReview?: 'approve' | 'deny' | 'c
       mcpServers: {
         owned: {
           type: 'http',
-          url: remote.url.href,
+          url: endpoint,
+          ...(sharing === 'header' ? { headers: { 'x-workspace': 'fixture-only' } } : {}),
           auth: { type: 'none' },
           name: 'PRIVATE_SOURCE_MARKER',
         },
@@ -295,7 +314,17 @@ async function fixture(scenario: Scenario, actorReview?: 'approve' | 'deny' | 'c
         };
       } else if (!child && scenario !== 'unconnected' && index === 0)
         call = { name: 'search_tools', input: { server_name: 'owned', query: 'effect' } };
-      else if (!child && index === (scenario === 'unconnected' ? 0 : 1)) {
+      else if (!child && index === (scenario === 'unconnected' ? 0 : scenario === 'late' ? 2 : 1)) {
+        if (sharing === 'clear' && scenario !== 'late') {
+          const query = { expectedStoreId, sessionId: 'parent', subjectId: 'user' };
+          const grants = await store.listPermissionGrants(query);
+          expect(grants.items.length).toBe(1);
+          await store.clearPermissionGrants({
+            ...query,
+            commandId: 'clear',
+            ifRevision: grants.revision,
+          });
+        }
         if (scenario === 'followup') originalSpawnCallId = `call-${bodies.length}`;
         call = {
           name: 'spawn_agent',
@@ -315,7 +344,8 @@ async function fixture(scenario: Scenario, actorReview?: 'approve' | 'deny' | 'c
       else if (
         child &&
         (index === 1 || (scenario === 'followup' && index === 4)) &&
-        scenario !== 'deny'
+        scenario !== 'deny' &&
+        sharing !== 'query'
       ) {
         const name = JSON.stringify(messages).match(/mcp_mcp_[a-z0-9_]+_effect_[a-f0-9]{8}/)?.[0];
         expect(name).toBeDefined();
@@ -373,7 +403,12 @@ async function fixture(scenario: Scenario, actorReview?: 'approve' | 'deny' | 'c
     },
     userConfigurationPath: profile.profilePath + '/config.jsonc',
     profile,
-    mcpSources: { http: { allowLoopbackForTests: true } },
+    mcpSources: {
+      http: {
+        allowLoopbackForTests: true,
+        ...(sharing ? { isIsolatedEndpoint: (url: string) => url === endpoint } : {}),
+      },
+    },
     ...(scenario === 'followup'
       ? {
           afterTurn: {
@@ -520,7 +555,7 @@ async function fixture(scenario: Scenario, actorReview?: 'approve' | 'deny' | 'c
       await client.setPermissionMode('parent', {
         expectedStoreId,
         commandId: 'ask',
-        mode: actorReview ? 'auto' : 'accept_edits',
+        mode: full ? 'full' : actorReview ? 'auto' : 'accept_edits',
         ifRevision: mode.revision,
         makeDefault: true,
         ifDefaultRevision: mode.defaultRevision,
@@ -630,7 +665,25 @@ async function fixture(scenario: Scenario, actorReview?: 'approve' | 'deny' | 'c
           const denied =
             scenario === 'deny' &&
             own.sessionId !== 'parent' &&
-            card.definitionId === 'mcp.source.connection';
+            card.definitionId === 'mcp.connect';
+          let optionId = 'once';
+          if (card.definitionId === 'mcp.connect') {
+            const offer = (
+              card.request as { options: { optionId: string; contractId?: string }[] }
+            ).options.find((o) => o.contractId === 'builtin.mcp.task-connection');
+            expect(!!offer).toBe(
+              !!sharing &&
+                sharing !== 'header' &&
+                sharing !== 'query' &&
+                own.sessionId === 'parent',
+            );
+            if (offer)
+              expect(offer).toMatchObject({
+                scope: { liveOwnerExecutionId: own.id },
+                presentation: { label: '允许后续执行', details: [] },
+              });
+            if (offer && sharing !== 'once') optionId = offer.optionId;
+          }
           approved.push({ definitionId: card.definitionId, sessionId: own.sessionId });
           await client.answerInteraction(presentation, card.id, {
             expectedStoreId,
@@ -638,7 +691,7 @@ async function fixture(scenario: Scenario, actorReview?: 'approve' | 'deny' | 'c
             expectedRevision: card.revision,
             answer: denied
               ? { kind: 'approval', decision: 'deny' }
-              : { kind: 'approval', decision: 'approve', optionId: 'once' },
+              : { kind: 'approval', decision: 'approve', optionId },
           });
         }
         if (Date.now() > deadline) {
@@ -753,7 +806,7 @@ async function fixture(scenario: Scenario, actorReview?: 'approve' | 'deny' | 'c
             namespace: 'builtin.permissions',
             version: '1',
             data: {
-              mode: actorReview ? 'auto' : 'accept_edits',
+              mode: full ? 'full' : actorReview ? 'auto' : 'accept_edits',
               workspaceTrust: true,
               capability: {
                 kind: execution.kind,
@@ -785,7 +838,7 @@ async function fixture(scenario: Scenario, actorReview?: 'approve' | 'deny' | 'c
 }
 
 test(
-  'default general role uses inherited raw source through real SDK policy and independently approved child Tool/Job/remote effect',
+  'default general role uses inherited raw source through real SDK policy and one approval per connection and independent business approval',
   async () => {
     const f = await fixture('allowed');
     try {
@@ -793,7 +846,7 @@ test(
       expect(f.opens).toBe(2);
       expect(f.effects).toBe(1);
       expect(cards.filter((card) => card.definitionId === 'mcp.connect')).toHaveLength(2);
-      expect(cards.filter((card) => card.definitionId === 'mcp.source.connection')).toHaveLength(2);
+      expect(cards.filter((card) => card.definitionId === 'mcp.source.connection')).toHaveLength(0);
       expect(
         cards.some((card) => ['task.spawn', 'agent/general'].includes(card.definitionId)),
       ).toBe(false);
@@ -845,7 +898,7 @@ test(
     try {
       const cards = await f.run();
       expect(f.elapsedMs).toBeLessThan(process.platform === 'win32' ? 180000 : 30000);
-      expect(cards).toHaveLength(5);
+      expect(cards).toHaveLength(3);
       expect(
         cards.some((card) => ['task.spawn', 'agent/general'].includes(card.definitionId)),
       ).toBe(false);
@@ -854,15 +907,12 @@ test(
       expect(f.counts).toEqual({ parent: 4, child: 3 });
       expect(f.bodies).toHaveLength(7);
       expect(cards.filter((card) => card.definitionId === 'mcp.connect')).toHaveLength(2);
-      expect(cards.filter((card) => card.definitionId === 'mcp.source.connection')).toHaveLength(2);
-      for (const definitionId of ['mcp.connect', 'mcp.source.connection'])
-        expect(
-          new Set(
-            cards
-              .filter((card) => card.definitionId === definitionId)
-              .map((card) => card.sessionId),
-          ).size,
-        ).toBe(2);
+      expect(cards.filter((card) => card.definitionId === 'mcp.source.connection')).toHaveLength(0);
+      expect(
+        new Set(
+          cards.filter((card) => card.definitionId === 'mcp.connect').map((card) => card.sessionId),
+        ).size,
+      ).toBe(2);
       const parentExecutions = await f.store.listExecutions('parent');
       const carrier = parentExecutions.find(
         (execution) => execution.definitionId === 'agent/general',
@@ -1041,9 +1091,7 @@ test(
           ),
         ).toBe(true);
         if (scenario === 'deny')
-          expect(
-            cards.filter((card) => card.definitionId === 'mcp.source.connection'),
-          ).toHaveLength(2);
+          expect(cards.filter((card) => card.definitionId === 'mcp.connect')).toHaveLength(2);
         if (scenario === 'drift') expect(f.counts.child).toBe(0);
       } catch (error) {
         console.error(
@@ -1094,7 +1142,7 @@ for (const decision of ['approve', 'deny', 'cancel'] as const) {
       expect(
         cards.every((card) => ['mcp.connect', 'mcp.source.connection'].includes(card.definitionId)),
       ).toBeTrue();
-      expect(cards.filter((card) => card.definitionId === 'mcp.source.connection')).toHaveLength(2);
+      expect(cards.filter((card) => card.definitionId === 'mcp.source.connection')).toHaveLength(0);
       expect(f.reviewed.map((body) => JSON.parse(body.split('\n').at(-1)!).domain)).toEqual([
         'delegation',
         'mcp',
@@ -1120,3 +1168,167 @@ for (const decision of ['approve', 'deny', 'cancel'] as const) {
     }
   }, 25000);
 }
+
+for (const sharing of ['allow', 'once', 'clear', 'cookie', 'session'] as const)
+  test('root isolated HTTP connection is borrowed only after explicit consent: ' +
+    sharing, async () => {
+    const f = await fixture('allowed', undefined, sharing);
+    try {
+      const cards = await f.run();
+      expect(cards.map((c) => c.definitionId).filter((id) => id === 'mcp.connect')).toHaveLength(
+        sharing === 'allow' ? 1 : 2,
+      );
+      expect(cards.some((c) => c.definitionId === 'mcp.source.connection')).toBeFalse();
+      expect(cards).toHaveLength(sharing === 'allow' ? 2 : 3);
+      expect(f.opens).toBe(sharing === 'allow' ? 1 : 2);
+      expect(f.effects).toBe(1);
+      const child = (await f.store.listExecutions('parent')).find((e) => e.childSessionId)!
+        .childSessionId!;
+      const executions = await f.store.listExecutions(child);
+      expect(executions.filter((e) => e.definitionId === 'mcp.source.connection')).toHaveLength(
+        sharing === 'allow' ? 0 : 1,
+      );
+      expect(
+        executions.filter(
+          (e) => e.definitionId.startsWith('mcp.mcp-') && e.authorization?.dispatched,
+        ),
+      ).toHaveLength(1);
+      expect(JSON.stringify(f.bodies)).not.toContain('PRIVATE_SOURCE_MARKER');
+    } finally {
+      await f.close();
+    }
+  }, 30000);
+
+for (const mode of ['full', 'auto'] as const)
+  test('scoped root MCP connection in ' + mode, async () => {
+    const f = await fixture(
+      'allowed',
+      mode === 'auto' ? 'approve' : undefined,
+      'allow',
+      mode === 'full',
+    );
+    try {
+      const cards = await f.run(30000, {
+        commandId: 'mode-' + mode,
+        content: 'PARENT_FIRST_TASK: delegate the change to exact.',
+      });
+      expect(cards.map((card) => card.definitionId)).toEqual(['mcp.connect']);
+      expect(f.opens).toBe(1);
+      expect(f.effects).toBe(1);
+    } finally {
+      await f.close();
+    }
+  }, 40000);
+
+test('follow-up cannot retain its original root connection grant', async () => {
+  const f = await fixture('followup', undefined, 'allow');
+  try {
+    await f.run();
+    expect(f.opens).toBe(1);
+    expect(f.effects).toBe(1);
+    const cards = await f.run(30000, {
+      commandId: 'followup',
+      content: 'FOLLOW_UP_ORIGINAL_CHILD',
+    });
+    expect(cards.filter((card) => card.definitionId === 'mcp.connect')).toHaveLength(1);
+    expect(f.opens).toBe(2);
+    expect(f.effects).toBe(2);
+  } finally {
+    await f.close();
+  }
+}, 50000);
+
+test('an endpoint carrying headers retains independent checks for both openings', async () => {
+  const f = await fixture('allowed', undefined, 'header');
+  try {
+    const cards = await f.run(30000);
+    expect(cards.map((c) => c.definitionId).slice(0, 4)).toEqual([
+      'mcp.connect',
+      'mcp.source.connection',
+      'mcp.connect',
+      'mcp.source.connection',
+    ]);
+    expect(cards).toHaveLength(5);
+    expect(f.opens).toBe(2);
+    expect(f.effects).toBe(1);
+    expect(JSON.stringify(f.bodies)).not.toContain('fixture-only');
+  } finally {
+    await f.close();
+  }
+}, 40000);
+
+test('a query-bearing endpoint remains ineligible and never reaches the transport', async () => {
+  const f = await fixture('allowed', undefined, 'query');
+  try {
+    await f.run(30000);
+    expect(f.opens).toBe(0);
+    expect(f.effects).toBe(0);
+    expect(f.rpc).toEqual([]);
+    expect(JSON.stringify(f.bodies)).not.toContain('fixture-only');
+  } finally {
+    await f.close();
+  }
+}, 40000);
+
+for (const consent of ['allow', 'once', 'clear'] as const)
+  test('later root turn borrows only the original live connection: ' + consent, async () => {
+    const f = await fixture('late', undefined, consent);
+    try {
+      const first = await f.run(30000);
+      expect(first.map((card) => card.definitionId)).toEqual(['mcp.connect']);
+      expect(f.opens).toBe(1);
+      expect(f.effects).toBe(0);
+      const query = { expectedStoreId: f.expectedStoreId, sessionId: 'parent', subjectId: 'user' };
+      const grants = await f.store.listPermissionGrants(query);
+      expect(grants.items).toHaveLength(consent === 'once' ? 0 : 1);
+      if (consent !== 'once') {
+        const owner = (await f.store.listExecutions('parent')).find(
+          (e) => e.definitionId === 'mcp.connect',
+        )!;
+        expect(grants.items[0]!.grant.scope).toMatchObject({ liveOwnerExecutionId: owner.id });
+      }
+      if (consent === 'clear')
+        await f.store.clearPermissionGrants({
+          ...query,
+          commandId: 'clear-late',
+          ifRevision: grants.revision,
+        });
+      const next = await f.run(30000, { commandId: 'later', content: 'PARENT_LATER_CHILD' });
+      expect(next.filter((card) => card.definitionId === 'mcp.connect')).toHaveLength(
+        consent === 'allow' ? 0 : 1,
+      );
+      expect(next).toHaveLength(consent === 'allow' ? 1 : 2);
+      expect(f.opens).toBe(consent === 'allow' ? 1 : 2);
+      expect(f.effects).toBe(1);
+      const child = (await f.store.listExecutions('parent')).find((e) => e.childSessionId)!;
+      expect(child.rootWorkCommandId).toBe('later');
+    } finally {
+      await f.close();
+    }
+  }, 60000);
+
+test('stopping the original connection removes the live-owner grant without opening another transport', async () => {
+  const f = await fixture('late', undefined, 'allow');
+  try {
+    await f.run(30000);
+    const query = { expectedStoreId: f.expectedStoreId, sessionId: 'parent', subjectId: 'user' };
+    const job = (await f.store.listExecutions('parent')).find(
+      (e) => e.definitionId === 'mcp.source.connection',
+    )!;
+    expect((await f.store.listPermissionGrants(query)).items).toHaveLength(1);
+    await f.client.cancelExecution('parent', {
+      expectedStoreId: f.expectedStoreId,
+      commandId: 'stop-original',
+      kind: 'execution.cancel',
+      executionId: job.id,
+    });
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline && (await f.store.listPermissionGrants(query)).items.length)
+      await Bun.sleep(30);
+    expect((await f.store.listPermissionGrants(query)).items).toHaveLength(0);
+    expect(f.opens).toBe(1);
+    expect(f.effects).toBe(0);
+  } finally {
+    await f.close();
+  }
+}, 40000);

@@ -42,6 +42,22 @@ if (process.argv[2] === '--fixture') {
         command:
           'const a = await computer.status(); console.log(typeof browser); const b = await computer.status(); a.accessibility === b.accessibility',
       });
+      const settled = async (id: string) => {
+        try {
+          await f.runtime.waitForCommand(id, { timeoutMs: 18000 });
+        } catch (error) {
+          throw Error(
+            JSON.stringify({
+              mode,
+              id,
+              execution: (await f.store.listExecutions('s'))
+                .slice(-5)
+                .map((e) => [e.definitionId, e.status]),
+            }),
+            { cause: error },
+          );
+        }
+      };
       try {
         if (mode === 'accept_edits') {
           await f.submit('grant-refuse');
@@ -55,7 +71,7 @@ if (process.argv[2] === '--fixture') {
             expectedRevision: card.revision,
             answer: { kind: 'approval', decision: 'deny' },
           });
-          await f.done('grant-refuse');
+          await settled('grant-refuse');
           const denied = await f.store.listExecutions('s');
           expect(denied.filter((e) => e.definitionId === 'shell.command')).toHaveLength(1);
           expect(denied.find((e) => e.definitionId === 'computer.execute')?.status).toBe('failed');
@@ -64,15 +80,16 @@ if (process.argv[2] === '--fixture') {
         const card = await f.approve('shell.command', 'allow-computer', 'same_command');
         expect(card.request).toMatchObject({
           options: [
-            { kind: 'once' },
             {
               kind: 'scope',
+              presentation: { label: '允许操作此应用' },
+              optionId: expect.stringMatching(/^family-/),
               contractId: 'builtin.gui.session',
               scope: { tool: 'computer.execute', app: 'Calculator' },
             },
           ],
         });
-        await f.done('grant-computer');
+        await settled('grant-computer');
         const rows = await f.store.listExecutions('s');
         const tool = rows.filter((e) => e.definitionId === 'computer.execute').at(-1);
         expect(tool?.status).toBe('succeeded');
@@ -92,14 +109,45 @@ if (process.argv[2] === '--fixture') {
             authorization: { dispatched: true },
           });
         expect(f.a.reviews).toHaveLength(0);
+        for (const target of ['Delete', 'Send']) {
+          f.a.command(
+            `await computer.click({windowId:"w-0",state:"000000000000",name:"${target}"});await computer.status()`,
+          );
+          const commandId = 'grant-sensitive-' + target.toLowerCase();
+          await f.submit(commandId);
+          const action = await f.card('computer.action');
+          expect(action.request).toMatchObject({ options: [{ kind: 'once' }] });
+          await f.runtime.answerInteraction({
+            ...f.base,
+            presentationSessionId: 's',
+            commandId: 'deny-' + target,
+            interactionId: action.id,
+            expectedRevision: action.revision,
+            answer: { kind: 'approval', decision: 'deny' },
+          });
+          await settled(commandId);
+          expect(
+            (await f.store.getExecution(action.executionId))?.authorization?.dispatched,
+          ).not.toBe(true);
+          expect(
+            (await f.store.listExecutions('s')).filter(
+              (e) => e.definitionId === 'shell.command' && e.authorization?.dispatched,
+            ),
+          ).toHaveLength(2);
+          expect(f.a.reviews).toHaveLength(0);
+        }
         if (mode === 'auto') {
           f.a.command(
-            'await computer.click({windowId:"w-0",state:"000000000000",name:"Delete"});await computer.status()',
+            'await computer.click({windowId:"w-0",state:"000000000000",name:"Edit draft"});await computer.status()',
           );
           await f.submit('grant-deny-desktop-click');
-          await f.done('grant-deny-desktop-click');
+          await settled('grant-deny-desktop-click');
           const after = await f.store.listExecutions('s');
-          const gate = after.find((row) => row.definitionId === 'computer.action');
+          const gate = after.find(
+            (row) =>
+              row.definitionId === 'computer.action' &&
+              (row.input as { target?: string })?.target === 'Edit draft',
+          );
           expect(
             gate,
             JSON.stringify(
@@ -124,12 +172,56 @@ if (process.argv[2] === '--fixture') {
             'await computer.status(); await computer.click({name:"wrong"}); await computer.status()',
           );
           await f.submit('grant-invalid');
-          await f.done('grant-invalid');
+          await settled('grant-invalid');
           const after = await f.store.listExecutions('s');
           expect(after.filter((e) => e.definitionId === 'shell.command')).toHaveLength(3);
           const failed = after.filter((e) => e.definitionId === 'computer.execute').at(-1);
           expect(failed?.status).toBe('failed');
           expect(JSON.stringify(failed?.result)).toContain('invalid_computer_arguments');
+        }
+        if (run === 'auto') {
+          f.a.command('await computer.status()');
+          f.a.computerApp('TextEdit');
+          await f.submit('grant-switch-app');
+          const other = await f.card('shell.command');
+          expect(other.request).toMatchObject({
+            options: [{ kind: 'scope', scope: { app: 'TextEdit' } }],
+          });
+          await f.runtime.answerInteraction({
+            ...f.base,
+            presentationSessionId: 's',
+            commandId: 'deny-other',
+            interactionId: other.id,
+            expectedRevision: other.revision,
+            answer: { kind: 'approval', decision: 'deny' },
+          });
+          await settled('grant-switch-app');
+          expect(
+            (await f.store.getExecution(other.executionId))?.authorization?.dispatched,
+          ).not.toBe(true);
+          for (const [id, app] of [
+            ['return', 'Calculator'],
+            ['retry', 'TextEdit'],
+            ['reuse', 'TextEdit'],
+            ['original', 'Calculator'],
+          ] as const) {
+            f.a.computerApp(app);
+            await f.submit('grant-' + id);
+            if (id === 'retry') {
+              const retry = await f.approve('shell.command', 'allow-other', 'same_command');
+              expect(retry.request).toMatchObject({ options: [{ kind: 'scope', scope: { app } }] });
+            }
+            await settled('grant-' + id);
+            const task = (await f.store.getView('s')).runs.find(
+              (row) => row.originCommandId === 'grant-' + id,
+            );
+            expect(task).toBeDefined();
+            const executed = (await f.store.listExecutions('s')).filter(
+              (e) => e.runId === task!.id && e.definitionId === 'computer.execute',
+            );
+            expect(executed).toHaveLength(1);
+            expect(executed[0]?.status).toBe('succeeded');
+          }
         }
       } finally {
         await f.close();
@@ -153,5 +245,6 @@ if (process.argv[2] === '--fixture') {
       ]);
       if (status) throw Error(output + errors);
     },
-    40000,
+    // Four policy fixtures each run both denied final actions in addition to the status flow.
+    120000,
   );

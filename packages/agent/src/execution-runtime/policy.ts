@@ -14,7 +14,10 @@ import type { ShellReviewInput, Store } from '../storage/port';
 import { AgentError, type ExecutionRecord, type Json } from '../storage/types';
 import type { RecoveryHost, RecoveryProposal } from './diagnosis';
 
+import { recoveryApproval } from './recovery-approval';
+
 interface PolicyContext {
+  confirmRecovery(binding: string, request: Json, verify: () => Promise<void>): Promise<boolean>;
   store: Pick<Store, 'shellReview'>;
   permissions: Permissions;
   signal: AbortSignal;
@@ -139,6 +142,25 @@ export async function reviewRecovery(
     if (decision.decision !== 'approve_once') {
       await store.shellReview({ ...base, result: decision });
       return stopped(decision.reason, decision.assessment?.recommendation);
+    }
+    const approval = recoveryApproval(proposal, job.input);
+    if (approval) {
+      const verify = async () => {
+        signal.throwIfAborted();
+        await store.shellReview({ ...base, lookupOnly: true });
+      };
+      await verify();
+      const pending = await check();
+      if (pending.wider.revision !== wider.revision)
+        throw new AgentError('shell_review_target_changed');
+      const confirmed = await scope.confirmRecovery(binding, approval, verify);
+      if (!confirmed) {
+        await store.shellReview({
+          ...base,
+          result: { decision: 'reject', reason: 'approval_denied' },
+        });
+        return stopped('approval_denied');
+      }
     }
     const launch = await host.prepare(grant);
     const fresh = await check();

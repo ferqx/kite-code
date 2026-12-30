@@ -1,5 +1,7 @@
 # 子 Agent 协作
 
+[子 Agent MCP 权限与连接复用](../../../../../docs/plans/2026-12-30-subagent-mcp-permissions.md)的角色上限由 Service 在当前父目录和每次派发上分别执行。
+
 本模块只注册六个当前工具，没有旧 Task 工具、别名或执行兼容入口。产品行为归[执行手册](../../../../../docs/handbook/features/execution.md)，运行证据归[测试 owner](../../../test/isolated/business/task/README.md)。
 
 | 模型名称 | 内部 ID | 行为 |
@@ -21,6 +23,8 @@
 
 ## 身份、权限和预设
 
+同一模型步骤先启动 general 子任务再批准父连接时，[委派边界](../../runtime/child-agents.ts)可以核对[原工具归属](../../execution/definition-owner.ts)，只接纳此前未发布、已选来源的首次真实目录。原父已有的目录继续作为上限。该例外不允许换工作区、换来源、替换执行函数或扩大 explore 的角色。
+
 `target` 由所属父会话的准确目录锚点派生。同一协作者多轮复用 target，每次新轮使用独立 `dispatch_id`。宿主按直接父子关系、Store 与主体解析，实际停止与续派由原事务选择工作。底层 Session、WorkRef 和原调用回执仍持久保存。
 
 `work_ref` 是原 carrier Execution ID 的无损短表示，不重复编码 child、Command、key 等可抄错字段。通用 Host 从原 `operation.agent` Command 与原 Store Operation 记录核得 `PublicExecution.operationRef`，再由现有 `readAgent` 核直接父子及控制权；不查“最新工作”、不纠正相近 ID。引用核验全部只读，失败返回 `invalid_work_reference`；写命令在该阶段明确 `accepted:false`，不会把尚未调用的命令误称为接纳未知。实际受理后的丢回执仍保持未知。
@@ -33,15 +37,21 @@
 
 [通用子 Agent 指引](../../prompts/child-agent.md)适用于通用和只读角色：仅在行动依赖引用文件的要求或脚本实际效果时，建议自行核对与任务有关的部分；已有足够证据时不要求重复读取或固定工具顺序。指引区分委派、文件证据与真实授权，不修改审核、沙箱或父子权限。受阻时继续独立且获授权的工作，最终回复交代完成、证据和缺口；不绕过拒绝、不重复效果未知的操作。只读预设继续附加原有角色约束。已经封存系统前缀的子会话继续使用原指引；新版指引从新子会话生效，不重写历史或回放任务。
 
-三个文件检索工具已移除，分析角色通过准确的 `shell.execute@1`／`shell.launch@1` 查询。只读要求作为可信任务指导进入 `explore` 的模型输入，并随原配置快照冻结；工具集合继续收窄，Shell 则继承父会话当前权限策略和沙箱。`cat`、复合命令和管道不因角色身份被固定命令表拒绝，仍按实际内容走普通权限链。只读角色不提供独立的 Shell 禁写／禁网保证，Full 下只读属于模型须遵循的任务约束。[默认角色回归](../../../../../apps/service/test/isolated/default-task-roles.test.ts)核工具交集，[指导输入回归](../../../../../apps/service/test/isolated/child-readonly-guidance.test.ts)核实际子模型输入，[Service 检索回归](../../../../../apps/service/test/isolated/shell-search-configuration.test.ts)核继承的三模式执行。
+三个文件检索工具已移除，分析角色通过准确的 `shell.execute@1`／`shell.launch@1` 查询。默认 Service 将角色工具集、[子任务执行上限](../../../../../apps/service/src/child-permissions.ts)与父当前权限相交。根会话使用 Full 时，子 Shell 仍从工作区范围开始。`explore` 只接受宿主实际提供的离线只读查询，前后台及实际 Job 均核身份、命令摘要和范围。无可用只读执行器、请求写回、原生执行、GUI 或 Shell 联网时拒绝，不靠许可扩大角色权限。只有可核实的普通读取与复合查询走现有查询执行器。受保护凭据路径和远程修改不开放。文本与图片沿用各自适配器已解析的实际外部目标，任一成员命中[保护路径](../../permissions/file-path-hazards.ts)时整批拒绝。只读 Shell 编译器同时核实显式路径、链接目标和普通文件的链接数。宿主编译的 rg 在用户筛选条件后加上凭据文件排除项，递归 grep 不能使用该只读例外。文件名检查不能识别任意源码或历史记录里的凭据内容。只读指导沿用原配置冻结，角色上限不依赖模型遵从指导。
 
-`general` 的模型工具来自父当前选中集合，继续去除根专属创建、邮箱等待和 `ask_user`。`explore` 在原准确只读绑定外增加 `builtin.task/task.message@1`、`builtin.shell/shell.stop@1`、`builtin.web/web_fetch@1`；每项仍需当前父集合及准确定义支持，不补 `task.list/follow_up/interrupt`，Skills 和 MCP 继承策略保持。消息成功入队即返回原回执，不再等待收件确认，也不自行续轮；子 Agent 的模型目录和实际内置调用入口均不开放 `task.events@1`，主 Agent 保留观察能力。内部静态注册不授予子模型调用资格。Shell 停止须核原句柄与真实终态，网页继续受联网权限约束。
+[默认角色回归](../../../../../apps/service/test/isolated/default-task-roles.test.ts)核工具交集，[指导输入回归](../../../../../apps/service/test/isolated/child-readonly-guidance.test.ts)核实际子模型输入。[受限查询与写回](../../../../../apps/service/test/isolated/shell-configuration.test.ts)覆盖 macOS 三档根模式，[附加边界](../../../../../apps/service/test/isolated/child-permissions.test.ts)核外部文本、混合图片批次、链接、目录检索、子进程与后台网络拒绝，[Windows 检索回归](../../../../../apps/service/test/isolated/shell-search-configuration.test.ts)单独核受限查询。
 
-同一协作者在空闲时显式续作保留稳定身份与原任务的只读上限，使用当前父 Run、当前角色和实际授权重新装配新 Run。当前父工具收窄、来源或普通配置形态变化不会让新轮回退到历史权限；撤销能力从新目录移除，其他合法工作可以继续。[Runtime](../../runtime.ts)重读并核准确 carrier、Store、直接父子及根会话关系，再向 [Service](../../../../../apps/service/src/child-configuration.ts)提供可信宿主输入，调用者不能伪造。原 Run 冷恢复才要求重建原封存角色／Model、工具与 Source，仍核当前实际授权；配置不匹配、未知效果或原回执不可核实均不自动重跑。
+`general` 的模型工具来自父当前选中集合，继续去除根专属创建、邮箱等待和 `ask_user`。`explore` 在原准确只读绑定外增加 `builtin.task/task.message@1`、`builtin.shell/shell.stop@1`、`builtin.web/web_fetch@1`；每项仍需当前父集合及准确定义支持，不补 `task.list/follow_up/interrupt`。消息成功入队即返回原回执，不再等待收件确认，也不自行续轮；子 Agent 的模型目录和实际内置调用入口均不开放 `task.events@1`，主 Agent 保留观察能力。内部静态注册不授予子模型调用资格。Shell 停止须核原句柄与真实终态，受管网页读取沿用网络禁令。`explore` 的网页读取在工作区和 Full 下需要准确访问许可，Auto 单独核对委派与请求，站点许可不扩展到 Shell。
+
+同一协作者在空闲时显式续作保留稳定身份与原任务的只读上限，使用当前父 Run、当前角色和实际授权重新装配新 Run。续作先核原规划绑定的 readOnlyTask 布尔值和只读来源是否一致。原角色证据缺失或冲突时，在装配新一轮工具之前停止。当前父工具收窄、来源或普通配置形态变化不会让新轮回退到历史权限；撤销能力从新目录移除，其他合法工作可以继续。[Runtime](../../runtime.ts)重读并核准确 carrier、Store、直接父子及根会话关系，再向 [Service](../../../../../apps/service/src/child-configuration.ts)提供可信宿主输入，调用者不能伪造。原 Run 冷恢复才要求重建原封存角色／Model、工具与 Source，仍核当前实际授权；配置不匹配、未知效果或原回执不可核实均不自动重跑。
 
 已完成 Model 的待执行工具批次恢复时，Runtime 逐字比较原工具目录、能力快照和指纹，并核原 Source；owner、版本、schema 或说明变化均不能通过声明转换放行。原 Model 请求和已保存效果不改写、不重放。[真实冷恢复回归](../../../test/isolated/recovery/child-message-resume.test.ts)核当前版本的原 Model、审批与唯一效果，以及目录和快照漂移拒绝。
 
 子 Agent 不提供升级前旧角色目录、旧 Task factory 或工具声明的兼容重建。已完成历史保留原身份、正文和结果，可只读查看；不能据此要求旧 Run 或子任务跨版本继续执行，也不把它们自动改成新角色。当前完整父子 Tool／Job 身份仍比较 description、schema、resources 等，不因 owner／版本相同而放宽。
+
+默认 `explore` 的静态角色不增加整组 MCP 工具。宿主在 `mcpSources.http` 同时登记隔离端点和 `readBindings`，父任务已明确同意同一工作下的连接借用，且父目录、定义版本、模型接收者一致时，Service 才投影局部 `search_tools` 和获准的匿名 HTTP 查询。业务授权另核。没有登记的服务、仅有 `readOnlyHint` 的声明、写入和通用执行、独立连接启动、远端技能及资源入口均不进入该投影。Planning 仍受自身限制。
+
+只读适配器限定为宿主逐项登记的工具、参数和修订。步骤快照记录摘要，实际调用再核参数。该绑定下的结果最多 16 个纯文本块、合计 8192 字节；敏感内容、图片、附件、结构化结果和错误正文在创建产物前拦截。子会话结果不会因共享连接自动变为父会话或兄弟的可读产物。[三档与越界回归](../../../../../apps/service/test/isolated/mcp-child-reads.test.ts)覆盖父轮自然结束、取消、登记变化和投影过滤。
 
 当前协作者的明确 follow-up 产生新的 MCP 因果 lineage，仍须由真实新父 Run／Execution 派生；仅该新轮比较时排除顶层 `inheritance`，原选中 server、scope、scopeDigest 和 readSet 必须相等，实际 Source／执行仍核完整持久 lineage。冷恢复原轮不使用该例外。完整装配归[Service owner](../../../../../apps/service/README.md)。
 
@@ -57,7 +67,7 @@ Host 在续作接纳时核对原工作身份。若事务发现刚观察的子 Ru
 
 普通消息持久排队。使用 `send_agent_message` 发给父级时，省略 `target` 与显式 `target: "parent"` 等价，按原子任务的执行归属定位并核验直接父会话。主 Agent 必须指定直接子 Agent，缺少或无效目标不会入队；同级不能直发。Store 在入队事务内记录实际活动父轮，已确认且未收的邮件可由同一选择下的后继父轮接收。父向子发送的邮件由准确子轮或明确 follow-up 的原 predecessor 和双水位接纳。Runtime 为子模型提供角色说明。父发子的模型邮件携带 `sender.relation: "parent"` 和 `content`。子发父携带 `sender.relation: "child"`、发送者 `name` 和按父会话首次委派顺序分配的 `ordinal`，以及原邮件和发送执行的来源字段。模型消息保留原 source IDs。公开会话显示原正文和发送者名称。[双向模型输入回归](../../../test/isolated/business/task/mailbox.test.ts)
 
-普通权限中，实际注册的内置 `task.message@1` 作为内部记录写入受理，直接父子双向邮件无需人工审批或自动审核。收件关系、工作区信任、现有工具范围及独立权限上限仍在原入口核验。[普通发信权限回归](../../../../../apps/service/test/isolated/agent-mail-permissions.test.ts)
+实际注册的内置 `task.message@1` 作为内部记录写入受理，直接父子普通邮件免人工审批。Auto 对模型提出的自由文本创建、发信、续作逐次审核。宿主产生的派发回执和完成通知不再另审。工作区模式下仅对同一 Run 和根工作内、原先已派发给该准确目标的相同普通任务正文免去续作审批。敏感材料、换工作、不同正文或无法核实绑定时仍按原规则判断。续作不携带实际执行许可。收件关系、工作区信任、现有工具范围及独立权限上限仍在原入口核验。[普通发信权限回归](../../../../../apps/service/test/isolated/agent-mail-permissions.test.ts)
 
 协作者用最终回复交付完整报告。子角色提示将只读探索的结论、证据和局限放入最终回复。父级需要在报告前答复阻塞问题、处理交接或明确要求中途更新时，可发普通消息。原 carrier 生成结果邮件，父会话在当前或后继活动 Run 的安全检查点接收。有限邮箱观察沿当前范围续读，空超时只结束本次观察。
 

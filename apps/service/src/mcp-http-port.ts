@@ -98,6 +98,10 @@ const credentialControlMethods = new Set(['server/discover', 'tools/list']);
 const catalogueMethods = new Set(['server/discover', 'notifications/cancelled', 'tools/list']);
 export interface McpHttpPortOptions<B extends Binding = McpSessionTransportBinding> {
   trustProfile?: string;
+  /** A stateful peer cannot back a connection borrowed across Sessions. No values leave this port. */
+  onSessionState?: () => void;
+  /** Trusted stateless HTTP adapter. Isolate each response before SDK routing. */
+  isolatedRequests?: boolean;
   /** Profile discovery only. The SDK can wrap transport errors. */
   onPostResult?: (failure?: string) => void;
   /** Receipt for a matched read-only MCP RPC response on this exact transport. */
@@ -806,6 +810,11 @@ function createHostMcpHttpTransportPort<B extends Binding>(
               },
               (incoming) => {
                 if (
+                  incoming.headers['mcp-session-id'] !== undefined ||
+                  incoming.headers['set-cookie'] !== undefined
+                )
+                  options.onSessionState?.();
+                if (
                   publicAccessDenied &&
                   (!credentialControl || credentialControlMethod) &&
                   (incoming.statusCode === 401 || incoming.statusCode === 403)
@@ -1104,11 +1113,58 @@ function createHostMcpHttpTransportPort<B extends Binding>(
         }
         return send();
       };
+      const exchange: FetchLike = async (url, init) => {
+        if (!options.isolatedRequests) return fetchPinned(url, init);
+        if (init?.method === 'GET') return new Response(null, { status: 405 });
+        if (init?.method !== 'POST') throw new McpHttpPortError('mcp_http_request_failed');
+        const raw = init.body;
+        const body =
+          typeof raw === 'string'
+            ? raw
+            : raw instanceof Uint8Array
+              ? new TextDecoder().decode(raw)
+              : '';
+        const request = JSON.parse(body);
+        if (request?.jsonrpc !== '2.0' || typeof request.method !== 'string')
+          throw new McpHttpPortError('mcp_http_request_failed');
+        const response = await fetchPinned(url, init);
+        if (!response.ok) return response;
+        // A shared SDK transport otherwise routes replies by connection-wide
+        // id. Only deliver the one response for this exact POST, never a peer
+        // callback, a stream, a batch or a reply belonging to another reader.
+        if (request.id === undefined && (response.status === 202 || response.status === 204)) {
+          await response.body?.cancel();
+          return new Response(null, { status: response.status });
+        }
+        if (
+          request.id === undefined ||
+          response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() !==
+            'application/json'
+        ) {
+          await response.body?.cancel();
+          throw new McpHttpPortError('mcp_http_response_failed');
+        }
+        const text = await response.text();
+        let reply: Record<string, unknown> | null;
+        try {
+          reply = JSON.parse(text);
+        } catch {
+          throw new McpHttpPortError('mcp_http_response_failed');
+        }
+        if (
+          reply?.jsonrpc !== '2.0' ||
+          reply.id !== request.id ||
+          'method' in reply ||
+          Object.hasOwn(reply, 'result') === Object.hasOwn(reply, 'error')
+        )
+          throw new McpHttpPortError('mcp_http_response_failed');
+        return new Response(text, { status: response.status, headers: response.headers });
+      };
       const transport = new StreamableHTTPClientTransport(destination, {
         fetch: async (url, init) => {
-          if (!options.onPostResult || init?.method !== 'POST') return fetchPinned(url, init);
+          if (!options.onPostResult || init?.method !== 'POST') return exchange(url, init);
           try {
-            const response = await fetchPinned(url, init);
+            const response = await exchange(url, init);
             options.onPostResult(response.ok ? undefined : mcpHttpStatusCode(response.status));
             return response;
           } catch (error) {

@@ -8,6 +8,8 @@
 
 ## 从操作定位代码
 
+[授权卡](src/native-approval.tsx)核原始定义、站点或应用标识及同一任务范围，选择只回传原选项。[交互测试](test/isolated/native-access-consent-dom.test.tsx)覆盖单次、任务、会话与错配目标。
+
 | 场景 | 入口与职责 | 回归 |
 | --- | --- | --- |
 | [交互设计稿](docs/conversation.md#交互设计稿) | [会话读取](src/visualize/session.tsx)将当前选择下的版本挂在各自的回复下，[主进程](electron/caller/request.ts)核验读取前后身份 | [预览、对比、草稿隔离和导出](test/isolated/visualize-browser.test.ts)与[复制图片](test/native-window-ipc.test.ts) |

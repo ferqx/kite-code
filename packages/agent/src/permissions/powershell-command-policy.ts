@@ -7,6 +7,7 @@ import {
   type WindowsPowerShell,
 } from '../jobs/windows-powershell';
 import { AgentError } from '../storage/types';
+import { sensitive } from './file-path-hazards';
 import { gitQuery as buildGitQuery } from './git-read';
 import { reviewFileCandidates } from './shell-file-evidence';
 // ParseInput comes from the same PowerShell installation as the job. The helper
@@ -742,6 +743,7 @@ export function createPowerShellCommandPolicy(
           continue;
         }
         const resolved = win32.resolve(cwd, value);
+        if (!writing && sensitive.test(win32.relative(workspace, resolved))) uncertain = true;
         const wildcard = resolved.search(/[*?[\]]/u);
         const base = wildcard < 0 ? resolved : resolved.slice(0, wildcard);
         if (

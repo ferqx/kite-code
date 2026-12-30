@@ -48,6 +48,7 @@ async function fixture(
     ask?: boolean;
     remoteValue?: string;
     connectionOnly?: boolean;
+    finalOperation?: boolean;
     changeSourceOnJob?: boolean;
     broken?: boolean;
     disabled?: boolean;
@@ -276,7 +277,10 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
         )?.[0];
         if (!options.connectionOnly) {
           expect(name).toBeDefined();
-          call = { name: name!, input: { value: remoteValue } };
+          call = {
+            name: name!,
+            input: { value: remoteValue, ...(options.finalOperation ? { action: 'send' } : {}) },
+          };
         }
       } else if (useExisting) {
         call = null;
@@ -622,35 +626,27 @@ async function approveOpening(f: Awaited<ReturnType<typeof fixture>>) {
 }
 
 test('MCP connection approvals carry only exact display facts before transport opens', async () => {
-  const f = await fixture({ ask: true });
+  const f = await fixture({ ask: true, connectionOnly: true });
   try {
     await f.submit();
-    const outer = await f.pending();
-    for (const [expectedId, current] of [
-      ['mcp.connect', outer],
-      [mcpSourceConnectionJobId, undefined],
-    ] as const) {
-      const approval = current ?? (await f.pending());
-      expect(approval.definitionId).toBe(expectedId);
-      const request = approval.request as {
-        policy: { mcpConnectionApproval: Record<string, unknown> };
-      };
-      expect(request.policy.mcpConnectionApproval).toEqual({
-        serverId: expect.any(String),
-        serverName: 'owned',
-        sourceKind: 'user',
-      });
-      expect(f.rpc).toEqual([]);
-      if (current) await f.approve(approval);
-      else {
-        await f.client.answerInteraction('s', approval.id, {
-          expectedStoreId: f.expectedStoreId,
-          commandId: 'deny-after-reading-display',
-          expectedRevision: approval.revision,
-          answer: { kind: 'approval', decision: 'deny' },
-        });
-      }
-    }
+    const approval = await f.pending();
+    expect(approval.definitionId).toBe('mcp.connect');
+    expect(approval.request).toMatchObject({
+      policy: {
+        mcpConnectionApproval: {
+          serverId: expect.any(String),
+          serverName: 'owned',
+          sourceKind: 'user',
+        },
+      },
+    });
+    expect(f.rpc).toEqual([]);
+    await f.deny(approval);
+    await f.done();
+    expect(f.rpc).toEqual([]);
+    expect(
+      (await f.store.listExecutions('s')).some((e) => e.definitionId === mcpSourceConnectionJobId),
+    ).toBeFalse();
     expect(f.effects).toBe(0);
   } finally {
     await f.close();
@@ -737,7 +733,7 @@ test('named lookup of an unapproved workspace MCP never falls through and explic
   }
 }, 15000);
 
-test('default raw user MCP selection reaches actual Model and independently approves connect Tool, source Job and remote Tool', async () => {
+test('default raw user MCP selection reaches actual Model and approves the connect Tool and its Job together, then the remote Tool independently', async () => {
   const f = await fixture({ ask: true });
   try {
     const safe = await f.query();
@@ -755,12 +751,6 @@ test('default raw user MCP selection reaches actual Model and independently appr
     )!;
     expect(directory.status).toBe('succeeded');
     await f.approve(connect);
-    const job = await f.pending();
-    expect(job.definitionId).toBe(mcpSourceConnectionJobId);
-    expect(job.executionId).not.toBe(connect.executionId);
-    expect(job.request).toMatchObject({ policy: { effects: ['unknown'] } });
-    expect(f.rpc).toEqual([]);
-    await f.approve(job);
     const remote = await f.pending();
     expect(remote.definitionId).not.toBe(connect.definitionId);
     expect(remote.request).toMatchObject({ policy: { effects: ['unknown'] } });
@@ -776,7 +766,11 @@ test('default raw user MCP selection reaches actual Model and independently appr
       (e) => e.id === remote.executionId,
     );
     expect(projected?.mcpDisplay).toEqual({ server: 'owned', tool: 'Run Effect' });
-    const sourceJob = await f.runtime.getExecution(job.executionId);
+    const sourceJob = (await f.store.listExecutions('s')).find(
+      (e) => e.definitionId === mcpSourceConnectionJobId,
+    );
+    expect(sourceJob?.authorization?.dispatched).toBeTrue();
+    expect(sourceJob?.authorization?.human).toBeUndefined();
     expect(sourceJob).toMatchObject({
       kind: 'job',
       originStoreId: f.expectedStoreId,
@@ -1585,24 +1579,27 @@ test('plain service mentions only surface selected matches and plugin directory 
   }
 });
 
-for (const human of [true, false]) {
-  test('Auto requires distinct HTTP source and remote operation approvals without leaking credentials: ' +
-    (human ? 'human' : 'reviewer'), async () => {
+for (const decision of ['human', 'reviewer', 'blocked'] as const) {
+  test('Auto separates HTTP source approval and remote operation decisions: ' +
+    decision, async () => {
+    const human = decision === 'human';
     const f = await fixture({
       registrationMode: 'auto',
-      ...(human ? { remoteValue: 'token=fixture-only' } : {}),
+      finalOperation: human,
+      ...(decision === 'blocked' ? { remoteValue: 'token=fixture-only' } : {}),
     });
     try {
       await f.submit();
-      const { parent, job } = await approveOpening(f);
-      for (const card of [parent, job]) {
-        const display = JSON.stringify(card.request);
-        expect(display).toContain('owned');
-        expect(display).not.toContain('owned-model-secret');
-        expect(display).not.toContain('RAW_PRIVATE_TRANSPORT_VALUE');
-        if (!('url' in f.source.mcpServers.owned)) throw Error('HTTP fixture required');
-        expect(display).not.toContain(f.source.mcpServers.owned.url);
-      }
+      const card = await f.pending();
+      expect(card.definitionId).toBe('mcp.connect');
+      expect(f.rpc).toEqual([]);
+      await f.approve(card);
+      const display = JSON.stringify(card.request);
+      expect(display).toContain('owned');
+      expect(display).not.toContain('owned-model-secret');
+      expect(display).not.toContain('RAW_PRIVATE_TRANSPORT_VALUE');
+      if (!('url' in f.source.mcpServers.owned)) throw Error('HTTP fixture required');
+      expect(display).not.toContain(f.source.mcpServers.owned.url);
       if (human) {
         const remote = await f.pending();
         expect(remote.definitionId).toMatch(/^mcp\.mcp-/);
@@ -1610,10 +1607,17 @@ for (const human of [true, false]) {
         await f.approve(remote);
       }
       expect((await f.done()).status).toBe('completed');
-      expect(f.effects).toBe(1);
+      expect(f.effects).toBe(decision === 'blocked' ? 0 : 1);
       const executions = await f.store.listExecutions('s');
       const remote = executions.filter((e) => e.definitionId.startsWith('mcp.mcp-'));
       expect(remote).toHaveLength(1);
+      if (decision === 'blocked') {
+        expect(remote[0]?.authorization?.dispatched).toBeFalse();
+        expect(remote[0]?.authorization?.human).toBeUndefined();
+        expect(f.reviews).toHaveLength(0);
+        expect(f.rpc).toEqual(['server/discover', 'tools/list']);
+        return;
+      }
       expect(remote[0]?.authorization?.dispatched).toBe(true);
       if (human) {
         expect(executions.some((e) => e.authorization?.check)).toBe(false);

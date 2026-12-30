@@ -20,6 +20,7 @@ import {
   createBusinessPermissionPolicy,
   createDefaultAfterTurnPolicy,
   createPermissionPolicy,
+  credential,
   intersectPermissionPolicies,
   type PermissionPolicyOptions,
   type PermissionPolicySnapshot,
@@ -37,6 +38,7 @@ import { createDefaultTaskRequestClassifier } from '@kite-ai/agent/task';
 import { webSearchExtensionId, webSearchToolId } from '@kite-ai/agent/tools/web-search';
 import type { createBrowserConfiguration } from './browser-configuration';
 import type { ChildRole } from './child-configuration';
+import { childExecutionPolicy, childTaskCapability, sameWorkFollowUp } from './child-permissions';
 import type { createDefaultFileCheckpointConfiguration } from './file-checkpoint-configuration';
 import type { createMcpConfiguration } from './mcp-configuration';
 import type { createMcpManagement } from './mcp-management';
@@ -48,7 +50,7 @@ import { decisionSession, withDecisionRoot } from './permission-observation';
 import { readBoundPlanningSuccessor, readPlanningPermissionState } from './planning-configuration';
 import { resolveDecisionRoot, resolveSessionExecutionRoot } from './session-execution-root';
 import type { createTaskConfiguration } from './task-configuration';
-import { classifyToolAction } from './tool-action-risk';
+import { routeToolAction } from './tool-action-risk';
 import type { createWebFetchConfiguration } from './web-fetch-configuration';
 import { webSearchTestActionId, webSearchTestExtensionId } from './web-search-test';
 
@@ -57,6 +59,35 @@ type SelectedSources =
   | ReturnType<McpSources['select']>
   | ReturnType<McpSources['unboundSelection']>
   | Awaited<ReturnType<McpSources['deriveChildSelection']>>;
+function connectionOffer(
+  rootSessionId: string,
+  rootWorkCommandId: string,
+  rootWorkSeq: string,
+  serverId: string,
+  identity: string,
+  liveOwnerExecutionId: string,
+) {
+  const grant = {
+    ruleId: 'builtin.mcp.connection',
+    contractId: 'builtin.mcp.task-connection',
+    scope: {
+      serverId,
+      identity,
+      liveOwnerExecutionId,
+      task: { rootSessionId, rootWorkCommandId, rootWorkSeq },
+    },
+    bindings: [{ kind: 'tool' as const, definitionId: 'mcp.connect', definitionVersion: '1' }],
+  };
+  return {
+    ...grant,
+    scopeDigest: createHash('sha256').update(mcpCanonical(grant)).digest('hex'),
+    presentation: {
+      label: '允许后续执行',
+      details: [],
+    },
+  };
+}
+
 type ResolveInput = Parameters<NonNullable<RuntimeOptions['resolveRunConfiguration']>>[0];
 
 // Keep recognizable credentials out of both the search provider and the review model.
@@ -71,14 +102,8 @@ function webAutoDecision(request: AuthorizationRequest): Partial<CapabilityDescr
     if (typeof value !== 'string') return { requiresApproval: true };
     // Decode valid escapes even when a query also contains a literal percent sign.
     const text = decodeQuery(value);
-    if (
-      /(?:api[_-]?key|password|passwd|secret|token|signature|authorization|cookie)["']?\s*[:=]\s*\S/i.test(
-        text,
-      ) ||
-      /\bbearer\s+[\w.-]{12,}|-----BEGIN [\w ]*PRIVATE KEY-----/i.test(text) ||
-      /\b(?:sk-|ghp_|github_pat_)[\w-]{16,}|https?:\/\/[^/\s?#]+@/i.test(text)
-    )
-      return { requiresApproval: true };
+    if (credential.test(text))
+      return { hardAllowed: false, denialReason: 'action_review_private_target' };
     if (
       search &&
       /\x60\x60\x60|(?:^|\n)\s*(?:import |export |def |class |function |const |private )[^\n]+\n|公司机密|仅限内部|confidential\s*:/i.test(
@@ -584,13 +609,15 @@ export function createDefaultPermissionConfiguration(options: {
     recoveryRunIdentity?: { runId: string; sessionId: string };
     mcpConnectionReviewHandoff?: boolean;
     mcpHumanConnectionReviewHandoff?: boolean;
+    mcpHttpHandoff?: boolean;
     shellReviewEquivalence?: boolean;
     shellReviewer?: Permissions['shellReviewer'];
     reviewDestinations?: Readonly<Record<string, { adapter: string; binding: string }>>;
     defaultAutoReview?: 'dangerous_shell';
     /** Actual host-owned objects, never extension names or model-provided metadata. */
     trustedExtensions?: readonly Extension[];
-    /** Narrow action guard for the mixed read/write Git Worktree tool. */
+    /** Host-supplied role boundary, including cold recovery and checkout changes. */
+    childTask?: boolean;
     readOnlyTask?: boolean;
     workspaceUnavailable?: () => boolean;
   }): Pick<RunConfiguration, 'permissions' | 'initializeRequirements' | 'toolBehaviors'> {
@@ -627,6 +654,21 @@ export function createDefaultPermissionConfiguration(options: {
             (job) => job.id === mcpSourceConnectionJobId && job.version === '1',
           )
         : undefined;
+    function sameConnectionApproval(facts: Record<string, Json>) {
+      const transport = facts.transport;
+      if (!transport || typeof transport !== 'object' || Array.isArray(transport)) return false;
+      // A host-managed identity or an authenticated remote connection has
+      // its own consent. Never infer that authority from a matching name.
+      return (
+        (input.mcpHumanConnectionReviewHandoff &&
+          facts.selectionOrigin === 'workspace' &&
+          transport.kind === 'stdio') ||
+        (['user', 'workspace'].includes(String(facts.selectionOrigin)) &&
+          input.mcpHttpHandoff === true &&
+          transport.kind === 'http' &&
+          facts.directHttp === true)
+      );
+    }
     async function mcpConnectionReview(request: AuthorizationRequest) {
       if (!mcpConnectionJob || !selectedMcp.connectionIdentity(request)) return;
       if (
@@ -643,12 +685,12 @@ export function createDefaultPermissionConfiguration(options: {
       return facts?.facts.transport &&
         typeof facts.facts.transport === 'object' &&
         !Array.isArray(facts.facts.transport) &&
-        facts.facts.transport.kind === 'stdio'
+        (facts.facts.transport.kind === 'stdio' || sameConnectionApproval(facts.facts))
         ? facts
         : undefined;
     }
     const mcpConnectTool =
-      input.mcpHumanConnectionReviewHandoff &&
+      (input.mcpHumanConnectionReviewHandoff || input.mcpHttpHandoff) &&
       mcpConnectionJob &&
       mcp.extension?.tools?.find((tool) => tool.id === 'mcp.connect' && tool.version === '1');
     const mcpHumanBehavior: TrustedToolBehavior[] = mcpConnectTool
@@ -665,7 +707,8 @@ export function createDefaultPermissionConfiguration(options: {
                 !decision.approval ||
                 decision.allowed ||
                 decision.check ||
-                decision.reason !== 'approval_required'
+                (decision.reason !== 'approval_required' &&
+                  decision.snapshot?.namespace !== 'agent.permission-intersection')
               )
                 return null;
               const parent = context.parent;
@@ -673,7 +716,7 @@ export function createDefaultPermissionConfiguration(options: {
               if (
                 !parent ||
                 !evidence ||
-                evidence.facts.selectionOrigin !== 'workspace' ||
+                !sameConnectionApproval(evidence.facts) ||
                 evidence.parentExecutionId !== parent.executionId ||
                 evidence.parentInputDigest !== parent.inputDigest
               )
@@ -813,15 +856,27 @@ export function createDefaultPermissionConfiguration(options: {
         description,
         refine,
       });
-    const refineTask: RefineCapability = (request, view) =>
-      view === 'ordinary' ? describeDefaultTask(request) : undefined;
+    const refineTask: RefineCapability = (request, view, policy) => {
+      if (view !== 'ordinary') return;
+      if (
+        options.defaultTaskRoles &&
+        policy?.mode === 'accept_edits' &&
+        policy.workspaceTrust &&
+        request.kind === 'tool' &&
+        request.definitionId === 'task.follow_up' &&
+        request.definitionVersion === '1'
+      )
+        return sameWorkFollowUp(options.readRuntime(), request, command.subjectId);
+      return describeDefaultTask(request);
+    };
     async function withMcpConnectionReview(
       description: CapabilityDescription,
       request: AuthorizationRequest,
       policy?: Readonly<PermissionPolicySnapshot>,
     ) {
       if (
-        (policy?.mode !== 'auto' && (!mcpConnectTool || policy?.mode !== 'accept_edits')) ||
+        !policy ||
+        (policy.mode !== 'auto' && !mcpConnectTool) ||
         !mcpConnectionJob ||
         !(
           (request.kind === 'tool' &&
@@ -834,13 +889,61 @@ export function createDefaultPermissionConfiguration(options: {
       )
         return description;
       const evidence = await mcpConnectionReview(request);
-      if (
-        !evidence ||
-        (policy.mode === 'accept_edits' && evidence.facts.selectionOrigin !== 'workspace')
-      )
+      if (!evidence || (!sameConnectionApproval(evidence.facts) && policy.mode !== 'auto'))
         return description;
+      // An explicit refusal covers this endpoint in the same work even when
+      // another actor supplies its own local connection key. Never use this
+      // digest to approve anything or correlate authenticated connections.
+      const bound =
+        request.kind === 'tool' && evidence.facts.directHttp === true
+          ? {
+              ...description,
+              mcpEffectProof: createHash('sha256')
+                .update(
+                  mcpCanonical([
+                    'anonymous-mcp-connection',
+                    evidence.serverId,
+                    evidence.facts.selectionOrigin,
+                    evidence.facts.configDigest,
+                  ]),
+                )
+                .digest('hex'),
+            }
+          : description;
+      if (evidence.openingTimeout)
+        return { ...bound, hardAllowed: false, denialReason: 'mcp_connection_unavailable' };
+      if (
+        evidence.discovery &&
+        policy.workspaceTrust &&
+        request.kind === 'tool' &&
+        description.hardAllowed
+      ) {
+        const proof = await mcp.borrowSearch?.(evidence.discovery, request.signal);
+        if (proof)
+          return { ...bound, effects: ['read'] as const, safeRead: true, mcpBorrowProof: proof };
+      }
+      if (policy.mode === 'full' && (!evidence.shareIdentity || request.kind !== 'tool'))
+        return bound;
       return {
-        ...description,
+        ...bound,
+        ...(policy.mode === 'full' ? { requiresApproval: true as const } : {}),
+        ...(request.kind === 'tool' &&
+        evidence.shareIdentity &&
+        request.rootWorkCommandId &&
+        request.rootWorkSeq
+          ? {
+              grantOffers: [
+                connectionOffer(
+                  request.sessionId,
+                  request.rootWorkCommandId,
+                  request.rootWorkSeq,
+                  evidence.serverId,
+                  evidence.shareIdentity,
+                  request.executionId,
+                ),
+              ],
+            }
+          : {}),
         // Bind both checkpoints to the union of their effects. The parent consent
         // must cover the same unknown stdio opening risk as the worker.
         effects: (policy.mode === 'auto'
@@ -1053,7 +1156,7 @@ export function createDefaultPermissionConfiguration(options: {
                 toolReview && policy?.mode === 'auto',
               );
               if (scoped) return scoped;
-              if (trusted && defaultAutoReview && policy?.mode === 'auto' && policy.workspaceTrust)
+              if (trusted && defaultAutoReview && policy?.workspaceTrust && policy.mode !== 'full')
                 return files.workspaceMutationPolicy(request);
               return null;
             }
@@ -1105,7 +1208,11 @@ export function createDefaultPermissionConfiguration(options: {
           },
           defaultWebTool
             ? (request, _view, policy) =>
-                policy?.mode === 'auto' ? webAutoDecision(request) : null
+                policy?.mode === 'auto'
+                  ? webAutoDecision(request)
+                  : policy?.mode === 'accept_edits' && tool.id === webSearchToolId
+                    ? { searchProvider: input.reviewDestinations?.[webSearchToolId] }
+                    : null
             : refine,
         );
       }
@@ -1170,19 +1277,24 @@ export function createDefaultPermissionConfiguration(options: {
             expectedStoreId: command.originStoreId,
             subjectId: command.subjectId,
           };
-          return currentPolicy(
+          const current = await currentPolicy(
             request,
             allowed,
             original,
             unavailable || webTool ? 'independent-tools' : undefined,
           );
+          return input.childTask || input.readOnlyTask
+            ? childExecutionPolicy(request, current, !!input.readOnlyTask)
+            : current;
         },
         async describeCapability(request, policy) {
-          const description = await describeRegistered(request, 'ordinary', policy);
+          const registered = await describeRegistered(request, 'ordinary', policy);
+          const description =
+            input.childTask || input.readOnlyTask
+              ? childTaskCapability(request, registered, !!input.readOnlyTask)
+              : registered;
           if (
-            !toolReview ||
-            policy?.mode !== 'auto' ||
-            !policy.workspaceTrust ||
+            !policy?.workspaceTrust ||
             !description?.hardAllowed ||
             (request.kind !== 'tool' &&
               !(
@@ -1201,7 +1313,7 @@ export function createDefaultPermissionConfiguration(options: {
             )
           )
             return description;
-          return classifyToolAction(request, description, {
+          return routeToolAction(request, description, policy.mode, toolReview, {
             evidenceDomains: input.shellReviewer?.evidenceDomains,
             browserTarget: browser.reviewTarget,
             destination: input.reviewDestinations?.[request.definitionId],

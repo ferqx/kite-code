@@ -4,6 +4,8 @@ Status: implemented
 
 ## Problem
 
+[子 Agent MCP 权限提案](../../proposed/architecture/2026-12-30-subagent-mcp-permissions.md)已在受限范围实施。保留原连接意图、持有者和冷重开规则。让同一连接的封闭步骤消费一次准确决定。
+
 安全目录和配置选择不能证明已经连接。用户需要从当前可用 Server 明确申请连接，在回执丢失、冷重开、来源移除或备份恢复后查原申请；把 Command accepted、历史 ready、当前 live 和 warm复用混为一件事，会虚构新连接或误重放连接。借旧配置选择 journal 保存不同请求还会扩大原闭合格式和恢复权限。
 
 ## Decision

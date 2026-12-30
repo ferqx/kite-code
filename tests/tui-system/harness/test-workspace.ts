@@ -355,7 +355,6 @@ export function translateOriginalTestConfig(input: Record<string, unknown> = {})
     baseURL: string;
     options?: unknown;
   }[];
-  const selected = entries.find((m) => m.id === id) ?? entries[0]!;
   const providers = Object.fromEntries(
     entries.map((m) => [
       m.id,
@@ -386,7 +385,7 @@ export function translateOriginalTestConfig(input: Record<string, unknown> = {})
   return {
     configuration: {
       providers,
-      agent: { model: selected.id + ':' + selected.model, ...resources },
+      agent: resources,
       ui: { language, colorPreset: 'blue' },
       skillSources: configuration.skills,
     },
@@ -398,8 +397,7 @@ export function translateOriginalTestConfig(input: Record<string, unknown> = {})
 /** Project fixtures retain tools and extensions without user model routes. */
 export function translateOriginalProjectTestConfig(input: Record<string, unknown> = {}) {
   const configuration = translateOriginalTestConfig(input).configuration;
-  const { model, ...agent } = configuration.agent;
-  return { agent, skillSources: configuration.skillSources };
+  return { agent: configuration.agent, skillSources: configuration.skillSources };
 }
 export function createTestWorkspace(opts?: {
   files?: Record<string, string>;

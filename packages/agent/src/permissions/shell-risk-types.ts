@@ -10,6 +10,8 @@ export type ShellAction = {
   targets: string[];
   unbound?: boolean;
   checkout?: boolean;
+  /** The real Job must receive a fresh human decision, including in Full. */
+  humanOnly?: true;
 };
 export type ShellRisk = {
   cwd: string;

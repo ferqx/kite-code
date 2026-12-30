@@ -574,6 +574,11 @@ for (const semanticCommand of [false, true])
           inputDigest,
           interactionId: unrelated.id,
           decisionRevision: unrelated.acceptedDecisionRevision!,
+          grant: (await f.store.getPermissionGrant({
+            expectedStoreId: f.expectedStoreId,
+            executionId: 'unrelated',
+            offers: [fixtureGrant('unrelated', input)],
+          }))!,
         },
         requirements: [],
         freshness: { checked: true, source: f.source },
@@ -619,6 +624,12 @@ for (const semanticCommand of [false, true])
       const after = await listGrants();
       expect(BigInt(after.revision)).toBe(BigInt(before.revision) + 1n);
       expect(after.items.map((item) => item.grant.id)).toEqual([unrelated.id]);
+      // An individual retirement must not set the cross-agent clear watermark.
+      expect(
+        f.db
+          .query('SELECT kind FROM permission_grant_change WHERE seq=?')
+          .get(Number(after.revision)),
+      ).toEqual({ kind: 'revoke' });
       expect(await f.store.getInteraction({ ...f.base, interactionId: approval.id })).toMatchObject(
         {
           state: 'cancelled',

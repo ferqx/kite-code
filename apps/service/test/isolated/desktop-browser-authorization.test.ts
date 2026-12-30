@@ -443,6 +443,35 @@ async function seedLegacyRefusal(f: ReturnType<typeof fixture>) {
   });
 }
 
+for (const relation of ['direct', 'grandchild', 'different-work', 'different-origin'] as const)
+  test(`browser page preparation ties the selected root to the child work: ${relation}`, async () => {
+    const f = fixture({ nested: true });
+    f.session.parentSessionId = relation === 'grandchild' ? 'parent' : 'root';
+    f.session.rootSessionId = 'root';
+    const work = f.commands.get('work')!;
+    f.commands.set('child-start', {
+      ...work,
+      id: 'child-start',
+      sessionId: relation === 'different-origin' ? 'other' : f.session.id,
+    });
+    work.sessionId = relation === 'different-work' ? 'other' : 'root';
+    f.run.originCommandId = 'child-start';
+    f.executions.set('code', {
+      ...(f.executions.get('code') as object),
+      originCommandId: f.run.originCommandId,
+    });
+    expect(await f.adapter.prepareOpen(f.context, intent)).toBeUndefined();
+    expect(f.calls[0]).toMatchObject({
+      op: 'prepareGrant',
+      sessionId: 'session',
+      taskRunId: 'run',
+    });
+    expect(f.calls[0]?.verifiedRootSessionId).toBe(relation === 'direct' ? 'root' : undefined);
+    expect(f.calls[1]?.verifiedRootSessionId).toBeUndefined();
+    for (const record of f.records.values()) expect(record.sessionId).toBe('session');
+    expect(f.questions).toBe(0);
+  });
+
 for (const mode of ['full', 'auto', 'accept_edits'])
   test(`${mode} accepted original Tool dispatch binds the exact page without a second Question`, async () => {
     const f = fixture({ existing: mode === 'auto' });
@@ -451,6 +480,7 @@ for (const mode of ['full', 'auto', 'accept_edits'])
     expect(f.questions).toBe(0);
     expect(f.mutations).toBe(1);
     expect(f.calls.map((call) => call.op)).toEqual(['prepareGrant', 'commitGrant']);
+    expect(f.calls[0]?.verifiedRootSessionId).toBeUndefined();
     expect(f.calls[0]).toMatchObject({
       taskRunId: 'run',
       executionId: 'tool',

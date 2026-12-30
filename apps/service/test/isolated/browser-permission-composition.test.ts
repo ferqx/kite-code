@@ -20,7 +20,10 @@ async function scenario(kind: string) {
   const existingFailure = ['existing-missing', 'existing-mismatch'].includes(kind);
   const requireExisting = existing && kind !== 'existing-new-url';
   const action = kind.startsWith('control-');
-  const history = historyReview(kind === 'control-allow');
+  const publish = kind.startsWith('control-publish-');
+  const allowed = kind.endsWith('-allow');
+  const control = publish ? 'Publish draft' : 'Save draft';
+  const history = historyReview(allowed);
   let ready = false,
     clicks = 0;
   if (existing || action) {
@@ -47,7 +50,7 @@ async function scenario(kind: string) {
                 }
               : original(session);
           controller.reviewElement = (_session, _target, _seq, ref) =>
-            ref === '@e1' ? { ref, role: 'button', name: 'Publish draft' } : undefined;
+            ref === '@e1' ? { ref, role: 'button', name: control } : undefined;
           return controller;
         }
         // Only this trusted read fixture is supplied; the actual Service factory
@@ -427,22 +430,52 @@ async function scenario(kind: string) {
       request: {
         kind: 'run.start',
         modelId: routeId('local', 'fixture'),
-        content: kind === 'control-allow' ? 'Publish the draft.' : 'Inspect the local page.',
+        content: allowed ? control : 'Inspect the local page.',
       },
     });
+    if (publish) {
+      const pending = async () =>
+        (
+          await runtime.listInteractions({
+            expectedStoreId: storeId,
+            sessionId: 'session',
+            state: 'pending',
+          })
+        ).interactions;
+      const deadline = Date.now() + 5000;
+      while (!(await pending()).length && Date.now() < deadline) await Bun.sleep(25);
+      const cards = await pending();
+      expect(cards).toHaveLength(1);
+      const card = cards[0]!;
+      expect(card.definitionId).toBe('browser.click');
+      expect(card.request).toMatchObject({ options: [{ kind: 'once' }] });
+      expect(JSON.stringify(card.request)).toContain(
+        'https://example.test · click · Publish draft',
+      );
+      expect(history.inputs).toHaveLength(0);
+      expect(clicks).toBe(0);
+      await runtime.answerInteraction({
+        expectedStoreId: storeId,
+        presentationSessionId: 'session',
+        subjectId: 'owner',
+        commandId: 'confirm-publish',
+        interactionId: card.id,
+        expectedRevision: card.revision,
+        answer: allowed
+          ? { kind: 'approval', decision: 'approve', optionId: 'once' }
+          : { kind: 'approval', decision: 'deny' },
+      });
+    }
     await runtime.waitForCommand('work', { timeoutMs: 5000 });
     if (action) {
       const actions = (await store.listExecutions('session')).filter(
         (r) => r.definitionId === 'browser.click',
       );
       expect(actions).toHaveLength(1);
-      expect(actions[0]?.authorization?.dispatched).toBe(kind === 'control-allow');
-      expect(clicks).toBe(kind === 'control-allow' ? 1 : 0);
-      if (kind === 'control-stale') expect(history.inputs).toHaveLength(0);
-      else
-        expect(history.inputs).toMatchObject([
-          { domain: 'browser', observations: { control: 'Publish draft' } },
-        ]);
+      expect(actions[0]?.authorization?.dispatched).toBe(allowed);
+      expect(clicks).toBe(allowed ? 1 : 0);
+      if (publish || kind === 'control-stale') expect(history.inputs).toHaveLength(0);
+      else expect(history.inputs).toMatchObject([{ domain: 'browser', observations: { control } }]);
     }
     expect(checker.requests).toHaveLength(0);
     expect(codeStarts).toBe(1);
@@ -473,7 +506,7 @@ async function scenario(kind: string) {
       await runtime.listInteractions({ expectedStoreId: storeId, sessionId: 'session' })
     ).interactions;
     expect(interactions.filter((interaction) => interaction.kind === 'question')).toEqual([]);
-    expect(interactions).toHaveLength(0);
+    expect(interactions).toHaveLength(publish ? 1 : 0);
     const executions = await store.listExecutions('session');
     expect(
       executions.find((execution) => execution.definitionId === 'browser.execute')?.authorization
@@ -510,6 +543,8 @@ if (process.env.KITE_BROWSER_PERMISSION_COMPOSITION) {
     'control-allow',
     'control-deny',
     'control-stale',
+    'control-publish-allow',
+    'control-publish-deny',
   ])
     test(kind.startsWith('control-')
       ? `candidate browser approval for ${kind}`

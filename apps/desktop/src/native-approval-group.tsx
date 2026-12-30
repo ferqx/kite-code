@@ -1,4 +1,4 @@
-import type { Interaction } from '@kite-ai/client';
+import { type Interaction, visibleApprovalCards } from '@kite-ai/client';
 import { QuestionNavigation, questionDraftKey } from '@kite-ai/ui';
 import type { ApprovalHeaderProps } from '@kite-ai/ui/desktop';
 import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
@@ -198,9 +198,6 @@ export function NativeApprovalGroup({
       {renderInteraction(card, false)}
     </div>
   );
-  const approvals = interactions.filter(
-    (interaction) => interaction.state === 'pending' && isOrdinaryNativeApproval(interaction),
-  );
   const key = (interaction: Interaction) =>
     JSON.stringify([interaction.originStoreId, interaction.id]);
   const scope = JSON.stringify([storeId, rootSessionId]);
@@ -211,6 +208,12 @@ export function NativeApprovalGroup({
     explicit: boolean;
     inspectedLocked?: boolean;
   }>();
+  const approvals = visibleApprovalCards(
+    interactions.filter(
+      (interaction) => interaction.state === 'pending' && isOrdinaryNativeApproval(interaction),
+    ),
+    (item) => selected?.scope === scope && selected.key === key(item),
+  );
   const found =
     selected?.scope === scope ? approvals.findIndex((item) => key(item) === selected.key) : -1;
   const preferredCurrent = priority

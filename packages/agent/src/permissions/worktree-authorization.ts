@@ -56,7 +56,7 @@ export function isAutoWorktreeDecision(decision: PermissionDecision): boolean {
   if (!decision.allowed || decision.approval || decision.check || !validWorktreeDecision(decision))
     return false;
   try {
-    let auto = false;
+    let direct = false;
     for (const { namespace, data } of dispatchScopeLeaves(
       decision.snapshot,
       'worktree_authorization_unavailable',
@@ -73,10 +73,16 @@ export function isAutoWorktreeDecision(decision: PermissionDecision): boolean {
         capability.safeRead !== false
       )
         return false;
-      if (data.mode === 'auto' && capability.autoReview === 'none') auto = true;
+      if (
+        (data.mode === 'auto' && capability.autoReview === 'none') ||
+        (data.mode === 'accept_edits' &&
+          data.managedCreate === true &&
+          capability.autoReview === undefined)
+      )
+        direct = true;
       else if (data.mode !== 'full' || capability.autoReview !== undefined) return false;
     }
-    return auto;
+    return direct;
   } catch {
     return false;
   }

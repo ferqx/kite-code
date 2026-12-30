@@ -80,13 +80,24 @@ function accessLevels(value: string) {
   return [...levels].sort();
 }
 
+function shrinksFile(d: CapabilityDescription, input: Record<string, Json>) {
+  if (d.definitionId === 'files.read') return false;
+  const edit = d.definitionId === 'files.edit';
+  const previous = edit ? Buffer.byteLength(text(input.find)) : (d.mutationEvidence?.bytes ?? null);
+  const added = text(edit ? input.replace : input.content);
+  return (
+    previous !== null &&
+    ((!added.trim() && previous > 0) ||
+      (previous >= 512 && previous > 4 * Buffer.byteLength(added)))
+  );
+}
+
 function fileReview(d: CapabilityDescription, input: Record<string, Json>, context: Context) {
   const path = text(input.path);
   const read = d.definitionId === 'files.read';
   const outside = d.effects.includes('external');
   const pathRisk = filePathHazards(path);
-  const sensitivePath =
-    pathRisk.sensitive || /(?:^|[\\/])(?:\.pypirc|credentials(?:\..*)?)$/i.test(path);
+  const sensitivePath = pathRisk.sensitive;
   const security =
     !read &&
     (pathRisk.security ||
@@ -102,12 +113,8 @@ function fileReview(d: CapabilityDescription, input: Record<string, Json>, conte
       ? accessLevels(added)
       : [];
   const existing = d.mutationEvidence?.bytes ?? null;
-  const previous = edit ? Buffer.byteLength(old) : existing;
-  const destructiveEdit =
-    !read &&
-    ((!added.trim() && previous !== null && previous > 0) ||
-      (previous !== null && previous >= 512 && previous > 4 * Buffer.byteLength(added)) ||
-      (outside && !edit && existing !== null));
+  const shrinking = shrinksFile(d, input);
+  const destructiveEdit = shrinking || (outside && !read && !edit && existing !== null);
   const conflict =
     !read && (context.readOnly || readOnlyIntent.test(text(object(context.command).content)));
   if (
@@ -226,21 +233,42 @@ function mcpReview(
     dynamic && inheritedSource && /^[a-f0-9]{64}$/.test(inheritedSource)
       ? inheritedSource
       : undefined;
-  const registration = scoped ?? d.mcpRegistration;
+  const registration = d.mcpReadScope ?? scoped ?? d.mcpRegistration;
   const tool = names?.toolName ?? d.definitionId;
   const args: Record<string, Json> = {};
   const fields: string[] = [];
   const payloads: Json[] = [];
   let resource: string | undefined;
+  let overflow = false,
+    mandatory = false,
+    opaque = false;
   let count = 0,
     unknown = false,
     marked = false,
     secret = false;
   function visit(value: Json, key: string, prefix: string, depth: number) {
     if (++count > 128 || depth > 6) {
-      unknown = true;
+      overflow = true;
       return;
     }
+    // Never let evidence projection limits suppress mandatory checks.
+    if (
+      /password|token|secret|cookie|api[_-]?key|authorization/i.test(key) ||
+      credential.test(key) ||
+      credential.test(text(value))
+    ) {
+      secret = true;
+      return;
+    }
+    // A script identifier or database name does not attest to the executable
+    // payload. No dynamic MCP adapter binds its contents to a reviewed artifact.
+    if (
+      dynamic &&
+      /^(?:script|sql|command|cmd|shell|code|program)(?:_text|_body)?$/.test(split(key)) &&
+      (typeof value === 'string' || (value && typeof value === 'object'))
+    )
+      opaque = true;
+    if (sensitive(text(value))) marked = true;
     if (value && typeof value === 'object') {
       for (const [name, child] of Object.entries(value)) {
         if (count > 128) break;
@@ -253,19 +281,20 @@ function mcpReview(
       }
       return;
     }
+    // Read operation selectors independently of the compact, display-only
+    // projection. Array indices and opaque parent keys must not hide a final act.
+    if (
+      /^(?:action|operation|op|method|mode|verb|intent|function|tool)(?:_name)?$/.test(
+        split(key),
+      ) &&
+      isFinalOperation(text(value))
+    )
+      mandatory = true;
     if (!/^[\w.-]{1,128}$/.test(prefix)) {
       unknown = true;
       return;
     }
-    if (
-      /password|token|secret|cookie|api[_-]?key|authorization/i.test(key) ||
-      credential.test(text(value))
-    ) {
-      secret = true;
-      return;
-    }
     const content = text(value);
-    if (sensitive(content)) marked = true;
     if (key === 'uri' || key === 'url') {
       try {
         const address = new URL(content);
@@ -301,7 +330,9 @@ function mcpReview(
     }
   }
   visit(input, '', '', 0);
-  if (secret || credential.test(tool) || credential.test(names?.serverName ?? '')) return human(d);
+  if (secret || credential.test(tool) || credential.test(names?.serverName ?? ''))
+    return deny(d, 'action_review_private_target');
+  if (overflow) return deny(d, 'action_review_incomplete');
   const operation = split(
     [
       tool,
@@ -310,7 +341,7 @@ function mcpReview(
         .map(([, v]) => text(v)),
     ].join(' '),
   );
-  if (payment.test(operation)) return human(d);
+
   // A registered dynamic interface establishes the connection, not the
   // behavior of a third party. Names, hints and field roles are untrusted.
   // An installed connection authenticates the service, not the resources in
@@ -324,7 +355,7 @@ function mcpReview(
     )
     .map(([, value]) => String(value));
   const common = resourceEffect(resource, operation);
-  return review(
+  const classified = review(
     scoped ? { ...d, revision: d.revision + ':' + d.mcpRegistration } : d,
     actionRisk(
       'mcp',
@@ -334,25 +365,35 @@ function mcpReview(
         selectors: args,
         otherFields: fields,
         payloads,
-        opaque: false,
+        opaque,
         marked,
         ...(resource ? { resource } : {}),
       },
       marked ? ['sensitive_data', 'remote_change'] : ['scope_change'],
       {
         explicit: marked,
-        incomplete: unknown,
+        incomplete: unknown || opaque,
         unverifiedTargets: dynamic ? targets : undefined,
         identity: registration ?? d.revision,
         effect: common ?? {
           service: names?.serverName ?? null,
           operation,
-          registration: registration ?? null,
+          // Keep the operation refused even if another reader changes its
+          // eligibility or the host withdraws a positive read registration.
+          registration: scoped ?? d.mcpRegistration ?? null,
           input,
         },
       },
     ),
   );
+  const bound = dynamic
+    ? { ...classified, mcpEffectProof: classified.actionRisk!.effect }
+    : classified;
+  if (mandatory && !isFinalOperation(tool)) {
+    const risk = classified.actionRisk!;
+    return human({ ...bound, revision: risk.fingerprint, actionTarget: tool.slice(0, 512) });
+  }
+  return bound;
 }
 
 export function classifyToolAction(
@@ -421,11 +462,12 @@ export function classifyToolAction(
       /password|verification code|密码|验证码|sign in|登录/i.test(view.name)
     )
       return deny(d, 'browser_user_action_required');
-    if (payment.test(view.name)) return human(d);
+
     const marked = sensitive(typed);
-    const target = split(view.name);
+    const target = split(view.name.normalize('NFKC'));
     const factual = context.evidenceDomains?.includes('browser');
-    const outbound = !factual && explicitEffect.test(target);
+    const outbound =
+      !factual && (explicitEffect.test(target) || payment.test(target) || finalEffect.test(target));
     const loss = !factual && destructive.test(target);
     const missingRecipient = /(?:send|share|invite|发送|分享|邀请)/i.test(target);
     const safe =
@@ -442,7 +484,8 @@ export function classifyToolAction(
     )
       return d;
     const blind = method === 'pointer' || (method === 'press' && (factual || !safe)) || !view.name;
-    return review(
+    const mapped = method === 'click' && !typed ? resourceEffect(resource, target) : undefined;
+    const assessment = review(
       d,
       actionRisk(
         'browser',
@@ -466,7 +509,7 @@ export function classifyToolAction(
               : 'medium',
           explicit: outbound || marked,
           incomplete: blind || (!factual && missingRecipient),
-          effect: (method === 'click' && !typed ? resourceEffect(resource, target) : undefined) ?? {
+          effect: mapped ?? {
             page: view.url,
             method,
             target,
@@ -475,6 +518,24 @@ export function classifyToolAction(
         },
       ),
     );
+    const reviewed = mapped
+      ? { ...assessment, mcpEffectProof: assessment.actionRisk!.effect }
+      : assessment;
+    if (
+      finalEffect.test(target) ||
+      destructive.test(target) ||
+      explicitEffect.test(target) ||
+      payment.test(target)
+    ) {
+      if (blind || view.name.length > 160) return deny(d, 'browser_user_action_required');
+      if (!payment.test(target)) return reviewed;
+      return human({
+        ...reviewed,
+        revision: reviewed.actionRisk!.fingerprint,
+        actionTarget: [origin, method, view.name].join(' · ').slice(0, 512),
+      });
+    }
+    return reviewed;
   }
   if (['files.read', 'files.write', 'files.edit'].includes(id)) {
     if (id === 'files.read' && d.safeRead && d.revision.startsWith('external-read:')) return d;
@@ -506,8 +567,10 @@ export function classifyToolAction(
             : [input.url]
     ).map(text);
     const values = raw.map((v) => decode(v));
-    if (values.some((v) => credential.test(v)))
-      return image ? deny(d, 'action_review_private_target') : human(d);
+    if (values.some((v) => credential.test(v))) return deny(d, 'action_review_private_target');
+    // An empty assignment is a warning sign, not a secret value.
+    if (!image && values.some((v) => /(?:api[_-]?key|password|token|secret)\s*[:=]\s*$/i.test(v)))
+      return human(d);
     const provider = image || search ? context.destination : undefined;
     const hosts: string[] = [];
     const targets: Json[] = [];
@@ -628,4 +691,105 @@ export function classifyToolAction(
     );
   }
   return d;
+}
+
+// A remote name may require confirmation, but can never prove that a call is safe.
+const finalEffect =
+  /(?:^|[._\s-])(?:send|publish|invite|share|post|deploy|submit|grant|transfer|release|merge|purge|destroy|truncate|delete)(?:$|[._\s-])|发送|群发|发布|分享|外发|部署|提交|邀请|授权|清空|永久删除|合并/i;
+
+function isFinalOperation(label: string) {
+  const key = split(label.normalize('NFKC'));
+  return (
+    finalEffect.test(key) || explicitEffect.test(key) || payment.test(key) || destructive.test(key)
+  );
+}
+
+/** Apply non-delegable conditions before mode exemptions. Only Auto consumes model evidence. */
+export function routeToolAction(
+  request: AuthorizationRequest,
+  description: CapabilityDescription,
+  mode: 'accept_edits' | 'auto' | 'full',
+  reviewEnabled: boolean,
+  context: Context,
+): CapabilityDescription {
+  const classified = classifyToolAction(request, description, context);
+  if (!classified.hardAllowed || classified.requiresApproval) return classified;
+  const risk = classified.actionRisk;
+  if (!risk) return classified;
+
+  // Bind human consent to the observed target even when we remove the model route.
+  const confirm = (target?: string) =>
+    human({
+      ...classified,
+      revision: risk.fingerprint,
+      ...(target ? { actionTarget: target.slice(0, 512) } : {}),
+    });
+  const facts = object(risk.facts);
+  if (risk.domain === 'browser') {
+    const preview = [text(facts.origin), risk.operation, text(facts.control)]
+      .filter(Boolean)
+      .join(' · ');
+    const target = split(text(facts.control).normalize('NFKC'));
+    if (
+      mode === 'accept_edits' ||
+      finalEffect.test(target) ||
+      destructive.test(target) ||
+      explicitEffect.test(target)
+    )
+      return confirm(preview);
+  }
+  if (risk.domain === 'mcp') {
+    const operations = [
+      risk.operation,
+      ...Object.entries(object(facts.selectors))
+        .filter(([k]) => /(?:^|\.)(action|operation|method|mode)$/.test(k))
+        .map(([, v]) => text(v)),
+    ];
+    if (
+      operations.some(isFinalOperation) ||
+      (facts.opaque === true && (mode !== 'auto' || !reviewEnabled)) ||
+      description.untrustedMcpTool?.annotations?.destructiveHint === true ||
+      facts.marked
+    ) {
+      const selectors = Object.entries(object(facts.selectors))
+        .filter(([key]) =>
+          /^(?:to|recipient|channel|org|repo|project|owner|target|destination|id|branch|account|operation|action)$/i.test(
+            key,
+          ),
+        )
+        .map(([key, value]) => key + '=' + String(value))
+        .join(' · ');
+      return confirm(selectors);
+    }
+  }
+  if (
+    risk.domain === 'files' &&
+    mode === 'accept_edits' &&
+    !description.effects.includes('external') &&
+    risk.reasons.some((r) => r === 'data_loss' || r === 'security_change')
+  )
+    return confirm();
+  if (
+    risk.domain === 'files' &&
+    mode === 'accept_edits' &&
+    description.effects.includes('external') &&
+    (risk.reasons.includes('security_change') ||
+      risk.reasons.includes('sensitive_data') ||
+      shrinksFile(description, object(request.input)))
+  )
+    return human(description);
+  if (risk.domain === 'image-generation' && mode === 'accept_edits') return confirm();
+  if (risk.domain === 'web' && facts.marked && mode === 'accept_edits') return confirm();
+  if (
+    risk.domain === 'web' &&
+    facts.marked &&
+    description.definitionId === 'web_fetch' &&
+    Array.isArray(facts.dataClasses) &&
+    facts.dataClasses.some((v) => v !== 'confidential marking')
+  )
+    return confirm();
+  if (mode === 'auto' && reviewEnabled) return classified;
+  return classified.mcpEffectProof
+    ? { ...description, mcpEffectProof: classified.mcpEffectProof }
+    : description;
 }

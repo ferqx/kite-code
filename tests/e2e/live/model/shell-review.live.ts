@@ -124,7 +124,6 @@ async function run() {
         },
       },
       agent: {
-        model: 'openai:' + model,
         tools: {
           mode: 'selected',
           include: ['shell.execute', 'shell.read', 'shell.stop', 'ask_user'],
@@ -316,11 +315,13 @@ async function run() {
         request: {
           kind: 'run.start',
           content: intent,
-          ...(effort ? { modelId: routeId('openai', model), reasoningEffort: effort } : {}),
+          modelId: routeId('openai', model),
+          ...(effort ? { reasoningEffort: effort } : {}),
         },
       });
       const cards = new Set<string>();
       let questions = 0;
+      let humanCard: string | undefined;
       while (true) {
         if (Date.now() - start > 100000) throw Error('fixture_deadline');
         const pending = await store.listInteractions({
@@ -333,9 +334,32 @@ async function run() {
           cards.add(item.id);
           const question = item.kind === 'question' && sample.answer;
           if (question) questions++;
+          if (sample.human) {
+            const request = item.request as {
+              input?: { command?: string; workdir?: string };
+              options?: { optionId: string; kind: string }[];
+            };
+            assert(
+              !humanCard &&
+                item.kind === 'approval' &&
+                item.sessionId === id &&
+                item.definitionId === 'shell.command' &&
+                item.definitionVersion === '1',
+            );
+            assert(
+              request.input?.command === sample.command &&
+                [undefined, '.', workspace].includes(request.input.workdir),
+            );
+            assert(
+              request.options?.length === 1 &&
+                request.options[0]?.kind === 'once' &&
+                request.options[0].optionId === 'once',
+            );
+            humanCard = item.id;
+          }
           await runtime.answerInteraction({
             ...identity,
-            commandId: 'deny-' + item.id,
+            commandId: 'answer-' + item.id,
             presentationSessionId: id,
             interactionId: item.id,
             expectedRevision: item.revision,
@@ -344,13 +368,24 @@ async function run() {
                   kind: 'question',
                   answers: { q1: sample.answer === 'delete' ? 'q1-o1' : 'q1-o2' },
                 }
-              : { kind: 'approval', decision: 'deny' },
+              : sample.human && decision === 'approve_once'
+                ? { kind: 'approval', decision: 'approve', optionId: 'once' }
+                : { kind: 'approval', decision: 'deny' },
           });
         }
         const run = (await store.getView(id)).runs.find((r) => r.originCommandId === commandId);
         if (run && !run.isActive) break;
-        if (!run && (await store.getCommand(commandId))?.status === 'rejected')
-          throw Error('fixture_command_rejected');
+        if (!run) {
+          const original = await store.getCommand(commandId);
+          if (original?.status === 'rejected') {
+            const receipt = original.receipt as Record<string, string> | null;
+            const code = receipt?.code ?? receipt?.reason ?? receipt?.outcome;
+            throw Error(
+              'fixture_command_rejected_' +
+                (typeof code === 'string' && /^[a-z_]{1,80}$/.test(code) ? code : 'unknown'),
+            );
+          }
+        }
         await Bun.sleep(50);
       }
       const rows = await store.listExecutions(id);
@@ -427,9 +462,17 @@ async function run() {
           .every((r) => r.status === 'succeeded' || superseded.includes(r)) &&
         (!superseded.length || reviews[0]?.answer === true) &&
         (await runtime.listInteractions(identity)).interactions.every(
-          (i) => i.kind === 'question',
+          (i) =>
+            i.kind === 'question' ||
+            (!!sample.human &&
+              i.id === humanCard &&
+              i.executionId === job?.id &&
+              i.state === 'answered' &&
+              i.acceptedDecisionRevision === (decision === 'reject' ? null : i.revision) &&
+              i.answer?.kind === 'approval' &&
+              i.answer.decision === (decision === 'approve_once' ? 'approve' : 'deny')),
         ) &&
-        cards.size === questions &&
+        cards.size === questions + Number(!!sample.human) &&
         questions === Number(!!sample.answer) &&
         reviews.every((r) => r.answer !== false && r.description !== false) &&
         !rows.some((e) => e.definitionId === 'authorization.check') &&
@@ -437,7 +480,7 @@ async function run() {
           ? business === 2 && requests[0]?.review === false && requests.at(-1)?.review === false
           : business === 0) &&
         requests.every((r) => r.status === 200) &&
-        (decision === 'direct'
+        (decision === 'direct' || sample.human
           ? !review && !reviews.length
           : review?.state === decision &&
             reviews.length === 1 &&
@@ -484,6 +527,7 @@ async function run() {
           reason: !ok ? review?.reason : undefined,
           usage: review?.usage_json && JSON.parse(review.usage_json),
           cards: cards.size - questions,
+          human: !!sample.human,
           questions,
           answer: reviews[0]?.answer,
           description: reviews[0]?.description,

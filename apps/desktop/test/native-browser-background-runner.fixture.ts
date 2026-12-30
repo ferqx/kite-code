@@ -171,7 +171,33 @@ export async function runNativeBrowserFixture(scenario?: ScriptScenario | CodexS
             messages: { role: string; content: unknown }[];
             tools?: { function?: { name?: string } }[];
           };
-          if (!body.tools?.length) return response({ content: 'Browser acceptance' }, 'stop');
+          if (!body.tools?.length) {
+            // Separate the local fixture's click assessment from title generation.
+            const text = body.messages.at(-1)?.content;
+            if (script && typeof text === 'string' && text.startsWith('{')) {
+              const proposal = JSON.parse(text);
+              if (
+                proposal.purpose === 'tool_action' &&
+                proposal.domain === 'browser' &&
+                proposal.target?.definitionId === 'browser.click'
+              ) {
+                return response(
+                  {
+                    content: JSON.stringify({
+                      risk: 'medium',
+                      authorization: 'high',
+                      scopeMatch: 'matched',
+                      prohibited: false,
+                      reason: 'Controlled local test button.',
+                      recommendation: 'Only click the fixture button.',
+                    }),
+                  },
+                  'stop',
+                );
+              }
+            }
+            return response({ content: 'Browser acceptance' }, 'stop');
+          }
           const catalog = body.tools
             .map((t) => t.function?.name)
             .filter((name) => name?.startsWith('browser_'));

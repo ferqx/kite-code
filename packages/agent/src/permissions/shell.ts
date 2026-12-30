@@ -72,7 +72,7 @@ import {
 } from './shell-assets';
 import { createShellCommandPolicy } from './shell-command-policy';
 import { literalPrefixArgv, prefixProgramIdentity } from './shell-file-evidence';
-import { shellRiskFacts } from './shell-hazards';
+import { offlineGitPush, shellRiskFacts } from './shell-hazards';
 import {
   automaticProject,
   commandRequest,
@@ -95,6 +95,7 @@ import {
 } from './shell-review-worktree';
 import { createShellRiskPreparer } from './shell-risk-facts';
 import { readOnlySearchCommand } from './shell-search';
+import { branchQuery, localGitConfiguration } from './shell-workspace-grant';
 import {
   type CheckoutLaunch,
   checkoutInspection,
@@ -395,10 +396,17 @@ export async function createShellConfiguration(input: {
       path: string,
     ) {
       const classified = await commandPolicy.classify(value.command, signal, path);
-      const inferred =
+      let inferred =
         host && !value.permissions && !value.access && !value.gui && !classified.hardDenied
           ? processNetwork(classified)
           : undefined;
+      if (
+        inferred === 'internet' &&
+        queryGit &&
+        path === cwd &&
+        (await offlineGitPush(value.command, cwd, queryGit, signal))
+      )
+        inferred = undefined;
       if (inferred) {
         value.executionScope = { ...value.executionScope, network: 'internet' };
         if (inferred === 'localhost' && !windows) value.access = { network: 'localhost' };
@@ -586,9 +594,10 @@ export async function createShellConfiguration(input: {
         if (scopeChange)
           actions = [...(actions ?? []), { reason: 'scope_change', program: 'scope', targets: [] }];
       }
+      const requiresHuman = classified.hazards?.some((a) => a.humanOnly) === true;
       const risk =
         host &&
-        checkRisk &&
+        (checkRisk || requiresHuman) &&
         !classified.hardDenied &&
         !checkout &&
         !value.gui &&
@@ -635,7 +644,17 @@ export async function createShellConfiguration(input: {
             (a) => a.program === 'git' || (a.reason === 'data_loss' && a.program !== 'redirect'),
           )
         );
-      return { classified, read, direct, risk, projectCopy, unattended, publication, checkout };
+      return {
+        classified,
+        read,
+        direct,
+        risk,
+        projectCopy,
+        unattended,
+        publication,
+        checkout,
+        requiresHuman,
+      };
     }
     const previews = new DesktopPreviewJobs(input.desktopPreview);
     const runtime = new ExecutionRuntime(capabilities, (handle) => previews.stop(handle));
@@ -1009,6 +1028,7 @@ export async function createShellConfiguration(input: {
             const directory = await executionDirectory(parsed.workdir, context.sessionId);
             const {
               classified,
+              requiresHuman,
               read: verifiedRead,
               projectCopy,
               publication: eligiblePublication,
@@ -1030,6 +1050,8 @@ export async function createShellConfiguration(input: {
               (checkout && context.dispatchAuthorization?.directApproval !== 'human')
             )
               throw new AgentError('worktree_authorization_changed');
+            if (host && requiresHuman && context.dispatchAuthorization?.directApproval !== 'human')
+              throw new AgentError('shell_approval_required');
             if (host) verifyShellRisk(context, risk?.fingerprint);
             diagnostic?.mark('classificationDone');
             const project = automaticProject(parsed, !!windows && !!host, context);
@@ -1072,7 +1094,8 @@ export async function createShellConfiguration(input: {
               consoleScope(scope, proxy) &&
               acceptedScopeLeaves(context, 'shell.command').some(
                 (leaf) =>
-                  leaf.mode === 'auto' &&
+                  (leaf.mode === 'auto' ||
+                    (leaf.mode === 'accept_edits' && !!verifiedRead?.queryWorker)) &&
                   !leaf.nativeUserProcess &&
                   consoleScope(leaf.executionScope, proxy),
               );
@@ -1497,9 +1520,11 @@ export async function createShellConfiguration(input: {
         ) {
           if (desktopDisabled())
             return { hardAllowed: false, denialReason: 'computer_control_disabled' };
-          return policy?.mode === 'auto'
-            ? computerActionCapability(request.input)
-            : { effects: ['read'], safeRead: true };
+          const action = computerActionCapability(request.input);
+          if (!action.actionRisk || policy?.mode === 'auto') return action;
+          return policy?.mode === 'full'
+            ? { effects: ['read'], safeRead: true }
+            : { requiresApproval: true };
         }
         if (request.kind === 'tool' && request.definitionId === 'computer.execute')
           return desktopDisabled()
@@ -1655,6 +1680,7 @@ export async function createShellConfiguration(input: {
         }
         const {
           classified,
+          requiresHuman,
           read: plan,
           unattended,
           checkout,
@@ -1742,18 +1768,19 @@ export async function createShellConfiguration(input: {
         const proxy = publicConsole(direct);
         if (!proxy && unsupportedAccess(value))
           return { hardAllowed: false, denialReason: 'shell_access_unavailable' };
-        const nativeAutoConfined =
+        const nativeConfined =
           native &&
           (direct || plan?.queryWorker) &&
           host &&
           (proxy || request.kind === 'job' || !!plan?.queryWorker) &&
-          policy?.mode === 'auto' &&
+          (policy?.mode === 'auto' || (policy?.mode === 'accept_edits' && !!plan?.queryWorker)) &&
           consoleScope(value.executionScope, proxy);
         return {
           commandDigest: digestShellCommand(request, value, directory, classified, plan, {
             direct,
           }),
           ...(risk ? { shellRisk: risk } : {}),
+          ...(request.kind === 'job' && requiresHuman ? { requiresApproval: true as const } : {}),
           ...(host &&
           windows &&
           !native &&
@@ -1812,15 +1839,14 @@ export async function createShellConfiguration(input: {
             configurationId: options.configurationId,
           }),
           // Direct operations and pinned native queries do not start the installed user shell.
-          ...(nativeAutoConfined
+          ...(nativeConfined
             ? { safeRead: !!verifiedRead, autoTimeoutScope: 'stop' as const }
             : native
               ? {
                   windowsNativeUserProcess: true as const,
-                  // The native scope describes what the installed process can access.
-                  // Auto decides once on the classified Job, never on its parent Tool.
-                  ...(policy?.mode === 'auto' && request.kind === 'job' && !risk
-                    ? { autoReview: 'none' as const }
+                  // Only the dispatching Job asks for this one user-process launch.
+                  ...(policy?.mode !== 'full' && request.kind === 'job'
+                    ? { requiresApproval: true as const }
                     : {}),
                   safeRead: false,
                   effects: ['process', 'external', 'network'] as const,
@@ -1835,7 +1861,17 @@ export async function createShellConfiguration(input: {
       commandDigest,
       async commandPrefix(request: AuthorizationRequest) {
         const value = commandRequest(request, !!host);
-        if (!value || value.gui || managedShell(value) || value.command.length > 8192) return;
+        if (
+          !host ||
+          native ||
+          !value ||
+          value.gui ||
+          managedShell(value) ||
+          !branchQuery(value.command) ||
+          value.cancellation === 'detached' ||
+          value.executionScope.filesystem !== 'workspace_write'
+        )
+          return;
         const directory = await executionDirectory(value.workdir, request.sessionId);
         const { classified } = await classifyScope(value, request.signal, directory.path);
         if (classified.hardDenied) return;
@@ -1844,7 +1880,25 @@ export async function createShellConfiguration(input: {
           classified.powerShell?.literalArgv ??
             (classified.plainCommands?.length === 1 ? classified.plainCommands[0] : undefined),
         );
-        if (!argv) return;
+        if (!argv || directory.path !== cwd || value.executionScope.network !== 'internet') return;
+        const program = await prefixProgramIdentity(
+          argv[0]!,
+          directory.path,
+          programEnvironment(value.executionScope),
+          request.signal,
+          !!powerShell,
+        );
+        if (
+          !program ||
+          (windows
+            ? !/^[a-z]:[\\/]Program Files[\\/]Git[\\/](?:cmd|mingw64[\\/]bin)[\\/]git\.exe$/iu.test(
+                program[0]!,
+              )
+            : program[0] !== '/usr/bin/git')
+        )
+          return;
+        const repository = (await localGitConfiguration(cwd, program[0]!, request.signal))?.stamp;
+        if (!repository) return;
         return {
           prefix: argv.slice(0, 2),
           environmentDigest: digest({
@@ -1855,13 +1909,8 @@ export async function createShellConfiguration(input: {
               undefined,
               undefined,
             ),
-            program: await prefixProgramIdentity(
-              argv[0]!,
-              directory.path,
-              programEnvironment(value.executionScope),
-              request.signal,
-              !!powerShell,
-            ),
+            program,
+            repository,
           }),
         };
       },

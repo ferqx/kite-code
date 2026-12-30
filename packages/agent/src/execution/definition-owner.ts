@@ -104,3 +104,56 @@ export async function readExecutionToolOwner(
     ? capturedToolOwner(execution, run.configuration)
     : undefined;
 }
+
+// Only the live adapter that proved the actual parent opening can attest
+// a definition that was still awaiting publication when the child spawned.
+type BorrowedDefinition = {
+  original: ToolDefinition;
+  spawnId: string;
+  storeId: string;
+  parent: string;
+  serverId: string;
+  configDigest: string;
+};
+const lateDefinitions = new WeakMap<ToolDefinition['execute'], BorrowedDefinition>();
+export function registerBorrowedDefinition(tool: ToolDefinition, approval: BorrowedDefinition) {
+  lateDefinitions.set(tool.execute, Object.freeze({ ...approval }));
+}
+export function sameStepParentTool(
+  tool: ToolDefinition,
+  spawnId: string,
+  storeId: string,
+  parent: string,
+  extensionId: string | undefined,
+  snapshot: Json | undefined,
+) {
+  const bound = lateDefinitions.get(tool.execute);
+  if (
+    !bound ||
+    bound.spawnId !== spawnId ||
+    bound.storeId !== storeId ||
+    bound.parent !== parent ||
+    extensionId !== 'builtin.mcp.remote.' + bound.serverId
+  )
+    return;
+  const catalogue = (
+    snapshot as
+      | {
+          catalogue?: {
+            selected?: { id: string; configDigest: string }[];
+            cached?: { serverId: string }[];
+          };
+        }
+      | undefined
+  )?.catalogue;
+  if (
+    !Array.isArray(catalogue?.selected) ||
+    !catalogue.selected.some(
+      (item) => item.id === bound.serverId && item.configDigest === bound.configDigest,
+    ) ||
+    !Array.isArray(catalogue.cached) ||
+    catalogue.cached.some((item) => item.serverId === bound.serverId)
+  )
+    return;
+  return bound.original;
+}

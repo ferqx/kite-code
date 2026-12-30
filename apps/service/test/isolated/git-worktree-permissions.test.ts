@@ -1220,7 +1220,7 @@ for (const mode of ['full', 'auto', 'accept_edits'] as const)
       try {
         const sourceHead = f.git('rev-parse', 'HEAD');
         const result = await f.run('default-create-workspace', mode);
-        expect(result.approvals).toHaveLength(mode === 'accept_edits' ? 1 : 0);
+        expect(result.approvals).toHaveLength(0);
         const tool = result.executions.find((row) => row.definitionId === 'git.worktree')!;
         expect(tool.result).toMatchObject({
           outcome: 'succeeded',
@@ -1373,16 +1373,24 @@ native(
         );
         const executions = await f.store.listExecutions(carrier.childSessionId!);
         await f.verifySession(carrier.childSessionId!);
-        const results = executions
-          .filter((row) => row.definitionId === 'git.worktree')
-          .map((row) => row.result);
+        const calls = executions.filter((row) => row.definitionId === 'git.worktree');
+        const results = calls.map((row) => row.result);
         expect(results, JSON.stringify({ role, results, seen: f.seen })).toHaveLength(3);
-        for (const result of [results[0], results[2]])
-          expect(result).toMatchObject({
+        // Parallel calls need not settle in model order.
+        for (const action of ['list', 'remove', 'create']) {
+          const call = calls.find((row) => (row.input as { action?: string })?.action === action);
+          expect(call?.result).toMatchObject({
             outcome: 'failed',
-            details: { code: 'invalid_tool_arguments' },
+            details:
+              action === 'create'
+                ? {
+                    code: 'permission_denied',
+                    reason: 'worktree_read_only_task',
+                    dispatchCommitted: false,
+                  }
+                : { code: 'invalid_tool_arguments' },
           });
-        expect(results[1]).toMatchObject({ outcome: 'failed' });
+        }
         expect(executions.filter((row) => row.definitionId === 'shell.command')).toHaveLength(0);
         expect(existsSync(join(f.root, `child-${role}-target`))).toBe(false);
         expect(existsSync(f.target)).toBe(false);

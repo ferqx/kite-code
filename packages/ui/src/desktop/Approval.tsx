@@ -78,7 +78,7 @@ export function Approval({
 }: {
   embedded?: boolean;
   header?: ApprovalHeaderProps;
-  browserSite?: { origin: string; once: string; site: string; all: string };
+  browserSite?: { origin: string; site: string };
   operationKind?: ApprovalHeaderProps['operationKind'];
   terminal?: { purpose?: string };
   guiSession?: { optionId: string; browser: boolean; shellCommand?: string };
@@ -114,6 +114,9 @@ export function Approval({
   const uiText = useTranslation('activity');
 
   if (browserSite || (guiSession && application?.name)) {
+    const accessId = browserSite?.site ?? guiSession!.optionId;
+    const access = options.find((o) => o.optionId === accessId);
+    const onceId = options.find((o) => o.kind === 'once')?.optionId;
     const browser = !!browserSite || !!guiSession?.browser;
     const [before, after] = uiText(browserSite ? 'siteConsentQuestion' : 'guiConsentQuestion', [
       '\uFFFC',
@@ -151,16 +154,6 @@ export function Approval({
           </>
         )}
         <div className="approval-actions">
-          {browserSite && (
-            <Button
-              className="approval-all-sites"
-              variant="ghost"
-              disabled={disabled}
-              onClick={() => onDecide(browserSite.all)}
-            >
-              {uiText('allowAllWebsites')}
-            </Button>
-          )}
           {status ? (
             <span className="approval-submission" role="status" title={status}>
               {status}
@@ -170,55 +163,15 @@ export function Approval({
               {uiText('deny')}
             </Button>
           )}
-          {browserSite ? (
-            <div className="approval-confirm approval-split">
-              <Button
-                className="primary"
-                disabled={disabled}
-                onClick={() => onDecide(browserSite.once)}
-              >
-                {uiText('allowWebsiteOnce')}
-              </Button>
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    className="primary"
-                    disabled={disabled}
-                    aria-label={uiText('moreApprovalOptions')}
-                  >
-                    <HugeiconsIcon icon={ArrowDown01Icon} />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent
-                  className="kite-client approval-menu"
-                  side="top"
-                  align="end"
-                  sideOffset={8}
-                >
-                  <DropdownMenuItem disabled={disabled} onSelect={() => onDecide(browserSite.once)}>
-                    {uiText('allowWebsiteOnce')}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    disabled={disabled}
-                    aria-description={uiText('websiteSessionNote')}
-                    onSelect={() => onDecide(browserSite.site)}
-                  >
-                    {uiText('allowThisWebsite')}
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
-          ) : (
-            guiSession && (
-              <Button
-                className="primary"
-                disabled={disabled}
-                onClick={() => onDecide(guiSession.optionId)}
-              >
-                {uiText('allowGuiSession')}
-              </Button>
-            )
-          )}
+          {access?.access ? (
+            <Button className="primary" disabled={disabled} onClick={() => onDecide(accessId)}>
+              {uiText(browserSite ? 'allowThisWebsite' : 'allowGuiSession')}
+            </Button>
+          ) : onceId ? (
+            <Button className="primary" disabled={disabled} onClick={() => onDecide(onceId)}>
+              {uiText('allowWebsiteOnce')}
+            </Button>
+          ) : null}
         </div>
       </section>
     );
@@ -437,14 +390,14 @@ export function Approval({
                       <DropdownMenuItem
                         key={option.optionId}
                         disabled={disabled}
-                        aria-description={compact?.description}
-                        title={compact?.title ?? compact?.description}
+                        aria-description={compact?.description || undefined}
+                        title={compact?.title || compact?.description || undefined}
                         onSelect={() => onDecide(option.optionId)}
                       >
                         {compact ? (
                           <span className="approval-scope-option">
                             {compact.label}
-                            {operation && (
+                            {operation && compact.description && (
                               <span aria-hidden="true" className="operation-scope-info" />
                             )}
                           </span>

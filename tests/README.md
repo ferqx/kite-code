@@ -42,6 +42,8 @@ bun test --parallel=1 --max-concurrency=1 packages/agent/test/isolated/jobs/conf
 
 ## 行为变更与现有测试
 
+权限改动按[阶段验收与补验](../docs/plans/2026-12-30-tool-permissions.md#审查修复与补充验收)区分受控回归、实际进程和模型评测。[浏览器组合测试](../apps/service/test/isolated/browser-permission-composition.test.ts)分别验证保存与最终发布。[MCP 回归](../apps/service/test/isolated/mcp-configuration.test.ts)区分同参复用、变参与清除。[子任务 PTY](tui-system/scenarios/subagent-approval.test.ts)核对审批、文件效果与重开顺序。会话搜索选中后使用 submitCurrentInput 提交，锁释放后仅需模拟模型的启动夹具显式选择模拟连接。
+
 当前输入按[原命令与引导](isolated/unified-agent/client-inputs.test.ts)、[取消](isolated/unified-agent/client-cancellation.test.ts)和[原交互身份](isolated/unified-agent/client-interactions.test.ts)验证。丢失回执后按原 ID 查询，冷重开与报告不重派的保障由[CLI](../apps/cli/test/isolated/recovery-report-host.test.ts)和[真实 PTY](../apps/cli/test/isolated/tui-recovery-host.test.ts)核对。[正式入口](isolated/unified-agent/formal-terminal-entrypoints.test.ts)覆盖同会话的 CLI、TUI 与 Web。已退役的输入解释器、工作选择和显式暂停命令不作为当前执行入口。
 
 Worker 故障回归覆盖 [Run 退出取消及结算](../packages/agent/test/isolated/execution/run-loop-thread.test.ts)、[SQLite 读 Worker 重建](../packages/agent/test/isolated/storage/worker-exit.test.ts)、[渲染任务撤销](../apps/desktop/test/native-read-worker.test.ts)和[已核实全文交付](../apps/desktop/test/native-model-output.test.ts)。读窗口出处、旧历史和增量续接继续由[真实 HTTP／SQLite 回归](../apps/desktop/test/isolated/native-history-incremental-http.test.ts)核对。
@@ -225,6 +227,8 @@ Native Provider／MCP 的实际 macOS 凭据场景使用[自有 HOME 的默认�
 2026-10-14 已按用户要求在 Windows NT 10.0.26300.0／x64／Bun1.4.2 实际执行本机验证：修复Worker构建路径与四个TOKEN_USER缓冲区问题后，八workspace build通过；原默认首批Desktop作业失败并中断，后续未派发。另26份原完整专项各独立Bun进程，12文件通过／14文件失败，合33pass／34fail／4原平台skip／2error。通过范围含daemon原生叶子、stdio MCP、文件候选与TUI私有记录；Files／媒体发布错误87、普通Workspace配置、四份恢复、ConPTY内容、Desktop夹具和缺MSVC仍阻断完整验收。准确命令、原日志与局部修复归[Windows本机证据](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-14windows-本机首次实际验证)。以下旧“Win/Linux未实测”只描述各历史轮次，当前Windows已实测但未通过，Linux／hosted Actions及完整installed资格不由本轮替代。
 
 `bun run test:tui:integration`／`test:tui:system` 使用[当前统一入口](../scripts/run-unified-tui-system-tests.ts)，逐整文件发现原 `tests/tui-system/scenarios` 的 52 个真实终端旅程，并与新 CLI TUI owner、正式入口和跨模块启动等待文件一起执行。`KITE_TUI_SYSTEM_SHARD` 接受 0/4 至 3/4；四份完整覆盖同一库存，每个文件只归一份。原旅程消费当前 Ink UI、公共 Client 和默认 Service；协议映射只转换原参数与实际新收据，不生产旧 Runtime 事件或伪造结果，原超时、清理门禁和行为断言继续保留。
+
+[子 Agent 审批旅程](tui-system/scenarios/subagent-approval.test.ts)使用隔离 PTY，在首次模型选择器中明确选择已配置的 mock-model。外部写入按模式分别核对 Ctrl+B 列表中的来源、原卡与授权后派发、重开后不重复执行，以及自动审批的委派和写入两次独立判断。拒绝与 Esc 允许原轮报告拒绝结果，Ctrl+C 取消整轮；三条路径都检查文件没有落盘。
 
 2026-10-15 在 `2560b7ca1` 加本轮修复的工作树上，macOS arm64／Bun 1.4.2 实际执行标准 `bun run test:tui:system`：当前 113 个完整文件、默认四并发全部完成，退出 0，301.16 秒；运行前后实现与测试输入一致。根与八个 workspace 的 `bun run typecheck`、`bun run build` 通过，`test:tui:harness` 另 4 项通过。前序候选导出缺失、旧用户配置路径、MCP 展示字段误入来源比较、巨正文显示估算阻塞和测试动作范围／审批就绪失败均保留原失败证据后修复；不把分批诊断结果计作本次标准整轮通过。该结果仅覆盖本机，未执行 Win/Linux 原生或完整安装资格。
 

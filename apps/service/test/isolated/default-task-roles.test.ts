@@ -357,6 +357,51 @@ test('explore retains parent-selected communication, cancellation and Web with e
   }
 });
 
+test('follow-up preserves the original read-only ceiling and rejects missing or inconsistent role evidence', async () => {
+  let preparations = 0;
+  const configured = createChildConfiguration({
+    roles: [{ id: 'audit', version: '2', toolPolicy: 'parent' }],
+    async resolve(_input, selection) {
+      preparations++;
+      return { model, snapshot: null, modelId: selection.modelId, toolIds: selection.role.toolIds };
+    },
+  });
+  const follow = (binding: Record<string, boolean>, withSource: boolean) =>
+    configured.resolveChildRunConfiguration!({
+      ...input('audit', ['files.read', 'files.write']),
+      originalConfigurationPurpose: 'follow_up',
+      originalConfiguration: {
+        id: 'audit',
+        version: '1',
+        snapshot: {
+          snapshot: {
+            roleId: 'audit',
+            roleVersion: '1',
+            configuration: {
+              planning: { binding },
+              ...(withSource ? { readOnlyTaskSource: { id: 'sealed' } } : {}),
+            },
+          },
+        },
+      },
+    });
+  expect((await follow({ readOnlyTask: true }, true)).toolIds).toEqual(['files.read']);
+  expect((await follow({ readOnlyTask: false }, false)).toolIds).toEqual([
+    'files.read',
+    'files.write',
+  ]);
+  await expect(follow({}, false)).rejects.toMatchObject({
+    code: 'child_configuration_unavailable',
+  });
+  await expect(follow({ readOnlyTask: false }, true)).rejects.toMatchObject({
+    code: 'child_configuration_unavailable',
+  });
+  await expect(follow({ readOnlyTask: true }, false)).rejects.toMatchObject({
+    code: 'child_configuration_unavailable',
+  });
+  expect(preparations).toBe(2);
+});
+
 test('trusted custom roles retain their declaration order, explicit default and preset selection', async () => {
   const declarations = [
     { id: 'custom-first', version: '1' },

@@ -9,9 +9,11 @@ import {
   type GrantOffer,
   grantDigest,
   grantScopeDigest,
+  grantTask,
   isShellHandoffContract,
   parseGrantCandidate,
   sameCapability,
+  taskCandidate,
 } from '../permission-grants';
 import { parseAccess } from '../shell-access';
 import type { Json } from '../storage';
@@ -25,7 +27,7 @@ import { sealWorktreeDecision } from './worktree-authorization';
 export { toolReviewContract } from '../execution/action-assessment';
 export { shellRiskReviewContractDigest } from '../shell-risk-review';
 export { type ActionRisk, actionRisk } from './action-risk';
-export { filePathHazards } from './file-path-hazards';
+export { filePathHazards, protectedReadPath } from './file-path-hazards';
 export { createUntrustedMcpTool, type UntrustedMcpTool } from './mcp-tool-context';
 export { credential, privateClasses, sensitive } from './review-material';
 
@@ -62,6 +64,18 @@ export interface CapabilityDescription extends CapabilityIdentity {
   readonly shellRisk?: import('./shell-risk-types').ShellRisk;
   /** Selected remote semantics only; untrusted text cannot change host authority. */
   readonly mcpRegistration?: string;
+  /** Trusted common read ceiling and local denial key. Neither is a grant. */
+  readonly mcpReadScope?: string;
+  readonly mcpEffectProof?: string;
+  readonly mcpBorrowProof?: {
+    readonly grantId: string;
+    readonly sessionId: string;
+    readonly connectionExecutionId: string;
+    readonly identity: string;
+    readonly serverId: string;
+  };
+  readonly actionTarget?: string;
+  readonly searchProvider?: { adapter: string; binding: string };
   readonly untrustedMcpTool?: UntrustedMcpTool;
   /** Trusted fixed worktree implementation, after canonical command and asset verification. */
   readonly worktreeAuthorization?: { readonly configurationIdentity: string };
@@ -108,6 +122,8 @@ export interface CapabilityDescription extends CapabilityIdentity {
   readonly effects: readonly CapabilityEffect[];
   readonly hardAllowed: boolean;
   readonly safeRead: boolean;
+  /** A resolved file target unavailable to read-only child tasks, including through aliases. */
+  readonly protectedReadTarget?: true;
   /** Scheduling only. The Windows Job still needs its own authorization. */
   readonly readOnlyShellHandoff?: true;
   /** Trusted builtin record-only operation; never applies to arbitrary/custom Task effects. */
@@ -185,10 +201,44 @@ function validPolicy(policy: PermissionPolicySnapshot) {
         )))
   );
 }
+function validMcpBorrow(proof: NonNullable<CapabilityDescription['mcpBorrowProof']>): boolean {
+  return (
+    !!proof &&
+    typeof proof === 'object' &&
+    Object.keys(proof).sort().join(',') ===
+      'connectionExecutionId,grantId,identity,serverId,sessionId' &&
+    [proof.grantId, proof.sessionId, proof.connectionExecutionId, proof.serverId].every(text) &&
+    typeof proof.identity === 'string' &&
+    /^[a-f0-9]{64}$/.test(proof.identity)
+  );
+}
+
 function validDescription(description: CapabilityDescription) {
   return (
     identity(description) &&
     text(description.revision) &&
+    (description.mcpReadScope === undefined ||
+      (!!description.mcpRegistration &&
+        !!description.untrustedMcpTool &&
+        /^[a-f0-9]{64}$/.test(description.mcpReadScope))) &&
+    (description.mcpEffectProof === undefined ||
+      (description.kind === 'tool' &&
+        (description.definitionId.startsWith('mcp.') ||
+          ((description.approvalExempt === 'builtin.browser' ||
+            description.requiresApproval === true) &&
+            ['browser.click', 'browser.control'].includes(description.definitionId))) &&
+        /^[a-f0-9]{64}$/.test(description.mcpEffectProof))) &&
+    (description.mcpBorrowProof === undefined ||
+      (((!!description.mcpRegistration && !!description.untrustedMcpTool) ||
+        (!description.mcpRegistration &&
+          !description.untrustedMcpTool &&
+          description.definitionId === 'mcp.connect' &&
+          description.definitionVersion === '1' &&
+          description.safeRead &&
+          description.effects.length === 1 &&
+          description.effects[0] === 'read')) &&
+        description.kind === 'tool' &&
+        validMcpBorrow(description.mcpBorrowProof))) &&
     (description.untrustedMcpTool === undefined ||
       (description.kind === 'tool' && validUntrustedMcpTool(description.untrustedMcpTool))) &&
     typeof description.hardAllowed === 'boolean' &&
@@ -224,6 +274,8 @@ function validDescription(description: CapabilityDescription) {
         description.safeRead === false &&
         !description.worktreeAuthorization &&
         !description.approvalExempt)) &&
+    (description.actionTarget === undefined ||
+      (description.requiresApproval === true && text(description.actionTarget))) &&
     (description.requiresApproval === undefined || description.requiresApproval === true) &&
     (description.shellWorktreeTarget === undefined ||
       (description.requiresApproval === true &&
@@ -388,6 +440,10 @@ function revision(policy: PermissionPolicySnapshot, description: CapabilityDescr
           description.reviewBehavior ?? null,
           description.internalRecordOnly ?? null,
           ...(description.mcpRegistration ? [description.mcpRegistration] : []),
+          ...(description.mcpReadScope ? ['mcp-read', description.mcpReadScope] : []),
+          ...(description.mcpBorrowProof
+            ? ['mcp-borrow', canonicalJson(description.mcpBorrowProof)]
+            : []),
           ...(description.untrustedMcpTool
             ? [canonicalJson(description.untrustedMcpTool as unknown as Json)]
             : []),
@@ -442,6 +498,28 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
       candidate.contractId === 'builtin.gui.session' &&
       sameCapability(request, capability) &&
       facts.description.grantOffers?.some((offer) => offer.scopeDigest === candidate.scopeDigest);
+    const connectionGrant =
+      candidate.contractId === 'builtin.mcp.task-connection' &&
+      request.kind === 'tool' &&
+      request.definitionId === 'mcp.connect' &&
+      request.definitionVersion === '1' &&
+      sameCapability(request, capability) &&
+      !!request.rootWorkCommandId &&
+      !!request.rootWorkSeq &&
+      !!request.input &&
+      typeof request.input === 'object' &&
+      !Array.isArray(request.input) &&
+      !!candidate.scope &&
+      typeof candidate.scope === 'object' &&
+      !Array.isArray(candidate.scope) &&
+      request.input.serverId === candidate.scope.serverId &&
+      (candidate.scope.liveOwnerExecutionId === undefined ||
+        candidate.scope.liveOwnerExecutionId === request.executionId) &&
+      grantTask(candidate)?.rootSessionId === request.sessionId &&
+      grantTask(candidate)?.rootWorkCommandId === request.rootWorkCommandId &&
+      grantTask(candidate)?.rootWorkSeq === request.rootWorkSeq &&
+      !!facts?.description?.grantOffers?.some((o) => o.scopeDigest === candidate.scopeDigest);
+    if (candidate.contractId === 'builtin.mcp.task-connection' && !connectionGrant) return null;
     const appGrant =
       guiGrant ||
       (facts?.description?.desktopApplication &&
@@ -452,11 +530,28 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
         facts.description.grantOffers?.some(
           (offer) => offer.scopeDigest === candidate.scopeDigest,
         ));
-    const persistent = candidate.contractId === 'builtin.shell.persistent-prefix';
+    const persistent = candidate.contractId === 'builtin.shell.workspace-command';
+    if (
+      persistent &&
+      (facts?.policy.mode !== 'accept_edits' ||
+        facts.description?.executionScope?.filesystem !== 'workspace_write' ||
+        facts.description.executionScope.network !== 'internet' ||
+        facts.description.grantBehavior?.contractRef !== 'builtin.shell.risk-and-command' ||
+        facts.policy.controlReads?.some(
+          (read) =>
+            read.kind === 'permission.mode' &&
+            read.scope.startsWith('session:') &&
+            read.scope !== 'session:' + request.sessionId,
+        ) ||
+        !facts.description.grantOffers?.some(
+          (offer) => offer.scopeDigest === candidate.scopeDigest,
+        ))
+    )
+      return null;
     if (
       !facts?.policy.workspaceTrust ||
       !facts.description?.hardAllowed ||
-      (facts.description.requiresApproval && !appGrant) ||
+      (facts.description.requiresApproval && !appGrant && !connectionGrant) ||
       (facts.description.macosGuiShell && !appGrant) ||
       (facts.description.windowsNativeUserProcess && !handoff) ||
       (!appGrant && autoShell(facts.policy, facts.description) !== handoff) ||
@@ -539,12 +634,46 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
           ...description,
           executionScope: { filesystem: 'full_access', network: 'internet' },
         };
+      if (description?.windowsNativeUserProcess && request.kind === 'job' && policy.mode !== 'full')
+        description = { ...description, requiresApproval: true };
       if (description?.mcpRegistration && policy.mode !== 'full') {
         const offer =
           policy.mode === 'auto'
             ? mcpQueryOffer(description, request.input)
             : mcpSessionOffer(description, request.input);
         description = { ...description, grantOffers: offer ? [offer] : [] };
+      }
+      if (
+        description?.searchProvider &&
+        description.kind === 'tool' &&
+        description.definitionId === 'web.search' &&
+        description.definitionVersion === '1' &&
+        policy.mode === 'accept_edits' &&
+        !description.requiresApproval &&
+        description.hardAllowed &&
+        /^[a-f0-9]{64}$/.test(description.searchProvider.binding)
+      ) {
+        const { adapter, binding } = description.searchProvider;
+        const offer = {
+          ruleId: 'builtin.web.search',
+          contractId: 'builtin.web.search-provider',
+          bindings: [
+            {
+              kind: description.kind,
+              definitionId: description.definitionId,
+              definitionVersion: description.definitionVersion,
+            },
+          ],
+          scope: { adapter, binding },
+          presentation: {
+            label: '本会话内允许此搜索服务',
+            details: [adapter, '仅限当前账号的普通公开搜索'],
+          },
+        };
+        description = {
+          ...description,
+          grantOffers: [{ ...offer, scopeDigest: grantScopeDigest(offer) }],
+        };
       }
       if (description?.browserSiteConsent && description.hardAllowed) {
         const input = request.input;
@@ -573,20 +702,17 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
           definitionId,
           definitionVersion: '1',
         }));
-        const grantOffers = ['*', origin].map((site) => {
-          const offer = {
-            ruleId: 'builtin.browser.session',
-            contractId: 'builtin.browser.session',
-            bindings,
-            scope: { origin: site },
-            presentation: {
-              label: site === '*' ? '允许所有网站' : '允许此网站',
-              details: [site === '*' ? '仅当前会话内的所有网站' : site],
-            },
-          };
-          return { ...offer, scopeDigest: grantScopeDigest(offer) };
-        });
-        description = { ...description, grantOffers };
+        const offer = {
+          ruleId: 'builtin.browser.session',
+          contractId: 'builtin.browser.session',
+          bindings,
+          scope: { origin },
+          presentation: { label: '允许此网站', details: [origin] },
+        };
+        description = {
+          ...description,
+          grantOffers: [{ ...offer, scopeDigest: grantScopeDigest(offer) }],
+        };
       }
       if (description?.guiSession) {
         const tool = description.guiSession;
@@ -628,6 +754,40 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
           grantOffers: [{ ...candidate, scopeDigest: grantScopeDigest(candidate) }],
         };
       }
+      const managedCreate =
+        policy.mode === 'accept_edits' &&
+        !policy.manualApproval &&
+        description?.worktreeAuthorization &&
+        request.kind === 'tool' &&
+        description.executionScope?.filesystem === 'workspace_write' &&
+        description.executionScope.network === 'none' &&
+        request.input &&
+        typeof request.input === 'object' &&
+        !Array.isArray(request.input) &&
+        request.input.action === 'create' &&
+        request.input.path === undefined;
+      if (
+        description?.grantOffers?.length &&
+        !description.actionRisk &&
+        !description.shellRisk &&
+        !description.windowsNativeUserProcess &&
+        !description.shellWorktreeTarget
+      ) {
+        const parentSession = policy.controlReads
+          ?.find((read) => read.kind === 'permission.mode' && read.scope.startsWith('session:'))
+          ?.scope.slice(8);
+        const taskOffers = description.grantOffers.flatMap(
+          (candidate) => taskCandidate(request, candidate, parentSession) ?? [],
+        );
+        if (taskOffers.length)
+          description = {
+            ...description,
+            grantOffers: [...description.grantOffers, ...taskOffers],
+          };
+      }
+      const workspaceCommandDigest = description?.grantOffers?.find(
+        (o) => o.contractId === 'builtin.shell.workspace-command',
+      )?.scopeDigest;
       const boundRevision = revision(policy, description);
       const controlProof = {
         ...(policy.controlReads ? { controlReads: policy.controlReads } : {}),
@@ -640,6 +800,7 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
             policyRevision: policy.revision,
             ...(description?.worktreeAuthorization
               ? {
+                  ...(managedCreate ? { managedCreate: true } : {}),
                   worktreeAllowedDigest: createHash('sha256')
                     .update(
                       JSON.stringify(
@@ -668,6 +829,16 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
                     ? { desktopApplication: description.desktopApplication }
                     : {}),
                   safeRead: description.safeRead,
+                  ...(description.mcpRegistration
+                    ? { mcpRegistration: description.mcpRegistration }
+                    : {}),
+                  ...(description.mcpReadScope ? { mcpReadScope: description.mcpReadScope } : {}),
+                  ...(description.mcpEffectProof
+                    ? { mcpEffectProof: description.mcpEffectProof }
+                    : {}),
+                  ...(description.mcpBorrowProof
+                    ? { mcpBorrowProof: { ...description.mcpBorrowProof } }
+                    : {}),
                   ...(description.actionRisk
                     ? {
                         actionRiskFingerprint: description.actionRisk.fingerprint,
@@ -687,12 +858,16 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
                       }
                     : {}),
                   ...(description.shellRisk
-                    ? { shellRiskFingerprint: description.shellRisk.fingerprint }
+                    ? {
+                        shellRiskFingerprint: description.shellRisk.fingerprint,
+                        ...(description.requiresApproval ? { shellHumanOnly: true } : {}),
+                      }
                     : {}),
                   ...(description.readOnlyShellHandoff ? { readOnlyShellHandoff: true } : {}),
                   ...(description.autoReviewKey
                     ? { autoReviewKey: description.autoReviewKey }
                     : {}),
+                  ...(workspaceCommandDigest ? { workspaceCommandDigest } : {}),
                   ...(description.commandDigest
                     ? { commandDigest: description.commandDigest }
                     : {}),
@@ -771,12 +946,13 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
           ...offerProof,
           approval: {
             request: { mode: policy.mode, reason: 'approval_required', browserSiteConsent: true },
-            options: approvalOptions([...grantOffers].reverse()),
+            options: approvalOptions(grantOffers),
           },
         };
       }
       if (description.guiSession) {
-        if (grantOffers.length !== 1) return deny('gui_session_scope_unavailable');
+        if (grantOffers.filter((offer) => !grantTask(offer)).length !== 1)
+          return deny('gui_session_scope_unavailable');
         return {
           ...deny('approval_required'),
           ...offerProof,
@@ -891,6 +1067,8 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
             request: {
               mode: policy.mode,
               reason: 'approval_required',
+              ...(description.mcpEffectProof ? { mcpEffectProof: description.mcpEffectProof } : {}),
+              ...(description.actionTarget ? { actionTarget: description.actionTarget } : {}),
               ...(nativeUserProcessJob ? { windowsNativeUserProcess: true } : {}),
               effects: [...description.effects],
               ...(description.executionScope ? { executionScope: description.executionScope } : {}),
@@ -911,8 +1089,7 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
       const workspaceEdit = description.effects.every(
         (effect) => effect === 'read' || effect === 'workspace_write',
       );
-      // A managed worktree can write outside the checkout. Manual mode must
-      // approve the parent operation before its fixed worker can inherit it.
+      // Only the sealed parent can select a default target. Its Jobs still need Store proof.
       const scopedWorkspace =
         !description.worktreeAuthorization &&
         description.executionScope?.filesystem === 'workspace_write' &&
@@ -924,7 +1101,7 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
           description.internalRecordOnly === true ||
           (policy.mode === 'accept_edits' &&
             !policy.manualApproval &&
-            (workspaceEdit || scopedWorkspace)))
+            (workspaceEdit || scopedWorkspace || managedCreate)))
       )
         return { ...offerProof, allowed: true, revision: boundRevision };
       // Only the registered adapter can mark an ordinary operation for Auto.
@@ -957,6 +1134,8 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
           request: {
             mode: policy.mode,
             reason,
+            ...(description.mcpEffectProof ? { mcpEffectProof: description.mcpEffectProof } : {}),
+            ...(description.actionTarget ? { actionTarget: description.actionTarget } : {}),
             ...(nativeUserProcessJob ? { windowsNativeUserProcess: true } : {}),
             ...(shellAccess ? { shellAccess } : {}),
             ...(description.shellWorktreeTarget
@@ -1008,3 +1187,4 @@ export { createPermissionCheckContextReader } from './check-context';
 export { createBusinessPermissionPolicy } from './constraints';
 export { dispatchScopeLeaves } from './dispatch-scope';
 export { intersectPermissionPolicies } from './inheritance';
+export { restrictedReviewText } from './review-material';

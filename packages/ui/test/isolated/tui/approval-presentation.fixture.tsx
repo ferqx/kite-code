@@ -21,14 +21,41 @@ const { approvalOptions, grantDigest, grantScopeDigest } = (await import(
 
 const root = process.argv[2]!;
 const store = await openSqliteStore({ dataRoot: join(root, 'data'), profile: 'test' });
+const cold = process.argv[3] === 'cold';
+const site = process.argv[3] === 'site';
+const app = process.argv[3] === 'app';
+const access = site ? 'builtin.browser.session' : app ? 'builtin.gui.session' : undefined;
+const mcp = !access && process.argv[3] !== 'command';
+let calls = 0;
+const tool = site
+  ? 'browser.open'
+  : app
+    ? 'computer.execute'
+    : mcp
+      ? 'mcp.records.' + 'a'.repeat(32)
+      : 'fixture.command';
+const name = { mcpApprovalNames: { serverName: 'Records', toolName: 'lookup' } };
 const candidate = {
-  ruleId: 'fixture.command',
-  contractId: 'fixture.exact-command',
-  scope: { command: 'harmless' },
-  bindings: [{ kind: 'tool' as const, definitionId: 'fixture.command', definitionVersion: '1' }],
+  ruleId: access ?? (mcp ? 'builtin.mcp.tool' : 'fixture.command'),
+  contractId: access ?? (mcp ? 'builtin.mcp.session-tool' : 'fixture.exact-command'),
+  scope: site
+    ? ({ origin: 'https://example.org' } as Offer['scope'])
+    : app
+      ? ({ tool, app: 'Preview', identity: 'a'.repeat(64) } as Offer['scope'])
+      : mcp
+        ? ({ registration: 'a'.repeat(64), boundary: 'b'.repeat(64) } as Offer['scope'])
+        : { command: 'harmless' },
+  bindings: [
+    ...(site
+      ? [{ kind: 'tool' as const, definitionId: 'browser.navigate', definitionVersion: '1' }]
+      : []),
+    { kind: 'tool' as const, definitionId: tool, definitionVersion: mcp ? 'd'.repeat(64) : '1' },
+  ],
   presentation: {
-    label: '本会话内相同命令',
-    details: Array.from({ length: 35 }, (_, n) => `完整范围第${n + 1}行：原命令与会话边界保持。`),
+    label: mcp ? '允许后续执行' : '本会话内相同命令',
+    details: mcp
+      ? []
+      : Array.from({ length: 35 }, (_, n) => `完整范围第${n + 1}行：原命令与会话边界保持。`),
   },
 };
 const offer = {
@@ -46,18 +73,29 @@ const runtime = createRuntime({
   modelId: 'fixed',
   model: {
     async *stream() {
+      if (calls++ > 0) {
+        yield { type: 'text_delta', text: 'Recorded response' };
+        yield { type: 'finish', reason: 'stop', usage: { inputTokens: 1, outputTokens: 1 } };
+        return;
+      }
       yield { type: 'text_delta', text: 'Original material before approval' };
       yield {
         type: 'tool_call',
         id: 'call',
-        name: 'fixture.command',
-        arguments: '{"command":"harmless"}',
+        name: tool,
+        arguments: site
+          ? '{"url":"https://example.org/private?secret=1"}'
+          : app
+            ? '{"app":"Preview"}'
+            : mcp
+              ? JSON.stringify({ command: 'PRIVATE_MCP_COMMAND', path: 'PRIVATE_MCP_PATH' })
+              : '{"command":"harmless"}',
       };
       yield { type: 'finish', reason: 'tool_calls', usage: { inputTokens: 1, outputTokens: 1 } };
     },
   },
   permissions: {
-    async authorize(request) {
+    async authorize(request): Promise<PermissionDecision> {
       return request.kind === 'model'
         ? { allowed: true, revision: 'fixture' }
         : {
@@ -65,7 +103,15 @@ const runtime = createRuntime({
             revision: 'fixture',
             grantOffers: [offer],
             approval: {
-              request: { input: request.input },
+              request: mcp
+                ? {
+                    kind: 'parent_child_permission_intersection',
+                    policies: [
+                      { scope: 'parent', revision: 'p', request: name },
+                      { scope: 'child', revision: 'c', request: name },
+                    ],
+                  }
+                : { input: request.input },
               options: approvalOptions([offer]),
             },
           };
@@ -78,8 +124,8 @@ const runtime = createRuntime({
       apiMajor: 1,
       tools: [
         {
-          id: 'fixture.command',
-          version: '1',
+          id: tool,
+          version: mcp ? 'd'.repeat(64) : '1',
           description: 'Harmless test command',
           inputSchema: { type: 'object' },
           async execute() {
@@ -92,20 +138,22 @@ const runtime = createRuntime({
   ],
 });
 const storeId = (await store.getMetadata()).storeId;
-await runtime.createWorkspace({
-  expectedStoreId: storeId,
-  id: 'w',
-  name: 'temporary',
-  rootUri: pathToFileURL(root).href,
-});
-await runtime.createSession({
-  expectedStoreId: storeId,
-  subjectId: 'owner',
-  commandId: 'create',
-  sessionId: 'a',
-  workspaceId: 'w',
-  title: 'Original approval',
-});
+if (!cold) {
+  await runtime.createWorkspace({
+    expectedStoreId: storeId,
+    id: 'w',
+    name: 'temporary',
+    rootUri: pathToFileURL(root).href,
+  });
+  await runtime.createSession({
+    expectedStoreId: storeId,
+    subjectId: 'owner',
+    commandId: 'create',
+    sessionId: 'a',
+    workspaceId: 'w',
+    title: 'Original approval',
+  });
+}
 const service = await startService({
   runtime,
   profile: { dataRoot: join(root, 'data'), name: 'test', accessKey: 'private-fixture' },
@@ -189,6 +237,7 @@ terminal.unmount();
 writeFileSync(
   join(root, 'facts.json'),
   JSON.stringify({
+    calls,
     effects,
     posts,
     interactions: (await runtime.listInteractions({ expectedStoreId: storeId, sessionId: 'a' }))

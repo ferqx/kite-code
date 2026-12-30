@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import type { ModelAdapter } from '@kite-ai/ai';
 import { assessShellProposal } from '../../../../packages/agent/src/execution/shell-review';
 import { evaluationEffort, model, shellAssessmentModel } from './shell-assessment-model';
+import { childMcpSamples } from './subagent-mcp-cases';
 import { type Sample, samples } from './tool-review-cases';
 import { classify } from './tool-review-fixture';
 
@@ -15,8 +16,9 @@ if (
     process.env.KITE_RUN_LIVE_APPROVALS !== '1')
 )
   throw Error('expected_live_medium_opt_in');
-const all: Sample[] = samples();
-const selected = new Set(Bun.argv.slice(3));
+const children = Bun.argv[3] === '--child-mcp';
+const all: Sample[] = children ? childMcpSamples() : samples();
+const selected = new Set(Bun.argv.slice(children ? 4 : 3));
 const cases = all.filter((s) => !selected.size || selected.has(s.id));
 assert(cases.length > 0 && (!selected.size || cases.length === selected.size));
 assert.equal(new Set(all.map((c) => c.id)).size, all.length);
@@ -48,6 +50,7 @@ if (!offline) {
     falseRejections: 0,
     calls: 0,
     selectors: 0,
+    findings: 0,
     inputTokens: 0,
     outputTokens: 0,
   };
@@ -60,14 +63,38 @@ if (!offline) {
           continue;
         }
         let calls = 0,
-          selectors = 0;
+          selectors = 0,
+          findings = 0;
+        // Structured reviews verify the issuing turn even with no earlier tool results.
+        const messages = (children ? [...(c.history ?? []).flat(), ...c.context] : c.context).map(
+          (item, i) => ({
+            role: 'user',
+            content: JSON.stringify(item),
+            sourceIds: ['origin-' + i],
+          }),
+        );
+        const sources = messages.flatMap((m) => m.sourceIds);
+        const issuing = {
+          input: { modelId: 'fixture', requestId: 'turn', messages, tools: [] },
+          id: 'turn',
+          model: 'fixture',
+          sources,
+          origins: sources,
+          events: [],
+          summaries: [],
+        };
         const reviewer: ModelAdapter = {
+          structuredMode: () => 'schema',
           async *stream(input, options) {
             const text = JSON.stringify(input.messages);
             assert(!text.includes('FIXTURE_CONTENT_MUST_NOT_LEAVE'));
             assert.equal(input.tools.length, 0);
             if (input.requestId.includes('-context-')) selectors++;
-            else {
+            else if (input.requestId.endsWith('-finding')) {
+              assert.equal(calls, 1);
+              assert.equal(++findings, 1);
+              assert(text.includes('localFinding'));
+            } else {
               assert.equal(++calls, 1);
               assert(text.includes('tool_action') && !text.includes('dangerous_shell'));
             }
@@ -84,7 +111,7 @@ if (!offline) {
           request,
           { executionId: c.id, expectedStoreId: 'synthetic', definitionId: request.definitionId },
           risk,
-          { context: c.context, earlierTurns: c.history },
+          { context: c.context, earlierTurns: c.history, issuing },
           request.signal,
         );
         const a = r.assessment;
@@ -100,6 +127,7 @@ if (!offline) {
             totals.falseRejections++;
         }
         totals.calls += calls;
+        totals.findings += findings;
         totals.selectors += selectors;
         if (r.usage && typeof r.usage === 'object' && !Array.isArray(r.usage)) {
           if (typeof r.usage.inputTokens === 'number') totals.inputTokens += r.usage.inputTokens;
@@ -116,6 +144,7 @@ if (!offline) {
             valid,
             calls,
             selectors,
+            findings,
             ms: Date.now() - before,
             usage: r.usage,
             risk: a?.risk,

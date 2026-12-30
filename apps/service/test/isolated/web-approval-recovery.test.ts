@@ -39,7 +39,7 @@ async function resumeWebApproval(
   const visits: string[] = [];
   const searchRequests: unknown[] = [];
   // A credential-shaped synthetic query requires independent confirmation, including in Auto.
-  const query = mode === 'auto' ? 'token=synthetic-fixture-only' : 'original fixture query';
+  const query = mode === 'auto' ? 'synthetic fixture with empty token=' : 'original fixture query';
   const search = tool === 'web.search';
   const web = Bun.serve({
     hostname: '127.0.0.1',

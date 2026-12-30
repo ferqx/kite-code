@@ -395,6 +395,9 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
           uncertain: false,
         });
       for (const command of [
+        "Get-Content -LiteralPath 'credentials.json'",
+        "Get-Content -LiteralPath '.pypirc'",
+        "rg.exe needle '.env.local'",
         'rg.exe -e -- --pre helper input.txt',
         'rg.exe -e -- --search-zip input.txt',
         'rg.exe --hostname-bin helper needle input.txt',
@@ -585,9 +588,8 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
         definitionId: 'shell.execute',
         input: { command: 'happywan upload --file asset.png', workdir: 'docs' },
       };
-      expect(await configuration.commandPrefix(simpleUpload)).toMatchObject({
-        prefix: ['happywan', 'upload'],
-      });
+      // A literal upload can be reviewed, but never becomes a persistent workspace rule.
+      expect(await configuration.commandPrefix(simpleUpload)).toBeUndefined();
       expect((await inspectUpload(simpleUpload.input.command))?.material.literalArgv).toEqual([
         'happywan',
         'upload',

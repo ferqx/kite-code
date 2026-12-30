@@ -15,7 +15,7 @@ export default {
   'name': '权限',
   'projectAccessRevoked': '项目访问已被撤销，消息未发送。',
   'fullTitle': '启用完全访问？',
-  'fullDescription': '执行命令、读写文件和联网时，将不再逐项询问。',
+  'fullDescription': '命令可在沙箱外以你的身份运行，访问工作区外的文件和网络。部分操作仍需确认。',
   'fileRisk': '文件可能被覆盖或删除',
   'privacyRisk': '敏感数据可能外泄，后果难以撤销',
   'fullConfirm': '启用完全访问',

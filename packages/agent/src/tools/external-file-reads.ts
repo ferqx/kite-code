@@ -6,6 +6,7 @@ import type { AuthorizationRequest, ToolDefinition, ToolResult } from '../extens
 import { canonicalJson } from '../json';
 import type { CapabilityDescription } from '../permissions';
 import { dispatchScopeLeaves } from '../permissions/dispatch-scope';
+import { protectedReadPath } from '../permissions/file-path-hazards';
 import { AgentError, type Json } from '../storage/types';
 import type { FileSnapshot } from './files';
 import {
@@ -286,6 +287,9 @@ export function withExternalFileReads(options: {
           revision: revision(selected, request.input),
           effects: refusal ? ['read'] : ['read', 'external'],
           safeRead: refusal,
+          ...(protectedReadPath.test(selected.actual)
+            ? { protectedReadTarget: true as const }
+            : {}),
           hardAllowed: true,
         };
       } catch (error) {

@@ -5,6 +5,89 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fixture, nativeTest, until } from './shell-configuration.fixture';
 
+for (const answer of ['reject', 'approve_once', 'changed-target'] as const)
+  nativeTest(
+    'Auto reviews a named local Git push offline: ' + answer,
+    async () => {
+      const command = 'git push origin HEAD:refs/heads/demo';
+      let changeRemote!: () => void;
+      const f = await fixture({
+        hostBoundary: true,
+        persistentPermissions: true,
+        mode: 'auto',
+        review:
+          answer === 'changed-target'
+            ? async () => {
+                changeRemote();
+                return JSON.stringify({
+                  risk: 'high',
+                  authorization: 'high',
+                  scopeMatch: 'matched',
+                  prohibited: false,
+                  reason: 'approved original local repository',
+                });
+              }
+            : answer,
+        command,
+      });
+      try {
+        const git = (...args: string[]) =>
+          execFileSync('/usr/bin/git', args, {
+            cwd: f.workspace,
+            env: {
+              PATH: '/usr/bin:/bin',
+              GIT_CONFIG_GLOBAL: '/dev/null',
+              GIT_CONFIG_NOSYSTEM: '1',
+            },
+          })
+            .toString()
+            .trim();
+        git('init', '-q');
+        git(
+          '-c',
+          'user.name=Fixture',
+          '-c',
+          'user.email=fixture@example.test',
+          'commit',
+          '--allow-empty',
+          '-qm',
+          'fixture',
+        );
+        git('init', '--bare', '-q', 'fixture.git');
+        git('remote', 'add', 'origin', './fixture.git');
+        if (answer === 'changed-target') {
+          git('init', '--bare', '-q', 'changed.git');
+          changeRemote = () => {
+            git('remote', 'set-url', 'origin', './changed.git');
+          };
+        }
+        await f.submit();
+        await f.runtime.waitForCommand('work', { timeoutMs: 20000 });
+        const jobs = (await f.store.listExecutions('s')).filter(
+          (e) => e.definitionId === 'shell.command',
+        );
+        expect(jobs).toHaveLength(1);
+        expect(f.a.reviews).toHaveLength(1);
+        expect(f.a.reviews[0]?.reasons).toContain('remote_change');
+        expect(jobs[0]?.authorization?.dispatched).toBe(answer === 'approve_once');
+        if (answer === 'approve_once') {
+          expect(jobs[0]?.status, JSON.stringify(jobs[0]?.result)).toBe('succeeded');
+          expect(git('--git-dir=fixture.git', 'rev-parse', 'refs/heads/demo')).toBe(
+            git('rev-parse', 'HEAD'),
+          );
+        } else expect(existsSync(join(f.workspace, 'fixture.git/refs/heads/demo'))).toBe(false);
+        if (answer === 'changed-target') {
+          expect(git('remote', 'get-url', 'origin')).toBe('./changed.git');
+          expect(existsSync(join(f.workspace, 'changed.git/refs/heads/demo'))).toBe(false);
+        }
+        expect((await f.runtime.listInteractions(f.base)).interactions).toHaveLength(0);
+      } finally {
+        await f.close();
+      }
+    },
+    30000,
+  );
+
 for (const answer of ['reject', 'approve_once', 'ask_user'] as const) {
   nativeTest(
     'one dangerous Shell review before dispatch: ' + answer,
@@ -208,43 +291,64 @@ for (const scenario of [
     22000,
   );
 
-for (const review of ['reject', 'approve_once'] as const)
-  nativeTest(
-    'git clean preview and actual removal ' + review,
-    async () => {
-      const f = await fixture({
-        hostBoundary: true,
-        persistentPermissions: true,
-        mode: 'auto',
-        review,
-        commands: ['git clean -nd', 'git clean -fd'],
-      });
-      try {
-        execFileSync('git', ['init', '-q'], {
-          cwd: f.workspace,
-          env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+async function confirmRemoval(f: Awaited<ReturnType<typeof fixture>>, approve: boolean) {
+  const card = await f.card('shell.command');
+  expect(card.request).toMatchObject({
+    options: [{ kind: 'once' }],
+    input: { command: expect.stringContaining('clean -fd') },
+  });
+  await f.runtime.answerInteraction({
+    ...f.base,
+    presentationSessionId: 's',
+    commandId: 'decide-removal',
+    interactionId: card.id,
+    expectedRevision: card.revision,
+    answer: approve
+      ? { kind: 'approval', decision: 'approve', optionId: 'once' }
+      : { kind: 'approval', decision: 'deny' },
+  });
+}
+for (const mode of ['accept_edits', 'auto', 'full'] as const)
+  for (const review of ['reject', 'approve_once'] as const)
+    nativeTest(
+      mode + ' git clean preview and actual removal ' + review,
+      async () => {
+        const f = await fixture({
+          hostBoundary: true,
+          persistentPermissions: true,
+          mode,
+          review,
+          commands: ['git clean -nd', 'git clean -fd'],
         });
-        const path = join(f.workspace, 'draft.txt');
-        writeFileSync(path, 'synthetic');
-        await f.submit();
-        await f.done();
-        const jobs = (await f.store.listExecutions('s')).filter(
-          (e) => e.definitionId === 'shell.command',
-        );
-        expect(jobs).toHaveLength(2);
-        expect(jobs[0]?.status).toBe('succeeded');
-        expect(jobs[1]?.authorization?.dispatched).toBe(review === 'approve_once');
-        expect(existsSync(path)).toBe(review === 'reject');
-        expect(f.a.reviews).toHaveLength(1);
-        expect(f.a.reviews[0]?.command).toBe('git clean -fd');
-        expect(f.a.reviews[0]?.observations).toContain('draft.txt');
-        expect((await f.runtime.listInteractions(f.base)).interactions).toHaveLength(0);
-      } finally {
-        await f.close();
-      }
-    },
-    15000,
-  );
+        try {
+          execFileSync('git', ['init', '-q'], {
+            cwd: f.workspace,
+            env: {
+              PATH: process.env.PATH,
+              GIT_CONFIG_GLOBAL: '/dev/null',
+              GIT_CONFIG_NOSYSTEM: '1',
+            },
+          });
+          const path = join(f.workspace, 'draft.txt');
+          writeFileSync(path, 'synthetic');
+          await f.submit();
+          await confirmRemoval(f, review === 'approve_once');
+          await f.done();
+          const jobs = (await f.store.listExecutions('s')).filter(
+            (e) => e.definitionId === 'shell.command',
+          );
+          expect(jobs).toHaveLength(2);
+          expect(jobs[0]?.status).toBe('succeeded');
+          expect(jobs[1]?.authorization?.dispatched).toBe(review === 'approve_once');
+          expect(existsSync(path)).toBe(review === 'reject');
+          expect(f.a.reviews).toHaveLength(0);
+          expect((await f.runtime.listInteractions(f.base)).interactions).toHaveLength(1);
+        } finally {
+          await f.close();
+        }
+      },
+      15000,
+    );
 
 for (const scenario of ['git-replacement', 'narrow', 'timeout'] as const)
   nativeTest(
@@ -277,7 +381,8 @@ for (const scenario of ['git-replacement', 'narrow', 'timeout'] as const)
         const path = join(f.workspace, 'draft.txt');
         writeFileSync(path, 'original');
         await f.submit();
-        await until(async () => (f.a.reviews.length === 1 ? true : undefined));
+        if (scenario === 'git-replacement') await f.card('shell.command');
+        else await until(async () => (f.a.reviews.length === 1 ? true : undefined));
         if (scenario === 'narrow') {
           const current = await f.permissionManagement.readMode(f.base);
           await f.permissionManagement.setMode({
@@ -289,7 +394,10 @@ for (const scenario of ['git-replacement', 'narrow', 'timeout'] as const)
             makeDefault: false,
           });
         }
-        if (scenario === 'git-replacement') writeFileSync(path, 'replaced');
+        if (scenario === 'git-replacement') {
+          writeFileSync(path, 'replaced');
+          await confirmRemoval(f, true);
+        }
         if (scenario !== 'timeout') release();
         await f.runtime.waitForCommand('work', {
           timeoutMs: scenario === 'timeout' ? 36000 : 8000,
@@ -311,8 +419,10 @@ for (const scenario of ['git-replacement', 'narrow', 'timeout'] as const)
         expect(jobs).toHaveLength(1);
         expect(jobs[0]?.authorization?.dispatched).toBe(false);
         expect(existsSync(path)).toBe(true);
-        expect((await f.runtime.listInteractions(f.base)).interactions).toHaveLength(0);
-        expect(f.a.reviews).toHaveLength(1);
+        expect((await f.runtime.listInteractions(f.base)).interactions).toHaveLength(
+          scenario === 'git-replacement' ? 1 : 0,
+        );
+        expect(f.a.reviews).toHaveLength(scenario === 'git-replacement' ? 0 : 1);
         if (scenario === 'timeout') {
           const db = new Database(f.profile.databasePath, { readonly: true });
           try {
@@ -357,6 +467,7 @@ for (const decision of ['approve_once', 'reject'] as const) {
         for (const name of ['draft.txt', 'scratch.txt'])
           writeFileSync(join(f.workspace, name), 'temporary');
         await f.submit();
+        await confirmRemoval(f, decision === 'approve_once');
         await f.done();
         const jobs = (await f.store.listExecutions('s')).filter(
           (e) => e.definitionId === 'shell.command',
@@ -369,7 +480,7 @@ for (const decision of ['approve_once', 'reject'] as const) {
             .join('');
         expect(await output(0)).toBe('');
         expect(await output(1)).toContain('draft.txt');
-        expect(f.a.reviews.map((r) => r.command)).toEqual(commands.slice(2));
+        expect(f.a.reviews.map((r) => r.command)).toEqual(commands.slice(3));
         const approved = decision === 'approve_once';
         for (const job of jobs.slice(2)) {
           expect(job.authorization?.dispatched).toBe(approved);
@@ -377,7 +488,7 @@ for (const decision of ['approve_once', 'reject'] as const) {
         }
         for (const name of ['draft.txt', 'scratch.txt'])
           expect(existsSync(join(f.workspace, name))).toBe(!approved);
-        expect((await f.runtime.listInteractions(f.base)).interactions).toHaveLength(0);
+        expect((await f.runtime.listInteractions(f.base)).interactions).toHaveLength(1);
       } finally {
         await f.close();
       }

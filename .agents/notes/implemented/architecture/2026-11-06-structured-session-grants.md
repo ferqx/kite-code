@@ -4,9 +4,15 @@ Status: implemented
 
 ## Problem
 
+[子 Agent MCP 权限提案](../../proposed/architecture/2026-12-30-subagent-mcp-permissions.md)已在受限范围实施。保留原持久化及逐项复核。为直接子任务新增可撤销的只读派生证明。
+
 单一命令摘要和完整单次 policy revision 无法表达文件 edit 批准后对同位置 write 新正文的许可，也不能精确描述 worktree create 的父目录直接子项。把每种领域算法放进 Loop、Interaction 和 SQL 会要求新增工具时改写核心；若直接忽略完整 revision 的某些字段，又无法证明旧批准仍满足当前策略。授权复用还必须与独立 checker、用户撤销及未知效果区分。
 
 ## Decision
+
+[统一工具审批提案](../../proposed/architecture/2026-12-30-unified-tool-consent.md)已接入默认普通工具。新卡最多提供一个会话范围。已签发的任务、双人及工作区规则继续按原范围复核，不升级为共享许可。
+
+[工具权限提案](../../proposed/architecture/2026-12-30-tool-permissions.md)已在默认 Service 局部实施。保留准确策略绑定，增加任务期限和用户明确指定的只读派生。
 
 有限范围由相邻工具 owner 产生，可信宿主绑定真实定义对象与准确 kind/id/version。核心只处理规范候选、冻结 options、稳定策略 bindings、当前许可和原最终派发事务。范围授权保存原卡/原定义/原完整输入/accepted revision；消费定义另存，不能把来源 edit 伪装为 write，不能拼接多个授权。正文、baseline 和单次完整 inputDigest 不进入稳定 revision，当前调用仍各自完整核验。
 

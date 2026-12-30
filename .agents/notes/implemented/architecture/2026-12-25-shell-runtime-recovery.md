@@ -8,6 +8,8 @@ Status: implemented
 
 ## Decision
 
+[工具权限提案](../../proposed/architecture/2026-12-30-tool-permissions.md)已在默认 Service 局部实施。保留停止证据和独立单次恢复，将原生恢复改为用户准确批准。
+
 保留[首次准入决定](./2026-12-24-rust-sandbox-shell-review.md)。在原 Job 内确认进程树已停止、命令非零退出和具体权限拒绝线索后，宿主按最小可行范围提出一次新的执行。原生运行的影响包含真实目录和当前用户权限。只有无法在原沙箱内再应用 Seatbelt 时才提出该范围。独立审批核对首次实际权限、用户最近授权、扩大范围的必要性和整条命令重复执行的后果。发生副作用的可能性须结合实际操作判断，不能仅凭验证工作已部分完成推断不可重复。
 
 [Claude Code 的沙箱说明](https://code.claude.com/docs/en/sandboxing)将沙箱外运行交给当前权限模式决定。Kite 在受信任 Auto 中沿用已有无工具审批器，限制一次并保留进程监督。详见[授权契约](../../../../docs/active/authorization.md)。

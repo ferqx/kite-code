@@ -2,8 +2,9 @@ import { createHash } from 'node:crypto';
 import Ajv from 'ajv';
 import { and, eq, or } from 'drizzle-orm';
 import { executionConfirmationBinding } from '../../execution-confirmation';
+import { recoveryApproval } from '../../execution-runtime/recovery-approval';
 import { canonicalJson } from '../../json';
-import { isShellHandoffContract, selectedApprovalOption } from '../../permission-grants';
+import { selectedApprovalOption } from '../../permission-grants';
 import type { DispatchInput, Store } from '../port';
 import {
   AgentError,
@@ -26,8 +27,19 @@ import type { SqliteOperations } from './operations';
 import { revokePermissionGrant, savePermissionGrant } from './permission-grants';
 import { drizzle } from './queries';
 import { interactions } from './schema';
+import {
+  derivedAnswer,
+  familyCard,
+  familyMatch,
+  markFamilyAnswer,
+  queuedFamilyAnswer,
+  readGroupAnswer,
+  verifySessionConsent,
+  withSessionAudience,
+} from './task-read-group';
 
 type Row = Record<string, string | number | bigint | null | undefined>;
+const maxPendingInteractions = 64;
 const digest = (value: Json) => createHash('sha256').update(canonicalJson(value)).digest('hex');
 const decode = <T>(value: Row[string]): T => JSON.parse(String(value)) as T;
 function record(row: Row): InteractionRecord {
@@ -191,6 +203,32 @@ function answer(kind: InteractionRecord['kind'], value: InteractionAnswer, reque
       throw new AgentError('interaction_answer_invalid');
   }
 }
+function pendingRecoveryApproval(
+  db: SqliteOperations,
+  job: Row,
+  input: Parameters<Store['requestInteraction']>[0],
+) {
+  if (
+    job.kind !== 'job' ||
+    job.adapter_id !== 'shell.command' ||
+    job.definition_version !== '1' ||
+    job.state !== 'running' ||
+    !job.dispatched ||
+    job.run_id !== null ||
+    input.interactionId !== `shell-recovery-${input.policyRevision}`
+  )
+    return false;
+  const pending = db.row(
+    "SELECT request_json FROM shell_recovery WHERE execution_id=? AND binding=? AND state='pending' AND output_seq=?",
+    job.id!,
+    input.policyRevision,
+    job.output_seq!,
+  );
+  if (!pending) return false;
+  const request = recoveryApproval(decode(pending.request_json), decode(job.intent_json));
+  return !!request && canonicalJson(request) === canonicalJson(input.request);
+}
+
 function binding(
   execution: Row,
   input: {
@@ -236,6 +274,16 @@ export function closeUndispatchedApproval(
   result: Json,
 ): void {
   if (
+    execution.kind === 'job' &&
+    execution.adapter_id === 'shell.command' &&
+    execution.state === 'running' &&
+    execution.interaction_binding_json &&
+    db.row('SELECT 1 FROM shell_recovery WHERE execution_id=?', execution.id!)
+  ) {
+    cancelBoundApproval(db, execution, 'shell_recovery_interrupted');
+    return;
+  }
+  if (
     (execution.kind !== 'tool' && execution.kind !== 'job') ||
     execution.state !== 'planned' ||
     execution.dispatched !== 0n ||
@@ -270,7 +318,7 @@ function cancelBoundApproval(db: SqliteOperations, execution: Row, code: string)
     `SELECT * FROM interaction WHERE id=? AND execution_id=? AND attempt=?
        AND origin_store_id=? AND session_id=? AND run_id IS ?
        AND kind='approval' AND accepted_decision_revision IS NULL
-       AND (state='pending' OR (?='workspace_unavailable' AND state='answered'))`,
+       AND (state='pending' OR (? IN ('workspace_unavailable','shell_recovery_interrupted') AND state='answered'))`,
     ref.interactionId,
     execution.id!,
     execution.attempt!,
@@ -346,6 +394,102 @@ export function savedApprovalDenial(db: SqliteOperations, execution: Row): boole
     return false;
   binding(execution, record(row));
   return true;
+}
+
+// A new request matches only a refused input. While resolving a single
+// visible access card, also settle peers already waiting on that target.
+function sameWorkRefusal(db: SqliteOperations, row: Row, execution: Row, pendingGroupId?: string) {
+  if (String(row.definition_id).startsWith('mcp.'))
+    return refusedMcpEffect(
+      db,
+      execution,
+      decode<Record<string, Json>>(row.request_json).mcpEffectProof,
+    );
+  const card = familyCard(db, row, execution, true);
+  if (!card) return false;
+  const prior = db.row(
+    `SELECT e.* FROM interaction i JOIN execution e ON e.id=i.execution_id
+       WHERE i.origin_store_id=? AND i.presentation_session_id=? AND i.subject_id=?
+         AND i.kind='approval' AND i.state='answered' AND json_extract(i.answer_json,'$.decision')='deny'
+         AND ((i.definition_id=? AND i.definition_version=? AND i.input_digest=?) OR i.id=?)
+         AND e.root_work_command_id=? AND e.root_work_seq=? AND e.dispatched=0
+         AND EXISTS (SELECT 1 FROM json_each(i.request_json,'$.options') o
+           WHERE json_extract(o.value,'$.optionId') LIKE 'family-%' AND json_extract(o.value,'$.scopeDigest')=?)
+       LIMIT 1`,
+    row.origin_store_id!,
+    row.presentation_session_id!,
+    row.subject_id!,
+    row.definition_id!,
+    row.definition_version!,
+    row.input_digest!,
+    card.option.contractId === 'builtin.browser.session' ||
+      card.option.contractId === 'builtin.gui.session'
+      ? (pendingGroupId ?? null)
+      : null,
+    execution.root_work_command_id!,
+    execution.root_work_seq!,
+    card.option.scopeDigest,
+  );
+  return !!prior && savedApprovalDenial(db, prior);
+}
+
+function pendingFamily(db: SqliteOperations, row: Row) {
+  const match = familyMatch(row);
+  return db.rows(
+    `SELECT * FROM interaction i WHERE origin_store_id=? AND presentation_session_id=? AND subject_id=?
+      AND kind='approval' AND state='pending' AND ${match.sql}`,
+    row.origin_store_id!,
+    row.presentation_session_id!,
+    row.subject_id!,
+    ...match.args,
+  );
+}
+
+// A denied interaction is an applied answer, not a tool's denial-looking text.
+// The original denial has no accepted_decision_revision: only approvals are
+// consumed by dispatch. Reuse the same exact answer/command proof as settlement.
+export function refusedMcpEffect(db: SqliteOperations, execution: Row, effect: Json | undefined) {
+  if (typeof effect !== 'string' || !/^[0-9a-f]{64}$/.test(effect)) return false;
+  // The target can now be Full or manually approved. A failed model request
+  // has no assessment, and a synthetic "repeated" record cannot be a source.
+  if (
+    db.row(
+      `SELECT 1 FROM shell_review r
+       JOIN execution e ON e.id=r.execution_id AND e.attempt=r.attempt
+       JOIN command c ON c.id=e.origin_command_id AND c.origin_store_id=e.origin_store_id
+       JOIN command t ON t.id=? AND t.subject_id=c.subject_id AND t.origin_store_id=c.origin_store_id
+     WHERE e.origin_store_id=? AND e.root_session_id=? AND e.root_work_command_id=? AND e.root_work_seq=?
+       AND e.dispatched=0 AND e.id<>? AND e.kind='tool'
+       AND r.action_domain IN ('mcp','browser') AND r.action_effect=? AND r.state='reject'
+       AND r.ended_at IS NOT NULL AND json_type(r.assessment_json)='object' LIMIT 1`,
+      execution.origin_command_id!,
+      execution.origin_store_id!,
+      execution.root_session_id!,
+      execution.root_work_command_id!,
+      execution.root_work_seq!,
+      execution.id!,
+      effect,
+    )
+  )
+    return true;
+  const prior = db.row(
+    `SELECT e.* FROM interaction i JOIN execution e ON e.id=i.execution_id
+     JOIN command c ON c.id=? AND c.subject_id=i.subject_id
+     WHERE i.origin_store_id=? AND i.presentation_session_id=? AND i.kind='approval'
+       AND i.state='answered' AND json_extract(i.request_json,'$.mcpEffectProof')=?
+       AND json_extract(i.answer_json,'$.decision')='deny'
+       AND e.origin_store_id=i.origin_store_id AND e.root_session_id=i.presentation_session_id
+       AND e.root_work_command_id=? AND e.root_work_seq=? AND e.dispatched=0 AND e.id<>?
+       AND json_extract(e.interaction_binding_json,'$.interactionId')=i.id LIMIT 1`,
+    execution.origin_command_id!,
+    execution.origin_store_id!,
+    execution.root_session_id!,
+    effect,
+    execution.root_work_command_id!,
+    execution.root_work_seq!,
+    execution.id!,
+  );
+  return !!prior && savedApprovalDenial(db, prior);
 }
 
 function required(db: SqliteOperations, execution: Row): RequirementRef[] {
@@ -649,6 +793,7 @@ export function verifyInteractionDispatch(
   )
     throw new AgentError('interaction_decision_required');
   binding(execution, record(row));
+  verifySessionConsent(db, row, execution);
   if (decode<Record<string, Json>>(row.request_json).executionConfirmation)
     throw new AgentError('execution_confirmation_changed');
   const decision = decode<InteractionAnswer>(row.answer_json);
@@ -661,7 +806,6 @@ export function verifyInteractionDispatch(
     );
     if (
       selected.kind === 'scope' &&
-      isShellHandoffContract(selected.contractId) &&
       (input.authorization.grant?.grantId !== row.id ||
         input.authorization.grant?.offer.scopeDigest !== selected.scopeDigest)
     )
@@ -677,7 +821,7 @@ export function callInteraction(
   db: SqliteOperations,
   method: string,
   args: unknown[],
-  insideQuestionBatch = false,
+  inTransaction = false,
 ): unknown {
   if (method === 'requestQuestionBatch') {
     const rows = args[0] as Parameters<Store['requestQuestionBatch']>[0];
@@ -864,7 +1008,15 @@ export function callInteraction(
           input.toolResultInSelection === undefined
             ? undefined
             : filter(selected(db, session), 'm.seq');
-        const rows = db.rows(
+        const accepting =
+          input.state === 'pending' &&
+          db.row(
+            `SELECT 1 FROM interaction WHERE presentation_session_id=? AND kind='approval'
+            AND state='answered' AND accepted_decision_revision IS NULL
+            AND json_extract(answer_json,'$.optionId') LIKE 'family-%' LIMIT 1`,
+            session.root_id!,
+          );
+        const page = db.rows(
           `SELECT * FROM interaction WHERE ${input.origin === 'all' ? '' : 'origin_store_id=? AND '}(session_id=? OR presentation_session_id=?) AND id>?${input.state ? ' AND state=?' : ''}${input.kind ? ' AND kind=?' : ''}${
             toolResults
               ? `
@@ -883,8 +1035,18 @@ export function callInteraction(
           ...(input.state ? [input.state] : []),
           ...(input.kind ? [input.kind] : []),
           ...(toolResults ? [input.sessionId, input.sessionId, ...toolResults.args] : []),
-          limit + 1,
+          // At most 64 pending interactions per presentation root. Filter
+          // before pagination so a hidden sibling never produces an empty page.
+          accepting ? Math.max(maxPendingInteractions, limit + 1) : limit + 1,
         );
+        const rows = accepting
+          ? page.filter((row) => {
+              if (row.kind !== 'approval') return true;
+              const execution = db.row('SELECT * FROM execution WHERE id=?', row.execution_id!);
+              const card = execution && familyCard(db, row, execution, true);
+              return !card || !queuedFamilyAnswer(db, row, card.option);
+            })
+          : page;
         result = {
           interactions: rows.slice(0, limit).map(record),
           nextAfterId: rows.length > limit ? String(rows[limit - 1]!.id) : null,
@@ -965,7 +1127,7 @@ export function callInteraction(
       binding(execution, input);
       if (
         input.kind === 'approval'
-          ? execution.state !== 'planned'
+          ? execution.state !== 'planned' && !pendingRecoveryApproval(db, execution, input)
           : !['dispatching', 'running'].includes(String(execution.state))
       )
         throw new AgentError('interaction_not_active');
@@ -977,11 +1139,20 @@ export function callInteraction(
         throw new AgentError('interaction_binding_changed');
       if (
         db.rows(
-          "SELECT id FROM interaction WHERE presentation_session_id=? AND state='pending' LIMIT 65",
+          "SELECT id FROM interaction WHERE presentation_session_id=? AND state='pending' LIMIT ?",
           input.owner.sessionId,
-        ).length >= 64
+          maxPendingInteractions,
+        ).length >= maxPendingInteractions
       )
         throw new AgentError('interaction_limit');
+      if (
+        input.kind === 'approval' &&
+        input.request &&
+        typeof input.request === 'object' &&
+        !Array.isArray(input.request) &&
+        refusedMcpEffect(db, execution, input.request.mcpEffectProof)
+      )
+        throw new AgentError('approval_denied');
       if (input.kind === 'approval' && execution.interaction_binding_json !== null)
         throw new AgentError('interaction_conflict');
       const session = db.row('SELECT * FROM session WHERE id=?', String(execution.session_id))!;
@@ -1022,7 +1193,11 @@ export function callInteraction(
         canonicalJson(input.requiredRefs as unknown as Json),
         canonicalJson(input.source),
         requestDigest,
-        canonicalJson(input.request),
+        canonicalJson(
+          input.kind === 'approval'
+            ? withSessionAudience(db, execution, String(command.subject_id), input.request)
+            : input.request,
+        ),
       );
       if (input.kind === 'approval')
         db.run(
@@ -1038,7 +1213,17 @@ export function callInteraction(
       db.event(String(execution.session_id), input.interactionId, 'interaction.requested');
       if (execution.session_id !== input.owner.sessionId)
         db.event(input.owner.sessionId, input.interactionId, 'interaction.projected');
-      return record(db.row('SELECT * FROM interaction WHERE id=?', input.interactionId)!);
+      const created = db.row('SELECT * FROM interaction WHERE id=?', input.interactionId)!;
+      if (input.kind === 'approval') {
+        if (!input.definitionId.startsWith('mcp.') && sameWorkRefusal(db, created, execution))
+          throw new AgentError('approval_denied');
+        const inherited = derivedAnswer(db, created, execution);
+        if (inherited) {
+          callInteraction(db, 'answerInteraction', [inherited], true);
+          return record(db.row('SELECT * FROM interaction WHERE id=?', input.interactionId)!);
+        }
+      }
+      return record(created);
     }
     const row = db.row('SELECT * FROM interaction WHERE id=?', input.interactionId);
     if (!row || row.origin_store_id !== input.expectedStoreId)
@@ -1079,6 +1264,14 @@ export function callInteraction(
           throw new AgentError('interaction_revision_conflict');
         if (decimal(String(row.revision)) === 9223372036854775807n)
           throw new AgentError('sequence_exhausted');
+        markFamilyAnswer(db, execution, row, input);
+        const peer = readGroupAnswer(db, execution, row, input);
+        if (peer) {
+          if (stopped(db, execution)) throw new AgentError('interaction_not_active');
+          callInteraction(db, 'answerInteraction', [peer], true);
+          const other = db.row('SELECT state FROM interaction WHERE id=?', peer.interactionId);
+          if (other?.state !== 'answered') throw new AgentError('interaction_not_active');
+        }
         db.run(
           'UPDATE interaction SET answer_json=?,revision=revision+1,state=? WHERE id=?',
           canonicalJson(input.answer as unknown as Json),
@@ -1136,6 +1329,32 @@ export function callInteraction(
         String(execution.root_work_command_id),
         String(execution.root_work_seq),
       );
+      if (
+        !inTransaction &&
+        !row.answer_json &&
+        updated.state === 'answered' &&
+        input.answer.kind === 'approval' &&
+        input.answer.decision === 'deny' &&
+        familyCard(db, row, execution, true)
+      ) {
+        for (const peer of pendingFamily(db, row)) {
+          const member = db.row('SELECT * FROM execution WHERE id=?', peer.execution_id!);
+          if (!member || !sameWorkRefusal(db, peer, member, String(row.id))) continue;
+          callInteraction(
+            db,
+            'answerInteraction',
+            [
+              {
+                ...input,
+                commandId: 'refusal-' + digest([String(row.id), String(peer.id)]),
+                interactionId: String(peer.id),
+                expectedRevision: String(peer.revision),
+              },
+            ],
+            true,
+          );
+        }
+      }
       if (
         row.answer_json === null &&
         updated.state === 'answered' &&
@@ -1240,7 +1459,37 @@ export function callInteraction(
       input.decisionRevision,
       input.interactionId,
     );
+    verifySessionConsent(db, row, execution);
+    if (
+      row.kind === 'approval' &&
+      String(row.definition_id).startsWith('mcp.') &&
+      decode<Record<string, Json>>(row.answer_json).decision === 'approve' &&
+      refusedMcpEffect(db, execution, decode<Record<string, Json>>(row.request_json).mcpEffectProof)
+    )
+      throw new AgentError('approval_denied');
     savePermissionGrant(db, row, execution);
+    if (
+      row.kind === 'approval' &&
+      String(decode<Record<string, Json>>(row.answer_json).optionId).startsWith('family-')
+    ) {
+      // Resolve the existing queue only after the issuing owner validated and
+      // accepted the human answer. Later requests take the same path on insert.
+      for (const card of pendingFamily(db, row)) {
+        const member = db.row('SELECT * FROM execution WHERE id=?', card.execution_id!);
+        if (
+          !member ||
+          stopped(db, member) ||
+          refusedMcpEffect(
+            db,
+            member,
+            decode<Record<string, Json>>(card.request_json).mcpEffectProof,
+          )
+        )
+          continue;
+        const inherited = derivedAnswer(db, card, member, String(row.id));
+        if (inherited) callInteraction(db, 'answerInteraction', [inherited], true);
+      }
+    }
     if (row.kind === 'approval')
       db.run(
         'UPDATE execution SET interaction_binding_json=? WHERE id=?',
@@ -1266,7 +1515,7 @@ export function callInteraction(
       db.event(String(row.presentation_session_id), input.interactionId, 'interaction.accepted');
     return record(db.row('SELECT * FROM interaction WHERE id=?', input.interactionId)!);
   };
-  return insideQuestionBatch ? apply() : db.tx(apply);
+  return inTransaction ? apply() : db.tx(apply);
 }
 
 function validateInformationPermission(value: import('../types').InformationPermissionStamp): void {

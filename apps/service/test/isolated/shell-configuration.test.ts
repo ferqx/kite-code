@@ -729,7 +729,7 @@ nativeTest(
   20000,
 );
 nativeTest(
-  'read-only task children retain ordinary workspace confinement in Auto',
+  'read-only task children cannot dispatch writes under any root mode',
   async () => {
     for (const mode of ['accept_edits', 'auto', 'full'] as const) {
       const f = await fixture({
@@ -757,35 +757,16 @@ nativeTest(
         const executions = await f.store.listExecutions(carrier.childSessionId!);
         const launch = executions.find((row) => row.definitionId === 'shell.execute');
         const jobs = executions.filter((row) => row.definitionId === 'shell.command');
-        // Profile data stays protected even when Full permits the ordinary external write below.
         expect(readFileSync(f.configPath, 'utf8')).toBe(originalConfig);
         expect(f.a.reviews).toHaveLength(0);
-        if (mode === 'auto') {
-          expect(launch?.authorization?.check).toBeUndefined();
-          expect(jobs).toHaveLength(1);
-          expect(jobs[0]?.authorization).toMatchObject({ dispatched: true });
-          expect(
-            (await f.store.listInteractions({ ...f.base, sessionId: carrier.childSessionId! }))
-              .interactions,
-          ).toHaveLength(0);
-          expect(existsSync(join(f.workspace, 'role-write.txt'))).toBe(true);
-          expect(existsSync(outside)).toBe(false);
-        } else {
-          // A controlled adapter deliberately violates its read-only assignment.
-          // This tests ordinary policy/sandbox limits, not model compliance.
-          expect(launch).toMatchObject({
-            status: 'succeeded',
-            authorization: { dispatched: true },
-          });
-          expect(jobs).toHaveLength(1);
-          expect(jobs[0]).toMatchObject({
-            status: 'succeeded',
-            result: { details: { processTreeStopped: true } },
-          });
-          expect(readFileSync(join(f.workspace, 'role-write.txt'), 'utf8')).toBe('role-effect');
-          expect(existsSync(outside)).toBe(mode === 'full');
-          if (mode === 'full') expect(readFileSync(outside, 'utf8')).toBe('outside');
-        }
+        expect(launch).toMatchObject({
+          status: 'failed',
+          authorization: { dispatched: false },
+          result: { details: { code: 'permission_denied', reason: 'readonly_scope_unavailable' } },
+        });
+        expect(jobs).toHaveLength(0);
+        expect(existsSync(join(f.workspace, 'role-write.txt'))).toBe(false);
+        expect(existsSync(outside)).toBe(false);
         expect(
           (
             await f.store.listInteractions({
@@ -1074,7 +1055,16 @@ nativeTest(
       f.a.description('Inspect initial workspace state');
       await f.submit('grant-first');
       const tool = await f.card('shell.execute');
-      expect(tool.request).toMatchObject({ options: [{ kind: 'once' }, { kind: 'scope' }] });
+      expect(tool.request).toMatchObject({
+        options: [
+          { kind: 'once', optionId: 'once' },
+          {
+            kind: 'scope',
+            contractId: 'builtin.shell.exact-command',
+            presentation: { label: '允许后续执行' },
+          },
+        ],
+      });
       const optionId = fixtureScopeOption(tool.request);
       const beforeApproval = await originalShellWork(f, 'grant-first');
       expect(beforeApproval.tool).toMatchObject({

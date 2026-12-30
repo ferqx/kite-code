@@ -384,6 +384,42 @@ test(
         { present: false, configurations: [] },
       );
       const wireBefore = [...f.wire];
+      const parent = {
+        parentExecution: execution,
+        parentRun: actualRun,
+        parentSession: session,
+        workspace,
+        command,
+      };
+      const variants = [
+        { parentExecution: { ...execution, id: 'other' } },
+        { parentExecution: { ...execution, input: { replacement: true } } },
+        { parentRun: { ...actualRun, id: 'other' } },
+        { parentRun: { ...actualRun, configuration: {} } },
+        { parentSession: { ...session, id: 'other' } },
+        { workspace: { ...workspace, id: 'other' } },
+        { command: { ...command, id: 'other' } },
+        { command: { ...command, sessionId: 'other' } },
+        { command: { ...command, originStoreId: 'other' } },
+        { command: { ...command, subjectId: 'other' } },
+        { command: { ...command, requestDigest: 'other' } },
+        { command: { ...command, request: { content: 'changed' } } },
+        { command: { ...command, rootWorkCommandId: 'other' } },
+        { command: { ...command, rootWorkSeq: '999999' } },
+      ];
+      for (const variant of variants)
+        await expect(
+          f.sources.deriveChildSelection(
+            { ...parent, ...variant },
+            { present: false, configurations: [] },
+          ),
+        ).rejects.toThrow();
+      const narrowed = await f.sources.deriveChildSelection(parent, {
+        present: true,
+        configurations: [],
+      });
+      expect(narrowed.snapshot.servers).toHaveLength(0);
+      expect(f.wire).toEqual(wireBefore);
       let rejected = '';
       try {
         await selected.assertExecutionScope({

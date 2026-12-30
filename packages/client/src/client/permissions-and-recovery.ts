@@ -1,4 +1,5 @@
 import { isWorkspaceShellPrefixGrant } from '../approval-options';
+import { isChildTaskReadGrant } from '../child-task-read-grant';
 import { ClientError, type Responses, validateRequest } from '../decode';
 import { collectDirectory, validateDirectoryPage } from '../directory';
 import type {
@@ -277,7 +278,9 @@ export async function listPermissionGrants(
     page.items.some(
       ({ grant }) =>
         grant.originStoreId !== frozen.storeId ||
-        (grant.sessionId !== sessionId && !isWorkspaceShellPrefixGrant(grant)) ||
+        ((grant.sessionId !== sessionId || grant.familyRootSessionId !== undefined) &&
+          (grant.familyRootSessionId !== undefined || !isWorkspaceShellPrefixGrant(grant)) &&
+          !isChildTaskReadGrant(grant, sessionId)) ||
         grant.id !== grant.interactionId,
     )
   )

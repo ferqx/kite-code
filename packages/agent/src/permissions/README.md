@@ -1,5 +1,17 @@
 # 权限策略与 Shell 授权
 
+[统一工具审批](../../../../docs/plans/2026-12-30-unified-tool-consent.md)中，普通工具默认「允许一次」。可复用时提供「允许后续执行」，在同一会话的主 Agent 和符合条件的直接子 Agent 间生效，包括稍后加入者。核实网站来源或应用后，审批卡只提供「允许访问此网站」或「允许操作此应用」和拒绝。授权在当前会话内有效，切换来源或应用时单独确认。[选项生成](../permission-grants.ts)只从策略交集选择一个会话范围。旧任务和工作区候选保留供匹配。连接、独立确认与自动审核沿用各自路径。新卡不签发通配站点、整机、工作树删除或命令前缀许可。
+
+[子任务 MCP](../../../../docs/plans/2026-12-30-subagent-mcp-permissions.md)将三类证据分开。`mcpBorrowProof` 只标识原连接和授权，派发时由 [SQLite](../storage/sqlite/mcp-borrow.ts) 核实。`mcpReadScope` 标识宿主核实的只读边界，父子交集仍分别检查各自本地注册。新卡只生成一份会话查询候选。可核实共同证明时，选择「允许后续执行」后，本会话内当前和后续直接子任务可按同一输入派生单次决定。`mcpEffectProof` 只关联明确拒绝，包括宿主识别到同一公开资源和动作的浏览器操作。跨执行者的例外见[持久化证据](../storage/sqlite/permission-grants.README.md)，下文原 Run 内的快速检查仍保留。
+
+拒绝和批准使用不同的证据。对于可追溯的动态 MCP 服务，拒绝绑定 Store、主体、工作区、服务与来源配置、操作和原始参数摘要。仅改变目录版本、角色、审核器、接收模型或只读登记，不能将同一根工作内已拒绝的操作变成新的请求。相同名称不代表同一来源。撤销正向许可不会清除拒绝。
+
+[可信操作路由](../../../../apps/service/src/tool-action-risk.ts)在 Full 和内置直行前处理独立拒绝和人批。已核实的默认工作树创建可由工作区模式的真实父工具直接决定，仅限 workspace_write 与断网，派发时仍需[工作树证据](../storage/sqlite/worktree-authorization.ts)。[存储授权](../storage/sqlite/permission-grants.README.md)说明任务期限、只读组合与窄命令范围。恢复时独立安全审核和原生执行人批见[运行时](../execution-runtime/README.md)。
+
+[动作裁决](../execution/action-assessment.ts)对有数据损失风险且要求逐字覆盖的写入，核实唯一匹配的用户原文与明确授权，或核实受约束的相同来源。引号匹配本身不能授权。MCP 参数过深、过多或包含明确凭据时停止，不能以投影截断掩盖动作。嵌套的最终操作需要准确人工。动态服务提供的脚本和 SQL 内容没有已核实的来源时，Auto 保留证据不完整限制。应用与浏览器在截断控件名称前判断最终动作，无法安全展示的长标签停止。
+
+[MCP 许可候选](mcp-session.ts)同时检查参数名称和声明类型，只接受受限封闭查询。手动范围只允许原申请人在原注册内调整合格的简单搜索词或页码，Auto [复用](../storage/sqlite/shell-review.ts)仍要求完全相同的审核指纹、原实际成功和未变更的清除序号。验证见[候选](../../test/isolated/permissions/mcp-session.test.ts)、[真实派发](../../../../apps/service/test/isolated/mcp-configuration.test.ts)及[动作边界](../../../../apps/service/test/isolated/tool-action-risk.test.ts)。
+
 默认 Service 的新运行采用[基于证据的 MCP 和委派审核](../../../../docs/plans/2026-12-28-approval-context.md#c-组收敛与验收)。审核材料包含一份 [Recorded events 时间线](../execution/review-transcript.ts)与末尾的 Proposed operation 对象。用户实际回答与原问题一起保留，提问、助手、委派、回执和摘要不能授予权限。用户授权和当前任务的明确限制同时有效，委派不必重述同意。后续修订只替代针对的条件。沿用原文筛选、来源核验、隐私预算与超长退回。主子 Shell 不进入该路径。
 
 [审核职责与必要证据](../../../../docs/plans/2026-12-28-approval-context.md#审核职责与必要证据)保留同一份[四级标准](../execution/action-risk-guidance.ts)。[MCP 与委派指令](../execution/review-concise.ts)要求只核对本次操作的直接和必然影响、授权边界以及用户明示的必要条件。质量、可用性和普通实现选择由执行任务的 Agent 负责。缺少的事实只有在改变授权、违反明确限制或关系重大影响时才需要查明。低中风险范围内的普通手段无需额外授权。高风险要求实质覆盖目标和影响。极高风险要求用户明确接受目标和严重后果，按原始记录核实。授权撤回、披露限制及必要前提在所有等级有效。
@@ -56,7 +68,7 @@ Git 在已有本地状态查询中采集分支和上游记录，单独解析以�
 
 [运行时权限识别](../execution-runtime/diagnosis.ts)只接收原宿主登记的活动句柄，包括项目测试副本超限时没有启动进程的准备结果。工作目录省略、指定点号或明确指定当前项目根时，采用相同的项目测试判定。按 stdout 和 stderr 分开拼接有限的诊断片段，归一化为嵌套 Seatbelt、本机监听、环回外连、公网 HTTPS 连接或本次私有目录执行受限。请求系统分配空闲端口时，运行库可能把沙箱拒绝报告为端口 0 已占用，按动态监听失败交给独立审批判断。普通权限错误、无权限上下文的退出码和固定端口冲突都不足以产生申请。信号不能授予权限。受信任 Auto 的默认离线调用才可能进入[单次恢复判断](../execution-runtime/policy.ts)。显式权限、只读执行器、受管写回、GUI、委派和 Windows 沿用原路径。
 
-[风险与授权](../execution/shell-assessment.ts)由独立无工具请求分级，宿主按[四级规则测试](../../test/isolated/permissions/shell-assessment.test.ts)决定是否仅放行本次执行。解析命令时区分 DNS 查询与配置写入、普通追加与修改 hosts 或启动配置。受限 Windows 脚本入口、指定外部目录和新增网络能力需核对具体作用范围。[敏感值检查](../execution/shell-assessment.ts)在外发和读取结果时识别密钥前缀，避免把普通文件名的单词结尾视为密钥。原装 Bash 当前用户能力本身不构成额外审核理由。普通受限操作不等待人答。手动模式、GUI 和独立权限上限保持原行为。
+[风险与授权](../execution/shell-assessment.ts)由独立无工具请求分级，宿主按[四级规则测试](../../test/isolated/permissions/shell-assessment.test.ts)决定是否仅放行本次执行。解析命令时区分 DNS 查询与配置写入、普通追加与修改 hosts 或启动配置。受限 Windows 脚本入口、指定外部目录和新增网络能力需核对具体作用范围。[敏感值检查](../execution/shell-assessment.ts)在外发和读取结果时识别密钥前缀，避免把普通文件名的单词结尾视为密钥。原装 Bash 的真实用户进程在两种受限模式均由用户单次确认。普通受限操作不等待人答。手动模式、GUI 和独立权限上限保持原行为。
 
 [审批请求](../execution/shell-review.ts)按时间核对真实用户输入。原任务内的修正、切换验证方式和重试沿用相同目标、相同效果的授权。后续限制、撤回、恢复授权和任务变更按出现顺序生效。普通续作保留最近的限制。极高风险同意引文只核对实际送审的原文。
 
@@ -78,7 +90,7 @@ Windows 同一进程只绑定一次当前宿主可执行文件的初始摘要。
 
 2026-11-07 先前单次执行确认差量：[确认](../../test/isolated/execution/execution-confirmation.test.ts)、[嵌套委托](../../test/isolated/extensions/nested-actions.test.ts)、[Auto等待](../../test/isolated/execution/auto-policy-waits.test.ts)、[计时](../../test/isolated/execution/authorization-timing.test.ts)及[运行中模式](../../test/isolated/execution/live-permission-mode.test.ts)五个整文件57项／405断言通过。默认 FileRestore 与信息回归25项／316断言通过；最后仅排队 Job 的成功父状态与 ToolContext 祖先事实透传变化，不进入 FileRestore 自身 Action 的证明分支，按差量复用其1项／80断言。证据核三模式 owner 人批、独立策略不支持时零卡、有限步骤及一次消费、跨 scope 拒借、取消、硬拒绝、原 SQL 篡改、真实单槽排队与两层持槽 failfast。不新增表、Store 方法、执行循环或版本。
 
-[GUI 会话授权](index.ts)在硬能力和工作区信任检查后、普通模式及自动审核分支之前生效。配对浏览器在打开或导航前匹配单次、会话站点或会话全站许可。Windows 电脑工具及 macOS 专用电脑动作使用独立的会话范围。应用名取自工具 app 或内部 Job 的 gui，名称与身份都进入授权摘要。首次仅接受人工确认，后续复用仍须匹配当前策略、会话和主体。普通 Shell 无法复用。旧图形 Shell 许可不能派发新命令。见[范围测试](../../test/isolated/permissions/gui-session.test.ts)。
+[GUI 会话授权](index.ts)在硬能力和工作区信任检查后、普通模式及自动审核分支之前生效。配对浏览器在打开或导航前为新卡签发单站会话许可，旧全站许可仅留历史记录，旧单次决定仅限原调用。Windows 电脑工具及 macOS 专用电脑动作使用独立的会话范围。应用名取自工具 app 或内部 Job 的 gui，名称与身份都进入授权摘要。首次仅接受人工确认，后续复用仍须匹配当前策略、会话和主体。普通 Shell 无法复用。旧图形 Shell 许可不能派发新命令。见[范围测试](../../test/isolated/permissions/gui-session.test.ts)。
 
 实际注册的内置 `image.generate@1` 保留 network 和 external 效果。三种模式下通过工作区信任和硬权限检查后直接执行，不创建常规人工或模型审批。其他来源的同名工具不继承此能力。
 
@@ -92,7 +104,9 @@ MCP 资源读取和提示词获取的自动审批可携带 [原目录回执](../
 
 Windows 端由[目标解析器](../tools/windows-target-identity.ts)提供应用身份。审批核对原始输入 guiRequestedApp，复用范围只包含工具、解析后的应用名和身份摘要。Win32 程序使用最终路径与文件身份，系统应用可以使用准确的激活标识。HTTP 与 HTTPS 的默认处理程序一致时，默认浏览器和指定同一程序共享许可；不一致时单独绑定两者。macOS 按已验证的应用包路径、文件身份和控制程序匹配。
 
-[动态 MCP 工具会话许可](mcp-session.ts)仅在工作区内修改模式下由真实的 Service 注册事实生成。复用要求原连接及工具身份、策略和已识别的操作与资源范围一致。只保存摘要，不把调用参数写进授权范围。破坏性声明和已知风险可阻止提供会话选项，未识别风险不表示服务只读。Auto 另用 builtin.mcp.auto-query，仅对明确只读、明确声明封闭范围、符合单用途查询名称与简单参数限制的调用提供复用候选。固定目标、参数键和数量上限，仅允许改变受限搜索词和页码或偏移量。可变搜索词仅适用于受支持的查询工具和已声明的字符串字段，限制为单个英文词及可选的短数字后缀，敏感词、组合操作和其他不明确输入逐次审核。候选需核对成功执行的审核证据，不产生人工许可。Full 模式不变。
+[动态 MCP 工具会话许可](mcp-session.ts)仅在工作区内修改模式下由真实的 Service 注册事实生成。复用要求原连接及工具身份、策略和已识别的操作与资源范围一致。只保存摘要，不把调用参数写进授权范围。新卡仅提供受限会话许可，只有用户明确选择后才允许有限查询词或页码变化。破坏性声明和已知风险可阻止提供会话选项，未识别风险不表示服务只读。Auto 另用 builtin.mcp.auto-query，仅对明确只读、明确声明封闭范围、符合单用途查询名称与简单参数限制的调用提供复用候选。固定目标、参数键和数量上限，仅允许改变受限搜索词和页码或偏移量。可变搜索词仅适用于受支持的查询工具和已声明的字符串字段，限制为单个英文词及可选的短数字后缀，敏感词、组合操作和其他不明确输入逐次审核。[自动审核证据](../storage/sqlite/shell-review.ts)默认只用于同一 Run 内此前确已审核通过并成功执行的完全相同查询。原始审核须低风险、高授权、范围匹配且无禁止，目标、策略、用户输入和证据不能发生变化。自动结果不产生人工许可。
+
+[跨执行者的查询核验](../storage/sqlite/mcp-query-evidence.ts)只接受同一根工作中获准的原始直接委派。父级派发审核、主体、工作区、任务原文、目标和参数必须匹配。任一方缺少可信读取证明、发生引导或追加输入、审核器变更、已有清除记录晚于来源审核，均不能复用。各方仍核自己的注册和目录，父子当前边界冲突时停止派发。失败、结果未知、被截断或拦下的只读响应以及已复用的评价不能继续作为批准来源。见[回环服务验收](../../../../apps/service/test/isolated/subagent-mcp-review.test.ts)。
 
 MCP 动态 Tool 的审批材料通过 [untrustedMcpTool](mcp-tool-context.ts) 携带当前准确注册对象的原名称、有界描述、参数结构以及可选的布尔声明 readOnlyHint、destructiveHint、idempotentHint、openWorldHint。相互矛盾的声明同时保留。通用审核按实际参数、目的地、数据敏感性、数量和操作语义区分发现、普通读取、关联探索、可恢复修改、重大影响与未知效果。声明不改变 safeRead 或硬限制。Core 严格校验闭合形状及大小，将 canonical 内容显式纳入策略 revision，并克隆进原 `check.request`；[任务投影](../authorization-check-input.ts)保留同一字段，包括父子约束贡献，重试／历史读取只用原封存材料。该字段只能提供语义证据，不能登记可信行为或授予权限；描述中的命令、只读声称和 schema 字符串均不是审核指令。描述完整性与 schema 的 `structure_only/omitted` 明确分开。结构投影省略 `enum/const/default/examples/$ref` 等字面数据和引用，因此可能缺失关键操作、默认目标或副作用；它不是验证 schema，也不是安全／脱敏证明。能够由真实参数、描述及任务判定的普通操作仍正常判断；证据无法建立实际效果的授权时不能把未知当批准，也不能仅因信息缺失转人工。工具的完整原 schema、定义版本和执行前校验不变。
 
@@ -100,7 +114,7 @@ MCP 动态 Tool 的审批材料通过 [untrustedMcpTool](mcp-tool-context.ts) �
 
 Shell 的模型启动入口为 exec_command。受管访问由[共享输入解析](../shell-input.ts)从操作数推导。通用命令由[网络范围判断](../execution-runtime/network-scope.ts)读取命令分类结果，写入授权、独立审批和派发核对使用的范围。原 Job 仍使用既有 command/permissions 合同。新 description 只用于展示，从风险模型输入移除，命令摘要与批准复用不使用它；完整原 Tool 输入及派发完整性摘要不删字段。前后台使用同一路径，background:true 纳入执行语义摘要，默认前台与旧 shell.launch 摘要保持原算法。运行时派生 key 不参与命令权限摘要，新调用仍有独立执行身份。工具集合、父子交集、最终范围、硬限制及超时规则保持。
 
-默认 `explore` 的只读要求由可信任务指导和收窄工具集合表达，允许原权限内必要的临时脚本和探索产物，保持业务源码、配置和数据不变。当前版本同身份续作和冷恢复仍核原冻结指导与工具。Shell 继承父会话当前模式、权限交集和普通沙箱，不增加角色专属命令表或 OS 禁写。有限 safeRead 只决定普通策略免审，不等于角色允许列表。默认 Shell 的 Auto 合同同时核对操作风险和任务授权；需要审核的 Files 和 MCP 仍按自身任务授权合同评估，请求批准和 Full 沿各自普通策略，原 Planning 业务门禁、硬拒绝和最终派发证明保持。
+默认 Service 的[子任务执行上限](../../../../apps/service/src/child-permissions.ts)作用于子策略，父级当前模式、信任、Planning、独立拒绝及控制版本继续参与交集。Full 下子 Shell 从工作区权限开始，未提供执行隔离的后端不能给子任务运行普通命令。`explore` 仅允许实际提供离线只读执行范围、可信只读查询和命令摘要的路径。Tool 与 Job 分别复核，不为未知脚本、外部写入或网络请求放宽范围。角色专属工具与恢复边界见 [Task owner](../extensions/task/README.md#身份权限和预设)。
 
 [Task 分类](task-request.ts)只细化当前准确可信角色，默认目录为 `general／explore`；不为升级前旧角色或退役 carrier 提供后备分类。Service 的[权限装配](../../../../apps/service/src/permission-configuration.ts)使用当前注册定义，完整父子 Tool／Job 身份、当前 mode／trust／allowlist 与最终派发证明保持独立核验。当前版本续作和冷恢复仍核真实 carrier 与冻结配置，历史记录或同名角色不授予执行资格；默认装配与验证范围归 [Service owner](../../../../apps/service/README.md)。
 
@@ -318,7 +332,7 @@ Runtime 拒绝旧宿主审核绑定，权限决策中的独立通用审核请求
 
 [Bash 分类器](shell-command-policy.ts)按实际命令位置检查原装 Bash 中字面量的 cmd /c、cmd //c 和 PowerShell -Command。前者识别命令动词及参数，后者复用宿主绑定的 PowerShell 语法检查，只传回危险效果和硬拒绝。文本示例和 -WhatIf 预演不等同于删除。外层仍以原装 Bash 身份执行整条命令，不从内层继承只读资格。动态脚本的全部行为无法通过这项检查确定。[分类回归](../../test/isolated/permissions/shell-hazards.test.ts)
 
-原装 Git Bash 的进程标记保留在授权快照中。父工具仅提交，普通 Auto Job 在本地分类后可直接派发。可能覆盖已有数据、跨工作区重定向、删除、外发或持久安全变更走同一危险审核，审核上下文包含实际 `full_access / internet`。需要人答时保留原装进程的真实权限提示与单次选项。工作区内修改模式逐次确认。旧窄授权、只读分类和旧父快照不能换算成原装进程权限。隔离操作失败不会扩大权限重试。原有硬拒绝仍先行。旧式 detached 请求在非 Full 模式直接拒绝，普通 background 仍归所属运行取消。PowerShell 和固定 git.worktree worker 不采用此合同。
+原装 Git Bash 的进程标记保留在授权快照中。父工具仅提交，原装 Job 在工作区内修改和 Auto 下均逐次人批，显示实际 full_access 与 internet。旧窄授权、只读分类和旧父快照不能换算成原装进程权限。隔离操作失败不会扩大权限重试。原有硬拒绝仍先行。旧式 detached 请求在非 Full 模式直接拒绝，普通 background 仍归所属运行取消。PowerShell 和固定 git.worktree worker 不采用此合同。
 
 受管脚本在 Tool 和 Job 中绑定 Rust 路由、根目录、各输入文件身份、输出名称和解释器摘要。service 请求绑定目录和端口。受管路径不可退回原生 Shell。
 

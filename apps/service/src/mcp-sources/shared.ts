@@ -61,6 +61,7 @@ export type Host = Pick<
   | 'getView'
   | 'getCommand'
   | 'getInteraction'
+  | 'listPermissionGrants'
   | 'beginHostMutation'
   | 'finishHostMutation'
   | 'getHostMutation'
@@ -232,7 +233,14 @@ export interface McpSourceConfigurationOptions {
     | 'trustedTestCertificate'
     | 'limits'
     | 'networkPolicy'
-  >;
+  > & {
+    /** Trusted composition only. A remote annotation or source entry cannot opt into borrowing. */
+    isIsolatedEndpoint?: (url: string, serverId: string) => boolean;
+    readBindings?: (
+      serverId: string,
+      url: string,
+    ) => readonly { tool: string; inputs: readonly Json[]; revision: string }[];
+  };
   /** Trusted packaged manifest assets supplied by the host; never source fallback. */
   stdio?: Pick<McpStdioPortOptions, 'guardianPath' | 'bunExecutable' | 'limits' | 'controlBase'>;
   oauth?: Partial<

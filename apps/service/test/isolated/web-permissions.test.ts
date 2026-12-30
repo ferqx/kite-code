@@ -328,28 +328,34 @@ test('default Auto web_fetch skips risk review while actual fetch and network gu
   }
 }, 20000);
 
-test.each([
-  false,
-  true,
-])('Auto holds a credential-bearing fetch before DNS (batch: %p)', async (batch) => {
-  const f = await fixture(
-    'auto',
-    'reject',
-    undefined,
+for (const mode of ['accept_edits', 'auto', 'full'] as const)
+  test.each([
+    false,
     true,
-    batch,
-    batch ? '&token=fixture' : '?token=fixture',
-  );
-  try {
-    await f.run();
-    const card = await f.pending();
-    expect(card.definitionId).toBe('web_fetch');
-    expect(f.reviews).toHaveLength(0);
-    expect(f.counts()).toEqual({ dns: 0, sockets: 0, normal: 1 });
-  } finally {
-    await f.close();
-  }
-}, 15000);
+  ])(`${mode} denies credential-bearing fetch before DNS (batch: %p)`, async (batch) => {
+    const f = await fixture(
+      mode,
+      'reject',
+      undefined,
+      true,
+      batch,
+      batch ? '&token=fixture' : '?token%3Dfixture',
+    );
+    try {
+      await f.run();
+      await f.done();
+      expect((await f.cards()).interactions).toHaveLength(0);
+      expect(f.reviews).toHaveLength(0);
+      expect(f.counts()).toEqual({ dns: 0, sockets: 0, normal: 2 });
+      expect(await f.tool()).toMatchObject({
+        status: 'failed',
+        authorization: { dispatched: false },
+        result: { details: { reason: 'action_review_private_target', adapterAttempted: false } },
+      });
+    } finally {
+      await f.close();
+    }
+  }, 15000);
 
 test.each([
   'approve_once',

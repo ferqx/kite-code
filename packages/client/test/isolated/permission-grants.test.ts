@@ -4,6 +4,7 @@ import {
   createClient,
   type PermissionGrantPage,
   type PermissionMutation,
+  readApprovalOptions,
   type ServerInfo,
 } from '../../src';
 import { backgroundSession } from '../fixtures/background-directory';
@@ -132,7 +133,7 @@ test('complete grant directory keeps one original epoch and fixed upper through 
   }
 });
 
-test('only a verified workspace prefix may come from a different session in the same workspace', async () => {
+test('cross-session entries require a verified workspace rule or a direct child read bound to this root', async () => {
   const prefix = {
     ...items[0]!.grant,
     sessionId: 'other',
@@ -161,6 +162,57 @@ test('only a verified workspace prefix may come from a different session in the 
     await f.client.connect();
     const read = () => f.client.listPermissionGrants('s', { storeId: 'store' });
     expect((await read()).items[0]!.grant).toEqual(prefix);
+    grant = { ...prefix, contractId: 'builtin.shell.workspace-command' };
+    await rejected(read(), 'permission_scope_mismatch');
+    grant = { ...grant, scope: { ...prefix.scope, prefix: ['git', 'ls-remote'] } };
+    expect((await read()).items[0]!.grant).toEqual(grant);
+    const definitionId = 'mcp.records.' + 'b'.repeat(32),
+      definitionVersion = 'e'.repeat(64);
+    const family = {
+      ...prefix,
+      definitionId,
+      definitionVersion,
+      familyRootSessionId: 's',
+      ruleId: 'builtin.mcp.tool',
+      contractId: 'builtin.mcp.session-tool',
+      bindings: [{ kind: 'tool' as const, definitionId, definitionVersion }],
+      scope: {
+        boundary: '1'.repeat(64),
+        registration: '2'.repeat(64),
+        mcpReadProof: '3'.repeat(64),
+      },
+    };
+    grant = family;
+    expect((await read()).items[0]!.grant).toEqual(family);
+    for (const change of [
+      { familyRootSessionId: 'wrong' },
+      { scope: { ...family.scope, mcpReadProof: 'bad' } },
+      { definitionId: 'mcp.connect' },
+      { bindings: prefix.bindings },
+    ]) {
+      grant = { ...family, ...change };
+      await rejected(read(), 'permission_scope_mismatch');
+    }
+    const task = { rootSessionId: 's', rootWorkCommandId: 'work', rootWorkSeq: '1' };
+    const group = {
+      ...prefix,
+      ruleId: 'builtin.files.read',
+      contractId: 'builtin.files.read-slot',
+      definitionId: 'files.read',
+      definitionVersion: '5',
+      bindings: [{ kind: 'tool' as const, definitionId: 'files.read', definitionVersion: '5' }],
+      scope: { path: 'fixture', task },
+    };
+    grant = { ...group, familyRootSessionId: 's', scope: { path: 'fixture' } };
+    expect((await read()).items[0]!.grant).toEqual(grant);
+    grant = { ...grant, definitionId: 'files.write' };
+    await rejected(read(), 'permission_scope_mismatch');
+    grant = group;
+    expect((await read()).items[0]!.grant).toEqual(group);
+    grant = { ...group, scope: { ...group.scope, task: { ...task, rootSessionId: 'unrelated' } } };
+    await rejected(read(), 'permission_scope_mismatch');
+    grant = { ...group, definitionId: 'files.write' };
+    await rejected(read(), 'permission_scope_mismatch');
     for (const changed of [
       { workspaceId: 'other-workspace' },
       { contractId: 'builtin.shell.session-command' },
@@ -245,4 +297,85 @@ test('invalid clear receipt after a committed POST is unknown and only the origi
   } finally {
     f.close();
   }
+});
+
+test('reusable MCP approvals never bind a different actor, endpoint or local registration', () => {
+  const digest = 'a'.repeat(64);
+  const card = {
+    definitionId: 'mcp.connect',
+    definitionVersion: '1',
+    sessionId: 'root',
+    presentationSessionId: 'root',
+    executionId: 'open',
+  };
+  const once = {
+    kind: 'once' as const,
+    optionId: 'once',
+    presentation: { label: '允许一次', details: [] },
+  };
+  const option = {
+    kind: 'scope',
+    optionId: 'scope-' + digest,
+    ruleId: 'builtin.mcp.connection',
+    contractId: 'builtin.mcp.task-connection',
+    bindings: [{ kind: 'tool', definitionId: card.definitionId, definitionVersion: '1' }],
+    scope: {
+      liveOwnerExecutionId: 'open',
+      serverId: 'owned',
+      identity: digest,
+      task: { rootSessionId: 'root', rootWorkCommandId: 'work', rootWorkSeq: '1' },
+    },
+    presentation: { label: '允许后续执行', details: [] },
+  };
+  const request = {
+    ...card,
+    input: { serverId: 'owned' },
+    policy: {
+      mcpConnectionApproval: { serverName: 'Books', serverId: 'owned', sourceKind: 'user' },
+    },
+    options: [once, option],
+  };
+  expect(readApprovalOptions(request, card)).toHaveLength(2);
+  for (const change of [
+    { sessionId: 'child' },
+    { executionId: 'other' },
+    { presentationSessionId: 'other' },
+    { definitionVersion: '2' },
+  ])
+    expect(
+      readApprovalOptions(request, { ...card, ...change }).some((o) => o.kind === 'scope'),
+    ).toBeFalse();
+  expect(readApprovalOptions({ ...request, input: { serverId: 'wrong' } }, card)).toEqual([]);
+  const tool = { ...card, definitionId: 'mcp.owned.' + 'a'.repeat(32), definitionVersion: digest };
+  const bound = {
+    ...option,
+    contractId: 'builtin.mcp.session-tool',
+    ruleId: 'builtin.mcp.tool',
+    optionId: 'family-' + digest,
+    bindings: [{ kind: 'tool', definitionId: tool.definitionId, definitionVersion: digest }],
+    scope: { registration: digest, boundary: digest, mcpReadProof: digest },
+  };
+  const policy = { mcpApprovalNames: { serverName: 'Books', toolName: 'lookup' } };
+  const query = { ...tool, policy, options: [once, bound] };
+  expect(readApprovalOptions(query, tool)).toHaveLength(2);
+  expect(
+    readApprovalOptions(
+      {
+        ...query,
+        policy: {
+          policies: [policy, { mcpApprovalNames: { serverName: 'Other', toolName: 'lookup' } }],
+        },
+      },
+      tool,
+    ),
+  ).toEqual([]);
+  for (const change of [
+    { scope: { ...bound.scope, registration: 'invalid' } },
+    { scope: { ...bound.scope, mcpReadProof: null } },
+    { bindings: option.bindings },
+    { ruleId: 'other' },
+  ])
+    expect(
+      readApprovalOptions({ ...query, options: [once, { ...bound, ...change }] }, tool),
+    ).toEqual([once]);
 });

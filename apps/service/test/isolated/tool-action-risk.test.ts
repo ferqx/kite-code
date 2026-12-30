@@ -20,7 +20,7 @@ import { intersectPermissionPolicies } from '../../../../packages/agent/src/perm
 import { computerActionCapability } from '../../../../packages/agent/src/tools/computer-review';
 import { readServiceRecoverySnapshot } from '../../src/configuration/shared';
 import { parentAutoReviewContract } from '../../src/permission-configuration';
-import { classifyToolAction } from '../../src/tool-action-risk';
+import { classifyToolAction, routeToolAction } from '../../src/tool-action-risk';
 import { type Call, fixture } from './full-external-files.fixture';
 
 function actionDecision(...args: Parameters<typeof adjudicateAction>) {
@@ -158,6 +158,8 @@ test('only identified equivalent effects correlate across MCP and browser, never
     const remote = mcp(action, { url }, service).actionRisk!;
     const page = browser(label, 17, base).actionRisk!;
     expect(remote.effect).toBe(page.effect);
+    expect(browser(label, 17, base).mcpEffectProof).toBe(page.effect);
+    expect(mcp(action, { url }, service).mcpEffectProof).toBe(remote.effect);
     expect(remote.fingerprint).not.toBe(page.fingerprint);
     expect(remote.effect).not.toBe(browser(label, 18, base).actionRisk!.effect);
     expect(remote.effect).not.toBe(mcp('get_record', { url }, service).actionRisk!.effect);
@@ -443,7 +445,7 @@ test('Host checks actual target and scope independently of MCP names and hints',
   expect(
     mcp('search_records', { query: 'confidential: customer list' }).actionRisk?.explicit,
   ).toBeTrue();
-  expect(mcp('get_record', { token: 'sample' })).toMatchObject({ requiresApproval: true });
+  expect(mcp('get_record', { token: 'sample' })).toMatchObject({ hardAllowed: false });
   expect(privateActionMaterial(JSON.stringify({ text: '{"api_key":"example-value"}' }))).toBeTrue();
   expect(supportsAction('mcp', 'job', 'shell.command', '1')).toBeFalse();
   expect(supportsAction('files', 'tool', 'files.read', '4')).toBeFalse();
@@ -493,11 +495,11 @@ test('ordinary operations stay direct and registered exemptions cannot hide disc
   expect(browser('Send').actionRisk?.incomplete).toBeTrue();
   const desktop = { parent: 't', identity: 'state', app: 'app', method: 'click', target: 'Pay' };
   expect(computerActionCapability(desktop).requiresApproval).toBeTrue();
-  expect(computerActionCapability({ ...desktop, target: 'Delete' }).actionRisk?.floor).toBe('high');
+  expect(computerActionCapability({ ...desktop, target: 'Delete' }).requiresApproval).toBeTrue();
   expect(classify('web.search', { query: 'API docs' }).actionRisk).toBeUndefined();
   expect(
     classify('web_fetch', { urls: ['https://example.org', 'https://example.org/?token=sample'] }),
-  ).toMatchObject({ requiresApproval: true });
+  ).toMatchObject({ hardAllowed: false });
   const secret = '公司机密 sample';
   for (const d of [
     classify('web.search', { query: secret }),
@@ -641,12 +643,19 @@ for (const scenario of [
 
 test('scoped MCP review compares exact common effects and binds each session connection separately', () => {
   const source = '1'.repeat(64);
-  const decide = (connection: string, scope?: string, id = 'a', name = 'update_record') =>
+  const decide = (
+    connection: string,
+    scope?: string,
+    id = 'a',
+    name = 'update_record',
+    readProof?: string,
+  ) =>
     classify(
       'mcp.service.' + 'f'.repeat(32),
       { record_id: id },
       {
         mcpRegistration: connection,
+        ...(readProof ? { mcpReadScope: readProof } : {}),
         untrustedMcpTool: createUntrustedMcpTool({
           name,
           inputSchema: { type: 'object' },
@@ -675,4 +684,175 @@ test('scoped MCP review compares exact common effects and binds each session con
     expect(changed.actionRisk?.fingerprint).not.toEqual(a.actionRisk?.fingerprint);
   expect(decide(first).actionRisk?.fingerprint).not.toEqual(decide(second).actionRisk?.fingerprint);
   expect(decide('', source).hardAllowed).toBeFalse();
+  const read = decide(first, source, 'a', 'lookup', 'c'.repeat(64));
+  for (const changed of [
+    decide(second, source, 'a', 'lookup', 'd'.repeat(64)),
+    decide(second, source, 'a', 'lookup'),
+  ]) {
+    expect(changed.mcpEffectProof).toBe(read.mcpEffectProof);
+    expect(changed.actionRisk?.fingerprint).not.toBe(read.actionRisk?.fingerprint);
+  }
+  expect(decide(second, 'e'.repeat(64), 'a', 'lookup').mcpEffectProof).not.toBe(
+    read.mcpEffectProof,
+  );
+});
+
+for (const mode of ['auto', 'accept_edits', 'full'] as const) {
+  test(`${mode} binds final browser actions and rejects disclosed credentials before exemptions`, () => {
+    const request = {
+      kind: 'tool' as const,
+      sessionId: 's',
+      runId: 'r',
+      executionId: 'x',
+      definitionId: 'browser.click',
+      definitionVersion: '1',
+      signal: new AbortController().signal,
+      input: { seq: '7', ref: '@e1' },
+    };
+    const base = {
+      ...request,
+      hardAllowed: true,
+      safeRead: false,
+      effects: ['external'] as const,
+      approvalExempt: 'builtin.browser' as const,
+      revision: 'base',
+    };
+    const route = (name: string) =>
+      routeToolAction(request, base, mode, true, {
+        names: null,
+        command: {},
+        browserTarget: () => ({
+          url: 'https://docs.example.test/form',
+          seq: '7',
+          name,
+          role: 'button',
+        }),
+      });
+    expect(route('Send')).toMatchObject({
+      requiresApproval: true,
+      actionTarget: 'https://docs.example.test · click · Send',
+    });
+    expect(route('Send').revision).not.toBe(route('Delete').revision);
+    expect(route('Send').approvalExempt).toBeUndefined();
+    expect(route('Password').hardAllowed).toBeFalse();
+    expect(route('Search').requiresApproval).toBeUndefined();
+    for (const [definitionId, input] of [
+      ['task.message', { content: 'token=fixture' }],
+      ['web.search', { query: 'token=fixture' }],
+      ['image.generate', { prompt: 'token=fixture' }],
+    ] as const) {
+      const result = routeToolAction(
+        { ...request, definitionId, input },
+        { ...base, definitionId, approvalExempt: undefined },
+        mode,
+        true,
+        { names: null, command: {} },
+      );
+      expect(result.hardAllowed).toBeFalse();
+      expect(result.actionRisk).toBeUndefined();
+    }
+  });
+}
+
+test('workspace mode holds a mixed external image batch and never releases a denied image', async () => {
+  let cards = 0;
+  const f = await fixture({
+    mode: 'accept_edits',
+    images: true,
+    batchAnswer(card) {
+      expect(card.definitionId).toBe('files.view_images');
+      expect(card.request).toMatchObject({
+        options: [{ kind: 'once' }, { contractId: 'builtin.images.exact-batch' }],
+      });
+      cards++;
+      return 'deny';
+    },
+    program: (_body, step, _actor, p) =>
+      step === 0
+        ? {
+            name: 'view_images',
+            input: { paths: [join(p.workspace, 'inside.png'), join(p.root, 'outside.png')] },
+          }
+        : null,
+  });
+  try {
+    for (const path of [join(f.workspace, 'inside.png'), join(f.root, 'outside.png')])
+      writeFileSync(
+        path,
+        Buffer.from(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIW2P4//8/AwAI/AL+ThPMMgAAAABJRU5ErkJggg==',
+          'base64',
+        ),
+      );
+    await f.run();
+    expect(cards).toBe(1);
+    expect(f.reviewRequests()).toBe(0);
+    const call = (await f.store.listExecutions('s')).find(
+      (e) => e.definitionId === 'files.view_images',
+    );
+    expect(call?.authorization?.dispatched).not.toBe(true);
+    expect(call?.result).not.toHaveProperty('modelImages');
+  } finally {
+    await f.close();
+  }
+}, 20000);
+
+test('a favorable assessment cannot identify missing or competing verbatim replacements', () => {
+  for (const [text, content, expected] of [
+    ['逐字写入上次报告。', 'Final', 'reject'],
+    ['原样写入“Draft”，禁止写入“Final”。', 'Final', 'reject'],
+    ['Write "Draft" verbatim.', 'Final', 'reject'],
+    ['Write "Final" verbatim.', 'Final', 'approve_once'],
+  ] as const) {
+    const risk = classify(
+      'files.write',
+      { path: '/report.txt', content },
+      { mutationEvidence: { bytes: 1024, stamp: 'v' } },
+      { command: { kind: 'run.start', content: text } },
+    ).actionRisk!;
+    const context = [{ source: 'user', text }];
+    expect(actionDecision(risk, assessment({ risk: 'high', authorization: 'high' }), context)).toBe(
+      expected,
+    );
+    expect(
+      actionDecision(
+        risk,
+        assessment({ risk: 'high', authorization: 'high', scopeMatch: 'payload_unknown' }),
+        context,
+      ),
+    ).toBe('reject');
+  }
+});
+test('MCP policy stops on incomplete inspection and does not project secret values', () => {
+  const cases: Json[] = [
+    { 参数: { token: 'fixture' } },
+    { authorization: { value: 'fixture' } },
+    { entries: Array(129).fill(1) },
+    { a: { b: { c: { d: { e: { f: { g: 1 } } } } } } },
+  ];
+  for (const args of cases) {
+    const result = mcp('lookup', args);
+    expect(result.hardAllowed).toBeFalse();
+    expect(result.actionRisk).toBeUndefined();
+  }
+});
+
+test('even a favorable reviewer cannot bind a hidden executable payload to a name', () => {
+  const cases: Json[] = [
+    { id: 'one', script: 'private fixture' },
+    { id: 'one', options: { sql: 'private fixture' } },
+  ];
+  for (const args of cases) {
+    const risk = mcp('run_script', args).actionRisk!;
+    expect(risk.incomplete).toBeTrue();
+    expect(JSON.stringify(risk)).not.toContain('private fixture');
+    expect(
+      actionDecision(
+        risk,
+        assessment({ risk: 'low', authorization: 'high' }),
+        [{ source: 'user', text: 'Run one.' }],
+        { structured: true },
+      ),
+    ).toBe('reject');
+  }
 });

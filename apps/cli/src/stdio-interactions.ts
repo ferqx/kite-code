@@ -1,8 +1,14 @@
-import { type Interaction, readApprovalOptions } from '@kite-ai/client';
+import {
+  approvalPolicy,
+  type Interaction,
+  mcpApprovalIdentity,
+  readApprovalOptions,
+} from '@kite-ai/client';
 import type { CLIOptions } from './index';
 
 /** A finite input port; native stdin is chosen only by this CLI adapter. */
 export interface StdioInput {
+  readonly isTTY?: boolean;
   readonly readableEnded: boolean;
   readonly destroyed: boolean;
   on(event: 'data', listener: (chunk: unknown) => void): unknown;
@@ -224,6 +230,61 @@ function matchesQuestion(schema: Record<string, unknown>, value: unknown, depth 
     (Object.hasOwn(schema, 'const') || schema.oneOf !== undefined || schema.anyOf !== undefined)
   );
 }
+// Pipe consumers keep the existing JSON envelope. In a terminal show the
+// actual operation, without transport IDs or the policy implementation.
+function terminalApproval(card: Interaction) {
+  if (card.kind !== 'approval' || !record(card.request)) return;
+  const { policy, input } = card.request;
+  if (card.definitionId?.startsWith('mcp.')) {
+    const identity = mcpApprovalIdentity(policy);
+    return identity
+      ? [identity.serverName, identity.toolName, identity.actionTarget].filter(Boolean).join(' · ')
+      : undefined;
+  }
+  if (
+    !record(input) ||
+    !record(policy) ||
+    card.request.fileEditBatch ||
+    card.request.executionConfirmation ||
+    card.request.approvalRequestDigest
+  )
+    return;
+  const name = card.definitionId;
+  if (
+    ['shell.execute', 'shell.launch', 'shell.command'].includes(name) &&
+    typeof input.command === 'string'
+  ) {
+    if (policy.reason === 'shell_recovery' || card.request.approvalPresentation) return;
+    const facts = approvalPolicy(policy, true);
+    if (facts.ambiguous) return;
+    const scope = facts.nativeWindows
+      ? 'Windows · 当前用户文件和网络'
+      : (facts.access ?? facts.worktreeTarget ?? facts.scope);
+    if (!scope) return;
+    return [name, JSON.stringify(input), JSON.stringify(scope)].join(' · ');
+  }
+  if (
+    ![
+      'files.read',
+      'files.view_images',
+      'files.write',
+      'files.edit',
+      'web.search',
+      'web_fetch',
+      'browser.open',
+      'browser.navigate',
+      'computer.execute',
+      'git.worktree',
+    ].includes(name)
+  )
+    return;
+  const target = ['files.read', 'files.view_images'].includes(name)
+    ? (input.path ?? input.paths)
+    : input;
+  if (!target) return;
+  return name + ' · ' + JSON.stringify(target);
+}
+
 function answer(
   interaction: Interaction,
   line: string,
@@ -232,11 +293,16 @@ function answer(
   if (!text) return undefined;
   if (interaction.kind === 'approval') {
     if (text === 'deny') return { kind: 'approval', decision: 'deny' };
-    const options = readApprovalOptions(interaction.request);
+    const options = readApprovalOptions(interaction.request, interaction);
+    const access = options.find((o) => o.access);
     const option =
-      text === 'approve'
-        ? options.find((candidate) => candidate.kind === 'once')
-        : options.find((candidate) => text === `approve ${candidate.optionId}`);
+      access && text === `approve ${access.access}`
+        ? access
+        : text === 'approve'
+          ? options.find((candidate) => candidate.kind === 'once')
+          : text === 'approve future' && options.length === 2
+            ? options.find((o) => o.future)
+            : options.find((candidate) => text === `approve ${candidate.optionId}`);
     if (option) return { kind: 'approval', decision: 'approve', optionId: option.optionId };
     return undefined;
   }
@@ -327,20 +393,37 @@ export function createStdioInteractionHandler(options: StdioInteractionOptions =
     if (busy || (ended && !lines.length) || context.signal.aborted) return undefined;
     busy = true;
     try {
-      // JSON escapes terminal controls while preserving complete diagnostic text.
-      write(
-        `${JSON.stringify({ interactionId: interaction.id, originStoreId: interaction.originStoreId, sessionId: interaction.sessionId, presentationSessionId: interaction.presentationSessionId, runId: interaction.runId, executionId: interaction.executionId, attempt: interaction.attempt, revision: interaction.revision, kind: interaction.kind, request: interaction.request })}\n`,
-      );
+      const choices =
+        interaction.kind === 'approval'
+          ? readApprovalOptions(interaction.request, interaction)
+          : [];
+      const access = choices.find((o) => o.access);
+      const summary = input.isTTY
+        ? access && interaction.definitionId !== 'shell.command'
+          ? JSON.stringify(access.target)
+          : terminalApproval(interaction)
+        : undefined;
+      if (summary) write(summary + '\n');
+      else
+        write(
+          `${JSON.stringify({ interactionId: interaction.id, originStoreId: interaction.originStoreId, sessionId: interaction.sessionId, presentationSessionId: interaction.presentationSessionId, runId: interaction.runId, executionId: interaction.executionId, attempt: interaction.attempt, revision: interaction.revision, kind: interaction.kind, request: interaction.request })}\n`,
+        );
       if (context.completeAttachment)
         write(`Complete verified attachment: ${JSON.stringify(context.completeAttachment.text)}\n`);
       write(
         interaction.kind === 'approval'
-          ? `Answer approve (仅此次)${readApprovalOptions(interaction.request)
-              .filter((option) => option.kind === 'scope')
-              .map(
-                (option) => `, approve ${option.optionId} (${JSON.stringify(option.presentation)})`,
-              )
-              .join('')}, or deny; empty/EOF keeps waiting.\n`
+          ? access
+            ? `Answer approve ${access.access} (${access.presentation.label}), or deny; empty/EOF keeps waiting.\n`
+            : !choices.length
+              ? 'Answer deny, or leave empty to keep waiting. Approval details unavailable.\n'
+              : `Answer approve (${choices.find((o) => o.kind === 'once')?.presentation.label ?? '允许一次'})${choices
+                  .filter((option) => option.kind === 'scope')
+                  .map((option) =>
+                    option.future
+                      ? `, approve future (允许后续执行) ${option.presentation.details.map((d) => JSON.stringify(d)).join(' ')}`
+                      : `, approve ${option.optionId} (${JSON.stringify(option.presentation)})`,
+                  )
+                  .join('')}, or deny; empty/EOF keeps waiting.\n`
           : interaction.kind === 'question'
             ? 'Answer JSON matching the original schema; preserve internal choice IDs. Empty/EOF keeps waiting.\n'
             : 'Answer approve, deny, or revise <feedback>; approve this exact plan only. Tool permissions stay unchanged.\n',

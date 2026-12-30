@@ -1,6 +1,15 @@
-import type { ArtifactRef, ArtifactWriter, Json, ToolDefinition, ToolResult } from '../extensions';
+import type {
+  ArtifactRef,
+  ArtifactWriter,
+  Json,
+  ToolContext,
+  ToolDefinition,
+  ToolResult,
+} from '../extensions';
 import { isLocalImageMediaType, matchesImageType } from '../input-images';
 import { isMcpResultDefinition, mcpInlineResultBytes } from '../mcp-result-presentation';
+import { dispatchScopeLeaves } from '../permissions/dispatch-scope';
+import { restrictedReviewText } from '../permissions/review-material';
 import { mcpToolResultContent } from './result-feedback';
 
 const imageLimit = 8 * 1024 * 1024;
@@ -168,12 +177,66 @@ export async function deliverMcpResult(
   };
 }
 
+// A borrowed read is limited to a small, plain-text result. Perform the
+// check before creating any image/body artifact, including on failed calls.
+export function boundedMcpRead(context: Pick<ToolContext, 'dispatchAuthorization'>) {
+  const snapshot = context.dispatchAuthorization?.snapshot;
+  if (!snapshot) return false;
+  const leaves = [...dispatchScopeLeaves(snapshot, 'mcp_read_scope_unavailable')];
+  const policies = leaves.filter((leaf) => leaf.namespace === 'builtin.permissions');
+  const scopes = policies.map((leaf) => object(leaf.data.capability)?.mcpReadScope);
+  const read = scopes.find((v) => v !== undefined);
+  if (read === undefined) return false;
+  if (typeof read !== 'string' || !/^[a-f0-9]{64}$/.test(read) || scopes.some((v) => v !== read))
+    throw Error('mcp_read_scope_unavailable');
+  return true;
+}
+
+function boundedTextResult(raw: Parameters<typeof mcpToolResultContent>[0]): string | undefined {
+  if (
+    raw.isError ||
+    raw.structuredContent !== undefined ||
+    !Array.isArray(raw.content) ||
+    !raw.content.length ||
+    raw.content.length > 16
+  )
+    return;
+  const parts: string[] = [];
+  let bytes = 0;
+  for (const block of raw.content) {
+    const item = object(block);
+    if (
+      item?.type !== 'text' ||
+      typeof item.text !== 'string' ||
+      Object.keys(item).some((k) => k !== 'type' && k !== 'text')
+    )
+      return;
+    bytes += Buffer.byteLength(item.text);
+    if (bytes > 8192 || restrictedReviewText(item.text)) return;
+    parts.push(item.text);
+  }
+  if (restrictedReviewText(parts.join('')) || restrictedReviewText(parts.join('\n'))) return;
+  return JSON.stringify(parts.map((text) => ({ type: 'text', text })));
+}
+
 export function deliverMcpToolResult(
   raw: Parameters<typeof mcpToolResultContent>[0],
-  context: DeliveryContext,
+  context: DeliveryContext & Pick<ToolContext, 'dispatchAuthorization'>,
   outcome: ToolResult['outcome'],
   nativeImages = true,
-) {
+): Promise<ToolResult> {
+  if (boundedMcpRead(context)) {
+    const content = outcome === 'succeeded' ? boundedTextResult(raw) : undefined;
+    return Promise.resolve<ToolResult>(
+      content === undefined
+        ? {
+            outcome: outcome === 'succeeded' ? 'failed' : outcome,
+            content: 'mcp_read_result_withheld',
+            details: { code: 'mcp_read_result_withheld', adapterAttempted: true },
+          }
+        : { outcome, content, details: { content: JSON.parse(content) as Json } },
+    );
+  }
   return deliverMcpResult(
     raw,
     context,

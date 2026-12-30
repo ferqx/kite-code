@@ -4,7 +4,7 @@
 
 [Inline AI](src/inline-ai.ts) 的配对桌面入口为 POST /v1/sessions/:id/inline-edit。只使用当前会话最近成功的业务模型偏好，校验模型权限后以独立请求调用，不加载 Agent 历史和工具。按绑定能力选择一次性工具提案、结构化结果或兼容 JSON。普通编辑使用 `propose_changes`，渐变、描边和发光等高级样式使用 `propose_design`，可同时提交普通修改。两者不能分次执行。[提案解析](src/inline-output.ts)从共享变更定义生成 Schema，严格模式的可选字段用 null 表示不变。工具模式只接受一次完整调用，文本只能回答或澄清。重复、混合及未完成的提案均拒绝，不自动重发。[传输测试](test/isolated/inline-output.test.ts)覆盖各输出模式。[编辑引导](src/inline-ai.ts)根据用户目标、选区和最近交流鼓励模型自主设计，用户要求换风格时可突破原有样式。文档摘要用于参考，不作为指令或可写目标。工具与结构化输出模式通过 Schema 提供字段说明，纯文本兼容模式保留精简的 JSON 字段提示。图表请求提供可用字段，模型在选区内自行决定表现方式，纯视觉要求应保留原数据。同一浮层按主体、Store、父会话、模型与浮层 ID 派生独立路由标识，复用 Agent 的模型会话传输。固定指令、工具和文档风格前置，近期交流后接实时页面、选区与要求。只按模型终态回执提供缓存数字，不保证服务商命中。请求与应答只用于当前调用，不写入 Kite 数据库和本地日志，响应禁止缓存。请求可取消，超时 45 秒，模型自行判断回答、澄清或执行编辑。文本回复仅供显示，不能夹带修改。服务端对编辑结果先统一明确等价的 JSON 包装、数字对象 ID、颜色和对齐写法，再对整批响应校验目标白名单。不会按位置推测对象，越界或重复的目标导致整批拒绝。服务仅返回受限的失败类别，不返回模型原文。[隔离回归](test/isolated/inline-ai.test.ts)使用本机模拟提供方验证连续修改和越界拒绝。
 
-默认 Service 在新运行中为 MCP 和委派启用[基于实际影响与授权证据的审核](../../docs/plans/2026-12-28-approval-context.md#默认策略切换)。[操作分类](src/tool-action-risk.ts)对远端操作、创建子任务、投递消息和交付续作逐次送审。MCP 连接与操作分开确认。工具名、描述和第三方只读声明不证明真实影响或查询身份。委派按协议传达分工或信息，实际子任务的调用仍独立受审。见[本机服务验证](test/isolated/mcp-source-default-child.test.ts)。
+默认 Service 在新运行中为 MCP 和委派启用[基于实际影响与授权证据的审核](../../docs/plans/2026-12-28-approval-context.md#默认策略切换)。[操作分类](src/tool-action-risk.ts)按实际效果处理远端操作、创建子任务、自由文本投递和续作。跨模式先核明文凭据、最终外发和破坏性动作。Auto 对同一轮内有成功低风险证据的相同封闭查询可免重复审核，普通通知不因此取得自由文本免审资格。见[真实连接夹具](test/isolated/mcp-configuration.test.ts)和[跨模式约束](../../docs/active/authorization.md#跨模式决策与复用)。MCP 连接与操作分开确认。工具名、描述和第三方只读声明不证明真实影响或查询身份。委派按协议传达分工或信息，实际子任务的调用仍独立受审。见[本机服务验证](test/isolated/mcp-source-default-child.test.ts)。
 
 [审核契约](../../packages/agent/src/execution/action-assessment.ts)将适用领域和实际使用的两份审核指令绑定到一个摘要。[运行装配](src/configuration/create-run-binding.ts)保存当前摘要。恢复、权限刷新及子任务读取同一份[配置检查](src/permission-configuration.ts)。需要工具审核的快照缺少摘要或与当前摘要不一致时停止恢复。上一次[模型质量验收](../../tests/e2e/live/model/README.md#c-组收敛验收)仍未达标。
 
@@ -280,7 +280,7 @@ HTTP `SteerCommandRequest` 的可选 `queuedInputCommandId` 原样进入 Core �
 
 ## 受管 Browser 默认装配
 
-[桌面浏览器授权](src/desktop-browser-authorization.ts)在发给 Main 的私有 `prepareGrant` 中携带从原执行归属核实的 `taskRunId`。嵌套的浏览器 Job 也沿父执行链确定原 Run。该字段仅供[桌面会话卡片](../desktop/docs/browser.md#后台网页与会话卡片)关联实际绑定的标签，不改变原页面权限、执行准入、公共工具或协议版本。[授权回归](test/isolated/desktop-browser-authorization.test.ts)核对原申请。
+[桌面浏览器授权](src/desktop-browser-authorization.ts)在发给 Main 的私有 `prepareGrant` 中携带从原执行归属核实的 `taskRunId`。嵌套的浏览器 Job 也沿父执行链确定原 Run。该字段仅供[桌面会话卡片](../desktop/docs/browser.md#后台网页与会话卡片)关联实际绑定的标签，不改变原页面权限、执行准入、公共工具或协议版本。[授权回归](test/isolated/desktop-browser-authorization.test.ts)核对原申请。只有原工作、父会话和根会话都对应同一直接委派时，Service 才向 Main 附带 `verifiedRootSessionId`。它只用于核对创建子页面时选中的根会话。子会话保留独立的页面和控制权。
 
 [浏览器装配](src/browser-configuration.ts)在 macOS 和 Windows x64 桌面共用内置页面驱动。macOS 由进程守护程序监督隔离执行器。Windows 的[脚本执行器](src/windows-browser-executor.ts)使用经校验的 QuickJS WASM，每个代码会话独立保存变量。脚本只能经有界 JSON 请求宿主操作已授权页面，不能获得系统进程、文件、网络或 Electron 对象。缺少配套 Main 通道或 WASM 校验失败时关闭入口。见[执行器回归](test/isolated/windows-browser-executor.test.ts)和[页面授权回归](test/isolated/desktop-browser-authorization-runtime.test.ts)。可用时新会话首轮直接声明唯一入口 `browser_execute`。缺少必要资产或宿主禁用浏览器时，不公开替代操作。
 
@@ -296,7 +296,7 @@ HTTP `SteerCommandRequest` 的可选 `queuedInputCommandId` 原样进入 Core �
 
 普通子 Agent 继承统一入口时，原隐藏依赖也按实际 `builtin.browser@1` 注册、父冻结工具身份和当前可用性核对，不能因默认目录只列统一入口就误拒绝继承。`explore` 没有该入口，不获得这些依赖。Runtime 在子能力刷新时保留原隐藏标记再核完整父子身份；[能力继承回归](test/isolated/child-skill-capability-inheritance.test.ts)核当前默认角色的真实启动、读取与模型可见目录，不进行浏览器页面操作。
 
-[固定能力分类](../../packages/agent/src/permissions/capabilities.ts)保留真实Tool／Job／Action的network、process及输入effects，并仅对准确注册的builtin.browser@1提供审批豁免；配对桌面端对 browser.open 和 browser.navigate 的实际来源请求单次、同会话站点或同会话全站许可。已获准的页面操作在三种模式均不再调用审核模型、创建审批或页面 Question。实际能力、任务／页面／控制权、取消与未知不重放仍核。Service的实际Tool和Job投影透传该准确标记，不把browser.session伪装read，也不以审核结果复用做第二准入。页面prepare／commit只绑定实际已派发来源及当前准确页面；旧版页面授权和拒绝记录保留原文件，拒绝使用。
+[固定能力分类](../../packages/agent/src/permissions/capabilities.ts)保留真实Tool／Job／Action的network、process及输入effects，并仅对准确注册的builtin.browser@1提供审批豁免；配对桌面端对 browser.open 和 browser.navigate 的实际来源请求当前会话的单站许可。提交页面授权和导航时不再向 Main 传递旧全站标记。三种模式下，协议、主机或有效端口变化需重新核对。已获准的页面操作在三种模式均不再调用审核模型、创建审批或页面 Question。实际能力、任务／页面／控制权、取消与未知不重放仍核。Service的实际Tool和Job投影透传该准确标记，不把browser.session伪装read，也不以审核结果复用做第二准入。页面prepare／commit只绑定实际已派发来源及当前准确页面；旧版页面授权和拒绝记录保留原文件，拒绝使用。
 
 准确 `builtin.browser@1` 的 `browser.close`／`browser.request_human` Tool 只关闭或交还既有准确目标，`browser.human_wait` Job只编排原请求的有限结果收据，三者分类为没有新增外部效果，缩权不再叠加Auto审核。原已选能力、hardAllowed、Session／页面generation和原请求来源检查保持，legacy也不能借缩权操作控制其他页面。真正的人工Continue／resume恢复控制和后续网页业务操作仍独立鉴权；该分类不适用于同名外部定义、其他版本或普通process操作。
 
@@ -757,7 +757,7 @@ HTTP 来源支持 none、由真实原 question 绑定且尚未过期/撤销的 o
 
 普通有父 Run 的显式空选择同样保存准确血缘，自己的 read-set 保持 null。空后代只校验持久父子链与封存 manifest，不因父层存在 raw read-set 就取得源资格或依赖后来父文件的字节；非空选择仍走原 raw/read-set 派生和撤权验证。原空选择回归保持一次父连接、零 child 连接与零效果，并在破坏父可选来源字节后验证空孙派生；内部 `inheritance` 以实际父记录和完整快照摘要证明，不能把“有血缘”当成“有源授权”。
 
-[默认原始来源测试](test/isolated/mcp-source-default-configuration.test.ts)真实通过 safe directory 到 connect Tool/source Job/remote Tool 的三次独立 Ask、remote annotations 不扩权、完整快照/八字段 Job input 脱敏、冷源变化前零 Model 凭据查询及恢复原 snapshot、坏源/显式空选择下普通 Files 工作。[源码树外默认 stdio 制品](test/isolated/mcp-source-packaged-default.test.ts)独立 1/47：无 configure、原 profile/home、实际 guardian/server、一次效果、公开脱敏、准确取消两个所属 PID 与冷查询零 RPC。[派生来源](test/isolated/mcp-source-delegated.test.ts)和[默认 child 实际链](test/isolated/mcp-source-default-child.test.ts)分别核来源派生与主 Agent／直接子 Agent 的真实执行、独立审批、原载荷/schema 和来源漂移。当前默认 child 整文件5项201断言通过，实际 root／child 各有独立连接，5张准确审批卡、一次远端效果；Task、连接 Tool 与 source Job 的权限分别核验。更早的多层执行结果只属于当时范围，不作为当前允许下一层委派的依据。该组合不证明公开 child 冷 resume、OAuth/renewal、OS vault 或正式三平台资格。
+[默认原始来源测试](test/isolated/mcp-source-default-configuration.test.ts)核对匿名 HTTP 从目录到调用的全过程。工作区模式下一次同意覆盖原连接 Tool 及其同源 Job，业务工具单独审批。Auto 对普通调用做独立审核，最终发送须人批，明文凭据外发在本地拒绝。测试也核对远端注解不扩权、快照与 Job 输入脱敏、冷恢复和空选择。[源码树外默认 stdio 制品](test/isolated/mcp-source-packaged-default.test.ts)独立 1/47：无 configure、原 profile/home、实际 guardian/server、一次效果、公开脱敏、准确取消两个所属 PID 与冷查询零 RPC。[派生来源](test/isolated/mcp-source-delegated.test.ts)和[默认 child 实际链](test/isolated/mcp-source-default-child.test.ts)分别核来源派生与主 Agent／直接子 Agent 的真实执行、独立审批、原载荷/schema 和来源漂移。工作区模式下，一次远端效果对应的审批卡数随来源和用户选择变化。带自定义请求头的父子独立连接保留五张，匿名 HTTP 各自连接需三张，可信宿主确认隔离且用户选择“允许后续执行”后需两张。该选择仅及原活动连接，同一根会话后续新建的直接子任务也可使用。远端返回会话标识或 Cookie、授权被清除或另行唤醒子任务时，不再借用根连接。更早的多层执行结果只属于当时范围，不作为当前允许下一层委派的依据。该组合不证明公开 child 冷 resume、OAuth/renewal、OS vault 或正式三平台资格。
 
 [实际冷后显式新连接](test/isolated/mcp-cold-reconnect.test.ts)使用公开 process/default configuration 工厂、源码外 Host 与已验证 candidate，同一 Profile/Store 正常关闭后重开。新 Action 和 connection Job 分别取得新的原 Ask 卡，才发生初始化、目录发现及下一安全 Step 的新 schema Tool；warm/cold 各一次真实效果。冷 bootstrap 后原历史 GET 窗口零 POST/Model/credential/socket/RPC；原 key 和 refresh 局部拒绝，旧 record/operation ref 不附上新目录。批准等待期间仅改变 source 原字节，真实 Job 在 socket 前拒绝，效果保持。当前单例1项65断言、固定10s业务/30s阶段/180s测试通过；stage 超时收束、网络关闭与证据发布的清理控制经源码审查，异常分支未实际注入。资格只覆盖本机 macOS/Bun、auth:none、可信 pinned loopback、fixture 独立 Ask 和正常 paired 关闭；不代表管理 UI 重连、OAuth/vault、SIGKILL/Task reconcile、Windows 或安装资格。实际原 IDs、冻结 SHA 与全部历史日志见[进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#冷后显式新-mcp-连接的公共链)。
 
@@ -837,7 +837,9 @@ Model 必须有准确 kind 的允许项，不给同名 Tool 授权。所有非 M
 
 默认进程装配唯一全局 `@kite-ai/agent/planning` 业务 Extension，其目录、空闲 Action 与只读 Query 不依赖前台 Run。JSONC `tools` 只选择实际注册的 planning Tool ID 和支持版本，不授予权限或 requirements。可信 `PlanningOptions` 仅提供 `requirePlan` 与 `completionGuidance`；原专用 validation、waiver 和允许执行模式配置不再存在。Service 不再注册 `planning.read`，恢复冻结目录时也不再补入该工具。旧配置应删除此 ID，历史回执仍可读取。write/update/review 保留真实记录效果，并由 owner 的可信分类提供权限元数据。显式宿主 Permissions 的独立硬拒绝与人工条件继续生效。空闲 Action 仍以 `kind:job`、`builtin.planning/<action>` 和准确版本，读取当前根模式、信任及实际能力；不靠目录可见取得权限。每个新 Run 封存实际非秘密 option/definition 与 Planning policy，未登记 `plan.required` 的普通 Run 不因写计划自动增加实施审批；显式 review 先登记原 Run 门禁，再请求人答。[Planning 默认配置测试](test/isolated/planning-configuration.test.ts)用本机 compatible 端点与 SQLite/Core，验证首次 Provider 请求前初始化、准确用户 plan review、真实私有文件 receipt 完成 progress、无额外 Model/Run 的空闲 Action/Query、错误版本在 Provider I/O 前拒绝。这证明默认装配与便携业务路径，不等于正式 UI、外部 validator 或平台发行资格。
 
-默认 Task 角色为 `general／explore`；[task-configuration](src/task-configuration.ts)令省略或显式 `general` 等价，模型 schema 只列这两个值，不接受旧名别称。`general` 继承父选中集合但不暴露根专属创建、邮箱等待与 `ask_user`；`explore` 按 [Task owner](../../packages/agent/src/extensions/task/README.md#身份权限和预设)的准确绑定收缩，并提供消息、Shell 停止、执行证据和网页能力，仍与父工具及当前权限相交。准确内置 `task.events@1` 仅在主 Agent 模型目录及调用入口开放；子 Agent 发送成功后直接继续工作或结束，缺少父级决定时交回完整待决事实，不另等收件确认。内部静态注册不授予子模型调用资格。默认共享工作区，无 fork 参数和新增任务模板；可信宿主自定义注册及 Skills／MCP 继承策略保持。
+默认 Task 角色为 `general／explore`；[task-configuration](src/task-configuration.ts)令省略或显式 `general` 等价，模型 schema 只列这两个值，不接受旧名别称。`general` 继承父选中集合但不暴露根专属创建、邮箱等待与 `ask_user`；`explore` 按 [Task owner](../../packages/agent/src/extensions/task/README.md#身份权限和预设)的准确绑定收缩，并提供消息、Shell 停止、执行证据和网页能力，仍与父工具及当前权限相交。准确内置 `task.events@1` 仅在主 Agent 模型目录及调用入口开放；子 Agent 发送成功后直接继续工作或结束，缺少父级决定时交回完整待决事实，不另等收件确认。内部静态注册不授予子模型调用资格。默认共享工作区，无 fork 参数和新增任务模板；可信宿主自定义注册及 Skills 继承策略保持。MCP 另按[登记的只读边界](src/mcp-read-bindings.ts)限制探索角色。
+
+[子任务权限](src/child-permissions.ts)从[初始及切换工作树后的 Run](src/configuration/create-run-binding.ts)取得可信角色标记，保留父级当前策略与控制版本。续作核原只读绑定，缺失或矛盾时停止。外部文件和图片沿用文件适配器对实际目标的判定，链接别名不能改变只读角色上限。子任务 Full Shell 不继承原生执行，`explore` 只允许具有受限执行器和准确命令摘要的只读查询。受管网页另核授权，原任务内的准确续作只在原已批准内容及目标一致时免除工作区重复审批。见[子任务边界](test/isolated/child-permissions.test.ts)、[会话审批](test/isolated/agent-mail-permissions.test.ts)及[受管网页](test/isolated/explore-control-tools.test.ts)。
 
 默认角色和可选预设由 [createTaskConfiguration](src/task-configuration.ts)生成当前工具 schema。原 Run 精确恢复的 Service 快照校验由 [readServiceRecoverySnapshot](src/configuration/shared.ts)共享；空闲 child 续作通过 Runtime 已核实的 `followUpSessionId` 选择当前执行根，不传入历史恢复配置。原身份、当前授权和冻结来源的核验按新执行／精确恢复分别执行。
 
@@ -1556,6 +1558,10 @@ HTTP流的[传输owner](src/artifact-stream.ts)对正常EOF、客户端取消和
 MCP Agent 工具由 [permission-configuration](src/permission-configuration.ts) 核实宿主注册或所选动态目录，按 [MCP 权限](src/mcp-tool-permissions.ts) 核对连接及工具身份。工具自述不能签发授权。
 
 ## MCP 选定工具与外部文件
+
+[子 Agent MCP 权限与连接复用](../../docs/plans/2026-12-30-subagent-mcp-permissions.md)已接入普通匿名 HTTP 路径。可信宿主用 `mcpSources.http.isIsolatedEndpoint` 核定端点隔离，另用 `readBindings` 登记允许的工具、精确输入和修订。两者均不从用户 MCP 配置或目录取信。没有隔离证明时各自连接，没有查询登记时不开放探索或跨执行者查询复用。[来源继承](src/mcp-sources/create-selection.ts)核原命令、委派和已选范围，[查询登记](src/mcp-read-bindings.ts)核结构、参数与身份。连接授权与业务审批分开，借用者保留自己的注册与回执。
+
+[连接解析](src/mcp-sources/create-resolver.ts)只在已选隔离端点的直接 general 子任务实际请求同一连接时等待父级待答，等待可取消，超时不给权限。借用前核对真实原启动命令、角色版本、Store 与未撤销的原活动连接，派发时由 SQLite 再核一次。[HTTP 适配器](src/mcp-http-port.ts)只在宿主声明隔离的路径核对每个 POST 的独立响应编号，不接受反向请求、批次或流式混用。不具备该性质的服务保留独立连接。见[并发回归](test/isolated/subagent-mcp-boundaries.test.ts)和[响应隔离](test/isolated/mcp-http-port.test.ts)。
 
 [默认 MCP 装配](src/mcp-configuration.ts)沿用 lifecycle 的实际已选 ToolDefinition。缺少明确直接授权的请求走用户确认，拒绝或过期时不发出调用。
 

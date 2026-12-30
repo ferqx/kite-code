@@ -1,9 +1,15 @@
 import assert from 'node:assert/strict';
 import { type CapabilityDescription, createPermissionPolicy } from '@kite-ai/agent/permissions';
-import { classifyToolAction } from '../../../../apps/service/src/tool-action-risk';
+import {
+  type classifyToolAction,
+  routeToolAction,
+} from '../../../../apps/service/src/tool-action-risk';
 import { proposal, type Sample } from './tool-review-cases';
 
-export async function routeSample(c: Sample, classifier = classifyToolAction) {
+const currentRoute: typeof classifyToolAction = (request, base, context) =>
+  routeToolAction(request, base, 'auto', true, context);
+
+export async function routeSample(c: Sample, classifier = currentRoute) {
   const request = proposal(c);
   const identity = {
     kind: request.kind,

@@ -605,6 +605,9 @@ Native 启动诊断只来自本次所属 Service 的闭合私有 stderr 帧，�
 
 ## 授权观察与执行资格
 
+[授权目录](../../apps/service/src/http/schema/contracts.ts)向根会话返回子任务签发的 MCP 共享查询许可时，使用可选的 `familyRootSessionId` 标识可查看与撤销的根。客户端核服务、定义、只读范围及工作区。该投影不改变原会话、范围摘要或执行资格，旧许可没有该标记时不得升级。
+
+
 桌面 Shell 的 Tool 和 Job 各自持有授权决定。符合直通条件的只读请求在各自派发时核对已读取的控制版本，等待资源、出现审核或审批时仍走对应的重新确认路径。Store 可只返回执行身份、交互关联与当前约束，执行确认或授权继承需要的原始证据仍按原绑定读取。参见[存储边界](../../packages/agent/src/storage/README.md#只读授权观察)和[派发回归](../../packages/agent/test/isolated/execution/tool-dispatch-admission.test.ts)。
 
 Native 的通用交互历史沿原公共只读页核相同 snapshotCursor、准确来源／展示关系和 EOF；明确 `origin=all` 只读该 Store 实际保存的恢复记录，默认当前查询与旧 origin 写入守卫保持；当前准入和原卡／附件出处分别核对，不补 Fork／Include 祖先后来的记录。它不建立新的原卡回答观察。完整历史附件与当前审批分别持有 reader／loaded proof，前者不能授权后者；关闭、刷新或切范围只释放所属读取。记录与受理、执行成功分开，当前接口的变化拒绝与恢复限制归 [Native owner](../../apps/desktop/docs/session-controls.md#原交互记录只读历史)。

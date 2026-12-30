@@ -23,6 +23,7 @@ export async function fixture(
     readyTimeoutMs?: number;
     jobApproval?: boolean;
     scopedSource?: boolean;
+    awaitOpening?: (signal: AbortSignal) => Promise<void>;
     sharePlugin?: boolean;
     managedPublicationSources?: Readonly<Record<string, McpManagedPublicationSource>>;
     beforeToolReply?: () => Promise<void>;
@@ -193,6 +194,7 @@ export async function fixture(
                     }
                   : servers[0]!,
                 captureDigest: 'a'.repeat(64),
+                awaitOpening: options.awaitOpening,
                 managedSourceDigest: options.sharePlugin ? 'e'.repeat(64) : undefined,
                 managedPublicationSource: options.managedPublicationSources?.[sessionId],
                 transportPort: port,

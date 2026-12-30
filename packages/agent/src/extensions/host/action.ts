@@ -427,6 +427,18 @@ export function actionContext(
             sessionId: scope.command.sessionId,
             interactionId: event.objectId,
           });
+          // The host owns recovery consent. A new card for this same Job is
+          // neither a listener nor a terminal result. Keep polling that Job
+          // with its original deadline, cancellation and steering signals.
+          if (
+            extension.id === 'builtin.shell' &&
+            definition.id === 'shell.read' &&
+            interaction?.kind === 'approval' &&
+            interaction.definitionId === 'shell.command' &&
+            interaction.id === `shell-recovery-${interaction.policyRevision}` &&
+            refs.some((ref) => ref.executionId === interaction.executionId)
+          )
+            continue;
           if (
             interaction &&
             refs.some(

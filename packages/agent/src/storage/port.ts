@@ -203,6 +203,10 @@ export interface PermissionControlRead {
   readonly revision: string;
 }
 export interface ShellReviewInput extends OwnedWrite {
+  /** Only a trusted bounded MCP query can propose reusing successful evidence. */
+  queryEvidence?: Json;
+  queryReviewerDigest?: string;
+  mcpEffectProof?: string;
   actionHistory?: boolean;
   decisionContext?: boolean;
   restoreEvidence?: boolean;

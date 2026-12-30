@@ -20,7 +20,7 @@ import { assertNoExecutionGroupFence } from './execution-group-safety';
 import { admitInputFiles } from './input-file-imports';
 import type { SqliteOperations } from './operations';
 import { assertManualCompressionHistoryReady } from './owner-dispatch';
-import { revokePermissionGrant } from './permission-grants';
+import { revokePermissionGrant, revokeWorkGrants } from './permission-grants';
 
 type Row = Record<string, string | number | bigint | null>;
 function request(command: Row): Record<string, Json> {
@@ -580,6 +580,8 @@ export function applyInputWork(db: SqliteOperations, input: ApplyInputInput): In
         input.runId,
       );
     if (input.kind === 'steer') {
+      // A new instruction may narrow the task. Do not turn an old work grant into an exception.
+      revokeWorkGrants(db, target);
       const change = input.modelConfiguration;
       if (Boolean(change) !== (value.modelId !== undefined || value.reasoningEffort !== undefined))
         throw new AgentError('input_model_configuration_unavailable');

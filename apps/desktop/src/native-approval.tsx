@@ -1,4 +1,9 @@
-import { approvalPolicy, type Interaction, readApprovalOptions } from '@kite-ai/client';
+import {
+  approvalPolicy,
+  type Interaction,
+  mcpApprovalIdentity,
+  readApprovalOptions,
+} from '@kite-ai/client';
 import {
   type InteractionAnswer,
   type InteractionSubmission,
@@ -46,138 +51,47 @@ const browserNames = new Map([
   ['chromium', 'Chromium'],
 ]);
 
-const browserActions = ['browser.open', 'browser.navigate'];
-
-function browserSiteGrant(
-  request: Record<string, unknown> | undefined,
-  options: ReturnType<typeof readApprovalOptions>,
-) {
-  const once = options.find((option) => option.kind === 'once');
-  if (
-    !once ||
-    options.length !== 3 ||
-    !Array.isArray(request?.options) ||
-    request.definitionVersion !== '1' ||
-    !browserActions.includes(String(request.definitionId))
-  )
-    return;
-  const url = object(request.input)?.url;
-  if (typeof url !== 'string' || !URL.canParse(url)) return;
-  const target = new URL(url);
-  if (!['https:', 'http:'].includes(target.protocol) || target.username || target.password) return;
-  const grants = new Map<string, string>();
-  for (const offer of request.options.map(object)) {
-    if (offer?.kind === 'once') continue;
-    if (
-      offer?.ruleId !== 'builtin.browser.session' ||
-      offer.contractId !== 'builtin.browser.session' ||
-      !Array.isArray(offer.bindings) ||
-      offer.bindings.length !== browserActions.length
-    )
-      return;
-    const bindings = offer.bindings.map(object);
-    if (
-      !browserActions.every((action) =>
-        bindings.some(
-          (binding) =>
-            binding?.kind === 'tool' &&
-            binding.definitionId === action &&
-            binding.definitionVersion === '1',
-        ),
-      )
-    )
-      return;
-    const scope = object(offer.scope);
-    if (
-      !scope ||
-      Object.keys(scope).length !== 1 ||
-      (scope.origin !== target.origin && scope.origin !== '*')
-    )
-      return;
-    grants.set(scope.origin, String(offer.optionId));
-  }
-  const site = grants.get(target.origin);
-  const all = grants.get('*');
-  if (!site || !all) return;
-  return { origin: target.origin, once: once.optionId, site, all };
+// A task choice must describe precisely the same target as the frozen session choice.
+function validTaskScope(value: unknown) {
+  const task = object(value);
+  return (
+    !!task &&
+    typeof task.rootWorkCommandId === 'string' &&
+    !!task.rootWorkCommandId &&
+    typeof task.rootWorkSeq === 'string' &&
+    /^[1-9]\d{0,18}$/.test(task.rootWorkSeq) &&
+    Object.keys(task).every((key) =>
+      ['rootWorkCommandId', 'rootWorkSeq', 'rootSessionId'].includes(key),
+    ) &&
+    (task.rootSessionId === undefined ||
+      (typeof task.rootSessionId === 'string' && !!task.rootSessionId))
+  );
 }
 
-function guiSessionGrant(
-  request: Record<string, unknown> | undefined,
-  options: ReturnType<typeof readApprovalOptions>,
-) {
-  if (options.length !== 2 || !Array.isArray(request?.options) || request.definitionVersion !== '1')
-    return;
-  const offer = request.options.map(object).find((item) => item?.kind === 'scope');
-  if (
-    offer?.ruleId !== 'builtin.gui.session' ||
-    offer.contractId !== 'builtin.gui.session' ||
-    !Array.isArray(offer.bindings) ||
-    offer.bindings.length !== 1
-  )
-    return;
-  const binding = object(offer.bindings[0]);
-  const scope = object(offer.scope);
-  const job = request.definitionId === 'shell.command';
-  if (job && scope?.tool === 'shell.command') {
-    const input = object(request.input);
-    if (
-      binding?.kind !== 'job' ||
-      binding.definitionId !== request.definitionId ||
-      binding.definitionVersion !== '1' ||
-      typeof scope.commandDigest !== 'string' ||
-      !/^[a-f0-9]{64}$/.test(scope.commandDigest) ||
-      !input ||
-      scope.gui !== input.gui ||
-      typeof input.command !== 'string' ||
-      !input.command
-    )
-      return;
-    const name = nativeShellApplicationName(input.gui);
-    if (!name) return;
-    return { optionId: String(offer.optionId), name, browser: false, shellCommand: input.command };
-  }
-  if (
-    !scope ||
-    (scope.tool !== 'computer.execute' && scope.tool !== 'browser.execute') ||
-    scope.tool !== (job ? 'computer.execute' : request.definitionId) ||
-    binding?.kind !== (job ? 'job' : 'tool') ||
-    binding.definitionId !== request.definitionId ||
-    binding.definitionVersion !== request.definitionVersion
-  )
-    return;
-  const browser = scope.tool === 'browser.execute';
-  if (Object.keys(scope).length !== 1) {
-    const input = object(request.input);
-    const target = object(object(request.policy)?.guiTarget);
-    if (
-      browser ||
-      Object.keys(scope).length !== 3 ||
-      typeof scope.app !== 'string' ||
-      !scope.app.trim() ||
-      /[\p{Cc}\p{Cf}]/u.test(scope.app) ||
-      typeof scope.identity !== 'string' ||
-      !/^[a-f0-9]{64}$/.test(scope.identity) ||
-      (target
-        ? job ||
-          typeof input?.app !== 'string' ||
-          target.requestedApp !== input.app ||
-          target.app !== scope.app ||
-          target.identity !== scope.identity
-        : scope.app !== (job ? input?.gui : input?.app))
-    )
-      return;
-    const name = job ? scope.app : windowsApprovalName(scope.app);
+function guiSessionGrant(options: ReturnType<typeof readApprovalOptions>, tool: string) {
+  const access = options.find((o) => o.access === 'app' || o.legacyComputer);
+  if (!access) return;
+  if (access.legacyComputer)
     return {
-      optionId: String(offer.optionId),
-      name,
+      optionId: access.optionId,
       browser: false,
+      name: displayText('activity', 'guiComputer'),
     };
+  if (!access.target) return;
+  if (access.shellCommand) {
+    const name = nativeShellApplicationName(access.target);
+    if (!name) return;
+    return { optionId: access.optionId, name, browser: false, shellCommand: access.shellCommand };
   }
+  const browser = tool === 'browser.execute@1';
   return {
-    optionId: String(offer.optionId),
+    optionId: access.optionId,
     browser,
-    name: displayText('activity', browser ? 'guiBrowser' : 'guiComputer'),
+    name: browser
+      ? displayText('activity', 'guiBrowser')
+      : tool === 'shell.command@1'
+        ? access.target
+        : windowsApprovalName(access.target),
   };
 }
 
@@ -225,18 +139,11 @@ export function nativeApplicationApprovalPurpose(
 
 // Read names only from the original host-authored approval policy (or its checked fallback).
 function mcpApprovalSummary(policy: unknown): string | undefined {
-  const pending = [policy];
-  while (pending.length) {
-    const entry = object(pending.pop());
-    if (!entry) continue;
-    if (Array.isArray(entry.policies)) pending.push(...entry.policies);
-    if (entry.kind === 'approval_after_check_timeout') pending.push(entry.originalRequest);
-    const names = object(entry.mcpApprovalNames);
-    const server = plainApprovalText(names?.serverName, 200);
-    const tool = plainApprovalText(names?.toolName, 200);
-    if (server && tool) return `${server} · ${tool}`;
-  }
-  return undefined;
+  const identity = mcpApprovalIdentity(policy);
+  if (!identity?.toolName) return;
+  return [identity.serverName, identity.toolName, identity.actionTarget]
+    .filter(Boolean)
+    .join(' · ');
 }
 const mcpSourceLabels = {
   user: 'approvalSourcePersonal',
@@ -259,24 +166,14 @@ function mcpConnectionApprovalSummary(
     input?.configDigest === definitionVersion &&
     definitionId === `mcp.connection.${serverId}`;
   if (!(builtin && definitionVersion === '1') && !staticConnection) return;
-  const pending = [policy];
-  while (pending.length) {
-    const entry = object(pending.pop());
-    if (!entry) continue;
-    if (Array.isArray(entry.policies)) pending.push(...entry.policies);
-    if (entry.kind === 'approval_after_check_timeout') pending.push(entry.originalRequest);
-    const fact = object(entry.mcpConnectionApproval);
-    const name = plainApprovalText(fact?.serverName, 200);
-    const source = fact?.sourceKind;
-    if (
-      fact?.serverId === serverId &&
-      name &&
-      typeof source === 'string' &&
-      Object.hasOwn(mcpSourceLabels, source)
-    )
-      return `${name} · ${displayText('settings', mcpSourceLabels[source as keyof typeof mcpSourceLabels])}`;
-  }
-  return undefined;
+  const identity = mcpApprovalIdentity(policy);
+  if (identity?.serverId !== serverId || !Object.hasOwn(mcpSourceLabels, identity.sourceKind))
+    return;
+  return (
+    identity.serverName +
+    ' · ' +
+    displayText('settings', mcpSourceLabels[identity.sourceKind as keyof typeof mcpSourceLabels])
+  );
 }
 
 function shellOnceLabel(policy: ReturnType<typeof approvalPolicy>) {
@@ -319,7 +216,12 @@ function mcpSessionOption(request: Record<string, unknown>, option: Record<strin
     binding.definitionId === request.definitionId &&
     binding.definitionVersion === request.definitionVersion &&
     !!scope &&
-    Object.keys(scope).length === 2 &&
+    Object.keys(scope).every((key) =>
+      ['registration', 'boundary', 'mcpReadProof', 'task'].includes(key),
+    ) &&
+    (scope.task === undefined || validTaskScope(scope.task)) &&
+    (scope.mcpReadProof === undefined ||
+      (typeof scope.mcpReadProof === 'string' && /^[a-f0-9]{64}$/.test(scope.mcpReadProof))) &&
     [scope.registration, scope.boundary].every(
       (v) => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v),
     )
@@ -355,6 +257,19 @@ function scopePresentation(
     const option = object(value);
     if (option?.kind !== 'scope' || typeof option.optionId !== 'string') continue;
     const scope = object(option.scope);
+    if (options.some((o) => o.optionId === option.optionId && o.future)) {
+      descriptions.set(option.optionId, {
+        label: displayText('activity', 'allowFutureMcpRuns'),
+        description: '',
+      });
+      continue;
+    }
+    if (
+      option.optionId.startsWith('group-') ||
+      object(scope?.task) ||
+      option.contractId === 'builtin.shell.workspace-command'
+    )
+      continue;
     if (mcpSessionOption(request, option)) {
       descriptions.set(option.optionId, {
         label: displayText('activity', 'allowMcpToolInSession'),
@@ -502,7 +417,9 @@ export function NativeApproval({
       : undefined;
   const offered =
     exact && (!hasFileEditBatch || batch !== undefined)
-      ? readApprovalOptions(request).filter((option) => !batch || option.kind === 'once')
+      ? readApprovalOptions(request, interaction).filter(
+          (option) => !batch || option.kind === 'once',
+        )
       : [];
   const shell = ['shell.execute', 'shell.launch', 'shell.command'].includes(
     interaction.definitionId,
@@ -530,7 +447,7 @@ export function NativeApproval({
     exact ? policy : undefined,
     fileRead || graphicalRequest || command !== undefined,
   );
-  const guiSession = guiSessionGrant(request, offered);
+  const guiSession = guiSessionGrant(offered, tool);
   const invalidGui =
     !guiSession &&
     Array.isArray(request?.options) &&
@@ -539,7 +456,8 @@ export function NativeApproval({
         object(item)?.ruleId === 'builtin.gui.session' ||
         object(item)?.contractId === 'builtin.gui.session',
     );
-  const browserSite = browserSiteGrant(request, offered);
+  const site = offered.find((o) => o.access === 'site');
+  const browserSite = site?.target ? { origin: site.target, site: site.optionId } : undefined;
   const invalidSite =
     !browserSite &&
     Array.isArray(request?.options) &&
@@ -639,7 +557,28 @@ export function NativeApproval({
       : attachment?.phase === 'loading'
         ? uiText('verifyingFullApprovalDetails')
         : uiText('fullApprovalDetailsUnavailable');
+  const recovery =
+    command !== undefined &&
+    tool === 'shell.command@1' &&
+    policy?.reason === 'shell_recovery' &&
+    options.length === 1 &&
+    options[0]?.kind === 'once' &&
+    !verifiedPolicy.ambiguous
+      ? policy.recovery
+      : undefined;
+  const recoveryNote =
+    recovery === 'local_ip_retry' &&
+    object(policy?.grant)?.network === 'local_ip' &&
+    !verifiedPolicy.scope
+      ? uiText('shellRetryListen')
+      : verifiedPolicy.scope?.outside && recovery === 'native_start'
+        ? uiText('shellNativeStart')
+        : verifiedPolicy.scope?.outside && recovery === 'native_retry'
+          ? uiText('shellNativeRetry')
+          : undefined;
   const onceLabel =
+    (options.some((o) => o.future) ? uiText('allowWebsiteOnce') : undefined) ??
+    (recoveryNote ? uiText('justThisOnce') : undefined) ??
     worktreeCopy?.once ??
     (imagePrompt ? uiText('allowGeneration') : undefined) ??
     (command !== undefined
@@ -695,6 +634,21 @@ export function NativeApproval({
   const target = restore
     ? displayText('recovery', 'restoreApproval')
     : (webTarget ??
+      (exact &&
+      tool === 'files.view_images@1' &&
+      Array.isArray(input?.paths) &&
+      input.paths.every((p) => typeof p === 'string')
+        ? input.paths.join(' · ')
+        : undefined) ??
+      (exact && tool === 'computer.action@1'
+        ? [input?.app, input?.method, input?.target]
+            .map((v) => plainApprovalText(v, 160))
+            .filter(Boolean)
+            .join(' · ')
+        : undefined) ??
+      (exact && interaction.definitionId.startsWith('browser.')
+        ? plainApprovalText(policy?.actionTarget, 512)
+        : undefined) ??
       (typeof input?.path === 'string'
         ? input.path
         : typeof policy?.reason === 'string'
@@ -775,7 +729,12 @@ export function NativeApproval({
               ? uiText('sendTheImageDescriptionToTheCurrent')
               : command !== undefined && verifiedPolicy.nativeWindows
                 ? uiText('thisCommandRunsAsTheCurrentWindows')
-                : (accessNote ?? (elevated ? shellOnceLabel(verifiedPolicy) : undefined))
+                : ((worktree
+                    ? options.find((o) => o.future)?.presentation.details[0]
+                    : undefined) ??
+                  recoveryNote ??
+                  accessNote ??
+                  (elevated ? shellOnceLabel(verifiedPolicy) : undefined))
         }
         operationKind={
           searchQuery

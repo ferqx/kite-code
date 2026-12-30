@@ -5,8 +5,8 @@ import { isAbsolute, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { resolverFile, security, sensitive } from './file-path-hazards';
 import { gitQuery, gitVerbOffset } from './git-read';
-
 import type { Hazard, ShellAction, ShellRisk } from './shell-risk-types';
+import { localGitConfiguration } from './shell-workspace-grant';
 
 export type { ShellAction } from './shell-risk-types';
 
@@ -108,6 +108,50 @@ function bunMutation(args: readonly string[]) {
   return args.some((a) => remoteVerbs.has(a));
 }
 
+// Distinguish a publication subcommand from arguments to a script or image.
+function publishes(program: string, args: readonly string[]) {
+  const before = args.slice(0, args.includes('--') ? args.indexOf('--') : args.length);
+  if (before.includes('--dry-run') && !before.includes('--no-dry-run')) return false;
+  let i = 0;
+  if (program === 'cargo' && before[0]?.startsWith('+')) i++;
+  while (before[i]?.startsWith('-')) {
+    const option = before[i++]!;
+    if (
+      [
+        '--registry',
+        '--prefix',
+        '--cwd',
+        '--context',
+        '--host',
+        '-H',
+        '--config',
+        '--directory',
+        '-C',
+        '--filter',
+        '--repo',
+        '-R',
+      ].includes(option)
+    )
+      i++;
+  }
+  const group = before[i++];
+  if (program === 'gh') {
+    while (before[i] === '-R' || before[i] === '--repo' || before[i]?.startsWith('--repo='))
+      i += before[i]!.includes('=') ? 1 : 2;
+  }
+  const verb = before[i];
+  if (program === 'gh')
+    return (
+      (group === 'pr' && verb === 'merge') ||
+      (group === 'release' && (verb === 'create' || verb === 'upload'))
+    );
+  if (['npm', 'pnpm', 'yarn', 'cargo', 'bun', 'dotnet'].includes(program))
+    return group === 'publish' || (group === 'npm' && verb === 'publish');
+  if (program === 'docker') return group === 'push' || (group === 'image' && verb === 'push');
+  if (program === 'twine') return group === 'upload';
+  return ['vercel', 'fly', 'wrangler', 'firebase'].includes(program) && group === 'deploy';
+}
+
 function gitConfigQuery(args: readonly string[]) {
   const rest = args.filter(
     (a) =>
@@ -166,27 +210,70 @@ export function collectHazards(
     const tail = args.slice(i + 1);
     const flags = tail.slice(0, tail.includes('--') ? tail.indexOf('--') : tail.length);
     const has = (flag: string) => flags.includes(flag);
-    const dry = has('--dry-run') || flags.some((v) => /^-[a-zA-Z]*n[a-zA-Z]*$/u.test(v));
+    // Ignore option-looking values and honor an explicit cancellation of dry-run.
+    const dry =
+      !has('--no-dry-run') &&
+      flags.some(
+        (v, index) =>
+          ![
+            '-e',
+            '--exclude',
+            '-o',
+            '--push-option',
+            '--receive-pack',
+            '--exec',
+            '--repo',
+          ].includes(flags[index - 1] ?? '') &&
+          (v === '--dry-run' ||
+            (verb === 'clean' ? /^-[dfiqxXn]*n[dfiqxXn]*$/u : /^-[qvufdnr]*n[qvufdnr]*$/u).test(v)),
+      );
     if (
       (verb === 'clean' && !dry) ||
       (verb === 'reset' && has('--hard')) ||
       (verb === 'rm' && !dry) ||
       (verb === 'restore' &&
-        ((!has('--staged') && !has('-S')) || has('--worktree') || has('-W'))) ||
+        ((!has('--staged') && !has('-S')) ||
+          has('--worktree') ||
+          flags.some((v) => /^-[SWp]*W[SWp]*$/u.test(v)))) ||
       (verb === 'checkout' &&
         (tail.includes('--') ||
           has('-f') ||
           has('--force') ||
+          has('--discard-changes') ||
+          has('-B') ||
           has('.') ||
           has('--ours') ||
           has('--theirs'))) ||
-      (verb === 'switch' && (has('-f') || has('--discard-changes'))) ||
-      (verb === 'branch' && (has('-D') || has('--delete'))) ||
+      (verb === 'switch' &&
+        (has('-f') ||
+          has('--force') ||
+          has('--discard-changes') ||
+          has('-C') ||
+          has('--force-create'))) ||
+      (verb === 'branch' && (has('-D') || has('--delete') || has('-f') || has('--force'))) ||
       (verb === 'stash' && ['drop', 'clear'].includes(tail[0] ?? '')) ||
       (verb === 'worktree' && tail[0] === 'remove')
     )
       add('data_loss');
     if (verb === 'push' && !dry) add('remote_change');
+    const forcedPush =
+      verb === 'push' &&
+      !dry &&
+      (flags.some((v) =>
+        /^(?:-[a-zA-Z]*f[a-zA-Z]*|--force|--force-with-lease(?:=.*)?|--mirror|--prune|--delete|-d)$/u.test(
+          v,
+        ),
+      ) ||
+        tail.some((v) => v.startsWith('+') || v.startsWith(':')));
+    if (
+      forcedPush ||
+      (verb === 'branch' && (has('-D') || has('-f') || has('--force'))) ||
+      (verb === 'rm' && !has('--cached')) ||
+      ['reset', 'restore', 'clean', 'checkout', 'switch', 'stash', 'worktree'].includes(verb ?? '')
+    ) {
+      for (const action of actions.slice(start))
+        if (action.reason === 'data_loss' || forcedPush) action.humanOnly = true;
+    }
     if (verb === 'credential' || verb === 'credential-store') add('sensitive_data');
     if (
       (verb === 'config' &&
@@ -300,6 +387,7 @@ export function collectHazards(
     (program === 'rsync' && args.some((a) => a.includes(':')))
   )
     add('remote_change');
+  const start = actions.length;
   if (program === 'gh' && githubMutation(args)) {
     const checkout =
       args[0] === 'workflow' &&
@@ -335,6 +423,8 @@ export function collectHazards(
     args.some((a) => remoteVerbs.has(a))
   )
     add('remote_change');
+  if (actions.length > start && publishes(program, args))
+    for (const action of actions.slice(start)) action.humanOnly = true;
   if (
     [
       'set-executionpolicy',
@@ -376,6 +466,40 @@ export function gitStatusEvidence(stdout: string, includeChanges: boolean) {
   return { branchStatus, changes: includeChanges ? entries : [] };
 }
 const inspectGit = promisify(execFile);
+
+// A bare repository inside this checkout needs no broker and no network.
+// This only narrows the inferred network. Review still sees a remote mutation.
+export async function offlineGitPush(
+  command: string,
+  root: string,
+  git: string,
+  signal: AbortSignal,
+) {
+  const push = /^git push ([A-Za-z0-9_][A-Za-z0-9_-]*) HEAD:refs\/heads\/[A-Za-z0-9_/-]+$/u.exec(
+    command,
+  );
+  if (!push || push[0] !== command) return false;
+  try {
+    const config = await localGitConfiguration(root, git, signal);
+    if (!config) return false;
+    const { records } = config;
+    const key = 'remote.' + push[1] + '.url\n';
+    const matches = records.filter((r) => r.startsWith(key));
+    if (matches.length !== 1) return false;
+    const path = matches[0]!.slice(key.length);
+    if (!/^\.\/[A-Za-z0-9_-][A-Za-z0-9_.-]*\.git$/u.test(path)) return false;
+    const target = resolve(root, path);
+    return (
+      (await lstat(target)).isDirectory() &&
+      (await realpath(target)) === target &&
+      (await lstat(resolve(target, 'HEAD'))).isFile() &&
+      (await lstat(resolve(target, 'objects'))).isDirectory()
+    );
+  } catch {
+    signal.throwIfAborted();
+    return false;
+  }
+}
 export async function shellRiskFacts(
   actions: readonly ShellAction[],
   cwd: string,

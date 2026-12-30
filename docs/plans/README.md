@@ -4,6 +4,12 @@
 
 ## 正在实施
 
+[统一工具审批](2026-12-30-unified-tool-consent.md)已接入文件、图片、网页、Shell、工作树创建、浏览器和应用审批。下文涉及任务、双人及工作区选项的旧规则只用于兼容原决定。
+
+[子 Agent MCP 权限与连接复用](2026-12-30-subagent-mcp-permissions.md)已补并发连接、授权失效、真实桌面冷重开与终端重连。平台与来源组合限制见[后续审查与验收](2026-12-30-subagent-mcp-permissions.md#后续审查与验收)。
+
+[工具、审批与子 Agent 权限](2026-12-30-tool-permissions.md)四阶段已接入默认 Service。本轮模型边界样例、TUI 补验与 Windows 实机限制见[审查修复与补充验收](2026-12-30-tool-permissions.md#审查修复与补充验收)。
+
 [将按需自动审核扩展到 Shell 以外的工具](2026-12-27-tool-risk-review.md)按实际操作复用危险 Shell 的审核逻辑，已接入受控审核和单次派发，平台与真实模型验收范围见计划。
 
 [PPT 画布编辑](2026-12-22-kite-office.md)覆盖 PPTX 编辑与保存。

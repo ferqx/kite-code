@@ -6,6 +6,8 @@
 
 默认宿主不再提供 Files 的 `outputDirectory` 或 `session_files` 上下文。Files 按真实路径读写。是否收集为附件取决于[最终回复链接、文件类型和本轮时间](../../business/output-collection.README.md#shell-文件交付)。既有记录、快照及备份不删除，历史附件仍沿准确 Artifact 引用读取。
 
+[外部文件审批](../files-approval.ts)分开签发准确位置读取和编辑许可。新卡只签发所示路径的许可。旧任务在已核实外部目录直接新建 TXT／CSV 的范围仍可匹配。[写入适配器](../full-access-files.ts)核父目录及目标，用不存在基线发布，避免审批后出现的同名文件被覆盖。[外部图片](../images/reader.ts)按整批路径与文件身份绑定，任一外部成员需审批时整批等待。见[外部文件回归](../../../../../apps/service/test/isolated/external-file-approval.test.ts)和[混合图片回归](../../../../../apps/service/test/isolated/tool-action-risk.test.ts)。
+
 ## 同文件连续编辑批次
 
 [批次选择](../../file-edit-batch-plan.ts)在实际模型回复进入顺序准入前固定候选集合；不跨其他调用重排。已登记的 `builtin.files/files.edit@2` 由 Service 核同一原生根、父目录、槽位和本次模型所见的完整 baseline，仅限普通编辑。预检和发布时均模拟逐项精确替换，检查跨边界匹配和全部替换的结果。没有共同版本或无法验证逐项等价时回到逐项顺序执行，允许后项匹配前项刚写入的文字。独立 Auto 审核沿原入口。可信 `file_edit_batch@1` 绑定原模型与全部成员，不修改模型工具参数。审批若发生，只签一次准确请求、不提供扩大授权。写入与编辑复用同一原文件授权契约，是否采用批次派发不改变授权标识；有效旧授权仍按原文件和会话核验，批量一次批准永不创建新授权。[授权重开交叉回归](../../../../../apps/service/test/isolated/external-file-approval.test.ts)核对原授权 ID、一次物理派发、两个原回执，以及撤销后的再次询问。增减行数基于通过同一前像核验的整文件合成结果计算；只交回计数，不向卡片展开源码，无法完成准确计数不猜测。各成员沿其真实策略复核，SQLite 只准 leader 派发，并在同一终态事务结算所有原调用；其余回执明确记录它们是被同一写入覆盖，不伪报第二次派发、文件产出或检查点。原生 `editBatch` 对同一前像定位全部替换，经原 CAS 一次发布；冲突零部分写入，确认失败沿未知效果处理。验证见[真实 Service 路由回归](../../../../../apps/service/test/isolated/full-external-files.test.ts)及[叶子回归](../../../test/isolated/files/files.test.ts)。 批次派发资格不影响真实结果结算：停止标记阻挡未派发成员，但不拦已知的整批结果。重开时，未提交回执的单次共享效果对所有原调用保持未知；持久回执已提交则保留完整配对。切换为逐项自动审核仅拆分从未派发的批次，撤销原卡，逐项核验当前内容。

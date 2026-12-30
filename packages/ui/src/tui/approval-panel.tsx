@@ -1,4 +1,9 @@
-import { approvalPolicy, type Interaction, readApprovalOptions } from '@kite-ai/client';
+import {
+  approvalPolicy,
+  type Interaction,
+  mcpApprovalIdentity,
+  readApprovalOptions,
+} from '@kite-ai/client';
 import { Box } from 'ink';
 import { terminalText } from './controller';
 import OverlayChoiceList from './ink/OverlayChoiceList';
@@ -34,14 +39,35 @@ export function TuiApprovalPanel({
     !Array.isArray(request.input)
       ? request.input
       : undefined;
-  const target = input && typeof input.path === 'string' ? input.path : undefined;
+  const mcp = card.definitionId?.startsWith('mcp.');
+  const identity =
+    mcp &&
+    request &&
+    typeof request === 'object' &&
+    !Array.isArray(request) &&
+    request.definitionId === card.definitionId &&
+    request.definitionVersion === card.definitionVersion
+      ? mcpApprovalIdentity(request.policy)
+      : undefined;
+  const display =
+    identity && (identity.toolName || identity.serverId === input?.serverId)
+      ? [identity.serverName, identity.toolName, identity.actionTarget].filter(Boolean).join(' · ')
+      : undefined;
+  const offered = readApprovalOptions(request, card);
+  const target =
+    offered.find((o) => o.access)?.target ??
+    (!mcp && input
+      ? [input.path, input.paths, input.url, input.urls, input.query, input.app]
+          .flatMap((v) => (Array.isArray(v) ? v : [v]))
+          .filter((v): v is string => typeof v === 'string')
+          .join(' · ')
+      : undefined);
   const summary =
     request && typeof request === 'object' && !Array.isArray(request)
       ? [request.command, request.title, request.summary, request.description, input?.command].find(
           (value) => typeof value === 'string',
         )
       : undefined;
-  const offered = readApprovalOptions(request);
   const scope =
     card.definitionVersion === '1' &&
     ['shell.execute', 'shell.command', 'shell.launch'].includes(card.definitionId) &&
@@ -115,15 +141,13 @@ export function TuiApprovalPanel({
         identity={`${card.id}:${card.revision}:${selected ?? 'none'}`}
       >
         {typeof card.definitionId === 'string' && (
-          <Text dimColor>{terminalText(card.definitionId)}</Text>
+          <Text dimColor>{terminalText(display ?? card.definitionId)}</Text>
         )}
-        <Text dimColor>{terminalText(card.sessionId)}</Text>
         {scopeText && <Text>{scopeText}</Text>}
         {target && <Text>{terminalText(target)}</Text>}
-        {typeof summary === 'string' && <Text>{terminalText(summary)}</Text>}
+        {!mcp && typeof summary === 'string' && <Text>{terminalText(summary)}</Text>}
         {selected !== undefined && options[selected] && (
           <Box flexDirection="column" flexShrink={0}>
-            <Text bold>{options[selected].label}</Text>
             {options[selected].description && <Text>{options[selected].description}</Text>}
           </Box>
         )}

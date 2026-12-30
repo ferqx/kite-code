@@ -4,9 +4,13 @@ Status: implemented
 
 ## Problem
 
+[子 Agent MCP 权限提案](../../proposed/architecture/2026-12-30-subagent-mcp-permissions.md)已在受限范围实施。保留独立委派判断和执行者本地证据。限定跨执行者复用已核实的同一查询。
+
 [原非 Shell 提案](../../proposed/architecture/2026-12-27-tool-risk-review.md)和[上下文提案](../../proposed/architecture/2026-12-28-approval-context.md)留下两条处理路径。相同分工只因措辞不同就可能直接执行或触发高风险审核。远端工具的命名与自述也不足以证明查询身份。原方案还把新旧摘要一路传到具体操作，导致同一运行里的审核规则需要逐次分辨。
 
 ## Decision
+
+[工具权限提案](../../proposed/architecture/2026-12-30-tool-permissions.md)已在默认 Service 局部实施。保留自由文本证据审核，为宿主结构化事件和有界查询分别减少重复审核。
 
 用户在 `7ef4d71af` 后明确要求启用新策略，随后要求一并移除旧兼容。[审核入口](../../../../packages/agent/src/execution/shell-review.ts)直接按操作领域选择本会话的证据审核。保留四级标准、已确认指令和证据表达。新建、权限刷新、恢复与子任务使用同一个[合同摘要](../../../../packages/agent/src/execution/action-assessment.ts)。只在[读取配置](../../../../apps/service/src/permission-configuration.ts)时检查合同一致性，不在运行或委派中传递旧策略标记。上述两篇提案中其他领域及历史评测结论保留各自范围。
 

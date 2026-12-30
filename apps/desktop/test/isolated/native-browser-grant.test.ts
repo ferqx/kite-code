@@ -61,9 +61,9 @@ function fixture() {
   const dispose = host.configureGrantContext({
     selectedScope: () => selected,
     describe: (id) => pages.get(id),
-    create(id) {
+    create(id, owner) {
       created.push(id);
-      add(id, selected, '');
+      add(id, owner, '');
     },
     close(id) {
       const page = pages.get(id);
@@ -1066,6 +1066,52 @@ test('URL-only grants cannot reclaim previously acquired human pages after manua
     await f.commitAuthorized(manual.requestId);
     expect(await f.acquire(manual.requestId, 'manual')).toMatchObject(identity);
     expect(page.attached).toBe(3);
+  } finally {
+    f.dispose();
+  }
+});
+
+test('verified parent selection creates an isolated child page and clears its pending grants', async () => {
+  const f = fixture();
+  try {
+    f.add('parent');
+    const child = { sessionId: 'child', taskRunId: 'run' };
+    const bound = { ...child, verifiedRootSessionId: scope.sessionId };
+    await expect(f.prepare(undefined, 'open', child)).rejects.toThrow('browser_page_scope_denied');
+    await expect(
+      f.prepare(undefined, 'open', { ...child, verifiedRootSessionId: 'sibling' }),
+    ).rejects.toThrow('browser_page_scope_denied');
+    const switching = await f.prepare(undefined, 'open', bound);
+    f.selected = { ...f.selected, sessionId: 'unrelated', viewSelection: 2 };
+    expect((await f.inspect(switching.requestId)).state).toBe('expired');
+    expect(f.created).toHaveLength(0);
+    f.selected = { ...f.selected, ...scope, viewSelection: 3 };
+    const first = await f.prepare(undefined, 'open', bound);
+    expect(first.page.kind).toBe('new');
+    await expect(f.prepare(first.requestId, 'open', child)).rejects.toThrow(
+      'browser_page_grant_intent_conflict',
+    );
+    await f.host.request({ op: 'clearSiteGrants', ...scope });
+    expect((await f.inspect(first.requestId)).state).toBe('cancelled');
+    const second = await f.prepare(undefined, 'open', bound);
+    await f.commitAuthorized(second.requestId);
+    expect(f.host.state(f.created[0]!)?.sessionId).toBe('child');
+    expect(f.pages.get('parent')?.attached).toBe(0);
+    await expect(f.acquire(second.requestId)).rejects.toThrow('grant');
+    await f.host.request({
+      op: 'acquire',
+      storeId: scope.storeId,
+      sessionId: child.sessionId,
+      executionId: 'browser-job',
+      browserId: 'open',
+      grantId: second.requestId,
+      grantExecutionId: 'original-tool',
+    });
+    const id = f.created[0]!;
+    expect(f.host.allowsNavigation(id, 'https://example.test/new')).toBe(true);
+    expect(f.host.allowsNavigation(id, 'https://other.test/new')).toBe(false);
+    await f.host.request({ op: 'clearSiteGrants', ...scope });
+    expect(f.host.allowsNavigation(id, 'https://example.test/new')).toBe(false);
   } finally {
     f.dispose();
   }

@@ -1,7 +1,9 @@
 import {
   type Interaction,
+  mcpApprovalIdentity,
   readApprovalOptions,
   requiresInteractionAttachment,
+  visibleApprovalCards,
 } from '@kite-ai/client';
 import { Box, useInput, usePaste, useStdout } from 'ink';
 import {
@@ -309,7 +311,25 @@ function TuiSessionView({
   useEffect(() => {
     setPanelIndex(0);
   }, [state.panel, state.sessionId]);
-  const cards = state.snapshot?.interactions.filter((i) => i.state === 'pending') ?? [];
+  function approvalTarget(item: Interaction) {
+    const request = item.request;
+    if (!request || typeof request !== 'object' || Array.isArray(request)) return item.definitionId;
+    if (item.definitionId.startsWith('mcp.')) {
+      const identity = mcpApprovalIdentity(request.policy);
+      return identity
+        ? [identity.serverName, identity.toolName].filter(Boolean).join(' · ')
+        : 'MCP';
+    }
+    const target = readApprovalOptions(request, item).find((option) => option.access)?.target;
+    if (target) return item.definitionId + ' · ' + target;
+    const input = request.input;
+    const path = input && typeof input === 'object' && !Array.isArray(input) && input.path;
+    return typeof path === 'string' ? item.definitionId + ' · ' + path : item.definitionId;
+  }
+  const cards = visibleApprovalCards(
+    state.snapshot?.interactions.filter((i) => i.state === 'pending') ?? [],
+    (item) => interactionKey(item) === selectedCard,
+  );
   const selectedTarget = selectedCard
     ? JSON.stringify(JSON.parse(selectedCard).slice(0, 4))
     : undefined;
@@ -595,7 +615,8 @@ function TuiSessionView({
     !chooser &&
     !cardChooser;
   const selectedSource = sourceChoices.get(approvalKey);
-  const offeredApprovalOptions = card?.kind === 'approval' ? readApprovalOptions(card.request) : [];
+  const offeredApprovalOptions =
+    card?.kind === 'approval' ? readApprovalOptions(card.request, card) : [];
   const approvalAnswers = [
     ...offeredApprovalOptions.map((option) =>
       option.kind === 'once' ? 'approve' : `approve ${option.optionId}`,
@@ -1165,16 +1186,13 @@ function TuiSessionView({
                     {t('] original Session')} {terminalText(item.sessionId)} · Store{' '}
                     {terminalText(item.originStoreId)} {t('· revision')} {item.revision}
                   </>
+                ) : item.kind === 'approval' ? (
+                  <>
+                    {t('Approval')} · {terminalText(approvalTarget(item))}
+                  </>
                 ) : (
                   <>
-                    {t(
-                      item.kind === 'approval'
-                        ? 'Approval'
-                        : item.kind === 'plan_review'
-                          ? 'Plan review'
-                          : 'Question',
-                    )}{' '}
-                    ·{' '}
+                    {t(item.kind === 'plan_review' ? 'Plan review' : 'Question')} ·{' '}
                     {terminalText(
                       String(
                         (item.request &&

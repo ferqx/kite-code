@@ -1,11 +1,15 @@
+import { recoveryApproval } from '../../execution-runtime/recovery-approval';
 import { canonicalJson } from '../../json';
 import { supportsAction } from '../../permissions/action-risk';
 import { dispatchScopeLeaves } from '../../permissions/dispatch-scope';
+import { mcpEffectProof, mcpQueryEvidence } from '../../permissions/mcp-evidence';
 import type { DispatchInput, ShellReviewInput, ShellReviewRecord } from '../port';
 import { AgentError, type Json } from '../types';
 import { actionReviewHistory } from './action-review-history';
 import { currentTarget } from './authorization-policy-evidence';
 import { verifyHostControlReads } from './host-control-dispatch';
+import { refusedMcpEffect } from './interaction-operations';
+import { queryEpoch as mcpEpoch, originalQuery } from './mcp-query-evidence';
 import type { SqliteOperations } from './operations';
 import { hash, type Row } from './operations/contracts';
 import { shellAuthority } from './shell-authority';
@@ -29,7 +33,14 @@ function scope(
   effect?: string,
   reuse = false,
   restore = false,
+  reviewerDigest?: string,
 ) {
+  // Keep the revocation sequence separate from user_evidence. Clearing a
+  // positive cache entry must never clear a refusal or permit another vote.
+  const queryEpoch =
+    includeHistory && String(job.adapter_id).startsWith('mcp.') ? mcpEpoch(db, job) : '';
+  if (reviewerDigest && (!queryEpoch || !/^[a-f0-9]{64}$/.test(reviewerDigest)))
+    throw new AgentError('action_review_target_changed');
   const authority = shellAuthority(db, job);
   const answers = reviewAnswers(authority.questionAnswers);
   const collect = (material || includeHistory) && !authority.pending;
@@ -148,6 +159,7 @@ function scope(
   if (reuse && collect && !evidence?.decision)
     throw new AgentError('action_review_context_unverifiable');
   return {
+    queryEpoch,
     issuing: evidence?.decision,
     digest: includeHistory
       ? (query ? 'history:query:' : 'history:') +
@@ -158,7 +170,9 @@ function scope(
           evidence?.witness ?? null,
           effects?.witness ?? null,
           ...(previous ? [previous.witness] : []),
-        ])
+        ]) +
+        (reviewerDigest ? ':reviewer:' + reviewerDigest : '') +
+        queryEpoch
       : digest,
     context,
     description,
@@ -220,6 +234,7 @@ export function shellReview(db: SqliteOperations, input: ShellReviewInput): Shel
       earlierTurns,
       history,
       issuing,
+      queryEpoch,
       taskEffects: counts,
       precedingEffects: previous,
     } = scope(
@@ -231,7 +246,12 @@ export function shellReview(db: SqliteOperations, input: ShellReviewInput): Shel
       input.action?.effect,
       !!input.action && !!input.actionHistory && !!input.decisionContext,
       !!input.action && !!input.actionHistory && !!input.decisionContext && !!input.restoreEvidence,
+      input.queryReviewerDigest,
     );
+    const reused =
+      typeof prior?.context_digest === 'string' &&
+      /:origin:([0-9a-f]{64})$/.exec(prior.context_digest);
+    const expectedDigest = reused ? digest + reused[0] : digest;
     if (!prior) {
       if (input.result || input.lookupOnly) throw new AgentError('shell_review_unavailable');
       if (input.action) {
@@ -256,6 +276,7 @@ export function shellReview(db: SqliteOperations, input: ShellReviewInput): Shel
         const denied = db.row(
           `SELECT 1 FROM shell_review r JOIN execution e ON e.id=r.execution_id
           WHERE r.state='reject' AND r.action_domain IS NOT NULL AND r.action_effect=? AND r.user_evidence=?
+          AND (r.action_domain<>'mcp' OR (r.ended_at IS NOT NULL AND json_type(r.assessment_json)='object'))
           AND e.origin_store_id=? AND e.root_work_command_id=? AND e.root_session_id=? LIMIT 1`,
           effect,
           evidence,
@@ -263,13 +284,44 @@ export function shellReview(db: SqliteOperations, input: ShellReviewInput): Shel
           target.root_work_command_id!,
           target.root_session_id!,
         );
-        if (denied) {
+        if (denied || refusedMcpEffect(db, target, input.mcpEffectProof)) {
           db.run(
             "UPDATE shell_review SET state='reject',reason='action_review_repeated',ended_at=? WHERE execution_id=?",
             Date.now(),
             input.executionId,
           );
           return { state: 'reject' as const, reason: 'action_review_repeated' };
+        }
+        if (
+          domain === 'mcp' &&
+          queryEpoch &&
+          input.queryEvidence &&
+          input.decisionContext &&
+          target.run_id &&
+          !counts?.unresolved &&
+          !previous?.unresolved
+        ) {
+          const original = originalQuery(
+            db,
+            target,
+            {
+              user_evidence: evidence,
+              action_effect: effect,
+              action_fingerprint: fingerprint,
+              policy: input.revision,
+            },
+            input,
+          );
+          if (original) {
+            db.run(
+              "UPDATE shell_review SET state='approve_once',reason='mcp_query_evidence_reused',assessment_json=?,context_digest=?,ended_at=? WHERE execution_id=? AND state='pending'",
+              original.assessment,
+              digest + ':origin:' + original.binding,
+              Date.now(),
+              input.executionId,
+            );
+            return { state: 'approve_once' as const, reason: 'mcp_query_evidence_reused' };
+          }
         }
       } else
         db.run(
@@ -299,7 +351,7 @@ export function shellReview(db: SqliteOperations, input: ShellReviewInput): Shel
       prior.policy !== input.revision ||
       prior.binding !== input.binding ||
       Number(prior.attempt) !== input.attempt ||
-      prior.context_digest !== digest
+      prior.context_digest !== expectedDigest
     )
       throw new AgentError('shell_review_target_changed');
     if (input.result) {
@@ -365,7 +417,17 @@ export function verifyShellReview(db: SqliteOperations, job: Row, input: Dispatc
     ].includes(auth.snapshot.namespace)
   ) {
     for (const { data } of dispatchScopeLeaves(auth.snapshot, 'shell_review_target_changed')) {
-      if (data.mode === 'auto' && object(data.capability)?.shellRiskFingerprint)
+      const cap = object(data.capability);
+      if (cap?.shellHumanOnly) {
+        // verifyInteractionDispatch has already checked the accepted answer and its owner.
+        if (
+          !auth.interactionId ||
+          auth.grant ||
+          auth.policyEvidenceId ||
+          auth.executionConfirmation
+        )
+          throw new AgentError('interaction_decision_required');
+      } else if (data.mode === 'auto' && cap?.shellRiskFingerprint)
         throw new AgentError('shell_review_unavailable');
     }
   }
@@ -377,6 +439,32 @@ export function verifyActionReview(db: SqliteOperations, target: Row, input: Dis
   const record = auth.actionReviewBinding
     ? db.row('SELECT * FROM shell_review WHERE execution_id=?', input.executionId)
     : undefined;
+  const effect =
+    target.kind === 'tool' && /^(?:mcp|browser)\./.test(String(target.adapter_id))
+      ? mcpEffectProof(auth.snapshot)
+      : undefined;
+  if (refusedMcpEffect(db, target, effect)) throw new AgentError('approval_denied');
+  const metadata =
+    record &&
+    /:reviewer:([0-9a-f]{64}):clear:[0-9]+(?::origin:([0-9a-f]{64}))?$/.exec(
+      String(record.context_digest),
+    );
+  const reviewer = metadata?.[1];
+  const source = metadata?.[2];
+  if (source && record && reviewer) {
+    const evidence = mcpQueryEvidence(auth.snapshot, String(record.action_fingerprint));
+    if (
+      !evidence ||
+      !originalQuery(
+        db,
+        target,
+        record,
+        { queryEvidence: evidence.local, queryReviewerDigest: reviewer },
+        source,
+      )
+    )
+      throw new AgentError('action_review_target_changed');
+  }
   if (
     auth.actionReviewBinding &&
     (!record ||
@@ -398,7 +486,9 @@ export function verifyActionReview(db: SqliteOperations, target: Row, input: Dis
           String(record.action_effect),
           /^history:(?:query:)?decision:/.test(String(record.context_digest)),
           /^history:(?:query:)?decision:proof:/.test(String(record.context_digest)),
-        ).digest)
+          reviewer,
+        ).digest +
+          (source ? ':origin:' + source : ''))
   )
     throw new AgentError('action_review_target_changed');
   let matched = false;
@@ -566,6 +656,35 @@ function recover(
   if (input.lookupOnly) return { state: 'pending' };
   if (!input.result) throw changed();
   const review = input.result;
+  const approval = recoveryApproval(request.proposal, raw);
+  if (approval && review.decision === 'approve_once') {
+    const card = db.row(
+      `SELECT i.revision, i.request_json FROM interaction i WHERE i.id=? AND i.execution_id=?
+       AND i.kind='approval' AND i.definition_id='shell.command' AND i.definition_version='1'
+       AND i.attempt=? AND i.state='answered' AND i.accepted_decision_revision=i.revision
+       AND i.origin_store_id=? AND i.session_id=? AND i.input_digest=? AND i.policy_revision=?
+       AND json_extract(i.answer_json,'$.kind')='approval'
+       AND json_extract(i.answer_json,'$.decision')='approve'
+       AND json_extract(i.answer_json,'$.optionId')='once'`,
+      `shell-recovery-${input.binding}`,
+      job.id!,
+      job.attempt!,
+      input.expectedStoreId,
+      job.session_id!,
+      input.inputDigest,
+      input.binding,
+    );
+    if (
+      !card ||
+      card.request_json !== canonicalJson(approval) ||
+      job.interaction_binding_json !==
+        canonicalJson({
+          interactionId: `shell-recovery-${input.binding}`,
+          decisionRevision: String(card.revision),
+        })
+    )
+      throw changed();
+  }
   if (
     review.decision === 'approve_once' &&
     (review.assessment?.recovery !== 'safe_to_repeat' ||

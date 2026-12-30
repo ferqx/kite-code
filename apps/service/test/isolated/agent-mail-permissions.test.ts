@@ -66,6 +66,9 @@ for (const mode of ['accept_edits', 'auto'] as const) {
     const history = historyReview(false);
     const assignments = historyReview(true);
     let selectHistory = false;
+    let continueCurrent = false;
+    const sameWork = 'Check the March item.';
+
     const host = createDefaultProcessConfiguration({
       profile,
       userConfigurationPath,
@@ -94,6 +97,16 @@ for (const mode of ['accept_edits', 'auto'] as const) {
           const action = parentActions.get(input.content)!;
           parentActions.delete(input.content);
           yield* action;
+        } else if (
+          continueCurrent &&
+          (await store.getExecution(request.requestId))?.originCommandId === 'same-work'
+        ) {
+          const child = (
+            await store.listStableAgents({ ...identity, extensionId: 'builtin.task' })
+          ).items.at(-1)!;
+          const target = `a${child.seq}`;
+          continueCurrent = false;
+          yield* call('follow_up_agent', { target, message: sameWork });
         } else {
           yield { type: 'text_delta', text: 'Recorded.' };
           yield finish('stop');
@@ -335,6 +348,33 @@ for (const mode of ['accept_edits', 'auto'] as const) {
       expect(await mailTo(identity)).toHaveLength(1);
       expect(await mailTo(childIdentity)).toHaveLength(1);
       expect(reviews).toHaveLength(0);
+
+      if (mode === 'accept_edits') {
+        continueCurrent = true;
+        await begin(
+          'same-work',
+          'Delegate March and ask for the same check again.',
+          call('spawn_agent', {
+            task_name: 'March check',
+            message: sameWork,
+            agent_type: 'explore',
+          }),
+        );
+        await settled('same-work');
+        expect(continueCurrent).toBe(false);
+        const work = (await store.listExecutions('root')).filter(
+          (row) => row.rootWorkCommandId === 'same-work',
+        );
+        expect(work.find((row) => row.definitionId === 'task.follow_up')).toMatchObject({
+          status: 'succeeded',
+          authorization: { dispatched: true },
+        });
+        expect(
+          (await store.listInteractions(identity)).interactions.filter(
+            (row) => row.definitionId === 'task.follow_up',
+          ),
+        ).toHaveLength(1); // Only the earlier new task required a human.
+      }
 
       await initializeLivePermissionFixture({
         ...identity,

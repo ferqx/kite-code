@@ -20,7 +20,7 @@ import { isWorkerCleanupFailure } from '../platform/process/owned-worker';
 import { bindMcpLabel, bindToolInputValidator } from '../tool-behavior';
 import { McpAdapterError } from './errors';
 import { createPluginCatalogue, type PluginCatalogueQuery } from './plugin-catalogue';
-import { deliverMcpToolResult } from './result-delivery';
+import { boundedMcpRead, deliverMcpToolResult } from './result-delivery';
 import { mcpUnconfirmedContent } from './result-feedback';
 import { createMcpSchemaValidation } from './schema-validation';
 import { captureSkillReader } from './skill-reader';
@@ -774,6 +774,8 @@ export function createMcpAdapter(options: McpAdapterOptions) {
                 }
                 let attempted = false;
                 try {
+                  // Dynamic bindings must agree across the parent/child contract.
+                  boundedMcpRead(context);
                   const result = await request(async () => {
                     assertFresh();
                     if (admitToolCall) await admitToolCall(binding, { signal: context.signal });

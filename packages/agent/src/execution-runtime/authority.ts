@@ -61,6 +61,7 @@ export function hostExecutionScope(
     if (
       requireNativeUserProcess &&
       (!leaf.nativeUserProcess ||
+        (leaf.mode !== 'full' && context.dispatchAuthorization?.directApproval !== 'human') ||
         !leaf.executionScope ||
         typeof leaf.executionScope !== 'object' ||
         Array.isArray(leaf.executionScope) ||
@@ -122,7 +123,7 @@ export function verifyShellRisk(context: JobContext, fingerprint: string | undef
       cap &&
       typeof cap === 'object' &&
       !Array.isArray(cap) &&
-      data.mode !== 'full' &&
+      (data.mode !== 'full' || cap.shellHumanOnly === true) &&
       cap.shellRiskFingerprint !== fingerprint
     )
       throw new AgentError('shell_review_target_changed');

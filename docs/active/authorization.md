@@ -1,10 +1,27 @@
 # 授权溯源 / Authorization Traceability
 
+[统一工具审批](../plans/2026-12-30-unified-tool-consent.md)中，普通工具默认「允许一次」。可复用时提供「允许后续执行」，在同一会话的主 Agent 和符合条件的直接子 Agent 间生效，包括稍后加入者。核实网站来源或应用后，审批卡只提供「允许访问此网站」或「允许操作此应用」和拒绝。授权在当前会话内有效，切换来源或应用时单独确认。
+
 [脱敏轨迹导出](../../apps/desktop/electron/trajectory-diagnostic-export.ts)沿用原会话与固定快照读取权限，单独构造仅供离线排障的包。导出诊断与复制材料互斥，不增加第三方 Trace 权限，不启用网络发送，离线文件不授予原记录或执行权限。
 
 状态：active
 读取时机：修改授权逻辑、安全审计、CLI/TUI 授权入口变更时
 验证：`bun test packages/agent/test/isolated/permissions/policy.test.ts apps/service/test/isolated/shell-configuration.test.ts apps/service/test/isolated/web-permissions.test.ts packages/agent/test/isolated/execution/authorization-check.test.ts`；旧 Kernel/SAQ 对应验证继续保留 `bun test packages/agent-kernel/test packages/builtin-runtime/test packages/runtime-host/test tests/runtime tests/policies`
+
+## 跨模式决策与复用
+
+同一服务的待决连接仅在原工作、来源、同一模型步骤和实际委派均匹配时可交接。借用路径只执行已核实的本地搜索，连接尚未发布时不授予远端操作。动态定义由[原持有者](../../packages/agent/src/execution/definition-owner.ts)核实。共享查询按[原答复和当前策略](../../packages/agent/src/storage/sqlite/task-read-group.ts)分别判定，旧肯定证据不得越过当前限制。拒绝关联键独立于可变的只读许可。
+
+[子 Agent MCP 权限与连接复用](../plans/2026-12-30-subagent-mcp-permissions.md)已接入宿主核实的隔离匿名 HTTP 范围。根会话选择「允许后续执行」后，`builtin.mcp.task-connection` 的新授权绑定 `liveOwnerExecutionId`，可供该会话当前及后续轮次新建的直接子任务借用。旧卡仍限原任务。派发事务回查原审批、Job、委派、根工作、主体及撤销状态。借用资格不替代业务许可。跨执行者仅允许宿主登记的同范围封闭查询按[证据规则](../../packages/agent/src/storage/sqlite/permission-grants.README.md)分别消费。已核实拒绝在同一根工作内优先于模式切换和复用。匿名连接拒绝按服务器、配置和来源关联，换子任务或本地连接键不能重问，不能用该摘要反向授权。没有证明的服务保留原路径。
+
+范围许可在回答、接纳、首次派发三个时点核对。首次必须携带原授权与对应范围。清除或适用的引导撤销可阻止已答未接纳的范围决定，缺失凭据不得改为单次批准。子任务续作保留可证明的原角色上限，任务许可按实际 Run 失效。见[持久化契约](../../packages/agent/src/storage/sqlite/permission-grants.README.md)和[子任务约束](../../packages/agent/src/extensions/task/README.md)。
+
+[默认 Service](../../apps/service/src/permission-configuration.ts)根据[实际操作](../../apps/service/src/tool-action-risk.ts)先拦截识别到的明文凭据与受保护输入，识别到最终外发、支付或破坏性动作时保留一次人工条件。审批不扩大工具、信任、角色与执行器上限。Full 无法约束任意原生进程内部行为。用户拒绝、模型拒绝、审核失败、已派发与结果未知分开记录。不把模型判断转为会话许可。
+
+[受管工作树](../../packages/agent/src/storage/sqlite/worktree-authorization.ts)仅在工作区写入、无网络、未指定位置且策略没有独立人工要求时接受默认创建的直接决定。持久层复核原父执行、配置、默认目标、步骤与工作身份，显式位置不得消费此决定。[任务、会话、工作区与只读组授权](../../packages/agent/src/storage/sqlite/permission-grants.README.md)共用原卡和派发事务。工作引导撤销已有任务范围。旧组合授权仅绑定原两个接收者。新卡以同用户、工作区和根会话下的一份许可为准。普通工具比较各自的范围摘要和当前绑定。跨注册 MCP 还需共同只读证明和相同输入。原答复接纳后，等待者与后加入者只取得各自的单次答复。撤销在派发前复核。单条撤销记录 revoke，仅显式清空记录 clear。对可共享的 MCP 查询，同一工作中相同效果的待办一并拒绝。指定应用的 shell.command Job 通过已派发的原父工具核对委派关系，独立动作确认继续逐项判断。
+
+[MCP 查询证据](../../packages/agent/src/storage/sqlite/shell-review.ts)只在受限候选存在、同一执行策略和身份、相同输入效果与审核指纹、用户证据未变、先前低风险且明确授权的审核已实际成功派发时复用。当前动作保留自己的审核绑定和派发验证，复用记录不能作为下一份原始证明。复用与最终派发均核对根会话和执行会话的清除序号。清除使旧正向证据失效，不重置拒绝记录。人工许可、工具只读注解或操作名称本身均不能代替首次审核。新目标、新输入和具有未决效果的调用仍独立判断。
+
 
 相关：[Agent Note 0118](../../.agents/notes/implemented/feature/2026-08-18-trusted-workspace-unrestricted-file-access.md)、[Agent Note 0119](../../.agents/notes/implemented/bug-fix/2026-08-18-acknowledged-host-shell-availability-fallback.md)、[Agent Note 0131](../../.agents/notes/implemented/simplification/2026-08-24-whole-workspace-sandbox-admission.md)、[Agent Note 0132](../../.agents/notes/implemented/feature/2026-08-24-sensitive-external-paths-use-exact-approval.md)、[Agent Note 0133](../../.agents/notes/implemented/feature/2026-08-24-mode-aware-sensitive-external-authorization.md)、[Agent Note 0137](../../.agents/notes/implemented/bug-fix/2026-08-25-shell-sandbox-durable-approval-queue.md)、[Agent Note 0138](../../.agents/notes/implemented/simplification/2026-08-25-silent-session-format-compatibility.md)、[Agent Note 0189](../../.agents/notes/implemented/bug-fix/2026-09-17-auto-review-uncertain-shell.md)、
 `tool-gated-autonomy.md`、`cancel-resume-cleanup.md`、`plan-mode-implementation.md`。
@@ -15,7 +32,7 @@
 
 ## 新运行的宿主授权与危险 Shell 审核
 
-默认 Service 为新运行分开保存 Shell 审核标记与其他工具的策略摘要。有效 Auto 才按[实际注册和操作](../../apps/service/src/tool-action-risk.ts)生成审核事实。独立访问许可不能授权后续操作，模型批准不生成前缀或会话许可。
+默认 Service 为新运行分开保存 Shell 审核标记与其他工具的策略摘要。三档均按[实际注册和操作](../../apps/service/src/tool-action-risk.ts)生成必要事实，只有有效 Auto 进入独立模型审核。独立访问许可不能授权后续操作，模型批准不生成前缀或会话许可。
 
 [C 组收敛](../plans/2026-12-28-approval-context.md#c-组收敛与验收)的 MCP 和委派审核已在默认 Service 的新运行启用。它使用执行会话的时间线与当前提案，只有用户指令、实际答复提供授权。当前委派的有效限制可以缩小范围。名称、执行者和角色分别解释。审批结果只对已核验的当前操作有效。Shell 仍依原有策略和会话记录审核。
 
@@ -43,7 +60,7 @@ Shell 的[能力声明](../../packages/agent/src/shell-access.ts)只表达需求
 
 [macOS 隔离执行](../../packages/agent/src/jobs/README.md)区分只读、测试副本、Auto 脚本副本的受限差异写回和受控出站。人工许可与模型历史分开核对。GUI、浏览器、MCP 以及 Windows 原生进程各用自身范围，不继承副本或代理的隔离承诺。
 
-受信任工作区中的[原装 Git Bash](windows-shell-sandbox.md)按当前非提升用户的文件及网络权限运行。Auto 允许普通命令直接执行，只有命中危险效果的实际 Job 进入审核。已绑定的 Git 和 rg 只读查询不启动 Bash。原装进程向审核器提供真实权限，工作区内修改模式的单次确认卡也显示该范围。策略修订会使旧 Auto 待批卡失效，不影响已经派发的任务。
+受信任工作区中的[原装 Git Bash](windows-shell-sandbox.md)按当前非提升用户的文件及网络权限运行。固定 Git 和 rg 的受管查询不启动原装进程。工作区内修改和 Auto 在原装 Job 处单次人批，显示实际原生范围。已派发任务保持原授权。
 
 字面文件选择只描述副本可能需要的文件。包含删除的复合命令以及指定目标的 Git 清理、还原仍按[真实效果](execution-boundary.md)审核。清理预演和指向当前目录的 \`git -C .\` 沿用对应的查询或变更判据。跨目录或更换仓库配置时保留目标复核。见[真实模型验证](../../tests/e2e/live/model/README.md#危险-shell-自动审批)。
 
@@ -61,7 +78,7 @@ Shell 的[能力声明](../../packages/agent/src/shell-access.ts)只表达需求
 
 普通工作区进程的恢复在独立审核前后检查工作区元数据，变化或无法完整核实均停止。本次安装文件补权仅适用于具有隔离读边界的进程。项目测试副本只可按该次进程的内核拒绝记录申请一个明确的安装文件，复核身份后仍在隔离副本中运行。
 
-除常规风险条件，第二次启动还要求至少中等任务授权和明确可安全重复整条命令的裁决。复核用户追加输入、模式、信任、目标和原进程身份后，仅原 Job 能启动一个新进程。若需要离开沙箱，需核对以当前用户身份在真实目录访问文件及网络的影响。若宿主登记了 Kite 自带运行文件，审批材料和本次授权范围必须包含这些文件可能变为可写的影响。任何自定义保护或只读配置均阻止原生恢复。不可取消的既有影响、禁止、撤回、证据变化和审核不可用都会阻止启动。取消、重开、轮询、审批超时及第二次失败均不再触发恢复。参见[存储约束](../../packages/agent/src/storage/README.md)和[恢复测试](../../apps/service/test/isolated/shell-recovery.test.ts)。
+除常规风险条件，第二次启动还要求至少中等任务授权和明确可安全重复整条命令的裁决。复核用户追加输入、模式、信任、目标和原进程身份后，仅原 Job 能启动一个新进程。若需要离开沙箱，需核对以当前用户身份在真实目录访问文件及网络的影响。若宿主登记了 Kite 自带运行文件，审批材料和本次授权范围必须包含这些文件可能变为可写的影响。任何自定义保护或只读配置均阻止原生恢复。不可取消的既有影响、禁止、撤回、证据变化和审核不可用都会阻止启动。取消、重开、轮询、审批超时及第二次失败均不再触发恢复。参见[存储约束](../../packages/agent/src/storage/README.md)和[恢复测试](../../apps/service/test/isolated/shell-recovery.test.ts)。 拟使用原生用户进程或 local_ip 监听时，独立安全判断通过后还需[本人准确许可](../../packages/agent/src/execution-runtime/recovery-approval.ts)。准备副本超限且未启动时同样适用。
 
 2026-12-24 起，危险 Shell 的单次审核按[本次决定](../../.agents/notes/implemented/architecture/2026-12-24-rust-sandbox-shell-review.md)执行。新执行以[当前权限模式](../handbook/features/tools-and-approvals.md#权限模式)为准。下文涉及模型审核、模型授予的复用权限、重试或转交审核的条目仅用于解释旧记录。人工确认、独立限制、信任、资源占用、取消、最终事务和已派发操作的恢复仍生效。
 
@@ -81,7 +98,7 @@ Shell 的[能力声明](../../packages/agent/src/shell-access.ts)只表达需求
 
 可信工作区内的[只读查询](../../packages/agent/src/permissions/workspace-shell-read.ts)由 Shell 宿主根据当前根、工作目录、默认离线范围、命令语法与实际启动程序判断。POSIX 可合并多行字面量查询、固定格式输出和工作区文件存在性判断；任一段无法证明时整条调用沿原审核流程，不单独执行已识别部分。只有完整查询沿 `safeRead` 直接执行。Tool 与派发 Job 分别核对各自证明，沿用父子权限交集、信任修订和命令摘要。Auto 在需要语义判断时按完整任务、具体效果和明确限制审核。授权证据不足应归为 uncertain，明确越界仍为 exceeded。技术失败不会转为批准。
 
-Shell 只读证明按固定 rg 的实际参数取值消费，执行 hooks、外部解压及未知参数不能借 safeRead 绕过普通审核。该分类不再充当只读子角色的调用门禁。当前默认 explore 的只读要求作为冻结的可信任务指导传给子模型；Shell 继承父会话当前审批策略、权限交集和普通 OS 范围，不增加专属逐项语义审核或 OS 禁写／禁网上限。Full 下角色只读是任务约束，不是后端禁写保证；主会话 Planning 业务门禁仍独立。准确命令授权区分无截止时限与显式期限，同名 Model 不参与 Shell 描述。源码与回归归[权限 owner](../../packages/agent/src/permissions/README.md)。
+Shell 只读证明按固定 rg 的实际参数取值消费，执行 hooks、外部解压及未知参数不能借 safeRead 绕过普通审核。[子任务权限](../../apps/service/src/child-permissions.ts)在根模式与角色工具交集内核验受限执行范围。explore 在 Full 下仍须有可信命令摘要及离线只读执行路径。general 不继承主任务原生 Full。保留 Planning、独立人工和硬拒绝。准确命令授权区分无截止时限与显式期限，同名 Model 不参与 Shell 描述。源码与回归归[权限 owner](../../packages/agent/src/permissions/README.md)。
 
 正式 Service/Client 经唯一 Agent 的原权限、人工/模型交互和最终 dispatch 事务执行。界面三策略为 `accept_edits` 请求批准、`auto` 自动审核、`full` 完全访问；正式类型、HTTP/IPC、持久控制和调用者均已退役 raw `ask`，旧输入/控制记录失败关闭，不映射为其他模式。正式 Shell 的范围请求与 `web_fetch` network 描述均经该链，固定危险拒绝先于所有模式；Scope 来自可信宿主描述与最终接纳快照，调用输入不能签发 grant。原审核拒绝原因由公共 Execution 的 `authorization.check`与 Tool `result.details.reason` 保存，TUI 结果读取和 Native 原回执可展示，私有适配器错误正文不进入该 reason。实际产品、owner 与验证归[手册](../handbook/features/tools-and-approvals.md)、[Service](../../apps/service/README.md#默认-shell-装配)与[Jobs owner](../../packages/agent/src/jobs/README.md)。
 
@@ -112,7 +129,7 @@ Shell 输入不接收 `gui`。macOS 仅允许[内置桌面应用操作](#内置�
 
 当前 Store formatMajor=1，使用本轮独立 reviewed baseline。profile.json 的 schemaChecksum 在打开 SQLite 前排除不匹配的历史结构，数据库仍独立核完整 schema/checksum；不转换、清空或改写原库。API 保持 `/v1` 并原位替换字段，不保留旧答案／旧回执 reader；Tool／Job 定义和 worktree worker 协议版本保持。具体消费及撤销合同归[grant owner](../../packages/agent/src/storage/sqlite/permission-grants.README.md)。
 
-配对桌面端在实际 `browser.open` 和 `browser.navigate` 派发前按 HTTP(S) 来源请求人工许可。单次选择仅覆盖当次调用。`builtin.browser.session` 同时绑定这两项工具，按来源或全站范围在同会话复用。网页触发的跨来源主框架跳转在未获全站许可时停止，其他内部操作不重复审批。可信capability工厂及policy双重核固定builtin.browser@1定义，保真实effects和硬能力、页面／任务／租约／取消／unknown约束；Service／Workflow不把审批重新加回，也不把网络输入伪装只读。Native新任务正常释放控制并final，不装配人工等待／Continue；新消息新Run在VM准入前等原Job准确收口，只以真实acquire保留的私有pageId／incarnation重新绑定原页，URL不代替身份，新引用重新取得；同URL别页、身份替换或缺页不能作为替代。Main网页所有权独立于租约／任务，观察切换不关闭网页。 Native 用户停止浏览器任务时，经同 Store、同 Session、同主体和页面代次校验，取消该租约绑定的原 Run。模型只可释放自己的浏览器控制。旧拒绝、Question和unknown不转为新控制权，原安全事实和历史格式保留。
+配对桌面端在实际 `browser.open` 和 `browser.navigate` 派发前按 HTTP(S) 来源请求人工许可。新卡只签发单站会话授权。`builtin.browser.session` 同时绑定打开和导航，按来源复用。旧单次决定不扩权，旧全站许可只保留历史记录，不再列为有效授权、复用或派发。旧卡只提交原始单站选项。子 Agent 复用来源时仍按子会话独立创建和持有页面。配套 Service 核实委派关系后，Main 可按选中的根会话接纳直接子会话创建页面，清除网站许可同时收回这些页面的导航授权。网页触发的跨来源主框架跳转会停止，其他内部操作不重复审批。可信capability工厂及policy双重核固定builtin.browser@1定义，保真实effects和硬能力、页面／任务／租约／取消／unknown约束；Service／Workflow不把审批重新加回，也不把网络输入伪装只读。Native新任务正常释放控制并final，不装配人工等待／Continue；新消息新Run在VM准入前等原Job准确收口，只以真实acquire保留的私有pageId／incarnation重新绑定原页，URL不代替身份，新引用重新取得；同URL别页、身份替换或缺页不能作为替代。Main网页所有权独立于租约／任务，观察切换不关闭网页。 Native 用户停止浏览器任务时，经同 Store、同 Session、同主体和页面代次校验，取消该租约绑定的原 Run。模型只可释放自己的浏览器控制。旧拒绝、Question和unknown不转为新控制权，原安全事实和历史格式保留。
 
 原任务身份由[resolveExecutionRun](../../packages/agent/src/execution/task-origin.ts)在Core统一沿有界、同Store／Session／RootWork／主体父链解析；嵌套Operation的runId保持真实null，通用审核上下文也可读取已验证的原任务，不再把直接runId缺失当作任务必然不可用。权限读取的任务／计划仍是证据，不是grant。
 
@@ -124,7 +141,7 @@ Tool 的失败、adapter 抛异常、人工／自动拒绝和 unknown 是原调�
 
 SQLite `finishRun` 只对准确 `run_id` 中已落定 Tool unknown 允许解释 Run completed，原 unknown、revision、引用与效果未被解决。同范围 Model／Job unknown 和活动执行继续阻完成；nested Job 的监督、permit／binding、关闭及恢复门禁不由回复状态解除。可信 `ToolContext.resourceCapacity` 仅是冻结总容量事实，不是当前空闲量或批准；统一 Browser 执行要求 process 至少 2，容量不足在代码／Browser Job 创建前准确失败。容量足够时审批、资源与原启动等待沿原 Job 边界，不叠加 5 秒超时，也不释放仍活许可绕过等待。
 
-默认 Service 的 Auto 模式对可信内置 `web.search`、`web_fetch` v1 的普通请求跳过模型审核。服务端检查查询或整批 URL，命中凭据特征时要求人工确认，命中特定代码或保密标记的查询沿用模型审核。此决定不改变网络效果分类、工作区信任、网络目标限制、最终派发核对、自定义审核或原生模型搜索准入。
+默认 Service 的 Auto 模式对可信内置 `web.search`、`web_fetch` v1 的普通请求跳过模型审核。服务端检查查询或整批 URL，识别到明文凭据则直接拒绝，空凭据赋值等不明情况请求人工确认，命中特定代码或保密标记的查询沿用模型审核。此决定不改变网络效果分类、工作区信任、网络目标限制、最终派发核对、自定义审核或原生模型搜索准入。
 
 默认 `web_fetch` 的代理自动适配只选择传输出口，不授予网络权限：用户级设置、继承环境及系统已登记代理由 Service 封存到原 Run；项目、Tool 输入及页面不能修改它们。全部 Fake-IP DNS 才触发可信 HTTPS 解析，真实地址及每次跳转仍接受全候选公网检查。CONNECT 固定已验证 IP，保留原 Host、TLS 名称和证书校验；禁止代理失败后隐式直连。冷恢复先比较 `snapshot.web`，出口、解析策略或宿主资源策略变化先于凭据读取和模型派发失败；旧默认 Run 不会悄悄升级到新网络选择。具体范围与测试归 [Web Fetch owner](../../packages/agent/src/tools/web-fetch/README.md)。
 
@@ -134,7 +151,7 @@ SQLite `finishRun` 只对准确 `run_id` 中已落定 Tool unknown 允许解释 
 
 Service 注入 `permissions`／`permissionPolicy` 时仍允许用户通过原 HTTP 控制修改根模式；注入只保留能力、信任、硬拒绝与明确人工要求上限，原宿主拥有的 trust／grants 管理边界不随模式入口开放。TUI／Desktop 仅将合法 applied 控制事件作为重读信号，按实际 Store、根 Session、Workspace 及明确 default 变更更新显示；首次子视图读取、在途保存和切会话的晚回包分别保留作用域与读取代次，事件正文或显示缓存不签发授权。TUI 的 Ctrl+P 可在问卷中打开权限面板，原答案和步骤保持，字面 slash 文本仍是回答。
 
-Native 普通工具审批采用输入组件上方的单卡分页，根和子待批均保留 Composer／模式入口；切 Auto／Full 仍通过原持久模式和最终 dispatch read-set 重判，不由移除卡片模拟执行。主名称隐藏、子名称与稳定彩色图标只作展示，不改变准确来源 Session／Run／Interaction。分体菜单只提交原卡实际提供的 optionId，范围与完整说明均取冻结选项；紧凑附件仍须完整 EOF／hash／UTF-8 核对才有回答能力。问答、计划和 MCP 特殊授权保持独立门禁。排队消息的撤回／编辑／调序只影响尚未消费的输入，不授予工具权限、不取消已执行效果，准确跨层 authority 见[执行边界](unified-agent-boundary.md)与[Native owner](../../apps/desktop/docs/session-controls.md#原审批面板与授权观察)。
+Native 普通工具审批以单卡分页替代输入区，待批时不另设模式入口。从其他入口切 Auto／Full 仍通过原持久模式和最终 dispatch read-set 重判，不由移除卡片模拟执行。主名称隐藏、子名称与稳定彩色图标只作展示，不改变准确来源 Session／Run／Interaction。分体菜单只提交原卡实际提供的 optionId，范围与完整说明均取冻结选项；紧凑附件仍须完整 EOF／hash／UTF-8 核对才有回答能力。问答、计划和 MCP 特殊授权保持独立门禁。排队消息的撤回／编辑／调序只影响尚未消费的输入，不授予工具权限、不取消已执行效果，准确跨层 authority 见[执行边界](unified-agent-boundary.md)与[Native owner](../../apps/desktop/docs/session-controls.md#原审批面板与授权观察)。
 
 子 Agent 的会话授权选项必须保留父子策略的共同结构化范围、准确能力与稳定策略绑定；独立必需权限检查不得因会话授权被跳过。可复用的人类批准按真实来源 Session 保存，父展示根、兄弟和后代均不能借用；Auto 有效审阅的复用与持久会话授权的绑定分别核实，规则和反例由[权限 owner](../../packages/agent/src/permissions/README.md)维护。
 
@@ -290,7 +307,7 @@ Windows 电脑会话许可绑定控制程序和目标应用身份。输入名称
 
 MCP 连接 Tool 和连接 Job 的自动审核材料包含当前已选服务 ID 与名称的对应关系。名称仅用于识别，不能授予访问权限。已确认停止后新建的连接仍须独立授权，不继承旧连接上的动态工具许可。
 
-通用 Service 的真实 MCP Tool 注册决定审批分类：工作区模式默认逐调用人批，符合条件的动态工具可显式选择会话内允许此工具。范围按主体、会话、服务配置、连接、目录代次、工具与定义版本以及已识别的操作和目标摘要匹配，撤销和派发复核沿用原授权事务。风险特征只能收窄授权选项，不构成无副作用证明。Auto 仅允许根会话内范围匹配的普通查询复用首次独立审核通过并执行成功的记录。写入、敏感及不确定调用即使参数相同也不复用批准。有效 Full 直接执行，父子交集和硬拒绝保持。远端只读 annotation 或 description 不能获得免审、改变策略或登记可信行为；目录可见性不产生授权。
+通用 Service 的真实 MCP Tool 注册决定审批分类：工作区模式默认逐调用人批，只有符合封闭查询约束的动态工具可选「允许后续执行」。根与直接子任务仅在有共同证明且输入相同时共享原人工许可，派生决定仅当次有效。根查看子授权时的 `familyRootSessionId` 是目录标记，不能作为执行资格。范围按主体、会话、服务配置、连接、目录代次、工具与定义版本以及已识别的操作和目标摘要匹配，撤销和派发复核沿用原授权事务。风险特征只能收窄授权选项，不构成无副作用证明。Auto 默认限定同一 Run，跨执行者须另具上述同根工作、独立委派及共同查询证明。写入、敏感及不确定调用即使参数相同也不复用批准。有效 Full 仍核独立人工条件，父子交集和硬拒绝保持。远端只读 annotation 或 description 不能获得免审、改变策略或登记可信行为；目录可见性不产生授权。
 
 内置自动审核请求不指定最大输出 token 数，业务模型的输出上限仅作用于业务请求。提供商限制、审核期限和完整输出校验仍生效。默认 MCP 自动审核结合任务目的判断必要的有限关联读取，明确区分只读探索、写入和对外影响。工具的四种布尔提示只辅助解释效果。[同一任务的参数匹配](../../packages/agent/src/storage/sqlite/authorization-mcp-matches.ts)不携带历史正文，不扩充授权，随原检查封存。未匹配不推定拒绝或批准。默认 MCP 检查对已核实且无新依据的同轮重复拒绝可返回 `mcp_unchanged_review_refusal`，不新建模型审核，不派发。策略快照摘要只用于判断重复拒绝，不授予任何执行权限。审核请求展开时省略临时副本中不进入 Markdown 的原模型输入和命令，持久材料和复核不变。全局连接不共享任务授权。独立 Shell 风险合同、人工要求与最终派发核验不变。
 

@@ -86,6 +86,7 @@ function endpoint(
   let childReply: string | undefined;
   let taskBoundary: string | undefined;
   let actualCommand = command;
+  let computerApp = 'Calculator';
   const childTask = childPreset
     ? 'Inspect source read-only. Do not modify files.'
     : 'child-shell-task';
@@ -188,7 +189,7 @@ function endpoint(
               },
             }))
           : computer
-            ? [{ name: 'computer_execute', input: { app: 'Calculator', code: actualCommand } }]
+            ? [{ name: 'computer_execute', input: { app: computerApp, code: actualCommand } }]
             : [
                 {
                   name: 'exec_command',
@@ -332,6 +333,9 @@ function endpoint(
     },
     command(value: string) {
       actualCommand = value;
+    },
+    computerApp(app: string) {
+      computerApp = app;
     },
     baseURL: `http://127.0.0.1:${server.port}/v1`,
     close: () => server.stop(true),

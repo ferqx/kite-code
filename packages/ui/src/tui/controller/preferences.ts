@@ -1,4 +1,4 @@
-import { type Change, isWorkspaceShellPrefixGrant } from '@kite-ai/client';
+import { type Change, isChildTaskReadGrant, isWorkspaceShellPrefixGrant } from '@kite-ai/client';
 import type { TuiModelAction, TuiModelIntent, TuiModelOutcome } from '../models';
 import {
   permissionChangeAffectsSession,
@@ -331,7 +331,9 @@ export async function readPermissionFacts(
       value.grants.nextAfterSeq !== null ||
       value.grants.items.some(
         (i) =>
-          (i.grant.sessionId !== session.id && !isWorkspaceShellPrefixGrant(i.grant)) ||
+          (i.grant.sessionId !== session.id &&
+            !isWorkspaceShellPrefixGrant(i.grant) &&
+            !isChildTaskReadGrant(i.grant, session.id)) ||
           i.grant.originStoreId !== this.port.storeId ||
           i.grant.workspaceId !== session.workspaceId,
       )

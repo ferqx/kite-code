@@ -45,10 +45,7 @@ function argumentBoundary(input: Json) {
   return visit(input, [], 0) ? grantDigest(entries) : undefined;
 }
 
-export function mcpSessionOffer(
-  description: CapabilityDescription,
-  input: Json,
-): GrantCandidate | undefined {
+function mcpBaseOffer(description: CapabilityDescription, input: Json): GrantCandidate | undefined {
   const {
     kind,
     definitionId,
@@ -138,21 +135,30 @@ export function mcpQueryOffer(
     )
   )
     return;
-  const base = mcpSessionOffer(description, input);
+  const base = mcpBaseOffer(description, input);
   if (!base) return;
   const fixed: Record<string, Json> = Object.create(null);
   for (const [key, v] of Object.entries(input)) {
+    // Even a recognized parameter name must belong to this registration.
+    if (
+      !properties ||
+      typeof properties !== 'object' ||
+      Array.isArray(properties) ||
+      !Object.hasOwn(properties, key)
+    )
+      return;
+    const prop = properties[key];
+    if (
+      !prop ||
+      typeof prop !== 'object' ||
+      Array.isArray(prop) ||
+      (prop.type !== typeof v &&
+        !(prop.type === 'integer' && typeof v === 'number' && Number.isSafeInteger(v)))
+    )
+      return;
     const field = key.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
     if (/^(?:query|q|keyword|keywords|search|search_term|term)$/.test(field)) {
-      const property =
-        properties && typeof properties === 'object' && !Array.isArray(properties)
-          ? properties[key]
-          : null;
       if (
-        !property ||
-        typeof property !== 'object' ||
-        Array.isArray(property) ||
-        property.type !== 'string' ||
         typeof v !== 'string' ||
         // Only a single simple search token can vary. Phrases, identifiers,
         // operators and unknown target types require their own review.
@@ -188,8 +194,28 @@ export function mcpQueryOffer(
     contractId: 'builtin.mcp.auto-query',
     scope: {
       registration: description.mcpRegistration!,
+      ...(description.mcpReadScope ? { mcpReadProof: description.mcpReadScope } : {}),
       boundary: grantDigest({ fixed, keys: Object.keys(input).sort() }),
     },
   };
   return { ...candidate, scopeDigest: grantScopeDigest(candidate) };
+}
+
+/** Manual grants may vary only the same bounded query parameters as the review candidate. */
+export function mcpSessionOffer(
+  description: CapabilityDescription,
+  input: Json,
+): GrantCandidate | undefined {
+  const candidate = mcpQueryOffer(description, input);
+  if (!candidate) return;
+  const offer = {
+    ...candidate,
+    ruleId: 'builtin.mcp.tool',
+    contractId: 'builtin.mcp.session-tool',
+    presentation: {
+      label: '允许后续执行',
+      details: [],
+    },
+  };
+  return { ...offer, scopeDigest: grantScopeDigest(offer) };
 }

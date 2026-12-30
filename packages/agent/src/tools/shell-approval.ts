@@ -1,5 +1,10 @@
 import type { AuthorizationRequest, Extension, Json, ToolDefinition } from '../extensions';
 import { type GrantCandidate, grantDigest, grantScopeDigest } from '../permission-grants';
+import {
+  branchQuery,
+  scriptRevision,
+  workspaceCommand,
+} from '../permissions/shell-workspace-grant';
 import { parseShellCommandInput } from '../shell-input';
 import type { ShellRiskPreparation } from '../shell-risk-review';
 import type { ToolBehaviorContext, TrustedToolBehavior } from '../tool-behavior';
@@ -38,7 +43,11 @@ export function createShellToolBehaviors(options: {
         definitionVersion: tool.version,
       })),
   );
-  const shellSnapshot = options.snapshot as { host?: unknown; qualification?: unknown };
+  const shellSnapshot = options.snapshot as {
+    host?: unknown;
+    qualification?: unknown;
+    cwd?: string;
+  };
   const scoped = !!shellSnapshot.host;
   const attachedMac = scoped && shellSnapshot.qualification === 'macos_launchd_coalition_seatbelt';
   async function prepareParentProof(
@@ -146,7 +155,7 @@ export function createShellToolBehaviors(options: {
                 }
               : {}),
             async grantOffers(request, mode, describedCommandDigest): Promise<GrantCandidate[]> {
-              if (mode === 'auto') return [];
+              if (mode === 'auto' || mode === 'full') return [];
               // The attached Mac Tool alone knows the full exact command identity.
               // Do not offer a less specific Job range or a detached range that cannot
               // cover both stages in Request Approval.
@@ -169,10 +178,26 @@ export function createShellToolBehaviors(options: {
                 request.input && typeof request.input === 'object' && !Array.isArray(request.input)
                   ? request.input
                   : {};
+              const dependencies =
+                scoped && shellSnapshot.cwd && typeof input.command === 'string'
+                  ? await scriptRevision(shellSnapshot.cwd, input.command, input.workdir)
+                  : {};
+              if (!dependencies) return [];
+              const url = typeof input.command === 'string' && branchQuery(input.command);
+              // An exact or task grant must not outlive the stricter workspace proof.
+              const verified =
+                mode === 'accept_edits' && url && options.commandPrefix
+                  ? await options.commandPrefix(request)
+                  : undefined;
+              if (url && scoped && !verified) return [];
               const candidate = {
                 ruleId: 'builtin.shell.command',
                 contractId: 'builtin.shell.exact-command',
-                scope: { commandDigest },
+                scope: {
+                  commandDigest,
+                  ...dependencies,
+                  ...(verified ? { environmentDigest: verified.environmentDigest } : {}),
+                },
                 bindings: [capability],
                 presentation: {
                   label: '本会话内相同命令',
@@ -185,7 +210,14 @@ export function createShellToolBehaviors(options: {
                   ],
                 },
               };
-              return [{ ...candidate, scopeDigest: grantScopeDigest(candidate) }];
+              const offers: GrantCandidate[] = [
+                { ...candidate, scopeDigest: grantScopeDigest(candidate) },
+              ];
+              if (url && verified) {
+                const workspace = workspaceCommand(capability, url, verified);
+                if (workspace) offers.push(workspace);
+              }
+              return offers;
             },
           });
         } else if (kind === 'tool' && definition.id === 'git.worktree') {

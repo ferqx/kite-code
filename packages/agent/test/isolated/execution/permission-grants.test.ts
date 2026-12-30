@@ -11,6 +11,8 @@ import {
   type GrantOffer,
   grantDigest,
   grantScopeDigest,
+  grantTask,
+  taskCandidate,
 } from '../../../src/permission-grants';
 import { openSqliteStore } from '../../../src/sqlite';
 import type { Store } from '../../../src/storage/port';
@@ -125,6 +127,9 @@ async function fixture(
   definitions = ['fixture.command'],
   changingRevision = false,
   review?: {
+    task?: boolean;
+    dropGrantAtDispatch?: boolean;
+    beforeAccept?(store: Store): Promise<void>;
     beforeAttempt(store: Store): Promise<void>;
     explicitOptionalApproval?(): boolean;
   },
@@ -141,9 +146,18 @@ async function fixture(
   let hardDenied = false;
   const proxy = new Proxy(store, {
     get(target, key) {
+      if (key === 'acceptInteractionDecision' && review?.beforeAccept)
+        return async (input: Parameters<Store['acceptInteractionDecision']>[0]) => {
+          await review.beforeAccept!(store);
+          return store.acceptInteractionDecision(input);
+        };
       if (key === 'markDispatching')
         return async (input: Parameters<Store['markDispatching']>[0]) => {
           const execution = await store.getExecution(input.executionId);
+          if (review?.dropGrantAtDispatch && execution?.kind === 'tool') {
+            const { grant: _grant, ...authorization } = input.authorization;
+            return store.markDispatching({ ...input, authorization });
+          }
           if (held && execution?.kind === 'tool') {
             held = false;
             arrived();
@@ -177,10 +191,17 @@ async function fixture(
         if (request.kind !== 'model' && hardDenied)
           return { allowed: false, revision: 'revoked-policy', reason: 'hard_capability_denied' };
         if (request.kind === 'model') return { allowed: true, revision: 'policy' };
-        const offer = offerFor(
+        const base = offerFor(
           trustedDigest ? trustedDigest(request.input) : request.input,
           definitions,
         );
+        const task =
+          review?.task &&
+          taskCandidate(request, {
+            ...base,
+            contractId: 'builtin.shell.exact-command',
+          });
+        const offer = task ? { ...task, policyBindings: base.policyBindings } : base;
         return {
           allowed: false,
           revision: changingRevision
@@ -201,7 +222,12 @@ async function fixture(
             : {}),
           approval: {
             request: { title: 'Exact command' },
-            options: approvalOptions(definitions.includes(request.definitionId) ? [offer] : []),
+            options: task
+              ? [
+                  ...approvalOptions(),
+                  { ...offer, kind: 'scope' as const, optionId: 'scope-' + offer.scopeDigest },
+                ]
+              : approvalOptions(definitions.includes(request.definitionId) ? [offer] : []),
           },
         };
       },
@@ -378,6 +404,83 @@ test('actual accepted same_command applies only to exact original Session and fu
     await f.close();
   }
 });
+
+test('a scope approval cannot be consumed as once if its grant proof is missing at dispatch', async () => {
+  const f = await fixture([call('original'), [finish]], undefined, ['fixture.command'], false, {
+    dropGrantAtDispatch: true,
+    async beforeAttempt() {},
+  });
+  try {
+    await f.submit('first');
+    const card = await f.pending();
+    await f.runtime.answerInteraction({
+      expectedStoreId: f.expectedStoreId,
+      subjectId: 'owner',
+      commandId: 'answer',
+      presentationSessionId: 's',
+      interactionId: card.id,
+      expectedRevision: card.revision,
+      answer: { kind: 'approval', decision: 'approve', optionId: scopeOption(card.request) },
+    });
+    await f.terminal('first');
+    expect(f.effects).toHaveLength(0);
+    expect(
+      (
+        await f.store.listPermissionGrants({
+          expectedStoreId: f.expectedStoreId,
+          subjectId: 'owner',
+          sessionId: 's',
+        })
+      ).items,
+    ).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+});
+
+for (const task of [true, false])
+  test(`clear after answer but before acceptance invalidates the ${task ? 'task' : 'session'} decision`, async () => {
+    let cleared = false;
+    const f = await fixture([call('original'), [finish]], undefined, ['fixture.command'], false, {
+      task,
+      async beforeAttempt() {},
+      async beforeAccept(store) {
+        if (cleared) return;
+        const page = await store.listPermissionGrants(owner);
+        await store.clearPermissionGrants({
+          ...owner,
+          commandId: 'clear',
+          ifRevision: page.revision,
+        });
+        cleared = true;
+      },
+    });
+    const owner = { expectedStoreId: f.expectedStoreId, subjectId: 'owner', sessionId: 's' };
+    try {
+      await f.submit('first');
+      const card = await f.pending();
+      const answer = {
+        ...owner,
+        commandId: 'answer',
+        presentationSessionId: 's',
+        interactionId: card.id,
+        expectedRevision: card.revision,
+        answer: {
+          kind: 'approval' as const,
+          decision: 'approve' as const,
+          optionId: scopeOption(card.request),
+        },
+      };
+      await f.runtime.answerInteraction(answer);
+      await f.terminal('first');
+      await f.runtime.answerInteraction(answer);
+      expect(cleared).toBe(true);
+      expect(f.effects).toHaveLength(0);
+      expect((await f.store.listPermissionGrants(owner)).items).toHaveLength(0);
+    } finally {
+      await f.close();
+    }
+  });
 
 test('clear is durable CAS and final dispatch transaction rejects a proof captured before revocation', async () => {
   const f = await fixture([call('original'), [finish], call('original'), [finish]]);
@@ -815,3 +918,120 @@ test('a range never removes a custom checker independently required human approv
     await f.close();
   }
 });
+
+test('task approval survives another operation of the same work, ends with the Run and cannot authorize a later request', async () => {
+  const f = await fixture(
+    [call('read'), call('read'), call('changed'), [finish], call('read'), [finish]],
+    undefined,
+    ['fixture.command'],
+    false,
+    { task: true, async beforeAttempt() {} },
+  );
+  const owner = { expectedStoreId: f.expectedStoreId, subjectId: 'owner', sessionId: 's' };
+  try {
+    await f.submit('original');
+    const card = await f.pending();
+    const task = (card.request as unknown as { options: GrantOffer[] }).options[1]!;
+    expect(grantTask(task)).toEqual({
+      rootWorkCommandId: 'original',
+      rootSessionId: undefined,
+      rootWorkSeq: (await f.store.getCommand('original'))!.rootWorkSeq,
+    });
+    await f.runtime.answerInteraction({
+      ...owner,
+      commandId: 'answer-task',
+      presentationSessionId: 's',
+      interactionId: card.id,
+      expectedRevision: card.revision,
+      answer: { kind: 'approval', decision: 'approve', optionId: scopeOption(card.request) },
+    });
+    const changed = await f.pending();
+    expect(f.effects).toHaveLength(2);
+    expect((await f.store.listPermissionGrants(owner)).items[0]?.grant.scope).toEqual(task.scope);
+    await f.runtime.answerInteraction({
+      ...owner,
+      commandId: 'deny-changed',
+      presentationSessionId: 's',
+      interactionId: changed.id,
+      expectedRevision: changed.revision,
+      answer: { kind: 'approval', decision: 'deny' },
+    });
+    await f.terminal('original');
+    expect((await f.store.listPermissionGrants(owner)).items).toHaveLength(0);
+    await f.submit('another');
+    const later = await f.pending();
+    expect(
+      await f.store.getPermissionGrant({
+        expectedStoreId: f.expectedStoreId,
+        executionId: later.executionId,
+        offers: [task],
+      }),
+    ).toBeNull();
+    await f.runtime.answerInteraction({
+      ...owner,
+      commandId: 'deny-new',
+      presentationSessionId: 's',
+      interactionId: later.id,
+      expectedRevision: later.revision,
+      answer: { kind: 'approval', decision: 'deny' },
+    });
+    await f.terminal('another');
+    expect(f.effects).toHaveLength(2);
+  } finally {
+    await f.close();
+  }
+});
+
+test('applying a new steering instruction invalidates even an identical approved task action', async () => {
+  const f = await fixture(
+    [call('read'), call('read'), [finish]],
+    undefined,
+    ['fixture.command'],
+    false,
+    { task: true, async beforeAttempt() {} },
+  );
+  const owner = { expectedStoreId: f.expectedStoreId, subjectId: 'owner', sessionId: 's' };
+  try {
+    await f.submit('begin');
+    const first = await f.pending();
+    f.hold();
+    await f.runtime.answerInteraction({
+      ...owner,
+      commandId: 'answer-read',
+      presentationSessionId: 's',
+      interactionId: first.id,
+      expectedRevision: first.revision,
+      answer: { kind: 'approval', decision: 'approve', optionId: scopeOption(first.request) },
+    });
+    await f.atDispatch;
+    const view = await f.store.getView('s');
+    await f.runtime.submitCommand({
+      ...owner,
+      commandId: 'narrow',
+      request: {
+        kind: 'input.steer',
+        targetRunId: first.runId!,
+        contextSelectionId: view.session.contextSelectionId,
+        content: 'Stop using previously granted task permissions.',
+      },
+    });
+    f.release();
+    const second = await f.pending();
+    expect(second.id).not.toBe(first.id);
+    expect((await f.store.getCommand('narrow'))?.status).toBe('applied');
+    expect((await f.store.listPermissionGrants(owner)).items).toHaveLength(0);
+    await f.runtime.answerInteraction({
+      ...owner,
+      commandId: 'deny-retry',
+      presentationSessionId: 's',
+      interactionId: second.id,
+      expectedRevision: second.revision,
+      answer: { kind: 'approval', decision: 'deny' },
+    });
+    await f.terminal('begin');
+    expect(f.effects).toHaveLength(1);
+  } finally {
+    f.release();
+    await f.close();
+  }
+}, 15000);

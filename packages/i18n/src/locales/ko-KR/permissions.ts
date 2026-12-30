@@ -17,7 +17,8 @@ export default {
   'name': '권한',
   'projectAccessRevoked': '프로젝트 접근 권한이 취소되어 메시지를 보내지 못했습니다.',
   'fullTitle': '전체 액세스를 허용할까요?',
-  'fullDescription': '명령 실행, 파일 접근, 인터넷 연결에 개별 승인이 필요하지 않게 됩니다.',
+  'fullDescription':
+    '명령이 샌드박스 밖에서 내 권한으로 파일과 네트워크에 접근할 수 있습니다. 일부 작업은 여전히 확인이 필요합니다.',
   'fileRisk': '파일을 덮어쓰거나 삭제할 수 있습니다',
   'privacyRisk': '민감한 데이터가 유출될 수 있으며 되돌리기 어렵습니다',
   'fullConfirm': '전체 액세스 허용',

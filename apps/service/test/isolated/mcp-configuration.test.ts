@@ -34,7 +34,7 @@ async function fixture(
   linkedRead = false,
   repeatRejected = false,
   toolName = 'effect',
-  verdict: 'approve' | 'cancel' | 'deny' | 'unbound' = 'approve',
+  verdict: 'approved-query' | 'approve' | 'cancel' | 'deny' | 'unbound' = 'approve',
   evidenceCheck?:
     | 'named'
     | 'unique'
@@ -45,6 +45,7 @@ async function fixture(
     | 'paged'
     | 'missing',
   requireTasks = false,
+  clearBetweenQueries = false,
 ) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-default-mcp-'))),
     workspace = join(root, 'workspace');
@@ -201,7 +202,7 @@ async function fixture(
           `data: ${JSON.stringify({ id: 'review', object: 'chat.completion.chunk', model: 'local', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
         const content = JSON.stringify({
           review: {
-            risk: verdict === 'unbound' ? 'high' : 'medium',
+            risk: verdict === 'unbound' ? 'high' : verdict === 'approved-query' ? 'low' : 'medium',
             authorization: 'high',
             scope: verdict === 'deny' ? 'forbidden' : 'within',
             prerequisite: 'none',
@@ -221,6 +222,15 @@ async function fixture(
         /mcp_local_(?:effect|search_records|update_records|delete_records)_[a-f0-9]{8}/,
       )?.[0];
       const callStep = route === 'remote-b' ? 0 : 1;
+      if (clearBetweenQueries && step === callStep + 1) {
+        const owner = { expectedStoreId, subjectId: 'user', sessionId: 'a' };
+        const page = await store.listPermissionGrants(owner);
+        await store.clearPermissionGrants({
+          ...owner,
+          commandId: 'forget',
+          ifRevision: page.revision,
+        });
+      }
       const call =
         step === 0 && route !== 'remote-b'
           ? { name: 'search_tools', input: { server_id: connectServer, query: toolName } }
@@ -768,7 +778,7 @@ for (const outcome of ['approve', 'deny', 'cancel'] as const)
   }, 15000);
 
 test('MCP session grant reuses one registered tool across changed arguments only after human approval', async () => {
-  const f = await fixture(true, true, 'local', false, false, 0, true);
+  const f = await fixture(true, true, 'local', false, false, 0, true, false, 'search_records');
   try {
     await f.run();
     for (const id of ['mcp.connect', 'mcp.connection.local']) {
@@ -785,6 +795,8 @@ test('MCP session grant reuses one registered tool across changed arguments only
       { kind: 'once' },
       { kind: 'scope', contractId: 'builtin.mcp.session-tool' },
     ]);
+    expect(options).toHaveLength(2);
+    expect(options[1]).toMatchObject({ presentation: { label: '允许后续执行', details: [] } });
     expect(f.calls).toBe(0);
     await f.approve(remote, options[1]!.optionId);
     await f.runtime.waitForCommand('connect-a', { timeoutMs: 8000 });
@@ -821,9 +833,55 @@ test('MCP session grant reuses one registered tool across changed arguments only
   }
 }, 25000);
 
+for (const [changed, cleared] of [
+  [false, false],
+  [true, false],
+  [false, true],
+] as const) {
+  test(`bounded MCP query rechecks after change or revocation (changed=${changed}, cleared=${cleared})`, async () => {
+    const f = await fixture(
+      false,
+      true,
+      'local',
+      true,
+      false,
+      0,
+      changed,
+      !changed,
+      'search_records',
+      'approved-query',
+      undefined,
+      false,
+      cleared,
+    );
+    try {
+      await f.run();
+      for (const id of ['mcp.connect', 'mcp.connection.local']) {
+        const card = await f.pending();
+        expect(card.definitionId).toBe(id);
+        await f.approve(card);
+      }
+      await f.runtime.waitForCommand('connect-a', { timeoutMs: 9000 });
+      expect(f.calls).toBe(2);
+      expect(f.reviews).toHaveLength(changed || cleared ? 2 : 1);
+      expect(
+        (
+          await f.store.listPermissionGrants({
+            expectedStoreId: f.expectedStoreId,
+            subjectId: 'user',
+            sessionId: 'a',
+          })
+        ).items,
+      ).toHaveLength(0);
+    } finally {
+      await f.close();
+    }
+  }, 20000);
+}
+
 for (const name of ['search_records', 'update_records', 'delete_records']) {
   for (const verdict of ['approve', 'unbound'] as const)
-    test('Auto rechecks each MCP call and requires a target for high impact: ' +
+    test('Auto uses exact human decisions for deletion and reviews other changed MCP actions: ' +
       name +
       ' ' +
       verdict, async () => {
@@ -834,6 +892,20 @@ for (const name of ['search_records', 'update_records', 'delete_records']) {
           const card = await f.pending();
           expect(card.definitionId).toBe(id);
           await f.approve(card);
+        }
+        if (name === 'delete_records') {
+          for (let i = 0; i < 2; i++) {
+            const card = await f.pending();
+            expect((card.request as { options: unknown[] }).options).toMatchObject([
+              { kind: 'once' },
+            ]);
+            expect(f.calls).toBe(i);
+            await f.approve(card);
+          }
+          await f.runtime.waitForCommand('connect-a', { timeoutMs: 5000 });
+          expect(f.calls).toBe(2);
+          expect(f.reviews).toHaveLength(0);
+          return;
         }
         await f.runtime.waitForCommand('connect-a', { timeoutMs: 5000 });
         expect(f.reviews).toHaveLength(2);

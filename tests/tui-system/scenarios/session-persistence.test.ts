@@ -24,6 +24,7 @@ import { createMockModelServer } from '../harness/fixtures';
 import {
   activateSessionSearch,
   submitCommand,
+  submitCurrentInput,
   submitUserMessage,
   typeText,
 } from '../harness/input-helpers';
@@ -206,7 +207,7 @@ describe.each([
         'persisted historical session row to become selected',
         5_000,
       );
-      tui2.write('\r');
+      await submitCurrentInput(tui2);
 
       // Wait for the historical session content to be replayed.
       // Both the user message and model response should be restored.

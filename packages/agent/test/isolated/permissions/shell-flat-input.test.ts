@@ -700,14 +700,15 @@ test.skipIf(process.platform !== 'darwin')(
           'bun run build',
           'git clean -nd',
         ],
-        human: ['cat input.txt && printf changed > effect', 'printf approved >> effect'],
-        review: [
-          'cat .env',
+        human: [
+          'cat input.txt && printf changed > effect',
+          'printf approved >> effect',
           'git clean -fd',
           'git reset --hard',
-          'git push origin HEAD',
-          'rm -rf dist',
+          'git push --force origin HEAD',
+          'npm publish',
         ],
+        review: ['cat .env', 'git push origin HEAD', 'rm -rf dist'],
         denied: ['rm -rf /'],
       };
       for (const [expected, commands] of Object.entries(groups))
@@ -793,6 +794,162 @@ test.skipIf(process.platform !== 'darwin')(
           expect(await f.configuration.commandDigest(call), command).toBe(facts?.commandDigest);
         }
       }
+    } finally {
+      f.close();
+    }
+  },
+);
+
+test.skipIf(process.platform !== 'darwin')(
+  'only a verified local bare remote narrows a literal push and keeps remote-change review',
+  async () => {
+    const f = await fixture();
+    try {
+      const git = (...args: string[]) =>
+        execFileSync('/usr/bin/git', args, {
+          cwd: f.workspace,
+          env: { PATH: '/usr/bin:/bin', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+        });
+      git('init', '-q');
+      git('init', '--bare', '-q', 'local.git');
+      git('remote', 'add', 'origin', './local.git');
+      const push = 'git push origin HEAD:refs/heads/demo';
+      const scope = async (command = push) =>
+        (await f.configuration.describeRequest(f.request({ command })))?.executionScope?.network;
+      expect(await scope()).toBe('none');
+      expect(await scope(push + ' && git fetch remote')).toBe('internet');
+      git('remote', 'set-url', '--push', 'origin', 'https://git.example.test/org/repo.git');
+      expect(await scope()).toBe('internet');
+      git('config', '--unset-all', 'remote.origin.pushurl');
+      git('remote', 'set-url', 'origin', '../outside.git');
+      expect(await scope()).toBe('internet');
+      symlinkSync('local.git', join(f.workspace, 'other.git'));
+      git('remote', 'set-url', 'origin', './other.git');
+      expect(await scope()).toBe('internet');
+    } finally {
+      f.close();
+    }
+  },
+);
+
+test.skipIf(process.platform !== 'darwin')(
+  'real Shell parser binds workspace grants to the fixed HTTPS repository, program and Git configuration',
+  async () => {
+    const f = await fixture();
+    try {
+      const metadata = join(f.workspace, '.git');
+      mkdirSync(metadata);
+      writeFileSync(join(metadata, 'config'), '[core]\n');
+      const behavior = createShellToolBehaviors(f.configuration).find(
+        (entry) => entry.capability.definitionId === 'shell.execute',
+      )!;
+      const remote = 'git ls-remote https://git.example.test/org/project.git ';
+      async function candidate(command: string) {
+        const request = f.request({ command });
+        const described = await f.configuration.describeRequest(request, {
+          mode: 'accept_edits',
+          workspaceTrust: true,
+          allowed: [behavior.capability],
+          revision: 'fixture',
+        });
+        const offers = await behavior.grantOffers!(
+          request,
+          'accept_edits',
+          described?.commandDigest,
+        );
+        const policy = createPermissionPolicy({
+          readPolicy: () => ({
+            mode: 'accept_edits',
+            workspaceTrust: true,
+            allowed: [behavior.capability],
+            revision: 'fixture',
+          }),
+          describeCapability: async () => ({
+            ...f.configuration.describe('shell.execute'),
+            ...described,
+            ...behavior.capability,
+            revision: 'fixture',
+            hardAllowed: described?.hardAllowed === true,
+            grantOffers: offers,
+            grantBehavior: {
+              contractRef: behavior.contractRef,
+              configurationDigest: behavior.configurationDigest,
+            },
+          }),
+        });
+        const decision = await policy.authorize(request);
+        expect(
+          decision.approval?.options?.some(
+            (o) => o.kind === 'scope' && o.contractId === 'builtin.shell.workspace-command',
+          ) ?? false,
+        ).toBe(false);
+        return decision.grantOffers?.find((o) => o.contractId === 'builtin.shell.workspace-command')
+          ?.scopeDigest;
+      }
+      const exact = async () =>
+        (await behavior.grantOffers!(f.request({ command: remote + 'HEAD' }), 'accept_edits')).find(
+          (offer) => offer.contractId === 'builtin.shell.exact-command',
+        )?.scopeDigest;
+      const original = await exact();
+      expect(original).toBeString();
+      const first = await candidate(remote + 'HEAD');
+      expect(first).toBeString();
+      expect(await candidate(remote + 'refs/heads/test')).toBe(first);
+      expect(await candidate(remote.replace('org/', 'other/') + 'HEAD')).not.toBe(first);
+      expect(await candidate(remote + 'HEAD && echo unexpected')).toBeUndefined();
+      writeFileSync(join(metadata, 'config'), '[core]\n\tbare = false\n');
+      expect(await candidate(remote + 'HEAD')).not.toBe(first);
+      expect(await exact()).not.toBe(original);
+      writeFileSync(join(metadata, 'config'), '[include]\n\tpath = ../extra\n');
+      expect(await candidate(remote + 'HEAD')).toBeUndefined();
+      expect(await exact()).toBeUndefined();
+    } finally {
+      f.close();
+    }
+  },
+);
+
+test.skipIf(process.platform !== 'darwin')(
+  'exact script approvals recheck workspace scripts, manifests and lockfiles',
+  async () => {
+    const f = await fixture();
+    try {
+      const behavior = createShellToolBehaviors(f.configuration).find(
+        (entry) => entry.capability.definitionId === 'shell.execute',
+      )!;
+      const offers = async (command: string) =>
+        (await behavior.grantOffers!(f.request({ command }), 'accept_edits'))[0]?.scopeDigest;
+      for (const command of [
+        'sh -c true',
+        'ruby job.rb',
+        'zsh job.zsh',
+        'python3.12 job.py',
+        'node ./task.mjs --run',
+        './work',
+        'env node test.js',
+      ]) {
+        expect(await offers(command), command).toBeUndefined();
+      }
+      const script = join(f.workspace, 'test.js');
+      writeFileSync(script, 'original');
+      const first = await offers('node test.js');
+      expect(first).toBeString();
+      writeFileSync(script, 'changed');
+      expect(await offers('node test.js')).not.toBe(first);
+      writeFileSync(join(f.workspace, 'package.json'), '{"scripts":{"test":"node test.js"}}');
+      expect(await offers('bun test')).toBeUndefined();
+      const run = await offers('bun run test');
+      expect(run).toBeString();
+      writeFileSync(script, 'substituted entry');
+      const changed = await offers('bun run test');
+      expect(changed).toBeString();
+      expect(changed).not.toBe(run);
+      writeFileSync(join(f.workspace, 'bun.lock'), 'changed lockfile');
+      expect(await offers('bun run test')).not.toBe(changed);
+      writeFileSync(join(f.workspace, 'package.json'), '{"scripts":{"test":"node ../other.js"}}');
+      expect(await offers('npm test')).toBeUndefined();
+      expect(await offers('node test.js && echo other')).toBeUndefined();
+      expect(await offers('node ../test.js')).toBeUndefined();
     } finally {
       f.close();
     }

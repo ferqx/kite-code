@@ -241,7 +241,7 @@ test('native Windows process authority excludes a previously offered exact comma
   expect(await p.reuseRevision!(invocation, cap, candidate, fresh)).toBeNull();
 });
 
-test('trusted Auto classifies the original Windows Job without disabling independent decisions', async () => {
+test('native Windows Jobs require exact consent even in Auto and preserve hard limits', async () => {
   const cap = { kind: 'job', definitionId: 'shell.command', definitionVersion: '1' } as const;
   const scope = { filesystem: 'full_access', network: 'internet' } as const;
   const risk = {
@@ -275,13 +275,13 @@ test('trusted Auto classifies the original Windows Job without disabling indepen
     }),
   });
   const ordinary = await policy.authorize({ ...input, input: { command: 'date +%A' } });
-  expect(ordinary.allowed).toBeTrue();
-  expect(ordinary.approval).toBeUndefined();
+  expect(ordinary.allowed).toBeFalse();
+  expect(ordinary.approval?.options).toHaveLength(1);
   expect(ordinary.shellRisk).toBeUndefined();
   dangerous = true;
   const pending = await policy.authorize(input);
   expect(pending.allowed).toBeFalse();
-  expect(pending.shellRisk).toEqual(risk);
+  expect(pending.shellRisk).toBeUndefined();
   expect(pending.approval?.request).toMatchObject({
     windowsNativeUserProcess: true,
     executionScope: scope,

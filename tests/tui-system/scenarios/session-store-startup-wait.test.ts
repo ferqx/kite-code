@@ -7,6 +7,7 @@ import { createMockModelServer } from '../harness/fixtures';
 import {
   activateSessionSearch,
   submitCommand,
+  submitCurrentInput,
   submitUserMessage,
   typeText,
 } from '../harness/input-helpers';
@@ -93,6 +94,18 @@ async function cleanupHolder(holder: ReturnType<typeof holdStore> | undefined): 
   await holder.exited;
 }
 
+async function selectOriginalSession(waiting: PtyProcess) {
+  await activateSessionSearch(waiting);
+  await typeText(waiting, question);
+  waiting.write('\x1b[B');
+  await waitForCondition(
+    () => screenHasSessionRow(waiting.viewport(), question, { selected: true, active: false }),
+    'original Session selected',
+    5_000,
+  );
+  await submitCurrentInput(waiting);
+}
+
 describe('TUI startup Store maintenance wait', () => {
   test('one TUI visibly waits for a different lock holder, then opens the original history without restarting', async () => {
     const fixture = await existingHistory();
@@ -114,22 +127,15 @@ describe('TUI startup Store maintenance wait', () => {
       fixture.tuis.push(waiting);
       expect(waiting.exited).toBe(false);
       await releaseHolder(holder);
-      await awaitPreInkTuiReady(waiting, fixture.workspace);
+      // After maintenance this same process enters the initial mock model chooser.
+      await awaitPreInkTuiReady(waiting, fixture.workspace, true);
       await submitCommand(waiting, '/resume');
       await waitForCondition(
         () => screenHasSessionRow(waiting.viewport(), question, { active: false }),
         'original Session listed after automatic maintenance retry',
         15_000,
       );
-      await activateSessionSearch(waiting);
-      await typeText(waiting, question);
-      waiting.write('\x1b[B');
-      await waitForCondition(
-        () => screenHasSessionRow(waiting.viewport(), question, { selected: true, active: false }),
-        'original Session selected',
-        5_000,
-      );
-      waiting.write('\r');
+      await selectOriginalSession(waiting);
       await waitForCondition(
         () =>
           screenContains(waiting.viewport(), question) &&

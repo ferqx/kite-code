@@ -954,7 +954,6 @@ export function createDesktopBrowserTransport(
             {
               op: 'navigate',
               url: command.url as string,
-              ...(command.allSites === true ? { allSites: true } : {}),
               ...(expectedPage ? { expectedPage } : {}),
             },
             navigationSignal,

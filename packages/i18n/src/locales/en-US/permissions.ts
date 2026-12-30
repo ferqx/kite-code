@@ -18,7 +18,7 @@ export default {
   'projectAccessRevoked': 'Project access was revoked. Your message was not sent.',
   'fullTitle': 'Enable full access?',
   'fullDescription':
-    'Kite can run commands, read and write files, and access the internet without asking each time.',
+    'Commands can run outside the sandbox with your access to files and the network. Some actions still require confirmation.',
   'fileRisk': 'Files may be overwritten or deleted',
   'privacyRisk': 'Sensitive data may be exposed, with consequences that are hard to undo',
   'fullConfirm': 'Enable full access',

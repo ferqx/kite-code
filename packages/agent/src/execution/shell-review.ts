@@ -3,6 +3,7 @@ import { type RecoveryProposal, recoveryEvidence } from '../execution-runtime/di
 import type { AuthorizationRequest, PermissionDecision, Permissions } from '../extensions';
 import { semanticDigest } from '../json';
 import { type ActionRisk, actionBinding, supportsAction } from '../permissions/action-risk';
+import { mcpEffectProof, mcpQueryEvidence } from '../permissions/mcp-evidence';
 import { sensitive } from '../permissions/review-material';
 import type {
   ExecutionAdmission,
@@ -19,6 +20,7 @@ import {
   privateActionMaterial,
   type ReviewEvidence,
   type ReviewTrace,
+  toolReviewContract,
 } from './action-assessment';
 import { applyImpact, payloadProof } from './action-proof';
 import {
@@ -233,7 +235,42 @@ export async function reviewOperation(
     root: execution.rootWorkCommandId,
     session: execution.sessionId,
   });
+  // Keep the review keyed to one actual operation. Never extend an approval to
+  // different search text or to a different actor/impact, even under the same grant.
+  const eligible =
+    action?.domain === 'mcp' &&
+    structured &&
+    !decision.check &&
+    !impact &&
+    !observation &&
+    !action.explicit &&
+    !action.incomplete;
+  const queryEvidence =
+    eligible && action ? mcpQueryEvidence(decision.snapshot, action.fingerprint) : undefined;
+  const effect =
+    action && ['mcp', 'browser'].includes(action.domain)
+      ? mcpEffectProof(decision.snapshot)
+      : undefined;
+  const queryReviewerDigest = queryEvidence
+    ? await semanticDigest({
+        model: reviewer.binding,
+        modelId: reviewer.modelId,
+        mode: mode ?? null,
+        contract: toolReviewContract,
+        inputDigest,
+        definition: [request.definitionId, request.definitionVersion],
+        controls: (decision.controlReads ?? []).map((read) =>
+          read.kind === 'session.execution_root'
+            ? { kind: read.kind, revision: read.revision }
+            : { ...read },
+        ),
+        guarantees: guarantees ?? null,
+        query: queryEvidence.common ?? null,
+      })
+    : undefined;
   const base: ShellReviewInput = {
+    ...(effect ? { mcpEffectProof: effect } : {}),
+    ...(queryEvidence ? { queryEvidence: queryEvidence.local, queryReviewerDigest } : {}),
     ...(action && includeHistory
       ? {
           actionHistory: true,

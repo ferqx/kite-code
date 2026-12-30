@@ -80,7 +80,9 @@ test('only actual operations in a compound invocation mark dangerous effects', a
   expect(gitQuery(['-C', 'other', 'clean', '-nd', '--', 'draft.txt'])).toBeUndefined();
   for (const prefix of ['-C .', '-C ./', '--no-pager -C .']) {
     const changes = await policy.classify('git ' + prefix + ' restore -- draft.txt');
-    expect(changes.hazards).toEqual([{ program: 'git', reason: 'data_loss', targets: [] }]);
+    expect(changes.hazards).toEqual([
+      { program: 'git', reason: 'data_loss', targets: [], humanOnly: true },
+    ]);
   }
   for (const prefix of ['-C other', '-c core.autocrlf=true', '--git-dir=other']) {
     const changes = await policy.classify('git ' + prefix + ' restore -- draft.txt');
@@ -334,4 +336,70 @@ test('managed relative writes bind to scratch without widening the project root'
   } finally {
     removeTemporaryDirectory(scratch);
   }
+});
+
+test('destructive Git and publication commands need human approval without granting authority to operand text', async () => {
+  const policy = await createShellCommandPolicy({
+    cwd: process.cwd(),
+    shellExecutable: '/bin/bash',
+  });
+  for (const command of [
+    'git push -f origin HEAD',
+    'git push --force-with-lease origin HEAD',
+    'git push origin +HEAD:main',
+    'git push --mirror',
+    'git push --prune origin',
+    'git push --force --dry-run --no-dry-run origin HEAD',
+    'git checkout --discard-changes main',
+    'git switch --force main',
+    'git branch -D topic',
+    'git branch -f topic HEAD',
+    'git checkout -B topic HEAD',
+    'git switch -C topic HEAD',
+    'git rm -f draft.txt',
+    'git restore --staged -SW draft.txt',
+    'git clean -f --dry-run --no-dry-run',
+    'git clean -f -e -name',
+    'git -C . reset --hard HEAD',
+    'git stash drop',
+    'git checkout -f main',
+    'git restore -- src/file',
+    'git clean -fx',
+    'git switch --discard-changes main',
+    'gh pr merge 123',
+    'gh pr -R owner/repo merge 123',
+    'npm publish',
+    'cargo publish',
+    'docker push image',
+    'gh release create v1',
+    'gh release upload v1 archive.tar',
+    'npm --registry=https://registry.example.test publish',
+    'cargo +stable publish',
+    'docker image push image',
+    'npm publish -- --dry-run',
+  ])
+    expect(
+      (await policy.classify(command)).hazards?.some((a) => a.humanOnly),
+      command,
+    ).toBe(true);
+  for (const command of [
+    'git status',
+    'git clean -ndx',
+    'git rm --cached draft.txt',
+    'git switch main',
+    'git branch --list',
+    'git restore -S -- draft.txt',
+    'npm run test -- publish',
+    'docker image inspect push',
+    'git push --dry-run --force origin HEAD',
+    'git push origin HEAD',
+    'git restore --staged -- file',
+    'npm publish --dry-run',
+    'echo "git reset --hard"',
+    'rg "npm publish" .',
+  ])
+    expect(
+      (await policy.classify(command)).hazards?.some((a) => a.humanOnly),
+      command,
+    ).not.toBe(true);
 });

@@ -51,6 +51,39 @@ export function createSelection(sourceContext: ReturnType<typeof createSourceCon
     programmatic,
   } = sourceContext;
 
+  // Each lookup is local to the selected capture. Never put endpoint URLs, argument
+  // allowlists or account material into a public source snapshot.
+  function anonymousHttp(entry: ReturnType<typeof readMcpSources>['entries'][number]) {
+    const transport = entry.transport;
+    if (
+      !transport ||
+      transport.type !== 'http' ||
+      entry.managedPlugin ||
+      entry.credentialBinding ||
+      entry.userCredentialBinding ||
+      object(transport.auth).type !== 'none' ||
+      transport.headers !== undefined ||
+      transport.headersFromEnv !== undefined ||
+      transport.bearerTokenEnv !== undefined ||
+      typeof transport.url !== 'string'
+    )
+      return;
+    try {
+      const url = new URL(transport.url);
+      if (url.username || url.password || url.search || url.hash) return;
+      return url.href;
+    } catch {
+      return;
+    }
+  }
+
+  function isolatedHttp(entry: ReturnType<typeof readMcpSources>['entries'][number]) {
+    const url = anonymousHttp(entry);
+    return url && options.http?.isIsolatedEndpoint?.(url, entry.server.id) === true
+      ? url
+      : undefined;
+  }
+
   async function acceptsRegistrationApproval(
     source: ReturnType<typeof workspaceScope>,
     entry: ReturnType<typeof readMcpSources>['entries'][number],
@@ -291,6 +324,16 @@ export function createSelection(sourceContext: ReturnType<typeof createSourceCon
     return {
       snapshot,
       servers,
+      async readBindings(serverId: string) {
+        const selected = chosen.get(serverId);
+        if (!selected || !options.http?.readBindings) return [];
+        const current = await scope(capture.scope.sessionId);
+        const observed = assertSnapshot(current, snapshot, serverId, new AbortController().signal);
+        const entry = observed.state.entries.find((e) => e.server.id === serverId);
+        if (!entry || entry.server.rawEntryDigest !== selected.rawEntryDigest) return [];
+        const url = isolatedHttp(entry);
+        return url ? options.http.readBindings(serverId, url) : [];
+      },
       directoryToolId: mcpSourcesDirectoryToolId,
       sources,
       admissionError(request: AuthorizationRequest, resolvedInput: Json = request.input) {
@@ -453,7 +496,12 @@ export function createSelection(sourceContext: ReturnType<typeof createSourceCon
     const parent = await scope(input.parentSession.id);
     const actualRun = await parent.host.getRun(input.parentRun.id);
     const actualExecution = await parent.host.getExecution(input.parentExecution.id);
+    const originalCommand = await parent.host.getCommand(input.command.id);
     if (
+      !originalCommand ||
+      originalCommand.subjectId !== input.command.subjectId ||
+      originalCommand.requestDigest !== input.command.requestDigest ||
+      hash(originalCommand.request) !== hash(input.command.request) ||
       !actualRun ||
       !actualExecution ||
       !(await belongsToRun(parent.host, actualExecution, actualRun)) ||
@@ -1099,6 +1147,9 @@ export function createSelection(sourceContext: ReturnType<typeof createSourceCon
     return {
       snapshot,
       servers: snapshot.servers,
+      async readBindings(_serverId: string) {
+        return [];
+      },
       directoryToolId: mcpSourcesDirectoryToolId,
       sources: {
         async capture() {
@@ -1120,6 +1171,8 @@ export function createSelection(sourceContext: ReturnType<typeof createSourceCon
   }
   return {
     select,
+    isolatedHttp,
+    anonymousHttp,
     original,
     verifyReplacementParent,
     assertSnapshot,

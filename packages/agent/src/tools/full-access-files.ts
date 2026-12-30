@@ -10,8 +10,10 @@ import type {
   ToolResult,
 } from '../extensions';
 import { canonicalJson } from '../json';
+import { type GrantCandidate, grantScopeDigest } from '../permission-grants';
 import type { CapabilityDescription, PermissionPolicySnapshot } from '../permissions';
 import { dispatchScopeLeaves } from '../permissions/dispatch-scope';
+import { filePathHazards } from '../permissions/file-path-hazards';
 import { AgentError, type Json } from '../storage/types';
 import type { PreparedToolExecution } from '../tool-behavior';
 import { withExternalFileReads } from './external-file-reads';
@@ -460,6 +462,41 @@ export function withFullAccessFiles(options: {
     },
     prepareRead,
     describeReadRequest,
+    async readGrantOffers(request: AuthorizationRequest): Promise<GrantCandidate[]> {
+      try {
+        const before = await readScopeIdentity(request);
+        const selected = await prepare(request, request.input);
+        if (
+          !selected?.binding.file ||
+          !selected.binding.parent ||
+          selected.anchor !== dirname(selected.path) ||
+          selected.binding.actual !== selected.path ||
+          before !== (await readScopeIdentity(request))
+        )
+          return [];
+        const hazard = filePathHazards(selected.path);
+        if (hazard.security || hazard.sensitive) return [];
+        const { device, inode } = selected.binding.parent;
+        const offer = {
+          ruleId: 'builtin.files.read',
+          contractId: 'builtin.files.read-slot',
+          bindings: [{ kind: 'tool' as const, definitionId: 'files.read', definitionVersion: '5' }],
+          scope: {
+            path: selected.path,
+            parent: { device, inode },
+            workspace: createHash('sha256').update(before).digest('hex'),
+          },
+          presentation: {
+            label: '本会话内允许读取此文件',
+            details: [selected.path, '仅限这个位置的读取，不含写入或目录访问。'],
+          },
+        };
+        return [{ ...offer, scopeDigest: grantScopeDigest(offer) }];
+      } catch {
+        request.signal.throwIfAborted();
+        return [];
+      }
+    },
     async openExternalGrantLocation(request: AuthorizationRequest) {
       if (!(await outside(request, request.input))) return null;
       const before = await readScopeIdentity(request);
@@ -575,6 +612,16 @@ export function withFullAccessFiles(options: {
                   context.signal.throwIfAborted();
                   const selected = await prepare(context, input);
                   if (!selected) return await tool.execute(input, context);
+                  const exportOnly =
+                    context.dispatchAuthorization?.acceptedGrant?.contractId ===
+                    'builtin.files.export-new';
+                  if (
+                    exportOnly &&
+                    (tool.id !== 'files.write' ||
+                      selected.binding.file ||
+                      selected.anchor !== dirname(selected.path))
+                  )
+                    throw new AgentError('file_dispatch_scope_changed');
                   if (!read && !authorized(context, tool, selected.revision, selected.stamp))
                     throw new AgentError('file_dispatch_scope_changed');
                   files = createWorkspaceFiles({ root: selected.anchor, strictReads: true });
@@ -637,7 +684,13 @@ export function withFullAccessFiles(options: {
                             native.read(selected.relativePath, options);
                         if (property === 'write')
                           return async (value: Parameters<WorkspaceFiles['write']>[0]) =>
-                            absolute(await native.write({ ...value, path: selected.relativePath }));
+                            absolute(
+                              await native.write({
+                                ...value,
+                                path: selected.relativePath,
+                                base: exportOnly ? null : value.base,
+                              }),
+                            );
                         if (property === 'edit')
                           return async (value: Parameters<WorkspaceFiles['edit']>[0]) =>
                             absolute(await native.edit({ ...value, path: selected.relativePath }));

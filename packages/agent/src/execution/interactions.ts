@@ -21,6 +21,7 @@ import {
   sameCapability,
   selectedApprovalOption,
 } from '../permission-grants';
+import { mcpEffectProof } from '../permissions/mcp-evidence';
 import type { AutoAuthorizationEvidence, ExecutionAdmission, Store } from '../storage/port';
 import {
   AgentError,
@@ -179,6 +180,8 @@ export type AcceptedAuthorization = PermissionDecision & {
   executionConfirmation?: ExecutionConfirmationProof;
   materialReviewed?: true;
   grant?: GrantUse;
+  // Target constraints for an approved invocation, never a reusable grant.
+  adapterScope?: GrantUse['offer'];
   checkExecutionId?: string;
   policyEvidenceId?: string;
   interactionId?: string;
@@ -411,6 +414,48 @@ export class InteractionGate {
       requirements,
       freshness: { checked: true, source: interaction.source },
     });
+  }
+
+  /** A retry has its own immutable reservation. Never re-authorize the first dispatch. */
+  async confirmShellRecovery(
+    scope: InteractionScope,
+    job: ExecutionRecord,
+    binding: string,
+    request: Json,
+    verify: () => Promise<void>,
+  ) {
+    const card = await this.store.requestInteraction({
+      expectedStoreId: scope.expectedStoreId,
+      owner: scope.owner,
+      interactionId: `shell-recovery-${binding}`,
+      executionId: job.id,
+      attempt: job.attempt,
+      kind: 'approval',
+      definitionId: job.definitionId,
+      definitionVersion: job.definitionVersion,
+      inputDigest: await semanticDigest(job.input),
+      policyRevision: binding,
+      requiredRefs: [...scope.requiredRefs],
+      source: job.decisionSource,
+      request,
+    });
+    const answer = await this.wait(
+      {
+        ...scope,
+        checkpoint: async () => {
+          await scope.checkpoint?.();
+          await verify();
+        },
+      },
+      card,
+      true,
+    );
+    const accepted = await this.accept(scope, answer);
+    return (
+      accepted.answer?.kind === 'approval' &&
+      accepted.answer.decision === 'approve' &&
+      accepted.answer.optionId === 'once'
+    );
   }
 
   async authorize(
@@ -792,6 +837,11 @@ export class InteractionGate {
       definitionVersion: request.definitionVersion,
       input: request.input,
     });
+    const effect =
+      request.kind === 'tool' &&
+      (request.definitionId.startsWith('mcp.') || request.definitionId.startsWith('browser.'))
+        ? mcpEffectProof(decision.snapshot)
+        : undefined;
     let interaction = execution.interactionBinding
       ? await this.store.getInteraction({
           expectedStoreId: scope.expectedStoreId,
@@ -815,6 +865,7 @@ export class InteractionGate {
             ...((scope.sealApprovalRequest
               ? await scope.sealApprovalRequest(approvalRequest())
               : approvalRequest()) as Record<string, Json>),
+            ...(effect ? { mcpEffectProof: effect } : {}),
             ...(decision.controlReads
               ? { approvalControlReads: decision.controlReads as unknown as Json }
               : {}),
@@ -867,8 +918,26 @@ export class InteractionGate {
       interaction.inputDigest !== inputDigest
     )
       throw new AgentError('interaction_binding_changed');
+    let adapterScope: GrantUse['offer'] | undefined;
     if (interaction.answer?.kind === 'approval' && interaction.answer.decision === 'approve') {
-      const selected = selectedApprovalOption(interaction.request, interaction.answer.optionId);
+      const saved = interaction.request as {
+        sessionGrantSource?: string;
+        options?: ApprovalOption[];
+      };
+      const local = saved.options?.find(
+        (o) =>
+          o.kind === 'scope' &&
+          (saved.sessionGrantSource
+            ? o.optionId.startsWith('family-')
+            : o.contractId === 'builtin.gui.session'),
+      );
+      const selected = selectedApprovalOption(
+        interaction.request,
+        interaction.answer.optionId === 'once' && local
+          ? local.optionId
+          : interaction.answer.optionId,
+      );
+      if (local && selected.kind === 'scope') adapterScope = parseGrantOffer(selected);
       if (
         selected.kind === 'scope' &&
         !decision.grantOffers?.some(
@@ -928,6 +997,7 @@ export class InteractionGate {
       ...(decision.worktreeDecisionSeal
         ? { worktreeDecisionSeal: decision.worktreeDecisionSeal }
         : {}),
+      ...(adapterScope ? { adapterScope } : {}),
       ...((grant ?? reusableGrant) ? { grant: grant ?? reusableGrant! } : {}),
       allowed: true,
       revision: decision.revision,
