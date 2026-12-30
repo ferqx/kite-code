@@ -1573,19 +1573,32 @@ export async function verifyPageNavigation(
       await expect(newConversation).toBeVisible();
       await expect(title).toHaveCount(0);
       if (platform === 'macos') {
+        const shortDividerContent = () =>
+          bar.evaluate((node) => getComputedStyle(node, '::after').content);
         const dragRegion = () =>
           newConversation.evaluate((node) => {
             const style = getComputedStyle(node, '::before');
             return [style.content, style.height, style.getPropertyValue('-webkit-app-region')];
           });
         assert.deepEqual(await dragRegion(), ['""', '48px', 'drag']);
+        assert.equal(await shortDividerContent(), 'none');
         await toggle.click();
         await expect(toggle).toHaveAccessibleName('展开侧栏');
         assert.deepEqual(await dragRegion(), ['""', '48px', 'drag']);
+        assert.equal(await shortDividerContent(), 'none');
         await search.click();
         await expect(search).toHaveAttribute('aria-expanded', 'true');
         await page.evaluate(() => window.dismissFixtureSearch?.());
         await expect(search).toBeFocused();
+        await toggle.click();
+        await expect(toggle).toHaveAccessibleName('收起侧栏');
+        assert.equal(await shortDividerContent(), 'none');
+        await page.getByRole('button', { name: 'Session A', exact: true }).click();
+        await expect(title).toHaveText('Session A');
+        assert.equal(await shortDividerContent(), 'none');
+        await toggle.click();
+        await expect(toggle).toHaveAccessibleName('展开侧栏');
+        assert.equal(await shortDividerContent(), '""');
       } else {
         await expect(bar).toHaveCSS('-webkit-app-region', 'drag');
       }

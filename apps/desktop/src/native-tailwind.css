@@ -844,7 +844,12 @@ html[data-native-window][data-platform="macos"] [data-window-navigation] .native
 }
 
 html[data-native-window][data-platform="macos"]
-  .native-window-titlebar:has(.sidebar-toggle[aria-expanded="false"])::after {
+  :where(
+    .native-window-frame:not(
+      :has(> .native-window-content .client-main-panel > .new-conversation-page)
+    )
+  )
+  > .native-window-titlebar:has(.sidebar-toggle[aria-expanded="false"])::after {
   position: absolute;
   left: calc(100% + var(--native-window-action-gap));
   pointer-events: none;
