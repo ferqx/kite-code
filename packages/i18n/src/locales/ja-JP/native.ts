@@ -119,6 +119,14 @@ export default {
   'localBranchMissing': 'ローカルブランチがありません。更新して再試行してください。',
   'gitCouldNotSwitchBranchesAnotherWorkingFolder':
     '別の作業フォルダーで使用中のため切り替えられない可能性があります。更新して確認してください。',
+  'discardBranchTitle': '変更を破棄して「{name}」に切り替えますか？',
+  'discardBranchDetail':
+    '未コミットの変更があります。ステージ済みと未ステージの変更が破棄され、未追跡のファイルが削除されます。この操作は取り消せません。',
+  'discardBranchConfirm': '破棄して切り替え',
+  'branchCleanupIncomplete':
+    'プロジェクトの .kite-discard- フォルダーを確認し、必要なファイルを復元してフォルダーを移動してから切り替えてください。',
+  'branchTasksBusy': 'タスクの完了後にブランチを切り替えてください。',
+  'branchProtected': '保護されたデータがあるためブランチを切り替えられません。',
   'branchSwitchUnconfirmed': 'ブランチの切り替え結果を確認できません。更新してください。',
   'off': 'オフ',
   'unverifiedSuffix': '（未確認）',

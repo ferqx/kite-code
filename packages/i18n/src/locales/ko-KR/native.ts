@@ -115,6 +115,14 @@ export default {
   'localBranchMissing': '선택한 로컬 브랜치가 없습니다. 새로고침 후 다시 시도하세요.',
   'gitCouldNotSwitchBranchesAnotherWorkingFolder':
     '다른 작업 폴더에서 사용 중일 수 있어 Git 브랜치를 전환하지 못했습니다. 새로고침하여 확인하세요.',
+  'discardBranchTitle': '변경 사항을 버리고 “{name}” 브랜치로 전환할까요?',
+  'discardBranchDetail':
+    '커밋하지 않은 변경 사항이 있습니다. 스테이징 여부와 관계없이 변경 사항이 사라지고 추적되지 않은 파일이 삭제됩니다. 이 작업은 되돌릴 수 없습니다.',
+  'discardBranchConfirm': '버리고 전환',
+  'branchCleanupIncomplete':
+    '프로젝트의 .kite-discard- 폴더를 확인하고 필요한 파일을 복구한 후 폴더를 옮기고 전환하세요.',
+  'branchTasksBusy': '진행 중인 작업이 끝난 후 브랜치를 전환하세요.',
+  'branchProtected': '보호된 데이터가 있어 브랜치를 전환할 수 없습니다.',
   'branchSwitchUnconfirmed': '브랜치 전환 결과를 확인할 수 없습니다. 새로고침하세요.',
   'off': '끄기',
   'unverifiedSuffix': ' (미확인)',

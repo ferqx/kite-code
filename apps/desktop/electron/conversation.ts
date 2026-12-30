@@ -20,6 +20,7 @@ import { promptTextForSend } from '../src/prompt-text';
 import { type NativeRunFact, nativeRunFact } from '../src/tool-messages-bridge';
 import { callerDigest, type NativeCallerJournal } from './caller-journal';
 import { NativeConversationWorktrees, type StartupWorktreePort } from './conversation-worktree';
+import type { BranchListing } from './git';
 import type { NativeGitThread } from './git-thread';
 import { nativeText } from './native-copy';
 import type { NativeWorktreeStart, PrivateData } from './private-data';
@@ -57,6 +58,7 @@ export class NativeConversation {
   private readonly controller: DesktopController;
   private permissionWork = Promise.resolve();
   private sending?: Promise<NativeConversationResult>;
+  private switching?: Promise<NativeBranchFacts>;
   private readonly branchReads = new Set<Promise<NativeBranchFacts>>();
   private closed = false;
   private readonly client: AgentClient;
@@ -251,8 +253,17 @@ export class NativeConversation {
       return undefined;
     });
     this.check(scope);
+    return this.branchFacts(scope, workspaceId, branch);
+  }
+  private branchFacts(
+    scope: Scope,
+    workspaceId: string,
+    branch?: BranchListing,
+    switchIssue?: NativeBranchFacts['switchIssue'],
+  ): NativeBranchFacts {
     return {
       kind: 'conversation.branch',
+      ...(switchIssue && { switchIssue }),
       storeId: scope.storeId,
       workspaceId,
       repository: branch?.repository === true,
@@ -267,7 +278,100 @@ export class NativeConversation {
         : nativeText('localFolder'),
     };
   }
+  selectBranch(
+    request: Extract<NativeRequest, { method: 'conversation.switchBranch' }>,
+    confirm: (label: string) => Promise<boolean>,
+    checkSender: () => void,
+  ) {
+    if (this.switching || this.sending) throw new ClientError('conversation_submission_pending');
+    const pending = this.performSwitch(request, confirm, checkSender).finally(() => {
+      this.switching = undefined;
+    });
+    this.switching = pending;
+    return pending;
+  }
+  private async performSwitch(
+    {
+      generation,
+      expectedStoreId,
+      workspaceId,
+      target,
+    }: Extract<NativeRequest, { method: 'conversation.switchBranch' }>,
+    confirm: (label: string) => Promise<boolean>,
+    checkSender: () => void,
+  ) {
+    const scope = { generation, storeId: expectedStoreId };
+    this.check(scope);
+    const path = await this.path(workspaceId);
+    const branch = await this.git.queryBranch(path).catch((error) => {
+      if (error instanceof Error && error.message === 'branch_cleanup_incomplete') return undefined;
+      throw error;
+    });
+    this.check(scope);
+    if (!branch)
+      return this.branchFacts(scope, workspaceId, await this.git.listBranches(path), 'cleanup');
+    const result = (issue?: NativeBranchFacts['switchIssue']) =>
+      this.branchFacts(scope, workspaceId, branch, issue);
+    if (!branch.canSwitch) return result('root');
+    if (branch.current === target) return result();
+    if (!branch.branches.includes(target)) return result('missing');
+    if (this.protectedPath(path)) return result('protected');
+    const blocked = async () => {
+      const access = await this.client.getWorkspaceTrust(workspaceId, { storeId: scope.storeId });
+      this.check(scope);
+      if (!access.trusted && access.revision !== '0') return 'protected';
+      if (this.worktrees?.busy || (await this.hasActiveWork())) return 'busy';
+      return undefined;
+    };
+    const issue = await blocked();
+    if (issue) return result(issue);
+    this.check(scope);
+    if (branch.dirty) {
+      if (!branch.changeId) return result('failed');
+      if (!(await confirm(target))) return this.readBranch(workspaceId, () => {});
+      const after = await blocked();
+      if (after) return result(after);
+    }
+    if ((await this.path(workspaceId)) !== path) return result('changed');
+    this.check(scope);
+    checkSender();
+    try {
+      const actual = await this.git.switchBranch(path, target, {
+        ...branch,
+        discardConfirmed: branch.dirty,
+      });
+      this.check(scope);
+      return this.branchFacts(scope, workspaceId, actual);
+    } catch (error) {
+      this.check(scope);
+      const actual = await this.git.listBranches(path).catch(() => undefined);
+      this.check(scope);
+      const changed =
+        error instanceof Error &&
+        error.message === nativeText('theProjectOrBranchChangedRefreshAndSelect');
+      return this.branchFacts(
+        scope,
+        workspaceId,
+        actual ?? branch,
+        error instanceof Error && error.message === 'branch_cleanup_incomplete'
+          ? 'cleanup'
+          : !actual || actual.current === target
+            ? 'unknown'
+            : changed
+              ? 'changed'
+              : 'failed',
+      );
+    }
+  }
+  private protectedPath(path: string) {
+    const contains = (root: string, target: string) => {
+      const child = relative(root, target);
+      return !isAbsolute(child) && child !== '..' && !child.startsWith(`..${sep}`);
+    };
+    return this.protectedRoots.some((root) => contains(root, path) || contains(path, root));
+  }
   send(request: Send): Promise<NativeConversationResult> {
+    if (this.switching) throw new ClientError('conversation_submission_pending');
     if (request.continueFromWorktreeFailure && !request.worktree)
       throw new ClientError('invalid_native_request');
     if (
@@ -652,12 +756,7 @@ export class NativeConversation {
         this.check(scope);
         if (!branch.repository) throw new ClientError('git_branch_unavailable');
         if (branch.current !== request.targetBranch) {
-          const contains = (root: string, target: string) => {
-            const path = relative(root, target);
-            return !isAbsolute(path) && path !== '..' && !path.startsWith(`..${sep}`);
-          };
-          if (this.protectedRoots.some((root) => contains(root, path) || contains(path, root)))
-            throw new ClientError('git_protected_root');
+          if (this.protectedPath(path)) throw new ClientError('git_protected_root');
           if (!branch.canSwitch) throw new ClientError('git_root_required');
           if (branch.dirty) throw new ClientError('git_workspace_dirty');
           if (!branch.branches.includes(request.targetBranch))
@@ -1011,7 +1110,7 @@ export class NativeConversation {
       await this.sending;
       this.controller.disposeNetwork();
     } finally {
-      await Promise.allSettled(this.branchReads);
+      await Promise.allSettled([...this.branchReads, this.switching]);
       this.entries.clear();
     }
   }

@@ -119,7 +119,6 @@ export function renderSessionPage(
     newWorkspace,
     boundWorktreeDraft,
     preparationBranch,
-    targetBranch,
     newWorktree,
     worktreeAvailable,
     targetWorktreeBranch,
@@ -129,7 +128,6 @@ export function renderSessionPage(
     firstWorktreePending,
     contextBusy,
     projectless,
-    setTargetBranch,
     newBranch,
     primaryUtility,
     libraryView,
@@ -253,6 +251,7 @@ export function renderSessionPage(
     openOutputLibrary,
     openConversation,
     chooseWorkspace,
+    chooseBranch,
     addWorkspace,
     chooseProjectless,
     changeScheduledDetail,
@@ -959,13 +958,7 @@ export function renderSessionPage(
               workspace: newWorkspace,
               sessionBound: !!boundWorktreeDraft,
               sandboxNotice: workspaceView.sandboxGuard?.notice,
-              branch: preparationBranch
-                ? {
-                    ...preparationBranch,
-                    current: targetBranch ?? preparationBranch.current,
-                    label: targetBranch ?? preparationBranch.label,
-                  }
-                : undefined,
+              branch: preparationBranch,
               worktree: preparationBranch
                 ? {
                     enabled: newWorktree,
@@ -983,15 +976,14 @@ export function renderSessionPage(
                     onBranch: setTargetWorktreeBranch,
                   }
                 : undefined,
-              busy: pending || firstWorktreePending,
-              branchBusy: contextBusy,
+              busy: pending || firstWorktreePending || contextBusy === 'selection',
+              branchBusy: !!contextBusy,
               onProject: (id) => void chooseWorkspace(id).catch(() => {}),
               onAddProject: () => void addWorkspace(),
               projectless: directory?.canStartProjectless
                 ? { selected: projectless, onSelect: chooseProjectless }
                 : undefined,
-              onBranch: (branch) =>
-                setTargetBranch(branch === newBranch?.current ? undefined : branch),
+              onBranch: (branch) => void chooseBranch(branch),
               onRefreshBranch: () => void chooseWorkspace(newWorkspace).catch(() => {}),
             }
           : undefined

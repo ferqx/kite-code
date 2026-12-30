@@ -108,6 +108,14 @@ export default {
   'localBranchMissing': '所選本機分支已不存在，請重新整理後重試。',
   'gitCouldNotSwitchBranchesAnotherWorkingFolder':
     'Git 無法切換分支，可能已由其他工作目錄使用。請重新整理確認。',
+  'discardBranchTitle': '捨棄變更並切換到「{name}」？',
+  'discardBranchDetail':
+    '目前專案有未提交的變更。已暫存和未暫存的變更將被捨棄，未追蹤的檔案將被刪除。此操作無法復原。',
+  'discardBranchConfirm': '捨棄變更並切換',
+  'branchCleanupIncomplete':
+    '請檢查專案中的 .kite-discard- 資料夾，取回需要的檔案並移走資料夾後再切換。',
+  'branchTasksBusy': '仍有工作正在執行，請在工作結束後切換分支。',
+  'branchProtected': '此目錄包含受保護的資料，無法切換分支。',
   'branchSwitchUnconfirmed': '無法確認分支切換結果，請重新整理檢查。',
   'off': '已關閉',
   'unverifiedSuffix': '（待確認）',

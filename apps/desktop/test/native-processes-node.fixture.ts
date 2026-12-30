@@ -158,7 +158,8 @@ try {
                   ? `${'a'.repeat(40)}\n`
                   : operation === 'for-each-ref --format=%(refname:short) refs/heads'
                     ? 'main\n'
-                    : operation === 'status --porcelain=v1 -z --untracked-files=all'
+                    : operation ===
+                        'status --porcelain=v2 -z --no-renames --untracked-files=all --ignore-submodules=none'
                       ? ''
                       : undefined;
           if (text === undefined) throw Error('unowned_git_command');

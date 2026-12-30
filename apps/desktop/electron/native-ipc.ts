@@ -295,6 +295,7 @@ export function registerNativeIpc(options: {
   assertRequestAllowed?: (request: NativeRequest) => void;
   confirmLibraryRemoval?: (label: string) => Promise<boolean>;
   confirmArchiveDeletion?: (label: string) => Promise<boolean>;
+  confirmBranchDiscard?: (label: string) => Promise<boolean>;
   confirmWorkspaceRemoval?: (label: string) => Promise<boolean>;
   confirmProviderRemoval?: (summary: { label: string; modelCount: number }) => Promise<boolean>;
   openEditor?: (editor: DesktopEditor, path: string, line?: number) => Promise<void>;
@@ -1033,6 +1034,17 @@ export function registerNativeIpc(options: {
           throw Error('workspace_folder_unavailable');
         if (await host.openPath(path)) throw Error('workspace_folder_open_failed');
         value = null;
+      } else if (request.method === 'conversation.switchBranch') {
+        caller.assertGeneration(request.generation);
+        value = await caller.conversation.selectBranch(
+          request,
+          async (label) => {
+            checkSender();
+            if (!options.confirmBranchDiscard) throw Error('native_host_operation_unavailable');
+            return options.confirmBranchDiscard(label);
+          },
+          checkSender,
+        );
       } else if (request.method === 'workspace.remove') {
         if (!options.confirmWorkspaceRemoval) throw Error('native_host_operation_unavailable');
         value = await caller.removeWorkspace(

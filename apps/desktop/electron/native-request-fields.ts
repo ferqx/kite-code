@@ -258,6 +258,7 @@ export const fields: Record<NativeRequest['method'], readonly string[]> = {
   'settings.models.read': ['scope', 'afterCommandId'],
   'input.models.read': [],
   'conversation.models.read': [],
+  'conversation.switchBranch': ['expectedStoreId', 'workspaceId', 'target'],
   'conversation.branch': ['workspaceId'],
   'conversation.send': [
     'firstInputRetryToken',

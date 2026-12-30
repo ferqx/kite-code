@@ -811,8 +811,21 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     await verifyTruncatedBranch(
       branchMenu.getByRole('menuitemradio', { name: currentBranch, exact: true }),
     );
-    await page.keyboard.press('Escape');
+    await branchMenu.getByRole('menuitemradio', { name: 'topic', exact: true }).click();
     await branchMenu.waitFor({ state: 'hidden' });
+    const dialogs = () =>
+      page
+        .context()
+        .pages()
+        .find((p) => p.url().endsWith('/global-dialog.html'));
+    const branchDialog = await waitFor(async () => dialogs(), 'discard dialog');
+    const discard = branchDialog.getByRole('button', { name: '放弃改动并切换', exact: true });
+    await discard.waitFor();
+    assert.equal(git(project, 'branch', '--show-current'), currentBranch);
+    await branchDialog.screenshot({ path: join(root, 'dirty-branch.png') });
+    await branchDialog.getByRole('button', { name: '取消', exact: true }).click();
+    await discard.waitFor({ state: 'hidden' });
+    assert.equal(readFileSync(join(project, 'test.txt'), 'utf8'), 'local edit\n');
     await settings.click();
     const settingsPopover = page.getByRole('dialog', { name: '更多设置', exact: true });
     const branch = settingsPopover.getByRole('button', { name: '分支', exact: true });
@@ -837,7 +850,15 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     const enabled = page.getByRole('switch', { name: '新建工作树' });
     assert.equal(await enabled.getAttribute('aria-checked'), 'false');
     await chooseBranch(branch, branchMenu, 'topic');
+    await discard.click();
     await branch.getByText('topic', { exact: true }).waitFor();
+    assert.equal(git(project, 'branch', '--show-current'), 'topic');
+    assert.equal(readFileSync(join(project, 'test.txt'), 'utf8'), 'topic\n');
+    await chooseBranch(branch, branchMenu, currentBranch);
+    await branch.getByText(currentBranch, { exact: true }).waitFor();
+    assert.equal(git(project, 'branch', '--show-current'), currentBranch);
+    writeFileSync(join(project, 'test.txt'), 'local edit\n');
+    if (process.argv.includes('--branch-selection')) return;
     await enabled.click();
     const startBranch = settingsPopover.getByRole('button', { name: '起始分支', exact: true });
     const startBranchMenu = page.getByRole('menu', { name: '起始分支', exact: true });

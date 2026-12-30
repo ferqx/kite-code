@@ -1,4 +1,15 @@
-import { existsSync, realpathSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import {
+  existsSync,
+  linkSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  renameSync,
+  rmdirSync,
+  unlinkSync,
+} from 'node:fs';
 import { delimiter, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { nativeText } from './native-copy';
 import type { NativeProcessOwner } from './native-processes';
@@ -10,6 +21,9 @@ export interface BranchSnapshot {
   head: string | null;
   branches: readonly string[];
   dirty: boolean;
+  changeId?: string;
+  untracked?: { name: string; identity: string }[];
+  discardConfirmed?: boolean;
   canSwitch: boolean;
 }
 
@@ -189,11 +203,40 @@ export async function queryBranch(
   if (!branch.repository) return { ...branch, dirty: false };
   const [statusOk, status] = await runGit(
     path,
-    ['status', '--porcelain=v1', '-z', '--untracked-files=all'],
+    [
+      'status',
+      '--porcelain=v2',
+      '-z',
+      '--no-renames',
+      '--untracked-files=all',
+      '--ignore-submodules=none',
+    ],
     processes,
   );
   if (!statusOk) throw new Error(nativeText('couldNotVerifyTheGitBranchOrWorkspace'));
-  return { ...branch, dirty: status.length > 0 };
+  if (!status) return { ...branch, dirty: false };
+  // Include staged blob IDs and the physical file revision, even for edits that leave XY unchanged.
+  const digest = createHash('sha256').update(status);
+  const untracked: NonNullable<BranchSnapshot['untracked']> = [];
+  for (const row of status.split('\0')) {
+    if (!row) continue;
+    const name = row.startsWith('? ')
+      ? row.slice(2)
+      : /^1 [^ ]+ N[^ ]* (?:[^ ]+ ){5}(.+)$/su.exec(row)?.[1];
+    if (!name || name.endsWith('/') || isAbsolute(name) || name.split('/').includes('..'))
+      return { ...branch, dirty: true };
+    if (/^\? \.kite-discard-[a-zA-Z0-9]{6}\//u.test(row)) throw Error('branch_cleanup_incomplete');
+    const identity = fileRevision(join(path, name));
+    digest.update(identity);
+    if (row.startsWith('? ')) untracked.push({ name, identity });
+  }
+  return { ...branch, dirty: true, changeId: digest.digest('hex'), untracked };
+}
+
+function fileRevision(path: string) {
+  const file = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  if (!file) return 'missing';
+  return [file.dev, file.ino, file.size, file.mode, file.mtimeNs, file.ctimeNs].join(':');
 }
 
 export async function switchBranch(
@@ -212,11 +255,80 @@ export async function switchBranch(
     throw new Error(nativeText('theProjectOrBranchChangedRefreshAndSelect'));
   if (current.current === branch) return current;
   if (!current.canSwitch) throw new Error(nativeText('openTheGitRepositoryRootToSwitchBranches'));
-  if (current.dirty)
+  if (current.dirty && !expected.discardConfirmed)
     throw new Error(nativeText('resolveUncommittedChangesAndUntrackedFilesBeforeSwitching'));
+  if (expected.discardConfirmed && (!expected.changeId || current.changeId !== expected.changeId))
+    throw new Error(nativeText('theProjectOrBranchChangedRefreshAndSelect'));
   if (!current.branches.includes(branch)) throw new Error(nativeText('localBranchMissing'));
-  const [ok] = await runGit(path, ['switch', '--no-guess', '--', branch], processes);
-  if (!ok) throw new Error(nativeText('gitCouldNotSwitchBranchesAnotherWorkingFolder'));
+  const args = [
+    'switch',
+    '--no-guess',
+    '--no-overwrite-ignore',
+    ...(expected.discardConfirmed ? ['--discard-changes'] : []),
+    '--',
+    branch,
+  ];
+  // Move only confirmed files aside so Git can check out a tracked file at the same
+  // path. Keep overwrite protection for ignored files and any unexpected new files.
+  const files = expected.discardConfirmed ? current.untracked : undefined;
+  const holding = files?.length ? mkdtempSync(join(path, '.kite-discard-')) : undefined;
+  const moved: { original: string; saved: string; revision: string }[] = [];
+  const folders = new Set<string>();
+  let switched = false;
+  let failure: unknown;
+  try {
+    if (holding && files) {
+      for (const { name, identity } of files) {
+        const original = join(path, name);
+        if (
+          identity === 'missing' ||
+          fileRevision(original) !== identity ||
+          realpathSync.native(dirname(original)) !== dirname(original)
+        )
+          throw new Error(nativeText('theProjectOrBranchChangedRefreshAndSelect'));
+        const saved = join(holding, name);
+        for (let parent = dirname(saved); parent !== holding; parent = dirname(parent))
+          folders.add(parent);
+        mkdirSync(dirname(saved), { recursive: true });
+        renameSync(original, saved);
+        const movedFile = { original, saved, revision: '' };
+        moved.push(movedFile);
+        movedFile.revision = fileRevision(saved);
+        // Rename changes ctime. The file identity, size, mode and mtime must still match.
+        if (movedFile.revision.split(':', 5).join(':') !== identity.split(':', 5).join(':'))
+          throw new Error(nativeText('theProjectOrBranchChangedRefreshAndSelect'));
+      }
+    }
+    [switched] = await runGit(path, args, processes);
+    if (!switched) throw new Error(nativeText('gitCouldNotSwitchBranchesAnotherWorkingFolder'));
+  } catch (error) {
+    failure = error;
+  }
+  if (holding) {
+    let incomplete = false;
+    for (const { original, saved, revision } of moved) {
+      try {
+        // Editors may still write to the moved inode through an open descriptor.
+        if (switched && fileRevision(saved) !== revision) {
+          incomplete = true;
+          continue;
+        }
+        // Never overwrite a file recreated while Git was running.
+        if (!switched) linkSync(saved, original);
+        unlinkSync(saved);
+      } catch {
+        incomplete = true;
+      }
+    }
+    if (incomplete) throw Error('branch_cleanup_incomplete');
+    try {
+      for (const folder of [...folders].sort((a, b) => b.length - a.length)) rmdirSync(folder);
+      rmdirSync(holding);
+    } catch {
+      throw Error('branch_cleanup_incomplete');
+    }
+  }
+  if (failure) throw failure;
   const actual = await queryBranch(path, processes);
   if (actual.current !== branch) throw new Error(nativeText('branchSwitchUnconfirmed'));
   return actual;

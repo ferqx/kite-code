@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -1094,7 +1095,7 @@ test('initializing a repository names a branch without a usable first commit', a
   }
 });
 
-test('migrated Git leaf reads real branches and switches only at first send with no active work or dirty files', async () => {
+test('local selection switches immediately after confirmation and legacy sends retain their guards', async () => {
   const f = fixture();
   const git = (...args: string[]) =>
     String(
@@ -1111,6 +1112,48 @@ test('migrated Git leaf reads real branches and switches only at first send with
     git('commit', '-m', 'owned fixture');
     git('branch', 'dev');
     await f.ready();
+    const request = {
+      method: 'conversation.switchBranch' as const,
+      generation: 1,
+      expectedStoreId: 'store',
+      workspaceId: 'w',
+      target: 'dev',
+    };
+    expect(decodeNativeRequest(request)).toEqual(request);
+    expect(() => decodeNativeRequest({ ...request, discardConfirmed: true })).toThrow();
+    const select = (confirm: () => Promise<boolean>) =>
+      f.caller.conversation.selectBranch(request, confirm, () => {});
+    const file = join(f.root, 'fixture.txt');
+    writeFileSync(file, 'staged');
+    git('add', 'fixture.txt');
+    writeFileSync(file, 'edited');
+    const extra = join(f.root, 'new [1].txt');
+    writeFileSync(extra, 'untracked');
+    expect((await select(async () => false)).current).toBe('main');
+    expect(readFileSync(file, 'utf8')).toBe('edited');
+    const stale = await select(async () => {
+      writeFileSync(file, 'later');
+      return true;
+    });
+    expect(stale.current).toBe('main');
+    expect(readFileSync(file, 'utf8')).toBe('later');
+    const busy = await select(async () => {
+      f.active(true);
+      return true;
+    });
+    expect(busy.switchIssue).toBe('busy');
+    f.active(false);
+    expect((await select(async () => true)).current).toBe('dev');
+    expect(git('branch', '--show-current')).toBe('dev');
+    expect(readFileSync(file, 'utf8')).toBe('original\n');
+    expect(existsSync(extra)).toBe(false);
+    expect(git('status', '--porcelain')).toBe('');
+    const clean = await f.caller.conversation.selectBranch(
+      { ...request, target: 'main' },
+      async () => false,
+      () => {},
+    );
+    expect(clean.current).toBe('main');
     expect(
       await f.caller.invoke({ method: 'conversation.branch', generation: 1, workspaceId: 'w' }),
     ).toMatchObject({

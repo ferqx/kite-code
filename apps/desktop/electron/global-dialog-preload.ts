@@ -24,13 +24,14 @@ function validState(input: unknown): input is NativeGlobalDialogState {
       return Object.keys(value).length === 4;
     case 'library-removal':
     case 'archive-deletion':
+    case 'branch-discard':
     case 'workspace-removal':
     case 'provider-removal':
       return (
         Object.keys(value).length === (value.kind === 'provider-removal' ? 6 : 5) &&
         typeof value.label === 'string' &&
         value.label.length >= 1 &&
-        value.label.length <= 256 &&
+        value.label.length <= (value.kind === 'branch-discard' ? 1024 : 256) &&
         (value.kind !== 'provider-removal' ||
           (typeof value.modelCount === 'number' &&
             Number.isSafeInteger(value.modelCount) &&

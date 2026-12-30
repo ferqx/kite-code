@@ -1625,6 +1625,16 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
   if (method === 'permission.trust' && typeof input.trusted !== 'boolean')
     throw Error('invalid_native_request');
   if (
+    method === 'conversation.switchBranch' &&
+    (!resourceId(input.expectedStoreId) ||
+      !resourceId(input.workspaceId) ||
+      typeof input.target !== 'string' ||
+      !input.target ||
+      Buffer.byteLength(input.target) > 1024 ||
+      /\p{Cc}/u.test(input.target))
+  )
+    throw Error('invalid_native_request');
+  if (
     method === 'conversation.cancel' &&
     input.continueInWorkspace !== undefined &&
     input.continueInWorkspace !== true

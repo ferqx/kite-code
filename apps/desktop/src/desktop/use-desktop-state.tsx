@@ -278,7 +278,7 @@ export function useDesktopState(
   const worktreeStopFocus = useRef<
     { commandId: string; page?: number; button: Element } | undefined
   >(undefined);
-  const [contextBusy, setContextBusy] = useState(false);
+  const [contextBusy, setContextBusy] = useState<boolean | 'selection'>(false);
   const [newPermission, setNewPermission] = useState<'accept_edits' | 'auto' | 'full'>();
   const [newChoice, setNewChoice] = useState<NativeModelChoice>({});
   const [newModelRevision, setNewModelRevision] = useState(0);

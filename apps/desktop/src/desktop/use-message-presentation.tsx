@@ -997,6 +997,7 @@ export function useMessagePresentation(
     (!!boundWorktreeDraft && !loadedPlanModes.current.has(newImageScope)) ||
     preparationAttachmentsBlocked;
   const preparationSendDisabled =
+    desktopState.contextBusy === 'selection' ||
     !preparationWorkspaceRegistered ||
     !newModelReady.choice?.modelId ||
     firstWorktreePending ||

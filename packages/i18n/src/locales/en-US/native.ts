@@ -116,6 +116,14 @@ export default {
   'localBranchMissing': 'The local branch no longer exists. Refresh and try again.',
   'gitCouldNotSwitchBranchesAnotherWorkingFolder':
     'Git could not switch branches. Another working folder may be using the branch. Refresh to check.',
+  'discardBranchTitle': 'Discard changes and switch to “{name}”?',
+  'discardBranchDetail':
+    'This project has uncommitted changes. Staged and unstaged changes will be discarded and untracked files deleted. This cannot be undone.',
+  'discardBranchConfirm': 'Discard and switch',
+  'branchCleanupIncomplete':
+    'Check the .kite-discard- folder in your project. Recover any files you need and move the folder out before switching.',
+  'branchTasksBusy': 'Wait for active tasks to finish before switching branches.',
+  'branchProtected': 'This folder overlaps protected data. Cannot switch branches.',
   'branchSwitchUnconfirmed': 'Could not confirm the branch switch. Refresh to check.',
   'off': 'Off',
   'unverifiedSuffix': ' (unverified)',

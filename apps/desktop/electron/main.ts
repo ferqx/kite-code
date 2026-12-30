@@ -1762,6 +1762,13 @@ function createDesktopRoot(
           new AbortController().signal,
         );
       },
+      async confirmBranchDiscard(label) {
+        if (quitting || stoppingNativeProcess || exitAllowed) return false;
+        return globalDialog.confirm(
+          { kind: 'branch-discard', language: nativeDialogLanguage(), label },
+          new AbortController().signal,
+        );
+      },
       async confirmWorkspaceRemoval(label) {
         if (quitting || stoppingNativeProcess || exitAllowed) return false;
         return globalDialog.confirm(

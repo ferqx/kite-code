@@ -367,6 +367,15 @@ export type NativeCreation = {
 };
 export type NativeBranchFacts = {
   kind: 'conversation.branch';
+  switchIssue?:
+    | 'cleanup'
+    | 'busy'
+    | 'changed'
+    | 'failed'
+    | 'root'
+    | 'missing'
+    | 'unknown'
+    | 'protected';
   storeId: string;
   workspaceId: string;
   repository: boolean;
@@ -1162,6 +1171,13 @@ export type NativeRequest =
     }
   | { method: 'settings.models.read'; generation: number; scope: 'user'; afterCommandId?: string }
   | { method: 'input.models.read' | 'conversation.models.read'; generation: number }
+  | {
+      method: 'conversation.switchBranch';
+      generation: number;
+      expectedStoreId: string;
+      workspaceId: string;
+      target: string;
+    }
   | { method: 'conversation.branch'; generation: number; workspaceId: string }
   | {
       method: 'conversation.send';

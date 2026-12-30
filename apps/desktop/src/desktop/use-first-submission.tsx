@@ -556,6 +556,7 @@ export function useFirstSubmission(
       !directory ||
       (continueFromWorktreeFailure !== undefined &&
         continueFromWorktreeFailure !== getMessagePresentation().worktreeRetryCommand) ||
+      desktopState.contextBusy === 'selection' ||
       !preparationReadsReady ||
       state?.callerUnavailable ||
       !preparationWorkspaceRegistered ||
@@ -833,7 +834,7 @@ export function useFirstSubmission(
                   ? { attachmentSessionId: boundWorktreeDraft.sessionId }
                   : {}),
               }
-            : { targetBranch }),
+            : {}),
         });
         if (!value || !('kind' in value) || value.kind !== 'conversation' || !('stage' in value))
           throw Error('conversation_response_unknown');

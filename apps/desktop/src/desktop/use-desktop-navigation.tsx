@@ -941,6 +941,59 @@ export function useDesktopNavigation(
       if (nonce === contextIntent.current) setContextBusy(false);
     }
   }
+  async function chooseBranch(target: string) {
+    const branch = desktopState.preparationBranch;
+    if (!bridge || !branch || desktopState.contextBusy) return;
+    showOperationMessage();
+    if (target === branch.current) return;
+    const nonce = ++contextIntent.current;
+    const current = generation.current;
+    const page = pageIntent.current;
+    const relevant = () =>
+      nonce === contextIntent.current &&
+      current === generation.current &&
+      page === pageIntent.current;
+    setContextBusy('selection');
+    try {
+      const value = await bridge.request({
+        method: 'conversation.switchBranch',
+        target,
+        expectedStoreId: branch.storeId,
+        generation: current,
+        workspaceId: branch.workspaceId,
+      });
+      if (!relevant()) return;
+      if (
+        !value ||
+        !('kind' in value) ||
+        value.kind !== 'conversation.branch' ||
+        !('repository' in value) ||
+        value.storeId !== branch.storeId ||
+        value.workspaceId !== branch.workspaceId ||
+        !value.repository
+      )
+        throw Error('workspace_observation_unavailable');
+      setNewBranch(value);
+      if (value.current === target) setTargetBranch(target);
+      if (value.switchIssue) {
+        const messages = {
+          cleanup: 'branchCleanupIncomplete',
+          busy: 'branchTasksBusy',
+          changed: 'theProjectOrBranchChangedRefreshAndSelect',
+          root: 'openTheGitRepositoryRootToSwitchBranches',
+          missing: 'localBranchMissing',
+          protected: 'branchProtected',
+          failed: 'gitCouldNotSwitchBranchesAnotherWorkingFolder',
+          unknown: 'branchSwitchUnconfirmed',
+        } as const;
+        showOperationMessage(displayText('native', messages[value.switchIssue]));
+      }
+    } catch {
+      if (relevant()) showOperationMessage(displayText('native', 'branchSwitchUnconfirmed'));
+    } finally {
+      if (nonce === contextIntent.current) setContextBusy(false);
+    }
+  }
   async function chooseWorkspace(workspaceId: string, observedDirectory = directory) {
     if (!bridge || !observedDirectory?.workspaces.some((workspace) => workspace.id === workspaceId))
       return;
@@ -1862,6 +1915,7 @@ export function useDesktopNavigation(
     trimSavedDrafts,
     changePlanMode,
     chooseWorkspace,
+    chooseBranch,
     enterConversation,
     changeDraft,
     changeSessionPlanMode,

@@ -171,9 +171,11 @@ test('actual Node Main owner closes its original child and both output streams',
     expect(switchChecks).toHaveLength(5);
     expect(switchChecks.at(-1)?.args.slice(4)).toEqual([
       'status',
-      '--porcelain=v1',
+      '--porcelain=v2',
       '-z',
+      '--no-renames',
       '--untracked-files=all',
+      '--ignore-submodules=none',
     ]);
     expect(
       facts.calls

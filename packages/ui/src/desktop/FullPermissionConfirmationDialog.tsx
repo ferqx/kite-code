@@ -32,6 +32,7 @@ export type ApplicationConfirmationDialogProps = ConfirmationProps & {
     | { kind: 'full-permission'; language: DialogLanguage }
     | { kind: 'library-removal'; label: string }
     | { kind: 'archive-deletion'; label: string }
+    | { kind: 'branch-discard'; label: string }
     | { kind: 'workspace-removal'; label: string }
     | { kind: 'provider-removal'; label: string; modelCount: number }
     | { kind: 'skill-uninstall'; label: string }
@@ -138,6 +139,13 @@ function confirmationCopy(props: ApplicationConfirmationDialogProps, language: L
       description: translate(language, 'activity', 'theChatAndItsHistoryWillBe'),
       cancel: translate(language, 'permissions', 'cancel'),
       confirm: translate(language, 'permissions', 'confirm'),
+    };
+  if (props.kind === 'branch-discard')
+    return {
+      title: translate(language, 'native', 'discardBranchTitle', { name }),
+      description: translate(language, 'native', 'discardBranchDetail'),
+      cancel: translate(language, 'native', 'cancel'),
+      confirm: translate(language, 'native', 'discardBranchConfirm'),
     };
   if (props.kind === 'workspace-removal')
     return {

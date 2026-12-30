@@ -521,6 +521,66 @@ export function registerWorkspaceTests() {
     }
   });
 
+  test('branch selection checks changes before accepting a target and allows retry', async () => {
+    const f = fixture();
+    const bridge = f.dom.window.kiteNative! as NativeBridge;
+    const request = bridge.request;
+    let cancelled = true;
+    bridge.request = async (input) => {
+      if (input.method !== 'conversation.switchBranch') return request(input);
+      expect(input.target).toBe('dev');
+      const result = await request({
+        method: 'conversation.branch',
+        generation: input.generation,
+        workspaceId: input.workspaceId,
+      });
+      return !cancelled && result && 'repository' in result
+        ? { ...result, current: 'dev', label: 'dev' }
+        : result;
+    };
+    const branch = () => f.host.querySelector<HTMLButtonElement>('[aria-label="分支"]')!;
+    const select = async (name: string) => {
+      await act(async () => {
+        branch().focus();
+        branch().dispatchEvent(
+          new f.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+        );
+      });
+      await f.click(name);
+    };
+    const toast = () => f.dom.window.document.querySelector('.native-toast')?.textContent;
+    try {
+      await act(async () => f.root.render(<NativeDesktop />));
+      await f.click('新对话');
+      await f.edit('unsent draft');
+      await f.chooseModel();
+      await select('dev');
+      expect(branch().textContent).toBe('main');
+      expect(toast()).toBeUndefined();
+      expect(promptValue(f.input())).toBe('unsent draft');
+      f.rejectBranch();
+      await select('dev');
+      expect(toast()).toContain('无法确认分支切换结果');
+      expect(branch().textContent).toBe('main');
+      cancelled = false;
+      f.holdBranch();
+      await select('dev');
+      expect(branch().disabled).toBe(true);
+      expect(f.host.querySelector<HTMLButtonElement>('[aria-label="发送首条消息"]')?.disabled).toBe(
+        true,
+      );
+      await f.releaseBranch();
+      expect(branch().textContent).toBe('dev');
+      expect(toast()).toBeUndefined();
+      expect(f.host.querySelector<HTMLButtonElement>('[aria-label="发送首条消息"]')?.disabled).toBe(
+        false,
+      );
+      expect(f.calls.some((call) => call.method === 'conversation.send')).toBe(false);
+    } finally {
+      await f.close();
+    }
+  });
+
   test('optional branch read failures stay silent and leave the selected project ready to send', async () => {
     const f = fixture();
     try {

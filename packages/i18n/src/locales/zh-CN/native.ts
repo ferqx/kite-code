@@ -108,6 +108,14 @@ export default {
   'localBranchMissing': '所选本地分支已不存在，请刷新后重试。',
   'gitCouldNotSwitchBranchesAnotherWorkingFolder':
     'Git 未能切换分支，可能被其他工作目录占用；请刷新确认实际状态。',
+  'discardBranchTitle': '放弃改动并切换到「{name}」？',
+  'discardBranchDetail':
+    '当前项目有未提交的改动。已暂存和未暂存的改动将被丢弃，未跟踪的文件将被删除。此操作无法撤销。',
+  'discardBranchConfirm': '放弃改动并切换',
+  'branchCleanupIncomplete':
+    '请检查项目中的 .kite-discard- 文件夹，取回需要的文件并移走该文件夹后再切换。',
+  'branchTasksBusy': '仍有任务在进行，请在任务结束后切换分支。',
+  'branchProtected': '此目录包含受保护的数据，无法切换分支。',
   'branchSwitchUnconfirmed': '无法确认分支切换结果，请刷新检查。',
   'off': '已关闭',
   'unverifiedSuffix': '（待核实）',
