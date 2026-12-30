@@ -38,7 +38,12 @@ import { createDefaultTaskRequestClassifier } from '@kite-ai/agent/task';
 import { webSearchExtensionId, webSearchToolId } from '@kite-ai/agent/tools/web-search';
 import type { createBrowserConfiguration } from './browser-configuration';
 import type { ChildRole } from './child-configuration';
-import { childExecutionPolicy, childTaskCapability, sameWorkFollowUp } from './child-permissions';
+import {
+  childExecutionPolicy,
+  childTaskCapability,
+  reviewAgentDirectory,
+  sameWorkFollowUp,
+} from './child-permissions';
 import type { createDefaultFileCheckpointConfiguration } from './file-checkpoint-configuration';
 import type { createMcpConfiguration } from './mcp-configuration';
 import type { createMcpManagement } from './mcp-management';
@@ -1319,6 +1324,11 @@ export function createDefaultPermissionConfiguration(options: {
             destination: input.reviewDestinations?.[request.definitionId],
             names: selectedMcp.approvalNames(request, planningRun),
             inheritedSource: selectedMcp.reviewScope(request),
+            agentDirectory: await reviewAgentDirectory(
+              options.readRuntime(),
+              request,
+              command.subjectId,
+            ),
             catalogueTarget: await selectedMcp.reviewCatalogueTarget(
               request,
               command.originStoreId,

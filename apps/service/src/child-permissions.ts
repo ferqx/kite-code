@@ -1,10 +1,11 @@
-import type { AgentRuntime } from '@kite-ai/agent';
-import type { AuthorizationRequest } from '@kite-ai/agent/extensions';
+import { type AgentRuntime, readExecutionToolOwner } from '@kite-ai/agent';
+import type { AuthorizationRequest, Json } from '@kite-ai/agent/extensions';
 import {
   type CapabilityDescription,
   credential,
   type PermissionPolicySnapshot,
   protectedReadPath,
+  restrictedReviewText,
   sensitive,
 } from '@kite-ai/agent/permissions';
 
@@ -129,6 +130,149 @@ export function childTaskCapability(
   )
     return deny('read_only_task_denied');
   return capability;
+}
+
+// The native directory is an observation, not consent. Only expose the
+// selected, exact original list receipt for the parent issuing this action.
+export async function reviewAgentDirectory(
+  runtime: AgentRuntime | undefined,
+  request: AuthorizationRequest,
+  subjectId: string,
+): Promise<Record<string, Json> | undefined> {
+  const object = (value: Json): Record<string, Json> =>
+    value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  const input = object(request.input);
+  if (
+    !runtime ||
+    !request.runId ||
+    request.kind !== 'tool' ||
+    request.definitionVersion !== '1' ||
+    !['task.follow_up', 'task.message'].includes(request.definitionId) ||
+    typeof input.agentId !== 'string' ||
+    !/^a[1-9]\d{0,18}$/.test(input.agentId)
+  )
+    return;
+  try {
+    const target = await runtime.getExecution(request.executionId);
+    if (
+      !target ||
+      target.kind !== 'tool' ||
+      target.definitionId !== request.definitionId ||
+      target.definitionVersion !== '1' ||
+      target.sessionId !== request.sessionId ||
+      target.runId !== request.runId ||
+      object(target.input).agentId !== input.agentId
+    )
+      return;
+    const modelId = object(target.decisionSource).modelExecutionId;
+    const owner = await runtime.getCommand(target.originCommandId);
+    if (
+      typeof modelId !== 'string' ||
+      owner?.subjectId !== subjectId ||
+      owner.originStoreId !== target.originStoreId ||
+      owner.sessionId !== target.sessionId
+    )
+      return;
+    const model = await runtime.getExecution(modelId);
+    if (
+      !model ||
+      model.kind !== 'model' ||
+      model.status !== 'succeeded' ||
+      model.runId !== target.runId ||
+      model.sessionId !== target.sessionId ||
+      model.originStoreId !== target.originStoreId ||
+      model.originCommandId !== target.originCommandId ||
+      model.stepId !== target.stepId ||
+      model.rootWorkCommandId !== target.rootWorkCommandId ||
+      model.rootWorkSeq !== target.rootWorkSeq
+    )
+      return;
+    const sources = object(model.decisionSource).sourceIds;
+    if (!Array.isArray(sources)) return;
+    const state = await runtime.getSessionState(request.sessionId);
+    const candidates = new Set(
+      state.executions
+        .filter(
+          (row) =>
+            row.kind === 'tool' && row.definitionId === 'task.list' && row.runId === target.runId,
+        )
+        .map((row) => row.id),
+    );
+    const selected = [...sources]
+      .reverse()
+      .find((id) => typeof id === 'string' && candidates.has(id));
+    if (typeof selected !== 'string') return;
+    const list = await runtime.getExecution(selected);
+    if (
+      !list ||
+      list.kind !== 'tool' ||
+      list.definitionId !== 'task.list' ||
+      list.definitionVersion !== '1' ||
+      list.status !== 'succeeded' ||
+      !list.authorization?.dispatched ||
+      list.resultRevision !== '1' ||
+      list.cancelRequestedAt !== null ||
+      list.runId !== target.runId ||
+      list.sessionId !== target.sessionId ||
+      list.originStoreId !== target.originStoreId ||
+      list.rootWorkCommandId !== target.rootWorkCommandId ||
+      list.rootWorkSeq !== target.rootWorkSeq ||
+      list.originCommandId !== target.originCommandId ||
+      (await readExecutionToolOwner(runtime, list)) !== 'builtin.task'
+    )
+      return;
+    const result = object(list.result);
+    const details = object(result.details ?? null);
+    if (result.outcome !== 'succeeded' || !Array.isArray(details.items)) return;
+    const rows = details.items.map(object);
+    const matching = rows.filter((row) => row.target === input.agentId);
+    if (matching.length !== 1) return;
+    // Bounded metadata only; prioritize the exact requested stable target.
+    const chosen = [matching[0]!, ...rows.filter((row) => row.target !== input.agentId)].slice(
+      0,
+      20,
+    );
+    const items: Json[] = [];
+    for (const row of chosen) {
+      request.signal.throwIfAborted();
+      if (
+        typeof row.agent_id !== 'string' ||
+        typeof row.target !== 'string' ||
+        !/^a[1-9]\d{0,18}$/.test(row.target) ||
+        typeof row.state !== 'string' ||
+        !['queued', 'running', 'waiting', 'idle'].includes(row.state)
+      )
+        return;
+      const child = await runtime.getSession(row.agent_id);
+      if (!child || child.parentSessionId !== target.sessionId || child.deletedAt !== null) return;
+      const name = row.task_name;
+      items.push({
+        target: row.target,
+        state: row.state,
+        ...(typeof name === 'string' &&
+        name.length <= 128 &&
+        ![...name].some((character) => character.charCodeAt(0) < 32) &&
+        !restrictedReviewText(name)
+          ? { taskName: name }
+          : {}),
+        ...(['succeeded', 'failed', 'cancelled', 'outcome_unknown'].includes(
+          String(row.last_outcome),
+        )
+          ? { lastOutcome: row.last_outcome! }
+          : {}),
+      });
+    }
+    return {
+      sourceExecutionId: list.id,
+      target: input.agentId,
+      items,
+      complete: details.next_cursor === null && chosen.length === rows.length,
+      trustedAsAuthority: false,
+    };
+  } catch {
+    request.signal.throwIfAborted();
+    return;
+  }
 }
 
 // This bypasses only the second request to delegate material already given to
