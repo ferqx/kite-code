@@ -381,6 +381,7 @@ export default {
   'imageGeneratedTitle': '이미지 생성됨',
   'persistentService': '상시 서비스',
   'managed': '관리됨',
+  'commandStopped': '명령 실행 중지',
   'commandTimedOut': '명령 시간 초과',
   'commandFailed': '명령 실행 실패',
   'couldNotStartCommand': '명령 시작 실패',

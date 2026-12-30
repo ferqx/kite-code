@@ -373,6 +373,11 @@ export function shellTitle(message: Message): string {
   const failureTitle = toolFailureTitle(message);
   if (failureTitle) return failureTitle;
   const operation = shellOperation(message);
+  if (
+    (operation === 'execute' || operation === 'launch') &&
+    shellResult(message, false).kind === 'stopped'
+  )
+    return displayText('activity', 'commandStopped');
   const action = {
     execute: displayText('activity', 'runCommand'),
     launch: displayText('activity', 'startCommand'),

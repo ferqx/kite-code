@@ -791,12 +791,17 @@ export function ToolActivity({
       ? undefined
       : traceSummaryTitle;
   const showTarget = ask || shell || !ownSummaryTitle || (!canExpand && message.settled);
+  const shellOutcome = shell ? shellResult(message, diagnostics) : undefined;
+  const shellStoppedInTitle =
+    (message.shell?.operation === 'execute' || message.shell?.operation === 'launch') &&
+    shellOutcome?.kind === 'stopped';
   const label =
     generationIssue?.title ??
     (webFetchBatch?.succeeded && !multiplePages && !requestTarget
       ? uiText('webPagesChecked')
       : webFetchBatch?.label) ??
     failureTitle ??
+    (shellStoppedInTitle ? shellTitle(message) : undefined) ??
     (multiplePages ? uiText('readWebPage') : undefined) ??
     ownSummaryTitle ??
     (imageOnly
@@ -850,9 +855,10 @@ export function ToolActivity({
     commandSummary && commandSummary.length > 512
       ? `${commandSummary.slice(0, 512)}…`
       : commandSummary;
-  const shellOutcome = shell ? shellResult(message, diagnostics) : undefined;
   const accessibleStatus = shell
-    ? shellOutcome?.label
+    ? shellStoppedInTitle
+      ? undefined
+      : shellOutcome?.label
     : (webFetchBatch?.succeeded && webFetchBatch.succeeded < webFetchBatch.pages.length) ||
         (missingFile && !ownSummaryTitle)
       ? undefined
@@ -860,7 +866,6 @@ export function ToolActivity({
   const shellStopStatus =
     (message.shell?.operation === 'execute' || message.shell?.operation === 'launch') &&
     (shellOutcome?.kind === 'stopRequestedWaitingForExit' ||
-      shellOutcome?.kind === 'stopped' ||
       shellOutcome?.kind === 'shellStopOutcomeUnknown')
       ? shellOutcome.label
       : undefined;

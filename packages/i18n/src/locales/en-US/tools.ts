@@ -383,6 +383,7 @@ export default {
   'imageGeneratedTitle': 'Generated image',
   'persistentService': 'Persistent service',
   'managed': 'Managed',
+  'commandStopped': 'Command stopped',
   'commandTimedOut': 'Command timed out',
   'commandFailed': 'Command failed',
   'couldNotStartCommand': 'Could not start command',

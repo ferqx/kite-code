@@ -22,9 +22,62 @@ import {
   SessionPage,
   ShellMetadataHarness,
   selection,
+  ToolActivity,
 } from './fixture';
 
 export function registerShellTests() {
+  test('a confirmed foreground Shell stop changes only the title, not the detail status', async () => {
+    const f = fixture();
+    const render = async (
+      status: 'running' | 'cancelled' | 'unknown',
+      jobStatus: 'running' | 'cancelled' | 'outcome_unknown',
+    ) =>
+      act(async () =>
+        f.root.render(
+          <ToolActivity
+            messages={[
+              {
+                id: 'foreground',
+                role: 'tool',
+                toolName: 'shell_execute',
+                status,
+                text: '',
+                settled: status !== 'running',
+                dispatchCommitted: true,
+                shell: {
+                  operation: 'execute',
+                  command: 'sleep 30',
+                  jobStatus,
+                  cancelRequested: true,
+                  output: 'partial',
+                },
+              },
+            ]}
+            inTrace
+            expanded
+            onToggle={() => {}}
+            renderChildren={() => null}
+          />,
+        ),
+      );
+    const title = () => f.host.querySelector('.tool-activity-summary')!.textContent;
+    try {
+      await render('running', 'running');
+      expect(title()).toContain('运行命令');
+      expect(title()).toContain('已请求停止，等待结束');
+      expect(title()).not.toContain('命令停止运行');
+      await render('cancelled', 'cancelled');
+      expect(title()).toContain('命令停止运行');
+      expect(title()).not.toContain('已停止');
+      expect(f.host.querySelector('.shell-result')?.textContent).toContain('已停止');
+      expect(f.host.querySelector('.shell-output')?.textContent).toContain('partial');
+      await render('unknown', 'outcome_unknown');
+      expect(title()).not.toContain('命令停止运行');
+      expect(title()).toContain('运行命令');
+    } finally {
+      await f.close();
+    }
+  });
   test('only a dispatched interrupted command without a saved receipt needs its input', () => {
     const selected = selection();
     const run = {
