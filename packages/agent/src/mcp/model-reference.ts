@@ -56,7 +56,11 @@ export async function mcpModelInputHint(
       resultRevision?: string;
       authorization?: { dispatched: boolean } | null;
     } | null>;
-    onCatalogueReference?(evidence: Record<string, Json>): void;
+    onCatalogueReference?(
+      evidence: Record<string, Json>,
+      binding: Record<string, Json>,
+      entry: Record<string, Json>,
+    ): void;
   },
 ): Promise<Record<string, Json>> {
   const raw = object(request.input);
@@ -115,13 +119,17 @@ export async function mcpModelInputHint(
           : /^[a-z0-9_.:-]+$/i
         ).test(label)
       ) {
-        scope.onCatalogueReference({
-          catalogueExecutionId: target.executionId,
-          catalogueTool: execution.definitionId,
-          serverId: binding.serverId,
-          [field(kind)]: original,
-          [key]: label,
-        });
+        scope.onCatalogueReference(
+          {
+            catalogueExecutionId: target.executionId,
+            catalogueTool: execution.definitionId,
+            serverId: binding.serverId,
+            [field(kind)]: original,
+            [key]: label,
+          },
+          binding,
+          entry,
+        );
       }
     }
     return {

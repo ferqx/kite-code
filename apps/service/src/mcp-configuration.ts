@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { AgentError, type StepCapabilitiesReader } from '@kite-ai/agent';
+import { AgentError, type AgentRuntime, type StepCapabilitiesReader } from '@kite-ai/agent';
 import type { NamedConfiguration } from '@kite-ai/agent/config';
 import type { AuthorizationRequest, Json } from '@kite-ai/agent/extensions';
 import {
@@ -8,7 +8,11 @@ import {
   type McpSkillSource,
   mcpSourceConnectionJobId,
 } from '@kite-ai/agent/mcp';
-import { type CapabilityDescription, createUntrustedMcpTool } from '@kite-ai/agent/permissions';
+import {
+  type CapabilityDescription,
+  createUntrustedMcpTool,
+  restrictedReviewText,
+} from '@kite-ai/agent/permissions';
 import { mcpConnectionReviewTransport } from './mcp-connection-review-facts';
 import { bindReadOperation, type McpReadAccess } from './mcp-read-bindings';
 import { createMcpSkills } from './mcp-skills';
@@ -583,6 +587,41 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
               }
             : undefined;
         return { serverId, serverName: name, ...(staticFacts ? { sourceFacts: staticFacts } : {}) };
+      },
+      async reviewResource(
+        request: AuthorizationRequest,
+        storeId: string,
+        host: AgentRuntime | undefined,
+      ) {
+        if (!host || request.definitionId !== 'mcp.resources.read') return;
+        const item = await lifecycle?.readResourceReview(request, storeId, host);
+        if (!item || selected.get(item.serverId)?.configDigest !== item.configDigest) return;
+        const { serverId, uri, generation, resourceRef } = item;
+        const name = displayName(sourceNames.get(serverId));
+        return {
+          serverId,
+          ...(name && !restrictedReviewText(name) ? { serverName: name } : {}),
+          uri,
+          generation,
+          resourceRef,
+          trustedAsAuthority: false,
+        };
+      },
+      async reviewCatalogueTarget(
+        request: AuthorizationRequest,
+        storeId: string,
+        host: AgentRuntime | undefined,
+      ) {
+        if (!host) return;
+        const item = await lifecycle?.readCatalogueTargetReview(request, storeId, host);
+        if (!item || selected.get(item.serverId)?.configDigest !== item.configDigest) return;
+        const { configDigest: _configDigest, ...facts } = item;
+        const name = displayName(sourceNames.get(item.serverId));
+        return {
+          ...facts,
+          ...(name && !restrictedReviewText(name) ? { serverName: name } : {}),
+          trustedAsAuthority: false,
+        };
       },
       reviewScope(request: AuthorizationRequest) {
         return reviewScopes.get(key(request.kind, request.definitionId, request.definitionVersion));

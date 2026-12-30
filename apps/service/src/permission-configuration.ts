@@ -1319,6 +1319,16 @@ export function createDefaultPermissionConfiguration(options: {
             destination: input.reviewDestinations?.[request.definitionId],
             names: selectedMcp.approvalNames(request, planningRun),
             inheritedSource: selectedMcp.reviewScope(request),
+            catalogueTarget: await selectedMcp.reviewCatalogueTarget(
+              request,
+              command.originStoreId,
+              options.readRuntime(),
+            ),
+            catalogueResource: await selectedMcp.reviewResource(
+              request,
+              command.originStoreId,
+              options.readRuntime(),
+            ),
             command: command.request,
             readOnly: input.readOnlyTask,
           });
