@@ -374,6 +374,7 @@ export default {
   'imageGeneratedTitle': '已生成图像',
   'persistentService': '长期服务',
   'managed': '已受管',
+  'commandStopped': '命令停止运行',
   'commandTimedOut': '命令执行超时',
   'commandFailed': '命令执行失败',
   'couldNotStartCommand': '命令启动失败',

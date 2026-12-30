@@ -384,6 +384,7 @@ export default {
   'imageGeneratedTitle': '画像を生成しました',
   'persistentService': '常駐サービス',
   'managed': '管理中',
+  'commandStopped': 'コマンドの実行を停止',
   'commandTimedOut': 'コマンドがタイムアウト',
   'commandFailed': 'コマンド実行失敗',
   'couldNotStartCommand': 'コマンド起動失敗',
