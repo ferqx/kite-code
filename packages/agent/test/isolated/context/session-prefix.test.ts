@@ -13,7 +13,28 @@ import {
 import { createModelToolSurface, modelToolCall } from '../../../src/model-tools';
 import type { ModelInputSnapshot } from '../../../src/runtime/contracts';
 import { SessionPrefix } from '../../../src/runtime/session-prefix';
-import { rankTools, type ToolFilter } from '../../../src/runtime/tool-discovery';
+import {
+  rankTools,
+  searchArgumentError,
+  type ToolFilter,
+} from '../../../src/runtime/tool-discovery';
+
+test('resource and prompt search diagnostics explain exclusive connection selectors', () => {
+  for (const type of ['resource', 'prompt']) {
+    const diagnostic = searchArgumentError({
+      type,
+      connection_ref: 'mc_fixture',
+      server_id: 'fixture',
+      source: 'mcp',
+    });
+    expect(diagnostic).toContain('type, connection_ref and optional query');
+    expect(diagnostic).toContain('Do not combine connection_ref with server_id');
+    expect(diagnostic).not.toContain('mc_fixture');
+  }
+  expect(searchArgumentError({ type: 'tool', server_name: 'fixture', server_id: 'fixture' })).toBe(
+    'Use either server_name or server_id, never both.',
+  );
+});
 
 test('a repeat receipt cannot restore disabled knowledge beyond the compression cutoff', () => {
   const full = {
