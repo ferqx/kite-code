@@ -1314,12 +1314,18 @@ body {
     gap: 8px;
   }
   .message-edit-actions {
-    --button-radius: 10px;
+    --button-radius: 8px;
     display: flex;
     justify-content: flex-end;
     align-items: center;
     flex-wrap: wrap;
     gap: 6px;
+  }
+  .message-edit-actions > button[data-size="sm"] {
+    min-height: 0;
+    height: 28px;
+    padding: 0 9px;
+    font-size: 13px;
   }
   .message.assistant > .message-meta > .message-copy:first-child {
     margin-inline-start: calc(-1 * var(--message-action-padding));

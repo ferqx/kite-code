@@ -142,6 +142,8 @@ export function useConversationInput(
     verifiedReplyBodies,
     lastReportedCompressionRefusal,
     showOperationMessage,
+    operationMessage,
+    dismissOperationMessage,
     setCompressionNotice,
     transcriptDisplay,
     inputDeliveries,
@@ -1824,7 +1826,14 @@ export function useConversationInput(
           contextSelectionId: selection.session.contextSelectionId,
         }
       : undefined;
-  const messageEditor = useNativeMessageEditor(bridge, editorScope, showOperationMessage);
+  const messageEditor = useNativeMessageEditor(
+    bridge,
+    editorScope,
+    showOperationMessage,
+    (text) => {
+      if (operationMessage?.text === text) dismissOperationMessage(operationMessage.id);
+    },
+  );
   const {
     acceptedTarget: accepted,
     draft: editDraft,

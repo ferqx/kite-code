@@ -136,6 +136,7 @@ export function useNativeMessageEditor(
   bridge: NativeBridge,
   scope: Scope | undefined,
   report: (message?: string) => void,
+  dismiss: (message: string) => void,
 ) {
   const uiText = useTranslation('activity');
 
@@ -221,6 +222,7 @@ export function useNativeMessageEditor(
       );
   }
   function cancel() {
+    if (draft?.unknown) dismiss(editOutcomeUnknown());
     closeDraft(true);
   }
   function discardUnsent() {
@@ -382,6 +384,7 @@ export function useNativeMessageEditor(
         onKeyDown={(event) => {
           if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
             event.stopPropagation();
+            if (event.repeat) return;
             if (busy) cancelWaiting(scope);
             else cancel();
           }
@@ -395,9 +398,11 @@ export function useNativeMessageEditor(
           value={draft.text}
           rows={2}
           ref={(element) => {
-            if (element && focusedDraft.current !== draft.editorId) {
+            if (element && !draft.loading && focusedDraft.current !== draft.editorId) {
               focusedDraft.current = draft.editorId;
               element.focus({ preventScroll: true });
+              const end = element.value.length;
+              element.setSelectionRange(end, end);
             }
           }}
           readOnly={draft.loading || busy || draft.unknown}
@@ -406,7 +411,22 @@ export function useNativeMessageEditor(
             setDraft({ ...draft, text });
           }}
         />
-        <div className="message-edit-actions">
+        <div
+          className="message-edit-actions"
+          onClickCapture={(event) => {
+            // Cancelling can move the lookup button under the same pointer.
+            if (event.detail > 1) {
+              event.preventDefault();
+              event.stopPropagation();
+            }
+          }}
+          onKeyDownCapture={(event) => {
+            if (event.repeat && (event.key === 'Enter' || event.key === ' ')) {
+              event.preventDefault();
+              event.stopPropagation();
+            }
+          }}
+        >
           <Button
             type="button"
             size="sm"

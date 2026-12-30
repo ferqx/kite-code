@@ -73,6 +73,10 @@ async function verifyMessageEdit(theme: 'light' | 'dark', width: number) {
     });
     await edit.waitFor();
     await screenshot('reading');
+    const bubble = original.locator('.user-message-body');
+    const background = await bubble.evaluate(
+      (element) => getComputedStyle(element).backgroundColor,
+    );
     await page.evaluate(() => window.promptSendFixture.setMessageEditWork('run'));
     await original.locator('[data-message-edit]').waitFor({ state: 'detached' });
     assert.equal(
@@ -87,12 +91,32 @@ async function verifyMessageEdit(theme: 'light' | 'dark', width: number) {
     await edit.click();
     const editor = original.getByRole('textbox', { name: '编辑用户消息' });
     assert.equal(await editor.inputValue(), '原始问题');
+    assert.equal(
+      await bubble.evaluate((element) => getComputedStyle(element).backgroundColor),
+      background,
+    );
+    assert.deepEqual(
+      await editor.evaluate((element) => {
+        const input = element as HTMLTextAreaElement;
+        return [
+          getComputedStyle(input.form!).backgroundColor,
+          getComputedStyle(input).backgroundColor,
+        ];
+      }),
+      ['rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)'],
+    );
     assert.equal(await originalReply.isVisible(), true);
     assert.equal(await editor.evaluate((element) => element === document.activeElement), true);
     assert.equal(await original.locator('.message-meta').isVisible(), false);
     assert.equal(await editor.getAttribute('data-slot'), 'textarea');
     await editor.hover();
     const send = original.getByRole('button', { name: '发送', exact: true });
+    assert.deepEqual(
+      await original
+        .locator('.message-edit-actions button')
+        .evaluateAll((buttons) => buttons.map((button) => button.getBoundingClientRect().height)),
+      [28, 28],
+    );
     const sendWidth = (await send.boundingBox())?.width;
     assert.equal(await send.getAttribute('data-slot'), 'button');
     assert.equal(await send.getAttribute('data-variant'), 'default');
@@ -121,7 +145,12 @@ async function verifyMessageEdit(theme: 'light' | 'dark', width: number) {
     assert.equal(await original.locator('form').getByRole('button', { name: /^移除/ }).count(), 0);
     assert.equal(await page.getByRole('button', { name: '编辑并重发' }).count(), 0);
     await screenshot('open');
-    await editor.fill('取消的改写');
+    await editor.press('Space');
+    assert.equal(await editor.inputValue(), '原始问题 ');
+    await editor.press('Home');
+    await editor.press('a');
+    await editor.press('b');
+    assert.equal(await editor.inputValue(), 'ab原始问题 ');
     await editor.press('Escape');
     await original.getByText('原始问题').waitFor();
     assert.equal(await originalReply.isVisible(), true);
@@ -161,7 +190,7 @@ async function verifyMessageEdit(theme: 'light' | 'dark', width: number) {
       await page.evaluate(() => window.promptSendFixture.setMessageEditWork('idle'));
       await send.and(page.locator(':enabled:not([aria-disabled="true"])')).waitFor();
     }
-    await send.click();
+    await send.dblclick();
     assert.equal(await send.isDisabled(), true);
     await page.waitForFunction(() => {
       const button = document.querySelector('.message-edit-actions button[type="submit"]:disabled');
@@ -201,9 +230,17 @@ async function verifyMessageEdit(theme: 'light' | 'dark', width: number) {
     }
     await send.locator('[data-slot="spinner"]').waitFor();
     assert.equal(await editor.inputValue(), '已修改的问题');
-    if (cancelWaiting) await original.getByRole('button', { name: '取消', exact: true }).click();
+    if (cancelWaiting) await original.getByRole('button', { name: '取消', exact: true }).dblclick();
     else await page.clock.fastForward(25_000);
     await toast.getByText('重发结果待确认。请点击「查询重发结果」。').waitFor();
+    await editor.dispatchEvent('keydown', { key: 'Escape', repeat: true });
+    const lookupButton = original.getByRole('button', { name: '查询重发结果' });
+    await lookupButton.dispatchEvent('keydown', { key: 'Enter', repeat: true });
+    assert.equal(await lookupButton.isEnabled(), true);
+    assert.equal(
+      await page.evaluate(() => window.promptSendFixture.posts.length),
+      cancelWaiting ? 3 : 2,
+    );
     assert.equal(await send.count(), 0);
     assert.equal(await original.locator('[data-slot="spinner"]').count(), 0);
     assert.equal(await editor.inputValue(), '已修改的问题');
@@ -219,7 +256,7 @@ async function verifyMessageEdit(theme: 'light' | 'dark', width: number) {
     );
     await page.getByRole('button', { name: 'Session A', exact: true }).click();
     await originalReply.waitFor();
-    await original.getByRole('button', { name: '查询重发结果' }).click();
+    await lookupButton.dblclick();
     const methods = [
       'messageEdit.send',
       'messageEdit.send',
@@ -414,7 +451,16 @@ async function verifyMessageEdit(theme: 'light' | 'dark', width: number) {
     await currentEditor.waitFor({ state: 'detached' });
     await editAgain.click();
     assert.equal(await currentEditor.inputValue(), '已修改的问题');
+    await edited.getByRole('button', { name: '发送', exact: true }).click();
+    await page.waitForFunction(
+      () => window.promptSendFixture.posts.at(-1)?.method === 'messageEdit.send',
+    );
+    await page.evaluate(() => window.promptSendFixture.settleMessageEdit('unknown'));
+    const pendingNotice = toast.getByText('重发结果待确认。请点击「查询重发结果」。');
+    await pendingNotice.waitFor();
     await currentEditor.press('Escape');
+    await currentEditor.waitFor({ state: 'detached' });
+    await pendingNotice.waitFor({ state: 'detached' });
     assert.deepEqual(errors, []);
   } catch (error) {
     await screenshot('exception').catch(() => {});
